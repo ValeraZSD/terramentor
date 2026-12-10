@@ -136,6 +136,21 @@ const isPatternColour = (v) => {
         && isHex6(o.solid) && Array.isArray(o.corners) && o.corners.length === 4 && o.corners.every(isHex6);
 };
 
+/** Your design (src/utils/pagePattern.ts storedCustomDesign): { v: 1, m: [...] },
+ *  at most 60 marks, each [shape, x, y, size, turn] and an optional hex colour,
+ *  inside the ranges clampCustomMark keeps. The shape is a name the client
+ *  checks against its own list; here only its form. */
+const isCustomDesign = (v) => {
+    if (!isPlainObject(v)) return false;
+    const o = /** @type {Record<string, unknown>} */ (v);
+    const num = (n, min, max) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
+    return Object.keys(o).every((key) => key === 'v' || key === 'm') && o.v === 1
+        && Array.isArray(o.m) && o.m.length <= 60
+        && o.m.every((mark) => Array.isArray(mark) && (mark.length === 5 || (mark.length === 6 && isHex6(mark[5])))
+            && typeof mark[0] === 'string' && /^[a-z0-9-]{1,32}$/.test(mark[0])
+            && num(mark[1], -0.1, 1.1) && num(mark[2], -0.1, 1.1) && num(mark[3], 0.02, 0.8) && num(mark[4], -180, 180));
+};
+
 /**
  * An address the app will send requests to: http or https, parseable, no
  * user name or password inside it (a credential in a URL travels in every log
@@ -193,15 +208,18 @@ export const SETTINGS = {
     app_icon_bg: client('ui', hex),
     app_icon_radius: client('ui', int(0, 50)),
     // The drawing behind a screen's content (src/utils/pagePattern.ts PAGE_PATTERN_IDS).
-    page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots')),
-    page_pattern_strength: client('ui', int(10, 100)),
-    // Its size and how close its shapes sit, in percent of the default
-    // (MIN/MAX_PATTERN_SIZE and _SPACING there; older libraries hold the step
-    // names small/medium/large and close/normal/wide, which the client reads).
-    page_pattern_size: client('ui', int(75, 140)),
-    page_pattern_spacing: client('ui', int(90, 125)),
+    page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots', 'custom')),
+    page_pattern_strength: client('ui', int(0, 100)),
+    // Its size and how close its shapes sit, as the percent of the default a
+    // slider level draws (PATTERN_SIZE_PERCENT_RANGE and _SPACING_ there; older
+    // libraries hold 75 to 140 and 90 to 125, or the step names
+    // small/medium/large and close/normal/wide, which the client reads).
+    page_pattern_size: client('ui', int(59, 476)),
+    page_pattern_spacing: client('ui', int(90, 378)),
     // Its colour: { mode: page|solid|gradient, solid: hex, corners: [4 hex] } (clampPatternColour).
     page_pattern_colour: client('ui', json(256, isPatternColour)),
+    // Your design, kept while another pattern is chosen (isCustomDesign).
+    page_pattern_custom: client('ui', json(4096, isCustomDesign)),
     ui_scale: client('ui', int(80, 160)),
     ui_language: client('ui', (value) => {
         const s = asText(value).trim();
@@ -396,7 +414,7 @@ export const SETTING_SCOPES = Object.freeze({
     ],
     device: [
         'theme', 'theme_tint', 'theme_surfaces', 'accent_color', 'app_icon_style', 'app_icon_bg', 'app_icon_radius',
-        'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour',
+        'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour', 'page_pattern_custom',
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',

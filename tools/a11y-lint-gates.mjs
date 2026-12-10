@@ -68,6 +68,11 @@ const SUPPRESSED = {
         'jsx-a11y/click-events-have-key-events': 'the plate turns on a click for the pointer; Reveal answer is the control',
         'jsx-a11y/no-static-element-interactions': 'the plate is content, not a control; Reveal answer is the control',
     },
+    // Undo, redo, duplicate, delete, nudge, turn and resize act on the shape
+    // chosen on the board, from anywhere in the editor, as a design tool's do.
+    'src/components/settings/BackgroundEditor.tsx': {
+        'jsx-a11y/no-noninteractive-element-interactions': 'the editor\'s keyboard shortcuts belong to the whole dialog, not to one control in it',
+    },
     'src/components/feed/FlashcardFeedCard.tsx': {
         'jsx-a11y/click-events-have-key-events': 'the plate turns on a click for the pointer; Reveal answer is the control',
         'jsx-a11y/no-static-element-interactions': 'the plate is content, not a control; Reveal answer is the control',

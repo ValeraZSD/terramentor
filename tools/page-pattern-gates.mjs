@@ -36,6 +36,11 @@
 //      of one stop slide into the next with no jump, and the spring that drives
 //      it (`utils/glide.ts`) never passes its target however the target moves.
 //
+//   8. YOUR DESIGN READS BACK AS PLACED. Its row holds every mark held to the
+//      ranges and the server takes exactly that; the picture draws each mark
+//      where and as large as it was put, in its colour; the Settings card grows
+//      the marks to read; and the veils read past every colour it uses.
+//
 //   node tools/page-pattern-gates.mjs
 //   node tools/page-pattern-gates.mjs --json
 
@@ -44,6 +49,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { bundleTs } from './lib/bundleTs.mjs';
 
@@ -73,7 +79,10 @@ try {
             'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'DEFAULT_PATTERN_STRENGTH', 'clampPatternStrength', 'narrowVeil', 'NARROW_VEIL_FLOOR',
             'MIN_PATTERN_SIZE', 'MAX_PATTERN_SIZE', 'PATTERN_SIZE_STEP', 'DEFAULT_PATTERN_SIZE',
             'MIN_PATTERN_SPACING', 'MAX_PATTERN_SPACING', 'PATTERN_SPACING_STEP', 'DEFAULT_PATTERN_SPACING',
-            'patternSide', 'patternTileRem', 'patternStroke', 'clampPatternSize', 'clampPatternSpacing',
+            'patternSide', 'patternTileRem', 'patternStroke', 'clampSizeLevel', 'clampSpacingLevel', 'patternSizeLevel', 'patternSpacingLevel',
+            'storedPatternSize', 'storedPatternSpacing', 'PATTERN_SIZE_PERCENT_RANGE', 'PATTERN_SPACING_PERCENT_RANGE',
+            'EMPTY_CUSTOM_DESIGN', 'MAX_CUSTOM_MARKS', 'CUSTOM_SIZE_MIN', 'CUSTOM_SIZE_MAX', 'CUSTOM_BLEED', 'CUSTOM_SHAPE_GROUPS', 'CUSTOM_SHAPE_NAMES',
+            'isCustomShape', 'clampCustomDesign', 'storedCustomDesign', 'customDesignSvg', 'customCardImage',
             'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil', 'patternFrame', 'PATTERN_STRENGTH_STEP', 'patternTileCss'],
         plugins: [stubPlugin],
     });
@@ -85,25 +94,34 @@ const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, compute
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_STRENGTH, clampPatternStrength, narrowVeil, NARROW_VEIL_FLOOR,
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
-    patternSide, patternTileRem, patternStroke, clampPatternSize, clampPatternSpacing,
+    patternSide, patternTileRem, patternStroke, clampSizeLevel, clampSpacingLevel, patternSizeLevel, patternSpacingLevel,
+    storedPatternSize, storedPatternSpacing, PATTERN_SIZE_PERCENT_RANGE, PATTERN_SPACING_PERCENT_RANGE,
+    EMPTY_CUSTOM_DESIGN, MAX_CUSTOM_MARKS, CUSTOM_SIZE_MIN, CUSTOM_SIZE_MAX, CUSTOM_BLEED, CUSTOM_SHAPE_GROUPS, CUSTOM_SHAPE_NAMES,
+    isCustomShape, clampCustomDesign, storedCustomDesign, customDesignSvg, customCardImage,
     DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil, patternFrame, PATTERN_STRENGTH_STEP, patternTileCss } = mod;
-// Size and Spacing are sliders in percent of the default: every stop each can
-// rest on, listed from the slider's own ends and step.
+// Size and Spacing are sliders from 0 to 100: every stop each can rest on,
+// listed from the slider's own ends and step.
 const stops = (min, max, step) => Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
 const PATTERN_SIZES = stops(MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP);
 const PATTERN_SPACINGS = stops(MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP);
-// Defined here, not read from the module: a size draws the tile at its share
-// of the default scale, a spacing spreads the shapes over its share of TILE.
-const SCALE = (size) => size / 100;
-const SIDE = (spacing) => Math.round(TILE * spacing / 100);
-const NORMAL = 100;
+// What a level draws, defined here from what the sliders promise, not read
+// from the module. A size level draws the whole tile at 8^((level - 25) / 100)
+// of the default drawing: 25 is the default, every step of 5 is the same 11%
+// larger, and 100 is 476%, over three times the 140% the slider used to stop
+// at. A spacing level spreads the shapes over 90% x 4.2^(level / 100) of TILE:
+// 0 is the closest every pattern still fits (the old Closer), and 100 is 378%,
+// three times the old 125% end.
+const SCALE = (size) => 8 ** ((size - 25) / 100);
+const SPREAD = (spacing) => 0.9 * 4.2 ** (spacing / 100);
+const SIDE = (spacing) => Math.round(TILE * SPREAD(spacing));
 const { themeRamp } = await import(pathToFileURL(join(root, 'src/utils/themeRamp.ts')).href);
 // The icon outlines, read from their own file: each outline as it reads inside
 // the page's data URL (double quotes become single), back to its shape's name.
 const { PATTERN_SHAPES } = await import(pathToFileURL(join(root, 'src/utils/pagePatternShapes.ts')).href);
 const OUTLINE_SHAPE = new Map(Object.entries(PATTERN_SHAPES).map(([shape, outline]) => [outline.replace(/"/g, "'").replace(/\s+/g, ' '), shape]));
 
-const PATTERNS = PAGE_PATTERN_IDS.filter((id) => id !== 'none');
+// The tiled patterns; your design is one picture with no tile (section 8).
+const PATTERNS = PAGE_PATTERN_IDS.filter((id) => id !== 'none' && id !== 'custom');
 const ICON_PATTERNS = PATTERNS.filter((id) => PAGE_PATTERNS[id].kind === 'icons');
 
 // ---------------------------------------------------------------------------
@@ -172,6 +190,25 @@ const INK = '#123456';
 // Normal's.
 const MAX_HOLE = 30;
 
+// The page asks for one spacing first, often a wide one, and the run that
+// works it out keeps every stop on its way. Asked for the widest first here,
+// each pattern's narrower stops below are those kept copies, and the check
+// that they equal a fresh run covers them.
+for (const id of ICON_PATTERNS) layoutPattern(id, MAX_PATTERN_SPACING);
+// The layouts the full count gives: `room` skips shapes and stops early only
+// where the answer cannot change. Pinned after a run that counted every
+// shape against every spot (11 Dec 2026: 8 patterns at 21 levels, none
+// different); a change to the layouts on purpose sets a new digest.
+{
+    const hash = createHash('sha256');
+    for (const id of [...ICON_PATTERNS].sort()) {
+        for (let l = MIN_PATTERN_SPACING; l <= MAX_PATTERN_SPACING; l += PATTERN_SPACING_STEP) hash.update(`${id}|${l}|${JSON.stringify(computeLayout(id, l))}\n`);
+    }
+    const digest = hash.digest('hex');
+    ok('every pattern\'s layout at every spacing is the one the full count gives',
+        digest === '0ac51d0714e90d65391e68947b4f2a38be708ae2839700e03d14166fadf6bbc5', `digest ${digest}`);
+}
+
 for (const id of ICON_PATTERNS) {
     const spec = PAGE_PATTERNS[id];
     const placedAt = {}, dotsAt = {};
@@ -229,12 +266,11 @@ for (const id of ICON_PATTERNS) {
         }
     }
     ok(`${id} · every spacing draws Closer's shapes, only moved apart`, moved.length === 0, moved.join('; '));
-    // The dots are texture: the pattern's own number on the Normal square, and
-    // as many to the same area as that Normal tile at every other spacing.
-    ok(`${id} · Normal draws every dot the pattern asks for`, dotsAt[NORMAL] === spec.dots, `${dotsAt[NORMAL]} of ${spec.dots}`);
-    const thin = PATTERN_SPACINGS.filter((s) => Math.abs(dotsAt[s] - dotsAt[NORMAL] * (SIDE(s) / TILE) ** 2) > 0.5);
-    ok(`${id} · every spacing has Normal's dots to the area`, thin.length === 0,
-        thin.map((s) => `${s}: ${dotsAt[s]} dots on ${SIDE(s)}, Normal's density gives ${(dotsAt[NORMAL] * (SIDE(s) / TILE) ** 2).toFixed(1)}`).join('; '));
+    // The dots are texture: the pattern's own number to TILE's area, and as
+    // many to the same area at every spacing.
+    const thin = PATTERN_SPACINGS.filter((s) => Math.abs(dotsAt[s] - spec.dots * (SIDE(s) / TILE) ** 2) > 0.5);
+    ok(`${id} · every spacing draws the pattern's dots to the area`, thin.length === 0,
+        thin.map((s) => `${s}: ${dotsAt[s]} dots on ${SIDE(s)}, the pattern's density gives ${(spec.dots * (SIDE(s) / TILE) ** 2).toFixed(1)}`).join('; '));
     // Spacing is a slider: one stop wider must draw every mark of the stop
     // before it, moved apart in proportion, and only add dots. Otherwise a drag
     // throws the dots somewhere new at every stop.
@@ -251,48 +287,93 @@ for (const id of ICON_PATTERNS) {
 }
 
 // Size and spacing are separate: a shape's drawn size is the size's scale
-// whatever the spacing, and Medium with Normal is the tile the page had before.
+// whatever the spacing.
 {
     const bad = [];
     for (const size of PATTERN_SIZES) {
         for (const spacing of PATTERN_SPACINGS) {
             const pxPerUnit = patternTileRem(spacing, size) * 16 / SIDE(spacing);
-            if (Math.abs(pxPerUnit - SCALE(size)) > 0.005) bad.push(`${size}/${spacing}: ${pxPerUnit.toFixed(4)} px a unit`);
+            if (Math.abs(pxPerUnit / SCALE(size) - 1) > 0.001) bad.push(`${size}/${spacing}: ${pxPerUnit.toFixed(4)} px a unit, want ${SCALE(size).toFixed(4)}`);
         }
     }
-    ok('size · a shape draws at the size\'s scale at every spacing', bad.length === 0, bad.join('; '));
-    ok('size · the defaults draw the tile at TILE / 16 rem',
-        DEFAULT_PATTERN_SIZE === NORMAL && DEFAULT_PATTERN_SPACING === NORMAL && patternTileRem(NORMAL, NORMAL) === TILE / 16,
-        `${patternTileRem(NORMAL, NORMAL)}rem`);
-    ok('size · both sliders reach below and above the default, and the default is a stop',
-        MIN_PATTERN_SIZE < NORMAL && MAX_PATTERN_SIZE > NORMAL && MIN_PATTERN_SPACING < NORMAL && MAX_PATTERN_SPACING > NORMAL
-        && PATTERN_SIZES.includes(NORMAL) && PATTERN_SPACINGS.includes(NORMAL),
-        `size ${MIN_PATTERN_SIZE}-${MAX_PATTERN_SIZE}, spacing ${MIN_PATTERN_SPACING}-${MAX_PATTERN_SPACING}`);
+    ok('size · a shape draws at the size\'s scale at every spacing', bad.length === 0, bad.slice(0, 4).join('; '));
     const sides = PATTERN_SPACINGS.filter((s) => patternSide(s) !== SIDE(s));
     ok('size · a spacing spreads the shapes over its share of TILE', sides.length === 0,
         sides.map((s) => `${s}: ${patternSide(s)} vs ${SIDE(s)}`).join('; '));
-    // A shape's drawn line is the stroke in icon units, times that shape's own
-    // scale (its size / 24, the same at every Size) and the Size's scale. So for
-    // every shape of every pattern, its line at a Size against its line at
-    // Medium is the stroke times the Size's scale against Medium's stroke.
-    const lines = PATTERN_SIZES.map((z, i) => ({ z, svg: STROKES[i], vsMedium: (STROKES[i] * SCALE(z)) / STROKES[PATTERN_SIZES.indexOf(NORMAL)] }));
+    ok('size · both sliders run from 0 to 100 in steps of 5, each default on a stop',
+        MIN_PATTERN_SIZE === 0 && MAX_PATTERN_SIZE === 100 && PATTERN_SIZE_STEP === 5
+        && MIN_PATTERN_SPACING === 0 && MAX_PATTERN_SPACING === 100 && PATTERN_SPACING_STEP === 5
+        && PATTERN_SIZES.includes(DEFAULT_PATTERN_SIZE) && PATTERN_SPACINGS.includes(DEFAULT_PATTERN_SPACING),
+        `size ${MIN_PATTERN_SIZE}-${MAX_PATTERN_SIZE} by ${PATTERN_SIZE_STEP}, spacing ${MIN_PATTERN_SPACING}-${MAX_PATTERN_SPACING} by ${PATTERN_SPACING_STEP}`);
+    // The defaults draw what the page drew before the levels, within 5%: a
+    // unit to a pixel, on a square near TILE.
+    const restSide = patternSide(DEFAULT_PATTERN_SPACING);
+    const restTile = patternTileRem(DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE) * 16;
+    ok('size · the defaults draw a unit to a pixel, on a square within 5% of TILE',
+        Math.abs(restTile - restSide) < 0.1 && Math.abs(restSide / TILE - 1) <= 0.05,
+        `${restTile.toFixed(1)} px for a ${restSide}-unit square`);
+    // The largest size and spacing are at least three times the ends the
+    // sliders had before (140% and 125%); the smallest are no larger than the
+    // old ones (75% and 90%).
+    const rest = patternTileRem(DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE);
+    const grow = patternTileRem(DEFAULT_PATTERN_SPACING, MAX_PATTERN_SIZE) / rest;
+    const shrink = patternTileRem(DEFAULT_PATTERN_SPACING, MIN_PATTERN_SIZE) / rest;
+    const widest = patternSide(MAX_PATTERN_SPACING) / TILE, closest = patternSide(MIN_PATTERN_SPACING) / TILE;
+    ok('size · the largest size and spacing are at least three times the old ends, the smallest no larger than the old ones',
+        grow >= 3 * 1.4 && widest >= 3 * 1.25 && shrink <= 0.75 && closest <= 0.9,
+        `size ${(shrink * 100).toFixed(0)}%-${(grow * 100).toFixed(0)}%, spacing ${(closest * 100).toFixed(0)}%-${(widest * 100).toFixed(0)}%`);
+    // A shape's drawn line is the stroke in icon units times the shape's own
+    // scale (the same at every size) and the size's scale. The stroke stays in
+    // the icon set's 1 to 2. Where it can follow the size, the line stays
+    // within an eighth of the default's; where it rests on a bound, the line
+    // grows with the drawing and never thins as the drawing gets larger.
+    const at = PATTERN_SIZES.indexOf(DEFAULT_PATTERN_SIZE);
+    const lines = PATTERN_SIZES.map((z, i) => ({ z, svg: STROKES[i], line: (STROKES[i] * SCALE(z)) / (STROKES[at] * SCALE(DEFAULT_PATTERN_SIZE)) }));
     ok('size · the SVG writes each size\'s stroke', lines.every((l) => l.svg === patternStroke(l.z)),
         lines.map((l) => `${l.z} ${l.svg} vs ${patternStroke(l.z)}`).join(', '));
-    ok('size · every shape\'s line stays within an eighth of its Medium width, the stroke inside the icon set\'s 1 to 2',
-        lines.every((l) => l.svg >= 1 && l.svg <= 2 && Math.abs(l.vsMedium - 1) <= 0.125),
-        lines.map((l) => `${l.z}: stroke ${l.svg}, line ${(l.vsMedium * 100).toFixed(0)}% of Medium's`).join(', '));
-    ok('size · junk sizes and spacings fall back to the defaults, out-of-range ones to the ends',
-        clampPatternSize('huge') === NORMAL && clampPatternSize(null) === NORMAL && clampPatternSize(2) === MIN_PATTERN_SIZE
-        && clampPatternSize(999) === MAX_PATTERN_SIZE && clampPatternSize('112') === 110 && clampPatternSpacing(null) === NORMAL
-        && clampPatternSpacing('far') === NORMAL && clampPatternSpacing(200) === MAX_PATTERN_SPACING && clampPatternSpacing('107') === 105
-        // Names every object answers to are not old step names.
-        && ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty'].every((name) => clampPatternSize(name) === NORMAL && clampPatternSpacing(name) === NORMAL),
-        'clampPatternSize() / clampPatternSpacing()');
-    // A size or spacing saved before they were sliders keeps its look.
-    ok('size · the three names each slider replaced read as their old look',
-        clampPatternSize('small') === 75 && clampPatternSize('medium') === 100 && clampPatternSize('large') === 140
-        && clampPatternSpacing('close') === 90 && clampPatternSpacing('normal') === 100 && clampPatternSpacing('wide') === 125,
-        `small ${clampPatternSize('small')}, large ${clampPatternSize('large')}, close ${clampPatternSpacing('close')}, wide ${clampPatternSpacing('wide')}`);
+    ok('size · the stroke stays inside the icon set\'s 1 to 2', lines.every((l) => l.svg >= 1 && l.svg <= 2),
+        lines.map((l) => `${l.z}: ${l.svg}`).join(', '));
+    const drift = lines.filter((l) => l.svg > 1 && l.svg < 2 && Math.abs(l.line - 1) > 0.125);
+    ok('size · where the stroke can follow the size, the line stays within an eighth of the default\'s', drift.length === 0,
+        drift.map((l) => `${l.z}: line ${(l.line * 100).toFixed(0)}%`).join(', '));
+    ok('size · a larger drawing never draws a thinner line, and the smallest keeps two thirds of the default\'s',
+        lines.every((l, i) => i === 0 || l.line >= lines[i - 1].line * 0.99) && lines[0].line >= 2 / 3,
+        lines.map((l) => `${l.z}: ${(l.line * 100).toFixed(0)}%`).join(', '));
+    ok('size · a level off the track lands on the nearest stop, one that is no number on the default',
+        clampSizeLevel(-5) === 0 && clampSizeLevel(999) === 100 && clampSizeLevel(37) === 35 && clampSizeLevel(38) === 40
+        && clampSizeLevel(NaN) === DEFAULT_PATTERN_SIZE && clampSpacingLevel(Infinity) === DEFAULT_PATTERN_SPACING && clampSpacingLevel(12.4) === 10,
+        'clampSizeLevel() / clampSpacingLevel()');
+    // The row keeps the percent a level draws, so a row means one drawing to
+    // every version: each stop is saved as its whole percent and read back as
+    // itself.
+    const roundTrip = [
+        ...PATTERN_SIZES.filter((z) => Number(storedPatternSize(z)) !== Math.round(SCALE(z) * 100) || patternSizeLevel(storedPatternSize(z)) !== z)
+            .map((z) => `size ${z}: row ${storedPatternSize(z)}, read as ${patternSizeLevel(storedPatternSize(z))}`),
+        ...PATTERN_SPACINGS.filter((sp) => Number(storedPatternSpacing(sp)) !== Math.round(SPREAD(sp) * 100) || patternSpacingLevel(storedPatternSpacing(sp)) !== sp)
+            .map((sp) => `spacing ${sp}: row ${storedPatternSpacing(sp)}, read as ${patternSpacingLevel(storedPatternSpacing(sp))}`),
+    ];
+    ok('size · every stop is saved as the percent it draws and read back as itself', roundTrip.length === 0, roundTrip.slice(0, 4).join('; '));
+    // A row saved before the levels holds a percent (75 to 140, 90 to 125) or
+    // a step name, and reads as the stop whose drawing is nearest; the old
+    // default (100, "medium", "normal") reads as the default, as no row does.
+    ok('size · a row saved at the old default reads as the default, never the stop beside it',
+        ['100', 100, 'medium'].every((v) => patternSizeLevel(v) === DEFAULT_PATTERN_SIZE)
+        && ['100', 100, 'normal'].every((v) => patternSpacingLevel(v) === DEFAULT_PATTERN_SPACING)
+        && !PATTERN_SPACINGS.some((sp) => storedPatternSpacing(sp) === '100'),
+        `spacing 100 reads as ${patternSpacingLevel('100')}, the default is ${DEFAULT_PATTERN_SPACING}`);
+    const nearest = (want, levels, pct) => levels.reduce((best, l) => (Math.abs(Math.log(pct(l) / want)) < Math.abs(Math.log(pct(best) / want)) ? l : best));
+    const older = [
+        ...stops(75, 140, 5).map((pc) => [String(pc), pc, 'size']), ['small', 75, 'size'], ['medium', 100, 'size'], ['large', 140, 'size'],
+        ...stops(90, 125, 5).filter((pc) => pc !== 100).map((pc) => [String(pc), pc, 'spacing']), ['close', 90, 'spacing'], ['wide', 125, 'spacing'],
+    ].filter(([row, pc, axis]) => (axis === 'size'
+        ? patternSizeLevel(row) !== nearest(pc, PATTERN_SIZES, (z) => SCALE(z) * 100)
+        : patternSpacingLevel(row) !== nearest(pc, PATTERN_SPACINGS, (sp) => SPREAD(sp) * 100)));
+    ok('size · a row from before the levels reads as the stop nearest what it drew', older.length === 0,
+        older.map(([row, , axis]) => `${axis} ${row}`).join(', '));
+    ok('size · a row that holds no size or spacing reads as the default',
+        [null, undefined, '', 'huge', '0', '-20', {}, 'constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty']
+            .every((v) => patternSizeLevel(v) === DEFAULT_PATTERN_SIZE && patternSpacingLevel(v) === DEFAULT_PATTERN_SPACING),
+        'patternSizeLevel() / patternSpacingLevel()');
 }
 
 // What the page is given: the CSS image itself, decoded, for every size and
@@ -358,11 +439,13 @@ for (const spacing of PATTERN_SPACINGS) {
     // Ten rows of ten, each row's dots a step apart, every other row moved half
     // a step: the positions are listed here from that definition and must be
     // the ones drawn, so ten dots on one spot or an unshifted row both fail.
+    // The SVG writes hundredths, so a spot is the one wanted within half of one
+    // (a quarter step can end in a 5 that rounds either way).
     const key = ([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`;
-    const want = new Set();
-    for (let r = 0; r < 10; r++) for (let c = 0; c < 10; c++) want.add(key([(c + (r % 2 ? 0.75 : 0.25)) * step, (r + 0.5) * step]));
+    const want = [];
+    for (let r = 0; r < 10; r++) for (let c = 0; c < 10; c++) want.push([(c + (r % 2 ? 0.75 : 0.25)) * step, (r + 0.5) * step]);
     const drawn = new Set(marks.map(key));
-    const stray = [...drawn].filter((k) => !want.has(k));
+    const stray = marks.filter(([x, y]) => !want.some(([wx, wy]) => Math.abs(wx - x) <= 0.0051 && Math.abs(wy - y) <= 0.0051)).map(key);
     ok(`dots · ${spacing} · ten distinct dots a row, every other row half a step over`,
         drawn.size === 100 && stray.length === 0, `${drawn.size} distinct spots, off the grid: ${stray.slice(0, 3).join('; ')}`);
     const rows = [...new Set(marks.map(([, y]) => y))].length;
@@ -372,7 +455,13 @@ for (const spacing of PATTERN_SPACINGS) {
 // ---------------------------------------------------------------------------
 // 4. Small and well-formed.
 // ---------------------------------------------------------------------------
-const MAX_URL = 12_000;
+// The widest spacing's tile holds a few hundred dots (as many to the area as
+// the default's), so a tile runs to tens of KB there: Night sky's 36.5 KB is
+// the largest. Dragging Spacing across that end drew frames as fast as across
+// the closest end (median 6.1 ms, 95th percentile 6.2 ms both, headless Edge at
+// 1440x900); the bound is that size with a little room, so a change that
+// doubles the markup still fails here.
+const MAX_URL = 40_000;
 for (const id of PATTERNS) {
     for (const mode of ['light', 'dark']) {
         let largest = 0, at = '';
@@ -412,7 +501,7 @@ ok('control · a # survives the trip through the data URL', (() => {
     const bad = [];
     let largest = 0;
     for (const id of PATTERNS) {
-        for (const [spacing, size, rootPx] of [[NORMAL, NORMAL, 16], [MIN_PATTERN_SPACING, MAX_PATTERN_SIZE, 25.6], [MAX_PATTERN_SPACING, MIN_PATTERN_SIZE, 16]]) {
+        for (const [spacing, size, rootPx] of [[DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, 16], [MIN_PATTERN_SPACING, MAX_PATTERN_SIZE, 25.6], [MAX_PATTERN_SPACING, MIN_PATTERN_SIZE, 16]]) {
             const at = `${id} ${size}/${spacing} at ${rootPx}px`;
             const image = pagePatternImage(id, 'dark', '#bbf7d0', MAX_PATTERN_STRENGTH, spacing, size, { mode: 'gradient', solid: '#000000', corners }, rootPx) ?? '';
             largest = Math.max(largest, image.length);
@@ -422,8 +511,9 @@ ok('control · a # survives the trip through the data URL', (() => {
             const head = svg.slice(0, svg.indexOf('>') + 1);
             if (!head.startsWith('<svg ') || /viewBox|width=|height=/.test(head)) { bad.push(`${at}: the picture sets its own size (${head}), so it does not stretch to the canvas`); continue; }
             const cell = /<pattern id='pt' patternUnits='userSpaceOnUse' x='50%' y='0' width='([\d.]+)' height='([\d.]+)'>/.exec(svg);
+            // The cell is whole pixels of a tile kept in hundredths of a rem.
             const want = SIDE(spacing) * SCALE(size) / 16 * rootPx;
-            if (!cell || cell[1] !== cell[2] || Math.abs(Number(cell[1]) - want) > 0.5) { bad.push(`${at}: the cell is ${cell?.[1]} px, the CSS tile ${want.toFixed(2)}`); continue; }
+            if (!cell || cell[1] !== cell[2] || Math.abs(Number(cell[1]) - want) > 0.5 + 0.005 * rootPx) { bad.push(`${at}: the cell is ${cell?.[1]} px, the CSS tile ${want.toFixed(2)}`); continue; }
             const shift = [...svg.matchAll(/<use href='#tile' x='([-\d.]+)'\/>/g)].map((m) => Number(m[1]));
             if (shift.length !== 2 || Math.abs(shift[0] + SIDE(spacing) / 2) > 0.01 || Math.abs(shift[1] - SIDE(spacing) / 2) > 0.01) {
                 bad.push(`${at}: the tile is not moved half a tile each way (${shift.join(', ')})`);
@@ -453,7 +543,7 @@ ok('control · a # survives the trip through the data URL', (() => {
     const solidBad = [];
     for (const id of PATTERNS) {
         for (const mode of ['light', 'dark']) {
-            const image = pagePatternImage(id, mode, '#bbf7d0', MAX_PATTERN_STRENGTH, NORMAL, NORMAL, { mode: 'solid', solid: '#de7373', corners }) ?? '';
+            const image = pagePatternImage(id, mode, '#bbf7d0', MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, { mode: 'solid', solid: '#de7373', corners }) ?? '';
             let svg = '';
             try { svg = decodeURIComponent(/^url\("data:image\/svg\+xml,(.*)"\)$/.exec(image)?.[1] ?? ''); } catch { }
             const pageInk = patternInk(mode, '#bbf7d0', MAX_PATTERN_STRENGTH).ink.toLowerCase();
@@ -614,12 +704,19 @@ ok('schema · both rows are client-writable and kept per device like the interfa
     SETTINGS.page_pattern?.writable === 'client' && SETTINGS.page_pattern_strength?.writable === 'client'
     && settingScope('page_pattern') === settingScope('ui_scale') && settingScope('page_pattern_strength') === settingScope('ui_scale'),
     `scopes: ${settingScope('page_pattern')}, ${settingScope('page_pattern_strength')} (ui_scale: ${settingScope('ui_scale')})`);
-ok('schema · page_pattern_size and page_pattern_spacing take the sliders\' range and nothing past it',
-    PATTERN_SIZES.every((z) => accepts('page_pattern_size', String(z))) && !accepts('page_pattern_size', 'huge') && !accepts('page_pattern_size', '')
-    && !accepts('page_pattern_size', String(MIN_PATTERN_SIZE - 1)) && !accepts('page_pattern_size', String(MAX_PATTERN_SIZE + 1))
-    && PATTERN_SPACINGS.every((s) => accepts('page_pattern_spacing', String(s))) && !accepts('page_pattern_spacing', 'far') && !accepts('page_pattern_spacing', '')
-    && !accepts('page_pattern_spacing', String(MIN_PATTERN_SPACING - 1)) && !accepts('page_pattern_spacing', String(MAX_PATTERN_SPACING + 1)),
-    'validators and the sliders\' ends disagree');
+// The rows hold the percent a level draws: the server takes the whole range
+// the levels reach, which holds every row saved before them (75 to 140 and 90
+// to 125), and nothing past it.
+{
+    const takes = (key, range, levels, stored, older, word) =>
+        levels.every((l) => accepts(key, stored(l))) && older.every((pc) => accepts(key, String(pc)))
+        && accepts(key, String(range[0])) && accepts(key, String(range[1]))
+        && !accepts(key, String(range[0] - 1)) && !accepts(key, String(range[1] + 1)) && !accepts(key, word) && !accepts(key, '');
+    ok('schema · page_pattern_size and page_pattern_spacing take every stop\'s percent and older rows, and nothing past the ends',
+        takes('page_pattern_size', PATTERN_SIZE_PERCENT_RANGE, PATTERN_SIZES, storedPatternSize, stops(75, 140, 5), 'huge')
+        && takes('page_pattern_spacing', PATTERN_SPACING_PERCENT_RANGE, PATTERN_SPACINGS, storedPatternSpacing, stops(90, 125, 5), 'far'),
+        `size ${PATTERN_SIZE_PERCENT_RANGE.join('-')}, spacing ${PATTERN_SPACING_PERCENT_RANGE.join('-')}`);
+}
 {
     const colour = (o) => JSON.stringify({ ...DEFAULT_PATTERN_COLOUR, ...o });
     ok('schema · page_pattern_colour takes the three choices with their colours, and nothing else',
@@ -630,9 +727,9 @@ ok('schema · page_pattern_size and page_pattern_spacing take the sliders\' rang
         && !accepts('page_pattern_colour', colour({ extra: 1 })) && !accepts('page_pattern_colour', '[]') && !accepts('page_pattern_colour', '{'),
         'the validator lets through a shape pagePattern.ts does not write');
 }
-ok('schema · size, spacing and colour are client-writable and kept per device',
-    ['page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour'].every((key) => SETTINGS[key]?.writable === 'client' && settingScope(key) === settingScope('ui_scale')),
-    `scopes: ${settingScope('page_pattern_size')}, ${settingScope('page_pattern_spacing')}, ${settingScope('page_pattern_colour')}`);
+ok('schema · size, spacing, colour and your design are client-writable and kept per device',
+    ['page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour', 'page_pattern_custom'].every((key) => SETTINGS[key]?.writable === 'client' && settingScope(key) === settingScope('ui_scale')),
+    `scopes: ${settingScope('page_pattern_size')}, ${settingScope('page_pattern_spacing')}, ${settingScope('page_pattern_colour')}, ${settingScope('page_pattern_custom')}`);
 {
     // What the store reads back: a saved choice whole, junk as the default.
     const solid = clampPatternColour(JSON.stringify({ mode: 'solid', solid: '#de7373', corners: DEFAULT_PATTERN_COLOUR.corners }));
@@ -643,6 +740,140 @@ ok('schema · size, spacing and colour are client-writable and kept per device',
         && halfBad.mode === 'gradient' && halfBad.solid === DEFAULT_PATTERN_COLOUR.solid
         && halfBad.corners.join() === ['#111111', DEFAULT_PATTERN_COLOUR.corners[1], '#333333', '#444444'].join(),
         JSON.stringify({ solid, halfBad }));
+}
+
+// ---------------------------------------------------------------------------
+// 8. Your design: shapes placed on the page by hand, kept in their own row.
+// ---------------------------------------------------------------------------
+{
+    const placed = { marks: [
+        { shape: 'leaf', x: 0.1, y: 0.2, size: 0.1, turn: 30, colour: null },
+        { shape: 'dot', x: 0.9, y: 0.5, size: 0.03, turn: 0, colour: '#DE7373' },
+        { shape: 'tree-palm', x: 0.5, y: 1.05, size: 0.3, turn: -45, colour: null },
+    ] };
+    const row = storedCustomDesign(placed);
+    const back = clampCustomDesign(row);
+    ok('design · a design reads back from its row as it was placed, a colour in lower case',
+        back.marks.length === 3 && back.marks.every((m, i) => ['shape', 'x', 'y', 'size', 'turn'].every((f) => m[f] === placed.marks[i][f]))
+        && back.marks[0].colour === null && back.marks[1].colour === '#de7373' && storedCustomDesign(back) === row,
+        row);
+    const wild = clampCustomDesign(JSON.stringify({ v: 1, m: [
+        ['leaf', -3, 9, 5, 190], ['leaf', 0.5, 0.5, 0, -900], ['no-such-shape', 0.5, 0.5, 0.1, 0], ['leaf', 'x', 0.5, 0.1, 0], 'junk',
+        ['leaf', 0.5, 0.5, 0.1, 0, 'red'],
+    ] }));
+    const [far, tiny, named] = wild.marks;
+    ok('design · a mark off the page, too large, too small or turned past half a turn is held to the ranges; one it cannot read is left out',
+        wild.marks.length === 3 && far.x === -CUSTOM_BLEED && far.y === 1 + CUSTOM_BLEED && far.size === CUSTOM_SIZE_MAX && far.turn === -170
+        && tiny.size === CUSTOM_SIZE_MIN && tiny.turn === 180 && named.colour === null,
+        JSON.stringify(wild.marks));
+    ok('design · junk is an empty design, and no design holds more than the most',
+        clampCustomDesign('{').marks.length === 0 && clampCustomDesign(null).marks.length === 0 && clampCustomDesign({ m: 'x' }).marks.length === 0
+        // Another version's row is not read as this one's.
+        && clampCustomDesign(JSON.stringify({ v: 2, m: [['leaf', 0.5, 0.5, 0.1, 0]] })).marks.length === 0
+        && clampCustomDesign({ m: [['leaf', 0.5, 0.5, 0.1, 0]] }).marks.length === 0
+        && clampCustomDesign(JSON.stringify({ v: 1, m: Array.from({ length: MAX_CUSTOM_MARKS + 9 }, () => ['dot', 0.5, 0.5, 0.05, 0]) })).marks.length === MAX_CUSTOM_MARKS,
+        'clampCustomDesign()');
+
+    // The shapes the editor offers: each drawable, named, offered once, and no
+    // two with one name (two buttons a screen reader cannot tell apart).
+    const offered = CUSTOM_SHAPE_GROUPS.flatMap((g) => g.shapes);
+    const unnamed = offered.filter((sh) => !isCustomShape(sh) || !CUSTOM_SHAPE_NAMES[sh]);
+    ok('design · every shape the editor offers can be drawn and has a name, and none is offered twice',
+        unnamed.length === 0 && new Set(offered).size === offered.length && Object.keys(CUSTOM_SHAPE_NAMES).every((sh) => offered.includes(sh)),
+        unnamed.length ? `not drawable or unnamed: ${unnamed.join(', ')}` : `${offered.length} offered, ${new Set(offered).size} different`);
+    const names = Object.values(CUSTOM_SHAPE_NAMES);
+    ok('design · no two shapes share a name', new Set(names).size === names.length,
+        names.filter((n, i) => names.indexOf(n) !== i).join(', '));
+
+    // The picture: one SVG with no size of its own, so it stretches to the
+    // canvas; each mark a box its size in percent of both sides, centred where
+    // it was put, its 24-unit drawing turned about its middle, in its own
+    // colour or the page's shade.
+    const svg = customDesignSvg(back, '#123456', 0.3);
+    const head = svg.slice(0, svg.indexOf('>') + 1);
+    const boxes = [...svg.matchAll(/<svg x="([-\d.]+)%" y="([-\d.]+)%" width="([\d.]+)%" height="([\d.]+)%" viewBox="0 0 24 24" overflow="visible">(.*?)<\/svg>/g)];
+    const wrong = back.marks.map((m, i) => {
+        const b = boxes[i];
+        if (!b) return `mark ${i}: no box`;
+        const [x, y, w, h] = b.slice(1, 5).map(Number);
+        if (Math.abs(x + w / 2 - m.x * 100) > 0.02 || Math.abs(y + h / 2 - m.y * 100) > 0.02 || Math.abs(w - m.size * 100) > 0.01 || w !== h) {
+            return `mark ${i}: box ${b.slice(1, 5).join(' ')}`;
+        }
+        const ink = m.colour ?? '#123456';
+        const drawn = m.shape === 'dot' ? b[5].includes(`fill="${ink}"`) : b[5].includes(`rotate(${m.turn} 12 12)`) && b[5].includes(`stroke="${ink}"`);
+        return drawn ? null : `mark ${i}: not in ${ink} or not turned ${m.turn}`;
+    }).filter(Boolean);
+    ok('design · one canvas-sized picture, each mark centred where it was put, at its size, turned, in its colour',
+        head === '<svg xmlns="http://www.w3.org/2000/svg">' && boxes.length === back.marks.length && wrong.length === 0,
+        wrong.join('; ') || head);
+    const pageImage = pagePatternImage('custom', 'light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back);
+    let decoded = '';
+    try { decoded = decodeURIComponent(/^url\("data:image\/svg\+xml,(.*)"\)$/.exec(pageImage ?? '')?.[1] ?? ''); } catch { }
+    const { ink, opacity } = patternInk('light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH);
+    ok('design · the page draws it in the page\'s shade at the strength\'s opacity, and an empty design draws nothing',
+        decoded === customDesignSvg(back, ink, opacity).replace(/"/g, "'").replace(/\s+/g, ' ')
+        && pagePatternImage('custom', 'light', '#bbf7d0', 50, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, EMPTY_CUSTOM_DESIGN) === null,
+        decoded.slice(0, 120) || 'not a url("data:image/svg+xml,...") value');
+
+    // The fullest design: as many marks as it may hold, as many different
+    // shapes as there are, each its own colour, at the largest size.
+    const shapesOnly = offered.filter((sh) => sh !== 'dot');
+    const fullest = clampCustomDesign(storedCustomDesign({ marks: Array.from({ length: MAX_CUSTOM_MARKS }, (_, i) => ({
+        shape: shapesOnly[i % shapesOnly.length], x: (i % 10) / 9, y: Math.floor(i / 10) / 5, size: CUSTOM_SIZE_MAX, turn: -179 + i * 6,
+        colour: `#${(0x100000 + i * 40503).toString(16).slice(-6)}`,
+    })) }));
+    const fullestRow = storedCustomDesign(fullest);
+    const picture = pagePatternImage('custom', 'dark', '#bbf7d0', MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, fullest) ?? '';
+    ok('design · the fullest design is a row the server takes and a picture under 64 KB',
+        accepts('page_pattern_custom', fullestRow) && picture.length > 0 && picture.length <= 64_000,
+        `row ${fullestRow.length} characters, picture ${picture.length}`);
+    {
+        const r = (m, extra = {}) => JSON.stringify({ v: 1, m, ...extra });
+        ok('schema · page_pattern_custom takes the designs the client writes, and nothing else',
+            accepts('page_pattern_custom', row) && accepts('page_pattern_custom', storedCustomDesign(EMPTY_CUSTOM_DESIGN))
+            && !accepts('page_pattern_custom', JSON.stringify({ v: 2, m: [] })) && !accepts('page_pattern_custom', r([], { x: 1 }))
+            && !accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.1, 0, 'red']])) && !accepts('page_pattern_custom', r([['<b>', 0.5, 0.5, 0.1, 0]]))
+            && !accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.9, 0]])) && !accepts('page_pattern_custom', r([['leaf', 2, 0.5, 0.1, 0]]))
+            && !accepts('page_pattern_custom', r(Array.from({ length: MAX_CUSTOM_MARKS + 1 }, () => ['leaf', 0.5, 0.5, 0.1, 0])))
+            && !accepts('page_pattern_custom', '{') && !accepts('page_pattern_custom', '[]'),
+            'the validator and storedCustomDesign() disagree');
+    }
+
+    // The Settings card is the page at a few rem: each mark grown to read
+    // there and pulled in from the card's edges, so one on the page's edge is
+    // drawn whole.
+    const edges = { marks: [0, 1].flatMap((x) => [0, 1].map((y) => ({ shape: 'leaf', x, y, size: 0.03, turn: 0, colour: null }))) };
+    let card = '';
+    try { card = decodeURIComponent(/^url\("data:image\/svg\+xml,(.*)"\)$/.exec(customCardImage('light', '#bbf7d0', 50, edges, 88) ?? '')?.[1] ?? ''); } catch { }
+    const cardBoxes = [...card.matchAll(/<svg x='([-\d.]+)%' y='([-\d.]+)%' width='([\d.]+)%' height='([\d.]+)%'/g)].map((m) => m.slice(1).map(Number));
+    ok('design · the card grows each mark and draws one on the page\'s edge whole, and draws nothing for an empty design',
+        cardBoxes.length === 4 && cardBoxes.every(([x, y, w]) => w >= 10 && x >= 0 && y >= 0 && x + w <= 100 && y + w <= 100)
+        && customCardImage('light', '#bbf7d0', 50, EMPTY_CUSTOM_DESIGN, 88) === null,
+        JSON.stringify(cardBoxes));
+
+    // The veils read past every colour a design draws in: in the page's shade
+    // it keeps the column's veil; all in one colour, that colour's veils; a mix
+    // needs at least what each of its colours needs.
+    const shade = { marks: [{ shape: 'leaf', x: 0.1, y: 0.1, size: 0.1, turn: 0, colour: null }] };
+    const red = { marks: [{ ...shade.marks[0], colour: '#ef4444' }] };
+    const mixed = { marks: [...shade.marks, ...red.marks] };
+    const solidRed = { ...DEFAULT_PATTERN_COLOUR, mode: 'solid', solid: '#ef4444' };
+    const veilBad = [];
+    for (const mode of ['light', 'dark']) {
+        for (const strength of [MIN_PATTERN_STRENGTH, DEFAULT_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH]) {
+            const v = (fn, colour, design) => fn(mode, '#bbf7d0', strength, colour, design);
+            if (v(laneVeil, DEFAULT_PATTERN_COLOUR, shade) !== LANE_VEIL[mode] || v(narrowVeil, DEFAULT_PATTERN_COLOUR, shade) !== v(narrowVeil, DEFAULT_PATTERN_COLOUR)) veilBad.push(`${mode} ${strength}: page shade`);
+            if (v(laneVeil, DEFAULT_PATTERN_COLOUR, red) !== v(laneVeil, solidRed) || v(narrowVeil, DEFAULT_PATTERN_COLOUR, red) !== v(narrowVeil, solidRed)) veilBad.push(`${mode} ${strength}: one colour`);
+            if (v(laneVeil, DEFAULT_PATTERN_COLOUR, mixed) < v(laneVeil, solidRed)
+                || v(narrowVeil, DEFAULT_PATTERN_COLOUR, mixed) < Math.max(v(narrowVeil, solidRed), v(narrowVeil, DEFAULT_PATTERN_COLOUR))) veilBad.push(`${mode} ${strength}: a mix`);
+        }
+    }
+    ok('design · the veils read past every colour the design draws in', veilBad.length === 0, veilBad.join('; '));
+    const frame = patternFrame('custom', 'dark', '#bbf7d0', 50, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back);
+    ok('design · a glide frame at a stop is the resting picture and veils',
+        frame.image === pagePatternImage('custom', 'dark', '#bbf7d0', 50, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back)
+        && frame.narrow === narrowVeil('dark', '#bbf7d0', 50, DEFAULT_PATTERN_COLOUR, back) && frame.lane === laneVeil('dark', '#bbf7d0', 50, DEFAULT_PATTERN_COLOUR, back),
+        'patternFrame(custom) and the page at rest disagree');
 }
 
 const CSS = read('src/index.css');
@@ -805,6 +1036,8 @@ const bootRun = (cache, systemDark = false) => {
         gradient.join('|') === '100% 100%|no-repeat|0 0' && same.whole.every((v) => v === undefined)
         && bootRun({ ...base, pagePatternColour: { mode: 'solid' } }, false).whole.every((v) => v === undefined),
         `gradient ${gradient.join(', ')}; tile ${same.whole.join(', ')}`);
+    const design = bootRun({ ...base, pagePatternId: 'custom', pagePatternWhole: true }, false).whole;
+    ok('boot · your design is laid over the whole canvas too', design.join('|') === '100% 100%|no-repeat|0 0', `design ${design.join(', ')}`);
     const fixed = bootRun({ ...base, themeChoice: 'light' }, true);
     ok('boot · a fixed light theme keeps the light pattern on a dark system', fixed.image === light, 'swapped when it should not');
     const none = bootRun({ ...base, pagePattern: null, otherPagePattern: null }, false);
@@ -824,7 +1057,8 @@ ok('store · Higher contrast paints and caches no pattern',
         pagePattern: /\bpagePattern: image,/, otherPagePattern: /\botherPagePattern: choice === 'system' \? imageFor\(other\)/,
         pageVeilNarrow: /\bpageVeilNarrow: veil,/, otherPageVeilNarrow: /\botherPageVeilNarrow: [^\n]*narrowVeil\(other, /,
         pagePatternTileRem: /\bpagePatternTileRem: tileRem,/, pagePatternId: /\bpagePatternId: id,/,
-        pagePatternSize: /\bpagePatternSize: size,/, pagePatternSpacing: /\bpagePatternSpacing: spacing,/,
+        pagePatternSize: /\bpagePatternSize: storedPatternSize\(size\),/, pagePatternSpacing: /\bpagePatternSpacing: storedPatternSpacing\(spacing\),/,
+        pagePatternCustom: /\bpagePatternCustom: storedCustomDesign\(custom\),/, pagePatternWhole: /\bpagePatternWhole: whole,/,
         pageVeilLane: /\bpageVeilLane: lane,/, otherPageVeilLane: /\botherPageVeilLane: [^\n]*laneVeil\(other, /,
         pagePatternColour: /\bpagePatternColour: colour,/,
     };
@@ -832,14 +1066,23 @@ ok('store · Higher contrast paints and caches no pattern',
     ok('boot · the store caches the pattern under the names the boot script reads', missing.length === 0,
         `store.ts applyPagePatternToDom no longer writes ${missing.join(' / ')}`);
     const reads = ['t.pagePattern', 't.otherPagePattern', 't.pageVeilNarrow', 't.otherPageVeilNarrow', 't.pagePatternTileRem', 't.pagePatternId',
-        't.pageVeilLane', 't.otherPageVeilLane', 't.pagePatternColour'];
+        't.pageVeilLane', 't.otherPageVeilLane', 't.pagePatternColour', 't.pagePatternWhole'];
     const unread = reads.filter((r) => !BOOT.includes(r));
     ok('boot · the boot script reads every name the store caches for it', unread.length === 0, `not read: ${unread.join(', ')}`);
-    ok('store · the size and spacing the cache holds are read back on start',
-        /size: clampPatternSize\(cache\.pagePatternSize\)/.test(STORE) && /spacing: clampPatternSpacing\(cache\.pagePatternSpacing\)/.test(STORE),
-        'pagePatternPref no longer starts from the cached size / spacing');
+    ok('store · the size, spacing and design the cache holds are read back on start',
+        /size: patternSizeLevel\(cache\.pagePatternSize\)/.test(STORE) && /spacing: patternSpacingLevel\(cache\.pagePatternSpacing\)/.test(STORE)
+        && /custom: clampCustomDesign\(cache\.pagePatternCustom\)/.test(STORE),
+        'pagePatternPref no longer starts from the cached size / spacing / design');
+    ok('store · your design is its own row, read on load, and kept while another pattern is chosen',
+        /clampCustomDesign\(settings\.page_pattern_custom\)/.test(STORE)
+        && /saveSetting\(get, 'page_pattern_custom', storedCustomDesign\(value\)/.test(STORE)
+        && !(/setPagePattern: async[\s\S]*?\n    \},/.exec(STORE)?.[0] ?? 'patternCustom').includes('patternCustom'),
+        'the design is not read on load, not saved to its row, or touched by choosing a pattern');
+    ok('store · a gradient and your design are one canvas-sized picture, cached as such for the boot script',
+        /const whole = id === 'custom' \|\| colour\.mode === 'gradient';/.test(STORE),
+        'applyPagePatternToDom no longer lays your design over the whole canvas');
     ok('store · the drawn tile and the cached tile size come from one size and spacing',
-        /pagePatternImage\(id, mode, tint, strength, spacing, size, colour, rootPx\)/.test(STORE) && /const tileRem = patternTileRem\(spacing, size\);/.test(STORE)
+        /pagePatternImage\(id, mode, tint, strength, spacing, size, colour, rootPx, custom\)/.test(STORE) && /const tileRem = patternTileRem\(spacing, size\);/.test(STORE)
         && /setProperty\('--page-pattern-size', patternTileCss\(tileRem, rootPx, window\.devicePixelRatio\)\)/.test(STORE),
         'applyPagePatternToDom draws the tile at one size and sizes it at another');
 }
@@ -859,7 +1102,7 @@ ok('store · Higher contrast paints and caches no pattern',
     for (const id of ['leaves', 'dots']) {
         for (const colour of COLOURS) {
             for (const mode of ['light', 'dark']) {
-                for (const [strength, spacing, size] of [[MIN_PATTERN_STRENGTH, MIN_PATTERN_SPACING, MIN_PATTERN_SIZE], [55, 105, 115], [MAX_PATTERN_STRENGTH, MAX_PATTERN_SPACING, MAX_PATTERN_SIZE]]) {
+                for (const [strength, spacing, size] of [[MIN_PATTERN_STRENGTH, MIN_PATTERN_SPACING, MIN_PATTERN_SIZE], [55, 45, 65], [MAX_PATTERN_STRENGTH, MAX_PATTERN_SPACING, MAX_PATTERN_SIZE]]) {
                     const f = patternFrame(id, mode, '#bbf7d0', strength, spacing, size, colour, 16);
                     const at = `${id} ${colour.mode} ${mode} ${strength}/${spacing}/${size}`;
                     if (f.image !== pagePatternImage(id, mode, '#bbf7d0', strength, spacing, size, colour, 16)) off.push(`${at}: picture`);
@@ -876,15 +1119,21 @@ ok('store · Higher contrast paints and caches no pattern',
     const sweep = (min, max, n = 140) => Array.from({ length: n + 1 }, (_, i) => min + (max - min) * i / n);
     const tile = (spacing, size) => patternFrame('leaves', 'dark', '#bbf7d0', 50, spacing, size, DEFAULT_PATTERN_COLOUR, 16).tileRem;
     const rising = (xs) => xs.every((x, i) => i === 0 || x >= xs[i - 1]);
-    const bySpacing = sweep(MIN_PATTERN_SPACING, MAX_PATTERN_SPACING).map((v) => tile(v, 100));
-    const bySize = sweep(MIN_PATTERN_SIZE, MAX_PATTERN_SIZE).map((v) => tile(100, v));
-    ok('glide · the tile only grows as spacing or size rises, with no step bigger than a stop',
+    const bySpacing = sweep(MIN_PATTERN_SPACING, MAX_PATTERN_SPACING).map((v) => tile(v, DEFAULT_PATTERN_SIZE));
+    const bySize = sweep(MIN_PATTERN_SIZE, MAX_PATTERN_SIZE).map((v) => tile(DEFAULT_PATTERN_SPACING, v));
+    // A step is a ratio: a size stop draws the tile the same share larger
+    // anywhere on the track, so a frame's step is held to half the smallest
+    // stop's share.
+    const maxRatio = (xs) => Math.max(...xs.slice(1).map((x, i) => x / xs[i]));
+    const stopRatio = (xs) => Math.min(...xs.slice(1).map((x, i) => x / xs[i]));
+    const spacingStops = PATTERN_SPACINGS.map((sp) => patternTileRem(sp, DEFAULT_PATTERN_SIZE));
+    const sizeStops = PATTERN_SIZES.map((z) => patternTileRem(DEFAULT_PATTERN_SPACING, z));
+    ok('glide · the tile only grows as spacing or size rises, with no step bigger than half a stop',
         rising(bySpacing) && rising(bySize)
-        && Math.max(...bySpacing.slice(1).map((x, i) => x - bySpacing[i])) < (patternTileRem(MIN_PATTERN_SPACING + PATTERN_SPACING_STEP, 100) - patternTileRem(MIN_PATTERN_SPACING, 100)) / 2
-        && Math.max(...bySize.slice(1).map((x, i) => x - bySize[i])) < (patternTileRem(100, MIN_PATTERN_SIZE + PATTERN_SIZE_STEP) - patternTileRem(100, MIN_PATTERN_SIZE)) / 2,
-        `spacing ${bySpacing.slice(0, 4).join(', ')}…; size ${bySize.slice(0, 4).join(', ')}…`);
+        && maxRatio(bySpacing) < Math.sqrt(stopRatio(spacingStops)) && maxRatio(bySize) < Math.sqrt(stopRatio(sizeStops)),
+        `largest frame step x${maxRatio(bySpacing).toFixed(4)} (spacing), x${maxRatio(bySize).toFixed(4)} (size); a stop x${stopRatio(spacingStops).toFixed(4)}, x${stopRatio(sizeStops).toFixed(4)}`);
     const frameSvg = (...args) => decodeURIComponent(patternFrame(...args).image.slice('url("data:image/svg+xml,'.length, -2)).replace(/'/g, '"');
-    const opacityOf = (strength) => Number(/<g fill="none"[^>]* opacity="([\d.]+)"/.exec(frameSvg('leaves', 'dark', '#bbf7d0', strength, 100, 100, DEFAULT_PATTERN_COLOUR, 16))?.[1]);
+    const opacityOf = (strength) => Number(/<g fill="none"[^>]* opacity="([\d.]+)"/.exec(frameSvg('leaves', 'dark', '#bbf7d0', strength, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16))?.[1]);
     const inks = sweep(MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, 180).map(opacityOf);
     ok('glide · the ink deepens steadily with strength, between stops too',
         rising(inks) && new Set(inks).size > STRENGTHS.length && Math.max(...inks.slice(1).map((x, i) => x - inks[i])) <= 0.011,
@@ -898,7 +1147,7 @@ ok('store · Higher contrast paints and caches no pattern',
     for (const id of ICON_PATTERNS) {
         for (let lo = MIN_PATTERN_SPACING; lo < MAX_PATTERN_SPACING; lo += PATTERN_SPACING_STEP) {
             const hi = lo + PATTERN_SPACING_STEP;
-            const svgAt = (v) => frameSvg(id, 'dark', '#bbf7d0', 50, v, 100, DEFAULT_PATTERN_COLOUR, 16);
+            const svgAt = (v) => frameSvg(id, 'dark', '#bbf7d0', 50, v, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16);
             const full = (svg) => marksOf(svg.replace(/<[^>]* opacity="0?\.\d+"\/>/g, ''));
             const startMarks = full(svgAt(lo + 0.01)), endMarks = marksOf(svgAt(hi - 0.01));
             if (!near(startMarks, marksOf(patternSvg(id, INK, 0.3, lo)))) jumps.push(`${id} ${lo}→: leaves ${lo} with a jump`);
@@ -936,9 +1185,14 @@ ok('store · Higher contrast paints and caches no pattern',
 
     // Wired in: the three sliders glide, the setters glide and save only a new stop.
     const PB = read('src/components/settings/PageBackground.tsx');
-    const sliderLine = /function SliderLine[\s\S]*?<Slider([\s\S]*?)\/>/.exec(PB)?.[1] ?? '';
-    ok('glide · the Strength, Size and Spacing sliders glide', /\bglide\b/.test(sliderLine) && (PB.match(/<SliderLine\b/g) ?? []).length === 3,
-        'SliderLine no longer passes glide to its Slider');
+    const CONTROLS = read('src/components/settings/patternControls.tsx');
+    const sliderLine = /function SliderLine[\s\S]*?<Slider([\s\S]*?)\/>/.exec(CONTROLS)?.[1] ?? '';
+    // The three on the Settings row glide (SliderLine's default); the editor's
+    // own Size and Turn move one shape, not the page, and turn it off there.
+    const rowSliders = [...PB.matchAll(/<SliderLine\b([\s\S]*?)\/>/g)].map((m) => m[1]);
+    ok('glide · the Strength, Size and Spacing sliders glide',
+        /glide = true\b/.test(CONTROLS) && /glide=\{glide\}/.test(sliderLine) && rowSliders.length === 3 && rowSliders.every((p) => !/glide=\{false\}/.test(p)),
+        'SliderLine no longer passes glide to its Slider, or a Settings slider turned it off');
     const setters = ['Strength', 'Size', 'Spacing'].map((k) => [k, new RegExp(`setPattern${k}: async[\\s\\S]*?\\n    \\},`).exec(STORE)?.[0] ?? '']);
     const unwired = setters.filter(([, body]) => !/glidePattern\(/.test(body) || !/if \(value === before\) return;/.test(body) || /applyPagePatternToDom\(/.test(body)).map(([k]) => k);
     ok('glide · each setter glides the page and saves only a new stop', unwired.length === 0, `not wired: ${unwired.join(', ')}`);

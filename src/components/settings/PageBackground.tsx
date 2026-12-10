@@ -1,22 +1,23 @@
 import { useMemo, useRef, useState } from 'react';
-import { Check, RotateCcw } from 'lucide-react';
+import { Check, PenLine, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import {
     PAGE_PATTERN_IDS, PAGE_PATTERNS, DEFAULT_PATTERN_STRENGTH, MIN_PATTERN_STRENGTH,
-    MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP, pagePatternImage, patternInk,
+    MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP, customCardImage, pagePatternImage, patternInk,
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
-    type PatternColour, type PatternColourMode,
+    type PatternColour, type PatternColourMode, type PagePatternId,
 } from '../../utils/pagePattern';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import ColorField, { PROJECT_COLORS } from '../ui/ColorField';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
-import Slider from '../ui/Slider';
-import { IconButton } from '../ui/Button';
+import { Button } from '../ui/Button';
 import { useRovingGrid } from '../ui/useRovingGrid';
+import { Chip, LABEL, SliderLine, TopLayer, cornerLayers } from './patternControls';
+import BackgroundEditor from './BackgroundEditor';
 import { SettingNote } from '../ui/SettingRow';
 import { resolveContrast } from '../../utils/accessibility';
 import { cx, FOCUS_RING } from '../ui/vocabulary';
@@ -25,6 +26,8 @@ import { k } from '../../i18n';
 /** A card's narrowest width and the gap between cards, in rem. */
 const CARD_MIN_REM = 6.5;
 const GAP_REM = 0.75;
+/** A card's least height, in rem (`min-h-[5.5rem]`): the shorter side your design's card is drawn for. */
+const CARD_MIN_H_REM = 5.5;
 
 /** The cards draw their pattern at full strength, whatever the page uses: a
  *  card drawn at 10 would be a blank square, and the choice here is WHICH
@@ -36,8 +39,6 @@ const PREVIEW_SCALE = 0.6;
 
 /** The container width, in rem, under which each control line puts its label above it. */
 const STACK_REM = 28;
-
-const LABEL = 'shrink-0 text-sm text-slate-700 dark:text-slate-200';
 
 /**
  * Settings → General → Appearance → Background: which drawing fills the page
@@ -59,6 +60,12 @@ const LABEL = 'shrink-0 text-sm text-slate-700 dark:text-slate-200';
  * its wallpaper intensity only for a patterned wallpaper. The cards keep the
  * default size and spacing, as they keep full strength: they show which
  * drawing, and the page behind shows the rest live.
+ *
+ * The last card is the learner's own design (`custom`): shapes placed by hand
+ * in its editor (`BackgroundEditor`). Its card shows the design itself; an
+ * empty one opens the editor when pressed, and a design kept stays kept while
+ * another card is chosen. Size, Spacing and Colour belong to the tiles, so
+ * under your design they give way to one button that opens the editor again.
  */
 export function PageBackground() {
     const { t: tr } = useTranslation();
@@ -74,6 +81,8 @@ export function PageBackground() {
     const setPatternSpacing = useStore(s => s.setPatternSpacing);
     const colour = useStore(s => s.patternColour);
     const setPatternColour = useStore(s => s.setPatternColour);
+    const custom = useStore(s => s.patternCustom);
+    const [editing, setEditing] = useState(false);
     // Higher contrast draws no pattern (store.ts), so the choice is kept but
     // the strength has nothing to act on: say why instead. A contrast that
     // follows the system re-renders this when the system changes its answer.
@@ -83,10 +92,22 @@ export function PageBackground() {
     const rootPx = useRootFontSize();
 
     const images = useMemo(
-        () => new Map(PAGE_PATTERN_IDS.map(id => [id, pagePatternImage(id, theme, tint, PREVIEW_STRENGTH, undefined, undefined, colour, rootPx * PREVIEW_SCALE)])),
-        [theme, tint, colour, rootPx],
+        () => new Map(PAGE_PATTERN_IDS.map(id => [id, id === 'custom'
+            // Your design is the page made small: its shapes are drawn larger
+            // than to scale, or a margin's shapes would be specks on the card.
+            ? customCardImage(theme, tint, PREVIEW_STRENGTH, custom, CARD_MIN_H_REM * rootPx)
+            : pagePatternImage(id, theme, tint, PREVIEW_STRENGTH, undefined, undefined, colour, rootPx * PREVIEW_SCALE)])),
+        [theme, tint, colour, rootPx, custom],
     );
-    const cardSize = colour.mode === 'gradient' ? '100% 100%' : `${20 * PREVIEW_SCALE}rem ${20 * PREVIEW_SCALE}rem`;
+    // A gradient and your design are one picture the card's size, not a tile.
+    const whole = (id: PagePatternId) => id === 'custom' || colour.mode === 'gradient';
+    const cardSize = (id: PagePatternId) => (whole(id) ? '100% 100%' : `${20 * PREVIEW_SCALE}rem ${20 * PREVIEW_SCALE}rem`);
+    const emptyDesign = custom.marks.length === 0;
+    const choose = (id: PagePatternId) => {
+        void setPagePattern(id);
+        // Pressing an empty design means making one: the editor opens on it.
+        if (id === 'custom' && emptyDesign) setEditing(true);
+    };
 
     // One choice of ten is a radio group, one stop on the tab path, moved
     // through with the arrows like the colour swatches above it. Up and Down
@@ -127,26 +148,30 @@ export function PageBackground() {
                             type="button"
                             role="radio"
                             aria-checked={selected}
-                            onClick={() => void setPagePattern(id)}
+                            onClick={() => choose(id)}
                             {...itemProps(i)}
                             className={cx(
                                 'relative flex min-h-[5.5rem] items-end p-1.5 text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900',
                                 FOCUS_RING,
                                 selected
                                     ? 'border-accent-fg ring-2 ring-accent-fg/30'
-                                    : 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600',
+                                    // An empty design is a card still to be made: its edge is dashed.
+                                    : cx(id === 'custom' && emptyDesign && 'border-dashed', 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600'),
                             )}
                             // The drawing fills the card to its edges, at three fifths
                             // of its page size, so a card this small still holds
-                            // several shapes. A gradient spans the whole card.
-                            style={image ? { backgroundImage: image, backgroundSize: cardSize, backgroundPosition: 'center', backgroundRepeat: colour.mode === 'gradient' ? 'no-repeat' : 'repeat' } : undefined}
+                            // several shapes. A gradient and your design span the whole card.
+                            style={image ? { backgroundImage: image, backgroundSize: cardSize(id), backgroundPosition: 'center', backgroundRepeat: whole(id) ? 'no-repeat' : 'repeat' } : undefined}
                         >
+                            {id === 'custom' && emptyDesign && (
+                                <Plus aria-hidden="true" className="absolute inset-0 m-auto h-6 w-6 -translate-y-2 text-slate-400 dark:text-slate-500" />
+                            )}
                             {/* The name and the tick sit on solid labels, so they
                                 read on any drawing at any strength. The tick takes
                                 the top corner, so choosing a card never squeezes
                                 its name onto two lines. */}
                             <span className="min-w-0 rounded-md bg-white dark:bg-slate-800 px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-slate-900 dark:text-slate-50 shadow-sm">
-                                {id === 'none' ? tr("No pattern") : tr(PAGE_PATTERNS[id].label)}
+                                {id === 'none' ? tr("No pattern") : id === 'custom' ? tr("Your design") : tr(PAGE_PATTERNS[id].label)}
                             </span>
                             {selected && (
                                 <span aria-hidden="true" className="absolute top-1.5 end-1.5 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
@@ -172,8 +197,21 @@ export function PageBackground() {
                         min={MIN_PATTERN_STRENGTH} max={MAX_PATTERN_STRENGTH} step={PATTERN_STRENGTH_STEP}
                         value={strength} fallback={DEFAULT_PATTERN_STRENGTH}
                         onChange={v => void setPatternStrength(v)}
-                        resetLabel={tr("Reset pattern strength to {{value}}%", { value: DEFAULT_PATTERN_STRENGTH })}
+                        resetLabel={tr("Reset pattern strength to {{value}}", { value: DEFAULT_PATTERN_STRENGTH })}
                     />
+                    {chosen === 'custom' && (
+                        // Your design has no size, spacing or colour of its own
+                        // to set here: each shape carries them, in the editor.
+                        <div className={stacked ? 'space-y-1' : 'contents'}>
+                            <span aria-hidden="true" className={LABEL}>{tr("Design")}</span>
+                            <div>
+                                <Button variant="neutral" icon={<PenLine className="h-4 w-4" aria-hidden="true" />} onClick={() => setEditing(true)}>
+                                    {tr("Edit design")}
+                                </Button>
+                            </div>
+                        </div>
+                    )}
+                    {chosen !== 'custom' && <>
                     <SliderLine
                         stacked={stacked}
                         name={tr("Size")}
@@ -181,7 +219,7 @@ export function PageBackground() {
                         min={MIN_PATTERN_SIZE} max={MAX_PATTERN_SIZE} step={PATTERN_SIZE_STEP}
                         value={size} fallback={DEFAULT_PATTERN_SIZE}
                         onChange={v => void setPatternSize(v)}
-                        resetLabel={tr("Reset pattern size to {{value}}%", { value: DEFAULT_PATTERN_SIZE })}
+                        resetLabel={tr("Reset pattern size to {{value}}", { value: DEFAULT_PATTERN_SIZE })}
                     />
                     <SliderLine
                         stacked={stacked}
@@ -190,7 +228,7 @@ export function PageBackground() {
                         min={MIN_PATTERN_SPACING} max={MAX_PATTERN_SPACING} step={PATTERN_SPACING_STEP}
                         value={spacing} fallback={DEFAULT_PATTERN_SPACING}
                         onChange={v => void setPatternSpacing(v)}
-                        resetLabel={tr("Reset pattern spacing to {{value}}%", { value: DEFAULT_PATTERN_SPACING })}
+                        resetLabel={tr("Reset pattern spacing to {{value}}", { value: DEFAULT_PATTERN_SPACING })}
                     />
                     <div className={stacked ? 'space-y-1' : 'contents'}>
                         <span aria-hidden="true" className={LABEL}>{tr("Colour")}</span>
@@ -222,81 +260,12 @@ export function PageBackground() {
                             <GradientCorners colour={colour} onChange={next => void setPatternColour(next)} />
                         </div>
                     )}
+                    </>}
                 </div>
             )}
+            {editing && <BackgroundEditor onClose={() => setEditing(false)} />}
         </div>
     );
-}
-
-/** One slider line: its name, the track, the number and a way back to the
- *  default, the same for all three so their tracks share both ends. */
-function SliderLine({ stacked, name, label, min, max, step, value, fallback, onChange, resetLabel }: {
-    stacked: boolean; name: string; label: string; min: number; max: number; step: number;
-    value: number; fallback: number; onChange: (v: number) => void; resetLabel: string;
-}) {
-    return (
-        <div className={stacked ? 'space-y-1' : 'contents'}>
-            <span aria-hidden="true" className={LABEL}>{name}</span>
-            <div className="flex items-center gap-3 min-w-0">
-                <Slider
-                    min={min} max={max} step={step} value={value}
-                    // The thumb and the page behind slide with the hand; the
-                    // number and what is saved stay on the 5% stops.
-                    glide
-                    onChange={onChange}
-                    label={label}
-                    valueText={`${value}%`}
-                    className="flex-1 min-w-[6rem]"
-                />
-                <span aria-hidden="true" className="shrink-0 w-[3.25rem] text-end text-sm tabular-nums text-slate-700 dark:text-slate-200">{`${value}%`}</span>
-                <IconButton
-                    variant="neutral"
-                    onClick={() => onChange(fallback)}
-                    disabled={value === fallback}
-                    label={resetLabel}
-                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                />
-            </div>
-        </div>
-    );
-}
-
-/** A segment's word with a small square of what it paints: one colour, or
- *  the four-corner blend drawn the way the page draws it. */
-function Chip({ label, paint }: { label: string; paint: string | CornerLayers }) {
-    return (
-        <span className="inline-flex items-center gap-2">
-            <span
-                aria-hidden="true"
-                className="relative w-4 h-4 rounded shrink-0 overflow-hidden shadow-[inset_0_0_0_1px_rgb(0_0_0/0.35)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)]"
-                style={{ background: typeof paint === 'string' ? paint : paint.bottom }}
-            >
-                {typeof paint !== 'string' && <TopLayer paint={paint.top} />}
-            </span>
-            {/* One line: a label that does not fit makes the switch stand its
-                segments apart (SegmentedControl), never breaks inside one. */}
-            <span className="whitespace-nowrap">{label}</span>
-        </span>
-    );
-}
-
-interface CornerLayers { top: string; bottom: string }
-
-/** The four-corner blend as CSS: the bottom edge's colours, under the top
- *  edge's fading out downwards (the same blend the page draws in SVG). Left
- *  and right are the page's own, in every writing direction. */
-function cornerLayers(corners: PatternColour['corners']): CornerLayers {
-    const [tl, tr, br, bl] = corners;
-    return {
-        top: `linear-gradient(to right, ${tl}, ${tr})`,
-        bottom: `linear-gradient(to right, ${bl}, ${br})`,
-    };
-}
-
-/** The top edge's colours, fading out downwards over the bottom edge's. */
-function TopLayer({ paint }: { paint: string }) {
-    const fade = 'linear-gradient(to bottom, #000, transparent)';
-    return <span aria-hidden="true" className="absolute inset-0" style={{ background: paint, maskImage: fade, WebkitMaskImage: fade }} />;
 }
 
 /** The corner buttons in reading order, which the arrows follow, each with the

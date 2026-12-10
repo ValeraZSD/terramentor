@@ -31,8 +31,9 @@ import { feedCardUuid, forgetAnswer, keepAnswer, keptAnswers, keptFeedAnswer, MA
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
-    type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, DEFAULT_PAGE_PATTERN, clampPatternSize, clampPatternSpacing,
-    clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame, patternTileCss,
+    type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, type CustomDesign, DEFAULT_PAGE_PATTERN,
+    clampSizeLevel, clampSpacingLevel, patternSizeLevel, patternSpacingLevel, storedPatternSize, storedPatternSpacing,
+    clampCustomDesign, storedCustomDesign, clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame, patternTileCss,
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING,
 } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
@@ -212,9 +213,16 @@ interface ThemeCache {
     pagePatternTileRem?: number;
     pagePatternId?: string;
     pagePatternStrength?: number;
+    /** Size and Spacing as their rows hold them (the percent drawn); an older
+     *  cache holds the same, or a step name. */
     pagePatternSize?: number | string;
     pagePatternSpacing?: number | string;
     pagePatternColour?: PatternColour;
+    /** Your design, as its row holds it (`storedCustomDesign`). */
+    pagePatternCustom?: string;
+    /** The picture is one canvas-sized drawing (a gradient, or your design),
+     *  not a repeated tile: the boot script sizes it to the canvas. */
+    pagePatternWhole?: boolean;
 }
 
 const readThemeCache = (): ThemeCache => {
@@ -254,14 +262,17 @@ const initialThemeTint = (): string =>
     parseCssColor(readThemeCache().themeTint) || DEFAULT_THEME_TINT;
 
 /** The page pattern this device painted last, until the settings load says. */
-let pagePatternPref: { id: PagePatternId; strength: number; size: PatternSize; spacing: PatternSpacing; colour: PatternColour } = (() => {
+let pagePatternPref: {
+    id: PagePatternId; strength: number; size: PatternSize; spacing: PatternSpacing; colour: PatternColour; custom: CustomDesign;
+} = (() => {
     const cache = readThemeCache();
     return {
         id: isPagePatternId(cache.pagePatternId) ? cache.pagePatternId : DEFAULT_PAGE_PATTERN,
         strength: clampPatternStrength(cache.pagePatternStrength),
-        size: clampPatternSize(cache.pagePatternSize),
-        spacing: clampPatternSpacing(cache.pagePatternSpacing),
+        size: patternSizeLevel(cache.pagePatternSize),
+        spacing: patternSpacingLevel(cache.pagePatternSpacing),
         colour: clampPatternColour(cache.pagePatternColour),
+        custom: clampCustomDesign(cache.pagePatternCustom),
     };
 })();
 
@@ -346,13 +357,14 @@ const glidePattern = (key: keyof PatternValues, to: number, theme: Theme, tint: 
 /** The page at the values the glide has reached: the four CSS variables a
  *  frame changes, the picture only when it differs from the last frame's. */
 const paintPatternFrame = () => {
-    const { id, colour } = pagePatternPref;
+    const { id, colour, custom } = pagePatternPref;
     if (id === 'none' || !lastPaint) return;
     const root = document.documentElement;
     const rootPx = Number.parseFloat(root.style.fontSize) || BASE_ROOT_PX;
-    const f = patternFrame(id, lastPaint.theme, lastPaint.tint, shown.strength.value, shown.spacing.value, shown.size.value, colour, rootPx);
+    const f = patternFrame(id, lastPaint.theme, lastPaint.tint, shown.strength.value, shown.spacing.value, shown.size.value, colour, rootPx, custom);
     if (f.image !== lastFrameImage) { root.style.setProperty('--page-pattern', f.image); lastFrameImage = f.image; }
-    root.style.setProperty('--page-pattern-size', patternTileCss(f.tileRem, rootPx, window.devicePixelRatio));
+    // Your design is sized to the canvas (`--page-pattern-box`), never as a tile.
+    if (id !== 'custom') root.style.setProperty('--page-pattern-size', patternTileCss(f.tileRem, rootPx, window.devicePixelRatio));
     root.style.setProperty('--page-veil-narrow', String(f.narrow));
     root.style.setProperty('--page-veil-lane', String(f.lane));
 };
@@ -366,7 +378,7 @@ const paintPatternFrame = () => {
 const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) => {
     lastPaint = { theme, tint, choice };
     const root = document.documentElement;
-    const { id, strength, size, spacing, colour } = pagePatternPref;
+    const { id, strength, size, spacing, colour, custom } = pagePatternPref;
     // A glide under way keeps the values it has reached (the next frame paints
     // them over this); at rest the page now shows the setting itself.
     // Its target too: a setting loaded from the server, or a drag that ended
@@ -382,14 +394,17 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
     const rootPx = Number.parseFloat(root.style.fontSize) || BASE_ROOT_PX;
     // Higher contrast draws no pattern, and caches none, so the boot script
     // (which runs before the contrast is known) never paints one either.
-    const imageFor = (mode: Theme) => (contrastMore ? null : pagePatternImage(id, mode, tint, strength, spacing, size, colour, rootPx));
+    const imageFor = (mode: Theme) => (contrastMore ? null : pagePatternImage(id, mode, tint, strength, spacing, size, colour, rootPx, custom));
     const image = imageFor(theme);
+    // Your design's veils read past each of its marks' colours.
+    const drawn = id === 'custom' ? custom : undefined;
     // A canvas with no room beside its column (a phone) shows the drawing
     // behind the text under this veil (`.page-canvas` in index.css).
-    const veil = narrowVeil(theme, tint, strength, colour);
-    const lane = laneVeil(theme, tint, strength, colour);
+    const veil = narrowVeil(theme, tint, strength, colour, drawn);
+    const lane = laneVeil(theme, tint, strength, colour, drawn);
     const tileRem = patternTileRem(spacing, size);
-    const whole = colour.mode === 'gradient';
+    // A gradient and your design are one picture the size of the canvas.
+    const whole = id === 'custom' || colour.mode === 'gradient';
     if (image) {
         root.style.setProperty('--page-pattern', image);
         root.style.setProperty('--page-veil-narrow', String(veil));
@@ -416,15 +431,17 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
         pagePattern: image,
         otherPagePattern: choice === 'system' ? imageFor(other) : undefined,
         pageVeilNarrow: veil,
-        otherPageVeilNarrow: choice === 'system' ? narrowVeil(other, tint, strength, colour) : undefined,
+        otherPageVeilNarrow: choice === 'system' ? narrowVeil(other, tint, strength, colour, drawn) : undefined,
         pageVeilLane: lane,
-        otherPageVeilLane: choice === 'system' ? laneVeil(other, tint, strength, colour) : undefined,
+        otherPageVeilLane: choice === 'system' ? laneVeil(other, tint, strength, colour, drawn) : undefined,
         pagePatternTileRem: tileRem,
         pagePatternId: id,
         pagePatternStrength: strength,
-        pagePatternSize: size,
-        pagePatternSpacing: spacing,
+        pagePatternSize: storedPatternSize(size),
+        pagePatternSpacing: storedPatternSpacing(spacing),
         pagePatternColour: colour,
+        pagePatternCustom: storedCustomDesign(custom),
+        pagePatternWhole: whole,
     });
 };
 
@@ -854,6 +871,8 @@ interface AppState {
     patternSize: PatternSize;
     patternSpacing: PatternSpacing;
     patternColour: PatternColour;
+    /** Your design (pattern `custom`): kept while another pattern is chosen. */
+    patternCustom: CustomDesign;
     /** Whole-interface zoom, as a percentage. See `applyUiScale`. */
     uiScale: number;
     /** Interface language preference: 'auto' (follow the browser) or a locale code. */
@@ -1244,6 +1263,7 @@ interface AppState {
     setPatternSize: (size: PatternSize) => Promise<void>;
     setPatternSpacing: (spacing: PatternSpacing) => Promise<void>;
     setPatternColour: (colour: PatternColour) => Promise<void>;
+    setPatternCustom: (design: CustomDesign) => Promise<void>;
     setUiLanguage: (code: string) => Promise<void>;
     setSidebarWidth: (width: number) => Promise<void>;
     setDetailPanelWidth: (width: number) => Promise<void>;
@@ -1473,6 +1493,7 @@ export const useStore = create<AppState>((set, get) => ({
     patternSize: pagePatternPref.size,
     patternSpacing: pagePatternPref.spacing,
     patternColour: pagePatternPref.colour,
+    patternCustom: pagePatternPref.custom,
     uiScale: initialUiScale(),
     aiProvider: null,
     aiModel: null,
@@ -1902,7 +1923,7 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     setPatternSize: async (size) => {
-        const value = clampPatternSize(size);
+        const value = clampSizeLevel(size);
         const before = get().patternSize;
         // The stop is what is kept; the page glides to the value itself, so a
         // drag between two stops moves the drawing with the thumb.
@@ -1914,11 +1935,12 @@ export const useStore = create<AppState>((set, get) => ({
         paint(value, Number.isFinite(size) ? size : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
         if (value === before) return;
-        await saveSetting(get, 'page_pattern_size', String(value), before, value, paint);
+        // The row keeps the percent the level draws (`storedPatternSize`).
+        await saveSetting(get, 'page_pattern_size', storedPatternSize(value), before, value, paint);
     },
 
     setPatternSpacing: async (spacing) => {
-        const value = clampPatternSpacing(spacing);
+        const value = clampSpacingLevel(spacing);
         const before = get().patternSpacing;
         // The stop is what is kept; the page glides to the value itself, so a
         // drag between two stops moves the drawing with the thumb.
@@ -1930,7 +1952,7 @@ export const useStore = create<AppState>((set, get) => ({
         paint(value, Number.isFinite(spacing) ? spacing : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
         if (value === before) return;
-        await saveSetting(get, 'page_pattern_spacing', String(value), before, value, paint);
+        await saveSetting(get, 'page_pattern_spacing', storedPatternSpacing(value), before, value, paint);
     },
 
     setPatternColour: async (colour) => {
@@ -1943,6 +1965,19 @@ export const useStore = create<AppState>((set, get) => ({
         };
         paint(value);
         await saveSetting(get, 'page_pattern_colour', JSON.stringify(value), before, value, paint);
+    },
+
+    setPatternCustom: async (design) => {
+        const value = clampCustomDesign(storedCustomDesign(design));
+        const before = get().patternCustom;
+        const paint = (next: CustomDesign) => {
+            set({ patternCustom: next });
+            pagePatternPref = { ...pagePatternPref, custom: next };
+            if (pagePatternPref.id === 'custom') applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            else patchThemeCache({ pagePatternCustom: storedCustomDesign(next) });
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern_custom', storedCustomDesign(value), before, value, paint);
     },
 
     setSidebarWidth: async (width) => {
@@ -2104,10 +2139,11 @@ export const useStore = create<AppState>((set, get) => ({
             // Unknown (a pattern a later build added) is no pattern, never a guess.
             const pagePattern = isPagePatternId(settings.page_pattern) ? settings.page_pattern : DEFAULT_PAGE_PATTERN;
             const patternStrength = clampPatternStrength(settings.page_pattern_strength);
-            const patternSize = clampPatternSize(settings.page_pattern_size);
-            const patternSpacing = clampPatternSpacing(settings.page_pattern_spacing);
+            const patternSize = patternSizeLevel(settings.page_pattern_size);
+            const patternSpacing = patternSpacingLevel(settings.page_pattern_spacing);
             const patternColour = clampPatternColour(settings.page_pattern_colour);
-            pagePatternPref = { id: pagePattern, strength: patternStrength, size: patternSize, spacing: patternSpacing, colour: patternColour };
+            const patternCustom = clampCustomDesign(settings.page_pattern_custom);
+            pagePatternPref = { id: pagePattern, strength: patternStrength, size: patternSize, spacing: patternSpacing, colour: patternColour, custom: patternCustom };
             const uiLanguage = settings.ui_language || 'auto';
             // An unknown or absent value follows the interface language.
             const numberFormat = isNumberStyle(settings.number_format) ? settings.number_format : NUMBER_AUTO;
@@ -2136,7 +2172,7 @@ export const useStore = create<AppState>((set, get) => ({
             writeWelcomeCache(welcome === 'done');
             const keyShortcuts = settings.key_shortcuts !== 'false';
             setSingleKeyShortcuts(keyShortcuts);
-            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
