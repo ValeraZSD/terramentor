@@ -1,8 +1,8 @@
 {
     "about": "Budgets for tools/perf-budget-gates.mjs. `measured` is the number the budget was set from, where and when. Bytes: about 15% above it; the release zips about 10%; times: about twice the slower CI runner, the phone screens 1.5 times (their time is mostly the emulated network, which does not vary). Raise a budget here, on purpose, with the reason in the commit.",
     "budgets": {
-        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 680000, "measured": { "value": 589124, "on": "vite build, 2026-11-19" } },
-        "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 2430000, "measured": { "value": 2109838, "on": "vite build, 2026-11-19" } },
+        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 782000, "measured": { "value": 680114, "on": "vite build, 2026-12-10, with photo practice and photo kinds" } },
+        "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 2790000, "measured": { "value": 2427573, "on": "vite build, 2026-12-10, with photo practice and photo kinds" } },
         "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 32000, "measured": { "value": 27276, "on": "vite build, 2026-11-19" } },
         "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 194000, "measured": { "value": 167904, "on": "vite build, 2026-11-19" } },
         "largestJsChunk": { "label": "Largest JavaScript chunk, raw", "unit": "bytes", "budget": 1730000, "measured": { "value": 1498958, "on": "vite build, 2026-11-19" } },
