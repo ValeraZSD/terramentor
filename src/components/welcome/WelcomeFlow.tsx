@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { ArrowLeft, Check, Minus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
+import type { AIStatus } from '../../types';
 import { useStore } from '../../store';
 import { LANGUAGES, k } from '../../i18n';
 import { useStartAtLogin } from '../../hooks/useStartAtLogin';
@@ -35,10 +36,16 @@ import { noteAboutYou } from '../../utils/aboutYou';
  *
  * The step survives a reload in sessionStorage, which is also how the page
  * resumes on the model step after "Connect OpenRouter" comes back.
+ *
+ * A server that sets the model itself (the status says `modelFixed`) refuses
+ * every change the model step would make, so there it has three steps: no
+ * model step, and a summary that names the model the server set.
  */
 const STEP_KEY = 'terramentor-welcome-step';
 const STEP_COUNT = 4;
+const MODEL_STEP = 2;
 const PROFILE_MAX = 3000;   // Settings' own cap on the learner profile
+const STATUS_WAIT_MS = 3000; // how long the steps wait to learn whether the server sets the model
 
 const QUESTIONS = [
     { id: 'name', label: k("What should the tutor call you?"), placeholder: k("Your first name"), rows: 0 },
@@ -91,6 +98,27 @@ export default function WelcomeFlow() {
             .catch(() => setSavedProfile(''));
     }, []);
 
+    // Whether the server sets the model itself, asked once. Until it answers
+    // the step count is not shown, so it never reads 4 and then 3; a failed
+    // ask is the usual four steps. The status probes the model, so it can
+    // take seconds: the wait for it is bounded, and one slower than that is
+    // treated as a failed ask too. If it then says the server sets the model,
+    // the model step gives way to the summary (the effect below). The bounded
+    // ask is kept so About you's Continue can wait for it.
+    const [fixedStatus, setFixedStatus] = useState<AIStatus | null>(null);
+    const [asked, setAsked] = useState(false);
+    const statusAsk = useRef<Promise<AIStatus | null>>(Promise.resolve(null));
+    useEffect(() => {
+        let live = true;
+        const ask = api.getAIStatus().catch(() => null);
+        ask.then(s => { if (live && s?.modelFixed) setFixedStatus(s); });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const bounded = Promise.race([ask, new Promise<null>(r => { timer = setTimeout(() => r(null), STATUS_WAIT_MS); })]);
+        statusAsk.current = bounded;
+        bounded.finally(() => { clearTimeout(timer); if (live) setAsked(true); });
+        return () => { live = false; clearTimeout(timer); };
+    }, []);
+
     const composedProfile = () => (savedProfile
         ? freeProfile
         : QUESTIONS
@@ -116,13 +144,37 @@ export default function WelcomeFlow() {
             }
             setSavingProfile(false);
         }
-        setStep(2);
+        // The status probes the model and can take seconds; until it answers
+        // the next step is not known, so Continue stays busy rather than
+        // moving on to a card that cannot be drawn yet.
+        setSavingProfile(true);
+        const status = await statusAsk.current;
+        setSavingProfile(false);
+        setStep(status?.modelFixed ? 3 : MODEL_STEP);
     };
+    const fixed = !!fixedStatus;
+    const steps = fixed ? [0, 1, 3] : [0, 1, 2, 3];
+    const prevStep = (from: number) => steps[steps.indexOf(from) - 1];
+    // A reload on the model step, on a server that sets the model, goes on:
+    // shown as the summary at once, and stored so on the next commit.
+    const shownStep = fixed && step === MODEL_STEP ? 3 : step;
+    useEffect(() => {
+        if (fixed && step === MODEL_STEP) setStep(3);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fixed, step]);
+    // The model step and the summary depend on the answer, so neither is
+    // drawn before it: no form the server would refuse, no "Not connected"
+    // that turns into "You're set up".
+    const answered = (n: number) => asked && shownStep === n;
 
     // The model step reports back, so the last step can say what is connected
-    // and the step's own primary button can change with it.
-    const [ai, setAi] = useState({ ready: false, model: '', provider: '' });
+    // and the step's own primary button can change with it. Where the server
+    // sets the model, its status says the same without the step.
+    const [stepAi, setAi] = useState({ ready: false, model: '', provider: '' });
     const onAiStatus = useCallback((s: { ready: boolean; model: string; provider: string }) => setAi(s), []);
+    const ai = fixedStatus
+        ? { ready: !!(fixedStatus.enabled && fixedStatus.available && fixedStatus.model), model: fixedStatus.model, provider: '' }
+        : stepAi;
 
     const login = useStartAtLogin();
     const [loginError, setLoginError] = useState(false);
@@ -157,10 +209,12 @@ export default function WelcomeFlow() {
                     <span className="flex items-center gap-3 min-h-8 touch:min-h-11">
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. */}
-                        <span role="img" className="text-sm tabular-nums text-slate-500 dark:text-slate-400" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: STEP_COUNT })}>
-                            <span dir="ltr">{step + 1} / {STEP_COUNT}</span>
-                        </span>
-                        {step < STEP_COUNT - 1 && (
+                        {asked && (
+                            <span role="img" className="text-sm tabular-nums text-slate-500 dark:text-slate-400" aria-label={t("Step {{n}} of {{total}}", { n: steps.indexOf(shownStep) + 1, total: steps.length })}>
+                                <span dir="ltr">{steps.indexOf(shownStep) + 1} / {steps.length}</span>
+                            </span>
+                        )}
+                        {shownStep < STEP_COUNT - 1 && (
                             <Button size="sm" variant="quiet" onClick={() => void finish('/')}>
                                 {t("Set up later")}
                             </Button>
@@ -169,7 +223,7 @@ export default function WelcomeFlow() {
                 </header>
 
                 <section className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm p-5 sm:p-8">
-                    {step === 0 && (
+                    {shownStep === 0 && (
                         <div className="space-y-6">
                             <div>
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("Welcome to Terramentor")}</h1>
@@ -177,8 +231,12 @@ export default function WelcomeFlow() {
                                 <p className="mt-3 text-base text-slate-600 dark:text-slate-300">
                                     {t("Tell it what you want to learn. An AI model drafts the course and writes every lesson, diagram and question; the app plans it against your deadline, checks what you have really learned, and makes sure you remember it.")}
                                 </p>
-                                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                                    {t("Four short steps. Everything here can be changed later in Settings.")}
+                                {/* Held invisible, not absent, until the count is
+                                    known: the fields below do not jump. */}
+                                <p className={`mt-2 text-sm text-slate-500 dark:text-slate-400${asked ? '' : ' invisible'}`}>
+                                    {fixed
+                                        ? t("Three short steps. Everything here can be changed later in Settings.")
+                                        : t("Four short steps. Everything here can be changed later in Settings.")}
                                 </p>
                             </div>
                             <Field label={t("Language")}>
@@ -197,7 +255,7 @@ export default function WelcomeFlow() {
                         </div>
                     )}
 
-                    {step === 1 && (
+                    {shownStep === 1 && (
                         <div className="space-y-5">
                             <div>
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("About you")}</h1>
@@ -275,7 +333,7 @@ export default function WelcomeFlow() {
                         </div>
                     )}
 
-                    {step === 2 && (
+                    {answered(MODEL_STEP) && !fixed && (
                         <div className="space-y-5">
                             <div>
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("Connect an AI model")}</h1>
@@ -292,7 +350,7 @@ export default function WelcomeFlow() {
                         </div>
                     )}
 
-                    {step === 3 && (
+                    {answered(3) && (
                         <div className="space-y-5">
                             <div>
                                 {/* No model means the app is not fully set up, so the
@@ -311,10 +369,12 @@ export default function WelcomeFlow() {
                                 <SummaryRow
                                     done={ai.ready}
                                     label={t("AI model")}
-                                    value={ai.ready ? `${ai.model} · ${ai.provider}` : t("Not connected")}
+                                    value={ai.ready ? (ai.provider ? `${ai.model} · ${ai.provider}` : ai.model) : t("Not connected")}
                                 />
                             </ul>
-                            {!ai.ready && (
+                            {/* Where the server sets the model there is nothing
+                                to connect in Settings. */}
+                            {!ai.ready && !fixed && (
                                 <p className="text-sm text-slate-600 dark:text-slate-300">
                                     {t("Without a model you can still import courses, including one another chatbot wrote, and study their saved lessons, questions and flashcards. New lessons, questions, visuals and the tutor need one: connect it in Settings → AI & Models whenever you are ready.")}
                                 </p>
@@ -342,7 +402,7 @@ export default function WelcomeFlow() {
                                     {loginError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
                                 </div>
                             )}
-                            <StepActions onBack={() => setStep(2)}>
+                            <StepActions onBack={() => setStep(prevStep(3))}>
                                 <Button variant="neutral" onClick={() => void finish('/')}>{t("Go to the home page")}</Button>
                                 <Button variant="primary" onClick={() => void finish('/projects', { create: true })}>{t("Create your first project")}</Button>
                             </StepActions>

@@ -2379,6 +2379,9 @@ export interface AIStatus {
     chatReady?: boolean;
     /** The same for writing a course (the `courses` job). */
     coursesReady?: boolean;
+    /** The server sets the model itself and refuses a change to it (an
+     *  extension's `settingRefusal` on the provider), so no screen offers one. */
+    modelFixed?: boolean;
     model: string;
     enabled: boolean;
     available: boolean;
