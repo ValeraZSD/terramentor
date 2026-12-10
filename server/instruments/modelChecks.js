@@ -140,12 +140,14 @@ const objectAt = (text, from, to) => {
     }
 };
 
-// Where the object opened at `start` closes (one past it), or -1. Braces
-// inside JSON strings do not count.
-function closeOf(text, start) {
+// Where the object opened at `start` closes (one past it); -1 when it never
+// does, -2 when `budget` characters were read first. Braces inside JSON
+// strings do not count.
+function closeOf(text, start, budget) {
+    const stop = Math.min(text.length, start + budget);
     let depth = 0;
     let inString = false;
-    for (let i = start; i < text.length; i++) {
+    for (let i = start; i < stop; i++) {
         const ch = text[i];
         if (inString) {
             if (ch === '\\') i++;
@@ -154,25 +156,28 @@ function closeOf(text, start) {
         else if (ch === '{') depth++;
         else if (ch === '}' && --depth === 0) return i + 1;
     }
-    return -1;
+    return stop < text.length ? -2 : -1;
 }
 
-// Characters the object search reads in all. A brace that never closes makes
+// Characters the brace matching reads in all. A brace that never closes makes
 // it read to the end and start again one character on; a reply full of them
-// is given up on rather than holding the server.
+// is not read rather than holding the server.
 const SCAN_LIMIT = 2_000_000;
 
 /**
  * Every whole JSON object in a reply, outermost only, in order. A model may
  * reason in prose first, put braces in that prose, or give its JSON twice.
+ * Null when the matching reads `limit` characters before the reply ends: what
+ * was found so far may not be all it says.
  */
-export function jsonObjects(text) {
+export function jsonObjects(text, limit = SCAN_LIMIT) {
     if (typeof text !== 'string') return [];
     const found = [];
-    let left = SCAN_LIMIT;
+    let left = limit;
     let i = text.indexOf('{');
-    while (i >= 0 && left > 0) {
-        const end = closeOf(text, i);
+    while (i >= 0) {
+        const end = closeOf(text, i, left);
+        if (end === -2) return null;
         left -= (end > 0 ? end : text.length) - i;
         const v = end > 0 ? objectAt(text, i, end) : null;
         if (v) found.push(v);
@@ -181,13 +186,13 @@ export function jsonObjects(text) {
     return found;
 }
 
-// Ask, and ask once more when the reply holds no object `read` accepts, or
+// Ask, and ask once more when the reply holds no object `read` accepts,
 // several it reads differently (a quoted format example beside the answer:
-// never a guess which one was meant). A fresh call: the first reply is not
-// shown again.
+// never a guess which one was meant), or too many braces to read. A fresh
+// call: the first reply is not shown again.
 async function askUntil(call, read) {
     for (let i = 0; i <= MODEL_CHECK.replyRetries; i++) {
-        const values = jsonObjects(await call()).map(read).filter((v) => v !== null && v !== undefined);
+        const values = (jsonObjects(await call()) ?? []).map(read).filter((v) => v !== null && v !== undefined);
         if (values.length && values.every((v) => JSON.stringify(v) === JSON.stringify(values[0]))) return values[0];
     }
     return null;

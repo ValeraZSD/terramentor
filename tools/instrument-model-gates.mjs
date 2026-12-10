@@ -680,10 +680,11 @@ if (ready) {
     ];
     check('jsonObjects finds every whole object in a reply, in order, past stray braces and quotes in prose',
         parsed.every(([got, want]) => JSON.stringify(got) === JSON.stringify(want)), short(parsed.map(([got]) => got)));
-    const t0 = performance.now();
-    const flood = mc.jsonObjects(`${'{'.repeat(100000)}{"x": 1}`);
-    const floodMs = performance.now() - t0;
-    check('a reply flooded with unclosed braces is given up on quickly, not read for seconds', floodMs < 1000 && Array.isArray(flood), `${Math.round(floodMs)} ms`);
+    check('the scan has a fixed budget: two objects fit in 16 characters of it, not in 9 (then the reply is not read at all)',
+        JSON.stringify(mc.jsonObjects('{"a": 1}{"b": 2}', 16)) === '[{"a":1},{"b":2}]' && mc.jsonObjects('{"a": 1}{"b": 2}', 9) === null, short([mc.jsonObjects('{"a": 1}{"b": 2}', 16), mc.jsonObjects('{"a": 1}{"b": 2}', 9)]));
+    check('a reply flooded with unclosed braces runs out of it and is not read, so it is asked again', mc.jsonObjects(`${'{'.repeat(100000)}{"x": 1}`) === null);
+    check('...while a few unclosed braces between two answers leave both found (two answers that differ are asked again)',
+        JSON.stringify(mc.jsonObjects(`{"answer": "7"}${'{'.repeat(10)}{"answer": "9"}`)) === '[{"answer":"7"},{"answer":"9"}]');
     const shortCross = await six({}, { cross: (e, { targets }) => writeCross(e, { targets: targets.slice(1) }) });
     check('cross anchors short of the count asked for stop the check', shortCross.c6?.passed === false && codes(shortCross.c6).includes('cross-anchors'), short(codes(shortCross.c6)));
 
