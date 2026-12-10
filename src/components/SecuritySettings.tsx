@@ -192,7 +192,7 @@ function PasswordSecurity() {
                         <FieldRow>
                             {elsewhere && (
                                 <TextInput
-                                    className="min-w-[14rem] flex-1 font-mono placeholder:font-sans"
+                                    className="min-w-[12rem] flex-1 font-mono placeholder:font-sans"
                                     autoComplete="one-time-code"
                                     autoCapitalize="characters"
                                     spellCheck={false}
@@ -307,9 +307,11 @@ function Block({ title, hint, children }: { title: ReactNode; hint: ReactNode; c
  * The fields and the button that submits them, on ONE line wherever the card
  * holds them. Stacked, "Set a password" was three full-width 40px rows for two
  * short secrets and a button — the page's tallest card for its smallest job.
- * Each field keeps a floor it can be read at (14rem), so the row breaks by the
- * CARD's width, never a viewport breakpoint: a phone gets the fields one under
- * the other and the button under both, a desktop gets all of it on one line.
+ * Each field keeps a floor it can be read at (12rem: the placeholder, the eye
+ * and room to type), so the row breaks by the CARD's width, never a viewport
+ * breakpoint: a phone gets the fields one under the other and the button under
+ * both, a desktop gets all of it on one line. 14rem broke Settings' 624px
+ * column, two fields and "Enable password" came to 628px of a 592px card.
  */
 function FieldRow({ children }: { children: ReactNode }) {
     return <div className="flex flex-wrap items-center gap-3 [&>button]:shrink-0">{children}</div>;
@@ -326,7 +328,7 @@ function SecretField({ label, value, onChange, autoComplete }: {
 }) {
     return (
         <PasswordInput
-            className="min-w-[14rem] flex-1"
+            className="min-w-[12rem] flex-1"
             autoComplete={autoComplete}
             aria-label={label}
             placeholder={label}

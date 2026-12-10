@@ -129,8 +129,18 @@ export default function Settings() {
         // The scrollbar's room is kept whether or not the section is long, so
         // opening a short one never moves the measured width across the line
         // between the two shapes.
-        <div ref={scrollerRef} className="h-full overflow-auto [scrollbar-gutter:stable] page-canvas [--lane:32rem]" data-settings-root>
-            <div className={`max-w-5xl mx-auto pb-12 ${narrow ? 'p-4' : 'p-6'}`}>
+        //
+        // THE COLUMN IS A MEASURE, NOT THE SCREEN. A setting is its name on
+        // the left and its control on the right, so the column's width is the
+        // distance the eye travels from one to the other. At `max-w-5xl` the
+        // rows were 752px wide and a short one ("Version", "Copy details")
+        // left up to 570px of nothing between them. `max-w-4xl` leaves the
+        // rows 624px (56rem less the 12rem rail, the 2rem gap and the 1.5rem
+        // padding each side): the widest panels still fit on their own measured
+        // shapes (the background tiles five across, the colour chips beside
+        // their value), and the column stays centred on a wide screen.
+        <div ref={scrollerRef} className="h-full overflow-auto [scrollbar-gutter:stable] page-canvas [--lane:28rem]" data-settings-root>
+            <div className={`max-w-4xl mx-auto pb-12 ${narrow ? 'p-4' : 'p-6'}`}>
                 <div className={narrow ? 'mb-4' : 'mb-6'}>
                     <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-slate-900 dark:text-white focus:outline-none">
                         {onSectionPage ? tr(current.label) : tr("Settings")}
