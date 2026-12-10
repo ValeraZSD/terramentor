@@ -554,6 +554,38 @@ ok('...and every option keeps its whole title when two would read alike',
     JSON.stringify(labelsOf(['Temples: Japan', 'temples: Korea', 'Palaces: Korea'])) === JSON.stringify(['Temples: Japan', 'temples: Korea', 'Palaces: Korea']),
     JSON.stringify(labelsOf(['Temples: Japan', 'temples: Korea', 'Palaces: Korea'])));
 
+// The wrong-pick comparison sets both photos in tiles of one shape. Two photos
+// of the same shape fill their tiles with no bars; of two shapes, the tile is
+// the wider one's, so the other gets bars at its sides, never above and below.
+let tileRatio = null;
+try {
+    const out = join(scratch, 'tileRatio.mjs');
+    await require('esbuild').build({ entryPoints: [join(SRC, 'utils/tileRatio.ts')], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
+    tileRatio = (await import(pathToFileURL(out).href)).tileRatio;
+} catch { tileRatio = null; }
+const ratioOf = (...photos) => (tileRatio ? Math.round(tileRatio(photos) * 1000) / 1000 : null);
+ok('two photos of one shape get tiles of exactly that shape', ratioOf({ width: 960, height: 640 }, { width: 960, height: 640 }) === 1.5
+    && ratioOf({ width: 600, height: 800 }, { width: 600, height: 800 }) === 0.75, JSON.stringify([ratioOf({ width: 960, height: 640 }, { width: 960, height: 640 }), ratioOf({ width: 600, height: 800 }, { width: 600, height: 800 })]));
+ok('...two shapes take the wider one, so the narrower photo is bounded by height alone', ratioOf({ width: 600, height: 800 }, { width: 960, height: 640 }) === 1.5,
+    JSON.stringify(ratioOf({ width: 600, height: 800 }, { width: 960, height: 640 })));
+ok('...a panorama or a strip is held to 2:1 and 3:4, and a photo of unknown size reads as 4:3',
+    ratioOf({ width: 3000, height: 600 }, { width: 960, height: 640 }) === 2 && ratioOf({ width: 300, height: 1200 }, { width: 300, height: 1200 }) === 0.75
+    && ratioOf({ width: null, height: null }, { width: 0, height: 640 }) === 1.333,
+    JSON.stringify([ratioOf({ width: 3000, height: 600 }, { width: 960, height: 640 }), ratioOf({ width: 300, height: 1200 }, { width: 300, height: 1200 }), ratioOf({ width: null, height: null }, { width: 0, height: 640 })]));
+
+// A card's picture gives up the height its card lacks, down to half its own,
+// so the back's photo is seen whole under its answer instead of under the ratings.
+let fitPicture = null;
+try {
+    const out = join(scratch, 'fitPicture.mjs');
+    await require('esbuild').build({ entryPoints: [join(SRC, 'utils/fitPicture.ts')], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
+    fitPicture = (await import(pathToFileURL(out).href)).fitPictureHeight;
+} catch { fitPicture = null; }
+const fit = (full, over) => (fitPicture ? fitPicture(full, over) : null);
+ok('a card that fits keeps its picture whole; one short by 100 px takes the 100 px from the picture', fit(320, 0) === 320 && fit(320, -40) === 320 && fit(320, 100) === 220,
+    JSON.stringify([fit(320, 0), fit(320, -40), fit(320, 100)]));
+ok('...but never below half its height: past that the card scrolls', fit(320, 250) === 160, JSON.stringify(fit(320, 250)));
+
 // ---- 11. where a topic is named next to the card ---------------------------------------
 section('11. a photo card is not served where its topic is named beside it');
 // The feed sets each card under its topic's heading, and the agent's review

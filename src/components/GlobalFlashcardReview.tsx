@@ -903,7 +903,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 which leaves no free space to distribute — so
                                 centring quietly stops applying instead of
                                 pushing content out of both ends. */}
-                            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-10 sm:py-6">
+                            <div data-card-scroll className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-10 sm:py-6">
                                 {/* Polite live region: each new card, and its
                                     answer on the flip, is read out once. */}
                                 <div className="flex min-h-full flex-col justify-center" aria-live="polite">

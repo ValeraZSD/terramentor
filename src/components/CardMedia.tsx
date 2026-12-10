@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { Play, Pause, Square, Volume2, ImageOff } from 'lucide-react';
 import { onActivateKey } from '../utils/a11y';
 import { currentSpeaker, localVoicesFor, speak, stopSpeaking, subscribeSpeaking, watchVoices } from '../utils/readAloud';
@@ -10,6 +10,7 @@ import type { MediaInfo } from '../types';
 import { imageAltText, needsStoredDescription } from './cardImageAlt';
 import { PhotoCredit, type PhotoCreditFields } from './TopicPhoto';
 import { FOCUS_RING } from './ui/vocabulary';
+import { fitPictureHeight } from '../utils/fitPicture';
 
 /**
  * The pictures and audio attached to one side of a flashcard.
@@ -429,9 +430,47 @@ function MediaRegion({ media, size = 'feed', className = '' }: Props) {
     );
 }
 
+/**
+ * On a card whose plate is too short for it (`data-card-scroll`, the review
+ * plates), the picture gives up the missing height, keeping its shape, down to
+ * half its own (fitPictureHeight); past that the plate scrolls as before. So
+ * the back's picture is seen whole under its answer, not cut by the ratings.
+ * Measured with the picture at its usual size each time, so the plate growing
+ * or shrinking (a flip, a resize) fits it again without feeding on itself.
+ */
+function useFitInCard(ref: RefObject<HTMLImageElement | null>, on: boolean) {
+    useLayoutEffect(() => {
+        const img = ref.current;
+        const plate = img?.closest<HTMLElement>('[data-card-scroll]');
+        if (!on || !img || !plate) return;
+        let frame = 0;
+        const fit = () => {
+            img.style.maxHeight = '';
+            const full = img.offsetHeight;
+            if (!full) return;
+            const over = plate.scrollHeight - plate.clientHeight;
+            if (over > 0) img.style.maxHeight = `${fitPictureHeight(full, over)}px`;
+        };
+        const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
+        fit();
+        img.addEventListener('load', later);
+        const watch = new ResizeObserver(later);
+        watch.observe(plate);
+        if (plate.firstElementChild) watch.observe(plate.firstElementChild);
+        return () => {
+            cancelAnimationFrame(frame);
+            watch.disconnect();
+            img.removeEventListener('load', later);
+            img.style.maxHeight = '';
+        };
+    }, [ref, on]);
+}
+
 function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review' | 'preview' }) {
     const { t } = useTranslation();
     const [failed, setFailed] = useState(false);
+    const imgRef = useRef<HTMLImageElement>(null);
+    useFitInCard(imgRef, size === 'review' && !failed);
     const [info, setInfo] = useState<MediaInfo | null>(null);
     useEffect(() => {
         if (!needsStoredDescription(item)) return;
@@ -455,6 +494,7 @@ function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review'
     }
     const img = (
         <img
+            ref={imgRef}
             src={srcFor(item.hash)}
             alt={alt}
             title={(!item.prompt && item.alt) || undefined}
@@ -462,7 +502,7 @@ function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review'
             decoding="async"
             onError={() => setFailed(true)}
             // No plate behind it: deck art is mostly transparent, and a tinted box
-            // invents a frame. A plain height cap, not a share of leftover space,
+            // invents a frame. A plain height cap the plate may lower (useFitInCard),
             // since the card scrolls (see CardFace).
             className={`max-w-full rounded-xl object-contain ${size === 'review' ? 'max-h-64 sm:max-h-80' : size === 'preview' ? 'max-h-32' : 'max-h-56'
                 }`}
