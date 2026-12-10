@@ -259,9 +259,19 @@ function ConversationList({ conversations, currentId, disabled, onOpen, onDelete
     const onAsk = useCallback((c: ChatConversation, ask: boolean) => {
         setAskingId(prev => (ask ? c.id : prev === c.id ? null : prev));
     }, []);
+    // The row whose Delete was pressed and is waiting on the server. It keeps
+    // its question through a reply starting or a search being typed, so a
+    // failure still has the question to come back to.
+    const [deletingId, setDeletingId] = useState<number | null>(null);
+    const deleteOne = useCallback(async (c: ChatConversation) => {
+        setDeletingId(c.id);
+        try { return await onDelete(c); } finally { setDeletingId(prev => (prev === c.id ? null : prev)); }
+    }, [onDelete]);
     // A reply starting greys the list: the question goes, never to come back
-    // by itself when the reply ends.
-    useEffect(() => { if (disabled) setAskingId(null); }, [disabled]);
+    // by itself when the reply ends. One already answered stays.
+    useEffect(() => {
+        if (disabled) setAskingId(prev => (prev === deletingId ? prev : null));
+    }, [disabled, deletingId]);
     // Nothing to search yet: no field. Still inside rootRef: the list mounts
     // empty while the conversations load, and the height hook measures once.
     if (conversations.length === 0) {
@@ -299,10 +309,10 @@ function ConversationList({ conversations, currentId, disabled, onOpen, onDelete
                             c={c}
                             current={c.id === currentId}
                             disabled={disabled}
-                            asking={!results && !disabled && askingId === c.id}
+                            asking={askingId === c.id && (deletingId === c.id || (!results && !disabled))}
                             onAsk={onAsk}
                             onOpen={onOpen}
-                            onDelete={results ? null : onDelete}
+                            onDelete={results && deletingId !== c.id ? null : deleteOne}
                         />
                     ))}
                 </ul>
@@ -478,7 +488,7 @@ function ConversationDeleteAsk({ c, onDelete, onCancel }: {
         <div
             ref={ref}
             role="group"
-            aria-label={t("Delete conversation “{{title}}”", { title: c.title })}
+            aria-label={c.title}
             data-row="conversation-delete"
             className="flex-1 min-w-0 flex items-center gap-1"
         >
