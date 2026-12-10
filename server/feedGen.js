@@ -20,6 +20,7 @@ import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
+import { awaitTopicPhotos, placePhotoMarkers } from './topicPhotos.js';
 import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES, withdrawUnseenLessonCards } from './lessonCards.js';
 import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
@@ -803,8 +804,12 @@ async function generateStep(target, missing, signal) {
     }
 }
 
-/** Any non-feed task running or queued? Then the model belongs to the user. */
-const interactiveWorkActive = () => tasks.interactiveActive(['feed']);
+// The app's own background work, which nobody waits on: the writer itself,
+// and the photo search (server/topicPhotos.js), archive downloads with a
+// few short model calls, whose lessons wait for its photos (awaitTopicPhotos).
+const BACKGROUND_KINDS = ['feed', 'find_photos'];
+/** Any task running or queued that is not background work? Then the model belongs to the user. */
+const interactiveWorkActive = () => tasks.interactiveActive(BACKGROUND_KINDS);
 
 // The task kinds that write a course (server/routes/createProject.js,
 // server/shortCourses.js). A creation is minutes to an hour of calls with
@@ -813,8 +818,8 @@ const interactiveWorkActive = () => tasks.interactiveActive(['feed']);
 // course being written (`askFirstLessons`). Everything else the writer would
 // do (the look-ahead, checks, cards) still waits for it.
 const CREATION_KINDS = ['create_project', 'short_course'];
-/** Any task running or queued that is neither the feed nor a course creation? */
-const nonCreationWorkActive = () => tasks.interactiveActive(['feed', ...CREATION_KINDS]);
+/** Any task running or queued that is neither background work nor a course creation? */
+const nonCreationWorkActive = () => tasks.interactiveActive([...BACKGROUND_KINDS, ...CREATION_KINDS]);
 // The `nextMissing` steps that teach the topic, in the order its page shows
 // them: written beside a creation for a topic a learner waits on.
 const TEACHING_STEPS = new Set(['plan', 'lesson', 'question', 'bank-map']);
@@ -1726,6 +1731,11 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // the PLAN, not the live head start: the parts must agree with the
         // outline they belong to, and a changed head start re-plans instead.
         const review = !!safeParse(missing.plan?.meta)?.headStart;
+        // A topic learned by sight is written with its photos, numbered for
+        // the writer to place (server/topicPhotos.js); a lesson opened while
+        // they are still being found waits for them a little. null for any
+        // other topic, whose prompt is unchanged.
+        const photos = await awaitTopicPhotos(f.nodeId, { signal });
 
         // Write, check, rewrite — and CARRY THE REASON into each rewrite. An
         // identical prompt at temperature 0.6 mostly reproduces the same draft
@@ -1760,6 +1770,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
                     lang,
                     priorFault: fault,
                     review,
+                    photos,
                 },
             );
             const answered = {};
@@ -1836,7 +1847,10 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // chat answer's do; one naming a passage that was not offered is
         // dropped. A lesson written without passages is stored as written.
         if (scopeMoved()) return;
-        const { text: stored, cited } = resolveLessonCitations(vetted ? vetted.markdown : md, grounding.sources);
+        const { text: cited_, cited } = resolveLessonCitations(vetted ? vetted.markdown : md, grounding.sources);
+        // `[[photo:N]]` becomes the photo's id on a line of its own; on a
+        // topic learned by sight, an image the writer wrote itself goes.
+        const { text: stored, placed } = placePhotoMarkers(cited_, photos);
         const rowMeta = {
             ...JSON.parse(partMeta),
             ...aiProvenanceFields({ job: 'courses', answered: writer }),
@@ -1853,6 +1867,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
                     : { n: i + 1, documentId: p.documentId, chunkIndex: p.chunkIndex })),
                 cited: cited.length,
             } : {}),
+            ...(photos ? { photosOffered: photos.length, photosPlaced: placed.size } : {}),
             ...(vetted?.removed.length ? { visualsRemoved: vetted.removed } : {}),
             ...(vetted?.unchecked?.length ? { visualsUnchecked: vetted.unchecked } : {}),
             ...(drills.removed.length ? { drillItemsRemoved: drills.removed } : {}),

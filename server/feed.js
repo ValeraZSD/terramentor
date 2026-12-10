@@ -22,6 +22,7 @@ import { feedAnswerIsProof, feedBankQuestion, bankRefOfFeedKey } from './questio
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
+import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
@@ -895,6 +896,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 source: 'generated',
                 saved: true,
                 readAt: p.readAt,
+                // The photos the part placed when it was first shown
+                // (topicPhotos.js); the strip goes on the last part saved,
+                // not the last one planned (a topic skipped early has fewer).
+                ...lessonPhotoFields(f.nodeId, p.markdown, { partIndex: p.partIndex, partCount: parts.at(-1).partIndex }),
                 ...(p.checkFault ? { checkFault: p.checkFault } : {}),
                 ...(i === 0 && previousTopic ? { previousTopic } : {}),
             });
@@ -1098,6 +1103,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             markdown: row.content,
                             degraded: false,
                             source: 'generated',
+                            // A topic learned by sight: the photos this part
+                            // places, and the ones no part does (topicPhotos.js).
+                            ...lessonPhotoFields(f.nodeId, row.content, { partIndex, partCount: meta.partCount ?? 1 }),
                             ...(readBefore.length ? { readBefore } : {}),
                             ...(preQuestions ? { preQuestions } : {}),
                             ...(previousTopic ? { previousTopic } : {}),
