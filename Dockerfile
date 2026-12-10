@@ -8,9 +8,9 @@
 # Three dependencies are native and decide the base image: `better-sqlite3`
 # (the database driver), `@napi-rs/canvas` (PDF page rendering for math
 # recovery) and `sqlite-vec` (the vector extension behind semantic search).
-# They ship prebuilt binaries per platform+glibc, so the builder and the runtime
-# MUST be the same base — a musl runtime (alpine) would load the glibc build and
-# fail at require time, not at build time.
+# They ship prebuilt binaries per platform, and `npm ci` picks the one for the
+# builder's base, so the builder and the runtime MUST be the same base: a binary
+# picked for one libc fails at require time on another, not at build time.
 #
 # Each FROM names the tag AND its digest (the multi-arch index). A tag is a
 # pointer anyone with push rights to it can move; the digest is the bytes, so
@@ -21,8 +21,9 @@
 # ---- deps: production node_modules ------------------------------------------
 FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS deps
 WORKDIR /app
-# Toolchain for the case where no prebuilt binary matches this platform and
-# node-gyp has to compile. Present in this stage only; it never reaches runtime.
+# Toolchain for a dependency that compiles with node-gyp on install. None of the
+# current ones does (better-sqlite3 ships its binaries from 13 on). Present in
+# this stage only; it never reaches runtime.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 make g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*
