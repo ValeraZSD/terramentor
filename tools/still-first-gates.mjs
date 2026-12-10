@@ -149,9 +149,9 @@ const stubs = {
             svg.setAttribute('data-drawn', code);
             el.appendChild(svg);
           };`,
-    // Vite's raw text imports (renderP5's copy of p5 for its sandbox): the
-    // gate imports renderP5 for its listener only, never boots a sketch with it.
-    raw: `export default '';`,
+    // Vite's raw text imports (renderP5's copy of p5 for its sandbox): a mark
+    // the whole-document check below swaps for the real p5.
+    raw: `export default '/*p5 here*/';`,
 };
 const stubPlugin = {
     name: 'stubs',
@@ -171,9 +171,10 @@ await esbuild.build({
             import { createRoot } from 'react-dom/client';
             import VisualBlock from './src/components/visuals/VisualBlock';
             import renderAnimation from './src/components/visuals/renderAnimation';
-            import { listenWhileShown } from './src/components/visuals/renderP5';
+            import { listenWhileShown, buildSketchDoc } from './src/components/visuals/renderP5';
             import { readVisualPalette } from './src/components/visuals/palette';
             globalThis.__listenWhileShown = listenWhileShown;
+            globalThis.__buildSketchDoc = buildSketchDoc;
             // The renderer as a host with no Play of its own draws it (the settings gallery).
             globalThis.__renderAnimation = renderAnimation;
             globalThis.__palette = readVisualPalette('light:#ffffff');
@@ -848,6 +849,54 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
         await wait(150);
         check('…and Play runs it from there', counting.draws() > 1 && counting.looping(), `${counting.draws()} draws`);
         counting.close();
+
+        // The whole document a lesson shows, bootstrap and all, past its first
+        // look for the canvas (50 ms) and its "ok" (250 ms later), with the
+        // browser's frames in the gate's hand: they come at once, or none comes
+        // (a frame out of sight may get none for a long while, and p5's first
+        // picture waits for one). Either way the held sketch shows exactly one
+        // frame: never none, and never a second under Play.
+        const TOKEN = 'held-doc';
+        const wholeDoc = async (framesCome) => {
+            const sketch = 'function setup() { createCanvas(200, 100); } function draw() { window.__draws = (window.__draws || 0) + 1; }';
+            const doc = globalThis.__buildSketchDoc(sketch, TOKEN, false, '', { still: true, pausable: true }).replace('/*p5 here*/', () => p5Lib);
+            const sent = [];
+            const queued = new Map();
+            let nextId = 0;
+            // A frame's timestamp is the real time, as a browser's is: the
+            // held clock wraps this and takes the held time off itself.
+            let realNow = null;
+            const frame = new JSDOM(doc, {
+                runScripts: 'dangerously', url: 'http://localhost/', virtualConsole,
+                beforeParse(w) {
+                    w.HTMLCanvasElement.prototype.getContext = function () { return this.__ctx || (this.__ctx = stubCtx()); };
+                    realNow = w.performance.now.bind(w.performance);
+                    w.requestAnimationFrame = (cb) => {
+                        const id = ++nextId;
+                        queued.set(id, cb);
+                        if (framesCome) w.setTimeout(() => { if (queued.delete(id)) cb(realNow()); }, 1);
+                        return id;
+                    };
+                    w.cancelAnimationFrame = (id) => { queued.delete(id); };
+                    w.addEventListener('message', (e) => { if (e.data && e.data.__p5 === TOKEN && e.data.type) sent.push(e.data.type); });
+                },
+            });
+            const fw = frame.window;
+            const tick = () => { const due = [...queued.values()]; queued.clear(); for (const cb of due) cb(realNow()); };
+            for (let i = 0; i < 100 && !sent.includes('ok') && !sent.includes('error'); i++) await wait(20);
+            return { sent, tick, draws: () => fw.__draws || 0, looping: () => !!fw.isLooping?.(), play: () => fw.postMessage({ __p5: TOKEN, type: 'play' }, '*'), close: () => fw.close() };
+        };
+        for (const framesCome of [true, false]) {
+            const how = framesCome ? 'its frames come at once' : 'no frame comes (out of sight)';
+            const whole = await wholeDoc(framesCome);
+            await wait(100);
+            whole.tick(); whole.tick();
+            check(`…and the whole held document, when ${how}, shows one frame past its first look for the canvas and its "ok": painted once, never a second under Play`, whole.sent.includes('ok') && whole.draws() === 1 && !whole.looping(), `sent ${whole.sent}, ${whole.draws()} draws`);
+            whole.play();
+            for (let i = 0; i < 3; i++) { await wait(20); whole.tick(); }
+            check(`…and Play runs it on (${how})`, whole.draws() > 1 && whole.looping(), `${whole.draws()} draws`);
+            whole.close();
+        }
     }
     check('…the bootstrap holds a still sketch from its first frame, unless Play came first', /\n\s*if \(STILL\) holdAtFirstFrame\(function \(\) \{ return !playAsked; \}\);\r?\n/.test(p5));
     check('…and hears a Play once per load, then only to run a held sketch on: the Play the host sends again when the sketch is up does not undo a noLoop() the sketch made itself',

@@ -270,6 +270,16 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
                 } catch (e) {}` : '';
     const geomVerdict = validate ? `
                 if (window.__geomBad) { fail(window.__geomBad); return; }` : '';
+    // The first frame, at the poll below. The probe draws one by hand, once
+    // the geometry guard has wrapped the primitives, to check it (the wrapper
+    // below reports an error). The visible frame draws only if p5 has drawn
+    // nothing yet, and through p5 (redraw counts the frame and runs the post
+    // hook, so a sketch held for Play stops on it): p5's first frame waits
+    // for the browser's first animation frame, which a frame out of sight may
+    // not get for a long while, and a held sketch must not move on by one.
+    const firstFrame = validate ? `
+                try { if (typeof window.draw === 'function') window.draw(); } catch (e) {}` : `
+                try { if (window.frameCount === 0 && typeof window.redraw === 'function') window.redraw(); } catch (e) {}`;
     const bootstrap = `
 (function () {
     var TOKEN = ${JSON.stringify(token)};
@@ -382,12 +392,9 @@ ${CLICK_PAUSE_JS}
             var c = document.querySelector('canvas');
             if (c) {
                 clearInterval(poll);
-                // The hidden probe iframe never gets a requestAnimationFrame
-                // tick, so p5 will not run draw() there — call it once manually
-                // to validate the first frame (the wrapper below reports the
-                // error; an extra frame is harmless in the visible iframe).
-${geomGuard}
-                try { if (typeof window.draw === 'function') window.draw(); } catch (e) {}${geomVerdict}${blankCheck}
+                // The first frame (firstFrame above): checked in the probe,
+                // painted in the visible frame if p5 has not yet.
+${geomGuard}${firstFrame}${geomVerdict}${blankCheck}
                 // Held for the host's Play: this frame is the still picture.
                 if (STILL && !playAsked && window.noLoop) hold();
                 showCursor();
