@@ -16,7 +16,8 @@
 //      wrong type, exports no object, or is named by a relative path is refused.
 //   3. Every hook, through the app: the request guard runs first, the sign-in
 //      hook decides a request and adds its fields to the 401 and the status,
-//      a refused setting is not written, the update controls go away, trust
+//      a refused setting is not written (and a refused provider makes the
+//      model status say the model is fixed), the update controls go away, trust
 //      proxy follows it, a given setup code is checked and never printed, the
 //      model chain and the model fetch are wrapped, a sign-in hook's odd answer
 //      fails the request, and a final refusal keeps its own sentence, is sent
@@ -129,7 +130,12 @@ export default {
         return null;
     },
     setupCode: () => globalThis.__setupCode ?? 'abcd-1234',
-    settingRefusal: (spec, key) => (key === 'theme_tint' ? 'Not on this copy' : null),
+    settingRefusal(spec, key) {
+        if (globalThis.__refusalThrows) throw new Error('refusal hook broke');
+        if (key === 'theme_tint') return 'Not on this copy';
+        if (globalThis.__fixedModel && key === 'ai_provider' && spec != null) return 'Not on this copy';
+        return null;
+    },
     serverControls: false,
     modelChain(chain, job) {
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
@@ -274,6 +280,26 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('a setting the module refuses: 403 with its keyed sentence, nothing written', refused.status === 403 && refused.json?.messageKey === 'Not on this copy' && !stored, JSON.stringify(refused.json));
     const allowed = await call('/api/settings/theme', { method: 'PUT', body: { value: 'dark' } });
     ok('...and the others are written as before', allowed.status === 200, JSON.stringify(allowed.json));
+
+    // A deployment that sets the model itself refuses the provider row; the
+    // status says so, so the first-run screens do not offer a setup that the
+    // server would refuse.
+    const free = await call('/api/ai/status');
+    ok('the model status says the library chooses its own model when the module allows it', free.status === 200 && free.json?.modelFixed === false, JSON.stringify(free.json?.modelFixed));
+    let fixed, fixedWrite, refusalThrew;
+    try {
+        globalThis.__fixedModel = true;
+        fixed = await call('/api/ai/status');
+        fixedWrite = await call('/api/settings/ai_provider', { method: 'PUT', body: { value: 'ollama' } });
+        globalThis.__fixedModel = false;
+        globalThis.__refusalThrows = true;
+        refusalThrew = await call('/api/ai/status');
+    } finally {
+        globalThis.__fixedModel = false;
+        globalThis.__refusalThrows = false;
+    }
+    ok('...and fixed when the module refuses the provider setting, as that write is', fixed.status === 200 && fixed.json?.modelFixed === true && fixedWrite.status === 403, `${JSON.stringify(fixed.json?.modelFixed)} ${fixedWrite.status}`);
+    ok('...and a refusal hook that throws leaves the status answering, as not fixed', refusalThrew.status === 200 && refusalThrew.json?.modelFixed === false, `${refusalThrew.status} ${JSON.stringify(refusalThrew.json?.modelFixed)}`);
 
     const updates = await call('/api/updates');
     ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));
