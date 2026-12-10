@@ -45,6 +45,7 @@ const STEP_KEY = 'terramentor-welcome-step';
 const STEP_COUNT = 4;
 const MODEL_STEP = 2;
 const PROFILE_MAX = 3000;   // Settings' own cap on the learner profile
+const STATUS_WAIT_MS = 3000; // how long the steps wait to learn whether the server sets the model
 
 const QUESTIONS = [
     { id: 'name', label: k("What should the tutor call you?"), placeholder: k("Your first name"), rows: 0 },
@@ -99,18 +100,23 @@ export default function WelcomeFlow() {
 
     // Whether the server sets the model itself, asked once. Until it answers
     // the step count is not shown, so it never reads 4 and then 3; a failed
-    // ask is the usual four steps. The ask is kept so About you's Continue
-    // can wait for it.
+    // ask is the usual four steps. The status probes the model, so it can
+    // take seconds: the wait for it is bounded, and one slower than that is
+    // treated as a failed ask too. If it then says the server sets the model,
+    // the model step gives way to the summary (the effect below). The bounded
+    // ask is kept so About you's Continue can wait for it.
     const [fixedStatus, setFixedStatus] = useState<AIStatus | null>(null);
     const [asked, setAsked] = useState(false);
     const statusAsk = useRef<Promise<AIStatus | null>>(Promise.resolve(null));
     useEffect(() => {
         let live = true;
         const ask = api.getAIStatus().catch(() => null);
-        statusAsk.current = ask;
-        ask.then(s => { if (live && s?.modelFixed) setFixedStatus(s); })
-            .finally(() => { if (live) setAsked(true); });
-        return () => { live = false; };
+        ask.then(s => { if (live && s?.modelFixed) setFixedStatus(s); });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const bounded = Promise.race([ask, new Promise<null>(r => { timer = setTimeout(() => r(null), STATUS_WAIT_MS); })]);
+        statusAsk.current = bounded;
+        bounded.finally(() => { clearTimeout(timer); if (live) setAsked(true); });
+        return () => { live = false; clearTimeout(timer); };
     }, []);
 
     const composedProfile = () => (savedProfile

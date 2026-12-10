@@ -317,6 +317,29 @@ section('7. a server that sets the model itself is not asked for one');
     await late.act(async () => { answerStatus(); await settle(); });
     check('...and goes on to the summary once the status says the server sets the model', late.text().includes("You're set up") && late.text().includes('3 / 3') && !late.text().includes('Connect an AI model'), late.text().slice(0, 240));
     late.close();
+    // A status that takes longer than the welcome waits (3 s) is the usual
+    // four steps, as a failed one is; if it then says the server sets the
+    // model, the model step gives way to the summary.
+    // The model step asks for the status too: answer every ask still open.
+    const slowAsks = [];
+    const answerSlow = () => slowAsks.splice(0).forEach(r => r({ status: 200, body: FIXED }));
+    const slow = fixedPage(1, () => new Promise(r => { slowAsks.push(r); }));
+    await slow.act(async () => { await settle(); });
+    await slow.act(async () => {
+        const b = [...slow.w.document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Continue');
+        b.click();
+        await new Promise(r => setTimeout(r, 3300));
+        await settle();
+    });
+    check('a status slower than 3 s: Continue on About you goes on to the model step', slow.text().includes('Connect an AI model') && slow.text().includes('3 / 4'), slow.text().slice(0, 240));
+    await slow.act(async () => { answerSlow(); await settle(); });
+    check('...and when it then says the server sets the model, the summary takes its place', slow.text().includes("You're set up") && !slow.text().includes('Connect an AI model'), slow.text().slice(0, 240));
+    slow.close();
+    const hidden = fixedPage(0, () => null);
+    await hidden.act(async () => { await settle(); });
+    const sentence = [...hidden.w.document.querySelectorAll('p')].find(p => /short steps/.test(p.textContent));
+    check('before the status answers, the step-count sentence is held invisible', !!sentence && sentence.classList.contains('invisible'), sentence?.className);
+    hidden.close();
     const failed = fixedPage(0, () => ({ status: 500, body: { error: 'boom' } }));
     await failed.act(async () => { await settle(); });
     check('a failed status ask is the usual four steps', failed.text().includes('1 / 4') && failed.text().includes('Four short steps'), failed.text().slice(0, 200));
