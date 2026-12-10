@@ -48,7 +48,14 @@ if (!codes.length || (EXPORT_DIR === null) === (IMPORT_DIR === null) || EXPORT_D
     console.error('usage: node tools/i18n-read.mjs <locale> [more…] (--export DIR [--all] [--size N] | --import DIR)');
     process.exit(2);
 }
-const SIZE = Math.max(1, Math.floor(Number(dirAfter('--size')) || 120));
+// Absent: 120. Given: a whole number of 1 or more, else the usage error
+// ("--size Infinity" once wrote one chunk and reported none).
+const SIZE_ARG = dirAfter('--size');
+const SIZE = SIZE_ARG === null ? 120 : /^[1-9]\d{0,5}$/.test(SIZE_ARG) ? Number(SIZE_ARG) : 0;
+if (!SIZE) {
+    console.error(`--size takes a whole number of 1 or more, not "${SIZE_ARG}"`);
+    process.exit(2);
+}
 
 const en = JSON.parse(readFileSync(join(localesDir, 'en.json'), 'utf8'));
 const placeholders = (s) => [...String(s).matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]).sort().join(',');

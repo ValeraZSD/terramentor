@@ -50,7 +50,14 @@ const localesDir = resolve(here, '..', 'src', 'locales');
 const argv = process.argv.slice(2);
 const flags = new Set(argv.filter((a) => a.startsWith('--')));
 // --export and --import take a directory after them; it is not a locale code.
-const dirFlag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] || '' : null; };
+// A flag with no folder after it ("--export" last, or followed by another flag)
+// reads as '', so the usage line shows instead of a flag taken for a folder.
+const dirFlag = (name) => {
+    const i = argv.indexOf(name);
+    if (i < 0) return null;
+    const v = argv[i + 1] || '';
+    return v.startsWith('--') ? '' : v;
+};
 const EXPORT_DIR = dirFlag('--export');
 const IMPORT_DIR = dirFlag('--import');
 if (EXPORT_DIR === '' || IMPORT_DIR === '') { console.error('--export and --import need a directory after them'); process.exit(2); }
@@ -167,7 +174,9 @@ for (const code of codes) {
     const todo = flags.has('--register')
         ? wanted(code).filter((it) => WRONG_REGISTER[code]?.test(current[it.key] ?? ''))
         : wanted(code).filter((it) => !(it.key in current));
-    if (flags.has('--register')) for (const it of todo) delete current[it.key];
+    // Replaced only by an answer that passes: one rejected or never answered
+    // keeps its old wording (which the register gate still names), never a hole.
+    const replaceable = new Set(flags.has('--register') ? todo.map((it) => it.key) : []);
     const stats = { rejected: 0, unchanged: 0, echoed: 0 };
     if (IMPORT_DIR !== null) {
         const dir = join(IMPORT_DIR, code);
@@ -185,10 +194,11 @@ for (const code of codes) {
             // A batch exported before en.json changed may name a key that is no
             // longer wanted, or one already written since: both are skipped.
             const fresh = items.map((it, j) => ({ ...it, answer: answers[String(j + 1)] }))
-                .filter((it) => allowed.has(it.key) && (flags.has('--redo') || !(it.key in current)));
+                .filter((it) => allowed.has(it.key) && (flags.has('--redo') || replaceable.has(it.key) || !(it.key in current)));
             accept(fresh, Object.fromEntries(fresh.map((it, j) => [String(j + 1), it.answer])), current, stats);
         }
-        writeFileSync(file, serialiseLike(current, raw));
+        // --dry reports what an import would do and writes nothing.
+        if (!flags.has('--dry')) writeFileSync(file, serialiseLike(current, raw));
         const left = wanted(code).filter((it) => !(it.key in current)).length;
         console.log(`${code}: ${Object.keys(current).length} entries now, ${left} still missing; ${batches.length - unanswered.length}/${batches.length} batches answered${unanswered.length ? ` (unanswered: ${unanswered.slice(0, 5).join(', ')}${unanswered.length > 5 ? ', …' : ''})` : ''}; ${stats.rejected} rejected (placeholder or empty), ${stats.echoed} sentences sent back in English, ${stats.unchanged} short ones kept identical to the English`);
         continue;

@@ -209,7 +209,10 @@ const GENDERED = {
     ar: word('اختر|اختاري|احفظ|احفظي|افتح|افتحي|اضغط|اضغطي|انقر|انقري|أدخل|أدخلي|تستطيع|تستطيعين|تريد|تريدين|متأكد|متأكدة|مستعد|مستعدة'),
 };
 
-const NON_LATIN = { ru: /[Ѐ-ӿ]/, uk: /[Ѐ-ӿ]/, ja: /[぀-ヿ一-鿿]/, zh: /[一-鿿]/, ar: /[؀-ۿ]/ };
+const NON_LATIN = {
+    ru: /[Ѐ-ӿ]/, uk: /[Ѐ-ӿ]/, ja: /[぀-ヿ一-鿿]/, zh: /[一-鿿]/, ar: /[؀-ۿ]/,
+    fa: /[؀-ۿ]/, ko: /[가-힯]/, hi: /[ऀ-ॿ]/, th: /[฀-๿]/,
+};
 /** Words that stay Latin in every language: the app's own nouns and the stack's. */
 const KEEP_LATIN = /^(Anki|Atlas|Terramentor|Ollama|SQLite|FSRS|BKT|PDF|OCR|AI|API|URL|CSV|JSON|HTML|SVG|GPU|VRAM|RAM|CPU|GB|MB|KB|px|Docker|Tailscale|GitHub|YouTube|Wikipedia|LaTeX|KaTeX|Markdown|Vega|Lite|Mermaid|SMIL|WAL|UUID|ISO|HTTP|HTTPS|Express|Node|React|Vite|Windows|macOS|Linux|Edge|Chrome|Brave|Firefox|Safari|LM|Studio|llama|swap|nomic|embed|text|Qwen|GNU|Affero|General|Public|License|AGPL|MIT|SearXNG|DuckDuckGo)$/i;
 

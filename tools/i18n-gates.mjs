@@ -20,9 +20,11 @@
  * is still reported, never asserted: a value left identical to the English is
  * counted in the table, and `i18n-audit.mjs` judges wording.
  */
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, mkdtempSync, mkdirSync, cpSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { collectAppKeys, englishEntries, pluralCategories } from './lib/i18nKeys.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -253,6 +255,43 @@ function readdirAll(dir, out = []) {
     ok('Thai reads the year 2026, not the Buddhist 2569', !appCodes.includes('th') || year('th').includes('2026'), year('th'));
     check('Persian counts in Western digits', new Intl.NumberFormat(intlTag('fa')).format(1234), '1,234');
     check('a language Intl already formats that way keeps its plain tag', intlTag('de'), 'de');
+}
+
+// i18n-translate.mjs on a scratch copy of the tree: an import with --dry
+// writes nothing, and a --register import replaces a drifted entry only with
+// an answer that passes (it once deleted them all first, so a rejected or
+// missing answer left a hole in the locale).
+{
+    const scratch = mkdtempSync(join(tmpdir(), 'tm-i18n-translate-'));
+    try {
+        cpSync(join(here, 'i18n-translate.mjs'), join(scratch, 'tools', 'i18n-translate.mjs'));
+        cpSync(join(here, 'lib'), join(scratch, 'tools', 'lib'), { recursive: true });
+        mkdirSync(join(scratch, 'src', 'locales'), { recursive: true });
+        cpSync(join(localesDir, 'en.json'), join(scratch, 'src', 'locales', 'en.json'));
+        const de = JSON.parse(readFileSync(join(localesDir, 'de.json'), 'utf8'));
+        de.Save = 'Speichern Sie';
+        const deFile = join(scratch, 'src', 'locales', 'de.json');
+        writeFileSync(deFile, JSON.stringify(de, null, 2) + '\n');
+        const run = (...args) => execFileSync(process.execPath, [join(scratch, 'tools', 'i18n-translate.mjs'), 'de', '--register', ...args],
+            { cwd: scratch, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        run('--export', join(scratch, 'out'));
+        const batch = JSON.parse(readFileSync(join(scratch, 'out', 'de', 'batch-001.json'), 'utf8'));
+        const answer = (save) => writeFileSync(join(scratch, 'out', 'de', 'batch-001.answer.json'),
+            JSON.stringify(Object.fromEntries(batch.items.map((it, i) => [String(i + 1), it.key === 'Save' ? save : '']))));
+        ok('--register exports the entry in the other form of address', batch.items.some((it) => it.key === 'Save'));
+        answer('Speichern');
+        const before = readFileSync(deFile, 'utf8');
+        run('--dry', '--import', join(scratch, 'out'));
+        ok('an import with --dry leaves the locale file as it was', readFileSync(deFile, 'utf8') === before);
+        answer('');
+        run('--import', join(scratch, 'out'));
+        check('a rejected answer keeps the entry it would have replaced', JSON.parse(readFileSync(deFile, 'utf8')).Save, 'Speichern Sie');
+        answer('Speichern');
+        run('--import', join(scratch, 'out'));
+        check('an answer that passes replaces it', JSON.parse(readFileSync(deFile, 'utf8')).Save, 'Speichern');
+    } finally {
+        rmSync(scratch, { recursive: true, force: true });
+    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
