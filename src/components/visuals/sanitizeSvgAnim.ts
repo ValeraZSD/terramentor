@@ -311,6 +311,7 @@ function scrub(svg: SVGSVGElement): void {
     // name every loading spinner in the app animates by) would restyle the app.
     // Scoped to this one drawing.
     scopeStyles(svg);
+    yieldInlinePlayState(svg);
 }
 
 let scopeSeq = 0;
@@ -342,10 +343,7 @@ function splitSelectors(list: string): string[] {
  *   - each selector is prefixed by the drawing's own scope attribute (a
  *     selector naming `svg` or `:root` means the drawing itself);
  *   - `@keyframes` get a per-drawing name, and every `animation-name` in the
- *     sheet and in `style` attributes follows it;
- *   - an `animation-play-state` in a `style` attribute loses `!important`:
- *     the host's pause is an `!important` sheet rule (renderAnimation.ts),
- *     and an important inline declaration outranks every sheet rule;
+ *     sheet and in `style` attributes (the root's too) follows it;
  *   - `@media` / `@supports` keep their condition, with their rules scoped;
  *   - everything else (`@import`, `@font-face`, `@namespace`, `@page`) is
  *     dropped — none of it draws, and two of them fetch.
@@ -427,13 +425,38 @@ function scopeStyles(svg: SVGSVGElement): void {
     sheets.forEach((style, i) => { style.textContent = stripExternalCss(emit(parsed[i])); });
 
     if (renamed.size) {
-        for (const el of Array.from(svg.querySelectorAll('[style]'))) {
-            const css = (el as SVGElement).style;
-            if (!css) continue;
+        for (const css of inlineStyles(svg)) {
             const name = css.getPropertyValue('animation-name');
             if (name) css.setProperty('animation-name', renameAnimations(name), css.getPropertyPriority('animation-name'));
-            if (css.getPropertyPriority('animation-play-state')) css.setProperty('animation-play-state', css.getPropertyValue('animation-play-state'));
         }
+    }
+}
+
+/** The `style` attribute of every element of a drawing, its root included. */
+function inlineStyles(svg: SVGSVGElement): CSSStyleDeclaration[] {
+    return [svg, ...Array.from(svg.querySelectorAll('[style]'))]
+        .filter(el => el.hasAttribute('style'))
+        .map(el => (el as SVGElement).style)
+        .filter(Boolean);
+}
+
+/**
+ * An `animation-play-state` in a `style` attribute keeps its value and loses
+ * its `!important`: the host pauses a drawing with an `!important` sheet rule
+ * (renderAnimation.ts), and an important inline declaration outranks every
+ * sheet rule, a layered one too. On every element, the root too, and in a
+ * scene with no stylesheet: an inline animation can run by a keyframes name of
+ * the page's own.
+ *
+ * `all: … !important` sets the play state as well, and Chromium reads the
+ * longhand's priority as '' under it, so that reset is dropped first (with
+ * it, in Chromium, what was written after it: the element keeps its
+ * presentation attributes).
+ */
+function yieldInlinePlayState(svg: SVGSVGElement): void {
+    for (const css of inlineStyles(svg)) {
+        if (css.getPropertyPriority('all')) css.removeProperty('all');
+        if (css.getPropertyPriority('animation-play-state')) css.setProperty('animation-play-state', css.getPropertyValue('animation-play-state'));
     }
 }
 

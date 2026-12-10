@@ -305,6 +305,39 @@ section('SVG animation: a scene\'s own play state never outranks the host\'s pau
     const styles = out ? [...out.querySelectorAll('circle')].map(c => c.style) : [];
     check('an inline animation-play-state, written out or in the animation shorthand, keeps its value but not its !important', styles.length === 2 && styles.every(s => s.getPropertyValue('animation-play-state') === 'running' && s.getPropertyPriority('animation-play-state') === ''), thrown?.message ?? styles.map(s => s.cssText).join(' | '));
     check('…and the rest of its animation, under the drawing\'s own keyframes name', styles.length === 2 && styles.every(s => /^pulse-\S+$/.test(s.getPropertyValue('animation-name'))), styles.map(s => s.getPropertyValue('animation-name')).join(' | '));
+
+    // The root <svg> carries a style attribute of its own, and the paused class
+    // lands on it.
+    let root = null; thrown = null;
+    try {
+        out = svgAnim.sanitizeAnimatedSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" style="animation: pulse 2s infinite !important"><style>@keyframes pulse { to { opacity: 0.5 } }</style>'
+            + '<circle cx="50" cy="50" r="20"/></svg>');
+        root = out?.localName === 'svg' ? out : out?.querySelector('svg');
+    } catch (e) { thrown = e; }
+    const rs = root?.style;
+    check('the drawing\'s root svg loses an inline !important play state too, and animates by the drawing\'s own keyframes', !!rs && rs.getPropertyValue('animation-play-state') === 'running' && rs.getPropertyPriority('animation-play-state') === '' && /^pulse-\S+$/.test(rs.getPropertyValue('animation-name')), thrown?.message ?? rs?.cssText);
+
+    // With no <style> at all, an inline animation can still run, by a keyframes
+    // name of the page's own (`spin`).
+    thrown = null;
+    try {
+        out = svgAnim.sanitizeAnimatedSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300">'
+            + '<circle cx="50" cy="50" r="20" style="animation: spin 1s linear infinite !important"/></svg>');
+    } catch (e) { thrown = e; }
+    const bare = out?.querySelector('circle')?.style;
+    check('a scene with no stylesheet loses an inline !important play state as well', !!bare && bare.getPropertyValue('animation-play-state') === 'running' && bare.getPropertyPriority('animation-play-state') === '', thrown?.message ?? bare?.cssText);
+
+    // `all: initial !important` sets the play state back to running, and
+    // Chromium reads the longhand's own priority as '' under it (Edge 158), so
+    // the reset itself has to go. jsdom splits it into longhands once one of
+    // them is set, so what is checked is that none of them stays important.
+    thrown = null;
+    try {
+        out = svgAnim.sanitizeAnimatedSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300">'
+            + '<circle cx="50" cy="50" r="20" style="animation: spin 1s infinite !important; all: initial !important"/></svg>');
+    } catch (e) { thrown = e; }
+    const reset = out?.querySelector('circle')?.style;
+    check('an inline `all` reset marked !important is dropped: nothing it set stays !important', !!reset && reset.getPropertyPriority('all') === '' && !/initial !important/.test(reset.cssText) && reset.getPropertyPriority('animation-play-state') === '', thrown?.message ?? reset?.cssText.slice(0, 200));
 }
 
 rmSync(scratch, { recursive: true, force: true });
