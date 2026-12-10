@@ -573,6 +573,32 @@ ok('...a panorama or a strip is held to 2:1 and 3:4, and a photo of unknown size
     && ratioOf({ width: null, height: null }, { width: 0, height: 640 }) === 1.333,
     JSON.stringify([ratioOf({ width: 3000, height: 600 }, { width: 960, height: 640 }), ratioOf({ width: 300, height: 1200 }, { width: 300, height: 1200 }), ratioOf({ width: null, height: null }, { width: 0, height: 640 })]));
 
+// Where a photo leaves its tile bare, and so where the fill shows: beside a
+// narrower photo, above and below a wider one, nowhere when the shapes are within
+// a few percent (the tile then crops a sliver rather than draw hairline bars).
+// The bars take the photo's mean colour, mixed in linear light.
+let fill = null;
+try {
+    const out = join(scratch, 'photoFill.mjs');
+    await require('esbuild').build({ entryPoints: [join(SRC, 'utils/photoFill.ts')], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
+    fill = await import(pathToFileURL(out).href);
+} catch { fill = null; }
+const bars = (photo, tile) => (fill ? fill.barSides(photo, tile) : 'unloaded');
+ok('a portrait in a landscape tile is bare at its sides; a panorama in a 2:1 tile above and below',
+    bars(0.75, 1.5) === 'x' && bars(3, 2) === 'y', JSON.stringify([bars(0.75, 1.5), bars(3, 2)]));
+ok('...a photo within 6% of its tile\'s shape fills it; a little further it is shown whole',
+    bars(1.5, 1.5) === null && bars(0.75, 0.786) === null && bars(2.1, 2) === null && bars(0.7, 0.786) === 'x' && bars(2.2, 2) === 'y',
+    JSON.stringify([bars(1.5, 1.5), bars(0.75, 0.786), bars(2.1, 2), bars(0.7, 0.786), bars(2.2, 2)]));
+// 2x2 RGBA buffers: [r, g, b, a] per pixel, row by row.
+const mean = (px, w = 2) => (fill ? fill.meanColour(px, w, 0, 0, w, px.length / 4 / w) : 'unloaded');
+const RED = [255, 0, 0, 255], BLACK = [0, 0, 0, 255], WHITE = [255, 255, 255, 255], CLEAR = [0, 255, 0, 0];
+ok('one colour throughout is that colour', JSON.stringify(mean([...RED, ...RED, ...RED, ...RED])) === '[255,0,0]', JSON.stringify(mean([...RED, ...RED, ...RED, ...RED])));
+ok('...half black, half white mixes in light (188), not in sRGB numbers (128)',
+    JSON.stringify(mean([...BLACK, ...WHITE, ...BLACK, ...WHITE])) === '[188,188,188]', JSON.stringify(mean([...BLACK, ...WHITE, ...BLACK, ...WHITE])));
+ok('...transparent pixels do not count, and an all-transparent photo has no colour',
+    JSON.stringify(mean([...RED, ...CLEAR, ...CLEAR, ...CLEAR])) === '[255,0,0]' && mean([...CLEAR, ...CLEAR, ...CLEAR, ...CLEAR]) === null,
+    JSON.stringify([mean([...RED, ...CLEAR, ...CLEAR, ...CLEAR]), mean([...CLEAR, ...CLEAR, ...CLEAR, ...CLEAR])]));
+
 // A card's picture gives up the height its card lacks, down to half its own,
 // so the back's photo is seen whole under its answer instead of under the ratings.
 let fitPicture = null;
