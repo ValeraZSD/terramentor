@@ -99,6 +99,7 @@ export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
     srs_optimize: k("Review intervals"),
     search_words: k("Search words"),
     short_course: k("Short course"),
+    instruments: k("Practice"),
 };
 
 /** Settings' own tab hashes (see SETTINGS_SECTIONS in settings/sections.ts). */

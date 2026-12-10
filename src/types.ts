@@ -723,7 +723,7 @@ export type AITaskKind =
     | 'today_chat' | 'quiz' | 'mastery_check'
     | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
     | 'bulk' | 'recover' | 'placement' | 'atlas'
-    | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course';
+    | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course' | 'instruments';
 
 export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled';
 

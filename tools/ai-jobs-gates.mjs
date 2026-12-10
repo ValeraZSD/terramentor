@@ -1027,7 +1027,8 @@ section('every model call names its job');
     const { readFileSync, readdirSync } = await import('node:fs');
     const dir = new URL('../server/', import.meta.url);
     const files = [...readdirSync(dir).filter(f => f.endsWith('.js')).map(f => `server/${f}`),
-        ...readdirSync(new URL('routes/', dir)).filter(f => f.endsWith('.js')).map(f => `server/routes/${f}`)];
+        ...readdirSync(new URL('routes/', dir)).filter(f => f.endsWith('.js')).map(f => `server/routes/${f}`),
+        ...readdirSync(new URL('instruments/', dir)).filter(f => f.endsWith('.js')).map(f => `server/instruments/${f}`)];
     // Comments mention these functions by name; only code counts.
     const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/^\s*\/\/.*$/gm, '');
     // The argument text of every call to `name`, brackets balanced.

@@ -399,6 +399,12 @@ const NOT_DRIVEN = {
     'assistant.continue': 'the assistant',
     'assistant.lookup_decision': 'the assistant',
     'remember.check': 'one sentence offered for About you, no topic context: tools/remember-line-gates.mjs',
+    'instrument.build': 'the practice builder: a tool loop of its own, tools/instrument-model-gates.mjs',
+    'instrument.verify': 'checks one item of an instrument from what a learner sees: no topic context',
+    'instrument.verify_blind': 'the same item without its picture',
+    'instrument.brief_check': 'reads one session brief: no topic context',
+    'instrument.cross_anchors': 'writes answers to a brief at stated levels: no topic context',
+    'instrument.grade': 'grades an answer against the rubric of an instrument: no topic context',
 };
 
 console.log('--- the calls, on a library where every piece is marked ---');

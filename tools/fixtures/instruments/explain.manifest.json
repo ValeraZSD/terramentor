@@ -23,7 +23,15 @@
       { "answer": "A heat pump is like a fridge. It makes heat with a very strong heater outside.", "levels": { "Accuracy": 1, "Fit for the reader": 2, "Order": 1 } },
       { "answer": "Smoke gets into a little chamber. Then the alarm beeps. It has a battery. Light inside gets scattered by the smoke onto a sensor, and that is what sets it off.", "levels": { "Accuracy": 2, "Fit for the reader": 2, "Order": 1 } },
       { "answer": "A thermostat measures how warm the room is and turns the heating on when it is colder than the number you set, and off when it is warmer.", "levels": { "Accuracy": 3, "Fit for the reader": 3, "Order": 2 } },
-      { "answer": "Thermostats regulate via hysteresis-bounded setpoint control loops actuating the boiler relay.", "levels": { "Accuracy": 2, "Fit for the reader": 0, "Order": 2 } }
+      { "answer": "Thermostats regulate via hysteresis-bounded setpoint control loops actuating the boiler relay.", "levels": { "Accuracy": 2, "Fit for the reader": 0, "Order": 2 } },
+      { "answer": "A microwave oven sends out waves that make the water in the food jiggle, and the jiggling is heat. The plate turns so every part of the food passes through the waves.", "levels": { "Accuracy": 3, "Fit for the reader": 3, "Order": 3 } },
+      { "answer": "Microwaves cook food from the inside out with radiation.", "levels": { "Accuracy": 1, "Fit for the reader": 2, "Order": 2 } },
+      { "answer": "A bicycle dynamo has a magnet that spins next to a coil of wire. The moving magnet pushes a current through the wire, and the current lights the lamp.", "levels": { "Accuracy": 3, "Fit for the reader": 3, "Order": 3 } },
+      { "answer": "The lamp lights because the wheel turns. The dynamo touches the wheel.", "levels": { "Accuracy": 1, "Fit for the reader": 2, "Order": 1 } },
+      { "answer": "A pump pushes a gas round the pipes of a fridge. Inside, the liquid turns into gas and takes heat from the food; at the back the gas is squeezed into a liquid again and gives that heat to the room.", "levels": { "Accuracy": 3, "Fit for the reader": 2, "Order": 3 } },
+      { "answer": "A fridge makes cold and blows it inside.", "levels": { "Accuracy": 0, "Fit for the reader": 2, "Order": 1 } },
+      { "answer": "Alternating current in a coil under the glass makes a changing magnetic field, which induces eddy currents in the iron pan, and the pan's resistance turns them into heat.", "levels": { "Accuracy": 3, "Fit for the reader": 1, "Order": 3 } },
+      { "answer": "Bread goes in and you push the lever down. It gets hot and pops up. The wires glow red.", "levels": { "Accuracy": 2, "Fit for the reader": 2, "Order": 2 } }
     ]
   }
 }

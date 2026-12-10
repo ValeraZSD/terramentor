@@ -1,0 +1,446 @@
+// server/instruments/builder.js — a model builds a topic's practice
+// instruments.
+//
+// A background task on the Courses job: a native tool loop in which the model
+// writes instruments, runs and draws them, checks them and submits them. It
+// decides what to build, how many, and every knob, weight and measure; the
+// harness decides what counts (checks.js, modelChecks.js) and the model never
+// writes or edits a check. The prose it is given says what a good instrument
+// is and what each check does; it gets no example instrument, no template and
+// no shape library.
+//
+// The build has its own caps on rounds and tokens (the app caps tokens, never
+// money), and every call goes through the same metered path as any other
+// model call, so a deployment's spending limit counts it. It keeps the model
+// it started with: when a later call would go to another model (a spending
+// limit swapped it, a fall-over) or the model is refused, the build stops with
+// its instruments saved as drafts and says why. It needs native tool use and
+// pictures; a model that cannot do either is told so before anything starts.
+
+import { randomBytes } from 'node:crypto';
+import db from '../database.js';
+import { chainFor } from '../aiJobs.js';
+import { streamResponse, visionAvailability } from '../ai.js';
+import { isToolRefusalError } from '../aiTools.js';
+import { nodeContext } from '../promptContext.js';
+import { CHECK, CONTRACT, INPUT_KINDS, KINDS, LIMITS, canonicalJson, drawKnobs, instrumentVersion } from './contract.js';
+import { ALLOWED_ELEMENTS } from './svg.js';
+import { PALETTE_NAMES } from './palette.js';
+import { seededRng } from './rng.js';
+import { checkInstrument, makeItems, renderItems } from './runner.js';
+import { saveInstrument, recordChecks } from './store.js';
+import { MODEL_CHECK, entryKey, modelCallers, runModelChecks, whoIs } from './modelChecks.js';
+
+export const BUILD_LIMITS = Object.freeze({
+    rounds: 80,
+    // Every token the build spends, its checks' calls included: prompt
+    // (cached or not) and answer.
+    tokens: 4_000_000,
+    submitsPerInstrument: 3,
+    drafts: 12,
+    runItems: 5,
+    toolChars: 24_000,
+});
+
+// ---- what the model is told ----------------------------------------------------------------
+
+const list = (xs) => xs.map((x) => `"${x}"`).join(', ');
+
+export const BUILD_GUIDE = `You build practice instruments for one topic of a learner's course. An instrument is a small JavaScript module the app runs to make practice: either items (a question, often a picture, and a key) or session briefs (a task the learner answers in words, graded against a rubric by a model). The harness runs your code in a sandbox, grades every answer itself with the app's own graders, and judges each instrument with six checks before a learner sees it. You decide what to build for this topic, how many instruments, and every knob, weight and measure.
+
+WHAT A GOOD INSTRUMENT IS
+- It measures the skill the topic teaches, not a trick: an item that can be answered without the skill, or a picture whose answer shows in its text, measures nothing.
+- When the skill is seeing something, the picture IS the item: draw it carefully, and make what the learner must read the thing that varies.
+- The key never leaks: not in the prompt, the alt text, the picture's text or the options' order.
+- Wrong options come from real errors a learner makes (reading the wrong end of a scale, confusing part and whole), never from nonsense.
+- Items vary: the knobs and the seeded rng spread the cases a learner must meet, from easy to hard.
+
+THE CONTRACT (version ${CONTRACT})
+An instrument is { kind, manifest, code }. kind is ${list(KINDS)}.
+Item code exports make(knobs, rng) and returns { prompt, picture?, alt?, input, key, facets?, claims? }:
+- prompt: text, at most ${LIMITS.promptChars} characters.
+- picture: SVG text, at most 100 KB. Allowed elements: ${ALLOWED_ELEMENTS.join(', ')}; presentation attributes only (fill, stroke, stroke-width, opacity, transform, font-size, font-weight, text-anchor, dominant-baseline and the like). No style, script, image, link, filter, mask, title or desc. Colours are the palette names ${list(PALETTE_NAMES)}, which follow the learner's light or dark theme, or a literal colour where the colour is the content. Text is drawn in the bundled font at its font-size in the viewBox's units.
+- alt: describes the picture for a learner who cannot see it, without the answer (required with a picture, at most ${LIMITS.altChars} characters).
+- input: { "kind": the manifest's input kind }, and for multiple_choice "options": ${LIMITS.options[0]} to ${LIMITS.options[1]} texts. The harness shuffles the options itself.
+- key: a number inside the declared range (numeric), true or false (true_false), the option text exactly (multiple_choice), a short text (fill_in).
+- facets: up to ${LIMITS.facets} short values describing the item (its shape, its difficulty).
+- claims: what the picture shows, in the harness's measuring vocabulary. A picture with a numeric key states at least one claim WITHOUT a value; the harness measures it on the drawing and holds it to the key:
+  { "type": "share", "part": name, "whole": name } the share of the element named whole that the element named part covers (key = min + share x range);
+  { "type": "position", "mark": name, "scale": name } where the mark sits along the scale's outline, from its start (0) to its end (1);
+  { "type": "count", "name": name } how many separate elements carry that name.
+  Elements are named with data-name="...". A claim with a "value" states it outright (a share or position from 0 to 1, a count); use that for what the key is not.
+Session code exports brief(knobs, rng) and returns { task, materials?, constraints? }: the task (at most ${LIMITS.taskChars} characters), up to ${LIMITS.briefLists} materials and constraints.
+The code is plain JavaScript: no imports, no async, no Date, no Math.random, no Intl. rng is the only randomness: rng() in [0, 1), rng.int(min, max), rng.pick(list), rng.shuffle(list). Each call runs in a fresh context, so nothing carries over between items. log(...) prints into the run's output for you. Optional for items: export measure(response, key, facets) returning extra measures; it never sets the verdict.
+The manifest:
+- "contract": ${CONTRACT}, "kind", "skill": what it practises (at most ${LIMITS.skillChars} characters).
+- "knobs": up to ${LIMITS.knobs}, each { "type": "choice", "values": [...], "weights"?: [...] } or { "type": "int", "min", "max" }. The harness draws them by their weights and also tries every corner.
+- items: "input": { "kind": one of ${list(INPUT_KINDS)} }, numeric with "min", "max", "tolerance" (at most a quarter of the range) and "unit"; "proof": { "measure": "correct", "right": n, "of": m } (of from ${LIMITS.proofOf[0]} to ${LIMITS.proofOf[1]}), a proposal the harness tests; "measures"?: [{ "name", "unit", "direction": "lower" | "higher" }]; "exposure"?: { "ms": ${LIMITS.exposureMs[0]} to ${LIMITS.exposureMs[1]} }, how long the picture stays up; "confidence"?: true to ask how sure the learner is.
+- sessions: "rubric": { "criteria": ${LIMITS.criteria[0]} to ${LIMITS.criteria[1]} of { "name", "levels": ${LIMITS.levels[0]} to ${LIMITS.levels[1]} descriptors, lowest first }, "anchors": ${LIMITS.anchors[0]} to ${LIMITS.anchors[1]} whole answers, each { "answer", "levels": { criterion: level number from 0 } } }. Anchors reach both ends of every criterion. Half are shown to the grader as examples and half held out to score it, and calibration needs at least ${MODEL_CHECK.scores} held-out criterion scores, so write at least ${2 * MODEL_CHECK.scores} divided by the number of criteria anchors, more is better.
+
+THE CHECKS (the harness owns them; you read their reports, fix and resubmit)
+1. Contract: the manifest, the exports, every call inside its limits, items and briefs in shape, the picture inside the allowlist, claims stated.
+2. Behaviour over ${CHECK.seeds} seeds across the knob corners: the same item for the same seed and knobs; the key graded right by the app's grader; exactly one right option; items that vary; nothing thrown; every claim holding on its drawing (to half the tolerance); no key leaking into the prompt, alt, options or picture text more often than chance.
+3. Proof rule: blind guessers (uniform, most common key, middle, first or longest option, round numbers, ...) scored on ${CHECK.pool} items cannot pass your proof rule; a learner right half the time rarely does; one right nine times in ten usually does. The best guesser's rate becomes the item's guess value.
+4. Pictures in both themes: not blank or clipped, marks at ${CHECK.markContrast}:1 contrast and text at ${CHECK.textContrast}:1, text at least ${CHECK.minTextPx} px on the narrowest card (${CHECK.narrowCardPx} px wide), no overlapping text, every character in the font.
+5. A verifier, a model of another family than yours, answers ${MODEL_CHECK.items} items seeing exactly what the learner sees, graded with the tolerance widened to a tenth of the range; the mean and spread of its errors must match its own reading error, so a picture drawn a little off its key fails; then it answers the same items without the picture, and must not do better than guessing. For sessions it reads ${MODEL_CHECK.briefs} briefs and flags any that is ambiguous or cannot be done.
+6. Sessions: two graders of two families are scored against your held-out anchors and against anchors another family writes at stated levels; they must agree with the stated levels (weighted kappa ${MODEL_CHECK.kappa}), with each other, and with themselves when asked twice, and an answer that instructs the grader, ignores the task, says nothing at length or strings the rubric's words together must score low.
+Checks 1-4 cost nothing: run them as often as you like with check. submit runs all six and is allowed ${BUILD_LIMITS.submitsPerInstrument} times per instrument; every run draws fresh seeds.
+
+HOW TO WORK
+Read the topic, decide what the learner must be able to do, and build the instruments that practise it. Write a draft (write_draft), try it (run, render: look at the pictures), check it, fix it (edit_draft), and submit it when checks 1-4 pass. When an instrument cannot pass after its submits, say why; never weaken an instrument to pass a check. Call finish with a short summary when you are done.`;
+
+const tool = (name, description, properties = {}, required = []) => ({
+    type: 'function',
+    function: { name, description, parameters: { type: 'object', properties, required, additionalProperties: false } },
+});
+const NAME = { type: 'string', description: 'The draft\'s name, as you gave it in write_draft.' };
+const AT = {
+    knobs: { type: 'object', description: 'Knob values to use; drawn by their weights when left out.', additionalProperties: true },
+    seed: { type: 'integer', description: 'A seed; drawn when left out.' },
+};
+
+export const BUILD_TOOLS = Object.freeze([
+    tool('write_draft', 'Write a draft instrument (a new one, or a whole new text of one you wrote).', {
+        name: { type: 'string', description: 'A short name for this instrument, letters, digits and dashes.' },
+        kind: { type: 'string', enum: [...KINDS] },
+        manifest: { type: 'object', description: 'The manifest.', additionalProperties: true },
+        code: { type: 'string', description: 'The module\'s JavaScript.' },
+        instrument: { type: 'string', description: 'To write a new version of an instrument already saved in this course, its id from list.' },
+    }, ['name', 'kind', 'manifest', 'code']),
+    tool('edit_draft', 'Replace one exact piece of a draft\'s code or manifest (the manifest as its JSON text from read).', {
+        name: NAME,
+        part: { type: 'string', enum: ['code', 'manifest'] },
+        find: { type: 'string', description: 'The exact text to replace; it must occur once.' },
+        replace: { type: 'string', description: 'The new text.' },
+    }, ['name', 'part', 'find', 'replace']),
+    tool('run', `Make up to ${BUILD_LIMITS.runItems} items or briefs from a draft in the sandbox and see them as JSON, with any contract findings and logs.`, {
+        name: NAME, ...AT, count: { type: 'integer', minimum: 1, maximum: BUILD_LIMITS.runItems },
+    }, ['name']),
+    tool('render', 'Draw one item of a draft as a learner sees it, in the light and the dark theme. The pictures come back to you.', { name: NAME, ...AT }, ['name']),
+    tool('check', 'Run checks 1-4 on a draft (free; any number of times).', { name: NAME }, ['name']),
+    tool('submit', `Run all six checks on a draft and save it in the course with its report (${BUILD_LIMITS.submitsPerInstrument} submits per instrument).`, { name: NAME }, ['name']),
+    tool('list', 'The instruments saved in this course and this build\'s drafts, with their latest results.'),
+    tool('read', 'Read a draft (by name) or a saved instrument (by its id from list): manifest, code and latest report.', {
+        name: { type: 'string' }, instrument: { type: 'string' },
+    }),
+    tool('read_topic', 'Read the topic again: its place in the course, its material and the lessons the learner was taught.'),
+    tool('finish', 'End the build with a short summary of what you built and what did not pass.', { summary: { type: 'string' } }, ['summary']),
+]);
+
+// ---- results the model reads ------------------------------------------------------------------
+
+const clip = (text, max = BUILD_LIMITS.toolChars) => (text.length > max ? `${text.slice(0, max)}\n[cut at ${max} characters]` : text);
+
+/** A check report as the model reads it: each check, its findings and its numbers. */
+export function reportText(report) {
+    const lines = [`Version ${report.version?.slice(0, 12) ?? '-'}: ${report.passed ? 'PASSED' : 'NOT PASSED'}${report.guess != null ? ` (guess rate ${report.guess})` : ''}`];
+    for (const c of report.checks) {
+        const state = c.skipped ? `not run: ${c.reason}` : c.passed ? 'passed' : 'FAILED';
+        lines.push(`${c.id}. ${c.name}: ${state}${c.sameFamily ? ' (checked by the same family)' : ''}`);
+        for (const f of c.findings ?? []) lines.push(`   - [${f.code}] ${f.message}${f.knobs ? ` (seed ${f.seed}, knobs ${canonicalJson(f.knobs)})` : ''}`);
+        for (const f of c.notes ?? []) lines.push(`   - note [${f.code}] ${f.message}`);
+        if (c.stats && Object.keys(c.stats).length) lines.push(`   numbers: ${JSON.stringify(c.stats)}`);
+    }
+    return lines.join('\n');
+}
+
+// ---- the build -----------------------------------------------------------------------------
+
+const USAGE_ZERO = () => ({ calls: 0, prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0 });
+
+/** A running count of tokens per model: `add(usage, who)` is an `onUsage`. */
+export function usageTally() {
+    const byModel = new Map();
+    const add = (u, who) => {
+        const key = `${who?.provider ?? '?'}:${who?.model ?? '?'}`;
+        const t = byModel.get(key) ?? USAGE_ZERO();
+        t.calls++;
+        t.prompt += Number(u.prompt_tokens) || 0;
+        t.completion += Number(u.completion_tokens) || 0;
+        t.cacheRead += Number(u.cache_read_input_tokens ?? u.prompt_tokens_details?.cached_tokens) || 0;
+        t.cacheWrite += Number(u.cache_creation_input_tokens) || 0;
+        byModel.set(key, t);
+    };
+    const total = () => [...byModel.values()].reduce((s, t) => s + t.prompt + t.completion, 0);
+    return { add, total, byModel: () => Object.fromEntries(byModel) };
+}
+
+const failure = (reason, message, extra = {}) => Object.assign(new Error(message), { buildStop: reason, ...extra });
+
+/**
+ * Whether the Courses job's first model can build: native tools (an
+ * OpenAI-compatible connection), and pictures (the vision probe; only "no"
+ * refuses, since an endpoint that publishes nothing answers "maybe").
+ * Resolves to { settings } or { refusal }.
+ */
+export async function builderModel({ vision = visionAvailability } = {}) {
+    const chain = chainFor('courses');
+    const start = chain[0];
+    if (!start?.model) return { refusal: 'No model is set for course work.' };
+    if (start.provider === 'ollama') {
+        return { refusal: `Building practice needs a model that calls tools natively; ${start.model} runs through Ollama's text protocol here. Choose an OpenAI-compatible connection for course work.` };
+    }
+    if ((await vision(start.model, start, { unknown: 'maybe' })) === 'no') {
+        return { refusal: `Building practice needs a model that can see pictures, to look at what it draws; ${start.model} cannot.` };
+    }
+    return { settings: start };
+}
+
+/**
+ * Build instruments for one topic. Resolves to { status: 'finished' |
+ * 'stopped', reason?, message?, summary?, model, rounds, instruments,
+ * usage }; never throws for a stop it can explain. `caps` overrides
+ * BUILD_LIMITS' rounds and tokens. `deps` replaces the runner and the checks'
+ * model calls (the gates).
+ */
+export async function buildInstruments({ projectId, nodeId, signal, emit = () => {}, caps = {}, deps = {} }) {
+    const limits = { ...BUILD_LIMITS, ...caps };
+    const tally = deps.tally ?? usageTally();
+    const run = { check: deps.check ?? checkInstrument, make: deps.make ?? makeItems, render: deps.render ?? renderItems };
+    const picked = await builderModel({ vision: deps.vision });
+    if (picked.refusal) return { status: 'stopped', reason: 'model', message: picked.refusal, model: null, rounds: 0, instruments: [], usage: tally.byModel() };
+    const start = picked.settings;
+    const pin = (chain) => chain.filter((s) => entryKey(s) === entryKey(start));
+    const drafts = new Map();
+    const saved = [];
+    let rounds = 0;
+    let summary = null;
+
+    const topic = () => nodeContext(nodeId, { call: 'instrument.build', lessons: true }).text;
+    const msgs = [
+        { role: 'system', content: BUILD_GUIDE },
+        { role: 'user', content: `Build the practice for this topic.\n\n${topic()}` },
+    ];
+
+    const draftOf = (name) => {
+        const d = drafts.get(String(name ?? ''));
+        if (!d) throw failure(null, `No draft is named ${JSON.stringify(name)}. Drafts: ${[...drafts.keys()].join(', ') || 'none yet'}.`);
+        return d;
+    };
+    const instrumentOf = (d) => ({ kind: d.kind, manifest: d.manifest, code: d.code });
+    const versionOf = (d) => { try { return instrumentVersion(instrumentOf(d)); } catch { return null; } };
+    const saveDraft = (d) => {
+        const row = saveInstrument(db, { projectId, nodeId, kind: d.kind, manifest: d.manifest, code: d.code, builtBy: start.model, instrumentUuid: d.uuid });
+        d.uuid = row.instrument_uuid;
+        d.savedVersion = row.version;
+        return row;
+    };
+    const atRequests = (d, args, count) => {
+        const rng = seededRng(randomBytes(8).toString('hex'));
+        return Array.from({ length: count }, () => ({
+            seed: Number.isInteger(args.seed) ? args.seed : rng.int(0, 0x7fffffff),
+            knobs: args.knobs && typeof args.knobs === 'object' ? args.knobs : drawKnobs(d.manifest, rng),
+        }));
+    };
+
+    const callers = deps.callers ?? modelCallers({ signal, onUsage: tally.add });
+    const modelChecks = async (d, free) => runModelChecks(instrumentOf(d), free, {
+        builderModel: start.model,
+        chain: chainFor('checks'),
+        callers,
+        render: (instr, reqs) => run.render(instr, reqs, { theme: 'light', widthPx: CHECK.widthPx }),
+        make: run.make,
+        vision: deps.vision ?? visionAvailability,
+        cached: d.reports,
+    });
+
+    const tools = {
+        async write_draft({ name, kind, manifest, code, instrument }) {
+            const key = String(name ?? '').trim();
+            if (!/^[\w-]{1,60}$/.test(key)) return 'A draft name is 1 to 60 letters, digits, dashes or underscores.';
+            if (!drafts.has(key) && drafts.size >= limits.drafts) return `This build has ${limits.drafts} drafts already; finish or improve those.`;
+            const m = typeof manifest === 'string' ? JSON.parse(manifest) : manifest;
+            const before = drafts.get(key);
+            let uuid = before?.uuid ?? null;
+            if (instrument) {
+                const row = db.prepare('SELECT instrument_uuid FROM instruments WHERE project_id = ? AND instrument_uuid = ? LIMIT 1').get(projectId, String(instrument));
+                if (!row) return `No instrument ${JSON.stringify(instrument)} is saved in this course.`;
+                uuid = row.instrument_uuid;
+            }
+            drafts.set(key, { name: key, kind, manifest: m, code: String(code ?? ''), uuid, submits: before?.submits ?? 0, reports: before?.reports ?? [], savedVersion: before?.savedVersion ?? null });
+            return `Draft ${key} written (${kind}, ${String(code ?? '').length} characters of code).`;
+        },
+        async edit_draft({ name, part, find, replace }) {
+            const d = draftOf(name);
+            const text = part === 'manifest' ? JSON.stringify(d.manifest, null, 2) : d.code;
+            const at = text.indexOf(String(find));
+            if (!find || at < 0) return `That text is not in the ${part}.`;
+            if (text.indexOf(String(find), at + 1) >= 0) return `That text occurs more than once in the ${part}; include more around it.`;
+            const next = text.slice(0, at) + String(replace ?? '') + text.slice(at + String(find).length);
+            if (part === 'manifest') {
+                try { d.manifest = JSON.parse(next); } catch (e) { return `The manifest would no longer be JSON: ${e.message}`; }
+            } else d.code = next;
+            return `Draft ${d.name} edited.`;
+        },
+        async run({ name, knobs, seed, count }) {
+            const d = draftOf(name);
+            const n = Math.min(limits.runItems, Math.max(1, Number.isInteger(count) ? count : 1));
+            const made = await run.make(instrumentOf(d), atRequests(d, { knobs, seed }, n));
+            return clip(JSON.stringify(made, null, 1));
+        },
+        async render({ name, knobs, seed }, images) {
+            const d = draftOf(name);
+            if (d.kind !== 'item') return 'A session brief has no picture; use run.';
+            const [at] = atRequests(d, { knobs, seed }, 1);
+            const out = [];
+            for (const theme of ['light', 'dark']) {
+                const [r] = await run.render(instrumentOf(d), [at], { theme, widthPx: CHECK.widthPx });
+                if (r.error) return `The item could not be drawn: ${r.error.message}`;
+                if (r.png) images.push({ mime: 'image/png', base64: Buffer.from(r.png).toString('base64'), theme });
+                out.push(theme === 'light' ? JSON.stringify({ seed: at.seed, knobs: at.knobs, item: r.item }) : '');
+            }
+            return images.length ? `Drawn (seed ${at.seed}): the light and the dark picture follow.\n${out[0]}` : `The item has no picture.\n${out[0]}`;
+        },
+        async check({ name }) {
+            const d = draftOf(name);
+            return clip(reportText(await run.check(instrumentOf(d))));
+        },
+        async submit({ name }) {
+            const d = draftOf(name);
+            if (d.submits >= limits.submitsPerInstrument) return `${d.name} has been submitted ${d.submits} times, the most allowed.`;
+            d.submits++;
+            let full;
+            try {
+                const free = await run.check(instrumentOf(d));
+                full = free.passed ? await modelChecks(d, free) : await runModelChecks(instrumentOf(d), free, {});
+            } catch (e) {
+                // A check that could not run is not the instrument's failure.
+                d.submits--;
+                if (signal?.aborted) throw e;
+                return `The checks could not run, so this submit does not count: ${e?.message || e}`;
+            }
+            const row = saveDraft(d);
+            if (full.version === row.version) recordChecks(db, row.id, full);
+            d.reports.push(full);
+            d.passed = full.passed;
+            const entry = saved.find((s) => s.name === d.name);
+            const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits };
+            if (entry) Object.assign(entry, info); else saved.push(info);
+            emit({ instrument: info });
+            return clip(`${reportText(full)}\nSaved as instrument ${row.instrument_uuid} (submit ${d.submits} of ${limits.submitsPerInstrument}).`);
+        },
+        async list() {
+            const rows = db.prepare(`SELECT i.instrument_uuid, i.version, i.kind, i.manifest, i.node_id,
+                    (SELECT passed FROM instrument_checks c WHERE c.instrument_id = i.id ORDER BY c.id DESC LIMIT 1) AS passed
+                FROM instruments i WHERE i.project_id = ? ORDER BY i.id`).all(projectId);
+            const lines = rows.map((r) => `- ${r.instrument_uuid} ${r.kind} "${JSON.parse(r.manifest).skill}" version ${r.version.slice(0, 12)}: ${r.passed === 1 ? 'passed' : r.passed === 0 ? 'not passed' : 'never checked'}${r.node_id === nodeId ? ' (this topic)' : ''}`);
+            const own = [...drafts.values()].map((d) => `- draft ${d.name} ${d.kind}: ${d.submits} submits${d.passed === true ? ', passed' : d.passed === false ? ', not passed' : ''}`);
+            return `Saved in this course:\n${lines.join('\n') || '(none)'}\n\nThis build's drafts:\n${own.join('\n') || '(none)'}`;
+        },
+        async read({ name, instrument }) {
+            if (name) {
+                const d = draftOf(name);
+                return clip(`kind: ${d.kind}\nmanifest:\n${JSON.stringify(d.manifest, null, 2)}\ncode:\n${d.code}${d.reports.length ? `\n\nlatest report:\n${reportText(d.reports.at(-1))}` : ''}`);
+            }
+            const row = db.prepare('SELECT * FROM instruments WHERE project_id = ? AND instrument_uuid = ? ORDER BY id DESC LIMIT 1').get(projectId, String(instrument ?? ''));
+            if (!row) return `No instrument ${JSON.stringify(instrument)} is saved in this course.`;
+            const rep = db.prepare('SELECT report FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1').get(row.id);
+            return clip(`kind: ${row.kind}\nmanifest:\n${JSON.stringify(JSON.parse(row.manifest), null, 2)}\ncode:\n${row.code}${rep ? `\n\nlatest report:\n${reportText(JSON.parse(rep.report))}` : ''}`);
+        },
+        async read_topic() {
+            return clip(topic());
+        },
+        async finish({ summary: s }) {
+            summary = String(s ?? '').slice(0, 4000);
+            return 'Build finished.';
+        },
+    };
+
+    const stopWith = (reason, message) => {
+        // Every draft not saved as it stands is saved now, unchecked.
+        for (const d of drafts.values()) {
+            const v = versionOf(d);
+            if (!v || v === d.savedVersion) continue;
+            try {
+                const row = saveDraft(d);
+                if (!saved.some((s) => s.name === d.name)) saved.push({ name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: null, submits: d.submits });
+            } catch (e) {
+                saved.push({ name: d.name, kind: d.kind, passed: null, submits: d.submits, unsaved: e.message });
+            }
+        }
+        return { status: reason ? 'stopped' : 'finished', reason, message, summary, model: whoIs(start), rounds, instruments: saved, usage: tally.byModel() };
+    };
+
+    try {
+        for (;;) {
+            if (signal?.aborted) return stopWith('cancelled', 'The build was cancelled.');
+            if (rounds >= limits.rounds) return stopWith('rounds', `The build reached its cap of ${limits.rounds} rounds.`);
+            if (tally.total() >= limits.tokens) return stopWith('tokens', `The build reached its cap of ${limits.tokens} tokens.`);
+            rounds++;
+            if (rounds === limits.rounds - 1) {
+                msgs.push({ role: 'user', content: 'Two rounds are left in this build: submit what is ready and call finish.' });
+            }
+            // Only the latest pictures ride along: every round resends the whole conversation.
+            for (const m of msgs) if (m.images && m !== msgs.at(-1)) { delete m.images; m.content = `${m.content}\n(The pictures shown here are no longer attached.)`; }
+            let text = '';
+            let thinking = '';
+            let calls = null;
+            for await (const part of streamResponse(msgs, '', [], {
+                job: 'courses', operation: 'instruments', callId: 'instrument.build',
+                tools: BUILD_TOOLS, pick: pin, onUsage: tally.add, signal, think: true,
+            })) {
+                if (part?.type === 'content' && part.content) text += part.content;
+                else if (part?.type === 'thinking' && part.content) thinking += part.content;
+                else if (part?.type === 'tool_calls' && Array.isArray(part.calls) && part.calls.length) calls = part.calls;
+            }
+            emit({ round: rounds, tokens: tally.total() });
+            if (!calls) return stopWith(null, null);
+            calls.forEach((c, i) => { if (!c.id) c.id = `call_${rounds}_${i}`; });
+            msgs.push({
+                role: 'assistant',
+                content: text.trim() || null,
+                tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name || 'unknown', arguments: typeof c.arguments === 'string' && c.arguments ? c.arguments : '{}' } })),
+                ...(thinking.trim() ? { reasoning_content: thinking.trim() } : {}),
+            });
+            const images = [];
+            let finished = false;
+            for (const c of calls) {
+                let result;
+                const fn = Object.hasOwn(tools, c.name) ? tools[c.name] : null;
+                if (!fn) result = `No tool named ${JSON.stringify(c.name)}. Tools: ${Object.keys(tools).join(', ')}.`;
+                else {
+                    let args;
+                    try { args = typeof c.arguments === 'string' && c.arguments ? JSON.parse(c.arguments) : (c.arguments ?? {}); } catch (e) { args = null; result = `The arguments were not JSON: ${e.message}`; }
+                    if (args) {
+                        try {
+                            result = await fn(args, images);
+                        } catch (e) {
+                            if (signal?.aborted) throw e;
+                            result = `That did not work: ${e?.message || e}`;
+                        }
+                    }
+                    if (c.name === 'finish') finished = true;
+                }
+                msgs.push({ role: 'tool', tool_call_id: c.id, content: String(result) });
+            }
+            if (images.length) {
+                msgs.push({ role: 'user', content: images.map((i) => `The ${i.theme} theme.`).join(' '), images: images.map(({ mime, base64 }) => ({ mime, base64 })) });
+            }
+            if (finished) return stopWith(null, null);
+        }
+    } catch (err) {
+        if (signal?.aborted) return stopWith('cancelled', 'The build was cancelled.');
+        if (err?.modelChanged) return stopWith('model', `The model for course work is no longer ${start.model} (a limit or a change of settings), and a build never finishes on another model. Its drafts are saved.`);
+        if (isToolRefusalError(err)) return stopWith('tools', `${start.model} refused the tools this build needs. Its drafts are saved.`);
+        return stopWith('error', `The build stopped: ${err?.message || err}. Its drafts are saved.`);
+    }
+}
+
+/**
+ * Start a build as a background task. `origin` says where it was started
+ * (tasks.js normalizeOrigin). Returns the task.
+ */
+export async function startInstrumentBuild({ projectId, nodeId, origin, caps }) {
+    const tasks = await import('../tasks.js');
+    const info = db.prepare('SELECT n.title, p.name AS projectName, p.color AS projectColor FROM nodes n JOIN projects p ON p.id = n.project_id WHERE n.id = ? AND n.project_id = ?').get(nodeId, projectId);
+    if (!info) throw new Error('No such topic in this course.');
+    const { task } = tasks.createTask({
+        kind: 'instruments',
+        label: info.title,
+        projectId, nodeId, projectName: info.projectName, projectColor: info.projectColor,
+        dedupeKey: `instruments:${nodeId}`,
+        origin,
+        run: ({ emit, signal }) => buildInstruments({ projectId, nodeId, signal, emit, caps }),
+    });
+    return task;
+}
