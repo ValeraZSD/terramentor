@@ -5210,8 +5210,8 @@ ${topics.map((t, i) => `${i + 1}. ${String(t.title || '').replace(/\s+/g, ' ').t
     // exactly that thing. Candidates are numbered; the answer names numbers
     // only, and anything else in it is ignored (server/topicPhotos.js).
     photo_choice: (topic, examples) => ({
-        system: `You pick photos for a lesson from a photo archive's search results. For each EXAMPLE, choose up to two candidates, best first, that are clear photographs of exactly that thing and show what the learner must look at (its "look at" line): the whole thing, in good light, as a learner meets it, whatever kind of thing it is.
-Never choose a map, plan, diagram, drawing or painting of a thing that is not itself an artwork, model or replica, postcard, stamp, coin, logo, sign or plaque, a detail when the whole is wanted, an interior when the outside is wanted, a scene where the subject is small or hidden, or a photo of a different thing with a similar name. Judge from the file name, description and categories. When no candidate fits, give an empty list.
+        system: `You pick photos for a lesson from a photo archive's search results. For each EXAMPLE, choose up to two candidates, best first, that are clear photographs of exactly that thing, showing what the learner must look at where a "look at" line is given: the whole thing, in good light, as a learner meets it, whatever kind of thing it is.
+Never choose a stand-in for the thing: a map, plan, diagram, drawing, painting, model, replica, postcard, stamp, coin, logo, sign or plaque counts only when the example is itself that kind of object. Never choose a detail when the whole is wanted, a part or view other than the one the example names, a scene where the subject is small or hidden, or a photo of a different thing with a similar name. Judge from the file name, description and categories. When no candidate fits, give an empty list.
 CRITICAL: Output ONLY a JSON object: {"picks": [{"example": 1, "candidates": [3, 1]}]}`,
         user: `TOPIC: ${String(topic || '').replace(/\s+/g, ' ').trim().slice(0, 200)}
 
