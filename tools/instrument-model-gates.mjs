@@ -890,6 +890,15 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     check('a call whose arguments are JSON null runs with none', /^Saved in this course/.test(n1), n1.slice(0, 120));
 
     reset();
+    A.plan = [round([['m1', 'write_draft', { name: 'bad', kind: 'item', manifest: null, code: 'x' }], ['m2', 'write_draft', { name: 'bad2', kind: 'item', manifest: '[1, 2]', code: 'x' }],
+        ['m3', 'write_draft', { name: 'bad3', kind: 'item', manifest: '{"skill": ', code: 'x' }], ['m4', 'list', {}]]), round([['m5', 'finish', { summary: 'Done.' }]])];
+    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() });
+    const said = (id) => toolMsgs(A.hits[1]).find((m) => m.tool_call_id === id)?.content ?? '';
+    check('a draft whose manifest is not a JSON object is refused with that reason, and not kept',
+        /manifest is a JSON object/.test(said('m1')) && /manifest is a JSON object/.test(said('m2')) && /manifest is not JSON/.test(said('m3')) && !/draft bad/.test(said('m4')),
+        short([said('m1'), said('m2'), said('m3'), said('m4')]));
+
+    reset();
     const dim = variant(CHART, 'dim');
     A.plan = [round([['d0', ...draft('dim', dim)], ['d1', 'render', { name: 'dim', seed: 3 }]]), round([['d2', 'finish', { summary: 'Dark broke.' }]])];
     await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ render: async (i, r, o) => (o?.theme === 'dark' ? r.map(() => ({ error: { message: 'dark broke' } })) : render(i, r, o)) }) });

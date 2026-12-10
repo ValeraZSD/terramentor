@@ -255,7 +255,13 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             const key = String(name ?? '').trim();
             if (!/^[\w-]{1,60}$/.test(key)) return 'A draft name is 1 to 60 letters, digits, dashes or underscores.';
             if (!drafts.has(key) && drafts.size >= limits.drafts) return `This build has ${limits.drafts} drafts already; finish or improve those.`;
-            const m = typeof manifest === 'string' ? JSON.parse(manifest) : manifest;
+            let m = manifest;
+            if (typeof m === 'string') {
+                try { m = JSON.parse(m); } catch (e) { return `The manifest is not JSON (${e.message}); nothing was written.`; }
+            }
+            if (!m || typeof m !== 'object' || Array.isArray(m)) {
+                return `The manifest is a JSON object; this one is ${m === null || m === undefined ? 'missing' : Array.isArray(m) ? 'a list' : `a ${typeof m}`}, so nothing was written.`;
+            }
             let before = drafts.get(key);
             let uuid = before?.uuid ?? null;
             if (instrument) {
