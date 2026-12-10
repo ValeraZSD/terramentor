@@ -308,7 +308,7 @@ const { loadSandbox, CALL_LIMITS } = await import(S + 'sandbox.js');
 
 // ---------------------------------------------------------------------------
 section('Correct instruments pass every check, in the child process the server uses');
-const { checkInstrument, renderItems } = await import(S + 'runner.js');
+const { checkInstrument, renderItems, makeItems } = await import(S + 'runner.js');
 const { runChecks } = await import(S + 'checks.js');
 const { fixture, MUTANTS, LATER } = await import('./fixtures/instruments/mutants.mjs');
 const FIXTURES = {
@@ -395,6 +395,9 @@ section('Pictures, as the learner will see them');
     check('the child renders each item to a PNG', light.length === 2 && light.every((r) => isPng(r.png)), short(light.map((r) => r.error)));
     check('the same item and theme give the same pixels', light.every((r, i) => r.png.equals(lightAgain[i].png)));
     check('the dark theme gives different pixels', light.every((r, i) => !r.png.equals(dark[i].png)));
+    const briefs = await makeItems(FIXTURES.explain, [{ seed: 7, knobs: { level: 'plain' } }, { seed: 8, knobs: { level: 'technical' } }]);
+    check('the child makes a session\'s briefs, each checked against the brief\'s rules (what run and check 5 read)',
+        briefs.length === 2 && briefs.every((b) => !b.error && typeof b.item?.task === 'string' && Array.isArray(b.findings) && !b.findings.length), short(briefs));
     const png = await loadImage(light[0].png);
     check('the PNG is as wide as asked, in the picture\'s aspect ratio', png.width === 640 && png.height === 640, `${png.width}x${png.height}`);
     const served = await renderItems(FIXTURES.bars, Array.from({ length: 40 }, (_, i) => ({ seed: 100 + i, knobs: { gap: 20 } })), { theme: 'light', widthPx: 320 });
