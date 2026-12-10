@@ -296,6 +296,11 @@ const SHAPES = {
     'inside a list item, four columns in after a blank line': `- Then watch:\n\n    \`\`\`p5\n${indentIn(SIM, '    ')}\n    \`\`\`\n`,
     'on a list item\'s own line': `1. \`\`\`p5\n${indentIn(SIM, '   ')}\n   \`\`\`\n`,
     'after a fence its list item left open (the item ends it)': `1. Example:\n\n   ~~~text\n   example\n\n\`\`\`p5\n${SIM}\n\`\`\`\n`,
+    // A tab is indentation to the next multiple of four columns, not one character.
+    'inside a list item, set in by a tab': `- Then watch:\n\n\t\`\`\`p5\n${indentIn(SIM, '\t')}\n\t\`\`\`\n`,
+    'on a list item\'s own line after a tab (its text starts at column four)': `-\t\`\`\`p5\n${indentIn(SIM, '    ')}\n    \`\`\`\n`,
+    'set in two spaces, with a tab-led line in it (the tab keeps its last two columns)': `Intro.\n\n  ~~~p5\n${indentIn(SIM, '  ')}\n\tThe spring is light.\n  ~~~\n`,
+    'with a tab-led fence line in it (four columns in, so not its closer)': `~~~p5\n${SIM}\n\t~~~\nThe spring is light.\n~~~\n`,
 };
 for (const [shape, md] of Object.entries(SHAPES)) {
     const card = cardBriefs(md);
@@ -306,6 +311,7 @@ for (const [shape, md] of Object.entries(SHAPES)) {
 // a picture nobody sees.
 const NOT_FENCES = {
     'four columns in at the top level (indented code)': `Intro.\n\n    ~~~animation\n${indentIn(ANIM, '    ')}\n    ~~~\n`,
+    'a tab in at the top level (indented code)': `Intro.\n\n\t~~~animation\n${indentIn(ANIM, '\t')}\n\t~~~\n`,
 };
 for (const [shape, md] of Object.entries(NOT_FENCES)) {
     const card = cardBriefs(md);

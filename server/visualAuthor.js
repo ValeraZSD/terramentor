@@ -100,13 +100,34 @@ const BRIEF_FENCES = new Map([
  * it (a later ```p5 line does not close a ```python, nor ``` a ````text),
  * nothing inside a fence opens another, and a fence left open runs to the end
  * of its list item, or of the lesson. A fence in a list item sits at the item's
- * text and its own text loses that indentation; four columns further in is
- * indented code, not a fence. A space may sit before the name.
+ * text and its own text loses that indentation; four columns further in (a
+ * tab runs to the next multiple of four) is indented code, not a fence. A
+ * space may sit before the name.
  */
 export function briefsIn(markdown) {
     const out = [];
     const lines = unwrapWrappedVisualFences(String(markdown || '')).split('\n').map(line => line.replace(/\r$/, ''));
-    const indentOf = line => /^[ \t]*/.exec(line)[0].length;
+    // Indentation is counted in columns, as CommonMark counts it: a tab runs to
+    // the next multiple of four, so a tab-led line is four columns in.
+    const columnsOf = text => {
+        let col = 0;
+        for (const ch of text) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
+        return col;
+    };
+    const indentOf = line => columnsOf(/^[ \t]*/.exec(line)[0]);
+    // A fence's text loses up to `n` columns of indentation; a tab that runs
+    // past `n` keeps its remaining columns as spaces.
+    const dedent = (line, n) => {
+        let col = 0;
+        let i = 0;
+        while (i < line.length && col < n && (line[i] === ' ' || line[i] === '\t')) {
+            const next = line[i] === '\t' ? col + 4 - (col % 4) : col + 1;
+            if (next > n) return ' '.repeat(next - n) + line.slice(i + 1);
+            col = next;
+            i++;
+        }
+        return line.slice(i);
+    };
     // The column the current list item's text starts at, 0 at the top level.
     // A line set further left ends the item. (CommonMark keeps an item open
     // across a lazy paragraph line; read as ending it, that moves only a fence
@@ -117,32 +138,31 @@ export function briefsIn(markdown) {
         if (!line.trim()) continue;
         if (indentOf(line) < item) item = 0;
         const marker = /^([ \t]*)([-*+]|\d{1,9}[.)])( {1,4}|\t)(?=\S)/.exec(line);
-        if (marker && marker[1].length - item < 4) {
-            item = marker[0].length;
-            line = ' '.repeat(item) + line.slice(item);
+        if (marker && columnsOf(marker[1]) - item < 4) {
+            item = columnsOf(marker[0]);
+            line = ' '.repeat(item) + line.slice(marker[0].length);
         }
         const open = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)(.*)$/.exec(line);
-        if (!open || open[1].length - item > 3) continue;
+        if (!open || columnsOf(open[1]) - item > 3) continue;
         const [, pad, run, name, rest] = open;
         // A backtick in a backtick fence's info string makes the line inline code.
         if (run[0] === '`' && rest.includes('`')) continue;
-        const closes = new RegExp(`^[ \\t]{0,${item + 3}}${run[0] === '`' ? '`' : '~'}{${run.length},}[ \\t]*$`);
+        const closeRun = new RegExp(`^[ \\t]*${run[0] === '`' ? '`' : '~'}{${run.length},}[ \\t]*$`);
+        const closes = l => closeRun.test(l) && indentOf(l) <= item + 3;
         const body = [];
         let j = i + 1;
         for (; j < lines.length; j++) {
             // The item ends at a line set left of its text, and its fence with it;
             // that line is read again outside.
             if (item && lines[j].trim() && indentOf(lines[j]) < item) { j--; break; }
-            if (closes.test(lines[j])) break;
+            if (closes(lines[j])) break;
             body.push(lines[j]);
         }
         i = j;
         const kind = BRIEF_FENCES.get(name.toLowerCase());
         if (!kind) continue;
-        const indent = pad.length;
-        const text = indent
-            ? body.map(line => line.replace(new RegExp(`^[ \\t]{0,${indent}}`), '')).join('\n')
-            : body.join('\n');
+        const indent = columnsOf(pad);
+        const text = indent ? body.map(line => dedent(line, indent)).join('\n') : body.join('\n');
         const brief = text.trim();
         if (isVisualBrief(kind, brief)) out.push({ kind, brief });
     }
