@@ -347,7 +347,8 @@ async function verifyItems(instrument, free, { verifier, callers, render, drawn:
     }
     const pictured = drawn.filter((d) => d.png);
     if (pictured.length && !findings.some((f) => f.code === 'verifier-bias' || f.code === 'verifier-spread')) {
-        const readBlind = (v) => (v && Object.hasOwn(v, 'answer') ? { answer: v.answer } : null);
+        // A null or blank answer is no answer: asked again, then left out.
+        const readBlind = (v) => (v && Object.hasOwn(v, 'answer') && v.answer !== null && String(v.answer).trim() ? { answer: v.answer } : null);
         let right = 0;
         let answered = 0;
         for (const d of pictured) {

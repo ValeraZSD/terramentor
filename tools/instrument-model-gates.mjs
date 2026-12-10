@@ -591,6 +591,9 @@ if (ready) {
     check('a blind run whose replies hold no answer for more items than the allowance fails, saying the leak test could not be read',
         c5of(muted)?.passed === false && codes(c5of(muted)).includes('blind-unreadable') && mutedBlind?.unreadable === MODEL_CHECK.items - 8, short({ codes: codes(c5of(muted)), blind: mutedBlind }));
     check('...and the replies it could read are the ones tested', mutedBlind?.right === 8 && mutedBlind?.answered === 8, short(mutedBlind));
+    const nulls = await runFive(CHART, FREE.chart, callersWith({ answer: jitter, blind: (item, text) => (text.length % 2 ? null : '  ') }));
+    check('...and an answer left null or blank is no answer either', c5of(nulls)?.passed === false && codes(c5of(nulls)).includes('blind-unreadable')
+        && c5of(nulls)?.stats?.blind?.answered === 0, short({ codes: codes(c5of(nulls)), blind: c5of(nulls)?.stats?.blind }));
 
     const garbled = callersWith({ answer: jitter, blind: () => '50' });
     const once = new Set();
