@@ -4,6 +4,7 @@ import { Check, Copy, Download, ExternalLink, Loader2 } from 'lucide-react';
 import Modal from '../Modal';
 import { Button, ButtonLink } from '../ui/Button';
 import ProgressBar from '../ui/ProgressBar';
+import ScrollShade from '../ui/ScrollShade';
 import { DIALOG_BODY } from '../ui/Dialog';
 import { useStore } from '../../store';
 import { useDesktop } from '../../hooks/useDesktop';
@@ -51,16 +52,27 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     // What changed, in the dialog itself, at every step from the offer to the
     // restart: preparing and downloading too, which is when a desktop press
     // first opens this dialog (that press downloads at once) and when there
-    // is time to read. The list sits under the step's own lines and is the
-    // one part that scrolls, so the progress stays in view while it is read
-    // and the list does not move when the step changes. An answer stored
-    // before the app kept notes has none, and then the release page is the
-    // way to them.
+    // is time to read. Not under a failure, where the one thing to read is
+    // what went wrong (the hover card leaves it out there too).
+    //
+    // The list sits under the step's own lines and is the one part that
+    // scrolls, so the progress stays in view while it is read; its heading
+    // stays put, and a shade at the bottom says there is more until the end.
+    // On a window too short for both (a phone on its side) the lines and the
+    // list scroll as one, or the list would get a single cut line.
+    //
+    // An answer stored before the app kept notes has none, and then the
+    // release page is the way to them.
     const notes = status.latest?.notes?.releases.length ? status.latest.notes : null;
-    const changes = notes ? (
-        <section aria-labelledby={notesHeading} className={`${DIALOG_BODY} max-h-[28rem] border-t border-slate-200 dark:border-slate-700 px-6 pt-3 pb-4`}>
-            <p id={notesHeading} className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("What's new")}</p>
-            <ReleaseNotesList notes={notes} repoUrl={status.repoUrl} />
+    const changes = notes && view.kind !== 'failed' ? (
+        <section aria-labelledby={notesHeading} className="flex min-h-0 flex-1 flex-col border-t border-slate-200 dark:border-slate-700 [@media(max-height:30rem)]:flex-none">
+            <p id={notesHeading} className="shrink-0 px-6 pt-4 text-base font-semibold text-slate-900 dark:text-slate-100">{t("What's new")}</p>
+            <ScrollShade
+                frameClassName="flex min-h-24 max-h-[28rem] flex-1 flex-col [@media(max-height:30rem)]:max-h-none [@media(max-height:30rem)]:flex-none"
+                className="list-scroll min-h-0 flex-1 overscroll-contain px-6 pt-2 pb-4 [@media(max-height:30rem)]:overflow-visible"
+            >
+                <ReleaseNotesList notes={notes} repoUrl={status.repoUrl} />
+            </ScrollShade>
         </section>
     ) : null;
     const whatsNew = notes ? null : (
@@ -135,10 +147,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                     <p role="status">{t("A newer version came out after {{version}} was downloaded, so Terramentor is getting that one instead. Nothing was installed yet.", { version: unbroken(overtaken.from) })}</p>
                 )}
                 <ProgressBar value={view.percent ?? 2} unknown={view.percent == null} label={t("Download progress")} />
-                {/* Two lines kept for it: "Checking what you already have…"
-                    wraps, "3.4 of 8.1 MB" does not, and the dialog is centred,
-                    so without them it jumps when the bytes start coming. */}
-                <p className="min-h-[2lh] text-slate-600 dark:text-slate-300">
+                <p className="text-slate-600 dark:text-slate-300">
                     {install.total <= 0 || view.checking
                         ? t("Checking what you already have, so that only the changes are downloaded.")
                         : install.mode === 'full'
@@ -202,13 +211,25 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
             <div className="ms-auto flex flex-wrap justify-end gap-2">{buttons}</div>
         </>}>
             {/* With a list under it, the step's lines hold still above it; on
-                their own they are the part that scrolls. A window too short
-                for both scrolls the whole dialog (DIALOG_SHELL). */}
-            <div className={`${changes ? 'shrink-0' : DIALOG_BODY} space-y-3 px-6 py-4 text-sm text-slate-700 dark:text-slate-200`}>{body}</div>
-            {changes}
+                their own they are the part that scrolls. On a short window
+                the two scroll together (see `changes`). The lines keep the
+                height of the tallest step (the bar and "Checking what you
+                already have…", 9rem), so the dialog, centred, does not move
+                when a download starts, gets going or finishes; on a window
+                under 40rem the list needs those lines more. */}
+            {changes ? (
+                <div className="flex min-h-0 flex-1 flex-col [@media(max-height:30rem)]:overflow-y-auto [@media(max-height:30rem)]:overscroll-contain">
+                    <div className={`shrink-0 ${STEP_LINES} [@media(min-height:40rem)]:min-h-36`}>{body}</div>
+                    {changes}
+                </div>
+            ) : (
+                <div className={`${DIALOG_BODY} ${STEP_LINES}`}>{body}</div>
+            )}
         </Modal>
     );
 }
+
+const STEP_LINES = 'space-y-3 px-6 py-4 text-sm text-slate-700 dark:text-slate-200';
 
 /** The plain-words reason a download failed; the raw message sits under it. */
 function failureSentence(kind: string, t: (k: string) => string): string {
