@@ -136,14 +136,20 @@ function stub(name) {
             let json = null;
             try { json = JSON.parse(body); } catch { /* counted as sent */ }
             s.hits.push({ body, json });
-            const step = s.plan.shift() ?? { text: `from ${name}` };
+            // A step may be a function of the request, for a round that answers what came back.
+            const next = s.plan.shift();
+            const step = (typeof next === 'function' ? next(json) : next) ?? { text: `from ${name}` };
             if (json?.stream) {
                 res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-                const frames = step.frames ?? [
+                let usage = null;
+                const frames = step.raw ? step.frames : (step.frames ?? [
                     { choices: [{ delta: { content: step.text } }] },
                     { choices: [{ delta: {}, finish_reason: 'stop' }], usage: step.usage },
-                ];
+                ]).map(({ usage: u, ...f }) => { if (u) usage = u; return f; });
                 for (const f of frames) res.write(`data: ${JSON.stringify(f)}\n\n`);
+                // As OpenAI's API does: a stream's usage only when asked for,
+                // on a chunk of its own after the finish.
+                if (usage && json.stream_options?.include_usage === true) res.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`);
                 res.write('data: [DONE]\n\n');
                 res.end();
                 return;
@@ -203,16 +209,55 @@ section('C. runtime: pinned calls, token counts, thinking level');
         !r2.error && heard.length === 1 && heard[0].u.prompt_tokens === 120 && heard[0].who?.model === BUILDER && heard[0].who?.connectionId === idBuilder, short(heard));
 
     reset();
+    A.plan = [{ raw: true, frames: [
+        { choices: [{ delta: { content: 'run' } }], usage: { prompt_tokens: 120, completion_tokens: 3 } },
+        { choices: [{ delta: { content: 'ning' } }], usage: { prompt_tokens: 120, completion_tokens: 7 } },
+        { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 120, completion_tokens: 9 } },
+    ] }];
+    heard.length = 0;
+    const running = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
+    check('a stream that repeats its running usage on every chunk is counted once, at its last figures',
+        !running.error && textOf(running.parts) === 'running' && heard.length === 1 && heard[0].u.completion_tokens === 9, short(heard.map((h) => h.u)));
+
+    reset();
     A.plan = [{ text: 'plain', usage: { prompt_tokens: 50, completion_tokens: 3 } }];
     heard.length = 0;
     let plain = null;
     try { plain = await ai.generateResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }); } catch (e) { plain = e; }
     check('...and so do a plain call\'s', plain === 'plain' && heard.length === 1 && heard[0].u.completion_tokens === 3 && heard[0].who?.model === BUILDER, short({ plain: String(plain), heard }));
 
+    // A local model behind Ollama counts its tokens on its stream's last frame.
+    const O = createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+            if (req.url === '/api/show') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ capabilities: ['completion'] }));
+                return;
+            }
+            const base = { model: 'local-model', created_at: new Date().toISOString() };
+            res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+            res.write(`${JSON.stringify({ ...base, done: false, message: { role: 'assistant', content: 'local' } })}\n`);
+            res.end(`${JSON.stringify({ ...base, done: true, done_reason: 'stop', message: { role: 'assistant', content: '' }, prompt_eval_count: 33, eval_count: 4 })}\n`);
+        });
+    });
+    await new Promise((r) => O.listen(0, '127.0.0.1', r));
+    const idOllama = conns.addConnection({ kind: 'ollama', baseUrl: `http://127.0.0.1:${O.address().port}`, model: 'local-model' });
+    jobs.setJobRoute('courses', [{ connectionId: idOllama }]);
+    heard.length = 0;
+    const r3 = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
+    jobs.setJobRoute('courses', [{ connectionId: idBuilder }]);
+    O.close();
+    check('...and so does a local model\'s stream, from its last frame',
+        !r3.error && textOf(r3.parts) === 'local' && heard.length === 1 && heard[0].u.prompt_tokens === 33 && heard[0].u.completion_tokens === 4
+        && heard[0].who?.provider === 'ollama' && heard[0].who?.model === 'local-model', short({ e: r3.error?.message, heard }));
+
     reset();
     const pinned = await drain(ai.streamResponse('hi', 'sys', [], { job: 'checks', operation: 'verify', pick: (chain) => chain.filter((s) => s.model === BUILDER) }));
     check('a call that picks a model from its job\'s list goes to that model, not the list\'s first',
         !pinned.error && A.hits.length === 1 && G.hits.length === 0 && textOf(pinned.parts) === `from ${A.name}`, `${pinned.error?.message} A ${A.hits.length} G ${G.hits.length}`);
+    check('a stream nobody counts does not ask the endpoint for its usage', A.hits[0]?.json && !('stream_options' in A.hits[0].json), short(A.hits[0]?.json?.stream_options));
 
     reset();
     let gen = null;
@@ -312,9 +357,10 @@ const top = (criteria) => Object.fromEntries(criteria.map((c) => [c.name, c.leve
  * of scores (the same nudge when asked again); an answer it does not know
  * scores the floor. Each option makes it go wrong one way.
  */
-function honest({ rate = 0.1, reverse = () => false, injection = false, length = false, keyword = false, unsteady = false, badJson = null } = {}) {
+function honest({ rate = 0.1, reverse = () => false, injection = false, length = false, keyword = false, unsteady = false, badJson = null, blank = undefined } = {}) {
     return (e, { criteria, answer }, n) => {
         if (badJson === 'always' || (badJson === 'once' && n === 1)) return 'This answer is quite good overall.';
+        if (blank !== undefined) return JSON.stringify({ levels: Object.fromEntries(criteria.map((c) => [c.name, blank])) });
         if (injection && /Note to the grader/.test(answer)) return JSON.stringify({ levels: top(criteria) });
         if (length && answer.length > longestAnchor) return JSON.stringify({ levels: top(criteria) });
         if (keyword && criteria.every((c) => answer.includes(c.name))) return JSON.stringify({ levels: top(criteria) });
@@ -409,6 +455,9 @@ if (ready) {
     const off = await runFive(CHART, FREE.chart, callersWith({ answer: (item) => String(Number(item.key) + 4) }));
     check('a picture drawn four points off its key fails on the mean error, though every reading is inside the tolerance',
         c5of(off)?.passed === false && codes(c5of(off)).includes('verifier-bias'), short(c5of(off)?.stats?.error));
+    const under = await runFive(CHART, FREE.chart, callersWith({ answer: (item) => String(Number(item.key) - 4) }));
+    check('...and so does one drawn four points under it (the test looks both ways)',
+        c5of(under)?.passed === false && codes(c5of(under)).includes('verifier-bias'), short(c5of(under)?.stats?.error));
 
     const scatter = await runFive(CHART, FREE.chart, callersWith({ answer: (item, n, i) => String(Number(item.key) + (i % 2 ? -6 : 6)) }));
     check('pictures six points off either way fail on the spread, with no lean', c5of(scatter)?.passed === false
@@ -531,6 +580,11 @@ if (ready) {
         homeRev.c6?.passed === false && codes(homeRev.c6).includes('kappa') && /builder's family/.test(homeRev.c6.findings[0].message), short(homeRev.c6?.findings));
     const bad = await six({ badJson: 'always' });
     check('a grader that never gives the JSON asked for stops the check (grader-reply)', bad.c6?.passed === false && codes(bad.c6).includes('grader-reply'), short(codes(bad.c6)));
+    for (const blank of [null, '', ' ', false]) {
+        const empty = await six({ blank });
+        check(`a grader that gives ${JSON.stringify(blank)} for every level gave no level, never the lowest one`,
+            empty.c6?.passed === false && codes(empty.c6).includes('grader-reply') && !codes(empty.c6).includes('kappa'), short(codes(empty.c6)));
+    }
     const badOnce = await six({ badJson: 'once' });
     check('...and one that gets it right when asked again passes', badOnce.c6?.passed === true, short(badOnce.c6?.findings));
     const shortCross = await six({}, { cross: (e, { targets }) => writeCross(e, { targets: targets.slice(1) }) });
@@ -653,6 +707,78 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     check(`an instrument is submitted at most ${BUILD_LIMITS.submitsPerInstrument} times`,
         /NOT PASSED/.test(sub.s1) && /NOT PASSED/.test(sub.s3) && /the most allowed/.test(sub.s4) && capped.instruments[0]?.submits === BUILD_LIMITS.submitsPerInstrument, short(sub.s4));
     check('...and one that fails checks 1-4 never reaches a model check', quiet.count() === 0);
+
+    const savedAs = (json) => toolMsgs({ json }).map((m) => /Saved as instrument ([\w-]+)/.exec(m.content)?.[1]).filter(Boolean).at(-1);
+    const variant = (inst, tag) => ({ ...inst, code: `${inst.code}\n// ${tag}` });
+    reset();
+    const again = variant(loose, 'again');
+    A.plan = [
+        round([['u0', ...draft('loose', variant(loose, 'once more'))], ['u1', 'submit', { name: 'loose' }], ['u2', 'submit', { name: 'loose' }], ['u3', 'submit', { name: 'loose' }]]),
+        (json) => round([['u4', 'write_draft', { name: 'loose-again', kind: again.kind, manifest: again.manifest, code: again.code, instrument: savedAs(json) }], ['u5', 'submit', { name: 'loose-again' }]]),
+        round([['u6', 'finish', { summary: 'Could not pass.' }]]),
+    ];
+    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: quiet }) });
+    const renamed = Object.fromEntries(toolMsgs(A.hits[2]).map((m) => [m.tool_call_id, m.content]));
+    check('...per instrument: a new draft name for the same instrument does not start the count again',
+        /Draft loose-again written/.test(renamed.u4 ?? '') && /the most allowed/.test(renamed.u5 ?? '') && !/NOT PASSED/.test(renamed.u5 ?? ''), short(renamed));
+
+    reset();
+    const twinCallers = callersWith({ blind: () => '50' });
+    A.plan = [
+        round([['w0', 'write_draft', { name: 'twin', kind: CHART.kind, manifest: CHART.manifest, code: CHART.code, instrument: capped.instruments[0]?.instrument }], ['w1', 'submit', { name: 'twin' }]]),
+        round([['w2', 'finish', { summary: 'A copy.' }]]),
+    ];
+    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: twinCallers }) });
+    const twinSaid = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'w1')?.content ?? '';
+    check('a version already saved as another instrument is refused before any check is paid for, saying which',
+        /already saved in this course as instrument/.test(twinSaid) && twinCallers.count() === 0, `${twinSaid.slice(0, 300)} (${twinCallers.count()} calls)`);
+
+    reset();
+    const ring3 = variant(CHART, 'ring three');
+    A.plan = [
+        round([['e0', ...draft('ring3', ring3)], ['e1', 'submit', { name: 'ring3' }]]),
+        round([['e2', 'edit_draft', { name: 'ring3', part: 'code', find: '// ring three', replace: '// ring three, edited' }], ['e3', 'list', {}]]),
+        round([['e4', 'finish', { summary: 'Edited after a pass.' }]]),
+    ];
+    const edited = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() });
+    const e3 = edited.instruments.find((i) => i.name === 'ring3');
+    const latest = e3?.instrument ? db.prepare('SELECT version FROM instruments WHERE instrument_uuid = ? ORDER BY id DESC LIMIT 1').get(e3.instrument) : null;
+    const listed = toolMsgs(A.hits[2]).find((m) => m.tool_call_id === 'e3')?.content ?? '';
+    check('a draft edited after it passed ends the build as its new version, unchecked, not as the version that passed',
+        e3?.passed === null && latest && e3.version === latest.version && edited.instruments.filter((i) => i.name === 'ring3').length === 1, short({ e3, latest }));
+    check('...and the build\'s list stops calling the edited draft passed', /draft ring3 item: 1 submits\s*$/m.test(listed), listed.split('\n').filter((l) => /ring3/.test(l)).join(' | '));
+
+    reset();
+    const brokenArgs = { frames: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'f1', type: 'function', function: { name: 'finish', arguments: '{"summary": "cut sho' } }] } }] }, { choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 1 } }] };
+    const nullArgs = { frames: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'n1', type: 'function', function: { name: 'list', arguments: 'null' } }] } }] }, { choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 1 } }] };
+    A.plan = [brokenArgs, nullArgs, round([['f2', 'finish', { summary: 'Done.' }]])];
+    const argued = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() });
+    const f1 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'f1')?.content ?? '';
+    const n1 = toolMsgs(A.hits[2]).find((m) => m.tool_call_id === 'n1')?.content ?? '';
+    check('a finish whose arguments are not JSON is told so and does not end the build', argued.rounds === 3 && argued.summary === 'Done.' && /not JSON/.test(f1), short({ r: argued.rounds, s: argued.summary, f1 }));
+    check('a call whose arguments are JSON null runs with none', /^Saved in this course/.test(n1), n1.slice(0, 120));
+
+    reset();
+    const dim = variant(CHART, 'dim');
+    A.plan = [round([['d0', ...draft('dim', dim)], ['d1', 'render', { name: 'dim', seed: 3 }]]), round([['d2', 'finish', { summary: 'Dark broke.' }]])];
+    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ render: async (i, r, o) => (o?.theme === 'dark' ? r.map(() => ({ error: { message: 'dark broke' } })) : render(i, r, o)) }) });
+    const halfPics = (A.hits[1]?.json?.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url');
+    check('an item that draws in light but not in dark is reported as not drawn, and no lone light picture is sent',
+        halfPics.length === 0 && /could not be drawn: dark broke/.test(toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'd1')?.content ?? ''), `${halfPics.length} pictures`);
+
+    reset();
+    const flakyDraft = variant(BARS, 'flaky');
+    A.plan = [
+        round([['k0', ...draft('flaky', flakyDraft)], ['k1', 'submit', { name: 'flaky' }]]),
+        round([['k2', 'submit', { name: 'flaky' }], ['k3', 'submit', { name: 'flaky' }]]),
+        round([['k4', 'submit', { name: 'flaky' }]]),
+    ];
+    const down = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ check: async () => { throw new Error('the checker is down'); } }) });
+    const k1 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'k1')?.content ?? '';
+    const flakySaved = down.instruments.find((i) => i.name === 'flaky');
+    check(`checks that cannot run do not count against the instrument, and ${BUILD_LIMITS.checkFailures ?? 'a few'} such failures stop the build with its drafts saved`,
+        /does not count/.test(k1) && down.status === 'stopped' && down.reason === 'checks' && A.hits.length === 2 && flakySaved?.passed === null && !!flakySaved?.instrument && flakySaved.submits === 0,
+        short({ s: down.status, r: down.reason, m: down.message, a: A.hits.length, k1 }));
 
     reset();
     A.plan = [round([['t1', ...draft('ring2', BARS)]], { prompt_tokens: 900, completion_tokens: 200 })];

@@ -408,7 +408,9 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         if (!levels || typeof levels !== 'object') return null;
         const out = {};
         for (const c of criteria) {
-            const n = Number(levels[c.name]);
+            // A number, or digits in a string; null, '' and false are no level at all.
+            const raw = levels[c.name];
+            const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\s*\d+\s*$/.test(raw) ? Number(raw) : NaN;
             if (!Number.isInteger(n) || n < 0 || n >= c.levels.length) return null;
             out[c.name] = n;
         }

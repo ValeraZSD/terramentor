@@ -37,6 +37,9 @@ export const BUILD_LIMITS = Object.freeze({
     // (cached or not) and answer.
     tokens: 4_000_000,
     submitsPerInstrument: 3,
+    // Submits whose checks could not run (a provider down, a quota spent) do
+    // not count against the instrument; this many in one build stop it.
+    checkFailures: 2,
     drafts: 12,
     runItems: 5,
     toolChars: 24_000,
@@ -203,6 +206,9 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
     const pin = (chain) => chain.filter((s) => entryKey(s) === entryKey(start));
     const drafts = new Map();
     const saved = [];
+    // Submits per saved instrument, whichever draft name carried them.
+    const submitted = new Map();
+    let checkFailures = 0;
     let rounds = 0;
     let summary = null;
 
@@ -270,6 +276,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             if (part === 'manifest') {
                 try { d.manifest = JSON.parse(next); } catch (e) { return `The manifest would no longer be JSON: ${e.message}`; }
             } else d.code = next;
+            d.passed = undefined;
             return `Draft ${d.name} edited.`;
         },
         async run({ name, knobs, seed, count }) {
@@ -283,13 +290,16 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             if (d.kind !== 'item') return 'A session brief has no picture; use run.';
             const [at] = atRequests(d, { knobs, seed }, 1);
             const out = [];
+            const drawn = [];
             for (const theme of ['light', 'dark']) {
                 const [r] = await run.render(instrumentOf(d), [at], { theme, widthPx: CHECK.widthPx });
                 if (r.error) return `The item could not be drawn: ${r.error.message}`;
-                if (r.png) images.push({ mime: 'image/png', base64: Buffer.from(r.png).toString('base64'), theme });
+                if (r.png) drawn.push({ mime: 'image/png', base64: Buffer.from(r.png).toString('base64'), theme });
                 out.push(theme === 'light' ? JSON.stringify({ seed: at.seed, knobs: at.knobs, item: r.item }) : '');
             }
-            return images.length ? `Drawn (seed ${at.seed}): the light and the dark picture follow.\n${out[0]}` : `The item has no picture.\n${out[0]}`;
+            // Both themes drew, or neither picture is sent.
+            images.push(...drawn);
+            return drawn.length ? `Drawn (seed ${at.seed}): the light and the dark picture follow.\n${out[0]}` : `The item has no picture.\n${out[0]}`;
         },
         async check({ name }) {
             const d = draftOf(name);
@@ -297,21 +307,39 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
         },
         async submit({ name }) {
             const d = draftOf(name);
-            if (d.submits >= limits.submitsPerInstrument) return `${d.name} has been submitted ${d.submits} times, the most allowed.`;
-            d.submits++;
+            const used = Math.max(d.submits, d.uuid ? submitted.get(d.uuid) ?? 0 : 0);
+            if (used >= limits.submitsPerInstrument) return `${d.name} has been submitted ${used} times, the most allowed.`;
+            // A version saved as another instrument could not be saved as this
+            // one: said before any check is paid for.
+            const version = versionOf(d);
+            const twin = d.uuid && version ? db.prepare('SELECT instrument_uuid FROM instruments WHERE project_id = ? AND version = ?').get(projectId, version) : null;
+            if (twin && twin.instrument_uuid !== d.uuid) {
+                return `This version is already saved in this course as instrument ${twin.instrument_uuid}; change it, or write it as that instrument.`;
+            }
             let full;
             try {
                 const free = await run.check(instrumentOf(d));
                 full = free.passed ? await modelChecks(d, free) : await runModelChecks(instrumentOf(d), free, {});
             } catch (e) {
-                // A check that could not run is not the instrument's failure.
-                d.submits--;
+                // A check that could not run is not the instrument's failure,
+                // but a build does not keep paying for rounds against checks
+                // that keep failing.
                 if (signal?.aborted) throw e;
+                if (++checkFailures >= limits.checkFailures) {
+                    throw failure('checks', `The checks could not run ${checkFailures} times in this build (last: ${e?.message || e}). Its drafts are saved.`);
+                }
                 return `The checks could not run, so this submit does not count: ${e?.message || e}`;
             }
-            const row = saveDraft(d);
-            if (full.version === row.version) recordChecks(db, row.id, full);
+            d.submits = used + 1;
             d.reports.push(full);
+            let row;
+            try {
+                row = saveDraft(d);
+            } catch (e) {
+                return clip(`${reportText(full)}\nNot saved: ${e?.message || e} (submit ${d.submits} of ${limits.submitsPerInstrument}).`);
+            }
+            submitted.set(row.instrument_uuid, d.submits);
+            if (full.version === row.version) recordChecks(db, row.id, full);
             d.passed = full.passed;
             const entry = saved.find((s) => s.name === d.name);
             const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits };
@@ -352,8 +380,11 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             const v = versionOf(d);
             if (!v || v === d.savedVersion) continue;
             try {
+                // A draft edited after its submit ends as the new version, unchecked.
                 const row = saveDraft(d);
-                if (!saved.some((s) => s.name === d.name)) saved.push({ name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: null, submits: d.submits });
+                const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: null, submits: d.submits };
+                const entry = saved.find((s) => s.name === d.name);
+                if (entry) Object.assign(entry, info); else saved.push(info);
             } catch (e) {
                 saved.push({ name: d.name, kind: d.kind, passed: null, submits: d.submits, unsaved: e.message });
             }
@@ -402,16 +433,19 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 if (!fn) result = `No tool named ${JSON.stringify(c.name)}. Tools: ${Object.keys(tools).join(', ')}.`;
                 else {
                     let args;
-                    try { args = typeof c.arguments === 'string' && c.arguments ? JSON.parse(c.arguments) : (c.arguments ?? {}); } catch (e) { args = null; result = `The arguments were not JSON: ${e.message}`; }
+                    try {
+                        const parsed = typeof c.arguments === 'string' && c.arguments ? JSON.parse(c.arguments) : c.arguments;
+                        args = parsed && typeof parsed === 'object' ? parsed : {};
+                    } catch (e) { args = null; result = `The arguments were not JSON: ${e.message}`; }
                     if (args) {
                         try {
                             result = await fn(args, images);
+                            if (c.name === 'finish') finished = true;
                         } catch (e) {
-                            if (signal?.aborted) throw e;
+                            if (signal?.aborted || e?.buildStop) throw e;
                             result = `That did not work: ${e?.message || e}`;
                         }
                     }
-                    if (c.name === 'finish') finished = true;
                 }
                 msgs.push({ role: 'tool', tool_call_id: c.id, content: String(result) });
             }
@@ -422,6 +456,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
         }
     } catch (err) {
         if (signal?.aborted) return stopWith('cancelled', 'The build was cancelled.');
+        if (err?.buildStop) return stopWith(err.buildStop, err.message);
         if (err?.modelChanged) return stopWith('model', `The model for course work is no longer ${start.model} (a limit or a change of settings), and a build never finishes on another model. Its drafts are saved.`);
         if (isToolRefusalError(err)) return stopWith('tools', `${start.model} refused the tools this build needs. Its drafts are saved.`);
         return stopWith('error', `The build stopped: ${err?.message || err}. Its drafts are saved.`);

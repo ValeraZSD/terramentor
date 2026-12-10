@@ -852,12 +852,17 @@ export const USAGE_WAIT = { ms: 1000 };
  *  loopback wire; nothing else writes it. */
 export const USAGE_AFTER_FINISH = new Set(['openrouter']);
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage } = {}, priorAttempts = 0) {
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
     // through is a plain add — the app's own keys cannot be overwritten.
     const toolFields = Array.isArray(tools) && tools.length ? { tools, tool_choice: 'auto' } : {};
+    // A caller that counts tokens (a build and its checks, against their cap)
+    // asks for the stream's usage, which OpenAI's API and those that follow it
+    // send only when asked, on a chunk after the finish. Nobody else asks, so
+    // a server that does not know the field never sees it in a conversation.
+    if (countsTokens) toolFields.stream_options = { include_usage: true };
     // Retried only up to here: once the first token has been yielded it is on
     // the learner's screen and in the caller's accumulated response, so a second
     // attempt would splice two different answers together.
@@ -915,12 +920,15 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // is first; elsewhere it ends at the finish. Nothing after the finish is yielded,
     // and a read that fails in that wait ends it quietly (the answer is
     // whole), unless the caller aborted: that still throws.
+    // Some wires (Gemini's) repeat the running usage on several chunks: the
+    // blocks are snapshots, so only the last one is told, once, at the end.
     let usageSeen = false;
+    let lastUsage = null;
     let finishedAt = 0;
     const noteUsage = (json) => {
         if (!json?.usage || typeof json.usage !== 'object') return;
         usageSeen = true;
-        onUsage?.(json.usage);
+        lastUsage = json.usage;
     };
     const nextRead = () => {
         const read = reader.read();
@@ -982,11 +990,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 }
                 if (choice?.finish_reason) {
                     finishReason = choice.finish_reason;
-                    if (usageSeen || !USAGE_AFTER_FINISH.has(wireOf(settings))) break reading;
+                    if (usageSeen || !(countsTokens || USAGE_AFTER_FINISH.has(wireOf(settings)))) break reading;
                     finishedAt = performance.now();
                 }
             }
         }
+        if (lastUsage) onUsage?.(lastUsage);
         signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
@@ -2011,6 +2020,7 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
     let usage = null;
     const parts = streamResponseRaw(prompt, systemPrompt, context, {
         ...options, settings, signal: inner.signal, onUsage: (u) => { usage = u; tellUsage(options.onUsage, u, settings); },
+        countsTokens: typeof options.onUsage === 'function',
     })[Symbol.asyncIterator]();
     let finished = false;
     try {
@@ -2137,7 +2147,7 @@ async function* streamResponseRaw(
         // The operation sets the thinking budget (`effortFor`); a caller that
         // names none streams as a conversation, as every stream did before.
         yield* openAIChatStream(settings, messages, {
-            temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage,
+            temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage, countsTokens: options.countsTokens === true,
             operation: typeof options.operation === 'string' && options.operation ? options.operation : 'chat',
         });
         return;
@@ -2177,6 +2187,10 @@ async function* streamResponseRaw(
                 yield { type: 'content', content: part.message.content };
             }
             if (part.done) {
+                // The last frame carries the counts; an empty reply spent them too.
+                if (Number.isFinite(part.prompt_eval_count) || Number.isFinite(part.eval_count)) {
+                    options.onUsage?.({ prompt_tokens: part.prompt_eval_count || 0, completion_tokens: part.eval_count || 0 });
+                }
                 if (!said) {
                     throw emptyReplyError(settings, { finishReason: part.done_reason === 'length' ? 'length' : '' },
                         { endpoint: settings.ollamaUrl, streamed: true });
