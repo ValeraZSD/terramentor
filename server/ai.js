@@ -1109,16 +1109,18 @@ export async function visionAvailability(model = getAISettings().model, settings
 
 /**
  * The verdict `visionAvailability` last reached for a model, asking nothing:
- * null when it has not asked within the cache's life. For a line a turn adds
- * on its own (the chat's photo hint), which must never wait on a probe.
+ * null when it has not asked within the cache's life, or ever with `stale`.
+ * For a line a turn adds on its own (the chat's photo hint), which must never
+ * wait on a probe; `stale` keeps that line steady while a re-ask is under way,
+ * so the prompt does not change shape every ten minutes.
  */
-export function knownVision(model, settings) {
+export function knownVision(model, settings, { stale = false } = {}) {
     if (!settings?.enabled || !model || nothingConnected(settings)) return 'no';
     const key = settings.provider !== 'ollama'
         ? `${normalizeOpenAIBaseUrl(settings.baseUrl)}|${model}`
         : `${settings.ollamaUrl}|${model}`;
     const cached = visionSupportCache.get(key);
-    return cached && Date.now() - cached.at < VISION_CACHE_TTL_MS ? cached.result : null;
+    return cached && (stale || Date.now() - cached.at < VISION_CACHE_TTL_MS) ? cached.result : null;
 }
 
 // The OpenAI-compatible half of `visionAvailability`. It asks the endpoint the

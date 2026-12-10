@@ -322,9 +322,14 @@ export async function chatModelSees() {
 export function chatModelKnownToSee() {
     const s = firstChoice('conversation');
     if (s.unavailable || !s.enabled || !s.model || picturesRefused.has(endpointKey(s))) return false;
-    const verdict = knownVision(s.model, s);
+    // The last verdict, even past its ten minutes: the re-ask after the next
+    // reply refreshes it, and the hint never drops out for one turn meanwhile.
+    const verdict = knownVision(s.model, s, { stale: true });
     return verdict === 'yes' || verdict === 'listed';
 }
+
+/** Models being asked right now, so an endpoint that never answers is asked once, not once a turn. */
+const warming = new Set();
 
 /**
  * Ask in the background whether the chat model sees, so the next turn knows
@@ -336,7 +341,12 @@ export function warmChatVision() {
     if (s.unavailable || !s.enabled || !s.model || knownVision(s.model, s) !== null) return;
     const wire = wireOf(s);
     if (wire !== 'ollama' && wire !== 'openrouter') return;
-    visionAvailability(s.model, s).catch(() => { /* a failed probe is asked again next turn */ });
+    const key = `${endpointKey(s)}|${s.model}`;
+    if (warming.has(key)) return;
+    warming.add(key);
+    visionAvailability(s.model, s)
+        .catch(() => { /* a failed probe is asked again after the next reply */ })
+        .finally(() => warming.delete(key));
 }
 
 /** A picture as the model is sent it: `{ mime, base64 }`, or null. */
