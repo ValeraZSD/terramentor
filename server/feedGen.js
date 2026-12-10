@@ -800,8 +800,12 @@ async function generateStep(target, missing, signal) {
     }
 }
 
-/** Any non-feed task running or queued? Then the model belongs to the user. */
-const interactiveWorkActive = () => tasks.interactiveActive(['feed']);
+// The app's own background work, which nobody waits on: the writer itself,
+// and the photo search (server/topicPhotos.js), archive downloads with a
+// few short model calls, whose lessons wait for its photos (awaitTopicPhotos).
+const BACKGROUND_KINDS = ['feed', 'find_photos'];
+/** Any task running or queued that is not background work? Then the model belongs to the user. */
+const interactiveWorkActive = () => tasks.interactiveActive(BACKGROUND_KINDS);
 
 // The task kinds that write a course (server/routes/createProject.js,
 // server/shortCourses.js). A creation is minutes to an hour of calls with
@@ -810,8 +814,8 @@ const interactiveWorkActive = () => tasks.interactiveActive(['feed']);
 // course being written (`askFirstLessons`). Everything else the writer would
 // do (the look-ahead, checks, cards) still waits for it.
 const CREATION_KINDS = ['create_project', 'short_course'];
-/** Any task running or queued that is neither the feed nor a course creation? */
-const nonCreationWorkActive = () => tasks.interactiveActive(['feed', ...CREATION_KINDS]);
+/** Any task running or queued that is neither background work nor a course creation? */
+const nonCreationWorkActive = () => tasks.interactiveActive([...BACKGROUND_KINDS, ...CREATION_KINDS]);
 // The `nextMissing` steps that teach the topic, in the order its page shows
 // them: written beside a creation for a topic a learner waits on.
 const TEACHING_STEPS = new Set(['plan', 'lesson', 'question', 'bank-map']);
