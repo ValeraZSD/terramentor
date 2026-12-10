@@ -58,6 +58,16 @@ check('English -> en', det('I want to learn the basics of organic chemistry') ==
 check('German -> de', det('Ich will Statistik lernen und die Grundlagen verstehen') === 'de');
 check('Japanese kana -> ja', det('プログラミングを学びたいです') === 'ja');
 check('Han only -> zh', det('我想学习线性代数的基础知识') === 'zh');
+// Persian is written in the Arabic script, so the script alone said Arabic and
+// a Persian learner's course came out in Arabic. The letters each one has and
+// the other lacks decide it.
+check('Persian -> fa, not ar', det('می\u200cخواهم مبانی برنامه\u200cنویسی را یاد بگیرم') === 'fa', det('می\u200cخواهم مبانی برنامه\u200cنویسی را یاد بگیرم'));
+check('...and Arabic is still ar', det('أريد أن أتعلم أساسيات البرمجة من البداية') === 'ar');
+check('Thai -> th', det('ฉันอยากเรียนพื้นฐานการเขียนโปรแกรม') === 'th');
+check('Vietnamese -> vi', det('Tôi muốn học những kiến thức cơ bản về lập trình') === 'vi');
+check('Indonesian -> id', det('Saya ingin belajar dasar-dasar pemrograman untuk pekerjaan') === 'id');
+check('Korean -> ko', det('프로그래밍의 기초를 배우고 싶어요') === 'ko');
+check('Hindi -> hi', det('मैं प्रोग्रामिंग की मूल बातें सीखना चाहता हूँ') === 'hi');
 check('a lone word is inconclusive (defers to the interface)', det('Python') === null);
 check('a number-laden title is inconclusive', det('Excel 2024') === null);
 check('empty is inconclusive', det('') === null && det(undefined) === null);

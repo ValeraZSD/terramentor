@@ -46,6 +46,10 @@ const LATIN_WORDS = {
     sv: 'och att jag vill lära för med är inte ett hur om',
     da: 'og at jeg vil lære for med er ikke et hvordan om',
     tr: 've bir için ile ben istiyorum öğrenmek nasıl değil bu',
+    id: 'saya ingin belajar dan yang untuk dengan ini itu tidak dari cara dasar bagaimana adalah tentang',
+    // Vietnamese is decided mostly by its letters below; these are the
+    // syllables a goal sentence is made of.
+    vi: 'tôi muốn học và của cho với là không những các một này cách cơ bản về',
 };
 export const LATIN_SETS = Object.fromEntries(
     Object.entries(LATIN_WORDS).map(([code, words]) => [code, new Set(words.split(/\s+/))]),
@@ -60,6 +64,9 @@ const LATIN_LETTERS = {
     pt: /[ãõ]/g,
     cs: /[ěřů]/g,
     tr: /[ğı]/g,
+    // ă ơ ư đ, and the stacked tone-marked vowels (Latin Extended Additional,
+    // U+1EA0 to U+1EF9) only Vietnamese writes.
+    vi: /[ăơưđẠ-ỹ]/g,
 };
 
 const count = (text, re) => (text.match(re) || []).length;
@@ -87,6 +94,7 @@ export function detectWrittenLanguage(text, hint = null) {
         hebrew: count(s, /[֐-׿]/g),
         deva: count(s, /[ऀ-ॿ]/g),
         greek: count(s, /[Ͱ-Ͽ]/g),
+        thai: count(s, /[฀-๿]/g),
     };
     const total = letters.length;
     const dominant = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
@@ -102,10 +110,13 @@ export function detectWrittenLanguage(text, hint = null) {
             case 'kana': return 'ja';
             case 'han': return n.kana > 0 || hint?.code === 'ja' ? 'ja' : 'zh';
             case 'hangul': return 'ko';
-            case 'arabic': return 'ar';
+            // Persian writes the Arabic script with letters of its own (پ چ ژ گ,
+            // and its own forms of yeh and kaf), Arabic with ة ي ك ى.
+            case 'arabic': return count(s, /[پچژگیک]/g) > count(s, /[ةيكى]/g) ? 'fa' : 'ar';
             case 'hebrew': return 'he';
             case 'deva': return 'hi';
             case 'greek': return 'el';
+            case 'thai': return 'th';
         }
     }
 
