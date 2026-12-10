@@ -94,6 +94,7 @@ COPY --chown=node:node mcp ./mcp
 # tools/desktop-gates.mjs fails if a line here does not copy one of them.
 COPY --chown=node:node src/utils/srs.ts src/utils/cardText.ts src/utils/questionHash.ts src/utils/wordList.ts ./src/utils/
 COPY --chown=node:node src/components/visuals/palette.ts src/components/visuals/registry.ts ./src/components/visuals/
+COPY --chown=node:node src/i18n/key.ts ./src/i18n/
 COPY --chown=node:node src/locales ./src/locales
 
 # Run unprivileged. `node` (uid 1000) ships with the base image; /data is chowned

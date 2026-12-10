@@ -1,6 +1,8 @@
 import type { VisualPalette } from './palette';
 import type { AITaskOrigin } from '../../types';
-import { k } from '../../i18n';
+// Not `../../i18n`: server/visualAuthor.js loads this file in Node, which
+// cannot load the i18next runtime. key.ts has no imports.
+import { k } from '../../i18n/key.ts';
 export type { VisualPalette };
 
 // Code-as-image visual system.
