@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { ArrowLeft, Check, Minus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -97,6 +97,22 @@ export default function WelcomeFlow() {
             .catch(() => setSavedProfile(''));
     }, []);
 
+    // Whether the server sets the model itself, asked once. Until it answers
+    // the step count is not shown, so it never reads 4 and then 3; a failed
+    // ask is the usual four steps. The ask is kept so About you's Continue
+    // can wait for it.
+    const [fixedStatus, setFixedStatus] = useState<AIStatus | null>(null);
+    const [asked, setAsked] = useState(false);
+    const statusAsk = useRef<Promise<AIStatus | null>>(Promise.resolve(null));
+    useEffect(() => {
+        let live = true;
+        const ask = api.getAIStatus().catch(() => null);
+        statusAsk.current = ask;
+        ask.then(s => { if (live && s?.modelFixed) setFixedStatus(s); })
+            .finally(() => { if (live) setAsked(true); });
+        return () => { live = false; };
+    }, []);
+
     const composedProfile = () => (savedProfile
         ? freeProfile
         : QUESTIONS
@@ -122,25 +138,16 @@ export default function WelcomeFlow() {
             }
             setSavingProfile(false);
         }
-        setStep(nextStep(1));
+        // The status probes the model and can take seconds; until it answers
+        // the next step is not known, so Continue stays busy rather than
+        // moving on to a card that cannot be drawn yet.
+        setSavingProfile(true);
+        const status = await statusAsk.current;
+        setSavingProfile(false);
+        setStep(status?.modelFixed ? 3 : MODEL_STEP);
     };
-
-    // Whether the server sets the model itself, asked once. Until it answers
-    // the step count is not shown, so it never reads 4 and then 3; a failed
-    // ask is the usual four steps.
-    const [fixedStatus, setFixedStatus] = useState<AIStatus | null>(null);
-    const [asked, setAsked] = useState(false);
-    useEffect(() => {
-        let live = true;
-        api.getAIStatus()
-            .then(s => { if (live && s.modelFixed) setFixedStatus(s); })
-            .catch(() => { })
-            .finally(() => { if (live) setAsked(true); });
-        return () => { live = false; };
-    }, []);
     const fixed = !!fixedStatus;
     const steps = fixed ? [0, 1, 3] : [0, 1, 2, 3];
-    const nextStep = (from: number) => steps[steps.indexOf(from) + 1];
     const prevStep = (from: number) => steps[steps.indexOf(from) - 1];
     // A reload on the model step, on a server that sets the model, goes on:
     // shown as the summary at once, and stored so on the next commit.

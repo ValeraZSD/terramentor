@@ -100,8 +100,10 @@ function page(answer = (url) => { const b = reply(url); return b === null ? null
     w.scrollTo = () => { };
     w.fetch = (url, init) => {
         const a = answer(String(url), init);
-        return a === null ? new Promise(() => { })
-            : Promise.resolve(new Response(JSON.stringify(a.body), { status: a.status, headers: { 'content-type': 'application/json' } }));
+        const respond = (x) => new Response(JSON.stringify(x.body), { status: x.status, headers: { 'content-type': 'application/json' } });
+        if (a === null) return new Promise(() => { });
+        // A promise: the answer arrives when the test resolves it.
+        return typeof a.then === 'function' ? a.then(respond) : Promise.resolve(respond(a));
     };
     w.eval(bundle);
     return w;
@@ -246,7 +248,8 @@ section('7. a server that sets the model itself is not asked for one');
     // settingRefusal) and says so in the status: the model step would be a
     // form whose every button the server turns down.
     const FIXED = { provider: 'openai', model: 'fixed-model-1', enabled: true, available: true, hasApiKey: true, baseUrl: 'https://models.example/v1', modelFixed: true };
-    // `status`: the body, or a function giving `{ status, body }` or null (pending).
+    // `status`: the body, or a function giving `{ status, body }`, a promise of
+    // one (answered later), or null (pending).
     const fixedPage = (step, status = FIXED) => {
         const w = page((url) => {
             if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
@@ -303,6 +306,17 @@ section('7. a server that sets the model itself is not asked for one');
         check(`before the status answers, step ${step + 1} shows none of: ${words.join(', ')}`, seen.length === 0, seen.join(', '));
         waiting.close();
     }
+    // The status probes the model, so it can take seconds. Continue on About
+    // you in that time waits for it: the next step is not known before, and
+    // moving on would show an empty card.
+    let answerStatus = () => { };
+    const late = fixedPage(1, () => new Promise(r => { answerStatus = () => r({ status: 200, body: FIXED }); }));
+    await late.act(async () => { await settle(); });
+    const pressedEarly = await late.press('Continue');
+    check('Continue on About you before the status answers stays on About you', pressedEarly && late.text().includes('About you'), late.text().slice(0, 240));
+    await late.act(async () => { answerStatus(); await settle(); });
+    check('...and goes on to the summary once the status says the server sets the model', late.text().includes("You're set up") && late.text().includes('3 / 3') && !late.text().includes('Connect an AI model'), late.text().slice(0, 240));
+    late.close();
     const failed = fixedPage(0, () => ({ status: 500, body: { error: 'boom' } }));
     await failed.act(async () => { await settle(); });
     check('a failed status ask is the usual four steps', failed.text().includes('1 / 4') && failed.text().includes('Four short steps'), failed.text().slice(0, 200));

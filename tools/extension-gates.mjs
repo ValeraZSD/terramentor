@@ -130,7 +130,12 @@ export default {
         return null;
     },
     setupCode: () => globalThis.__setupCode ?? 'abcd-1234',
-    settingRefusal: (spec, key) => (globalThis.__refusalThrows ? (() => { throw new Error('refusal hook broke'); })() : key === 'theme_tint' || (globalThis.__fixedModel && key === 'ai_provider' && spec != null) ? 'Not on this copy' : null),
+    settingRefusal(spec, key) {
+        if (globalThis.__refusalThrows) throw new Error('refusal hook broke');
+        if (key === 'theme_tint') return 'Not on this copy';
+        if (globalThis.__fixedModel && key === 'ai_provider' && spec != null) return 'Not on this copy';
+        return null;
+    },
     serverControls: false,
     modelChain(chain, job) {
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
