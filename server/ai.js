@@ -1164,10 +1164,11 @@ const VISION_TRANSCRIBE_PROMPT =
 // list of its own. Each model in the list gets its own timer, and the next is
 // asked only after a failure another model could fix (aiJobs.js `fallsOver`).
 export async function transcribeImageToText(png, options = {}) {
-    const { signal, model, answered } = options;
+    const { signal, model, answered, seenOnly = false } = options;
     const { chainFor } = await aiJobs();
-    const chain = chainFor('vision', { model: model || null });
+    let chain = chainFor('vision', { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
+    if (seenOnly) chain = await seeingOnly(chain);
     const last = chain[chain.length - 1];
     return withFallback('vision', chain, signal, answered, async (settings) => {
         const text = await transcribeOnce(settings, png, options);
@@ -1181,6 +1182,24 @@ export async function transcribeImageToText(png, options = {}) {
         }
         return text;
     });
+}
+
+/** The vision list narrowed to the models known to see ('yes'), for work
+ *  nobody is watching: a model further down that the catalogue only lists, or
+ *  that nothing is known about, is skipped instead of being sent the picture
+ *  when the first one fails. Keeps the list's stamp and each model's place. */
+async function seeingOnly(chain) {
+    const places = [];
+    for (let i = 0; i < chain.length; i++) {
+        const s = chain[i];
+        if (s.enabled && s.model && await visionAvailability(s.model, s).catch(() => 'no') === 'yes') places.push(i);
+    }
+    if (!places.length) throw new Error('No model in the vision list is known to see pictures');
+    const seeing = places.map(i => chain[i]);
+    for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.length]]) {
+        Object.defineProperty(seeing, key, { value, enumerable: false });
+    }
+    return seeing;
 }
 
 /** Try `once(settings)` down the chain; the first answer wins. A failure moves
@@ -1239,12 +1258,15 @@ function logFallback(job, index, chain, err) {
     // job's row in Settings names the model, so a later change of main model
     // cannot make it wrong, and carries the chain's stamp, so a call begun on a
     // list saved over since leaves none.
-    jobsModule?.noteFallback(job, index, err, chain[index]?.model, chain.listsSet);
+    // A list narrowed to the models known to see (seeingOnly) names each one's
+    // place in the list the learner set.
+    const place = chain.places?.[index] ?? index;
+    jobsModule?.noteFallback(job, place, err, chain[index]?.model, chain.listsSet);
     logActivity({
         area: 'ai',
         event: 'ai.fallback',
         level: 'warn',
-        detail: `${job} · choice ${index + 1} of ${chain.length} failed · ${failureFacts(err)}`,
+        detail: `${job} · choice ${place + 1} of ${chain.of ?? chain.length} failed · ${failureFacts(err)}`,
     });
 }
 
