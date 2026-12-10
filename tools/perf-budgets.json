@@ -1,5 +1,5 @@
 {
-    "about": "Budgets for tools/perf-budget-gates.mjs. `measured` is the number the budget was set from, where and when. Bytes: about 15% above it; the release zips about 10%; times: about twice the slower CI runner, the phone screens 1.5 times (their time is mostly the emulated network, which does not vary). Raise a budget here, on purpose, with the reason in the commit.",
+    "about": "Budgets for tools/perf-budget-gates.mjs. `measured` is the number the budget was set from, where and when. Bytes: about 15% above it, except first-load JavaScript, held under an eager mermaid import (see its note); the release zips about 10%; times: about twice the slower CI runner, the phone screens 1.5 times (their time is mostly the emulated network, which does not vary). Raise a budget here, on purpose, with the reason in the commit.",
     "budgets": {
         "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 700000, "measured": { "value": 680340, "on": "vite build, 2026-12-10, i18next 27 and react-router 7.18.7; held under an eager mermaid import (774,156)" } },
         "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 2500000, "measured": { "value": 2427549, "on": "vite build, 2026-12-10, i18next 27 and react-router 7.18.7" } },

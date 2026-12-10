@@ -18,7 +18,7 @@
 //    from the stripped copy, since a plain start does not reach the parsers.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -154,14 +154,16 @@ console.log('\n[what the desktop package leaves out]');
     check('better-sqlite3 build file goes (nothing compiles it in the package)', strippable('better-sqlite3/binding.gyp') === true);
 
     // The target is the build's own Node, musl named as better-sqlite3 names it.
-    check('a glibc Linux build targets linux-x64', buildTarget('linux', 'x64', '2.36') === 'linux-x64');
-    check('a musl Linux build targets linuxmusl-arm64', buildTarget('linux', 'arm64', undefined) === 'linuxmusl-arm64');
-    check('Windows and macOS have no libc in the name', buildTarget('win32', 'x64', undefined) === 'win32-x64' && buildTarget('darwin', 'arm64', undefined) === 'darwin-arm64');
+    check('a glibc Linux build targets linux-x64', buildTarget('linux', 'x64', false) === 'linux-x64');
+    check('a musl Linux build targets linuxmusl-arm64', buildTarget('linux', 'arm64', true) === 'linuxmusl-arm64');
+    check('Windows and macOS have no libc in the name', buildTarget('win32', 'x64', true) === 'win32-x64' && buildTarget('darwin', 'arm64', true) === 'darwin-arm64');
 
     // The installed package, stripped for this build: one module left, the one
     // this Node loads, and the loaders beside it.
     const sqliteDir = join(root, 'node_modules', 'better-sqlite3');
-    const shipped = readdirSync(join(sqliteDir, 'prebuilds'));
+    const hasPrebuilds = existsSync(join(sqliteDir, 'prebuilds'));
+    check('the installed better-sqlite3 ships prebuilt modules', hasPrebuilds);
+    const shipped = hasPrebuilds ? readdirSync(join(sqliteDir, 'prebuilds')) : [];
     const keptHere = shipped.filter((f) => !strippable(`better-sqlite3/prebuilds/${f}`));
     check(`this build keeps exactly ${BUILD_TARGET}.node of the shipped modules`, keptHere.join() === `${BUILD_TARGET}.node`, `${keptHere.join()} of ${shipped.join()}`);
     const loaders = readdirSync(join(sqliteDir, 'lib')).filter((f) => f.endsWith('.js'));

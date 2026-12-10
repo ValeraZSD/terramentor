@@ -16,13 +16,20 @@ const KEEP_NAME = /^(licen[cs]e|licence|notice|copying|authors|patents)([.-]|$)/
 /** The platform a package runs on, named as better-sqlite3 names its binaries
  *  (`win32-x64`, `linuxmusl-arm64`). The package runs the very Node that built
  *  it (build-desktop.mjs copies `process.execPath`), so that is the build's own
- *  platform; a Linux Node linked against musl reports no glibc version. */
-export function buildTarget(platform = process.platform, arch = process.arch,
-    glibc = process.report?.getReport?.().header?.glibcVersionRuntime) {
-    return `${platform === 'linux' && !glibc ? 'linuxmusl' : platform}-${arch}`;
+ *  platform. `musl` is true only for a Linux Node linked against musl. */
+export function buildTarget(platform, arch, musl) {
+    return `${platform === 'linux' && musl ? 'linuxmusl' : platform}-${arch}`;
 }
 
-export const BUILD_TARGET = buildTarget();
+/** A musl Node's report header names no glibc version. Asked on Linux only;
+ *  with no report at all, the official (glibc) Node build is assumed. */
+function runsOnMusl() {
+    if (process.platform !== 'linux') return false;
+    const header = process.report?.getReport?.()?.header;
+    return Boolean(header) && !header.glibcVersionRuntime;
+}
+
+export const BUILD_TARGET = buildTarget(process.platform, process.arch, runsOnMusl());
 
 /** True when a path under node_modules (forward slashes, no leading
  *  `node_modules/`) is a file the app never reads. `target` is the platform
