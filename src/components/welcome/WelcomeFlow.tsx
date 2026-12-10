@@ -142,11 +142,17 @@ export default function WelcomeFlow() {
     const steps = fixed ? [0, 1, 3] : [0, 1, 2, 3];
     const nextStep = (from: number) => steps[steps.indexOf(from) + 1];
     const prevStep = (from: number) => steps[steps.indexOf(from) - 1];
-    // A reload on the model step, on a server that sets the model, goes on.
+    // A reload on the model step, on a server that sets the model, goes on:
+    // shown as the summary at once, and stored so on the next commit.
+    const shownStep = fixed && step === MODEL_STEP ? 3 : step;
     useEffect(() => {
         if (fixed && step === MODEL_STEP) setStep(3);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [fixed, step]);
+    // The model step and the summary depend on the answer, so neither is
+    // drawn before it: no form the server would refuse, no "Not connected"
+    // that turns into "You're set up".
+    const answered = (n: number) => asked && shownStep === n;
 
     // The model step reports back, so the last step can say what is connected
     // and the step's own primary button can change with it. Where the server
@@ -191,11 +197,11 @@ export default function WelcomeFlow() {
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. */}
                         {asked && (
-                            <span role="img" className="text-sm tabular-nums text-slate-500 dark:text-slate-400" aria-label={t("Step {{n}} of {{total}}", { n: steps.indexOf(step) + 1, total: steps.length })}>
-                                <span dir="ltr">{steps.indexOf(step) + 1} / {steps.length}</span>
+                            <span role="img" className="text-sm tabular-nums text-slate-500 dark:text-slate-400" aria-label={t("Step {{n}} of {{total}}", { n: steps.indexOf(shownStep) + 1, total: steps.length })}>
+                                <span dir="ltr">{steps.indexOf(shownStep) + 1} / {steps.length}</span>
                             </span>
                         )}
-                        {step < STEP_COUNT - 1 && (
+                        {shownStep < STEP_COUNT - 1 && (
                             <Button size="sm" variant="quiet" onClick={() => void finish('/')}>
                                 {t("Set up later")}
                             </Button>
@@ -204,7 +210,7 @@ export default function WelcomeFlow() {
                 </header>
 
                 <section className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm p-5 sm:p-8">
-                    {step === 0 && (
+                    {shownStep === 0 && (
                         <div className="space-y-6">
                             <div>
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("Welcome to Terramentor")}</h1>
@@ -236,7 +242,7 @@ export default function WelcomeFlow() {
                         </div>
                     )}
 
-                    {step === 1 && (
+                    {shownStep === 1 && (
                         <div className="space-y-5">
                             <div>
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("About you")}</h1>
@@ -314,7 +320,7 @@ export default function WelcomeFlow() {
                         </div>
                     )}
 
-                    {step === MODEL_STEP && !fixed && (
+                    {answered(MODEL_STEP) && !fixed && (
                         <div className="space-y-5">
                             <div>
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("Connect an AI model")}</h1>
@@ -331,7 +337,7 @@ export default function WelcomeFlow() {
                         </div>
                     )}
 
-                    {step === 3 && (
+                    {answered(3) && (
                         <div className="space-y-5">
                             <div>
                                 {/* No model means the app is not fully set up, so the

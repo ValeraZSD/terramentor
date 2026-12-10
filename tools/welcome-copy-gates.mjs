@@ -246,9 +246,10 @@ section('7. a server that sets the model itself is not asked for one');
     // settingRefusal) and says so in the status: the model step would be a
     // form whose every button the server turns down.
     const FIXED = { provider: 'openai', model: 'fixed-model-1', enabled: true, available: true, hasApiKey: true, baseUrl: 'https://models.example/v1', modelFixed: true };
+    // `status`: the body, or a function giving `{ status, body }` or null (pending).
     const fixedPage = (step, status = FIXED) => {
         const w = page((url) => {
-            if (url.includes('/api/ai/status')) return { status: 200, body: status };
+            if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
             const b = reply(url);
             return b === null ? null : { status: 200, body: b };
         });
@@ -294,6 +295,18 @@ section('7. a server that sets the model itself is not asked for one');
     check('a set model that does not answer is not shown as connected, and still no Settings errand', down.text().includes('Nearly there') && !down.text().includes('connect it in Settings'), down.text().slice(0, 300));
     down.close();
 
+    // Before the status answers, nothing that depends on it is drawn.
+    for (const [step, words] of [[0, ['1 / 4', '1 / 3']], [2, ['Connect an AI model']], [3, ['Nearly there', 'Not connected', "You're set up"]]]) {
+        const waiting = fixedPage(step, () => null);
+        await waiting.act(async () => { await settle(); });
+        const seen = words.filter(x => waiting.text().includes(x));
+        check(`before the status answers, step ${step + 1} shows none of: ${words.join(', ')}`, seen.length === 0, seen.join(', '));
+        waiting.close();
+    }
+    const failed = fixedPage(0, () => ({ status: 500, body: { error: 'boom' } }));
+    await failed.act(async () => { await settle(); });
+    check('a failed status ask is the usual four steps', failed.text().includes('1 / 4') && failed.text().includes('Four short steps'), failed.text().slice(0, 200));
+    failed.close();
     const own = fixedPage(0, { ...FIXED, modelFixed: false });
     await own.act(async () => { await settle(); });
     check('a library that chooses its own model still has four steps', own.text().includes('1 / 4') && own.text().includes('Four short steps'));

@@ -130,7 +130,7 @@ export default {
         return null;
     },
     setupCode: () => globalThis.__setupCode ?? 'abcd-1234',
-    settingRefusal: (spec, key) => (key === 'theme_tint' || (globalThis.__fixedModel && key === 'ai_provider' && spec != null) ? 'Not on this copy' : null),
+    settingRefusal: (spec, key) => (globalThis.__refusalThrows ? (() => { throw new Error('refusal hook broke'); })() : key === 'theme_tint' || (globalThis.__fixedModel && key === 'ai_provider' && spec != null) ? 'Not on this copy' : null),
     serverControls: false,
     modelChain(chain, job) {
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
@@ -281,11 +281,20 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     // server would refuse.
     const free = await call('/api/ai/status');
     ok('the model status says the library chooses its own model when the module allows it', free.status === 200 && free.json?.modelFixed === false, JSON.stringify(free.json?.modelFixed));
-    globalThis.__fixedModel = true;
-    const fixed = await call('/api/ai/status');
-    const fixedWrite = await call('/api/settings/ai_provider', { method: 'PUT', body: { value: 'ollama' } });
-    globalThis.__fixedModel = false;
+    let fixed, fixedWrite, refusalThrew;
+    try {
+        globalThis.__fixedModel = true;
+        fixed = await call('/api/ai/status');
+        fixedWrite = await call('/api/settings/ai_provider', { method: 'PUT', body: { value: 'ollama' } });
+        globalThis.__fixedModel = false;
+        globalThis.__refusalThrows = true;
+        refusalThrew = await call('/api/ai/status');
+    } finally {
+        globalThis.__fixedModel = false;
+        globalThis.__refusalThrows = false;
+    }
     ok('...and fixed when the module refuses the provider setting, as that write is', fixed.status === 200 && fixed.json?.modelFixed === true && fixedWrite.status === 403, `${JSON.stringify(fixed.json?.modelFixed)} ${fixedWrite.status}`);
+    ok('...and a refusal hook that throws leaves the status answering, as not fixed', refusalThrew.status === 200 && refusalThrew.json?.modelFixed === false, `${refusalThrew.status} ${JSON.stringify(refusalThrew.json?.modelFixed)}`);
 
     const updates = await call('/api/updates');
     ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));

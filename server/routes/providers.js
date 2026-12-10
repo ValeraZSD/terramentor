@@ -90,7 +90,14 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     // A deployment that sets the model itself refuses the provider setting
     // (server/extension.js `settingRefusal`): asked the same way the settings
     // writer asks, so the first-run screens skip a setup that would be refused.
-    const modelFixed = !!extension().settingRefusal?.(settingSpec('ai_provider'), 'ai_provider');
+    // A hook that throws fails the write it was asked about, never the status
+    // every model screen reads: here it counts as "not fixed".
+    let modelFixed = false;
+    try {
+        modelFixed = !!extension().settingRefusal?.(settingSpec('ai_provider'), 'ai_provider');
+    } catch (err) {
+        console.error('[AI status] the extension\'s settingRefusal threw:', err?.message || err);
+    }
     res.json({
         ...settings, hasApiKey, connected: aiConnected(settings),
         chatReady: jobReady('conversation'), coursesReady: jobReady('courses'), modelFixed, ...health,
