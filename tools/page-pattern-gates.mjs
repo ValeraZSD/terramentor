@@ -962,9 +962,13 @@ ok('store · Higher contrast paints and caches no pattern',
     // The slider side: a slider that goes away mid-drag still sends a stop, and
     // a change that is not a drag or a key moves at least one stop its way.
     const SLIDER = read('src/components/ui/Slider.tsx');
-    const cleanup = /window\.removeEventListener\('pointercancel', end\);([\s\S]*?)\};\s*\}, \[dragging\]\);/.exec(SLIDER)?.[1] ?? '';
-    ok('glide · a slider closed mid-drag still sends the stop', /heldAt\(\)/.test(cleanup) && /send\(toStop\(at\)\)/.test(cleanup),
-        'the drag effect\'s cleanup sends nothing when it runs with the thumb held');
+    ok('glide · a slider closed mid-drag still sends the stop', /useEffect\(\(\) => \(\) => \{ ending\.current\?\.\(\); \}, \[\]\);/.test(SLIDER),
+        'unmounting mid-drag no longer runs the release (which sends the stop)');
+    ok('glide · the release is listened for from the press, not from a later render',
+        /thumb\.hold\(thumb\.at\); listenForRelease\(\);/.test(SLIDER) && !/\}, \[dragging\]\);/.test(SLIDER),
+        'a press and release quicker than a render would leave the thumb held');
+    ok('glide · Alt, Ctrl and Meta with a key stay the browser\'s', /if \(e\.altKey \|\| e\.ctrlKey \|\| e\.metaKey\) return null;/.test(SLIDER),
+        'a gliding slider swallows Alt+arrow (Back) and other shortcuts');
     ok('glide · a screen reader\'s small step moves a gliding slider a whole stop',
         /value \+ \(n > value \? step : -step\)/.test(SLIDER), 'a change that rounds back to the same stop is dropped');
 }

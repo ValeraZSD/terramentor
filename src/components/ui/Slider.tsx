@@ -43,30 +43,31 @@ export default function Slider({ value, min, max, step = 1, onChange, label, val
     const snap = (n: number) => Math.min(max, Math.max(min, min + Math.round((n - min) / step) * step));
 
     // A release ends the drag wherever the pointer is by then (off the track,
-    // off the window), and the thumb springs to the stop nearest where it was let go.
-    const dragging = thumb.held !== null;
+    // off the window), and the thumb springs to the stop nearest where it was
+    // let go. The release is listened for from the press itself, not from an
+    // effect after the next render, so a press and release quicker than a
+    // render still end the drag.
     const latest = useRef({ onChange, snap, thumb });
     latest.current = { onChange, snap, thumb };
-    useEffect(() => {
-        if (!dragging) return;
+    const ending = useRef<(() => void) | null>(null);
+    const listenForRelease = () => {
+        if (ending.current) return;
         const end = () => {
+            window.removeEventListener('pointerup', end);
+            window.removeEventListener('pointercancel', end);
+            ending.current = null;
             const { onChange: send, snap: toStop, thumb: t } = latest.current;
             const at = t.heldAt();
             t.release();
             if (at !== null) send(toStop(at));
         };
+        ending.current = end;
         window.addEventListener('pointerup', end);
         window.addEventListener('pointercancel', end);
-        return () => {
-            window.removeEventListener('pointerup', end);
-            window.removeEventListener('pointercancel', end);
-            // Still held here only when the slider goes away mid-drag (the
-            // page closed under the hand): what it controls still gets a stop.
-            const { onChange: send, snap: toStop, thumb: t } = latest.current;
-            const at = t.heldAt();
-            if (at !== null) send(toStop(at));
-        };
-    }, [dragging]);
+    };
+    // Going away mid-drag (the page closed under the hand): the listeners go,
+    // and what the slider controls still gets the stop.
+    useEffect(() => () => { ending.current?.(); }, []);
 
     return (
         <input
@@ -77,7 +78,7 @@ export default function Slider({ value, min, max, step = 1, onChange, label, val
             value={thumb.at}
             onPointerDown={e => {
                 onPointerDown?.(e);
-                if (glide && e.button === 0) thumb.hold(thumb.at);
+                if (glide && e.button === 0) { thumb.hold(thumb.at); listenForRelease(); }
             }}
             onKeyDown={e => {
                 onKeyDown?.(e);
@@ -113,8 +114,10 @@ export default function Slider({ value, min, max, step = 1, onChange, label, val
 /** The stop a key moves a slider to, from the stop it is on, as the browser
  *  does it for a range input: arrows one step (→ is down in a right-to-left
  *  layout), PageUp/PageDown a tenth of the range but at least one step,
- *  Home/End the ends. Null for any other key. */
+ *  Home/End the ends. Null for any other key, and for a key held with Alt,
+ *  Ctrl or Meta, which stays the browser's and the system's (Alt+← is Back). */
 function stepKey(e: KeyboardEvent<HTMLInputElement>, value: number, min: number, max: number, step: number): number | null {
+    if (e.altKey || e.ctrlKey || e.metaKey) return null;
     const big = Math.max(step, Math.round((max - min) / 10 / step) * step);
     let next: number;
     switch (inlineArrow(e.key, e.currentTarget)) {
