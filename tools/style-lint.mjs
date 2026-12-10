@@ -50,8 +50,9 @@ const COLOR_FAMILIES = ['slate', 'gray', 'zinc', 'neutral', 'stone', 'red', 'ora
 const FAM_RE = new RegExp(`^(${COLOR_FAMILIES.join('|')})-(50|100|200|300|400|500|600|700|800|900|950)$`);
 // Utility prefixes that carry a colour (for arbitrary-value / conflict checks).
 // The `bg-` utilities that set no colour: size, position, repeat, attachment,
-// clip, origin, blend, gradient direction, image.
-const BG_NOT_COLOUR = /^bg-(?:auto|cover|contain|center|top|bottom|left|right|left-top|left-bottom|right-top|right-bottom|repeat(?:-x|-y|-round|-space)?|no-repeat|fixed|local|scroll|none|clip-.+|origin-.+|blend-.+|gradient-.+|\[(?:url\(|length:|position:|size:|image:).*)$/;
+// clip, origin, blend, gradient direction, image. The token reader stops at a
+// `(`, so an image reaches here as `bg-[url` or `bg-[linear-gradient`.
+const BG_NOT_COLOUR = /^bg-(?:auto|cover|contain|center|top|bottom|left|right|left-top|left-bottom|right-top|right-bottom|repeat(?:-x|-y|-round|-space)?|no-repeat|fixed|local|scroll|none|clip-.+|origin-.+|blend-.+|gradient-.+|\[(?:(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient)(?:\(|$)|length:|position:|size:|image:).*)$/;
 const COLOR_PREFIXES = ['bg', 'text', 'border', 'ring', 'fill', 'stroke', 'from', 'via', 'to', 'divide', 'outline', 'decoration', 'shadow', 'accent', 'caret', 'ring-offset'];
 
 // Scale-drift check: arbitrary length values on spacing/radius utilities that
