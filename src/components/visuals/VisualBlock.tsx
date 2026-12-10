@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarn
 import { kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason } from './resolveBrief';
-import { buildSignal } from './buildWatch';
+import { buildSignal, buildWatchChange, type BuildWatched } from './buildWatch';
 import { visualOrigin } from '../../utils/taskPlace';
 import { readVisualPalette } from './palette';
 import { stampArrivalOrder, settleArrival, ARRIVAL_STAGE_MS } from './arrival';
@@ -532,16 +532,21 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // it only joined) looks once more: a running build is joined, a finished one
     // answers from the cache, a failed one is named in the offer. Lookups only —
     // the watch never spends a model call — and once per change of the list.
+    // The key leaving the list is a change too (buildWatchChange): the feed's
+    // task drops a drawing's key when the drawing ends and goes on.
     const watchedSignal = useStore(s => buildSignal(s.aiTasks, buildKey));
+    const watchedRef = useRef<BuildWatched>({ key: null, named: '' });
     useEffect(() => {
-        if (!watchedSignal || seenSignalsRef.current.has(watchedSignal) || live || repairing) return;
+        const { change, watched } = buildWatchChange(watchedRef.current, buildKey, watchedSignal);
+        watchedRef.current = watched;
+        if (!change || seenSignalsRef.current.has(change) || live || repairing) return;
         const following = status === 'pending' || status === 'ok' || (status === 'error' && mayBuildRef.current);
         if (following) return;
-        seenSignalsRef.current.add(watchedSignal);
+        seenSignalsRef.current.add(change);
         lookupOnlyRef.current = true;
         setStatus('pending');
         setRenderNonce(n => n + 1);
-    }, [watchedSignal, status, live, repairing]);
+    }, [watchedSignal, buildKey, status, live, repairing]);
 
     /**
      * Whether `spec` draws, tried off screen before a repair's answer is
