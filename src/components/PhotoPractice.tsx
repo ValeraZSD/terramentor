@@ -14,6 +14,7 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { photoRef } from '../utils/itemReports';
 import { shortTitles } from '../utils/shortTitles';
 import { tileRatio } from '../utils/tileRatio';
+import { PhotoTile } from './PhotoTile';
 import type { PhotoRoundItem, PhotoVerdict, QuizQuestion, TopicPhoto } from '../types';
 
 /**
@@ -299,14 +300,17 @@ function PracticePhoto({ hash, width, height, alt, large = false, tile }: {
     const [broken, setBroken] = useState(false);
     if (broken || !/^[a-f0-9]{64}$/.test(hash)) {
         return (
-            <div style={tile ? { aspectRatio: tile } : undefined}
+            <div style={tile ? { aspectRatio: tile, maxWidth: `calc(min(28rem, 55vh) * ${tile})` } : undefined}
                 className={`flex items-center justify-center gap-2 px-4 text-center rounded-xl bg-slate-200 dark:bg-slate-800 text-sm text-slate-600 dark:text-slate-300 ${tile ? 'w-full' : 'h-48 w-[28rem] max-w-full'}`}>
                 <ImageOff className="w-4 h-4 shrink-0" aria-hidden="true" />
                 {t("This photo could not be loaded.")}
             </div>
         );
     }
-    const img = (
+    if (tile) {
+        return <PhotoTile key={hash} src={`/api/media/${hash}`} alt={alt} width={width} height={height} tile={tile} onError={() => setBroken(true)} />;
+    }
+    return (
         <img
             src={`/api/media/${hash}`}
             alt={alt}
@@ -314,14 +318,9 @@ function PracticePhoto({ hash, width, height, alt, large = false, tile }: {
             height={height && height > 0 ? height : undefined}
             decoding="async"
             onError={() => setBroken(true)}
-            className={tile
-                ? 'block w-auto h-auto max-w-full max-h-full'
-                : `block w-auto h-auto max-w-full rounded-xl bg-slate-200 dark:bg-slate-800 ${large ? 'max-h-[min(28rem,55vh)]' : 'max-h-72'}`}
+            className={`block w-auto h-auto max-w-full rounded-xl bg-slate-200 dark:bg-slate-800 ${large ? 'max-h-[min(28rem,55vh)]' : 'max-h-72'}`}
         />
     );
-    return tile
-        ? <div style={{ aspectRatio: tile }} className="w-full max-h-[min(28rem,55vh)] overflow-hidden rounded-xl bg-slate-200 dark:bg-slate-800 flex items-center justify-center">{img}</div>
-        : img;
 }
 
 /** A wrong pick: the photo asked about beside one of the topic picked, each named and credited. */
