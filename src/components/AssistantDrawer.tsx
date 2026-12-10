@@ -240,7 +240,7 @@ function ConversationList({ conversations, currentId, disabled, onOpen, onDelete
     currentId: number | null;
     disabled: boolean;
     onOpen: (c: ChatConversation, messageId?: number) => void;
-    onDelete: (c: ChatConversation) => void;
+    onDelete: (c: ChatConversation) => void | Promise<void>;
     search: ConversationSearch;
 }) {
     const { t } = useTranslation();
@@ -253,6 +253,14 @@ function ConversationList({ conversations, currentId, disabled, onOpen, onDelete
     const room = useElementHeight(scrollerRef);
     const rootPx = useRootFontSize();
     const pinField = room === 0 || room >= PIN_FIELD_REM * rootPx;
+    // The one row asking "delete this?", if any.
+    const [askingId, setAskingId] = useState<number | null>(null);
+    const onAsk = useCallback((c: ChatConversation, ask: boolean) => {
+        setAskingId(prev => (ask ? c.id : prev === c.id ? null : prev));
+    }, []);
+    // A reply starting greys the list: the question goes, never to come back
+    // by itself when the reply ends.
+    useEffect(() => { if (disabled) setAskingId(null); }, [disabled]);
     // Nothing to search yet: no field. Still inside rootRef: the list mounts
     // empty while the conversations load, and the height hook measures once.
     if (conversations.length === 0) {
@@ -285,7 +293,16 @@ function ConversationList({ conversations, currentId, disabled, onOpen, onDelete
                     aria-label={results ? t("Conversations found") : t("Conversations")}
                 >
                     {rows.map(c => (
-                        <ConversationRow key={c.id} c={c} current={c.id === currentId} disabled={disabled} onOpen={onOpen} onDelete={results ? null : onDelete} />
+                        <ConversationRow
+                            key={c.id}
+                            c={c}
+                            current={c.id === currentId}
+                            disabled={disabled}
+                            asking={!results && !disabled && askingId === c.id}
+                            onAsk={onAsk}
+                            onOpen={onOpen}
+                            onDelete={results ? null : onDelete}
+                        />
                     ))}
                 </ul>
                 {first && (
@@ -368,17 +385,133 @@ function MarkedSnippet({ text, ranges }: { text: string; ranges: [number, number
     return <>{parts}</>;
 }
 
+/**
+ * The row's own "are you sure?", asked where the trash button was pressed.
+ * A dialog in the middle of the screen sent the eyes and the pointer across
+ * the whole window and back for every chat tidied away, which on a wide
+ * screen with the panel docked at the edge is most of the screen.
+ *
+ * Cancel (X) takes the trash button's exact place and the red Delete sits
+ * beside it, so a double click on the trash lands on Cancel, never on Delete.
+ * Escape, a press anywhere else, or focus moving out of the row answers no.
+ * The row has no fill of its own: the X's grey hover on a pink row read as
+ * a smudge, and the red question with the red button already mark it.
+ */
+function ConversationDeleteAsk({ c, onDelete, onCancel }: {
+    c: ChatConversation;
+    onDelete: () => Promise<void>;
+    onCancel: (refocus: boolean) => void;
+}) {
+    const { t } = useTranslation();
+    const ref = useRef<HTMLDivElement>(null);
+    // One press, one delete: the button spins until the server answers.
+    const [busy, setBusy] = useState(false);
+    const cancelRef = useRef<HTMLButtonElement>(null);
+    // The safe answer holds focus, so Enter right after the trash keeps the chat.
+    useEffect(() => { cancelRef.current?.focus(); }, []);
+    useEffect(() => {
+        // A pointer, not blur: a tap on Safari does not focus the button it
+        // presses, so a blur rule would take the Delete button away mid-tap.
+        const onDown = (e: PointerEvent) => {
+            if (!ref.current?.contains(e.target as Node)) onCancel(false);
+        };
+        document.addEventListener('pointerdown', onDown, true);
+        return () => document.removeEventListener('pointerdown', onDown, true);
+    }, [onCancel]);
+    // On both buttons, the only things in the row that take focus.
+    const keys = {
+        onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+            // Answers this question only: the panel stays open.
+            e.preventDefault();
+            e.stopPropagation();
+            onCancel(true);
+        },
+        onBlur: (e: React.FocusEvent) => {
+            // Tab out of the row. A blur to nowhere (a press on bare panel)
+            // is the pointer rule's to answer.
+            const next = e.relatedTarget as Node | null;
+            if (next && !ref.current?.contains(next)) onCancel(false);
+        },
+    };
+    return (
+        <div
+            ref={ref}
+            role="group"
+            aria-label={t("Delete conversation “{{title}}”", { title: c.title })}
+            data-row="conversation-delete"
+            className="flex-1 min-w-0 flex items-center gap-1"
+        >
+            <div className="flex-1 min-w-0 ps-3 py-2" role="alert">
+                <span className="block text-sm font-medium text-red-800 dark:text-red-200">{t("Delete this conversation?")}</span>
+                <span className="block text-xs text-red-700 dark:text-red-300">{t("This cannot be undone.")}</span>
+            </div>
+            <IconButton
+                variant="confirmDanger"
+                {...keys}
+                busy={busy}
+                onClick={() => { setBusy(true); onDelete().finally(() => setBusy(false)); }}
+                label={t("Delete conversation “{{title}}”", { title: c.title })}
+                title={t("Delete")}
+                icon={<Trash2 className="w-4 h-4" />}
+            />
+            <IconButton
+                ref={cancelRef}
+                {...keys}
+                onClick={() => onCancel(true)}
+                label={t("Cancel")}
+                title={t("Cancel")}
+                icon={<X className="w-4 h-4" />}
+            />
+        </div>
+    );
+}
+
 /** One conversation in the list, or in a search's answer with the words that matched. */
-function ConversationRow({ c, current, disabled, onOpen, onDelete }: {
+function ConversationRow({ c, current, disabled, asking, onAsk, onOpen, onDelete }: {
     c: ChatConversation | ChatConversationHit;
     current: boolean;
     disabled: boolean;
+    /** This row is asking whether to delete it. */
+    asking: boolean;
+    /** Start (true) or end (false) that question; one row asks at a time. */
+    onAsk: (c: ChatConversation, ask: boolean) => void;
     onOpen: (c: ChatConversation, messageId?: number) => void;
     /** Null in a search's answer: a result is for finding, the list is for tidying. */
-    onDelete: ((c: ChatConversation) => void) | null;
+    onDelete: ((c: ChatConversation) => void | Promise<void>) | null;
 }) {
     const { t } = useTranslation();
     const match = 'match' in c ? c.match : null;
+    const trashRef = useRef<HTMLButtonElement>(null);
+    const refocusTrash = useRef(false);
+    useEffect(() => {
+        if (!asking && refocusTrash.current) {
+            refocusTrash.current = false;
+            trashRef.current?.focus();
+        }
+    }, [asking]);
+    const cancel = useCallback((refocus: boolean) => {
+        refocusTrash.current = refocus;
+        onAsk(c, false);
+    }, [c, onAsk]);
+    if (asking && onDelete) {
+        return (
+            <li className="flex items-center">
+                <ConversationDeleteAsk
+                    c={c}
+                    onDelete={async () => {
+                        // The row goes, and focus with it: hand it to a neighbour.
+                        const li = document.activeElement?.closest('li');
+                        const near = (li?.nextElementSibling ?? li?.previousElementSibling)
+                            ?.querySelector<HTMLElement>('[data-row="conversation"]');
+                        await onDelete(c);
+                        if (!document.activeElement || document.activeElement === document.body) near?.focus();
+                    }}
+                    onCancel={cancel}
+                />
+            </li>
+        );
+    }
     return (
         <li className="group flex items-center gap-1">
             <button
@@ -405,7 +538,8 @@ function ConversationRow({ c, current, disabled, onOpen, onDelete }: {
             </button>
             {onDelete && (
                 <IconButton
-                    onClick={() => onDelete(c)}
+                    ref={trashRef}
+                    onClick={() => onAsk(c, true)}
                     disabled={disabled}
                     label={t("Delete conversation “{{title}}”", { title: c.title })}
                     title={t("Delete conversation")}
@@ -474,7 +608,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const aiTasks = useStore(s => s.aiTasks);
     // The header's mark is the app icon's CUT (Detailed/Simple), in the accent.
     const iconDetailed = useStore(s => s.appIcon.style === 'full');
-    const showConfirm = useStore(s => s.showConfirm);
 
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     /**
@@ -1911,14 +2044,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     };
 
     const removeConversation = async (c: ChatConversation) => {
+        // Asked already, in the row itself (ConversationDeleteAsk).
         if (streaming) return;
-        const ok = await showConfirm({
-            title: tr("Delete conversation"),
-            message: tr("Delete “{{title}}” and everything said in it? This cannot be undone.", { title: c.title }),
-            confirmLabel: tr("Delete"),
-            variant: 'danger',
-        });
-        if (!ok) return;
         try {
             await api.deleteConversation(c.id);
             setConversations(prev => prev.filter(x => x.id !== c.id));
