@@ -19,30 +19,42 @@ export default function TopicPhotosSection({ nodeId }: { nodeId: number }) {
     const [data, setData] = useState<TopicPhotos | null>(null);
     const [failures, setFailures] = useState(0);
     const [asking, setAsking] = useState(false);
-    // Each read and each Look again takes a number; an answer that is not the
-    // latest is dropped, so a read sent before Look again cannot undo it.
-    const latest = useRef(0);
+    // Look again, and a new topic, start a new era: a read sent in an earlier
+    // one is dropped, so it cannot undo Look again. A check-back tick waits
+    // while a read is still out, so a slow server still gets its answer shown.
+    const era = useRef(0);
+    const reading = useRef(false);
 
-    const load = useCallback(async () => {
-        const mine = ++latest.current;
+    const load = useCallback(async ({ tick = false } = {}) => {
+        if (tick && reading.current) return;
+        const mine = era.current;
+        reading.current = true;
         try {
             const next = await api.getTopicPhotos(nodeId);
-            if (mine !== latest.current) return;
+            if (mine !== era.current) return;
             setData(next);
             setFailures(0);
         } catch {
-            if (mine === latest.current) setFailures(n => n + 1);
+            if (mine === era.current) setFailures(n => n + 1);
+        } finally {
+            if (mine === era.current) reading.current = false;
         }
     }, [nodeId]);
 
-    useEffect(() => { setData(null); setFailures(0); void load(); }, [load]);
+    useEffect(() => {
+        era.current++;
+        reading.current = false;
+        setData(null);
+        setFailures(0);
+        void load();
+    }, [load]);
 
     // A run has no stream of its own: check back while it works on this
     // topic, or while it is still deciding which topics get photos.
     const pending = data?.state === 'pending' || !!data?.planning;
     useEffect(() => {
         if (!pending) return;
-        const timer = setInterval(() => { void load(); }, 3000);
+        const timer = setInterval(() => { void load({ tick: true }); }, 3000);
         return () => clearInterval(timer);
     }, [pending, load]);
 
@@ -56,10 +68,11 @@ export default function TopicPhotosSection({ nodeId }: { nodeId: number }) {
 
     const lookAgain = async () => {
         setAsking(true);
-        const mine = ++latest.current;
+        const mine = ++era.current;
+        reading.current = false;
         try {
             const next = await api.findTopicPhotos(nodeId);
-            if (mine === latest.current) setData(next);
+            if (mine === era.current) setData(next);
         } catch (e: any) {
             addToast('error', t("Could not look for photos"), e.message);
         } finally {
