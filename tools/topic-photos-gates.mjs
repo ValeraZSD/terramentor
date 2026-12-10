@@ -741,6 +741,31 @@ ok('...and its searches were never sent', !archive.requests.some(r => /Hall of S
 ok('the other topic is still planned and searched', !!keptTopic && photoRows(keptTopic.id).length === 1
     && archive.requests.some(r => (r.url.searchParams.get('gsrsearch') || '').startsWith('Bulguksa temple')));
 
+// ---- 19. a follow-up that cannot start leaves nothing pending ---------------------
+section('19. Look again queued behind a run, then AI turned off: nothing is left pending');
+if (busyHalls && busyRoofs && hasTable) {
+    db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL WHERE node_id IN (?, ?)`).run(busyHalls.id, busyRoofs.id);
+}
+let free = () => { };
+archive.hold = new Promise(r => { free = r; });
+const before19 = archive.requests.length;
+const run19 = busyHalls ? await fetch(`${base}/api/nodes/${busyHalls.id}/photos/find`, { method: 'POST' }).then(r => r.ok ? r.json() : null) : null;
+await until(() => archive.requests.length > before19, run19?.started ? 15_000 : 0);
+const tasksAtRun19 = tasks.listTasks().filter(x => x.kind === 'find_photos').length;
+const queued19 = busyRoofs ? await fetch(`${base}/api/nodes/${busyRoofs.id}/photos/find`, { method: 'POST' }).then(r => r.ok ? r.json() : null) : null;
+const tasks19 = tasks.listTasks().filter(x => x.kind === 'find_photos').length;
+setSetting.run('ai_enabled', 'false');
+free();
+archive.hold = null;
+await settle();
+await until(() => busyRoofs && photoRows(busyRoofs.id).every(r => r.status !== 'pending'), 3_000);
+ok('the topic was queued behind the run (pending, no task of its own yet)', run19?.started === true && queued19?.started === true
+    && queued19?.state === 'pending' && tasks19 === tasksAtRun19, JSON.stringify({ run19, queued19, tasks19, tasksAtRun19 }));
+ok('...no follow-up run started with AI off', tasks.listTasks().filter(x => x.kind === 'find_photos').length === tasks19);
+ok('...and its rows are not left pending', !!busyRoofs && photoRows(busyRoofs.id).length > 0 && photoRows(busyRoofs.id).every(r => r.status === 'none'),
+    JSON.stringify(busyRoofs && photoRows(busyRoofs.id).map(r => r.status)));
+setSetting.run('ai_enabled', 'true');
+
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));
 try { db.close(); } catch { }
