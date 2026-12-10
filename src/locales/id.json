@@ -182,7 +182,7 @@
   "{{days}} days from {{first}} to {{last}} — and you studied on every one of them._other": "{{days}} hari dari {{first}} hingga {{last}} — dan Anda belajar setiap hari.",
   "{{days}} days from {{first}} to {{last}}, and you studied on {{studyDays}} of them._other": "{{days}} hari dari {{first}} hingga {{last}}, dan Anda belajar pada {{studyDays}} hari di antaranya.",
   "{{days}} days in a row at the longest_other": "Terpanjang {{days}} hari berturut-turut",
-  "{{daysLeft}}d left": "Sisa {{daysLeft}} hr",
+  "{{daysLeft}}d left": "Sisa {{daysLeft}} hari",
   "{{described}} of {{images}}": "{{described}} dari {{images}}",
   "{{described}} of {{images}} described": "{{described}} dari {{images}} telah dideskripsikan",
   "{{diff}} less than your usual day ({{usual}})": "{{diff}} lebih sedikit daripada hari biasa Anda ({{usual}})",
