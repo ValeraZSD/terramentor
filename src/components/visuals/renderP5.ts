@@ -560,14 +560,41 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
             ctx.onPaused(play);
         }
     };
-    window.addEventListener('message', onMessage);
+    const stopListening = listenWhileShown(frame, onMessage);
 
     el.appendChild(frame);
     if (held) ctx.onStill?.(play);
     return () => {
-        window.removeEventListener('message', onMessage);
+        stopListening();
         stopShowing();
     };
 };
+
+/**
+ * Listen to a shown frame's messages, and let go when it has left the page.
+ * A shell lets go of a render before the one replacing it is shown: a resize
+ * or a theme change draws the new picture off screen and swaps it in when it
+ * is ready, so for that time the old sketch is still on screen, still
+ * running, and can still be clicked. Its pause must reach the shell then (or
+ * no Play appears, and the redraw arrives running), so the returned release
+ * only marks a frame still on the page as retired; the listener goes at the
+ * first message after the frame has left it (the replacement's own first
+ * word comes soon after the swap), or at once if it has already left.
+ */
+export function listenWhileShown(frame: HTMLIFrameElement, onMessage: (e: MessageEvent<SandboxMessage>) => void): () => void {
+    let retired = false;
+    const listener = (e: MessageEvent<SandboxMessage>) => {
+        if (retired && !frame.isConnected) {
+            window.removeEventListener('message', listener);
+            return;
+        }
+        onMessage(e);
+    };
+    window.addEventListener('message', listener);
+    return () => {
+        if (frame.isConnected) retired = true;
+        else window.removeEventListener('message', listener);
+    };
+}
 
 export default renderP5;

@@ -149,6 +149,9 @@ const stubs = {
             svg.setAttribute('data-drawn', code);
             el.appendChild(svg);
           };`,
+    // Vite's raw text imports (renderP5's copy of p5 for its sandbox): the
+    // gate imports renderP5 for its listener only, never boots a sketch with it.
+    raw: `export default '';`,
 };
 const stubPlugin = {
     name: 'stubs',
@@ -156,6 +159,7 @@ const stubPlugin = {
         b.onResolve({ filter: /(^|\/)(?:\.\.\/)+(api|store|i18n)$/ }, args => ({ path: args.path.split('/').pop(), namespace: 'stub' }));
         b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\/renderPlot$/ }, () => ({ path: 'renderPlot', namespace: 'stub' }));
+        b.onResolve({ filter: /\?raw$/ }, () => ({ path: 'raw', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js' }));
     },
 };
@@ -167,7 +171,9 @@ await esbuild.build({
             import { createRoot } from 'react-dom/client';
             import VisualBlock from './src/components/visuals/VisualBlock';
             import renderAnimation from './src/components/visuals/renderAnimation';
+            import { listenWhileShown } from './src/components/visuals/renderP5';
             import { readVisualPalette } from './src/components/visuals/palette';
+            globalThis.__listenWhileShown = listenWhileShown;
             // The renderer as a host with no Play of its own draws it (the settings gallery).
             globalThis.__renderAnimation = renderAnimation;
             globalThis.__palette = readVisualPalette('light:#ffffff');
@@ -605,6 +611,44 @@ console.log('\n--- Play on the old picture while a new source is drawn ---');
     await settle(700);
     check('…and the new drawing arrives held, under its own Play', radius() === '10' && !!playButton() && scene()?.__paused === true, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
+}
+
+console.log('\n--- p5: a sketch being redrawn off screen still pauses while it shows ---');
+{
+    // A resize lets go of the shown sketch's render before the redraw is
+    // swapped in, and for that time the old sketch is on screen and running:
+    // a click that pauses it must still reach the shell.
+    const listen = globalThis.__listenWhileShown;
+    const removed = [];
+    const realRemove = window.removeEventListener;
+    window.removeEventListener = function (type, fn, opts) { removed.push(type); return realRemove.call(this, type, fn, opts); };
+    const post = (data) => window.dispatchEvent(new window.MessageEvent('message', { data }));
+    try {
+        const shown = window.document.createElement('iframe');
+        window.document.body.appendChild(shown);
+        const heard = [];
+        const release = listen(shown, (e) => heard.push(e.data?.type));
+        release();
+        post({ type: 'paused' });
+        check('let go while still on the page, its pause still reaches the shell', heard.join() === 'paused' && removed.length === 0, `heard ${heard}, removed ${removed}`);
+        shown.remove();
+        post({ type: 'ok' });
+        post({ type: 'paused' });
+        check('…and once the redraw has replaced it, it is heard no more and its listener goes', heard.join() === 'paused' && removed.join() === 'message', `heard ${heard}, removed ${removed}`);
+        removed.length = 0;
+        const gone = window.document.createElement('iframe');
+        window.document.body.appendChild(gone);
+        const heardGone = [];
+        const releaseGone = listen(gone, (e) => heardGone.push(e.data?.type));
+        gone.remove();
+        releaseGone();
+        post({ type: 'paused' });
+        check('a sketch let go after it has left the page stops listening at once', removed.join() === 'message' && heardGone.length === 0, `heard ${heardGone}, removed ${removed}`);
+    } finally {
+        window.removeEventListener = realRemove;
+    }
+    const p5 = read('src/components/visuals/renderP5.ts');
+    check('…and the renderer listens to its shown sketch that way', /const stopListening = listenWhileShown\(frame, onMessage\);/.test(p5) && /return \(\) => \{\s*stopListening\(\);\s*stopShowing\(\);\s*\};/.test(p5));
 }
 
 console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
