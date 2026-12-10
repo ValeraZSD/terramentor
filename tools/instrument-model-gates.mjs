@@ -562,6 +562,13 @@ if (ready) {
     check('a multiple-choice instrument passes with a verifier that picks the right option', c5of(bars)?.passed === true && !c5of(bars)?.stats?.error, short(c5of(bars)));
     const barsView = mc.itemView(BARS.manifest, lastDrawn[0].item);
     check('...and sees the options as the learner gets them', lastDrawn[0].item.input.options.every((o) => barsView.includes(`- ${o}`)), barsView);
+    // An estimate is graded within the tolerance; told nothing, a careful
+    // reader of a scale without ticks says the exact number cannot be read.
+    const tol = CHART.manifest.input.tolerance;
+    const chartView = mc.itemView(CHART.manifest, { prompt: 'How full is the ring?', input: { kind: 'numeric' }, key: 40 });
+    const exactView = mc.itemView({ ...CHART.manifest, input: { ...CHART.manifest.input, tolerance: 0 } }, { prompt: 'How full is the ring?', input: { kind: 'numeric' }, key: 40 });
+    check('a numeric item tells the verifier, as the learner, how far from the true value an answer still counts, and never the key',
+        tol > 0 && chartView.includes(`up to ${tol}`) && !/\b40\b/.test(chartView) && !/up to/.test(exactView), `${chartView} | ${exactView}`);
 
     const briefs = callersWith();
     const ex = await runFive(EXPLAIN, FREE.explain, briefs);

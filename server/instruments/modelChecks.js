@@ -169,6 +169,10 @@ export function itemView(manifest, item, { blind = false } = {}) {
     if (input.kind === 'numeric') {
         const unit = manifest.input.unit ? ` ${manifest.input.unit}` : '';
         lines.push(`Answer with a number from ${manifest.input.min} to ${manifest.input.max}${unit}.`);
+        // The grading rule the learner is held to: an estimate within the
+        // tolerance is right, so a scale without ticks can still be answered.
+        const tol = Number(manifest.input.tolerance);
+        if (tol > 0) lines.push(`An answer up to ${tol}${unit} away from the true value counts as right.`);
     } else if (input.kind === 'multiple_choice') {
         lines.push('Choose one option:', ...input.options.map((o) => `- ${o}`));
     } else if (input.kind === 'true_false') {
