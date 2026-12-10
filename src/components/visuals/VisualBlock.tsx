@@ -450,6 +450,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const playedRef = useRef(false);
     /** The source generation (sourceGenRef) of the picture on the stage: a Play on a picture of an older source plays that picture only. */
     const shownGenRef = useRef(0);
+    /** The generation a drawing still in flight may carry when the source has since come back as the same drawing (the block's own fix, echoed): it lands as the current one. -1 for none. */
+    const echoOfGenRef = useRef(-1);
     /** The revised spec this block handed its host (onRepaired), until it comes back as `code`. */
     const ownRevisionRef = useRef<string | null>(null);
     /** The drawing on the stage is held still, and this plays it. */
@@ -476,7 +478,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     useEffect(() => {
         // A repair still running was asked for the OLD source: its answer,
         // or its failure, must not land on this one (see runRepair).
+        const genBefore = sourceGenRef.current;
         sourceGenRef.current += 1;
+        echoOfGenRef.current = -1;
         repairTriedRef.current = false;
         drawRequestedRef.current = false;
         setFixFailed(false);
@@ -495,8 +499,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             playedRef.current = false;
             pausedRef.current = false;
         } else {
-            // The picture on the stage is this source's drawing already.
+            // The picture on the stage is this source's drawing already, and
+            // so is one still being drawn for it under the generation before
+            // (the fix's render outlives its own echo: the code it draws is
+            // the same, so nothing starts it again).
             shownGenRef.current = sourceGenRef.current;
+            echoOfGenRef.current = genBefore;
         }
     }, [debouncedCode]);
 
@@ -999,7 +1007,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 // Read before the swap takes the old picture's controls away.
                 const focusInStage = el.contains(document.activeElement);
                 el.replaceChildren(...Array.from(scratch.childNodes));
-                shownGenRef.current = gen;
+                shownGenRef.current = gen === echoOfGenRef.current ? sourceGenRef.current : gen;
                 // Play goes on or off with the picture it holds, never
                 // before it: until the swap the old picture is still showing.
                 // Play pressed on the old picture while this one was drawn

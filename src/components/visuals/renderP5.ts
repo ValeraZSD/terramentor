@@ -55,7 +55,9 @@ const MAX_HEIGHT = 560;
  * bootstrap, which calls hold() and resume(). Time runs on through noLoop():
  * p5's frame clock (deltaTime) reads the requestAnimationFrame timestamp,
  * millis() reads performance.now(), and a sketch may read performance.now()
- * or Date.now() itself. Each of them leaves out the time held, so a sketch
+ * or Date.now() itself. Each of them leaves out the time held (Date.now()
+ * stands on the whole millisecond it was held at, never a rounding of the
+ * wait, which could step it back one), so a sketch
  * that moves by any of them goes on from the frame shown under Play
  * instead of leaping by the wait. A calendar read (new Date(), hour()) keeps
  * the real time of day. Held, it stops on the frame shown: p5 1.x's noLoop()
@@ -67,16 +69,16 @@ const MAX_HEIGHT = 560;
  * text as is, in a page without p5 and in the real p5.
  */
 export const HELD_CLOCK_JS = `
-    var heldAt = 0, heldFor = 0;
+    var heldAt = 0, heldFor = 0, heldWall = 0, wallHeldFor = 0;
     var realNow = performance.now.bind(performance);
     var realDateNow = Date.now.bind(Date);
     var realFrame = window.requestAnimationFrame && window.requestAnimationFrame.bind(window);
     function waited() { return heldFor + (heldAt ? realNow() - heldAt : 0); }
     performance.now = function () { return realNow() - waited(); };
-    Date.now = function () { return realDateNow() - Math.round(waited()); };
+    Date.now = function () { return heldAt ? heldWall : realDateNow() - wallHeldFor; };
     if (realFrame) window.requestAnimationFrame = function (cb) { return realFrame(function (t) { cb(t - waited()); }); };
     function hold() {
-        if (!heldAt) heldAt = realNow();
+        if (!heldAt) { heldAt = realNow(); heldWall = realDateNow() - wallHeldFor; }
         window.noLoop();
         var inst = window.p5 && window.p5.instance;
         if (inst && inst._requestAnimId && window.cancelAnimationFrame) window.cancelAnimationFrame(inst._requestAnimId);
@@ -87,7 +89,7 @@ export const HELD_CLOCK_JS = `
         P.prototype.registerMethod('post', function () { if (shouldHold()) hold(); });
     }
     function resume() {
-        if (heldAt) heldFor += realNow() - heldAt;
+        if (heldAt) { heldFor += realNow() - heldAt; wallHeldFor = realDateNow() - heldWall; }
         heldAt = 0;
         window.loop();
     }`;
@@ -367,8 +369,10 @@ ${CLICK_PAUSE_JS}
                 // Heard once per load, then only to run a held sketch on: the
                 // host sends a Play again when the sketch says it is up (in
                 // case the first came before it was), and that one must not
-                // undo a noLoop() the sketch has since made itself.
-                if (playAsked && !heldAt) return;
+                // undo a noLoop() the sketch has since made itself. Marked as
+                // sent again, it is heard only if the first was not: it must
+                // not undo a pause asked since the first either.
+                if (playAsked && (e.data.again || !heldAt)) return;
                 playAsked = true;
                 var tap = document.querySelector('[data-p5-play]');
                 if (tap) tap.remove();
@@ -556,10 +560,11 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
     // The shell's Play. Pressed before the sandbox has booted, the message
     // finds no listener, so it is sent again when the sketch says it is up.
     let played = false;
+    const askPlay = (again: boolean) => frame.contentWindow?.postMessage({ __p5: token, type: 'play', again }, '*');
     const play = () => {
         played = true;
         frame.inert = false;
-        frame.contentWindow?.postMessage({ __p5: token, type: 'play' }, '*');
+        askPlay(false);
     };
     // Under the Play button a sketch's own controls (a slider, a button) are out of
     // reach until the Play that covers them: not by Tab, and not by a screen
@@ -574,10 +579,12 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
         if (e.data.type === 'ok' && e.data.h) frame.style.height = `${Math.min(e.data.h, MAX_HEIGHT)}px`;
         // Up while the shell shows it held or paused (up again, too: moving a
         // frame reloads it, sandboxFrame.ts): it holds as well, rather than
-        // run under the Play. Otherwise a Play that came first is sent again.
+        // run under the Play. Otherwise a Play that came first is sent again,
+        // marked so: a sketch that heard the first keeps a pause asked since
+        // (a key on the stage while this word was on its way).
         if (e.data.type === 'ok') {
             if (frame.inert) frame.contentWindow?.postMessage({ __p5: token, type: 'pause' }, '*');
-            else if (played) play();
+            else if (played) askPlay(true);
         }
         // Paused by a click in it, or a key on the stage: out of reach under
         // the shell's Play again, which runs it on from the frame it stopped

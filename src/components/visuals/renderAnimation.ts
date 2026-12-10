@@ -13,9 +13,10 @@ import { motionReduced } from '../../utils/accessibility';
 // renders inline — browser-native motion, no script execution, works offline.
 // Sanitization in sanitizeSvgAnim.ts guarantees the markup is inert.
 
-/** Class + injected rule that freezes CSS keyframe animations alongside SMIL. */
+/** Class + injected rule that freezes CSS keyframe animations alongside SMIL:
+ *  the scene's root too, which a scene's own `svg { animation: … }` moves. */
 const PAUSED_CLASS = 'vb-anim-paused';
-const PAUSE_STYLE = `svg.${PAUSED_CLASS} * { animation-play-state: paused !important; }`;
+const PAUSE_STYLE = `svg.${PAUSED_CLASS}, svg.${PAUSED_CLASS} * { animation-play-state: paused !important; }`;
 
 /**
  * Inline icons for the two controls — the same lucide outlines the rest of

@@ -310,11 +310,18 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     check('…dimmed, under the same Play as before its first one', stage()?.classList.contains('vb-held') === true && !!playButton() && !stage()?.classList.contains('vb-release'), `${stage()?.className}, play ${!!playButton()}`);
     check('…the dim easing in and the mark fading in, not snapping', stage()?.classList.contains('vb-hold-ease') === true && /(^|\s)vb-play-enter(\s|$)/.test(playButton()?.className ?? ''), `${stage()?.className} / ${playButton()?.className}`);
     check('…the strip waits under it again, keeping its room', strip()?.style.visibility === 'hidden', strip()?.getAttribute('style') ?? 'no strip');
+    // A scene's CSS keyframes stop by the rule the renderer puts in it, which
+    // must reach the scene's root as well: a scene may move its own <svg>.
+    const pauseRule = [...running.querySelectorAll('style')].map(s => s.textContent).find(t => /animation-play-state/.test(t)) ?? '';
+    const pausedBy = pauseRule.slice(0, pauseRule.indexOf('{')).trim();
+    const inner = running.querySelector('circle, g, path, rect');
+    check('…its CSS animations stop too, on the scene\'s root as on everything in it', !!pausedBy && running.matches(pausedBy) && !!inner?.matches(pausedBy), `rule "${pauseRule}", root ${!!pausedBy && running.matches(pausedBy)}, inner ${!!pausedBy && !!inner?.matches(pausedBy)}`);
     check('…and focus, which was on the picture, is on that Play', window.document.activeElement === playButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
     await click(running);
     check('…a click that reaches the paused picture itself changes nothing (the Play covering it answers presses)', running.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true, `paused ${running.__paused}, play ${!!playButton()}`);
     await click(playButton());
     await settle(200);
+    check('…and that rule lets go of the root and everything in it once Play runs it on', !!pausedBy && !running.matches(pausedBy) && !inner?.matches(pausedBy), `root ${!!pausedBy && running.matches(pausedBy)}`);
     check('its Play goes on from there: the same scene runs again, not a fresh copy from its start', scene() === running && running.__paused === false && !playButton() && running.__t === clockBefore, `same ${scene() === running}, paused ${running?.__paused}, play ${!!playButton()}, t ${running?.__t}`);
     check('…at full strength, with no ease left behind', !stage()?.classList.contains('vb-held') && !stage()?.classList.contains('vb-hold-ease'), stage()?.className);
     check('…the strip back, focus on its pause button', strip()?.style.visibility !== 'hidden' && window.document.activeElement === pauseButton(), `${strip()?.getAttribute('style')} / ${window.document.activeElement?.outerHTML?.slice(0, 120)}`);
@@ -550,6 +557,35 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     m.unmount();
     globalThis.__repairAnswer = '';
 }
+{
+    // The fix comes back as the source while the fixed drawing is still being
+    // drawn: the code it draws is the same, so nothing starts it again, and
+    // the drawing that lands is this source's. Its Play holds through a redraw.
+    const BROKEN = '<svg viewBox="0 0 10 10"><circle r="1"/></svg>';
+    globalThis.__repairAnswer = SPEC;
+    let m = null;
+    let open = null;
+    let props = { ...lessonProps, autoRepair: true, code: BROKEN };
+    props.onRepaired = (_from, to) => {
+        globalThis.__imageGate = new Promise(r => { open = r; });
+        setTimeout(() => { props = { ...props, code: to }; m.render(props); }, 0);
+    };
+    m = globalThis.__mount(host, props);
+    await settle(700);
+    await settle(700);
+    const heldMidway = !!open;
+    globalThis.__imageGate = null;
+    open?.();
+    await settle(700);
+    check('a fix written back while it is still being drawn: drawn, held under Play', heldMidway && !!scene() && !!playButton(), `held midway ${heldMidway}, scene ${!!scene()}, play ${!!playButton()}, ${text().slice(0, 120)}`);
+    await click(playButton());
+    await settle(200);
+    const played = scene();
+    await resize(globalThis.__widths.block - 60);
+    check('…after its Play, a redraw at a new width does not cover it again', !playButton() && scene()?.__paused === false && scene() !== played, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
+    m.unmount();
+    globalThis.__repairAnswer = '';
+}
 
 console.log('\n--- motion reduced: still, a press or not ---');
 {
@@ -740,6 +776,18 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
         clock.resume();
         page.real += 10;
         check('…a second hold leaves out both waits', Math.abs(now() - at.perf - 27) < 1e-6 && wall() - at.wall === 27, `perf +${now() - at.perf}, wall +${wall() - at.wall}`);
+        // Held a fraction of a millisecond in, Date.now() is read as the
+        // fractions of the real clock and of the wait cross their own
+        // boundaries: it must stand still all the same, never step back one.
+        const page2 = { real: 5016.125 };
+        const sandbox2 = { window: { noLoop() {}, loop() {} }, performance: { now: () => page2.real }, Date: { now: () => 1.7e12 + Math.floor(page2.real) }, Math };
+        const clock2 = vm.runInNewContext(`(function () {${clockJs}\n    return { hold: hold, resume: resume }; })()`, sandbox2);
+        clock2.hold();
+        const heldReads = [5016.375, 5016.75, 5017.25, 5019.6].map((t) => { page2.real = t; return sandbox2.Date.now(); });
+        check('…held a fraction of a millisecond in, Date.now() reads the same whole millisecond every time (no step back as the wait rounds up)', heldReads.every(v => v === 1.7e12 + 5016), heldReads.map(v => v - 1.7e12).join());
+        clock2.resume();
+        page2.real += 5;
+        check('…and after Play it goes on from there by the time since', sandbox2.Date.now() === 1.7e12 + 5016 + 5, String(sandbox2.Date.now() - 1.7e12));
     }
     check('…and under the Play button the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
@@ -884,7 +932,7 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
             const fw = frame.window;
             const tick = () => { const due = [...queued.values()]; queued.clear(); for (const cb of due) cb(realNow()); };
             for (let i = 0; i < 100 && !sent.includes('ok') && !sent.includes('error'); i++) await wait(20);
-            return { sent, tick, draws: () => fw.__draws || 0, looping: () => !!fw.isLooping?.(), play: () => fw.postMessage({ __p5: TOKEN, type: 'play' }, '*'), close: () => fw.close() };
+            return { sent, tick, draws: () => fw.__draws || 0, looping: () => !!fw.isLooping?.(), play: () => fw.postMessage({ __p5: TOKEN, type: 'play' }, '*'), post: (data) => fw.postMessage({ __p5: TOKEN, ...data }, '*'), close: () => fw.close() };
         };
         for (const framesCome of [true, false]) {
             const how = framesCome ? 'its frames come at once' : 'no frame comes (out of sight)';
@@ -897,15 +945,45 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
             check(`…and Play runs it on (${how})`, whole.draws() > 1 && whole.looping(), `${whole.draws()} draws`);
             whole.close();
         }
+        // The host sends its Play again when the sketch says it is up. A key
+        // on the stage in that moment asks a pause first; the Play sent again
+        // (marked so) must not run the sketch on under the shell's Play.
+        {
+            const whole = await wholeDoc(true);
+            await wait(100);
+            whole.play();
+            for (let i = 0; i < 3; i++) { await wait(20); whole.tick(); }
+            whole.post({ type: 'pause' });
+            await wait(30);
+            whole.post({ type: 'play', again: true });
+            for (let i = 0; i < 3; i++) { await wait(20); whole.tick(); }
+            const drawsHeld = whole.draws();
+            for (let i = 0; i < 3; i++) { await wait(20); whole.tick(); }
+            check('…a Play sent again after one it heard does not undo a pause asked since: it stays paused', whole.sent.includes('paused') && !whole.looping() && whole.draws() === drawsHeld, `sent ${whole.sent}, looping ${whole.looping()}, ${drawsHeld} -> ${whole.draws()} draws`);
+            whole.play();
+            for (let i = 0; i < 3; i++) { await wait(20); whole.tick(); }
+            check('…while a Play pressed again runs it on', whole.looping() && whole.draws() > drawsHeld, `looping ${whole.looping()}, ${whole.draws()} draws`);
+            whole.close();
+        }
+        {
+            // The first Play lost (the sketch was not up yet): the one sent again is heard.
+            const whole = await wholeDoc(true);
+            await wait(100);
+            whole.post({ type: 'play', again: true });
+            for (let i = 0; i < 3; i++) { await wait(20); whole.tick(); }
+            check('…and a Play sent again when the first never reached the sketch runs it', whole.looping() && whole.draws() > 1, `looping ${whole.looping()}, ${whole.draws()} draws`);
+            whole.close();
+        }
     }
     check('…the bootstrap holds a still sketch from its first frame, unless Play came first', /\n\s*if \(STILL\) holdAtFirstFrame\(function \(\) \{ return !playAsked; \}\);\r?\n/.test(p5));
     check('…and hears a Play once per load, then only to run a held sketch on: the Play the host sends again when the sketch is up does not undo a noLoop() the sketch made itself',
-        /else if \(e\.data\.type === 'play'\) \{(?:\s*\/\/[^\n]*)*\s*if \(playAsked && !heldAt\) return;\s*playAsked = true;/.test(p5));
+        /else if \(e\.data\.type === 'play'\) \{(?:\s*\/\/[^\n]*)*\s*if \(playAsked && \(e\.data\.again \|\| !heldAt\)\) return;\s*playAsked = true;/.test(p5));
     check('…for a host that shows it paused only (the shell\'s onPaused); a real press only, not the sketch clicking its own controls', /pausable: !!ctx\.onPaused/.test(p5) && /if \(PAUSABLE\) \{\s*document\.addEventListener\('click', function \(e\) \{ if \(e\.isTrusted\) pauseHere\(e\.target\); \}\);\s*document\.addEventListener\('pointermove', function \(e\) \{ showCursor\(e\.target\); \}\);/.test(p5));
     check('…the pointer set at its first frame and again when it runs on', /\n\s*showCursor\(\);\s*\n/.test(p5) && /if \(window\.loop\) \{ resume\(\); showCursor\(\); \}/.test(p5));
     check('…a key on the stage asks the sketch by the same rule (its pause message)', /else if \(e\.data\.type === 'pause'\) pauseHere\(\);/.test(p5));
     check('…and the renderer hands the shell the Play that goes on from there, the sketch out of reach under it again, once', /e\.data\.type === 'paused' && ctx\.onPaused && !frame\.inert\) \{\s*frame\.inert = true;\s*ctx\.onPaused\(play\);/.test(p5));
-    check('…a frame that comes up (again) while the shell shows it waiting holds too, and only an unheld one gets a Play sent again', /if \(e\.data\.type === 'ok'\) \{\s*if \(frame\.inert\) frame\.contentWindow\?\.postMessage\(\{ __p5: token, type: 'pause' \}, '\*'\);\s*else if \(played\) play\(\);\s*\}/.test(p5));
+    check('…a frame that comes up (again) while the shell shows it waiting holds too, and only an unheld one gets a Play sent again, marked as sent again', /if \(e\.data\.type === 'ok'\) \{\s*if \(frame\.inert\) frame\.contentWindow\?\.postMessage\(\{ __p5: token, type: 'pause' \}, '\*'\);\s*else if \(played\) askPlay\(true\);\s*\}/.test(p5)
+        && /const play = \(\) => \{[^}]*askPlay\(false\);/.test(p5));
     const anim = read('src/components/visuals/renderAnimation.ts');
     check('the animation pauses the same way, only for a host that shows it paused', /if \(ctx\.onPaused\) \{/.test(anim) && /stage\.addEventListener\('click'/.test(anim));
     check('the shell keeps a paused drawing held through a redraw', /const arrivesStill = \(\) => STILL_KINDS\.has\(kind\)\s*&& \(pausedRef\.current \|\| !motionAskedRef\.current/.test(block));
