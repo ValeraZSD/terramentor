@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -35,10 +35,12 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     read_document: FileText,
     read_topic: BookOpen,
     find_in_chats: MessagesSquare,
+    past_mistakes: History,
+    calculate_exact: Calculator,
 };
 
 /** Tools whose single result is the thing named on the row, never "1 result". */
-const ONE_THING = new Set(['project_state', 'read_document', 'read_topic']);
+const ONE_THING = new Set(['project_state', 'read_document', 'read_topic', 'calculate_exact']);
 
 export default function AiActions({ actions, className = '', compact = false }: {
     actions: AiAction[] | null | undefined;
@@ -73,7 +75,9 @@ export default function AiActions({ actions, className = '', compact = false }: 
                             : a.tool === 'list_documents' ? tr("Listed the documents in")
                                 : a.tool === 'read_document' ? tr("Read the document")
                                     : a.tool === 'read_topic' ? tr("Read the topic")
-                                        : a.tool;
+                                        : a.tool === 'past_mistakes' ? tr("Looked through your past answers")
+                                            : a.tool === 'calculate_exact' ? tr("Calculated")
+                                                : a.tool;
                 // A read or a project has one answer, not "1 result": the row
                 // names the thing it read, and says so only when there was none.
                 const oneThing = ONE_THING.has(a.tool);
@@ -90,6 +94,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : a.count === 0 ? tr("nothing")
                         : oneThing ? partText
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
+                                : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
                 return (
                     <li
@@ -139,6 +144,10 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("looked through your library {{count}} times", { count });
             case 'find_in_chats':
                 return tr("looked through your old chats {{count}} times", { count });
+            case 'past_mistakes':
+                return tr("looked through your past answers {{count}} times", { count });
+            case 'calculate_exact':
+                return tr("calculated {{count}} times", { count });
             case 'project_state':
                 return names.length && names.length <= 2
                     ? tr("looked up {{names}}", { names: named })
