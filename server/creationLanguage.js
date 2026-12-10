@@ -64,9 +64,9 @@ const LATIN_LETTERS = {
     pt: /[ãõ]/g,
     cs: /[ěřů]/g,
     tr: /[ğı]/g,
-    // ă ơ ư đ, and the stacked tone-marked vowels (Latin Extended Additional,
-    // U+1EA0 to U+1EF9) only Vietnamese writes.
-    vi: /[ăơưđẠ-ỹ]/g,
+    // ơ ư đ, and the stacked tone-marked vowels (Latin Extended Additional,
+    // U+1EA0 to U+1EF9) only Vietnamese writes. Not ă: Romanian writes it too.
+    vi: /[ơưđẠ-ỹ]/g,
 };
 
 const count = (text, re) => (text.match(re) || []).length;

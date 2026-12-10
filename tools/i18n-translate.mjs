@@ -154,7 +154,9 @@ for (const code of codes) {
     const lang = LANGUAGE_NAMES[code] || code;
     const file = join(localesDir, `${code}.json`);
     const raw = existsSync(file) ? readFileSync(file, 'utf8') : '';
-    const current = raw && !flags.has('--redo') ? JSON.parse(raw) : {};
+    // --redo re-translates every key on export; an import always starts from
+    // the file, so the answers replace entries and never empty the rest.
+    const current = raw && (IMPORT_DIR !== null || !flags.has('--redo')) ? JSON.parse(raw) : {};
     // A key the source no longer uses (an English string was reworded) is dropped
     // on the way in, so this run never writes it back and the gate stays green.
     const allowed = new Set(wanted(code).map((it) => it.key));

@@ -33,7 +33,14 @@ import { LANGUAGE_NAMES, ADDRESS } from './lib/localeRules.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const localesDir = resolve(here, '..', 'src', 'locales');
 const argv = process.argv.slice(2);
-const dirAfter = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] || '' : null; };
+// A flag with no value after it ("--import" last, or followed by another flag)
+// reads as '', so the usage line shows instead of a flag taken for a folder.
+const dirAfter = (flag) => {
+    const i = argv.indexOf(flag);
+    if (i < 0) return null;
+    const v = argv[i + 1] || '';
+    return v.startsWith('--') ? '' : v;
+};
 const EXPORT_DIR = dirAfter('--export');
 const IMPORT_DIR = dirAfter('--import');
 const codes = argv.filter((a, i) => !a.startsWith('--') && !['--export', '--import', '--size'].includes(argv[i - 1]));
@@ -41,7 +48,7 @@ if (!codes.length || (EXPORT_DIR === null) === (IMPORT_DIR === null) || EXPORT_D
     console.error('usage: node tools/i18n-read.mjs <locale> [more…] (--export DIR [--all] [--size N] | --import DIR)');
     process.exit(2);
 }
-const SIZE = Number(dirAfter('--size') || 120);
+const SIZE = Math.max(1, Math.floor(Number(dirAfter('--size')) || 120));
 
 const en = JSON.parse(readFileSync(join(localesDir, 'en.json'), 'utf8'));
 const placeholders = (s) => [...String(s).matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]).sort().join(',');
@@ -120,7 +127,8 @@ for (const code of codes) {
             if (locale[it.key] !== it.translation) { refused.push(`${f} #${n}: the entry changed since the export`); continue; }
             if (placeholders(fix) !== placeholders(it.english)) { refused.push(`${f} #${n}: the fix changes the placeholders`); continue; }
             if (fix === it.translation) continue;
-            patch[it.key] = fix;
+            // A piece the code glues onto other text keeps the English edge spaces.
+            patch[it.key] = it.english.match(/^\s*/)[0] + fix.trim() + it.english.match(/\s*$/)[0];
             const kind = String(finding.kind || 'other');
             kinds[kind] = (kinds[kind] || 0) + 1;
             lines.push(`- **${kind}** \`${it.key}\`\n  - was: ${it.translation}\n  - now: ${fix}\n  - why: ${finding.why || ''}`);

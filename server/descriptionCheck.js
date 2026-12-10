@@ -109,7 +109,8 @@ const SCRIPT_OF = {
     ru: /[Ѐ-ӿ]/gu, uk: /[Ѐ-ӿ]/gu, bg: /[Ѐ-ӿ]/gu,
     el: /[Ͱ-Ͽ]/gu,
     ja: /[぀-ヿ一-鿿㐀-䶿]/gu, zh: /[一-鿿㐀-䶿]/gu, ko: /[가-힯ᄀ-ᇿ]/gu,
-    ar: /[؀-ۿ]/gu, he: /[֐-׿]/gu, hi: /[ऀ-ॿ]/gu,
+    ar: /[؀-ۿ]/gu, fa: /[؀-ۿ]/gu, he: /[֐-׿]/gu, hi: /[ऀ-ॿ]/gu,
+    th: /[฀-๿]/gu,
 };
 const LATIN = /[A-Za-zÀ-ɏ]/gu;
 const count = (s, re) => (s.match(re) || []).length;

@@ -40,15 +40,21 @@
         "de": ["Dieser Bildschirm braucht ein Neuladen", "Neu laden"],
         "en": ["This screen needs a reload", "Reload"],
         "es": ["Esta pantalla necesita recargarse", "Recargar"],
+        "fa": ["این صفحه نیاز به بارگذاری دوباره دارد", "بارگذاری مجدد"],
         "fr": ["Cet écran doit être rechargé", "Recharger"],
+        "hi": ["इस स्क्रीन को रीलोड करना होगा", "रीलोड करें"],
+        "id": ["Layar ini perlu dimuat ulang", "Muat ulang"],
         "it": ["Questa schermata richiede un ricaricamento", "Ricarica"],
         "ja": ["この画面には再読み込みが必要です", "再読み込み"],
+        "ko": ["화면을 새로 고쳐야 해요", "새로고침"],
         "nl": ["Dit scherm moet opnieuw geladen worden", "Herladen"],
         "pl": ["Ten ekran wymaga odświeżenia", "Odśwież"],
         "pt": ["Este ecrã precisa de ser recarregado", "Recarregar"],
         "ru": ["Этот экран нужно перезагрузить", "Перезагрузить"],
+        "th": ["หน้าจอนี้ต้องโหลดใหม่", "โหลดใหม่"],
         "tr": ["Bu ekranın yeniden yüklenmesi gerekiyor", "Yeniden yükle"],
         "uk": ["Цей екран потребує перезавантаження", "Перезавантажити"],
+        "vi": ["Màn hình này cần được tải lại", "Tải lại"],
         "zh": ["此屏幕需要重新加载", "重新加载"]
     };
 
