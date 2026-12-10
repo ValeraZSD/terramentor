@@ -19,6 +19,7 @@
 // input did to it can reach the next one.
 
 import { fork } from 'node:child_process';
+import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { serialize } from 'node:v8';
 
@@ -44,9 +45,30 @@ let queue = Promise.resolve();
  *                       stopped: (how: string) => string } }} limits
  */
 export function runIsolated(modulePath, input, limits) {
-    const run = queue.then(() => runInChild(modulePath, input, limits));
+    const run = queue.then(() => slotThenChild(modulePath, input, limits));
     queue = run.catch(() => {});
     return run;
+}
+
+// A deployment that runs many libraries on one machine may cap their children
+// together (extension.js `childSlot`): the child starts once the hook hands
+// over a release, and the release is called once, when the child has exited
+// (or never started).
+//
+// Imported here, not at the top: the children load this module too (for
+// `serveIsolated`) and never need the extension or what it imports.
+async function slotThenChild(modulePath, input, limits) {
+    const slot = (await import('./extension.js')).extension().childSlot;
+    if (typeof slot !== 'function') return runInChild(modulePath, input, limits);
+    const release = await slot({ heapMb: limits.heapMb, what: path.basename(modulePath) });
+    if (typeof release !== 'function') throw new Error('The extension hook childSlot gave no release function.');
+    let released = false;
+    const gone = () => {
+        if (released) return;
+        released = true;
+        try { release(); } catch (err) { console.error(`[isolated] childSlot release failed: ${err?.message || err}`); }
+    };
+    return runInChild(modulePath, input, limits, gone);
 }
 
 function limitError(message) {
@@ -87,14 +109,20 @@ export function isolatedChildEnv(env = process.env) {
     return out;
 }
 
-function runInChild(modulePath, input, { heapMb, timeoutMs, replyMb = DEFAULT_REPLY_MB, messages }) {
+function runInChild(modulePath, input, { heapMb, timeoutMs, replyMb = DEFAULT_REPLY_MB, messages }, gone = () => {}) {
     return new Promise((resolve, reject) => {
-        const child = fork(modulePath, [], {
-            env: isolatedChildEnv(),
-            execArgv: [`--max-old-space-size=${heapMb}`],
-            serialization: 'advanced',
-            stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-        });
+        let child;
+        try {
+            child = fork(modulePath, [], {
+                env: isolatedChildEnv(),
+                execArgv: [`--max-old-space-size=${heapMb}`],
+                serialization: 'advanced',
+                stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+            });
+        } catch (err) {
+            gone();
+            throw err;
+        }
         let stderr = '';
         child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
         let settled = false;
@@ -127,11 +155,13 @@ function runInChild(modulePath, input, { heapMb, timeoutMs, replyMb = DEFAULT_RE
         });
         child.once('error', (err) => {
             child.kill('SIGKILL');
+            if (child.pid === undefined) gone();
             finish(reject, err);
         });
         // `close`, not `exit`: it comes after the IPC channel has drained, so a
         // reply still in flight when the child exits is read first.
         child.once('close', (code, signal) => {
+            gone();
             if (timedOut) return finish(reject, limitError(messages.timeout));
             if (/heap out of memory|heap limit/i.test(stderr)) return finish(reject, limitError(messages.outOfMemory));
             if (!settled) console.error(`[isolated] ${modulePath} stopped (${signal || `code ${code}`}): ${stderr.trim().split('\n').slice(-3).join(' | ')}`);

@@ -61,6 +61,15 @@
 //                             is about health, religion, origin, sexuality or
 //                             politics, for a deployment that holds the
 //                             learner's data as a controller.
+//   childSlot({ heapMb, what })  asked before each isolated child process
+//                             starts (isolatedProcess.js runIsolated: file
+//                             readers, the instrument runner). It returns a
+//                             release function, or a promise of one, and the
+//                             child starts when it has one; release is called
+//                             once, after the child has exited. A deployment
+//                             that runs many libraries on one machine caps
+//                             their children together with it. An error it
+//                             throws (or rejects with) refuses that run.
 //
 // A name that is not on this list, or a member of the wrong type, stops the
 // server from starting: a misspelt or mistyped hook would otherwise be a hook
@@ -88,7 +97,7 @@ const HOOK_TYPES = Object.freeze({
     startProblem: 'function', listenPath: 'string', stopOnSignals: 'boolean', quietStart: 'boolean',
     trustProxy: 'trust', requestGuard: 'function', authenticate: 'function', setupCode: 'function',
     settingRefusal: 'function', serverControls: 'boolean', modelChain: 'function', modelFetch: 'function',
-    rememberStrict: 'boolean',
+    rememberStrict: 'boolean', childSlot: 'function',
 });
 export const EXTENSION_HOOKS = Object.freeze(Object.keys(HOOK_TYPES));
 

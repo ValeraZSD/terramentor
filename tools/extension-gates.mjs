@@ -14,6 +14,10 @@
 //   2. Loading. With none named there are no hooks and trust proxy is loopback;
 //      a module that names a hook the server does not have, gives one of the
 //      wrong type, exports no object, or is named by a relative path is refused.
+//   2b. The child-process slot. A real isolated child waits for the hook's
+//      release, the release is called once after the child ran (also when it
+//      failed), and a hook that throws, rejects or gives no release refuses
+//      that run without holding up the next.
 //   3. Every hook, through the app: the request guard runs first, the sign-in
 //      hook decides a request and adds its fields to the 401 and the status,
 //      a refused setting is not written, the update controls go away, trust
@@ -107,6 +111,79 @@ const ext = await import(B + 'extension.js');
     // No module: the app trusts a forwarded address from loopback only, as always.
     const plainApp = (await import(B + 'app.js')).createApp();
     ok('with no module, trust proxy is loopback', plainApp.get('trust proxy') === 'loopback', String(plainApp.get('trust proxy')));
+}
+
+// --- 2b. the child-process slot ------------------------------------------------
+console.log('\n--- 2b. the child-process slot ---');
+{
+    const { runIsolated } = await import(B + 'isolatedProcess.js');
+    const child = join(scratch, 'slot-child.mjs');
+    writeFileSync(child, `import { writeFileSync } from 'node:fs';
+import { serveIsolated } from ${JSON.stringify(B + 'isolatedProcess.js')};
+serveIsolated(async ({ marker, fail }) => {
+    writeFileSync(marker, 'ran');
+    if (fail) throw new Error('the child says no');
+    return { pid: process.pid };
+});
+`);
+    const slotFile = join(scratch, 'slot.mjs');
+    writeFileSync(slotFile, 'export default { childSlot: (ask) => globalThis.__slot(ask) };\n');
+    let loadedSlot = '';
+    try { await ext.loadExtension(slotFile); } catch (e) { loadedSlot = e.message; }
+    ok('childSlot is a hook this server has', !loadedSlot, loadedSlot);
+    const limits = { heapMb: 64, timeoutMs: 30_000, messages: { timeout: 'timeout', outOfMemory: 'memory', reply: 'reply', stopped: (how) => `stopped ${how}` } };
+    const marker = (n) => join(scratch, `slot-marker-${n}`);
+    const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
+    const settled = (p, ms) => Promise.race([p.then(() => true, () => true), pause(ms).then(() => false)]);
+    // A run resolves on the child's reply; its release comes when the child
+    // has exited, a moment later. Wait for it, then a little longer for a
+    // second one that must not come.
+    const releasedOnce = async (list) => {
+        for (const end = Date.now() + 10_000; !list.length && Date.now() < end;) await pause(20);
+        await pause(100);
+        return list.length === 1;
+    };
+
+    const asked = [];
+    const released = [];
+    let give = null;
+    globalThis.__slot = (ask) => { asked.push(ask); return new Promise((r) => { give = r; }); };
+    const run = runIsolated(child, { marker: marker(1) }, limits);
+    const early = await settled(run, 1500);
+    ok('the hook is asked with the child\'s heap ceiling and what it runs', asked.length === 1 && asked[0].heapMb === 64 && asked[0].what === 'slot-child.mjs', JSON.stringify(asked));
+    ok('...and no child starts until the hook hands over a release', !early && !existsSync(marker(1)) && typeof give === 'function');
+    give?.(() => released.push(existsSync(marker(1))));
+    const result = await run.catch((e) => ({ error: e.message }));
+    ok('the child runs once it has a release, and the release is called once, after the child ran',
+        result?.pid > 0 && existsSync(marker(1)) && await releasedOnce(released) && released[0] === true, JSON.stringify({ result, released }));
+
+    released.length = 0;
+    globalThis.__slot = () => () => released.push('failed run');
+    let failed = '';
+    try { await runIsolated(child, { marker: marker(2), fail: true }, limits); } catch (e) { failed = e.message; }
+    ok('a child that fails releases its slot once too', /the child says no/.test(failed) && await releasedOnce(released), JSON.stringify({ failed, released }));
+
+    for (const [label, hook, said] of [
+        ['throws', () => { throw new Error('All slots on this machine are taken'); }, /All slots on this machine are taken/],
+        ['rejects', async () => { throw new Error('Over the machine\'s cap'); }, /Over the machine's cap/],
+        ['gives no release function', () => 5, /childSlot gave no release function/],
+    ]) {
+        globalThis.__slot = hook;
+        const at = marker(`refused-${label.length}`);
+        let refused = '';
+        try { await runIsolated(child, { marker: at }, limits); } catch (e) { refused = e.message; }
+        ok(`a hook that ${label} refuses that run, and no child starts`, said.test(refused) && !existsSync(at), refused);
+    }
+    released.length = 0;
+    globalThis.__slot = () => () => released.push('next');
+    const next = await runIsolated(child, { marker: marker(5) }, limits).catch((e) => ({ error: e.message }));
+    ok('...without holding up the next run', next?.pid > 0 && await releasedOnce(released), JSON.stringify({ next, released }));
+
+    const badSlot = join(scratch, 'bad-slot.mjs');
+    writeFileSync(badSlot, 'export default { childSlot: 5 };\n');
+    let refused = '';
+    try { await ext.loadExtension(badSlot); } catch (e) { refused = e.message; }
+    ok('a childSlot that is not a function is refused at load', /wrong type: childSlot$/.test(refused), refused);
 }
 
 // --- 3. every hook, through the app -------------------------------------------
