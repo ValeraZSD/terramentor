@@ -380,6 +380,16 @@ console.log('\n--- 2. a creation holds back only what nobody is waiting on ---')
     ok('...and the topic is written once that task is done', await until(() => taught(blocked), 25000),
         JSON.stringify({ plan: planParts(blocked), lessons: rowsOf(blocked, 'lesson') }));
     creation.finish();
+
+    // The photo search is background work: a topic opened while it runs is
+    // written, as everything else the writer does.
+    await until(() => !tasks.listTasks().some(t => t.kind === 'feed' && t.status === 'running'), 30000);
+    const photos = tasks.registerExternal({ kind: 'find_photos', label: 'Finding photos', cancel: () => { } });
+    const duringPhotos = mk('Lenses and focal length', 3);
+    feedGen.requestNode(duringPhotos);
+    ok('with a photo search running, a topic the learner opened is written', await until(() => taught(duringPhotos), 20000),
+        JSON.stringify({ plan: planParts(duringPhotos), lessons: rowsOf(duringPhotos, 'lesson') }));
+    photos.finish();
 }
 
 /* ── 3. a continued creation ─────────────────────────────────────────────── */

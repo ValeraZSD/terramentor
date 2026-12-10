@@ -1,4 +1,5 @@
 import { scrollIntoViewWithin } from './scrollWithin';
+import { flashElement } from './flash';
 
 /**
  * A link INTO Settings: `/settings#<tab>/<target>`.
@@ -19,9 +20,6 @@ export function parseSettingsHash(hash: string): { tab: string; target: string |
 }
 
 export const settingTargetId = (target: string) => `setting-${target}`;
-
-/** How long the flash lasts — matches `.setting-flash` in index.css. */
-const FLASH_MS = 1200;
 
 /**
  * Open, scroll to and flash one setting inside `scroller`.
@@ -57,10 +55,6 @@ export function revealSetting(target: string, scroller: HTMLElement | null): boo
     focusable?.focus({ preventScroll: true });
     focusable?.blur();
 
-    el.classList.remove('setting-flash');
-    // Restart the animation if the same link is followed twice in a row.
-    void el.offsetWidth;
-    el.classList.add('setting-flash');
-    window.setTimeout(() => el.classList.remove('setting-flash'), FLASH_MS + 100);
+    flashElement(el);
     return true;
 }

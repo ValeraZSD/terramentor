@@ -36,6 +36,9 @@ export interface GradedAnswer {
     hint?: string;
     /** The run behind a `run` verdict: one row per test, or why the code was stopped. */
     run?: RunResult;
+    /** Explain was pressed on the question before this answer
+     *  (`useExplainHelp`): shown and marked as usual, recorded as no evidence. */
+    helped?: boolean;
 }
 
 /**

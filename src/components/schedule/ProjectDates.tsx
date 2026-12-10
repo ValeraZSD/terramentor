@@ -188,8 +188,8 @@ export default function ProjectDates({ project, row, isDeck, editing, onEditingC
                     aria-label={hasWindow ? undefined : t("Set dates for {{name}}", { name: project.name })}
                     // No dates yet is an EMPTY SLOT, dashed and unfilled: a row of
                     // undated courses read as a wall of grey bars, each as loud as
-                    // a real plan. Same box, same height, so setting dates moves
-                    // nothing.
+                    // a real plan. Same box, same least height, so setting dates
+                    // moves nothing unless a long pill wraps under the dates.
                     // `relative`: its `sr-only` name stays inside the grid's scroller.
                     className={`group relative flex items-center gap-2 w-full min-h-10 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors touch:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${hasWindow
                         ? 'border border-transparent bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-200 can-hover:hover:bg-slate-200 dark:can-hover:hover:bg-slate-700'
@@ -201,14 +201,19 @@ export default function ProjectDates({ project, row, isDeck, editing, onEditingC
                         ? <Edit2 size={15} className="shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                         : <CalendarPlus size={15} className="shrink-0 text-accent-fg" aria-hidden="true" />}
                     {hasWindow && <span className="sr-only">{t("Change the dates for {{name}}", { name: project.name })}: </span>}
-                    <span className="min-w-0 flex-1 text-start tabular-nums">
-                        {hasWindow ? range(start!, end!) : t("Set dates")}
+                    {/* The pill moves under the dates when both do not fit on one
+                        line: beside a long pill ("กำลังเรียนรู้จังหวะการเรียนของคุณ")
+                        the dates were squeezed under it on a phone. */}
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="min-w-0 flex-auto text-start tabular-nums">
+                            {hasWindow ? range(start!, end!) : t("Set dates")}
+                        </span>
+                        {verdict && <VerdictPill verdict={verdict} t={t} />}
                     </span>
-                    {verdict && <VerdictPill verdict={verdict} t={t} />}
                 </button>
             )}
-            {/* Under the strip, so every strip in a row of cards still sits on
-                one line; it says what the pill is based on. */}
+            {/* Under the strip, so the strip holds only the dates and the pill;
+                it says what the pill is based on. */}
             {line && !editing && (
                 <p data-verdict-line className="text-xs text-slate-500 dark:text-slate-400">{line}</p>
             )}

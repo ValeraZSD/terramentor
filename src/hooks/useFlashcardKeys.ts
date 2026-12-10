@@ -76,6 +76,8 @@ export function useFlashcardKeys({ enabled = true, onFlip, onRate, onUndo, flipp
             // check). Claiming Space there would swallow it from whatever the
             // dialog has focused.
             if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+            // Nor from the Explain panel over the card: its keys are its own.
+            if ((e.target as Element | null)?.closest?.('[data-selection-explain]')) return;
 
             const claim = () => { e.preventDefault(); e.stopPropagation(); };
 

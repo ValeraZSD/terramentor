@@ -1101,6 +1101,8 @@ export interface TopicPhoto {
 export interface TopicPhotos {
     state: 'pending' | 'found' | 'none' | null;
     photos: TopicPhoto[];
+    /** The course's run is still deciding which topics are learned by sight. */
+    planning?: boolean;
 }
 
 /** `GET /api/projects/:id/photo-practice`: offered when two or more topics have a photo. */
@@ -1495,6 +1497,19 @@ export interface FeedLookBackCard {
     offer: LookBackOffer;
 }
 
+/**
+ * Where a course's written lessons end on the home or course stream and its
+ * cards begin (`reviews-<course>`, server/feed.js): the page says there what
+ * comes next (`FeedResponse.courseNext`), not a run of cards with no word on why.
+ */
+export interface FeedReviewsCard {
+    key: string;
+    kind: 'reviews';
+    projectId: number;
+    projectName: string;
+    projectColor: string | null;
+}
+
 export type FeedCard =
     | FeedLessonCard
     | FeedQuestionCard
@@ -1504,7 +1519,17 @@ export type FeedCard =
     | FeedPracticeCard
     | FeedRevisitCard
     | FeedNoticeCard
-    | FeedLookBackCard;
+    | FeedLookBackCard
+    | FeedReviewsCard;
+
+/**
+ * What comes next where a course's lessons ran out (`courseNext`, by course):
+ * the topic whose next part is being written, or failed to be (the
+ * `LessonWrite` facts), or the next topic and the day it is planned for.
+ */
+export type CourseNext =
+    | (LessonWrite & { title: string; part?: number })
+    | { state: 'later'; nodeId: number; title: string; date: string | null };
 
 export interface FeedStats {
     itemsDoneToday: number;
@@ -1923,6 +1948,8 @@ export interface FeedResponse {
     lessonWrite?: LessonWrite | null;
     /** On the home and course streams: the same, by topic, for each topic whose Overview stands in for its lesson. */
     lessonWrites?: Record<number, LessonWrite>;
+    /** On the home and course streams: what comes next at each course's `reviews` marker, on this page or held. */
+    courseNext?: Record<number, CourseNext>;
 }
 
 /** The background writer on a topic's first lesson (`lessonWriteState`, server/feedGen.js). */
@@ -2167,6 +2194,8 @@ export interface DrillSpec {
     target?: { count?: number; secondsPerItem?: number | null };
     /** Node this drill practises — set by the launcher so a full round records mastery. */
     nodeId?: number;
+    /** That node's title, where the launcher knows it (Explain names the topic a card goes to). */
+    nodeTitle?: string;
     /** Where the spec came from (AI fence vs synthesised from the node's flashcards). */
     source?: 'ai' | 'flashcards';
     /** Which drill on the topic this is (`drillKeyOf`), so its last full round can be shown again after a reload. */

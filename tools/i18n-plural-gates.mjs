@@ -115,8 +115,12 @@ process.stdout.write('\n--- plural forms per locale ---\n');
 
 /** Languages whose noun stays singular after any number ("1 dosya", "3 dosya"), so
  *  `_one` and `_other` match everywhere by grammar. Intl still reports two categories
- *  for them, so every key carries both; only the flat check skips them. */
-const NOUN_STAYS_SINGULAR = new Set(['tr']);
+ *  for them, so every key carries both; only the flat check skips them. Persian
+ *  too ("۱ پاسخ", "۳ پاسخ"). Hindi masculine nouns ending in a consonant, most of
+ *  the app's nouns (कार्ड, उत्तर, प्रश्न, दिन, लिंक), keep their form, so a phrase with no
+ *  verb reads the same after 1 and 3; the number shows in the verb ("उत्तर दिया गया",
+ *  "उत्तर दिए गए") and in feminine nouns ("फ़ाइल", "फ़ाइलें"), which the read checks. */
+const NOUN_STAYS_SINGULAR = new Set(['tr', 'fa', 'hi']);
 
 /** Bases whose singular and plural are genuinely the same words in that language.
  *  The list is per language, read against that language's own grammar, never global. */

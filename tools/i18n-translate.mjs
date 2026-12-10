@@ -7,11 +7,22 @@
  *   node tools/i18n-translate.mjs nl de fr --all     every locale named, all missing keys
  *   node tools/i18n-translate.mjs nl --redo          re-translate everything (a second opinion)
  *   node tools/i18n-translate.mjs nl --dry           show the batches, call nothing
+ *   node tools/i18n-translate.mjs ko --export DIR    write the batches to DIR/ko/, call nothing
+ *   node tools/i18n-translate.mjs ko --import DIR    read DIR/ko/*.answer.json back in
  *
  * Endpoint: AI_BASE_URL (the `/v1` root) and AI_MODEL are required, AI_API_KEY
  * (or OPENAI_API_KEY) is optional; they are the same variables the app reads.
  * There is no default: a run bills whoever owns the endpoint, so it has to be
- * named. `--dry` calls nothing and needs neither.
+ * named. `--dry`, `--export` and `--import` call nothing and need neither.
+ *
+ * `--export` is for a translator that is not an endpoint: a person, or an
+ * agent working through files. Each batch becomes `batch-001.json` holding the
+ * exact instructions and numbered strings a model would be sent, and the
+ * answer goes beside it as `batch-001.answer.json`, `{ "1": "…", … }`.
+ * `--import` reads every answer back through the same guards as a model's
+ * reply, so a dropped placeholder or an echoed sentence stays missing either
+ * way. The batch file names its keys, so a batch answered after en.json moved
+ * on still lands on the right ones; a key no longer wanted is skipped.
  *
  * What it guards, because a model translating 1,600 strings gets a few wrong in
  * the same three ways every time: a `{{placeholder}}` dropped or renamed (the
@@ -26,23 +37,37 @@
  * list, the locale file is theirs — and tools/i18n-gates.mjs keeps the
  * placeholders honest whoever edits it.
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pluralCategories } from './lib/i18nKeys.mjs';
 import { serialiseLike } from './lib/localeJson.mjs';
+import { LANGUAGE_NAMES, ADDRESS, WRONG_REGISTER } from './lib/localeRules.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const localesDir = resolve(here, '..', 'src', 'locales');
 
 const argv = process.argv.slice(2);
 const flags = new Set(argv.filter((a) => a.startsWith('--')));
-const codes = argv.filter((a) => !a.startsWith('--'));
-if (!codes.length) { console.error('usage: node tools/i18n-translate.mjs <locale> [more…] [--redo] [--dry]'); process.exit(2); }
+// --export and --import take a directory after them; it is not a locale code.
+// A flag with no folder after it ("--export" last, or followed by another flag)
+// reads as '', so the usage line shows instead of a flag taken for a folder.
+const dirFlag = (name) => {
+    const i = argv.indexOf(name);
+    if (i < 0) return null;
+    const v = argv[i + 1] || '';
+    return v.startsWith('--') ? '' : v;
+};
+const EXPORT_DIR = dirFlag('--export');
+const IMPORT_DIR = dirFlag('--import');
+if (EXPORT_DIR === '' || IMPORT_DIR === '') { console.error('--export and --import need a directory after them'); process.exit(2); }
+const codes = argv.filter((a, i) => !a.startsWith('--') && !['--export', '--import'].includes(argv[i - 1]));
+if (!codes.length) { console.error('usage: node tools/i18n-translate.mjs <locale> [more…] [--redo] [--dry] [--export DIR | --import DIR]'); process.exit(2); }
 
 const BASE_URL = (process.env.AI_BASE_URL || '').trim().replace(/\/$/, '');
 const MODEL = (process.env.AI_MODEL || '').trim();
-if (!flags.has('--dry') && (!BASE_URL || !MODEL)) {
+const CALLS_NOTHING = flags.has('--dry') || EXPORT_DIR !== null || IMPORT_DIR !== null;
+if (!CALLS_NOTHING && (!BASE_URL || !MODEL)) {
     const missing = [!BASE_URL && 'AI_BASE_URL', !MODEL && 'AI_MODEL'].filter(Boolean).join(' and ');
     console.error(`${missing} ${missing.includes(' and ') ? 'are' : 'is'} not set. Name the endpoint and the model to translate with:\n` +
         '  AI_BASE_URL   the OpenAI-compatible /v1 root, e.g. https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1\n' +
@@ -53,8 +78,6 @@ if (!flags.has('--dry') && (!BASE_URL || !MODEL)) {
 }
 const API_KEY = process.env.AI_API_KEY || process.env.OPENAI_API_KEY || '';
 const BATCH = Number(process.env.I18N_BATCH || 40);
-
-const LANGUAGE_NAMES = { de: 'German', es: 'Spanish', fr: 'French', it: 'Italian', ja: 'Japanese', nl: 'Dutch', pl: 'Polish', pt: 'Portuguese (European)', ru: 'Russian', uk: 'Ukrainian', zh: 'Chinese (Simplified)', ar: 'Arabic', tr: 'Turkish', ko: 'Korean', sv: 'Swedish', cs: 'Czech' };
 
 const placeholders = (s) => [...String(s).matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]).sort().join(',');
 
@@ -74,52 +97,6 @@ function wanted(code) {
     return out;
 }
 
-/**
- * How this app addresses its reader, named per language rather than left to the
- * model. "Use the form your language uses for software" is not an instruction a
- * model can follow consistently across forty batches with no memory between
- * them: German came back 147 informal against 145 formal, i.e. a file that
- * greets the learner as a friend on one screen and as a stranger on the next.
- * The choice itself is per-language convention, not a global policy — French
- * and Russian software says vous/вы where Dutch and German say je/du — so it is
- * a table, and tools/i18n-audit.mjs measures whether a file kept to it.
- */
-const ADDRESS = {
-    de: "Address the reader informally as 'du' (dein/dir/dich) and never as 'Sie' — this is a personal learning tool, and every other language here is informal too.",
-    nl: "Address the reader informally as 'je/jouw', never 'u/uw'.",
-    fr: "Address the reader formally as 'vous/votre', never 'tu' — French software convention.",
-    es: "Address the reader informally as 'tú', never 'usted'.",
-    it: "Address the reader informally as 'tu', never 'Lei'.",
-    pt: "Address the reader as 'você', never 'tu' or 'o senhor'.",
-    pl: "Address the reader informally (twój/możesz), never with 'Pan/Pani'.",
-    ru: "Address the reader as 'вы' (lowercase, not capitalised), never 'ты'.",
-    uk: "Address the reader as 'ви' (lowercase, not capitalised), never 'ти'.",
-    ja: "Use polite です/ます throughout, never the plain form.",
-    zh: "Use 你 rather than 您, and drop the pronoun where Chinese UI convention would.",
-    // Arabic marks the reader's gender on every second-person verb and on the
-    // imperative, so the rule is about forms, not a pronoun: written without
-    // diacritics, the suffix ـك and a verbal noun read the same for anyone.
-    ar: "Write Modern Standard Arabic without diacritics. Buttons and menu items are verbal nouns (حفظ، إلغاء، متابعة), never an imperative (احفظ / احفظي). In sentences avoid second-person present-tense verbs and imperatives: use يمكنك + a verbal noun, يرجى + a verbal noun, a passive (تم الحفظ) or a noun. Use Arabic punctuation (، ؛ ؟) and Western digits; never add Unicode direction marks.",
-    tr: "Address the reader politely with 'siz' (-(n)ız/-(n)iz, imperative -(y)ın/-(y)in), never 'sen'. Buttons use the short form Turkish software uses (Kaydet, İptal, Sil). Never put a suffix after a {{placeholder}}: reword so the placeholder needs none ('Kurs: {{name}}').",
-};
-
-/** The form of address ADDRESS rules out, so --register can find the drift. */
-const WRONG_REGISTER = {
-    de: /\b(Sie|Ihre[nmrs]?|Ihnen)\b/,
-    nl: /\b(u|uw)\b/,
-    fr: /\b(tu|ton|tes|toi)\b/i,
-    es: /\b(usted|ustedes)\b/i,
-    it: /\b(Lei|Suo|Sua)\b/,
-    pt: /\b(tu|teu|tua)\b/i,
-    pl: /\b(Pan|Pani|Państwa|Państwo)\b/,
-    ru: /(?<!\p{L})(ты|твой|твоя|твои|тебе|тебя|Вы|Вас|Вам|Ваш)(?!\p{L})/u,
-    uk: /(?<!\p{L})(ти|твій|твоя|твої|тобі|тебе|Ви|Вас|Вам|Ваш)(?!\p{L})/u,
-    // A feminine imperative or second-person verb (ـي / ـين on a verb the app
-    // uses) is the gendered form the table rules out.
-    ar: /(?<!\p{L})(اختاري|احفظي|افتحي|اضغطي|انقري|أدخلي|تستطيعين|تريدين|ستجدين|أنتِ)(?!\p{L})/u,
-    tr: /(?<!\p{L})(sen|senin|sana|seni)(?!\p{L})/iu,
-};
-
 const SYSTEM = (lang, code) => `You translate the user interface of a study app (flashcards, lessons, schedules, a curriculum "project", an AI tutor) from English into ${lang}.
 Rules:
 - Return ONLY a JSON object mapping each input id to its translation. No commentary, no markdown fence.
@@ -132,14 +109,23 @@ ${ADDRESS[code] ? '- ' + ADDRESS[code] : ''}
 - "plural: one" means the text for exactly one item; "plural: few/many/other" the form for that count class in ${lang}.
 - If an English string is untranslatable or already correct in ${lang}, return it unchanged.`;
 
+/** What one batch asks: the same words whether they go to an endpoint or into a file. */
+function prompt(lang, code, items) {
+    const list = items.map((it, i) => `${i + 1}. ${JSON.stringify(it.english)}${it.plural ? `  (plural: ${it.plural})` : ''}`).join('\n');
+    return {
+        system: SYSTEM(lang, code),
+        user: `Translate these ${items.length} strings into ${lang}. Answer with a JSON object whose keys are the numbers "1".."${items.length}".\n\n${list}`,
+    };
+}
+
 async function callModel(lang, code, items) {
-    const user = items.map((it, i) => `${i + 1}. ${JSON.stringify(it.english)}${it.plural ? `  (plural: ${it.plural})` : ''}`).join('\n');
+    const { system, user } = prompt(lang, code, items);
     const body = {
         model: MODEL,
         temperature: 0.2,
         messages: [
-            { role: 'system', content: SYSTEM(lang, code) },
-            { role: 'user', content: `Translate these ${items.length} strings into ${lang}. Answer with a JSON object whose keys are the numbers "1".."${items.length}".\n\n${user}` },
+            { role: 'system', content: system },
+            { role: 'user', content: user },
         ],
         response_format: { type: 'json_object' },
         // "Do not think about it" has two dialects and this needs both. The
@@ -175,7 +161,9 @@ for (const code of codes) {
     const lang = LANGUAGE_NAMES[code] || code;
     const file = join(localesDir, `${code}.json`);
     const raw = existsSync(file) ? readFileSync(file, 'utf8') : '';
-    const current = raw && !flags.has('--redo') ? JSON.parse(raw) : {};
+    // --redo re-translates every key on export; an import always starts from
+    // the file, so the answers replace entries and never empty the rest.
+    const current = raw && (IMPORT_DIR !== null || !flags.has('--redo')) ? JSON.parse(raw) : {};
     // A key the source no longer uses (an English string was reworded) is dropped
     // on the way in, so this run never writes it back and the gate stays green.
     const allowed = new Set(wanted(code).map((it) => it.key));
@@ -186,10 +174,55 @@ for (const code of codes) {
     const todo = flags.has('--register')
         ? wanted(code).filter((it) => WRONG_REGISTER[code]?.test(current[it.key] ?? ''))
         : wanted(code).filter((it) => !(it.key in current));
-    if (flags.has('--register')) for (const it of todo) delete current[it.key];
+    // Replaced only by an answer that passes: one rejected or never answered
+    // keeps its old wording (which the register gate still names), never a hole.
+    const replaceable = new Set(flags.has('--register') ? todo.map((it) => it.key) : []);
+    const stats = { rejected: 0, unchanged: 0, echoed: 0 };
+    if (IMPORT_DIR !== null) {
+        const dir = join(IMPORT_DIR, code);
+        const batches = existsSync(dir) ? readdirSync(dir).filter((f) => /^batch-\d+\.json$/.test(f)).sort() : [];
+        if (!batches.length) { console.error(`${code}: no batch files in ${dir}`); process.exitCode = 1; continue; }
+        const unanswered = [];
+        for (const f of batches) {
+            const answerFile = join(dir, f.replace(/\.json$/, '.answer.json'));
+            if (!existsSync(answerFile)) { unanswered.push(f); continue; }
+            const { items } = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+            let answers;
+            try { answers = JSON.parse(readFileSync(answerFile, 'utf8')); } catch (e) {
+                console.log(`  ${f}: answer is not JSON (${e.message})`); unanswered.push(f); continue;
+            }
+            // A batch exported before en.json changed may name a key that is no
+            // longer wanted, or one already written since: both are skipped.
+            const fresh = items.map((it, j) => ({ ...it, answer: answers[String(j + 1)] }))
+                .filter((it) => allowed.has(it.key) && (flags.has('--redo') || replaceable.has(it.key) || !(it.key in current)));
+            accept(fresh, Object.fromEntries(fresh.map((it, j) => [String(j + 1), it.answer])), current, stats);
+        }
+        // --dry reports what an import would do and writes nothing.
+        if (!flags.has('--dry')) writeFileSync(file, serialiseLike(current, raw));
+        const left = wanted(code).filter((it) => !(it.key in current)).length;
+        console.log(`${code}: ${Object.keys(current).length} entries now, ${left} still missing; ${batches.length - unanswered.length}/${batches.length} batches answered${unanswered.length ? ` (unanswered: ${unanswered.slice(0, 5).join(', ')}${unanswered.length > 5 ? ', …' : ''})` : ''}; ${stats.rejected} rejected (placeholder or empty), ${stats.echoed} sentences sent back in English, ${stats.unchanged} short ones kept identical to the English`);
+        continue;
+    }
     console.log(`${code} (${lang}): ${Object.keys(current).length} present, ${todo.length} to translate, ${Math.ceil(todo.length / BATCH)} batches`);
     if (flags.has('--dry')) continue;
-    let rejected = 0, unchanged = 0, echoed = 0;
+    if (EXPORT_DIR !== null) {
+        const dir = join(EXPORT_DIR, code);
+        // Answers are matched to their batch by number, so writing new batches
+        // over old answers would pair each answer with someone else's strings.
+        if (existsSync(dir) && readdirSync(dir).length) { console.error(`${code}: ${dir} is not empty; export into an empty directory`); process.exitCode = 1; continue; }
+        mkdirSync(dir, { recursive: true });
+        for (let i = 0; i < todo.length; i += BATCH) {
+            const items = todo.slice(i, i + BATCH);
+            const n = String(i / BATCH + 1).padStart(3, '0');
+            const { system, user } = prompt(lang, code, items);
+            writeFileSync(join(dir, `batch-${n}.json`), JSON.stringify({
+                language: lang, code, instructions: system, task: user,
+                answerFile: `batch-${n}.answer.json`, items,
+            }, null, 2) + '\n');
+        }
+        console.log(`  wrote ${Math.ceil(todo.length / BATCH)} batch files to ${dir}; answer each as batch-NNN.answer.json, then --import`);
+        continue;
+    }
     for (let i = 0; i < todo.length; i += BATCH) {
         const items = todo.slice(i, i + BATCH);
         let answers = null;
@@ -199,22 +232,39 @@ for (const code of codes) {
                 if (attempt === 2) answers = {};
             }
         }
-        for (let j = 0; j < items.length; j++) {
-            const it = items[j];
-            const v = answers[String(j + 1)];
-            if (typeof v !== 'string' || !v.trim()) { rejected++; continue; }
-            if (placeholders(v) !== placeholders(it.english)) { rejected++; continue; }
-            // A name or a word or two may read the same in both languages; a
-            // sentence sent back unchanged is an echo, so it stays missing and
-            // the gate names it.
-            if (v.trim() === it.english.trim()) {
-                if (it.english.trim().split(/\s+/).length > 2) { echoed++; continue; }
-                unchanged++;
-            }
-            current[it.key] = v.trim();
-        }
+        accept(items, answers, current, stats);
         writeFileSync(file, serialiseLike(current, raw));
         process.stdout.write(`  ${Math.min(i + BATCH, todo.length)}/${todo.length}\r`);
     }
-    console.log(`\n${code}: ${Object.keys(current).length} entries now; ${rejected} rejected (placeholder or empty) and ${echoed} sentences sent back in English: still missing, write them by hand; ${unchanged} short ones kept identical to the English`);
+    console.log(`\n${code}: ${Object.keys(current).length} entries now; ${stats.rejected} rejected (placeholder or empty) and ${stats.echoed} sentences sent back in English: still missing, write them by hand; ${stats.unchanged} short ones kept identical to the English`);
+}
+
+/** Keep the answers that pass, whoever wrote them: a model's reply or an answer file. */
+function accept(items, answers, current, stats) {
+    for (let j = 0; j < items.length; j++) {
+        const it = items[j];
+        const v = answers[String(j + 1)];
+        if (typeof v !== 'string' || !v.trim()) { stats.rejected++; continue; }
+        if (placeholders(v) !== placeholders(it.english)) { stats.rejected++; continue; }
+        // A name or a word or two may read the same in both languages; a
+        // sentence sent back unchanged is an echo, so it stays missing and
+        // the gate names it.
+        if (v.trim() === it.english.trim()) {
+            if (proseWords(it.english) > 2) { stats.echoed++; continue; }
+            stats.unchanged++;
+        }
+        // A piece the code glues onto other text (" — stopped early") keeps
+        // the English's edge spaces, or the two run together on screen.
+        current[it.key] = it.english.match(/^\s*/)[0] + v.trim() + it.english.match(/\s*$/)[0];
+    }
+}
+
+/** Words a reader would read in a string: not a {{placeholder}}, not a quoted
+ *  JSON key in a format example (`{ "nodes": [ … ] }` stays as it is in every
+ *  language), not a unit like `px`. A name with no space in it
+ *  (`nomic-embed-text`) is one word. */
+function proseWords(s) {
+    const text = String(s).replace(/\{\{[^}]*\}\}/g, ' ').replace(/"[^"]*"\s*:/g, ' ');
+    if (!/\s/.test(text.trim())) return 1;
+    return (text.match(/\p{L}{2,}/gu) || []).filter((w) => !/^(px|KB|MB|GB|ms|fps)$/.test(w)).length;
 }

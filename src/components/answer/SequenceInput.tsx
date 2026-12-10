@@ -13,6 +13,7 @@ import MathText from '../MathText';
 import { IconButton } from '../ui/Button';
 import { FOCUS_RING, cx } from '../ui/vocabulary';
 import { useCanHover } from '../../utils/platform';
+import { ownDirection } from '../../utils/direction';
 import { parseSequence } from './formats';
 import { sequenceAsTiles } from './choiceLayout';
 import type { AnswerInputProps } from './AnswerInput';
@@ -191,7 +192,9 @@ function Row({ item, index, count, locked, verdict, onUp, onDown }: {
                     <GripVertical className="w-4 h-4" aria-hidden="true" />
                 </button>
             )}
-            <span className="flex-1 min-w-0 py-1.5"><MathText content={item} /></span>
+            {/* A step is course text: its box takes the step's own direction,
+                while the grip and the move buttons keep the page's. */}
+            <span dir={ownDirection(item)} className="flex-1 min-w-0 py-1.5"><MathText content={item} /></span>
             {!locked && (
                 // Side by side, not stacked: two stacked 44px targets made every
                 // row 90px tall on a phone, and four steps filled the screen.
@@ -219,7 +222,7 @@ function TileFace({ item, index }: { item: string; index?: number }) {
             {index === undefined
                 ? <GripVertical className="w-6 h-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                 : <span className="w-6 shrink-0 text-center text-xs tabular-nums text-slate-500 dark:text-slate-400" aria-hidden="true">{index + 1}</span>}
-            <span className="min-w-0 break-words text-start"><MathText content={item} /></span>
+            <span dir={ownDirection(item)} className="min-w-0 break-words text-start"><MathText content={item} /></span>
         </>
     );
 }

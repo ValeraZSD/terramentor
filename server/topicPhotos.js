@@ -142,12 +142,14 @@ export function licenceOf(meta) {
     else if (/^cc-by-sa-\d(\.\d)?(-[a-z]{2,3})?$/.test(code) || /^cc by-sa \d(\.\d)?\b/i.test(short)) kind = 'by-sa';
     else if (/^cc-by-\d(\.\d)?(-[a-z]{2,3})?$/.test(code) || /^cc by \d(\.\d)?\b/i.test(short)) kind = 'by';
     if (!kind) return null;
-    // With no short name, one is built from the code in the form the course
-    // file importer accepts ("CC BY-SA 4.0"), so the photo survives a round trip.
+    // A short name the course file importer would refuse ("CC-BY 4.0"), or
+    // none, gives way to one built from the code in the form it accepts
+    // ("CC BY-SA 4.0"), so the photo survives a round trip.
     const fromCode = () => code.replace(/-[a-z]{2,3}$/, '').replace(/^cc-by-sa-/, 'CC BY-SA ').replace(/^cc-by-/, 'CC BY ');
+    const importable = /^(cc0\b|public domain\b|cc by(-sa)? \d(\.\d)?\b)/i.test(short);
     return {
         kind,
-        name: short || (kind === 'cc0' ? 'CC0' : kind === 'pd' ? 'Public domain' : fromCode()),
+        name: importable ? short : (kind === 'cc0' ? 'CC0' : kind === 'pd' ? 'Public domain' : fromCode()),
         url: licenceLink(metaValue(meta, 'LicenseUrl')),
     };
 }
@@ -389,9 +391,10 @@ export async function choosePhotos(topicTitle, examples, { signal, answered } = 
         if (!Number.isInteger(e) || e < 1 || e > examples.length) continue;
         for (const c of Array.isArray(p.candidates) ? p.candidates : []) {
             const k = Number(c);
+            // Checked first: an example named twice cannot grow past the limit.
+            if (picks[e - 1].length >= PICKS_PER_EXAMPLE) break;
             if (!Number.isInteger(k) || k < 1 || k > examples[e - 1].candidates.length) continue;
             if (!picks[e - 1].includes(k - 1)) picks[e - 1].push(k - 1);
-            if (picks[e - 1].length >= PICKS_PER_EXAMPLE) break;
         }
     }
     return picks;
@@ -416,9 +419,10 @@ async function lookAtPhoto(buf, mime, row, { signal }) {
     const answered = {};
     try {
         const prompt = `Is this a photograph of ${cleanLine(row.subject, 160)}${row.shows ? `, showing ${cleanLine(row.shows, 240)}` : ''}? `
-            + 'Answer "no" for a drawing, map, plan, model, postcard, a different building or thing, or a photo where it is too small or hidden to learn its look from. '
+            + 'Answer "no" for a drawing, map, plan, model, postcard, a different building or thing, or a photo where it is too small or hidden to learn its look from; '
+            + 'when the subject is itself a drawing, painting or other artwork, a clear picture of that work is a "yes". '
             + 'Output ONLY a JSON object: {"ok": true} or {"ok": false}.';
-        const text = await transcribeImageToText(buf, { prompt, mime, timeout: 60_000, signal, answered, callId: 'photos.look' });
+        const text = await transcribeImageToText(buf, { prompt, mime, timeout: 60_000, signal, answered, seenOnly: true, callId: 'photos.look' });
         const m = String(text || '').match(/"ok"\s*:\s*(true|false)/i);
         if (!m) return { ok: null, by: null };
         return { ok: m[1].toLowerCase() === 'true', by: aiProvenance({ job: 'vision', answered }) };
@@ -557,7 +561,10 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
     let reason = null;
     let facts = null;
     try {
-        if (!project) return run.stats;
+        // A run stopped while it waited behind another says so, even when
+        // its course went to Recently deleted meanwhile.
+        if (run.signal.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
+        if (!project) return { outcome, reason, topics, ...run.stats };
         run.vision = await visionReady();
         let nodes;
         if (nodeIds) {
@@ -591,6 +598,8 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
         topics = nodes.length;
         for (const n of nodes) state?.nodes.add(n.id);
         let done = 0;
+        let topicsFailed = 0;
+        let lastFailure = null;
         for (const n of nodes) {
             if (run.signal.aborted) break;
             try {
@@ -599,6 +608,8 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
                 if (err instanceof ArchiveBusy) { outcome = 'busy'; reason = err.message; break; }
                 if (err?.name === 'AbortError' || run.signal.aborted) break;
                 run.stats.failed++;
+                topicsFailed++;
+                lastFailure = err;
             } finally {
                 state?.nodes.delete(n.id);
             }
@@ -608,6 +619,13 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             await new Promise(r => setImmediate(r));
         }
         if (run.signal.aborted) outcome = 'cancelled';
+        // Every topic failed (the chooser threw each time): the task says
+        // failed, not finished. A search where nothing fit is not a failure.
+        else if (outcome === 'done' && nodes.length && topicsFailed === nodes.length) {
+            outcome = 'failed';
+            reason = 'Finding photos failed';
+            facts = failureFacts(lastFailure);
+        }
     } catch (err) {
         outcome = err?.name === 'AbortError' || run.signal.aborted ? 'cancelled' : 'failed';
         if (outcome === 'failed') {
@@ -752,12 +770,17 @@ export function photoView(r) {
     };
 }
 
-/** A topic's photos for a screen: `{ state, photos }`. */
+/** A topic's photos for a screen: `{ state, photos, planning }`. `planning`:
+ *  the course's run has not yet decided which topics are learned by sight, so
+ *  a topic with no examples may still get some; the screen checks back. */
 export function topicPhotos(nodeId) {
     const rows = rowsOf(nodeId);
+    const row = rows.length ? null : stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    const run = row ? running.get(row.project_id) : null;
     return {
         state: photoState(nodeId, rows),
         photos: rows.filter(r => r.status === 'found' && r.hash).map(photoView),
+        planning: !!run && !run.planned,
     };
 }
 
@@ -838,7 +861,9 @@ export function lessonPhotoFields(nodeId, content, { partIndex = 1, partCount = 
     const here = [...new Set(placedPhotoIds(content))].filter(u => views.has(u));
     // The stream's parts and the saved ones (server/savedLessons.js): a
     // finished topic is shown from the saved parts.
+    // A part reported wrong is shown nowhere, so its markers place nothing.
     const placedAnywhere = new Set(stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson'
+            AND CASE WHEN json_valid(result) THEN COALESCE(json_extract(result, '$.reported'), 0) ELSE 0 END = 0
         UNION ALL SELECT content FROM lessons WHERE node_id = ? AND superseded_at IS NULL AND reported = 0`)
         .all(nodeId, nodeId).flatMap(r => placedPhotoIds(r.content)));
     const unplaced = rows.filter(r => !placedAnywhere.has(r.uuid)).map(r => views.get(r.uuid));

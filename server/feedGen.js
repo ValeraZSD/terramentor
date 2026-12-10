@@ -425,6 +425,63 @@ export function streamLessonWriter(asks = STREAM_LESSON_ASKS) {
 }
 
 /**
+ * Is the writer on this topic's NEXT lesson part (its outline, or any part not
+ * written yet), with AI on? What a course's marker says where its written
+ * lessons run out on the home and course streams (`composeFeed`'s
+ * `courseNext`): `{ nodeId, state: 'writing', part }`, `{ nodeId, state:
+ * 'failed', reason, ..., part }` while the burst that failed on this topic
+ * backs off (`part`: the number of the part to come), and null
+ * when nothing more of its lesson is to be written (every part is, or the
+ * topic is closed, not taught, or AI is off). A part asked to be written again
+ * over a reported one is not a next part: the learner has read past it.
+ */
+let nextLessonStmts = null;
+export function nextLessonState(nodeId) {
+    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return null;
+    nextLessonStmts ??= {
+        node: db.prepare('SELECT is_note, status FROM live_nodes nodes WHERE id = ?'),
+        written: db.prepare(`SELECT COUNT(*) AS c FROM feed_items WHERE node_id = ? AND kind = 'lesson'`),
+        plan: db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`),
+    };
+    const row = nextLessonStmts.node.get(nodeId);
+    if (!row || row.is_note || row.status === 'completed' || row.status === 'skipped' || !nodeIsTeachable(nodeId)) return null;
+    // The writer's next step may be the question on the part before (it writes
+    // part i's question ahead of part i + 1): what counts is a part not yet
+    // written, with the writer still having a step to take on the topic.
+    const missing = nextMissing(nodeId);
+    if (!missing) return null;
+    const written = nextLessonStmts.written.get(nodeId).c;
+    if (missing.type !== 'plan') {
+        const plan = nextLessonStmts.plan.get(nodeId);
+        const parts = safeParse(plan?.content)?.parts;
+        const planned = Array.isArray(parts) ? parts.map(normalizePart).filter(Boolean).length : 0;
+        if (written >= planned) return null;
+    }
+    // Which part comes next, so the page can name it ("part 2"). A plan
+    // written now starts the topic over (`writePlan` drops the parts of a
+    // stale one): part 1.
+    const part = missing.type === 'plan' ? 1 : written + 1;
+    if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
+        const { nodeId: _, message, ...facts } = lastFailure;
+        return { nodeId, state: 'failed', reason: message, ...facts, part };
+    }
+    return { nodeId, state: 'writing', part };
+}
+
+/**
+ * `composeFeed`'s `nextLessonOf` for one page of the home or course stream: the
+ * topic a course's lessons stopped at is asked for (the learner has read up to
+ * it and is waiting), and answers `nextLessonState`.
+ */
+export function nextLessonWriter() {
+    return (nodeId) => {
+        const state = nextLessonState(nodeId);
+        if (state?.state === 'writing') requestNode(nodeId);
+        return state;
+    };
+}
+
+/**
  * The learner pressed Try again on a topic whose lesson could not be written:
  * the backoff that failure started ends now (a press is never declined), and
  * the topic is asked for again. The failure count stays, so a write that fails
@@ -743,8 +800,12 @@ async function generateStep(target, missing, signal) {
     }
 }
 
-/** Any non-feed task running or queued? Then the model belongs to the user. */
-const interactiveWorkActive = () => tasks.interactiveActive(['feed']);
+// The app's own background work, which nobody waits on: the writer itself,
+// and the photo search (server/topicPhotos.js), archive downloads with a
+// few short model calls, whose lessons wait for its photos (awaitTopicPhotos).
+const BACKGROUND_KINDS = ['feed', 'find_photos'];
+/** Any task running or queued that is not background work? Then the model belongs to the user. */
+const interactiveWorkActive = () => tasks.interactiveActive(BACKGROUND_KINDS);
 
 // The task kinds that write a course (server/routes/createProject.js,
 // server/shortCourses.js). A creation is minutes to an hour of calls with
@@ -753,8 +814,8 @@ const interactiveWorkActive = () => tasks.interactiveActive(['feed']);
 // course being written (`askFirstLessons`). Everything else the writer would
 // do (the look-ahead, checks, cards) still waits for it.
 const CREATION_KINDS = ['create_project', 'short_course'];
-/** Any task running or queued that is neither the feed nor a course creation? */
-const nonCreationWorkActive = () => tasks.interactiveActive(['feed', ...CREATION_KINDS]);
+/** Any task running or queued that is neither background work nor a course creation? */
+const nonCreationWorkActive = () => tasks.interactiveActive([...BACKGROUND_KINDS, ...CREATION_KINDS]);
 // The `nextMissing` steps that teach the topic, in the order its page shows
 // them: written beside a creation for a topic a learner waits on.
 const TEACHING_STEPS = new Set(['plan', 'lesson', 'question', 'bank-map']);

@@ -1312,9 +1312,16 @@ console.log('\n--- how the window opens, and starting at login ---');
         && /code = server\.ExitCode/.test(csText) && /why != null && code == 0\) code = 1/.test(csText)
         && /\bExitCode = code;/.test(csText));
     // The tray inherits the updater's mark on its own start; a person's Open must not pass it on.
-    const openWindowSrc = csText.slice(csText.indexOf('void OpenWindow()'), csText.indexOf('Process.Start(psi)', csText.indexOf('void OpenWindow()')));
+    // Open goes through Launcher.StartHidden, the same start a second launch
+    // with a file to open makes, so the mark is dropped there.
+    const bodyOf = (head) => {
+        const at = csText.indexOf(head);
+        return at < 0 ? '' : csText.slice(at, csText.indexOf('Process.Start(psi)', at));
+    };
+    const openWindowSrc = csText.slice(csText.indexOf('void OpenWindow()'), csText.indexOf('void OpenWindow()') + 200);
     ok('the tray\'s Open starts the launcher without the updater\'s start mark',
-        openWindowSrc.length > 0 && /psi\.EnvironmentVariables\.Remove\("TERRAMENTOR_UPDATER_START"\)/.test(openWindowSrc));
+        /Launcher\.StartHidden\(/.test(openWindowSrc)
+        && /psi\.EnvironmentVariables\.Remove\("TERRAMENTOR_UPDATER_START"\)/.test(bodyOf('public static void StartHidden(')));
     ok('…and so does the hidden-start shim', /Function Quote\(arg\)/.test(readFileSync(join(repoRoot, 'desktop', 'wrappers', 'launch-hidden.vbs'), 'utf8')));
 }
 

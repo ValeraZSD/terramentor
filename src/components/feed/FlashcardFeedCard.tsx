@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReadAloudButton from '../ui/ReadAloudButton';
 import { useConfirmPress } from '../../hooks/useConfirmPress';
+import { useTapGuard } from '../../hooks/useTapGuard';
+import { explainRegion } from '../../utils/lessonSelection';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { focusIsLost } from '../../utils/a11y';
@@ -48,6 +50,10 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const requeueFeedCard = useStore(s => s.requeueFeedCard);
     const [flipped, setFlipped] = useState(false);
     const faceRef = useRef<HTMLDivElement>(null);
+    // A click turns the card only when it was a tap: the end of a selection
+    // drag on the answer (to Explain a word of it, or copy it) is a click too,
+    // and so is a press that only lets such a selection go.
+    const plateTap = useTapGuard(useCallback(() => setFlipped(f => !f), []), false, true);
     const confirmRate = useConfirmPress<ReviewRating>(`${card.key}:${flipped}`);
     const [saving, setSaving] = useState(false);
     const [ratedWith, setRatedWith] = useState<ReviewRating | null>(null);
@@ -238,7 +244,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a pointer shortcut; Reveal answer is the control */}
             <div
                 data-card-plate
-                onClick={() => !locked && setFlipped(f => !f)}
+                {...(locked ? {} : plateTap)}
                 className={`min-h-[120px] p-5 rounded-xl border-2 transition-colors duration-300 bg-slate-50 dark:bg-slate-900/40 ${locked ? '' : 'cursor-pointer'} ${flipped
                     ? 'border-accent/40'
                     : 'border-slate-200 dark:border-slate-600'}`}
@@ -254,7 +260,11 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                         says the question first (`sayQuestion`), since nothing
                         said it yet. The polite region reads the answer once
                         on the flip. */}
-                    <div ref={faceRef} aria-live="polite" className="w-full">
+                    {/* Explain on a word of the card, its front too: before
+                        the flip the model gets the selected words alone. The
+                        rating stays the learner's own, made knowing it. */}
+                    <div ref={faceRef} aria-live="polite" className="w-full" data-explainable=""
+                        {...explainRegion(fc.node_id, fc.node_title, 'card', { unanswered: !flipped })}>
                         <CardFace
                             front={fc.front}
                             back={fc.back}

@@ -52,13 +52,14 @@
 // or imported photo's file carries the course's words as its description.
 //
 // `--server <dir>` runs the same cases against another copy of server/ (the
-// pre-change code, e.g. `git archive origin/main server | tar -x -C temp/head`);
+// pre-change code, e.g. `git archive origin/main server src SECURITY.md | tar -x -C temp/head`:
+// the gate reads SECURITY.md and src/ beside it);
 // that code is expected to FAIL.
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 
@@ -107,6 +108,8 @@ Compare that with a temple hall, whose roof is lower and plainer and which sits 
 let calls = [];
 /** Runs while the model is answering the photo plan (section 18 deletes a topic there). */
 let onPlan = null;
+/** Section 20's chooser answer; null makes the chooser fail. */
+let choiceReply;
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -145,6 +148,8 @@ const stub = createServer((req, res) => {
                 { topic: 2, examples: [{ name: 'Bulguksa', search: 'Bulguksa temple', shows: 'The roof lines over the stone terraces.' }] },
                 { topic: 9, examples: [{ name: 'Nowhere', search: 'Nowhere at all', shows: '' }] },
             ] });
+        } else if (kind === 'photo_choice' && choiceReply !== undefined) {
+            content = choiceReply;
         } else if (kind === 'photo_choice') {
             content = JSON.stringify({ picks: [
                 { example: 1, candidates: [1] },
@@ -327,6 +332,8 @@ ok('CC BY-SA 4.0 with an author is kept', kept(HALL));
 ok('CC0 with no author is kept', kept(TODAIJI));
 ok('public domain is kept', kept(page(1, 'pd.jpg', { lic: 'Public domain', code: 'pd', artist: '' })));
 ok('CC BY 2.0 with an author is kept', kept(page(1, 'by.jpg', { lic: 'CC BY 2.0', code: 'cc-by-2.0' })));
+const oddLabel = photos?.licenceOf({ License: { value: 'cc-by-4.0' }, LicenseShortName: { value: 'CC-BY 4.0' } });
+ok('a short label the course file importer refuses is stored in the form it accepts', oddLabel?.name === 'CC BY 4.0', JSON.stringify(oddLabel));
 const dropped = [
     ['non-commercial', page(1, 'a.jpg', { lic: 'CC BY-NC-SA 2.0', code: 'cc-by-nc-sa-2.0' })],
     ['no-derivatives', page(1, 'b.jpg', { lic: 'CC BY-ND 4.0', code: 'cc-by-nd-4.0' })],
@@ -477,6 +484,24 @@ if (hallsTopic) {
     const savedCard = (again.items || []).find(c => c.kind === 'lesson' && c.saved && c.nodeId === hallsTopic.id);
     ok('a finished topic\'s saved lesson still carries its photos', savedCard?.photos?.[0]?.uuid === hall.uuid
         && savedCard?.photoStrip?.[0]?.uuid === hallRows[1]?.uuid, JSON.stringify(savedCard && { photos: savedCard.photos, strip: savedCard.photoStrip, saved: savedCard.saved }));
+    // Skipped after part 1 of three: the strip goes on the part that was saved.
+    db.prepare(`UPDATE nodes SET status = 'skipped' WHERE id = ?`).run(hallsTopic.id);
+    db.prepare(`UPDATE lessons SET part_count = 3 WHERE node_id = ?`).run(hallsTopic.id);
+    const skipped = await (await fetch(`${base}/api/feed?nodeId=${hallsTopic.id}`)).json().catch(() => ({}));
+    db.prepare(`UPDATE lessons SET part_count = 1 WHERE node_id = ?`).run(hallsTopic.id);
+    db.prepare('UPDATE nodes SET status = ? WHERE id = ?').run(was, hallsTopic.id);
+    const skippedCard = (skipped.items || []).find(c => c.kind === 'lesson' && c.saved && c.nodeId === hallsTopic.id);
+    ok('a topic skipped after part 1 of three shows the unplaced photo on the part it has', skippedCard?.partCount === 3
+        && skippedCard?.photoStrip?.[0]?.uuid === hallRows[1]?.uuid, JSON.stringify(skippedCard && { partCount: skippedCard.partCount, strip: skippedCard.photoStrip }));
+    // A part reported wrong places nothing: its photo joins the strip.
+    const partRow = db.prepare(`SELECT id, result FROM feed_items WHERE node_id = ? AND kind = 'lesson' ORDER BY seq LIMIT 1`).get(hallsTopic.id);
+    db.prepare(`UPDATE feed_items SET result = ? WHERE id = ?`).run(JSON.stringify({ reported: true }), partRow.id);
+    db.prepare(`UPDATE lessons SET reported = 1 WHERE node_id = ?`).run(hallsTopic.id);
+    const afterReport = photos?.lessonPhotoFields(hallsTopic.id, '', { partIndex: 1, partCount: 1 });
+    db.prepare(`UPDATE feed_items SET result = ? WHERE id = ?`).run(partRow.result, partRow.id);
+    db.prepare(`UPDATE lessons SET reported = 0 WHERE node_id = ?`).run(hallsTopic.id);
+    ok('a photo placed only by a part reported wrong is shown in the strip', afterReport?.photoStrip?.length === 2
+        && afterReport.photoStrip.some(p => p.uuid === hall.uuid), JSON.stringify(afterReport?.photoStrip?.map(p => p.uuid)));
 }
 const w2 = roofsTopic ? await writePartOne(roofsTopic.id) : { prompt: '' };
 ok('a by-sight topic with no photo is told not to point at pictures', w2.prompt.includes('NO PICTURES') && !w2.prompt.includes('PHOTOS:'));
@@ -559,7 +584,7 @@ ok('thumb.wikimedia.org', securityMd.includes('thumb.wikimedia.org'));
 
 // ---- 11. the screen reads the markers the server writes --------------------------
 section('11. the lesson card finds each placed photo; other renderers drop the line');
-const srcRoot = SERVER_DIR ? join(SERVER_DIR, '..', 'src') : new URL('../src/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const srcRoot = SERVER_DIR ? join(SERVER_DIR, '..', 'src') : fileURLToPath(new URL('../src/', import.meta.url));
 let markers = null;
 try {
     const esbuild = require('esbuild');
@@ -628,6 +653,10 @@ const goodPhoto = {
 const importOne = (p) => {
     try { return schema.normalizeImportTree([{ title: 'T', photos: [p] }]).nodes[0].photos[0]; } catch (err) { return { error: err.message }; }
 };
+const spaced = importOne({ ...goodPhoto, media: 'Hall  west.jpg' });
+ok('a photo\'s file name is kept as written, inner spaces and all', spaced?.media === 'Hall  west.jpg', JSON.stringify(spaced?.media));
+const climbing = importOne({ ...goodPhoto, media: '../hall.jpg' });
+ok('...while a name that climbs out of the folder loses the photo', climbing?.media === null, JSON.stringify(climbing?.media));
 const keptImport = importOne(goodPhoto);
 ok('a photo with both links on their hosts is kept, links as written', keptImport?.media === 'hall.jpg'
     && keptImport.credit?.licence_url === goodPhoto.licence_url && keptImport.credit?.source_url === goodPhoto.source_url, JSON.stringify(keptImport));
@@ -726,9 +755,12 @@ section('18. a topic deleted while the plan is asked for is neither planned nor 
 setSetting.run('creation_find_photos', 'true');
 archive.requests = [];
 let goneTopic = null;
+let whilePlanning = null;
 onPlan = () => {
     const course = db.prepare('SELECT id FROM projects ORDER BY id DESC LIMIT 1').get();
     goneTopic = course ? topicsOf(course.id)[0] ?? null : null;
+    const other = course ? topicsOf(course.id)[1] : null;
+    whilePlanning = other ? photos?.topicPhotos(other.id) : null;
     if (goneTopic) db.prepare(`UPDATE nodes SET deleted_at = ? WHERE id = ?`).run(new Date().toISOString(), goneTopic.id);
 };
 const midDelete = await create('Telling East Asian buildings apart, trimmed');
@@ -740,6 +772,14 @@ ok('...that topic has no example rows', !!goneTopic && photoRows(goneTopic.id).l
 ok('...and its searches were never sent', !archive.requests.some(r => /Hall of Supreme Harmony|Todai-ji/.test(r.url.searchParams.get('gsrsearch') || '')));
 ok('the other topic is still planned and searched', !!keptTopic && photoRows(keptTopic.id).length === 1
     && archive.requests.some(r => (r.url.searchParams.get('gsrsearch') || '').startsWith('Bulguksa temple')));
+ok('while the plan is asked for, a topic page is told to check back (planning)', whilePlanning?.state === null
+    && whilePlanning?.planning === true, JSON.stringify(whilePlanning));
+ok('...and once the run is over it is not', !!keptTopic && photos?.topicPhotos(keptTopic.id).planning === false);
+const sectionSrc = readFileSync(join(srcRoot, 'components/TopicPhotosSection.tsx'), 'utf8');
+ok('the topic page keeps checking while the course is planning', /data\?\.planning/.test(sectionSrc));
+ok('...drops a reply that an earlier read or Look again has superseded', /mine !== latest\.current/.test(sectionSrc)
+    && /const mine = \+\+latest\.current;[\s\S]*findTopicPhotos/.test(sectionSrc));
+ok('...and tries a failed first read again', /setTimeout\(\(\) => \{ void load\(\); \}/.test(sectionSrc));
 
 // ---- 19. a follow-up that cannot start leaves nothing pending ---------------------
 section('19. Look again queued behind a run, then AI turned off: nothing is left pending');
@@ -765,6 +805,54 @@ ok('...no follow-up run started with AI off', tasks.listTasks().filter(x => x.ki
 ok('...and its rows are not left pending', !!busyRoofs && photoRows(busyRoofs.id).length > 0 && photoRows(busyRoofs.id).every(r => r.status === 'none'),
     JSON.stringify(busyRoofs && photoRows(busyRoofs.id).map(r => r.status)));
 setSetting.run('ai_enabled', 'true');
+
+// ---- 20. how a run ends -----------------------------------------------------------
+section('20. a run says how it ended, and the chooser\'s picks stay within the limit');
+const lookAgain = async (node) => node
+    ? fetch(`${base}/api/nodes/${node.id}/photos/find`, { method: 'POST' }).then(r => r.ok ? r.json() : null) : null;
+const reset20 = (node) => { if (node && hasTable) db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL WHERE node_id = ?`).run(node.id); };
+// The chooser names the same example twice, four photos in all, and every
+// download is dropped (past the size cap): only two are ever fetched.
+const HALL_Q = 'Hall of Supreme Harmony Forbidden City';
+archive.later[HALL_Q] = [1, 2, 3, 4].map(i => page(20 + i, `Taihedian ${i}.jpg`, { lic: 'CC0', code: 'cc0' }));
+choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1, 2] }, { example: 1, candidates: [3, 4] }] });
+reset20(busyHalls);
+const from20 = archive.requests.length; // kept: `later` answers a search asked before
+archive.oversize = true;
+const twice = await lookAgain(busyHalls);
+const twiceTask = await settle();
+archive.oversize = false;
+const fetched = archive.requests.slice(from20).filter(r => r.url.hostname === 'upload.wikimedia.org' || r.url.hostname === 'thumb.wikimedia.org');
+ok('an example named twice by the chooser gets no more than two downloads', twice?.started === true && twiceTask?.status === 'done'
+    && fetched.length === 2, JSON.stringify({ twice, status: twiceTask?.status, fetched: fetched.map(r => r.url.pathname) }));
+archive.later = {};
+// The chooser fails for the only topic searched: the task says failed.
+choiceReply = null;
+reset20(busyHalls);
+const broken = await lookAgain(busyHalls);
+const brokenTask = await settle();
+ok('a run where the chooser failed for every topic is a failed task, not a finished one', broken?.started === true
+    && brokenTask?.status === 'error', JSON.stringify({ broken, status: brokenTask?.status }));
+ok('...and its topic is not left pending', !!busyHalls && photoRows(busyHalls.id).every(r => r.status === 'none'));
+choiceReply = undefined;
+// A run stopped while it waits behind another, its course deleted meanwhile.
+reset20(busyHalls);
+reset20(keptTopic);
+let free20 = () => { };
+archive.hold = new Promise(r => { free20 = r; });
+const asked20 = archive.requests.length;
+const first20 = await lookAgain(busyHalls);
+await until(() => archive.requests.length > asked20, first20?.started ? 15_000 : 0);
+const second20 = await lookAgain(keptTopic);
+const waiting = photoTask();
+const stopped = waiting && waiting.origin?.nodeId === keptTopic?.id ? tasks.cancelTask(waiting.id) : null;
+if (midDelete.id) db.prepare('UPDATE projects SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), midDelete.id);
+free20();
+archive.hold = null;
+await until(() => photoTask()?.status !== 'running' && tasks.listTasks().every(t => t.kind !== 'find_photos' || t.status !== 'running'));
+const after20 = tasks.listTasks().find(t => t.id === waiting?.id);
+ok('a run stopped while it waited, its course deleted meanwhile, says stopped, not finished', second20?.started === true
+    && stopped?.ok === true && after20?.status === 'cancelled', JSON.stringify({ second20, stopped, status: after20?.status }));
 
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));

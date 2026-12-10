@@ -46,6 +46,10 @@ const LATIN_WORDS = {
     sv: 'och att jag vill lära för med är inte ett hur om',
     da: 'og at jeg vil lære for med er ikke et hvordan om',
     tr: 've bir için ile ben istiyorum öğrenmek nasıl değil bu',
+    id: 'saya ingin belajar dan yang untuk dengan ini itu tidak dari cara dasar bagaimana adalah tentang',
+    // Vietnamese is decided mostly by its letters below; these are the
+    // syllables a goal sentence is made of.
+    vi: 'tôi muốn học và của cho với là không những các một này cách cơ bản về',
 };
 export const LATIN_SETS = Object.fromEntries(
     Object.entries(LATIN_WORDS).map(([code, words]) => [code, new Set(words.split(/\s+/))]),
@@ -60,6 +64,10 @@ const LATIN_LETTERS = {
     pt: /[ãõ]/g,
     cs: /[ěřů]/g,
     tr: /[ğı]/g,
+    // ơ ư, and the stacked tone-marked vowels (Latin Extended Additional,
+    // U+1EA0 to U+1EF9) only Vietnamese writes. Not ă: Romanian writes it too;
+    // not đ: Croatian, Bosnian and Serbian in Latin write it ("međunarodni").
+    vi: /[ơưẠ-ỹ]/g,
 };
 
 const count = (text, re) => (text.match(re) || []).length;
@@ -74,19 +82,24 @@ const count = (text, re) => (text.match(re) || []).length;
  * needs at least two function-word hits and a lead over the runner-up.
  */
 export function detectWrittenLanguage(text, hint = null) {
-    const s = String(text || '').toLowerCase();
+    // NFC: a decomposed "ế" (e + two marks) splits the word and misses the
+    // Vietnamese letters below.
+    const s = String(text || '').normalize('NFC').toLowerCase();
     const letters = s.match(/\p{L}/gu) || [];
     if (letters.length < 4) return null;
 
+    // Letters only, as `letters` counts: Thai, Arabic or Devanagari digits
+    // in an English title ("Math ๑๒๓๔") are no sign of the language.
     const n = {
-        cyr: count(s, /[Ѐ-ӿ]/g),
-        kana: count(s, /[぀-ヿ]/g),
-        han: count(s, /[一-鿿㐀-䶿]/g),
-        hangul: count(s, /[가-힯]/g),
-        arabic: count(s, /[؀-ۿ]/g),
-        hebrew: count(s, /[֐-׿]/g),
-        deva: count(s, /[ऀ-ॿ]/g),
-        greek: count(s, /[Ͱ-Ͽ]/g),
+        cyr: count(s, /(?=\p{L})[Ѐ-ӿ]/gu),
+        kana: count(s, /(?=\p{L})[぀-ヿ]/gu),
+        han: count(s, /(?=\p{L})[一-鿿㐀-䶿]/gu),
+        hangul: count(s, /(?=\p{L})[가-힯]/gu),
+        arabic: count(s, /(?=\p{L})[؀-ۿ]/gu),
+        hebrew: count(s, /(?=\p{L})[֐-׿]/gu),
+        deva: count(s, /(?=\p{L})[ऀ-ॿ]/gu),
+        greek: count(s, /(?=\p{L})[Ͱ-Ͽ]/gu),
+        thai: count(s, /(?=\p{L})[฀-๿]/gu),
     };
     const total = letters.length;
     const dominant = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
@@ -102,10 +115,19 @@ export function detectWrittenLanguage(text, hint = null) {
             case 'kana': return 'ja';
             case 'han': return n.kana > 0 || hint?.code === 'ja' ? 'ja' : 'zh';
             case 'hangul': return 'ko';
-            case 'arabic': return 'ar';
+            // Persian writes the Arabic script with letters of its own (پ چ ژ گ,
+            // and its own forms of yeh and kaf), Arabic with ة ي ك ى. A text with
+            // neither ("سلام بر همه") takes the hint, as Cyrillic does.
+            case 'arabic': {
+                const fa = count(s, /[پچژگیک]/g);
+                const ar = count(s, /[ةيكى]/g);
+                if (fa !== ar) return fa > ar ? 'fa' : 'ar';
+                return hint?.code === 'fa' ? 'fa' : 'ar';
+            }
             case 'hebrew': return 'he';
             case 'deva': return 'hi';
             case 'greek': return 'el';
+            case 'thai': return 'th';
         }
     }
 

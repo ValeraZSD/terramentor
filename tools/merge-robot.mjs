@@ -90,7 +90,7 @@ export const CONFIG = {
     // lists equal). Nothing reviewed a file there, so only the kinds below merge unattended:
     // pictures a person passes with `visual-seen` (and the screenshot manifest that travels
     // with them), and the machine-translated locales. An SVG is text: by hand.
-    unreviewed: ['src/locales/{de,es,fr,it,ja,nl,pl,pt,ru,uk,zh}.json', 'package-lock.json', 'dist/**', 'public/icons/**', 'docs/screenshots/**'],
+    unreviewed: ['src/locales/{ar,de,es,fa,fr,hi,id,it,ja,ko,nl,pl,pt,ru,th,tr,uk,vi,zh}.json', 'package-lock.json', 'dist/**', 'public/icons/**', 'docs/screenshots/**'],
     unreviewedOk: ['src/locales/*.json', 'public/icons/**/*.{png,ico,icns,webp}', 'docs/screenshots/**/*.{png,jpg,jpeg,gif,webp,mp4}', 'docs/screenshots/manifest.json'],
     advisoryCheck: (run) => /^coderabbit/i.test(run.app || '') || run.name.toLowerCase() === 'coderabbit',
     advisoryStatus: (context) => /^coderabbit/i.test(context),

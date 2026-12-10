@@ -22,7 +22,7 @@ import { fixMarkdownMathTypography } from '../utils/mathText';
 import { expandTimelineTags } from '../utils/timeline';
 import { expandDetailsTags } from '../utils/details';
 import { Timeline, TimelineEvent } from './Timeline';
-import { getVisualKind, VISUAL_KIND_LABELS } from './visuals/registry';
+import { getVisualKind, kindInSentence, VISUAL_KIND_LABELS } from './visuals/registry';
 import { DrillLauncher } from './drills/DrillLauncher';
 import { getDrillLang } from './drills/parseDrill';
 import CompareCard from './CompareCard';
@@ -141,7 +141,7 @@ const PendingVisual = memo(({ kind, language, chars }: { kind: string; language:
     const english = PENDING_KIND_LABELS[kind] ?? kind;
     const label = t(english);
     // English writes the kind mid-sentence in lower case; a translation keeps its own.
-    const inSentence = (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('en') ? label.toLowerCase() : label;
+    const inSentence = kindInSentence(label, i18n.resolvedLanguage ?? i18n.language);
     return (
         // `relative`, as the drawn card (VisualBlock): nothing absolute sits
         // inside today, but one added later is placed against this clipping
