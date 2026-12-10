@@ -306,38 +306,46 @@ section('SVG animation: a scene\'s own play state never outranks the host\'s pau
     check('an inline animation-play-state, written out or in the animation shorthand, keeps its value but not its !important', styles.length === 2 && styles.every(s => s.getPropertyValue('animation-play-state') === 'running' && s.getPropertyPriority('animation-play-state') === ''), thrown?.message ?? styles.map(s => s.cssText).join(' | '));
     check('…and the rest of its animation, under the drawing\'s own keyframes name', styles.length === 2 && styles.every(s => /^pulse-\S+$/.test(s.getPropertyValue('animation-name'))), styles.map(s => s.getPropertyValue('animation-name')).join(' | '));
 
+    // Each fixture below has its own result: a throw never leaves an earlier
+    // fixture's drawing to be checked in its place.
+    const sanitized = (markup) => {
+        try { return { out: svgAnim.sanitizeAnimatedSvg(markup), thrown: null }; } catch (e) { return { out: null, thrown: e }; }
+    };
+
     // The root <svg> carries a style attribute of its own, and the paused class
     // lands on it.
-    let root = null; thrown = null;
-    try {
-        out = svgAnim.sanitizeAnimatedSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" style="animation: pulse 2s infinite !important"><style>@keyframes pulse { to { opacity: 0.5 } }</style>'
-            + '<circle cx="50" cy="50" r="20"/></svg>');
-        root = out?.localName === 'svg' ? out : out?.querySelector('svg');
-    } catch (e) { thrown = e; }
-    const rs = root?.style;
-    check('the drawing\'s root svg loses an inline !important play state too, and animates by the drawing\'s own keyframes', !!rs && rs.getPropertyValue('animation-play-state') === 'running' && rs.getPropertyPriority('animation-play-state') === '' && /^pulse-\S+$/.test(rs.getPropertyValue('animation-name')), thrown?.message ?? rs?.cssText);
+    const rooted = sanitized('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" style="animation: pulse 2s infinite !important"><style>@keyframes pulse { to { opacity: 0.5 } }</style>'
+        + '<circle cx="50" cy="50" r="20"/></svg>');
+    const rs = (rooted.out?.localName === 'svg' ? rooted.out : rooted.out?.querySelector('svg'))?.style;
+    check('the drawing\'s root svg loses an inline !important play state too, and animates by the drawing\'s own keyframes', !rooted.thrown && !!rs && rs.getPropertyValue('animation-play-state') === 'running' && rs.getPropertyPriority('animation-play-state') === '' && /^pulse-\S+$/.test(rs.getPropertyValue('animation-name')), rooted.thrown?.message ?? rs?.cssText);
 
     // With no <style> at all, an inline animation can still run, by a keyframes
     // name of the page's own (`spin`).
-    thrown = null;
-    try {
-        out = svgAnim.sanitizeAnimatedSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300">'
-            + '<circle cx="50" cy="50" r="20" style="animation: spin 1s linear infinite !important"/></svg>');
-    } catch (e) { thrown = e; }
-    const bare = out?.querySelector('circle')?.style;
-    check('a scene with no stylesheet loses an inline !important play state as well', !!bare && bare.getPropertyValue('animation-play-state') === 'running' && bare.getPropertyPriority('animation-play-state') === '', thrown?.message ?? bare?.cssText);
+    const unstyled = sanitized('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300">'
+        + '<circle cx="50" cy="50" r="20" style="animation: spin 1s linear infinite !important"/></svg>');
+    const bare = unstyled.out?.querySelector('circle')?.style;
+    check('a scene with no stylesheet loses an inline !important play state as well', !unstyled.thrown && !!bare && bare.getPropertyValue('animation-play-state') === 'running' && bare.getPropertyPriority('animation-play-state') === '', unstyled.thrown?.message ?? bare?.cssText);
 
     // `all: initial !important` sets the play state back to running, and
-    // Chromium reads the longhand's own priority as '' under it (Edge 158), so
-    // the reset itself has to go. jsdom splits it into longhands once one of
-    // them is set, so what is checked is that none of them stays important.
-    thrown = null;
-    try {
-        out = svgAnim.sanitizeAnimatedSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300">'
-            + '<circle cx="50" cy="50" r="20" style="animation: spin 1s infinite !important; all: initial !important"/></svg>');
-    } catch (e) { thrown = e; }
-    const reset = out?.querySelector('circle')?.style;
-    check('an inline `all` reset marked !important is dropped: nothing it set stays !important', !!reset && reset.getPropertyPriority('all') === '' && !/initial !important/.test(reset.cssText) && reset.getPropertyPriority('animation-play-state') === '', thrown?.message ?? reset?.cssText.slice(0, 200));
+    // Chromium reads the longhand's own priority as '' under it (Edge 158).
+    // Nothing can take it out and keep the rest as written, so the drawing goes
+    // back to its author with the reason, before or after its animation, on an
+    // element or on the root, and nothing of it is changed in silence.
+    const svgWith = (rootStyle, circleStyle) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300"' + (rootStyle ? ` style="${rootStyle}"` : '') + '><style>@keyframes pulse { to { opacity: 0.5 } }</style>'
+        + `<circle cx="50" cy="50" r="20" style="${circleStyle}"/>`
+        + '<circle cx="150" cy="50" r="20"><animate attributeName="r" values="20;25;20" dur="2s" repeatCount="indefinite"/></circle></svg>';
+    const forced = [
+        sanitized(svgWith('', 'all: initial !important; animation: pulse 1s infinite !important; fill: red !important')),
+        sanitized(svgWith('', 'animation: pulse 1s infinite !important; all: initial !important')),
+        sanitized(svgWith('all: unset !important', 'fill: red')),
+    ];
+    check('a style attribute that sets `all` with !important sends the drawing back, with the reason, wherever it stands', forced.every(r => !r.out && /`all` with !important/.test(r.thrown?.message || '')), forced.map(r => r.thrown?.message ?? 'accepted').join(' | '));
+
+    // Without !important, `all` loses to the pause rule as any inline
+    // declaration does, and the drawing comes through as written.
+    const plainAll = sanitized(svgWith('', 'all: initial; animation: pulse 1s infinite; fill: red'));
+    const pa = plainAll.out?.querySelector('circle')?.style;
+    check('…and an `all` without !important comes through, its animation under the drawing\'s keyframes name', !plainAll.thrown && !!pa && /^pulse-\S+$/.test(pa.getPropertyValue('animation-name')) && pa.getPropertyValue('fill') === 'red' && pa.getPropertyPriority('animation-play-state') === '', plainAll.thrown?.message ?? pa?.cssText.slice(0, 300));
 }
 
 rmSync(scratch, { recursive: true, force: true });

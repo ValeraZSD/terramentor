@@ -305,13 +305,15 @@ function scrub(svg: SVGSVGElement): void {
         }
     }
 
+    // An inline play state yields to the host's pause.
+    yieldInlinePlayState(svg);
+
     // <style> is allowed (CSS keyframe animations) but must not reach the
     // network, and must not reach the PAGE: an inline SVG's stylesheet is the
     // document's, so `.flex{display:none}` or its own `@keyframes spin` (the
     // name every loading spinner in the app animates by) would restyle the app.
     // Scoped to this one drawing.
     scopeStyles(svg);
-    yieldInlinePlayState(svg);
 }
 
 let scopeSeq = 0;
@@ -449,13 +451,18 @@ function inlineStyles(svg: SVGSVGElement): CSSStyleDeclaration[] {
  * the page's own.
  *
  * `all: … !important` sets the play state as well, and Chromium reads the
- * longhand's priority as '' under it, so that reset is dropped first (with
- * it, in Chromium, what was written after it: the element keeps its
- * presentation attributes).
+ * longhand's priority as '' under it. Nothing can take it out and leave the
+ * rest as written: `removeProperty('all')` takes the animation and fill
+ * written after it too, and a rebuild reads what Chromium reports under it (a
+ * custom property as `initial`, a longhand of a `var()` shorthand as ''). So
+ * such a drawing goes back to its author, as the repair loop does with any
+ * drawing it cannot fix.
  */
 function yieldInlinePlayState(svg: SVGSVGElement): void {
     for (const css of inlineStyles(svg)) {
-        if (css.getPropertyPriority('all')) css.removeProperty('all');
+        if (css.getPropertyPriority('all')) {
+            throw new Error('a style attribute sets `all` with !important, which keeps the drawing moving while the reader has paused it: remove that `all` and set only the properties the element needs.');
+        }
         if (css.getPropertyPriority('animation-play-state')) css.setProperty('animation-play-state', css.getPropertyValue('animation-play-state'));
     }
 }
