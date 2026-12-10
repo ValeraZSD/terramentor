@@ -624,9 +624,14 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
         /Reading progress charts at a glance/.test(A.hits[0]?.body) && !/ZQPRIVATE/.test(A.hits[0]?.body) && !/ZQPROFILE/.test(A.hits[0]?.body));
     const pics = (A.hits[1]?.json?.messages ?? []).filter((m) => Array.isArray(m.content)).flatMap((m) => m.content.filter((p) => p.type === 'image_url'));
     check('what render draws comes back to the model as pictures, the light and the dark one', pics.length === 2 && pics.every((p) => p.image_url.url.startsWith('data:image/png;base64,')), `${pics.length}`);
-    check('...and only for the next round: older pictures are dropped from the conversation',
-        !(A.hits[2]?.json?.messages ?? []).some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'))
-        && (A.hits[2]?.json?.messages ?? []).some((m) => typeof m.content === 'string' && m.content.includes('no longer attached')));
+    // A model that binds its reasoning to the conversation before it refuses
+    // an edited one, and an edit throws the cached prefix away: each round
+    // only appends.
+    const grows = (a, b) => Array.isArray(a) && Array.isArray(b) && b.length > a.length && a.every((m, i) => JSON.stringify(m) === JSON.stringify(b[i]));
+    check('...and the conversation only grows: each round resends the earlier ones unchanged, pictures included',
+        grows(A.hits[0]?.json?.messages, A.hits[1]?.json?.messages) && grows(A.hits[1]?.json?.messages, A.hits[2]?.json?.messages)
+        && (A.hits[2]?.json?.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url').length === 2,
+        short((A.hits[2]?.json?.messages ?? []).map((m) => m.role)));
     const results2 = toolMsgs(A.hits[2]);
     const submitted = results2.find((m) => m.tool_call_id === 'c4')?.content ?? '';
     check('each tool\'s result goes back under its call\'s id; the submit reports all six checks and saves the instrument',

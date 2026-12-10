@@ -370,8 +370,10 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             if (rounds === limits.rounds - 1) {
                 msgs.push({ role: 'user', content: 'Two rounds are left in this build: submit what is ready and call finish.' });
             }
-            // Only the latest pictures ride along: every round resends the whole conversation.
-            for (const m of msgs) if (m.images && m !== msgs.at(-1)) { delete m.images; m.content = `${m.content}\n(The pictures shown here are no longer attached.)`; }
+            // The conversation only grows, pictures included: a model that binds
+            // its reasoning to what came before refuses an edited history, and
+            // an edit throws the provider's cached prefix away. The token cap
+            // bounds what the pictures add.
             let text = '';
             let thinking = '';
             let calls = null;
