@@ -27,6 +27,9 @@
 //   4b. Taking a line out leaves every other line, blank line and indent as written.
 //   5. Every choice and the new placeholder are translated in every locale (this
 //      section reads the working tree's locales, so it stays green under --ref).
+//   6. The choices fill every row: one, two or three columns by the group's
+//      width and the widest label on one line, and never a count that leaves
+//      a row part-empty (four and two).
 // No model, no network.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -80,7 +83,7 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store';
             import WelcomeFlow from './src/components/welcome/WelcomeFlow';
             import LearningSettings from './src/components/settings/LearningSettings';
-            import { toggleStyleLine, hasStyleLine } from './src/components/ExplainStyleChoices';
+            import { toggleStyleLine, hasStyleLine, styleColumns } from './src/components/ExplainStyleChoices';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, node) => {
@@ -88,7 +91,7 @@ const bundle = (await esbuild.build({
                 act(() => root.render(h(MemoryRouter, null, node)));
                 return root;
             };
-            window.__gate = { useStore, mount, act, h, WelcomeFlow, LearningSettings, toggleStyleLine, hasStyleLine };`,
+            window.__gate = { useStore, mount, act, h, WelcomeFlow, LearningSettings, toggleStyleLine, hasStyleLine, styleColumns };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -305,6 +308,33 @@ section('5. every choice and the placeholder are translated in every locale (rea
         const values = CHOICES.map(key => loc[key]);
         check(`${f}: no two choices read the same`, new Set(values).size === values.length, values.join(' | '));
     }
+}
+
+section('6. the choices fill every row: the column count divides them and fits the width');
+{
+    const { w } = page();
+    const { styleColumns } = w.__gate;
+    // [label, group px, widest choice px, count, columns]. Gap 8px: two 190px
+    // choices need 388px, three 586px.
+    const cases = [
+        ['not measured yet: one a line', 0, 190, 6, 1],
+        ['a phone (326px): one a line', 326, 190, 6, 1],
+        ['just under two (387px): one a line', 387, 190, 6, 1],
+        ['two fit (388px): two by three', 388, 190, 6, 2],
+        ['just under three (585px): two by three', 585, 190, 6, 2],
+        ['three fit (586px): three and three', 586, 190, 6, 3],
+        ['longer words (260px) in the same 592px: two by three', 592, 260, 6, 2],
+        ['very wide (1400px): still three and three, never four and two', 1400, 190, 6, 3],
+        ['short words (140px) on a phone (326px): two by three', 326, 140, 6, 2],
+        ['four choices never go three and one', 1400, 190, 4, 2],
+        ['five choices go one a line', 1400, 190, 5, 1],
+    ];
+    for (const [label, px, choice, count, want] of cases) {
+        const got = styleColumns(px, choice, 8, count);
+        check(label, got === want, String(got));
+    }
+    check('the six choices fill rows of one, two or three', [1, 2, 3].every(c => CHOICES.length % c === 0));
+    w.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
