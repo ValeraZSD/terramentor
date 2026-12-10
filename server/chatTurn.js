@@ -25,9 +25,9 @@ import {
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { activeGenerations } from './creationRuns.js';
 import {
-    ATTACHMENTS_GUIDE, PICTURES_PER_REQUEST, chatModelSees, claimAttachments, conversationHasAttachments, endpointKey,
+    ATTACH_HINT, ATTACHMENTS_GUIDE, PICTURES_PER_REQUEST, chatModelKnownToSee, chatModelSees, claimAttachments, conversationHasAttachments, endpointKey,
     getAttachment, historyAttachmentNote, hotPictureMessages, openAttachmentTool, pictureFor, rememberPicturesRefused,
-    releaseAttachments, rowsByMessage, turnAttachmentsBlock,
+    releaseAttachments, rowsByMessage, turnAttachmentsBlock, warmChatVision,
 } from './chatAttachments.js';
 
 /** A request an endpoint refused BECAUSE it carried a picture. */
@@ -440,6 +440,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const contextPayload = buildTodayBriefingContext({
         decayDays: getGateConfig().decayDays,
         projectTool: ragTools.some(t => t.name === 'project_state') ? 'project_state' : '',
+        // Minutes actually studied, so a plan for "today" starts from the learner's real pace.
+        studyTime: true,
     });
     let { system, user } = AI_PROMPTS.assistant(contextPayload, message, page.text || '', ragContext, getUiLanguage(), {
         web: hasWebTool(ragTools),
@@ -448,9 +450,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         model: { id: aiSettings.model },
         // The outline block needs a course's ids, which only project_state reads.
         outline: ragTools.some(t => t.name === 'project_state'),
+        calculator: ragTools.some(t => t.name === 'calculate_exact'),
     });
     // How to look at, point into and save a file — only for a conversation that has one.
     if (convHasFiles) system = `${system}\n\n${ATTACHMENTS_GUIDE}`;
+    // A model known to see is told it can ASK for a photo (of working done on
+    // paper, say). Known from a verdict already reached: the turn never waits
+    // on a probe for it (warmChatVision asks after the reply).
+    if (chatModelKnownToSee()) system = `${system}\n\n${ATTACH_HINT}`;
     // The volatile tail — the clock and what is running right now — goes after
     // everything a provider can cache, and is rebuilt for every turn. The turn
     // being answered is itself a running task, so it is left out of the list.
@@ -772,6 +779,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions };
     }
     const assistantMessageId = saveAssistant();
+    // After the reply, never before it: whether the model sees, for the next turn's photo hint.
+    warmChatVision();
     // `actions` beside `content`: both are the STORED turn, measured in the
     // same text (see finalActions).
     return { assistantMessageId, content: finalContent || null, actions: finalActions };

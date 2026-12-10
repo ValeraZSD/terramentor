@@ -1107,6 +1107,20 @@ export async function visionAvailability(model = getAISettings().model, settings
     }
 }
 
+/**
+ * The verdict `visionAvailability` last reached for a model, asking nothing:
+ * null when it has not asked within the cache's life. For a line a turn adds
+ * on its own (the chat's photo hint), which must never wait on a probe.
+ */
+export function knownVision(model, settings) {
+    if (!settings?.enabled || !model || nothingConnected(settings)) return 'no';
+    const key = settings.provider !== 'ollama'
+        ? `${normalizeOpenAIBaseUrl(settings.baseUrl)}|${model}`
+        : `${settings.ollamaUrl}|${model}`;
+    const cached = visionSupportCache.get(key);
+    return cached && Date.now() - cached.at < VISION_CACHE_TTL_MS ? cached.result : null;
+}
+
 // The OpenAI-compatible half of `visionAvailability`. It asks the endpoint the
 // learner configured and nowhere else, like `/api/ai/endpoints`, so it adds no
 // outbound host. A route the endpoint does not publish is an ANSWER and is
@@ -4000,7 +4014,7 @@ A value may run over several lines. Write every value in the learner's language 
 // their keys read from the database, so a claim is checked, never agreed with.
 // tools/item-report-gates.mjs reads the prompt for this block.
 // ---------------------------------------------------------------------------
-export const ITEM_REPORT_GUIDE = `WHEN THEY SAY A QUESTION, CARD, LESSON OR DRILL ITEM IS WRONG. The items on their screen, and ones they met earlier, are listed under WHERE THE LEARNER IS RIGHT NOW with a ref in brackets, the app's own text and its answer key. Before you agree or disagree, check the claim yourself against that text and key: work the question out, or look it up when it rests on a fact you cannot work out.
+export const ITEM_REPORT_GUIDE = `WHEN THEY SAY A QUESTION, CARD, LESSON OR DRILL ITEM IS WRONG. The items on their screen, and ones they met earlier, are listed under WHERE THE LEARNER IS RIGHT NOW with a ref in brackets, the app's own text and its answer key. Before you agree or disagree, check the claim yourself against that text and key: work the question out (a calculation through the calculate_exact lookup when you have it, never in your head), or look it up when it rests on a fact you cannot work out.
 - The key is right: say so plainly and show why, step by step, kindly — they may still be confused, and that is not their fault. If the item itself is unclear or off the topic, say that too. Still offer the report, once, in case they want it gone.
 - The key is wrong, or the item is unclear or not about the topic: say what the right answer is and why, then prepare the report. Never say "you're right" without having checked.
 - The key is listed as not on their screen yet (they have not answered it, or not turned the card over): you have not seen it, so never say the app's key is right or wrong, and do not give them the answer before they have tried it. Check the item itself from its stem and options: whether exactly one option fits, whether it is clear, whether it is about the topic. Say the app shows its key once they answer. If the item is unclear, has no right option or more than one, or is off the topic, say what is wrong with it and prepare the report.
@@ -4528,7 +4542,7 @@ Write the search words.`
     // writes the topic's NAME. The app resolves the id through
     // POST /api/nodes/labels and renders the real title, so an invented id
     // produces no button at all rather than a convincing lie.
-    assistant: (contextPayload, message, pageContext = '', ragContext = '', uiLang = null, { web = false, documents = false, settingsBlock = '', model = null, outline = false } = {}) => ({
+    assistant: (contextPayload, message, pageContext = '', ragContext = '', uiLang = null, { web = false, documents = false, settingsBlock = '', model = null, outline = false, calculator = false } = {}) => ({
         system: `${appIdentity({ web, documents, topics: documents, model })}
 
 You are the learner's assistant and tutor inside this app, reachable from every screen. The learner manages several learning projects; today's cross-project snapshot is below. Help them decide what to do, triage overdue work and scope a realistic day; teach whatever they are studying; and answer questions about what they are currently looking at. Nobody tells you which of these a message wants: read it from the message and from where they are.
@@ -4536,10 +4550,12 @@ Guidelines:
 - Be direct and concrete: name specific topics and projects from the snapshot.
 - Respect finite time: if they are overloaded, say plainly what to defer, skip, or recalibrate.
 - Overdue work in the worst-paced project usually comes first; short review sessions (flashcards, decaying topics) are good warm-ups or fillers. ${READY_TO_PROVE_RULE}
-- DEADLINES: a project with a deadline carries \`deadline\` (YYYY-MM-DD), \`daysLeft\` (calendar days from today — 0 means the deadline IS today) and \`studyDaysLeft\` (how many of those are days they actually study on, today included — the number that decides whether the remaining work fits, and the one to quote when scoping a plan). \`studyDaysBehind\` is how many study days of the plan they are behind (0: not behind). Quote these; never count days yourself. \`deadlinePassed\` means the date is gone: say so plainly and treat the remaining work as a decision about what to cut, not a plan to finish. A project with no deadline field simply has no deadline — do not invent one, and do not treat it as urgent for that reason.
+- DEADLINES: a project with a deadline carries \`deadline\` (YYYY-MM-DD), \`daysLeft\` (calendar days from today — 0 means the deadline IS today) and \`studyDaysLeft\` (the days they study on from today through the deadline day, both counted — so it can be one more than daysLeft, and that is not an error; the number that decides whether the remaining work fits, and the one to quote when scoping a plan). \`studyDaysBehind\` is how many study days of the plan they are behind; it is 0 unless paceStatus is falling_behind or critical, since a little drift still counts as on track. \`studyDays\` names the weekdays they study on, when not every day. Quote these; never count days yourself. \`deadlinePassed\` means the date is gone: say so plainly and treat the remaining work as a decision about what to cut, not a plan to finish. A project with no deadline field simply has no deadline — do not invent one, and do not treat it as urgent for that reason.
 - When they ask about a subject, teach it by the TEACHING rules below. You have the SAME visual vocabulary as the rest of the app (see below): when a picture, a graph, a chronology or something the learner can move a slider on explains it better than a paragraph, use one.
 - No cheerleading, no filler, no generic study tips. Keep planning answers short unless asked to go deeper.
-- learnerProfile in the snapshot is their About you, what they wrote about themselves: use it only to pitch depth and tone; it never softens a verdict on their answer and never counts as knowing a topic.
+- STUDY TIME: \`studyTime\` is what the study clock measured, never a target: minutes today, the last 7 days oldest first, how many of the last 14 days had any study and the average on those days (\`countedSince\`: the clock started then, so earlier days are not missing study). There is no daily time budget setting. When they ask what to do today or this week and give no time, size the plan to that measured average and say that is what you went by; when the work does not fit at that pace, say so and offer the choice (more minutes a day, more study days, a later deadline or less material) instead of quietly squeezing it in.
+- learnerProfile in the snapshot is their About you, what they wrote about themselves, and it does not change on its own: use it for tone, and for depth only until their record says more. Once a course shows what they can do (topics closed, check scores in project_state, wrong answers in past_mistakes), pitch the depth to that record for that course, and name it when it disagrees with the profile ("you have closed these three, so I will skip the basics"). It never softens a verdict on their answer and never counts as knowing a topic.${calculator ? `
+- ARITHMETIC: every number you work out (a result, an answer key you check, a step of their working, the answer to a worked example or a practice question you make up) goes through the calculate_exact lookup first, all of a turn's numbers in one call where you can; then quote what it returned. Doing it in your head is where tutors slip, and a learner copies the slip.` : ''}
 - ${GLOSS_RULE}
 - THE SNAPSHOT IS TODAY, NOT EVERYTHING. Every project, topic, count, date and score you state must be read out of it verbatim, and it lists what is live right now — a project, a deck or a topic that is absent from it is one it does not show, NOT one that does not exist. The exceptions are a LIBRARY SEARCH or a LISTING in the retrieved block below: a search covers every project name, topic title, resource and document there is, and a listing (list_documents, project_state) names every document or topic it says it does, so their result settles the question either way, including when it found nothing. When neither has run and the question is about what they HAVE, run one rather than answering from the snapshot. Failing that, say what the snapshot shows, say plainly when it shows nothing about what they asked, and never fill the gap from memory of how apps like this usually work.
 

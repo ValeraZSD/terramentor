@@ -35,7 +35,8 @@ import vaultStorage from './vaultStorage.js';
 import { extractText } from './extract.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { logActivity } from './activityLog.js';
-import { getAISettings, visionAvailability } from './ai.js';
+import { getAISettings, knownVision, visionAvailability } from './ai.js';
+import { wireOf } from './aiWire.js';
 import { firstChoice } from './aiJobs.js';
 import { freeVaultBlobs } from './vaultBlobs.js';
 import { promptTitle } from './citations.js';
@@ -311,6 +312,33 @@ export async function chatModelSees() {
     return (await visionAvailability(s.model, s)) !== 'no';
 }
 
+/**
+ * Is the chat model KNOWN to see pictures, asking nothing now? Only a verdict a
+ * probe already reached counts: 'yes' (Ollama's capabilities) or 'listed'
+ * (OpenRouter's catalogue). 'maybe' is not enough for the photo hint: a
+ * text-only model on a local engine is 'maybe', and told it can see, it would
+ * ask the learner for photos it cannot read.
+ */
+export function chatModelKnownToSee() {
+    const s = firstChoice('conversation');
+    if (s.unavailable || !s.enabled || !s.model || picturesRefused.has(endpointKey(s))) return false;
+    const verdict = knownVision(s.model, s);
+    return verdict === 'yes' || verdict === 'listed';
+}
+
+/**
+ * Ask in the background whether the chat model sees, so the next turn knows
+ * (`chatModelKnownToSee`). Only of the two that publish it, Ollama and
+ * OpenRouter, as the per-job screen does; a turn never waits on it.
+ */
+export function warmChatVision() {
+    const s = firstChoice('conversation');
+    if (s.unavailable || !s.enabled || !s.model || knownVision(s.model, s) !== null) return;
+    const wire = wireOf(s);
+    if (wire !== 'ollama' && wire !== 'openrouter') return;
+    visionAvailability(s.model, s).catch(() => { /* a failed probe is asked again next turn */ });
+}
+
 /** A picture as the model is sent it: `{ mime, base64 }`, or null. */
 export function pictureFor(row) {
     if (!isPicture(row) || row.file_size > PICTURE_TO_MODEL_MAX_BYTES) return null;
@@ -394,6 +422,13 @@ export function hotPictureMessages(historyIds, filesOf, room) {
     }
     return hot;
 }
+
+/**
+ * What a model that sees is told in every conversation: the learner can send
+ * it a photo. Without it, a tutor asked to check work done on paper only ever
+ * hears a retelling of it — it never thinks to ask for the page itself.
+ */
+export const ATTACH_HINT = `PHOTOS FROM THE LEARNER. The learner can attach a photo or a file with the + beside the message box, and you see a photo they attach. When seeing their own work would help (working written on paper, a sketch or graph they drew, a past-paper question with a figure, a page of a document whose figure its text leaves out), ask them once to take a photo of it and attach it, then check it step by step and name the first line that goes wrong. Never claim to see something they have not attached.`;
 
 /** The rules a conversation with files is given, once, in the system prompt. */
 export const ATTACHMENTS_GUIDE = `FILES THE LEARNER ATTACHED. A picture attached to a message is shown to you with it: look at it and answer from what you see, as you would from their words. Pictures from older messages are not sent again; their history line names them, and open_attachment brings any file of this conversation back (a picture to look at, a document's text a part at a time) — use it when a question is about an older file, never guess from the name.
