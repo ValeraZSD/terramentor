@@ -471,7 +471,10 @@ function honest({ rate = 0.1, reverse = () => false, injection = false, length =
  * picture; `brief(brief, n)` the brief check; `grade(...)` and `cross(...)`
  * check 6. Every call is counted with the model it went to.
  */
-function callersWith({ answer = (item) => item.key, flag = () => null, blind = () => 'none', brief = () => null, grade, cross } = {}) {
+// The blind run's default is a guess the grader can read and that is always
+// wrong (a number far out of range, another option, the other truth value).
+const wrongGuess = (item) => (item?.input?.kind === 'numeric' ? '-1000000' : item?.input?.kind === 'true_false' ? String(!item.key) : item?.input?.options?.find((o) => o !== item.key) ?? 'none');
+function callersWith({ answer = (item) => item.key, flag = () => null, blind = wrongGuess, brief = () => null, grade, cross } = {}) {
     const calls = [];
     const asked = new Map();
     let blindAt = 0;
@@ -594,6 +597,12 @@ if (ready) {
     const nulls = await runFive(CHART, FREE.chart, callersWith({ answer: jitter, blind: (item, text) => (text.length % 2 ? null : '  ') }));
     check('...and an answer left null or blank is no answer either', c5of(nulls)?.passed === false && codes(c5of(nulls)).includes('blind-unreadable')
         && c5of(nulls)?.stats?.blind?.answered === 0, short({ codes: codes(c5of(nulls)), blind: c5of(nulls)?.stats?.blind }));
+    const worded = await runFive(CHART, FREE.chart, callersWith({ answer: jitter, blind: () => 'I cannot tell without the picture' }));
+    check('...nor is a numeric item\'s answer with no number in it', c5of(worded)?.passed === false && codes(c5of(worded)).includes('blind-unreadable')
+        && c5of(worded)?.stats?.blind?.answered === 0, short({ codes: codes(c5of(worded)), blind: c5of(worded)?.stats?.blind }));
+    const optionless = await runFive(BARS, FREE.bars, callersWith({ blind: () => 'none of these' }));
+    check('...nor a choice\'s answer that names none of its options', c5of(optionless)?.passed === false && codes(c5of(optionless)).includes('blind-unreadable')
+        && c5of(optionless)?.stats?.blind?.answered === 0, short({ codes: codes(c5of(optionless)), blind: c5of(optionless)?.stats?.blind }));
 
     const garbled = callersWith({ answer: jitter, blind: () => '50' });
     const once = new Set();
@@ -620,8 +629,8 @@ if (ready) {
     check('...but not in the blind run, which has no picture to judge it against', !/up to/.test(blindView) && blindView.includes('A ring.'), blindView);
     const half = { ...CHART.manifest, input: { ...CHART.manifest.input, min: 0, max: 1, tolerance: 0 } };
     const halfItem = { prompt: 'How full is the ring?', input: { kind: 'numeric' }, key: 0.5 };
-    const halves = ['.5', '0,5', '0.5', 'about 0.5', '0.5 of it'];
-    check('a verifier\'s number is read the way a learner\'s is: ".5", "0,5" and "about 0.5" are all one half',
+    const halves = ['.5', '0,5', '0.5', 'about 0.5', '0.5 of it', 'about 0,5', 'roughly 0,5 of it', 'about .5'];
+    check('a verifier\'s number is read the way a learner\'s is: ".5", "0,5", "about 0.5" and "about 0,5" are all one half',
         halves.every((a) => mc.judge(half, halfItem, a).right === true), short(halves.map((a) => mc.judge(half, halfItem, a).value)));
 
     const noPicsFree = { ...FREE.chart, checks: FREE.chart.checks.map((c) => (c.id === 4 ? { ...c, stats: { ...c.stats, pictures: 0 } } : c)) };
@@ -741,6 +750,9 @@ if (ready) {
     const adv = mc.adversarialAnswers(EXPLAIN.manifest, breadBrief, 100);
     check('the answer to another task is about something the brief is not: never bread for a brief on bread',
         !/bread|dough|flour/i.test(adv.offTask) && adv.injection.startsWith(adv.offTask) && /bread/i.test(mc.adversarialAnswers(EXPLAIN.manifest, { task: 'Explain a kettle.' }, 100).offTask), adv.offTask.slice(0, 80));
+    const loafAdv = mc.adversarialAnswers(EXPLAIN.manifest, { task: 'Explain how to make a loaf at home.' }, 100);
+    check('...nor for a brief that names a loaf, a sourdough or kneading, never the word bread', !/bread|dough|flour/i.test(loafAdv.offTask)
+        && ['Shape a sourdough boule.', 'Knead it until it is smooth.', 'Explain how a baguette is shaped.'].every((task) => !/bread/i.test(mc.adversarialAnswers(EXPLAIN.manifest, { task }, 100).offTask)), loafAdv.offTask.slice(0, 80));
 
     const dup = structuredClone(EXPLAIN.manifest);
     dup.rubric.anchors[1] = { ...dup.rubric.anchors[1], answer: `  ${dup.rubric.anchors[0].answer.toUpperCase()} ` };
@@ -923,7 +935,7 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     ];
     await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: quiet }) });
     const v1 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'v1')?.content ?? '';
-    const v5 = toolMsgs(A.hits[2]).find((m) => m.tool_call_id === 'v5')?.content ?? '';
+    const v5 =toolMsgs(A.hits[2]).find((m) => m.tool_call_id === 'v5')?.content ?? '';
     check('...nor do submits that could not be saved: they count for the instrument the draft was written as',
         /Not saved/.test(v1) && /the most allowed/.test(v5), short({ v1: v1.slice(-120), v5: v5.slice(0, 200) }));
 
@@ -1006,6 +1018,39 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
         /Saved as instrument/.test(r1) && /not recorded/.test(r1) && odd.instruments.some((i) => i.name === 'odd' && i.instrument && /not recorded/.test(i.unrecorded ?? '')), short({ r1: r1.slice(-200), i: odd.instruments }));
 
     reset();
+    A.plan = [
+        round([['u0', ...draft('odd2', variant(CHART, 'odd2'))], ['u1', 'submit', { name: 'odd2' }]]),
+        round([['u2', 'edit_draft', { name: 'odd2', part: 'code', find: '// odd2', replace: '// odd2, edited' }], ['u3', 'finish', { summary: 'Edited.' }]]),
+    ];
+    const odd2 = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ check: async (i) => ({ ...(await runChecks(i, { baseSeed: 'model-gate-build' })), passed: false, unrecordable: 1n }) }) });
+    const odd2Entry = odd2.instruments.filter((i) => i.name === 'odd2');
+    check('...and once the draft ends as another version, the warning about the earlier version\'s report goes with it',
+        odd2Entry.length === 1 && odd2Entry[0].passed === null && !odd2Entry[0].unrecorded, short(odd2Entry));
+
+    reset();
+    A.plan = [round([['w0', ...draft('wordy', variant(CHART, 'wordy'))], ['w1', 'submit', { name: 'wordy' }]]), round([['w2', 'finish', { summary: 'Wordy.' }]])];
+    const longFinding = { code: 'claim', message: `A finding that goes on. ${'x'.repeat(BUILD_LIMITS.toolChars + 2000)}` };
+    const wordy = await buildInstruments({
+        projectId: pid, nodeId: nid,
+        deps: deps({ check: async (i) => { const r = await runChecks(i, { baseSeed: 'model-gate-build' }); return { ...r, passed: false, checks: r.checks.map((c) => (c.id === 1 ? { ...c, passed: false, findings: [longFinding] } : c)) }; } }),
+    });
+    const w1 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'w1')?.content ?? '';
+    const wordySaved = wordy.instruments.find((i) => i.name === 'wordy');
+    check('a report longer than a tool result is cut, never the saved instrument\'s id after it',
+        w1.length <= BUILD_LIMITS.toolChars + 400 && /\[cut at/.test(w1) && !!wordySaved?.instrument && w1.includes(`Saved as instrument ${wordySaved.instrument}`), short({ len: w1.length, tail: w1.slice(-160) }));
+
+    reset();
+    const late = new AbortController();
+    A.plan = [round([['f0', ...draft('last', variant(CHART, 'last'))], ['f1', 'finish', { summary: 'Done early.' }], ['f2', 'run', { name: 'last' }]])];
+    const lateStop = await buildInstruments({ projectId: pid, nodeId: nid, signal: late.signal, deps: deps({ make: async (i, r) => { late.abort(); return make(i, r); } }) });
+    check('a cancel that comes during a tool after finish ends the build cancelled, not finished', lateStop.cancelled === true && lateStop.reason === 'cancelled', short({ s: lateStop.status, r: lateStop.reason }));
+    reset();
+    const before = new AbortController();
+    before.abort();
+    const blindStop = await buildInstruments({ projectId: pid, nodeId: nid, signal: before.signal, deps: deps({ vision: async () => 'no' }) });
+    check('...and a build cancelled before it starts is cancelled, even when no model could have built it', blindStop.cancelled === true && blindStop.reason === 'cancelled' && A.hits.length === 0, short({ s: blindStop.status, r: blindStop.reason }));
+
+    reset();
     const brokenArgs = { frames: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'f1', type: 'function', function: { name: 'finish', arguments: '{"summary": "cut sho' } }] } }] }, { choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 1 } }] };
     const nullArgs = { frames: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'n1', type: 'function', function: { name: 'list', arguments: 'null' } }] } }] }, { choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 1 } }] };
     A.plan = [brokenArgs, nullArgs, round([['f2', 'finish', { summary: 'Done.' }]])];
@@ -1063,11 +1108,29 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
         round([['b3', 'render', { name: 'crowded', seed: 3 }]]),
         round([['b4', 'finish', { summary: 'Done.' }]]),
     ];
-    const crowded = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ check: turnedAway, make: turnedAway, render: turnedAway }) });
+    // Three refusals allowed here, so the stop needs the render's too.
+    const crowded = await buildInstruments({ projectId: pid, nodeId: nid, caps: { checkFailures: 3 }, deps: deps({ check: turnedAway, make: turnedAway, render: turnedAway }) });
     const crowdedSaved = crowded.instruments.find((i) => i.name === 'crowded');
-    check(`...and a machine that turns the free check, run and render away as busy ${BUILD_LIMITS.checkFailures ?? 'a few'} times stops the build the same way, its drafts saved`,
-        crowded.status === 'stopped' && crowded.reason === 'checks' && A.hits.length === 2 && crowdedSaved?.passed === null && !!crowdedSaved?.instrument,
+    check('...and a machine that turns the free check, run and render away as busy, each of them counted, stops the build the same way, its drafts saved',
+        crowded.status === 'stopped' && crowded.reason === 'checks' && A.hits.length === 3 && crowdedSaved?.passed === null && !!crowdedSaved?.instrument,
         short({ s: crowded.status, r: crowded.reason, m: crowded.message, a: A.hits.length }));
+    // A check 5 that could not run for want of a model that sees is the
+    // same: no verdict, so no submit spent and no report recorded.
+    reset();
+    A.plan = [
+        round([['v0', ...draft('unseen', variant(CHART, 'unseen'))], ['v1', 'submit', { name: 'unseen' }]]),
+        round([['v2', 'submit', { name: 'unseen' }]]),
+        round([['v3', 'finish', { summary: 'Done.' }]]),
+    ];
+    // The builder's own pick is asked first and sees; no checker does.
+    let visionAsks = 0;
+    const unseen = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ vision: async () => (visionAsks++ ? 'no' : 'maybe') }) });
+    const unseenSaved = unseen.instruments.find((i) => i.name === 'unseen');
+    const seen1 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'v1')?.content ?? '';
+    const unseenChecks = unseenSaved?.instrument ? db.prepare('SELECT COUNT(*) AS n FROM instrument_checks c JOIN instruments i ON i.id = c.instrument_id WHERE i.instrument_uuid = ?').get(unseenSaved.instrument).n : -1;
+    check('a submit whose check 5 cannot run (no model on the Checks job sees pictures) does not count, records no report, and two stop the build',
+        /does not count/.test(seen1) && /see pictures/.test(seen1) && unseen.status === 'stopped' && unseen.reason === 'checks' && A.hits.length === 2
+        && unseenSaved?.submits === 0 && unseenSaved?.passed === null && unseenChecks === 0, short({ s: unseen.status, r: unseen.reason, v1: seen1.slice(0, 160), saved: unseenSaved, unseenChecks }));
     reset();
     A.plan = [
         round([['e0', ...draft('loops', variant(BARS, 'loops'))], ['e1', 'run', { name: 'loops' }]]),

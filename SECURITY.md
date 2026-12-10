@@ -628,8 +628,9 @@ different cases, covered with the other limits under "What is NOT protected".
   (`modelChecks.js`). Both use the app's own model calls on the Courses and Checks jobs, to the
   connections already set up, so they add no outbound host. The builder's tools write drafts,
   run and draw them through the same child process, and save them to the course; none of them
-  writes or changes a check or reads a file, and the code they run has no network. Only `submit`
-  makes calls, the checking models' calls described here. A build has its own caps on
+  changes what a check does or reads a file, and the code they run has no network. Only `submit`
+  makes calls, the checking models' calls described here, and it records the report the checks
+  wrote, as they wrote it. A build has its own caps on
   rounds and tokens, stays on the model it started with, and stops with its drafts saved when
   a call would go to another one. The checking models see what a learner would (the question,
   the options, the PNG the runner drew, a session's brief) or a rubric and answers to grade,

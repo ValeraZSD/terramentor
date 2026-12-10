@@ -134,6 +134,9 @@ export const BUILD_TOOLS = Object.freeze([
 // ---- results the model reads ------------------------------------------------------------------
 
 const clip = (text, max = BUILD_LIMITS.toolChars) => (text.length > max ? `${text.slice(0, max)}\n[cut at ${max} characters]` : text);
+// A report and what became of its submit: the report is cut to fit, never
+// the line after it (the saved id the model's next call may name).
+const afterReport = (report, tail) => `${clip(reportText(report), Math.max(1000, BUILD_LIMITS.toolChars - tail.length - 40))}\n${tail}`;
 
 /** A check report as the model reads it: each check, its findings and its numbers. */
 export function reportText(report) {
@@ -209,7 +212,12 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
     const limits = { ...BUILD_LIMITS, ...caps };
     const tally = deps.tally ?? usageTally();
     const run = { check: deps.check ?? checkInstrument, make: deps.make ?? makeItems, render: deps.render ?? renderItems };
+    // A build cancelled before or while its model is picked is cancelled,
+    // whatever the pick would have said.
+    const cancelledEarly = () => ({ status: 'stopped', reason: 'cancelled', message: 'The build was cancelled.', cancelled: true, model: null, rounds: 0, instruments: [], usage: tally.byModel() });
+    if (signal?.aborted) return cancelledEarly();
     const picked = await builderModel({ vision: deps.vision });
+    if (signal?.aborted) return cancelledEarly();
     if (picked.refusal) return { status: 'stopped', reason: 'model', message: picked.refusal, model: null, rounds: 0, instruments: [], usage: tally.byModel() };
     const start = picked.settings;
     const pin = (chain) => chain.filter((s) => entryKey(s) === entryKey(start));
@@ -351,6 +359,10 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             try {
                 const free = await run.check(instrumentOf(d));
                 full = free.passed ? await modelChecks(d, free) : await runModelChecks(instrumentOf(d), free, {});
+                // A check that could not run for want of a model (none on the
+                // Checks job sees pictures) gave no verdict either.
+                const blocked = full.checks.find((c) => c.skipped && c.blocking);
+                if (blocked) throw new Error(blocked.reason);
             } catch (e) {
                 // A check that could not run is not the instrument's failure,
                 // but a build does not keep paying for rounds against checks
@@ -370,7 +382,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             try {
                 row = saveDraft(d);
             } catch (e) {
-                return clip(`${reportText(full)}\nNot saved: ${e?.message || e} (submit ${d.submits} of ${limits.submitsPerInstrument}).`);
+                return afterReport(full, `Not saved: ${e?.message || e} (submit ${d.submits} of ${limits.submitsPerInstrument}).`);
             }
             submitted.set(row.instrument_uuid, Math.max(submitted.get(row.instrument_uuid) ?? 0, d.submits));
             // The instrument is saved either way; a report the database would
@@ -384,7 +396,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits, ...(unrecorded ? { unrecorded } : {}) };
             if (entry) { delete entry.unrecorded; Object.assign(entry, info); } else saved.push(info);
             emit({ instrument: info });
-            return clip(`${reportText(full)}\nSaved as instrument ${row.instrument_uuid} (submit ${d.submits} of ${limits.submitsPerInstrument}).${unrecorded ? ` ${unrecorded}` : ''}`);
+            return afterReport(full, `Saved as instrument ${row.instrument_uuid} (submit ${d.submits} of ${limits.submitsPerInstrument}).${unrecorded ? ` ${unrecorded}` : ''}`);
         },
         async list() {
             const rows = db.prepare(`SELECT i.instrument_uuid, i.version, i.kind, i.manifest, i.node_id,
@@ -426,6 +438,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 const last = db.prepare('SELECT passed FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1').get(row.id);
                 const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: last ? last.passed === 1 : null, submits: Math.max(d.submits, submitted.get(row.instrument_uuid) ?? 0) };
                 const entry = saved.find((s) => s.instrument === row.instrument_uuid);
+                // A warning about an earlier version's report is not about this one.
+                if (entry && entry.version !== info.version) delete entry.unrecorded;
                 if (entry) Object.assign(entry, info); else saved.push(info);
             } catch (e) {
                 // One entry per instrument: a submitted one keeps the version
@@ -507,7 +521,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             if (images.length) {
                 msgs.push({ role: 'user', content: images.map((i) => `The ${i.theme} theme.`).join(' '), images: images.map(({ mime, base64 }) => ({ mime, base64 })) });
             }
-            if (finished) return stopWith(null, null);
+            // A cancel that came during a tool after finish still wins.
+            if (finished) return signal?.aborted ? stopWith('cancelled', 'The build was cancelled.') : stopWith(null, null);
         }
     } catch (err) {
         if (signal?.aborted) return stopWith('cancelled', 'The build was cancelled.');

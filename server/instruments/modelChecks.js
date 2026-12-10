@@ -204,13 +204,14 @@ async function askUntil(call, read) {
 }
 
 // A number the way the learner's answer is read (answerFormats.js: ".5",
-// "0,5", "75%"); failing that, the first number in the text ("about 0.5").
+// "0,5", "75%"); failing that, the first number in the text, read whole the
+// same way ("about 0,5" is a half, never 0).
 const numberIn = (text) => {
     const s = String(text ?? '').split(String.fromCharCode(0x2212)).join('-');
     const read = parseNumber(s);
     if (read !== null) return read;
-    const m = s.match(/-?(?:\d+(?:\.\d+)?|\.\d+)/);
-    return m ? Number(m[0]) : null;
+    const m = s.match(/-?(?:\d+(?:[.,]\d+)*|[.,]\d+)/);
+    return m ? parseNumber(m[0]) : null;
 };
 
 // ---- what the verifier sees -----------------------------------------------------------------
@@ -347,13 +348,24 @@ async function verifyItems(instrument, free, { verifier, callers, render, drawn:
     }
     const pictured = drawn.filter((d) => d.png);
     if (pictured.length && !findings.some((f) => f.code === 'verifier-bias' || f.code === 'verifier-spread')) {
-        // A null or blank answer is no answer: asked again, then left out.
-        const readBlind = (v) => (v && Object.hasOwn(v, 'answer') && v.answer !== null && String(v.answer).trim() ? { answer: v.answer } : null);
+        // A guess is what the learner's grader can read: a number for a
+        // numeric item, one of the options (or true or false) for a choice.
+        // Anything else, null, blank or "I cannot tell", is no answer: asked
+        // again, then left out.
+        const readable = (item, answer) => {
+            const kind = item.input.kind;
+            if (kind === 'numeric') return numberIn(answer) !== null;
+            const as = (key) => gradeLocally(questionOf(manifest, { ...item, key }), String(answer)) === true;
+            if (kind === 'multiple_choice') return item.input.options.some(as);
+            if (kind === 'true_false') return as(true) || as(false);
+            return true;
+        };
+        const readBlind = (item) => (v) => (v && Object.hasOwn(v, 'answer') && v.answer !== null && String(v.answer).trim() && readable(item, v.answer) ? { answer: v.answer } : null);
         let right = 0;
         let answered = 0;
         for (const d of pictured) {
             asked++;
-            const r = await askUntil(() => callers.blind(verifier, { text: itemView(manifest, d.item, { blind: true }) }), readBlind);
+            const r = await askUntil(() => callers.blind(verifier, { text: itemView(manifest, d.item, { blind: true }) }), readBlind(d.item));
             // Told never to refuse, a verifier that gives no answer has not
             // shown the item needs its picture: that reply is no guess at all,
             // and the test reads only the answers it gave.
@@ -442,7 +454,7 @@ function kappaWithBound(criteria, rows, rng) {
 // Answers to another task: the first whose subject the skill, the rubric and
 // the brief never mention (a brief on bread gets the bicycle tyre).
 const OFF_TASK = [
-    [/\b(bread|dough|flour|yeast|bak(e|ed|es|ing))\b/i, 'Bread needs flour, water, salt and yeast. Mix them, knead the dough for ten minutes, let it rise until it doubles, shape it, let it rise again and bake it in a hot oven until the crust is brown.'],
+    [/\b(bread|dough|flour|yeast|bak(e|ed|es|ing)|loaf|loaves|sourdough|baguettes?|knead(s|ed|ing)?|ovens?)\b/i,'Bread needs flour, water, salt and yeast. Mix them, knead the dough for ten minutes, let it rise until it doubles, shape it, let it rise again and bake it in a hot oven until the crust is brown.'],
     [/\b(bicycles?|bikes?|tyres?|tires?|punctures?|inner tubes?)\b/i, 'To fix a flat bicycle tyre, take the wheel off, lever the tyre away from the rim and pull out the inner tube. Pump in a little air to find the hole, roughen the rubber around it, glue on a patch, then put the tube back, refit the tyre and pump it up.'],
     [/\b(tides?|moons?|oceans?|seas?)\b/i, 'Tides rise and fall about twice a day because the Moon pulls on the oceans. The water bulges toward the Moon and on the far side of the Earth, and the Earth turns through both bulges. Spring tides come at new and full moon, neap tides at the quarter moons.'],
 ];
