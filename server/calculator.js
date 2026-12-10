@@ -48,8 +48,12 @@ const MAX_ROOTS = 12;
 const SIG = 15;
 /** Tree nodes one calculation may evaluate, every statement and solve together; a factorial counts its factors. */
 const MAX_STEPS = 3_000_000;
-/** |left - right| this small against the size of the numbers in play is zero, to rounding. */
-const ZERO_TOL = 1e-12;
+/** |left - right| this small against the size of the numbers in play is zero, to rounding (about 200 units in the last place). */
+const ZERO_TOL = 5e-14;
+/** Two rounded results agree to about 12 significant digits... */
+const REL_TOL = 1e-12;
+/** ...plus what a cancellation leaves of the largest number it subtracted: 1e10 + sqrt(2) - 1e10 is off by 4e-7. */
+const CANCEL_TOL = 1e-13;
 const GOLD = (Math.sqrt(5) - 1) / 2;
 
 class CalcError extends Error {}
@@ -105,7 +109,20 @@ function bigRatio(n, d) {
     const a = part(n), b = part(d);
     return (n < 0n ? -1 : 1) * (a.m / b.m) * 10 ** (a.e - b.e);
 }
-const num = (v) => (isRat(v) ? bigRatio(v.n, v.d) : v.f);
+/**
+ * Each exact value's float, worked out once: a solve meets the same folded
+ * constant at every point, and (10^1400 + 1)/10^1400 is two 1,400-digit
+ * conversions each time.
+ */
+const floats = new WeakMap();
+function num(v) {
+    if (!isRat(v)) return v.f;
+    let f = floats.get(v);
+    if (f === undefined) { f = bigRatio(v.n, v.d); floats.set(v, f); }
+    return f;
+}
+/** A float's own rounding plus a cancellation's, for a rounded value that should be whole or zero. */
+const roundingOf = (f) => REL_TOL * Math.abs(f) + CANCEL_TOL * cancelScale;
 
 /** The natural log of a positive value; an exact one from its digits, so ln(1000!) needs no float that overflows. */
 function lnOf(v) {
@@ -211,27 +228,34 @@ function intPow(a, e) {
     return rat(a.n ** e, a.d ** e);
 }
 
+/** |a|^p as a float; through logarithms when |a| is past what a float holds, so (10^401)^(1/2) is 3.16e200. */
+function magPow(a, p) {
+    const x = Math.abs(num(a));
+    if (Number.isFinite(x) && x !== 0) return x ** p;
+    return Math.exp(lnOf(isRat(a) ? { n: babs(a.n), d: a.d } : flt(x)) * p);
+}
+
 function pow(a, b) {
     if (isRat(a) && isInt(b)) return intPow(a, b.n);
     const negative = sgn(a) < 0;
     if (!sgn(a) && sgn(b) < 0) fail('division by zero (zero to a negative power)');
-    if (isRat(b) && b.d <= 64n) {
+    if (isRat(b)) {
         // A rational power p/q: exact when the q-th roots are whole.
-        const q = Number(b.d);
-        if (negative && q % 2 === 0) fail('not a real number (an even root of a negative number)');
-        if (isRat(a)) {
+        if (negative && b.d % 2n === 0n) fail('not a real number (an even root of a negative number)');
+        if (isRat(a) && b.d <= 64n) {
+            const q = Number(b.d);
             const rn = exactRoot(babs(a.n), q), rd = exactRoot(a.d, q);
             if (rn !== null && rd !== null) return intPow(rat(negative ? -rn : rn, rd), b.n);
         }
         // An odd root of a negative number is real ((-8)^(1/3) is -2, not NaN),
         // for an exact base and for the solver's floating-point unknown alike.
         if (negative) {
-            const size = Math.abs(num(a)) ** num(b);
+            const size = magPow(a, num(b));
             return nonzero(b.n % 2n === 0n ? size : -size);
         }
     }
-    const r = num(a) ** num(b);
-    return sgn(a) ? nonzero(r) : settle(r);
+    if (!sgn(a)) return settle(0 ** num(b));
+    return nonzero(negative ? num(a) ** num(b) : magPow(a, num(b)));
 }
 
 function factorial(a) {
@@ -249,7 +273,13 @@ function wholeArg(v, what) {
 }
 
 function floorRat(v) {
-    if (!isRat(v)) return settle(Math.floor(v.f));
+    if (!isRat(v)) {
+        // A rounded value a hair from a whole number is that number:
+        // ln(16)/ln(2) is 4.000000000000001 and sqrt(3)^2 is 2.9999999999999996,
+        // whose ceiling and floor are 4 and 3, never 5 and 2.
+        const k = Math.round(v.f);
+        return settle(Math.abs(v.f - k) <= roundingOf(v.f) ? k : Math.floor(v.f));
+    }
     let q = v.n / v.d;
     if (v.n < 0n && q * v.d !== v.n) q -= 1n;
     return rat(q);
@@ -289,23 +319,31 @@ function sqrtOf(x) {
 /** A function of floats; `atZero` is its exact value at an exact 0 (sin(0) is 0, cos(0) is 1, never "≈"). */
 const real = (fn, atZero) => (...args) => (atZero && isRat(args[0]) && args[0].n === 0n ? atZero : settle(fn(...args.map(num))));
 /**
- * Rounding noise where the true value is zero: sin(pi) is 1.2e-16. Only for an
- * argument that is not itself tiny, so sin(1e-15) stays 1e-15.
+ * Rounding noise where the true value is zero: sin(pi) is 1.2e-16, pi being
+ * rounded. Only for a rounded angle that is not itself tiny, so sin(1e-15)
+ * stays 1e-15; the sine or cosine of an exact number other than 0 is never 0,
+ * and neither is one at a point the solver tries, which is exactly that point.
  */
-const noise = (r, x) => Math.abs(r) < 1e-14 * Math.max(1, Math.abs(x)) && Math.abs(x) >= 1e-6;
+const noise = (r, v, x) => !isRat(v) && !v.point && Math.abs(r) < 1e-14 * Math.max(1, Math.abs(x)) && Math.abs(x) >= 1e-6;
+/** A rounded angle past 1e14 is off by more than 0.01 before its sine is taken: refused, never "≈ 0". */
+function angleOf(v) {
+    const x = num(v);
+    if (!isRat(v) && !v.point && Math.abs(x) >= 1e14) fail('a rounded angle of 1e14 or more has no reliable sine or cosine (its own rounding is more than 0.01)');
+    return x;
+}
 const trig = (fn, atZero) => (v) => {
     if (atZero && isRat(v) && v.n === 0n) return atZero;
-    const x = num(v), r = fn(x);
-    return settle(noise(r, x) ? 0 : r);
+    const x = angleOf(v), r = fn(x);
+    return settle(noise(r, v, x) ? 0 : r);
 };
 /** tan, cot, sec and csc are not defined where their divisor is zero: say so, never print 1.6e16. */
 const undefinedAt = (fn, what) => (v) => {
-    const x = num(v);
+    const x = angleOf(v);
     if (x === 0 && (fn === 'cot' || fn === 'csc')) fail(`${fn} is not defined at ${what}`);
     const divisor = fn === 'tan' || fn === 'sec' ? Math.cos(x) : Math.sin(x);
-    if (noise(divisor, x)) fail(`${fn} is not defined at ${what}`);
+    if (divisor === 0 || noise(divisor, v, x)) fail(`${fn} is not defined at ${what}`);
     if (fn === 'tan') return trig(Math.tan, ZERO)(v);
-    if (fn === 'cot') { const c = Math.cos(x); return settle(noise(c, x) ? 0 : c / divisor); }
+    if (fn === 'cot') { const c = Math.cos(x); return settle(noise(c, v, x) ? 0 : c / divisor); }
     return settle(1 / divisor);
 };
 
@@ -318,7 +356,8 @@ const FUNCTIONS = {
         return pow(x, rat(1n, n.n));
     }],
     abs: [1, 1, (x) => (sgn(x) < 0 ? neg(x) : x)],
-    sign: [1, 1, (x) => rat(BigInt(sgn(x)))],
+    // sqrt(2)^2 - 2 is 4e-16 by rounding alone: its sign is ≈ 0, not 1.
+    sign: [1, 1, (x) => (!isRat(x) && Math.abs(x.f) <= CANCEL_TOL * cancelScale ? flt(0) : rat(BigInt(sgn(x))))],
     // e^x is never 0: one that rounds to 0 is too small to represent, said.
     exp: [1, 1, (x) => (isRat(x) && x.n === 0n ? ONE : nonzero(Math.exp(num(x))))],
     ln: [1, 1, (x) => logBase(x, flt(Math.E))],
@@ -398,7 +437,7 @@ export function normalizeInput(text) {
         .replace(/\\left|\\right|\\,|\\;|\\!|\\quad/g, ' ')
         .replace(/\\(?:cdot|times)/g, '*')
         .replace(/\\div/g, '/')
-        .replace(/\\neq?\b/g, '!=')
+        .replace(/\\neq?\b/g, ' != ')
         .replace(/\\pi\b/g, 'pi')
         .replace(/\\(ln|log|sin|cos|tan|exp|sqrt|arcsin|arccos|arctan|sinh|cosh|tanh)\b/g, '$1');
     // \frac{a}{b} and \sqrt{a}, innermost first so nested ones resolve.
@@ -413,7 +452,7 @@ export function normalizeInput(text) {
         .replace(/[×·⋅∙]/g, '*')
         .replace(/÷/g, '/')
         .replace(/[−–]/g, '-')
-        .replace(/≠/g, '!=')
+        .replace(/≠/g, ' != ')
         .replace(/π/g, 'pi')
         .replace(/√/g, 'sqrt')
         .replace(/\*\*/g, '^')
@@ -692,15 +731,17 @@ export function formatValue(v) {
 /* ── equations ──────────────────────────────────────────────────────────── */
 
 /**
- * Two values equal: exactly when both are, else to about 9 significant digits
- * of the largest number in play, `scale` being what a cancellation subtracted.
- * No absolute floor: exp(-25) = 0 and sin(1e-10) = 0 are false, however small.
+ * Two values equal: exactly when both are, else to about 12 significant digits
+ * of the two, plus what rounding a cancellation (`scale`, the largest number
+ * it subtracted) can leave: 1e10 + sqrt(2) - 1e10 = sqrt(2) holds, and
+ * 1e10 + sqrt(2) - 1e10 = 5 does not. No absolute floor: exp(-25) = 0 and
+ * sin(1e-10) = 0 are false, however small.
  */
 function sameValue(a, b, scale = 0) {
     if (isRat(a) && isRat(b)) return a.n === b.n && a.d === b.d;
     const x = num(a), y = num(b);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-    return Math.abs(x - y) <= 1e-9 * Math.max(Math.abs(x), Math.abs(y), scale);
+    return Math.abs(x - y) <= REL_TOL * Math.max(Math.abs(x), Math.abs(y)) + CANCEL_TOL * scale;
 }
 
 /** The sweep's points: fine near zero, coarser far out, or even across a range given. */
@@ -743,7 +784,8 @@ function solve(leftTree, rightTree, name, env, range) {
     const left = fold(leftTree, name, env), right = fold(rightTree, name, env);
     const scope = new Map(env);
     const at = (x) => {
-        scope.set(name, flt(x));
+        // The point tried is exactly this float, not a rounding of another number.
+        scope.set(name, { f: x, point: true });
         cancelScale = 0;
         try {
             const l = num(evaluate(left, scope)), r = num(evaluate(right, scope));
@@ -771,6 +813,32 @@ function solve(leftTree, rightTree, name, env, range) {
             throw e;
         }
     };
+    /**
+     * A sign change narrowed onto a small fraction where a side is not
+     * defined: (x^2 - 4)/(x - 2) = 4 closes in on 2, where it has no value.
+     */
+    const holeAt = (x) => {
+        // Loosely: next to a hole the two sides are a cancellation, so the
+        // search can stop 1e-8 short of it on a rounded 0.
+        const frac = nearFraction(x, 1e-7);
+        // Close relative to x itself: a root at 1e-13 is no hole at 0.
+        if (!frac) return false;
+        const x0 = num(frac);
+        if (!(Math.abs(x0 - x) <= 1e-7 * Math.abs(x) || Math.abs(x) < 1e-15)) return false;
+        const exactScope = new Map(env);
+        exactScope.set(name, frac);
+        try {
+            evaluate(left, exactScope);
+            evaluate(right, exactScope);
+            return false;
+        } catch (e) {
+            if (!(e instanceof CalcError) || e instanceof BudgetError) throw e;
+        }
+        // Not defined at x0, and the two sides nearly agree just beside it: a
+        // hole. Beside a pole they run apart, and a root close to one stays.
+        const d = 1e-6 * Math.max(1, Math.abs(x0));
+        return [at(x0 - d), at(x0 + d)].every(v => v && Math.abs(v.f) <= 1e-4 * v.scale);
+    };
 
     const xs = sweepPoints(range);
     const values = xs.map(at);
@@ -780,13 +848,27 @@ function solve(leftTree, rightTree, name, env, range) {
     // misses in 200 are forgiven as rounding, and said.
     if (tried >= 100 && misses <= tried / 200) return { identity: { tried, misses, skipped: xs.length - tried } };
 
-    /** A root in [a, b] where f changes sign, or null for a pole (|f| does not get small there). */
+    /**
+     * A root in [a, b] where f changes sign, narrowed to the float, or null for
+     * a pole (|f| does not get small there) or a hole: (x^2 - 1)/(x - 1) = 2
+     * changes sign at 1 and is not defined there, so it has no solution.
+     */
     const bisect = (a, fa, b) => {
-        for (let k = 0; k < 200 && b - a > 1e-15 * Math.max(1, Math.abs(a)); k++) {
+        for (let k = 0; k < 200 && b - a > 4 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b)); k++) {
             const m = (a + b) / 2;
             if (m <= a || m >= b) break;
             const fm = at(m);
-            if (!fm) break;
+            if (!fm) {
+                // Not defined at m: the sign may change across that point
+                // alone. A root is only on a side whose own sign changes.
+                const step = (b - a) * 1e-6;
+                const l = at(m - step), r = at(m + step);
+                if (l?.f === 0) return m - step;
+                if (r?.f === 0) return m + step;
+                if (l && Math.sign(l.f) !== Math.sign(fa)) { b = m - step; continue; }
+                if (r && Math.sign(r.f) === Math.sign(fa)) { a = m + step; fa = r.f; continue; }
+                return null;
+            }
             if (fm.f === 0) return m;
             if (Math.sign(fm.f) === Math.sign(fa)) { a = m; fa = fm.f; } else b = m;
         }
@@ -799,7 +881,7 @@ function solve(leftTree, rightTree, name, env, range) {
         let a = xs[i - 1], b = xs[i + 1];
         let c = b - GOLD * (b - a), d = a + GOLD * (b - a);
         let fc = at(c), fd = at(d);
-        for (let k = 0; k < 100 && b - a > 1e-15 * Math.max(1, Math.abs(a)); k++) {
+        for (let k = 0; k < 100 && b - a > 1e-15 * Math.max(Math.abs(a), Math.abs(b)); k++) {
             if (!fc || !fd) return [];
             if (fc.f === 0 || fd.f === 0) return [{ x: fc.f === 0 ? c : d, touch: true }];
             // It dips clearly through zero between the points tried: two
@@ -820,9 +902,37 @@ function solve(leftTree, rightTree, name, env, range) {
         // fraction it may be is looked for loosely, then checked exactly.
         const exact = exactAt(x, 1e-6);
         if (exact) return [{ x, exact, touch: true }];
-        return zeroish(there) ? [{ x, touch: true, rough: true }] : [];
+        // A true touch is a few units in the last place from 0 at the bottom of
+        // its dip; (x - 1)^2 + 1e-14 = 0 stops 1e-14 short and has no solution.
+        return Math.abs(there.f) <= 16 * Number.EPSILON * there.size ? [{ x, touch: true, rough: true }] : [];
     };
 
+    /**
+     * Roots in the two spaces beside an exact zero at point i, looked for at 16
+     * points each: x(x - 0.0001) = 0 has 0 on the sweep and 0.0001 between it
+     * and the next point, where both ends are positive.
+     */
+    const besideZero = (i) => {
+        const out = [];
+        for (const side of [-1, 1]) {
+            const far = values[i + side];
+            if (!far || far.f === 0) continue;
+            let px = xs[i + side], pf = far.f;
+            for (let k = 15; k >= 1; k--) {
+                const x = xs[i] + (xs[i + side] - xs[i]) * (k / 16);
+                const v = at(x);
+                if (!v) break;
+                if (v.f === 0) { out.push(x); break; }
+                if (Math.sign(v.f) !== Math.sign(pf)) {
+                    const r = side > 0 ? bisect(x, v.f, px) : bisect(px, pf, x);
+                    if (r !== null) out.push(r);
+                    break;
+                }
+                px = x; pf = v.f;
+            }
+        }
+        return out;
+    };
     const sameSide = (u, v) => !!(u && v && u.f !== 0 && v.f !== 0 && Math.sign(u.f) === Math.sign(v.f));
     const dist = (i, j) => (xs[i] <= 0 && xs[j] >= 0 ? 0 : Math.min(Math.abs(xs[i]), Math.abs(xs[j])));
     const cands = [];
@@ -850,12 +960,17 @@ function solve(leftTree, rightTree, name, env, range) {
 
     const found = [];
     const keep = (item) => {
-        if (item.x !== undefined && found.some(o => o.x !== undefined && Math.abs(o.x - item.x) <= 1e-9 * Math.max(1, Math.abs(item.x)))) return;
+        // The same root reached twice, relative to its size: 1e-10 and -1e-10 are two.
+        if (item.x !== undefined && found.some(o => o.x !== undefined && Math.abs(o.x - item.x) <= 1e-9 * Math.max(Math.abs(o.x), Math.abs(item.x)))) return;
         found.push(item);
     };
     for (const c of cands) {
         if (found.length > MAX_ROOTS) break;
-        if (c.kind === 'zero') keep({ x: xs[c.i], touch: sameSide(values[c.i - 1], values[c.i + 1]) });
+        if (c.kind === 'zero') {
+            const beside = besideZero(c.i);
+            keep({ x: xs[c.i], touch: !beside.length && sameSide(values[c.i - 1], values[c.i + 1]) });
+            for (const x of beside) keep({ x });
+        }
         else if (c.kind === 'stretch') keep({ from: xs[c.i], to: xs[c.j] });
         else if (c.kind === 'cross') {
             const x = bisect(xs[c.i], values[c.i].f, xs[c.i + 1]);
@@ -871,7 +986,8 @@ function solve(leftTree, rightTree, name, env, range) {
     // without "≈". Close first; then loosely, for a root rounding left flat
     // (1e6·(x^2 - 2x + 1) is found to 8 digits): the exact check guards both.
     for (const it of found) if (it.x !== undefined && !it.exact) it.exact = exactAt(it.x, 1e-12) || exactAt(it.x, 1e-6);
-    const items = found.filter((it, k) => !it.exact || !found.slice(0, k).some(o => o.exact && o.exact.n === it.exact.n && o.exact.d === it.exact.d));
+    const items = found.filter((it, k) => (it.exact || it.x === undefined || !holeAt(it.x))
+        && (!it.exact || !found.slice(0, k).some(o => o.exact && o.exact.n === it.exact.n && o.exact.d === it.exact.d)));
     return { items, more };
 }
 
@@ -956,7 +1072,11 @@ export function calculate(input) {
     }
     for (const statement of statements.slice(0, MAX_STATEMENTS)) {
         const shown = balance(statement).replace(/\s+/g, ' ');
+        // A statement's rounding is its own: a cancellation earlier never loosens a later floor or sign.
+        cancelScale = 0;
         try {
+            // "4!=120" is 4! = 120 or 4 ≠ 120: asked, never guessed.
+            if (/[\w)\]|!]!=/.test(statement)) fail('"!=" right after a number or bracket reads two ways: write "4! = 120" (a factorial, then equals) or "4 != 120" with spaces (not equal)');
             const tokens = tokenize(balance(statement));
             if (!tokens.length) continue;
             if (tokens.some(t => t.t === 'id' && t.v === 'log') && /\blog\s*\(/.test(statement) && !/\blog\s*\([^()]*,/.test(statement)) notes.add('log(x) is base 10 here; ln(x) is the natural logarithm');
@@ -1018,7 +1138,7 @@ export function calculate(input) {
                 } else if (exact) {
                     lines.push(`${shown}: TRUE (exactly; both sides ${fl})`);
                 } else {
-                    lines.push(`${shown}: TRUE (to about 9 significant digits of the numbers involved; ${fl === fr ? `both sides ${fl}` : `${sides}, the difference being rounding`})`);
+                    lines.push(`${shown}: TRUE (to about 12 significant digits of the numbers involved; ${fl === fr ? `both sides ${fl}` : `${sides}, the difference being rounding`})`);
                 }
                 continue;
             }
@@ -1037,15 +1157,15 @@ export function calculate(input) {
                 continue;
             }
             if (!items.length) {
-                lines.push(`${shown}: no real solution for ${name} found from ${where} (searched numerically: one outside that range, or one where both sides only touch between the values tried, can be missed)`);
+                lines.push(`${shown}: no real solution for ${name} found from ${where} (searched numerically: one outside that range, one where both sides only touch between the values tried, or one closer to another than the spacing of those values, can be missed)`);
                 continue;
             }
             const listed = items.map(it => describeRoot(it, name));
             const noun = items.some(it => it.from !== undefined) ? 'result' : 'real solution';
             const count = more
-                ? `more than ${MAX_ROOTS} ${noun}s found from ${where}, the ${MAX_ROOTS} nearest to 0 shown (set a range like "${name} in [0, 10]" first to look elsewhere)`
+                ? `more than ${MAX_ROOTS} ${noun}s found from ${where}, the ${MAX_ROOTS} found nearest to 0 shown (set a range like "${name} in [0, 10]" first to look elsewhere)`
                 : `${items.length} ${noun}${items.length === 1 ? '' : 's'} found from ${where}`;
-            lines.push(`${shown}: ${listed.join('; ')} — ${count} (searched numerically: a solution outside that range can be missed)`);
+            lines.push(`${shown}: ${listed.join('; ')} — ${count} (searched numerically: a solution outside that range, or one closer to another than the spacing of the values tried, can be missed)`);
         } catch (e) {
             // Every failure is a line, never a throw out of the lookup: the
             // statements before it still count.
