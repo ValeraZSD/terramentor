@@ -7,6 +7,7 @@ import CardExtra from './CardExtra';
 import type { ReactNode } from 'react';
 import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLineButton, useHasLocalVoice, type CardMediaRef } from './CardMedia';
 import { useContentLang, useCourseLanguages } from '../utils/contentLang';
+import { contentDirection } from '../utils/direction';
 import { spokenLine } from '../utils/pronunciation';
 import { lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
 
@@ -231,7 +232,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                 and reads only the answer (as Anki and Quizlet do): the learner
                 heard the question a moment ago. `contents` keeps the gap. */}
             <div data-read-skip={flipped || undefined} className="contents">
-            <p dir="auto" className={`${big} max-w-lg text-slate-800 dark:text-slate-100 ${reading || rubyWord ? 'leading-[2.1]' : ''}`}>
+            <p dir={contentDirection(front)} className={`${big} max-w-lg text-slate-800 dark:text-slate-100 ${reading || rubyWord ? 'leading-[2.1]' : ''}`}>
                 <span>
                     {rubyWord
                         // The deck's per-kanji form of the word, rendered through the
@@ -248,7 +249,10 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
 
             {flipped && (
                 <>
-                    <p dir="auto" className={`${big} max-w-lg text-accent-fg font-medium`}>
+                    {/* Each side in the direction most of its words are in
+                        (`contentDirection`): a Persian card that opens with a Latin
+                        term stays right to left. */}
+                    <p dir={contentDirection(back)} className={`${big} max-w-lg text-accent-fg font-medium`}>
                         <span><CardText content={back} tail={backSound} /></span>
                     </p>
                     {/* The line divides the answer from the notes under it: no notes, no line. */}

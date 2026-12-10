@@ -296,21 +296,79 @@ for (const [name, file] of iconsUsed) {
 // ------------------------------------------------------------------ 9. course text keeps its own direction
 
 // A course's text is often in another language than the interface. Each
-// component that renders it takes the direction of the text's first letter,
-// so an English question in the Persian interface keeps its question mark at
-// the end, not at the start ("?What does waxing mean").
-for (const [file, why] of [
-    ['src/components/Markdown.tsx', 'lessons, notes, visual stems'],
-    ['src/components/CardFace.tsx', 'flashcard faces'],
-    ['src/components/MathText.tsx', 'questions, options, explanations, drills'],
+// component that renders it is laid out in the script most of the text's
+// words are in, so an English question in the Persian interface keeps its
+// question mark at the end, not at the start ("?What does waxing mean").
+// Each file must use the call it was built on: `dir="auto"` (first letter)
+// is allowed only for lesson Markdown, where every paragraph gets its own.
+for (const [file, why, pattern, times] of [
+    ['src/components/Markdown.tsx', 'lessons, notes, visual stems', /\bdir="auto"/g, 1],
+    // A card face or a question that is only a number or a formula is laid
+    // out left to right, so "3 + 4" does not read "4 + 3" in Persian.
+    ['src/components/CardFace.tsx', 'flashcard faces', /\bdir=\{contentDirection\(/g, 2],
+    ['src/components/MathText.tsx', 'questions, options, explanations, drills', /\bdir=\{contentDirection\(/g, 1],
     // An answer option is a box of its own: it is laid out in its text's
     // direction, so an English option starts at the left in Persian too.
-    ['src/components/answer/ChoiceInput.tsx', 'choice options'],
-    ['src/components/answer/SequenceInput.tsx', 'steps to put in order'],
-    ['src/components/drills/DrillPlayer.tsx', 'drill options'],
+    ['src/components/answer/ChoiceInput.tsx', 'choice options', /\bdir=\{[^}]*ownDirection\(/g, 1],
+    ['src/components/answer/SequenceInput.tsx', 'steps to put in order', /\bdir=\{ownDirection\(/g, 2],
+    ['src/components/drills/DrillPlayer.tsx', 'drill options', /\bdir=\{ownDirection\(/g, 1],
 ]) {
-    const src = readFileSync(path.join(ROOT, file), 'utf8');
-    ok(`${file} (${why}) renders course text in its own direction`, /dir="auto"|dir=\{[^}]*textDirection\(/.test(src));
+    // Read with comments removed, so a comment naming the attribute is not it.
+    const src = code(readFileSync(path.join(ROOT, file), 'utf8'));
+    const found = src.match(pattern)?.length ?? 0;
+    ok(`${file} (${why}) renders course text in its own direction`, found >= times, `${found} of ${times}: ${pattern}`);
+}
+
+// Korean keeps whole words on a line (keep-all), but a Chinese or Japanese
+// question inside a Korean interface has no spaces to break at: MathText
+// gives such text the normal breaking back, or it overflows its box.
+{
+    const src = code(readFileSync(path.join(ROOT, 'src/components/MathText.tsx'), 'utf8'));
+    ok('MathText gives Chinese and Japanese text normal line breaks inside Korean', /\[word-break:normal\]/.test(src) && /Script=Han/.test(src) && /Script=Hangul/.test(src));
+}
+
+// The direction of a piece of course text is the script most of its words
+// are in. By its first letter alone, a Persian question that opens with a
+// Latin term ("DNA از چه ساخته شده است؟") was laid out left to right. Markup,
+// formulas, URLs and Anki tags are not words. A tie keeps the interface's
+// direction ("Translate: کتاب"). The `$a b c d$`, tag, Anki tag, entity and
+// URL cases below each flip their answer if that stripping is removed.
+{
+    const { ownDirection, contentDirection } = await import(new URL('../src/utils/direction.ts', import.meta.url).href);
+    // U+1E922 and U+1E923: Adlam letters, outside the Basic Multilingual Plane.
+    const adlam = String.fromCodePoint(0x1e922, 0x1e923);
+    for (const [text, want] of [
+        ['What does "waxing" mean?', 'ltr'],
+        ['ماه نو کجاست؟', 'rtl'],
+        ['DNA از چه ساخته شده است؟', 'rtl'],
+        ['ما هي وظيفة CPU في الحاسوب؟', 'rtl'],
+        ['H2O چیست و از چه ساخته شده؟', 'rtl'],
+        ['The word کتاب means book', 'ltr'],
+        ['שלום לכולם and', 'rtl'],
+        ['HTML چیست؟', undefined],
+        ['Translate: کتاب', undefined],
+        ['$\\frac{1}{2}$ را ساده کنید', 'rtl'],
+        ['کتاب $a b c d$', 'rtl'],
+        ['کتاب را بخوانید <span class="note big red">', 'rtl'],
+        ['کتاب را بخوانید [sound:my file name.mp3]', 'rtl'],
+        ['فرض کنید &nbsp; &nbsp; &nbsp;', 'rtl'],
+        ['ببینید ![](https://e.org/a.png) https://e.org/b', 'rtl'],
+        ['<b>Photosynthesis</b> در برگ رخ می‌دهد', 'rtl'],
+        [`${adlam} ${adlam}`, 'rtl'],
+        [`${adlam} word`, undefined],
+        ['42', undefined],
+        ['', undefined],
+        [null, undefined],
+    ]) ok(`ownDirection(${JSON.stringify(text)}) is ${want}`, ownDirection(text) === want, `got ${ownDirection(text)}`);
+    for (const [text, want] of [
+        ['42', 'ltr'],
+        ['3 + 4 = 7', 'ltr'],
+        ['$x^2 + 1$', 'ltr'],
+        ['HTML چیست؟', undefined],
+        ['ماه نو کجاست؟', 'rtl'],
+        ['', undefined],
+        ['   ', undefined],
+    ]) ok(`contentDirection(${JSON.stringify(text)}) is ${want}`, contentDirection(text) === want, `got ${contentDirection(text)}`);
 }
 
 // ------------------------------------------------------------------ report

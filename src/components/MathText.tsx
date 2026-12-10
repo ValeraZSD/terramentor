@@ -9,6 +9,10 @@ import 'katex/dist/katex.min.css';
 import '../utils/copyTex';
 import { bindMathPunctuation, bindUnitsToMath, promoteInlineDisplay, sanitizeMathText } from '../utils/mathText';
 import { isInertOwnAddress } from '../utils/sameOrigin';
+import { contentDirection } from '../utils/direction';
+
+const HAN_OR_KANA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const HANGUL = /\p{Script=Hangul}/u;
 
 /**
  * Inline KaTeX renderer for short quiz strings — question stems, options, the
@@ -94,13 +98,18 @@ const MathText = memo(({ content, className = '', lines = false, inline = false 
     );
     const safe = bindMathPunctuation(bindUnitsToMath(inline ? clean : promoteInlineDisplay(clean)));
 
-    // Course text reads in its own direction, not the interface's (the same
-    // rule `Markdown` and `CardFace` follow): an English question in a Persian
-    // or Arabic interface keeps its question mark at the end, and an Arabic
-    // option in an English one reads right to left. `auto` takes the direction
-    // of the text's first letter and isolates it from the label around it.
+    // Course text reads in its own direction, not the interface's: an English
+    // question in a Persian or Arabic interface keeps its question mark at the
+    // end, and an Arabic option in an English one reads right to left. The
+    // direction is the script most of its words are in (`contentDirection`),
+    // so a Persian question that opens with a Latin term stays right to left;
+    // a number or a formula is laid out left to right.
+    // A Korean interface holds Hangul words together (`keep-all`, index.css);
+    // Chinese or Japanese course text has no spaces to break at and wraps
+    // between characters as usual.
+    const ownBreaks = HAN_OR_KANA.test(clean) && !HANGUL.test(clean);
     return (
-        <span dir="auto" className={className}>
+        <span dir={contentDirection(clean)} className={ownBreaks ? `[word-break:normal] ${className}` : className}>
             <ReactMarkdown
                 remarkPlugins={lines ? [remarkMath, remarkBreaks] : [remarkMath]}
                 rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}
