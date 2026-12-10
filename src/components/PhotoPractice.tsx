@@ -13,6 +13,7 @@ import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { photoRef } from '../utils/itemReports';
 import { shortTitles } from '../utils/shortTitles';
+import { tileRatio } from '../utils/tileRatio';
 import type { PhotoRoundItem, PhotoVerdict, QuizQuestion, TopicPhoto } from '../types';
 
 /**
@@ -289,15 +290,17 @@ function PhotoWords({ photo, compact = false }: { photo: TopicPhoto; compact?: b
 }
 
 /** The photo, in its own shape, up to a height that leaves the options in view.
- *  `tile`: inside a 4:3 tile, so two photos of different shapes stand the same size. */
-function PracticePhoto({ hash, width, height, alt, large = false, tile = false }: {
-    hash: string; width: number | null; height: number | null; alt: string; large?: boolean; tile?: boolean;
+ *  `tile`: the shape (width / height) of a tile it sits in, so two photos stand
+ *  the same size (`tileRatio`). */
+function PracticePhoto({ hash, width, height, alt, large = false, tile }: {
+    hash: string; width: number | null; height: number | null; alt: string; large?: boolean; tile?: number;
 }) {
     const { t } = useTranslation();
     const [broken, setBroken] = useState(false);
     if (broken || !/^[a-f0-9]{64}$/.test(hash)) {
         return (
-            <div className={`flex items-center justify-center gap-2 px-4 text-center rounded-xl bg-slate-200 dark:bg-slate-800 text-sm text-slate-600 dark:text-slate-300 ${tile ? 'aspect-[4/3] w-full' : 'h-48 w-[28rem] max-w-full'}`}>
+            <div style={tile ? { aspectRatio: tile } : undefined}
+                className={`flex items-center justify-center gap-2 px-4 text-center rounded-xl bg-slate-200 dark:bg-slate-800 text-sm text-slate-600 dark:text-slate-300 ${tile ? 'w-full' : 'h-48 w-[28rem] max-w-full'}`}>
                 <ImageOff className="w-4 h-4 shrink-0" aria-hidden="true" />
                 {t("This photo could not be loaded.")}
             </div>
@@ -317,7 +320,7 @@ function PracticePhoto({ hash, width, height, alt, large = false, tile = false }
         />
     );
     return tile
-        ? <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-slate-200 dark:bg-slate-800 flex items-center justify-center">{img}</div>
+        ? <div style={{ aspectRatio: tile }} className="w-full overflow-hidden rounded-xl bg-slate-200 dark:bg-slate-800 flex items-center justify-center">{img}</div>
         : img;
 }
 
@@ -331,13 +334,16 @@ function Comparison({ shown, picked, pickedTopic }: {
     const rem = useRootFontSize();
     // Side by side once each photo can be 15rem wide; stacked on a phone.
     const twoUp = width >= 31 * rem;
+    // One tile shape for both photos, the wider one's: two photos of one shape fill
+    // their tiles, a portrait one beside a landscape one is centred in its tile.
+    const ratio = tileRatio([shown, picked]);
     // Each panel is a subgrid of one three-row grid, so the labels, the photo tiles and the
     // captions of the two panels start on the same lines whatever their lengths.
     const panel = (photo: TopicPhoto & { topic: string }, label: string) => (
         <figure className={twoUp ? 'min-w-0 row-span-3 grid grid-cols-1 grid-rows-subgrid' : 'min-w-0 space-y-2'}>
             <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">{label}</p>
             {/* Same-size tiles stacked too: a portrait photo is centred, not a half-width strip beside a full-width one. */}
-            <PracticePhoto hash={photo.hash} width={photo.width} height={photo.height} alt={photoAlt(photo)} tile />
+            <PracticePhoto hash={photo.hash} width={photo.width} height={photo.height} alt={photoAlt(photo)} tile={ratio} />
             <figcaption><PhotoWords photo={photo} compact={twoUp} /></figcaption>
         </figure>
     );
