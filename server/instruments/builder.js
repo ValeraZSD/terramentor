@@ -177,7 +177,15 @@ const failure = (reason, message, extra = {}) => Object.assign(new Error(message
  * Resolves to { settings } or { refusal }.
  */
 export async function builderModel({ vision = visionAvailability } = {}) {
-    const chain = chainFor('courses');
+    let chain;
+    try {
+        chain = chainFor('courses');
+    } catch (e) {
+        // Nothing connected, or the job's connection was removed: said in
+        // words written for the learner (aiJobs.js); anything else is a fault.
+        if (e?.noModel || e?.jobRouteGone) return { refusal: e.message };
+        throw e;
+    }
     const start = chain[0];
     if (!start?.model) return { refusal: 'No model is set for course work.' };
     if (start.provider === 'ollama') {
@@ -328,6 +336,9 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             if (same && d.uuid && same.instrument_uuid !== d.uuid) {
                 return `This version is already saved in this course as instrument ${same.instrument_uuid}; change it, or write it as that instrument.`;
             }
+            // Past the token cap no check starts (a submit's checks are model
+            // calls too): the build stops with its drafts saved.
+            if (tally.total() >= limits.tokens) throw failure('tokens', `The build reached its cap of ${limits.tokens} tokens.`);
             let full;
             try {
                 const free = await run.check(instrumentOf(d));
@@ -336,13 +347,16 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 // A check that could not run is not the instrument's failure,
                 // but a build does not keep paying for rounds against checks
                 // that keep failing.
-                if (signal?.aborted) throw e;
+                if (signal?.aborted || e?.buildStop) throw e;
                 if (++checkFailures >= limits.checkFailures) {
                     throw failure('checks', `The checks could not run ${checkFailures} times in this build (last: ${e?.message || e}). Its drafts are saved.`);
                 }
                 return `The checks could not run, so this submit does not count: ${e?.message || e}`;
             }
             d.submits = used + 1;
+            // Counted for the instrument before the save: a submit that could
+            // not be saved was still checked.
+            for (const uuid of [d.uuid, same?.instrument_uuid]) if (uuid) submitted.set(uuid, Math.max(submitted.get(uuid) ?? 0, d.submits));
             d.reports.push(full);
             let row;
             try {
@@ -351,13 +365,18 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 return clip(`${reportText(full)}\nNot saved: ${e?.message || e} (submit ${d.submits} of ${limits.submitsPerInstrument}).`);
             }
             submitted.set(row.instrument_uuid, Math.max(submitted.get(row.instrument_uuid) ?? 0, d.submits));
-            if (full.version === row.version) recordChecks(db, row.id, full);
+            // The instrument is saved either way; a report the database would
+            // not take is said, not lost with it.
+            let unrecorded = null;
+            if (full.version === row.version) {
+                try { recordChecks(db, row.id, full); } catch (e) { unrecorded = `Its report was not recorded: ${e?.message || e}`; }
+            }
             d.passed = full.passed;
             const entry = saved.find((s) => s.instrument === row.instrument_uuid);
-            const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits };
-            if (entry) Object.assign(entry, info); else saved.push(info);
+            const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits, ...(unrecorded ? { unrecorded } : {}) };
+            if (entry) { delete entry.unrecorded; Object.assign(entry, info); } else saved.push(info);
             emit({ instrument: info });
-            return clip(`${reportText(full)}\nSaved as instrument ${row.instrument_uuid} (submit ${d.submits} of ${limits.submitsPerInstrument}).`);
+            return clip(`${reportText(full)}\nSaved as instrument ${row.instrument_uuid} (submit ${d.submits} of ${limits.submitsPerInstrument}).${unrecorded ? ` ${unrecorded}` : ''}`);
         },
         async list() {
             const rows = db.prepare(`SELECT i.instrument_uuid, i.version, i.kind, i.manifest, i.node_id,
@@ -392,9 +411,12 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             const v = versionOf(d);
             if (!v || v === d.savedVersion) continue;
             try {
-                // A draft edited after its submit ends as the new version, unchecked.
+                // A draft edited after its submit ends as the new version,
+                // unchecked, unless that version was checked already (another
+                // draft of the same instrument submitted it): its last report says.
                 const row = saveDraft(d);
-                const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: null, submits: d.submits };
+                const last = db.prepare('SELECT passed FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1').get(row.id);
+                const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: last ? last.passed === 1 : null, submits: Math.max(d.submits, submitted.get(row.instrument_uuid) ?? 0) };
                 const entry = saved.find((s) => s.instrument === row.instrument_uuid);
                 if (entry) Object.assign(entry, info); else saved.push(info);
             } catch (e) {
@@ -405,7 +427,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 else saved.push({ name: d.name, kind: d.kind, passed: null, submits: d.submits, unsaved: e.message });
             }
         }
-        return { status: reason ? 'stopped' : 'finished', reason, message, summary, model: whoIs(start), rounds, instruments: saved, usage: tally.byModel() };
+        // `cancelled` is the flag the task list reads (tasks.js settle).
+        return { status: reason ? 'stopped' : 'finished', reason, message, summary, model: whoIs(start), rounds, instruments: saved, usage: tally.byModel(), ...(reason === 'cancelled' ? { cancelled: true } : {}) };
     };
 
     try {
@@ -444,6 +467,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             const images = [];
             let finished = false;
             for (const c of calls) {
+                // A cancel during one tool starts none of the rest.
+                if (signal?.aborted) return stopWith('cancelled', 'The build was cancelled.');
                 let result;
                 const fn = Object.hasOwn(tools, c.name) ? tools[c.name] : null;
                 if (!fn) result = `No tool named ${JSON.stringify(c.name)}. Tools: ${Object.keys(tools).join(', ')}.`;

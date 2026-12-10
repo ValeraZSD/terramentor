@@ -806,7 +806,7 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     reset();
     A.plan = [
         round([['c1', ...draft('ring')], ['c2', 'render', { name: 'ring', seed: 7 }]]),
-        round([['c3', 'check', { name: 'ring' }], ['c4', 'submit', { name: 'ring' }]]),
+        round([['c3', 'check', { name: 'ring' }], ['c4', 'submit', { name: 'ring' }], ['c6', 'read_topic', {}]]),
         round([['c5', 'finish', { summary: 'One chart reader.' }]]),
     ];
     const events = [];
@@ -832,6 +832,9 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     const submitted = results2.find((m) => m.tool_call_id === 'c4')?.content ?? '';
     check('each tool\'s result goes back under its call\'s id; the submit reports all six checks and saves the instrument',
         results2.some((m) => m.tool_call_id === 'c3' && /1\. Contract: passed/.test(m.content)) && /PASSED/.test(submitted) && /5\. Verifier: passed/.test(submitted) && /Saved as instrument/.test(submitted), submitted.slice(0, 600));
+    const topicSaid = results2.find((m) => m.tool_call_id === 'c6')?.content ?? '';
+    check('...and read_topic gives the topic again, never the private notes or the profile',
+        /Reading progress charts at a glance/.test(topicSaid) && !/ZQPRIVATE|ZQPROFILE/.test(topicSaid), topicSaid.slice(0, 200));
     const row = db.prepare('SELECT i.id, i.built_by, c.passed FROM instruments i JOIN instrument_checks c ON c.instrument_id = i.id WHERE i.project_id = ? ORDER BY c.id DESC').get(pid);
     check('the instrument is saved in the course, named by its builder, with its passing report', row?.built_by === BUILDER && row?.passed === 1 && built.instruments.length === 1 && built.instruments[0].passed === true, short({ row, i: built.instruments }));
     check('the task hears each round and each saved instrument', events.some((e) => e.round === 3) && events.some((e) => e.instrument?.passed === true));
@@ -866,6 +869,20 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
         /Draft loose-again written/.test(renamed.u4 ?? '') && /the most allowed/.test(renamed.u5 ?? '') && !/NOT PASSED/.test(renamed.u5 ?? ''), short(renamed));
     check('...nor does a copy of it written as a new draft without naming the instrument',
         /Draft loose-copy written/.test(renamed.u6 ?? '') && /the most allowed/.test(renamed.u7 ?? '') && !/NOT PASSED/.test(renamed.u7 ?? ''), short({ u6: renamed.u6, u7: renamed.u7 }));
+
+    reset();
+    const target = capped.instruments[0]?.instrument;
+    const emptyDraft = (name) => ['write_draft', { name, kind: CHART.kind, manifest: CHART.manifest, code: '', instrument: target }];
+    A.plan = [
+        round([['v0', ...emptyDraft('e1')], ['v1', 'submit', { name: 'e1' }], ['v2', 'submit', { name: 'e1' }], ['v3', 'submit', { name: 'e1' }]]),
+        round([['v4', ...emptyDraft('e2')], ['v5', 'submit', { name: 'e2' }]]),
+        round([['v6', 'finish', { summary: 'Empty.' }]]),
+    ];
+    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: quiet }) });
+    const v1 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'v1')?.content ?? '';
+    const v5 = toolMsgs(A.hits[2]).find((m) => m.tool_call_id === 'v5')?.content ?? '';
+    check('...nor do submits that could not be saved: they count for the instrument the draft was written as',
+        /Not saved/.test(v1) && /the most allowed/.test(v5), short({ v1: v1.slice(-120), v5: v5.slice(0, 200) }));
 
     // A draft name written again for another instrument carries that
     // instrument's count, not the one it had.
@@ -924,6 +941,27 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
         e3?.passed === null && latest && e3.version === latest.version && edited.instruments.filter((i) => i.name === 'ring3').length === 1, short({ e3, latest }));
     check('...and the build\'s list stops calling the edited draft passed', /draft ring3 item: 1 submits\s*$/m.test(listed), listed.split('\n').filter((l) => /ring3/.test(l)).join(' | '));
 
+    // Draft x passes v0 and is edited to v1; draft y, written as the same
+    // instrument, submits v1 and passes. At the end x is v1, already saved.
+    reset();
+    A.plan = [
+        round([['x0', ...draft('x', variant(CHART, 'v0'))], ['x1', 'submit', { name: 'x' }]]),
+        (json) => round([['x2', 'edit_draft', { name: 'x', part: 'code', find: '// v0', replace: '// v1' }],
+            ['x3', 'write_draft', { name: 'y', kind: CHART.kind, manifest: CHART.manifest, code: variant(CHART, 'v1').code, instrument: savedAs(json) }], ['x4', 'submit', { name: 'y' }]]),
+        round([['x5', 'finish', { summary: 'Two drafts, one version.' }]]),
+    ];
+    const both = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() });
+    check('a draft left open on a version another draft saved and passed ends with that pass, not as unchecked',
+        both.instruments.length === 1 && both.instruments[0].passed === true && both.instruments[0].submits === 2, short(both.instruments));
+
+    reset();
+    A.plan = [round([['r0', ...draft('odd', variant(CHART, 'odd'))], ['r1', 'submit', { name: 'odd' }]]), round([['r2', 'finish', { summary: 'Odd.' }]])];
+    // A report the database cannot take (a BigInt does not serialize).
+    const odd = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ check: async (i) => ({ ...(await runChecks(i, { baseSeed: 'model-gate-build' })), passed: false, unrecordable: 1n }) }) });
+    const r1 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'r1')?.content ?? '';
+    check('a report that could not be recorded leaves the saved instrument in the reply and the result, saying so',
+        /Saved as instrument/.test(r1) && /not recorded/.test(r1) && odd.instruments.some((i) => i.name === 'odd' && i.instrument && /not recorded/.test(i.unrecorded ?? '')), short({ r1: r1.slice(-200), i: odd.instruments }));
+
     reset();
     const brokenArgs = { frames: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'f1', type: 'function', function: { name: 'finish', arguments: '{"summary": "cut sho' } }] } }] }, { choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 1 } }] };
     const nullArgs = { frames: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'n1', type: 'function', function: { name: 'list', arguments: 'null' } }] } }] }, { choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 1 } }] };
@@ -979,6 +1017,45 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     check('a build stops at its token cap, saying so, with its drafts saved unchecked',
         broke.status === 'stopped' && broke.reason === 'tokens' && A.hits.length === 1 && kept?.passed === null
         && !!db.prepare('SELECT 1 FROM instruments WHERE instrument_uuid = ?').get(kept?.instrument), short(broke));
+
+    reset();
+    const pricey = callersWith({ blind: () => '50' });
+    A.plan = [round([['t2', ...draft('pricey', variant(CHART, 'pricey'))], ['t3', 'submit', { name: 'pricey' }]], { prompt_tokens: 900, completion_tokens: 200 })];
+    const overCap = await buildInstruments({ projectId: pid, nodeId: nid, caps: { tokens: 1000 }, deps: deps({ callers: pricey }) });
+    check('...and a submit asked for past the cap runs no model check', overCap.status === 'stopped' && overCap.reason === 'tokens' && pricey.count() === 0,
+        short({ s: overCap.status, r: overCap.reason, calls: pricey.count() }));
+
+    reset();
+    const early = new AbortController();
+    early.abort();
+    const cancelled = await buildInstruments({ projectId: pid, nodeId: nid, signal: early.signal, deps: deps() });
+    check('a cancelled build says so in the flag the task list reads (cancelled, not done)',
+        cancelled.status === 'stopped' && cancelled.reason === 'cancelled' && cancelled.cancelled === true && A.hits.length === 0, short(cancelled));
+    reset();
+    const midway = new AbortController();
+    let madeAfter = 0;
+    A.plan = [round([['a0', ...draft('halt', variant(CHART, 'halt'))]]), round([['a1', 'check', { name: 'halt' }], ['a2', 'run', { name: 'halt' }]])];
+    const halted = await buildInstruments({
+        projectId: pid, nodeId: nid, signal: midway.signal,
+        deps: deps({ check: async (i) => { midway.abort(); return runChecks(i, { baseSeed: 'model-gate-build' }); }, make: async (i, r) => { madeAfter++; return make(i, r); } }),
+    });
+    check('a cancel during one tool starts none of the tools after it', halted.cancelled === true && madeAfter === 0, short({ s: halted.status, r: halted.reason, madeAfter }));
+
+    let busy = null;
+    try {
+        await runChecks(CHART, { baseSeed: 'busy', gather: async () => { throw Object.assign(new Error('The server is busy with other work; try again in a few minutes.'), { busy: true }); } });
+    } catch (e) { busy = e; }
+    check('a child the server turned away as busy is an error of the checks (does not count), never a failed check 1', busy?.busy === true, short(busy?.message ?? 'resolved'));
+
+    reset();
+    const idGone = conns.addConnection({ kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model: 'gone-model' });
+    jobs.setJobRoute('courses', [{ connectionId: idGone }]);
+    db.prepare('DELETE FROM ai_connections WHERE id = ?').run(idGone);
+    let gone;
+    try { gone = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() }); } catch (e) { gone = { threw: e?.message || String(e) }; }
+    jobs.setJobRoute('courses', [{ connectionId: idBuilder }]);
+    check('a Courses job whose connection was removed stops the build with the reason, before anything is sent',
+        gone?.status === 'stopped' && gone?.reason === 'model' && /removed/.test(gone?.message ?? '') && A.hits.length === 0, short(gone));
 
     reset();
     A.plan = [round([['m1', ...draft('swap', BARS)], ['m2', 'check', { name: 'swap' }]])];
