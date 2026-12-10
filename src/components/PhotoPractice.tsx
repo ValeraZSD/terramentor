@@ -320,7 +320,7 @@ function PracticePhoto({ hash, width, height, alt, large = false, tile }: {
         />
     );
     return tile
-        ? <div style={{ aspectRatio: tile }} className="w-full overflow-hidden rounded-xl bg-slate-200 dark:bg-slate-800 flex items-center justify-center">{img}</div>
+        ? <div style={{ aspectRatio: tile }} className="w-full max-h-[min(28rem,55vh)] overflow-hidden rounded-xl bg-slate-200 dark:bg-slate-800 flex items-center justify-center">{img}</div>
         : img;
 }
 
