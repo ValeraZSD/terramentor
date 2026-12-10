@@ -1053,6 +1053,33 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
         /does not count/.test(k1) && down.status === 'stopped' && down.reason === 'checks' && A.hits.length === 2 && flakySaved?.passed === null && !!flakySaved?.instrument && flakySaved.submits === 0,
         short({ s: down.status, r: down.reason, m: down.message, a: A.hits.length, k1 }));
 
+    // The free tools reach the same machine: one that turns them away as
+    // busy is counted like checks that could not run.
+    const turnedAway = async () => { throw Object.assign(new Error('The server is busy with other work; try again in a few minutes.'), { busy: true }); };
+    reset();
+    A.plan = [
+        round([['b0', ...draft('crowded', variant(BARS, 'crowded'))], ['b1', 'check', { name: 'crowded' }]]),
+        round([['b2', 'run', { name: 'crowded' }]]),
+        round([['b3', 'render', { name: 'crowded', seed: 3 }]]),
+        round([['b4', 'finish', { summary: 'Done.' }]]),
+    ];
+    const crowded = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ check: turnedAway, make: turnedAway, render: turnedAway }) });
+    const crowdedSaved = crowded.instruments.find((i) => i.name === 'crowded');
+    check(`...and a machine that turns the free check, run and render away as busy ${BUILD_LIMITS.checkFailures ?? 'a few'} times stops the build the same way, its drafts saved`,
+        crowded.status === 'stopped' && crowded.reason === 'checks' && A.hits.length === 2 && crowdedSaved?.passed === null && !!crowdedSaved?.instrument,
+        short({ s: crowded.status, r: crowded.reason, m: crowded.message, a: A.hits.length }));
+    reset();
+    A.plan = [
+        round([['e0', ...draft('loops', variant(BARS, 'loops'))], ['e1', 'run', { name: 'loops' }]]),
+        round([['e2', 'run', { name: 'loops' }]]),
+        round([['e3', 'run', { name: 'loops' }]]),
+        round([['e4', 'finish', { summary: 'Done.' }]]),
+    ];
+    const loops = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ make: async () => { throw new Error('Making the items took longer than 60 s and was stopped.'); } }) });
+    check('...but the instrument\'s own failure to run (its wall clock, its memory) is a tool result, never counted',
+        loops.status === 'finished' && A.hits.length === 4 && /took longer than 60 s/.test(toolMsgs(A.hits[3]).find((m) => m.tool_call_id === 'e3')?.content ?? ''),
+        short({ s: loops.status, r: loops.reason, a: A.hits.length }));
+
     reset();
     A.plan = [round([['t1', ...draft('ring2', BARS)]], { prompt_tokens: 900, completion_tokens: 200 })];
     const broke = await buildInstruments({ projectId: pid, nodeId: nid, caps: { tokens: 1000 }, deps: deps() });

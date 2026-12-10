@@ -38,7 +38,8 @@ export const BUILD_LIMITS = Object.freeze({
     tokens: 4_000_000,
     submitsPerInstrument: 3,
     // Submits whose checks could not run (a provider down, a quota spent) do
-    // not count against the instrument; this many in one build stop it.
+    // not count against the instrument; this many in one build stop it, with
+    // the free check, run and render the machine turned away as busy.
     checkFailures: 2,
     drafts: 12,
     runItems: 5,
@@ -491,6 +492,12 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                             if (c.name === 'finish') finished = true;
                         } catch (e) {
                             if (signal?.aborted || e?.buildStop) throw e;
+                            // A machine that turns the free tools away (busy)
+                            // is counted with the checks that could not run;
+                            // the instrument's own failures are tool results.
+                            if (e?.busy && ++checkFailures >= limits.checkFailures) {
+                                throw failure('checks', `The machine turned the runs away ${checkFailures} times in this build (last: ${e.message}). Its drafts are saved.`);
+                            }
                             result = `That did not work: ${e?.message || e}`;
                         }
                     }
