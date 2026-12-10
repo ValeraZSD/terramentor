@@ -2,7 +2,7 @@ import db, { NOT_REPORTED, NOW_ISO } from './database.js';
 import { calculatePace, daysUntil, countStudyDays, readStudyDays } from './scheduling.js';
 import { reviewDue } from './decks.js';
 import { TOPIC_NODE, isPagination } from './nodeRole.js';
-import { dayStudyTime, recentDays } from './studyTime.js';
+import { dayStudyTime, recentDays, studyTimeSince } from './studyTime.js';
 import { isReadyToProve } from './readyToProve.js';
 import { getGateConfig } from './settingsStore.js';
 import { IN_DAY, dayBounds, studyToday } from './studyDay.js';
@@ -375,6 +375,38 @@ const BRIEFING_NAME_CHARS = 60;
 const USER_PROFILE_MAX_CHARS = 3000; // mirrors ai.js / Settings → About You
 // How near a deadline has to be before it changes triage order on its own.
 const DEADLINE_PRESSURE_DAYS = 14;
+// The paces that ARE behind. `on_track` allows a small drift (calculatePace's
+// tolerance), and the screens then say "On track" with no days: the snapshot
+// said "on_track" beside "2 study days behind", and the assistant read a
+// contradiction into it.
+const BEHIND = new Set(['falling_behind', 'critical']);
+const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** A project's study days as the learner set them, or null for every day of the week. */
+function studyDaysText(raw) {
+    const days = readStudyDays(raw);
+    return days.length === 7 ? null : days.map(d => WEEKDAY_NAMES[d - 1]).join(', ');
+}
+
+/**
+ * How much the learner has actually been studying: the minutes the study clock
+ * measured (server/studyTime.js), today and over the last two weeks. There is no
+ * time budget to read, so this is what a plan for "today" is scoped against.
+ */
+export function studyTimeBrief(today) {
+    const days = recentDays(today, 14);
+    const minutes = (ms) => Math.round(ms / 60000);
+    const studied = days.filter(d => d.ms >= 60000);
+    const since = studyTimeSince();
+    return {
+        todayMinutes: minutes(days.at(-1)?.ms || 0),
+        last7DaysMinutes: days.slice(-7).map(d => minutes(d.ms)),
+        daysStudiedOfLast14: studied.length,
+        averageMinutesOnThoseDays: studied.length ? minutes(studied.reduce((a, d) => a + d.ms, 0) / studied.length) : 0,
+        // A clock that started inside the window has not seen all of it.
+        ...(since && since > days[0].day ? { countedSince: since } : {}),
+    };
+}
 
 /**
  * Condensed cross-project snapshot for the assistant (and the agent API's
@@ -382,12 +414,15 @@ const DEADLINE_PRESSURE_DAYS = 14;
  * projects first, top-3 task titles per list, counts for everything else
  * (and, for a turn that can read one, the other active projects by name).
  *
- * @param {{decayDays?: number, projectTool?: string}} opts `projectTool` — the
+ * @param {{decayDays?: number, projectTool?: string, studyTime?: boolean}} opts `projectTool` — the
  *   tool this turn holds that reads one project (the assistant's
- *   `project_state`), named in the line listing the projects left out
+ *   `project_state`), named in the line listing the projects left out;
+ *   `studyTime` adds the measured study minutes (`studyTimeBrief`), which the
+ *   assistant plans a day against
  */
-export function buildTodayBriefingContext({ decayDays = 14, projectTool = '' } = {}) {
+export function buildTodayBriefingContext({ decayDays = 14, projectTool = '', studyTime = false } = {}) {
     const data = buildTodayData({ decayDays });
+    const studyDaysOf = new Map(db.prepare('SELECT id, study_days FROM live_projects projects').all().map(r => [r.id, r.study_days]));
 
     // A near deadline is urgent on its own: a project with nothing due today but
     // an exam on Friday outranks one that is mildly behind with three months to
@@ -424,12 +459,15 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '' } =
             paceStatus: p.pace?.paceStatus || 'no_schedule',
             // Study days, like `studyDaysLeft` beside it: a calendar count here
             // read as "28 behind" on a Mon–Fri week that was 20 study days.
-            studyDaysBehind: p.pace?.studyDaysBehind || 0,
+            // Only a pace that IS behind has days behind (BEHIND).
+            studyDaysBehind: BEHIND.has(p.pace?.paceStatus) ? (p.pace?.studyDaysBehind || 0) : 0,
             ...(p.deadline ? {
                 deadline: p.deadline.deadline,
                 daysLeft: p.deadline.daysLeft,
                 studyDaysLeft: p.deadline.studyDaysLeft,
                 ...(p.deadline.passed ? { deadlinePassed: true } : {}),
+                // Which weekdays count as study days, when not all seven.
+                ...(studyDaysText(studyDaysOf.get(p.id)) ? { studyDays: studyDaysText(studyDaysOf.get(p.id)) } : {}),
             } : {}),
             overdueCount: p.counts.overdue,
             overdue: p.overdueTasks.slice(0, BRIEFING_TASKS_PER_LIST)
@@ -467,6 +505,7 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '' } =
         completedToday: data.completedToday.nodes.slice(0, BRIEFING_COMPLETED_TITLES).map(n => n.title),
         quizAttemptsToday: data.completedToday.quizAttempts,
         flashcardsReviewedToday: data.completedToday.flashcardsReviewed,
+        ...(studyTime ? { studyTime: studyTimeBrief(data.date) } : {}),
         learnerProfile,
     };
 }
