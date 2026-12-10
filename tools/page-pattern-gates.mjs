@@ -30,6 +30,11 @@
 //      scrolling canvas names the half width of the column it holds; the
 //      pattern is gone under "more contrast", forced colours and print; the
 //      boot script replays it before the first paint.
+//   7. A CHANGE GLIDES. Between two stops the page is drawn at the value in
+//      between (`patternFrame`): at a stop that frame is exactly the resting
+//      picture, the tile and the ink move steadily with the value, the shapes
+//      of one stop slide into the next with no jump, and the spring that drives
+//      it (`utils/glide.ts`) never passes its target however the target moves.
 //
 //   node tools/page-pattern-gates.mjs
 //   node tools/page-pattern-gates.mjs --json
@@ -69,7 +74,7 @@ try {
             'MIN_PATTERN_SIZE', 'MAX_PATTERN_SIZE', 'PATTERN_SIZE_STEP', 'DEFAULT_PATTERN_SIZE',
             'MIN_PATTERN_SPACING', 'MAX_PATTERN_SPACING', 'PATTERN_SPACING_STEP', 'DEFAULT_PATTERN_SPACING',
             'patternSide', 'patternTileRem', 'patternStroke', 'clampPatternSize', 'clampPatternSpacing',
-            'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil'],
+            'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil', 'patternFrame', 'PATTERN_STRENGTH_STEP'],
         plugins: [stubPlugin],
     });
 } finally {
@@ -81,7 +86,7 @@ const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, compute
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
     patternSide, patternTileRem, patternStroke, clampPatternSize, clampPatternSpacing,
-    DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil } = mod;
+    DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil, patternFrame, PATTERN_STRENGTH_STEP } = mod;
 // Size and Spacing are sliders in percent of the default: every stop each can
 // rest on, listed from the slider's own ends and step.
 const stops = (min, max, step) => Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
@@ -837,6 +842,106 @@ ok('store · Higher contrast paints and caches no pattern',
         /pagePatternImage\(id, mode, tint, strength, spacing, size, colour, rootPx\)/.test(STORE) && /const tileRem = patternTileRem\(spacing, size\);/.test(STORE)
         && /setProperty\('--page-pattern-size', `\$\{tileRem\}rem`\)/.test(STORE),
         'applyPagePatternToDom draws the tile at one size and sizes it at another');
+}
+
+// ---------------------------------------------------------------------------
+// 7. A change glides: frames between stops, and the spring that walks them.
+// ---------------------------------------------------------------------------
+{
+    const COLOURS = [
+        DEFAULT_PATTERN_COLOUR,
+        { ...DEFAULT_PATTERN_COLOUR, mode: 'solid', solid: '#d946ef' },
+        { ...DEFAULT_PATTERN_COLOUR, mode: 'gradient', corners: ['#3b82f6', '#f59e0b', '#ef4444', '#10b981'] },
+    ];
+    const STRENGTHS = stops(MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP);
+    // At a stop a frame is the resting picture: the glide ends where a plain paint would be.
+    const off = [];
+    for (const id of ['leaves', 'dots']) {
+        for (const colour of COLOURS) {
+            for (const mode of ['light', 'dark']) {
+                for (const [strength, spacing, size] of [[MIN_PATTERN_STRENGTH, MIN_PATTERN_SPACING, MIN_PATTERN_SIZE], [55, 105, 115], [MAX_PATTERN_STRENGTH, MAX_PATTERN_SPACING, MAX_PATTERN_SIZE]]) {
+                    const f = patternFrame(id, mode, '#bbf7d0', strength, spacing, size, colour, 16);
+                    const at = `${id} ${colour.mode} ${mode} ${strength}/${spacing}/${size}`;
+                    if (f.image !== pagePatternImage(id, mode, '#bbf7d0', strength, spacing, size, colour, 16)) off.push(`${at}: picture`);
+                    if (Math.abs(f.tileRem - patternTileRem(spacing, size)) > 0.006) off.push(`${at}: tile ${f.tileRem} vs ${patternTileRem(spacing, size)}`);
+                    if (f.narrow !== narrowVeil(mode, '#bbf7d0', strength, colour)) off.push(`${at}: narrow veil`);
+                    if (f.lane !== laneVeil(mode, '#bbf7d0', strength, colour)) off.push(`${at}: lane veil`);
+                }
+            }
+        }
+    }
+    ok('glide · at a stop the frame is the resting picture, tile and veils', off.length === 0, off.slice(0, 6).join('; '));
+
+    // The tile grows steadily with spacing and with size, the ink with strength.
+    const sweep = (min, max, n = 140) => Array.from({ length: n + 1 }, (_, i) => min + (max - min) * i / n);
+    const tile = (spacing, size) => patternFrame('leaves', 'dark', '#bbf7d0', 50, spacing, size, DEFAULT_PATTERN_COLOUR, 16).tileRem;
+    const rising = (xs) => xs.every((x, i) => i === 0 || x >= xs[i - 1]);
+    const bySpacing = sweep(MIN_PATTERN_SPACING, MAX_PATTERN_SPACING).map((v) => tile(v, 100));
+    const bySize = sweep(MIN_PATTERN_SIZE, MAX_PATTERN_SIZE).map((v) => tile(100, v));
+    ok('glide · the tile only grows as spacing or size rises, with no step bigger than a stop',
+        rising(bySpacing) && rising(bySize)
+        && Math.max(...bySpacing.slice(1).map((x, i) => x - bySpacing[i])) < (patternTileRem(MIN_PATTERN_SPACING + PATTERN_SPACING_STEP, 100) - patternTileRem(MIN_PATTERN_SPACING, 100)) / 2
+        && Math.max(...bySize.slice(1).map((x, i) => x - bySize[i])) < (patternTileRem(100, MIN_PATTERN_SIZE + PATTERN_SIZE_STEP) - patternTileRem(100, MIN_PATTERN_SIZE)) / 2,
+        `spacing ${bySpacing.slice(0, 4).join(', ')}…; size ${bySize.slice(0, 4).join(', ')}…`);
+    const frameSvg = (...args) => decodeURIComponent(patternFrame(...args).image.slice('url("data:image/svg+xml,'.length, -2)).replace(/'/g, '"');
+    const opacityOf = (strength) => Number(/<g fill="none"[^>]* opacity="([\d.]+)"/.exec(frameSvg('leaves', 'dark', '#bbf7d0', strength, 100, 100, DEFAULT_PATTERN_COLOUR, 16))?.[1]);
+    const inks = sweep(MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, 180).map(opacityOf);
+    ok('glide · the ink deepens steadily with strength, between stops too',
+        rising(inks) && new Set(inks).size > STRENGTHS.length && Math.max(...inks.slice(1).map((x, i) => x - inks[i])) <= 0.011,
+        `${inks.length} frames, ${new Set(inks).size} opacities, from ${inks[0]} to ${inks.at(-1)}`);
+
+    // Between two spacings the shapes slide: just past a stop every mark sits
+    // where the stop drew it, just before the next one where that one does, and
+    // only dots come or go (fading), never an icon.
+    const near = (a, b) => a.length === b.length && a.every(([x, y], i) => Math.hypot(x - b[i][0], y - b[i][1]) < 0.6);
+    const jumps = [];
+    for (const id of ICON_PATTERNS) {
+        for (let lo = MIN_PATTERN_SPACING; lo < MAX_PATTERN_SPACING; lo += PATTERN_SPACING_STEP) {
+            const hi = lo + PATTERN_SPACING_STEP;
+            const svgAt = (v) => frameSvg(id, 'dark', '#bbf7d0', 50, v, 100, DEFAULT_PATTERN_COLOUR, 16);
+            const full = (svg) => marksOf(svg.replace(/<[^>]* opacity="0?\.\d+"\/>/g, ''));
+            const startMarks = full(svgAt(lo + 0.01)), endMarks = marksOf(svgAt(hi - 0.01));
+            if (!near(startMarks, marksOf(patternSvg(id, INK, 0.3, lo)))) jumps.push(`${id} ${lo}→: leaves ${lo} with a jump`);
+            if (!near(endMarks, marksOf(patternSvg(id, INK, 0.3, hi)))) jumps.push(`${id} →${hi}: arrives at ${hi} with a jump`);
+            const fading = [...svgAt(lo + PATTERN_SPACING_STEP / 2).matchAll(/<(\w+)[^>]* opacity="0?\.\d+"\/>/g)].map((m) => m[1]);
+            if (fading.some((tag) => tag !== 'circle')) jumps.push(`${id} ${lo}-${hi}: an icon fades instead of a dot`);
+        }
+    }
+    ok('glide · between two spacings every shape slides from one stop\'s place to the next\'s, only dots fade in', jumps.length === 0, jumps.slice(0, 6).join('; '));
+
+    // The spring: never past its target, at rest soon after the target stops,
+    // whatever the frame times and however the target is wiggled.
+    const { glideStep, glideSettled } = await import(pathToFileURL(join(root, 'src/utils/glide.ts')).href);
+    let seed = 7;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const spring = [];
+    for (let run = 0; run < 200; run++) {
+        let g = { value: 10 + rand() * 90, velocity: 0 };
+        let lo = g.value, hi = g.value, target = g.value, t = 0;
+        for (let frame = 0; frame < 120; frame++) {
+            if (frame < 60 && rand() < 0.3) target = 10 + rand() * 90;
+            lo = Math.min(lo, target); hi = Math.max(hi, target);
+            const dt = 0.004 + rand() * 0.046;
+            g = glideStep(g, target, dt);
+            t += dt;
+            if (!Number.isFinite(g.value) || g.value < lo - 1e-9 || g.value > hi + 1e-9) { spring.push(`run ${run}: ${g.value} outside ${lo}..${hi}`); break; }
+        }
+        let rest = 0;
+        while (!glideSettled(g, target) && rest < 600) { g = glideStep(g, target, 1 / 60); rest++; }
+        if (rest * (1 / 60) > 0.6) spring.push(`run ${run}: ${Math.round(rest / 60 * 1000)} ms to settle`);
+    }
+    let one = { value: 10, velocity: 0 }, steps = 0;
+    while (one.value < 100 && steps < 1000) { const next = glideStep(one, 100, 1 / 60); if (next.value < one.value) spring.push('a glide went backwards'); one = next; steps++; }
+    ok('glide · the spring never passes the target and settles within 0.6 s, at any frame rate and under any wiggle', spring.length === 0, spring.slice(0, 4).join('; '));
+
+    // Wired in: the three sliders glide, the setters glide and save only a new stop.
+    const PB = read('src/components/settings/PageBackground.tsx');
+    const sliderLine = /function SliderLine[\s\S]*?<Slider([\s\S]*?)\/>/.exec(PB)?.[1] ?? '';
+    ok('glide · the Strength, Size and Spacing sliders glide', /\bglide\b/.test(sliderLine) && (PB.match(/<SliderLine\b/g) ?? []).length === 3,
+        'SliderLine no longer passes glide to its Slider');
+    const setters = ['Strength', 'Size', 'Spacing'].map((k) => [k, new RegExp(`setPattern${k}: async[\\s\\S]*?\\n    \\},`).exec(STORE)?.[0] ?? '']);
+    const unwired = setters.filter(([, body]) => !/glidePattern\(/.test(body) || !/if \(value === before\) return;/.test(body) || /applyPagePatternToDom\(/.test(body)).map(([k]) => k);
+    ok('glide · each setter glides the page and saves only a new stop', unwired.length === 0, `not wired: ${unwired.join(', ')}`);
 }
 
 const shapes = spawnSync(process.execPath, [join(root, 'tools/pattern-shapes.mjs'), '--check'], { encoding: 'utf8' });

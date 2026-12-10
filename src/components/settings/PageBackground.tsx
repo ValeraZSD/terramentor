@@ -51,7 +51,8 @@ const LABEL = 'shrink-0 text-sm text-slate-700 dark:text-slate-200';
  *
  * Strength, size and spacing are three sliders in one shape (name, track, the
  * number, a way back to the default), so their tracks start and end at one x
- * and a drag shows on the page behind the screen as it happens. The colour
+ * and a drag shows on the page behind the screen as it happens: the thumb and
+ * the drawing glide with the hand, then settle on the 5% stop that is saved. The colour
  * follows the page by default; one colour or a four-corner gradient is a
  * switch away, and each keeps its colours when you switch back. All of it
  * appears with a pattern and goes with No pattern, the way a messenger shows
@@ -239,6 +240,9 @@ function SliderLine({ stacked, name, label, min, max, step, value, fallback, onC
             <div className="flex items-center gap-3 min-w-0">
                 <Slider
                     min={min} max={max} step={step} value={value}
+                    // The thumb and the page behind slide with the hand; the
+                    // number and what is saved stay on the 5% stops.
+                    glide
                     onChange={onChange}
                     label={label}
                     valueText={`${value}%`}
