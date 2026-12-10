@@ -347,7 +347,7 @@ const credit = photos?.candidateOf(HALL);
 ok('the author is the archive\'s, as plain text', credit?.author === 'Ann Lee', JSON.stringify(credit?.author));
 ok('the source is the file\'s page on the archive', /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/.test(credit?.source || ''), credit?.source);
 // A course file refuses a source past 600 characters, so a photo kept with
-// one would be dropped on import: 110 Cyrillic letters escape to 1,320.
+// one would be dropped on import: 108 Cyrillic letters escape to 648.
 const longTitle = `${'Храм'.repeat(27)}xx.jpg`;
 const longPage = page(1, longTitle);
 ok('dropped: a file whose page address is longer than a course file takes', !!photos && !kept(longPage), longPage.imageinfo[0].descriptionurl.length);
