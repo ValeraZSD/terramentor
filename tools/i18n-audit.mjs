@@ -124,6 +124,13 @@ const REGISTER = {
     // Turkish marks siz on the verb far more than in a pronoun, so the counts
     // are small; a sen form at all is the finding.
     tr: { informal: word('sen|senin|sana|seni|sende|senden'), formal: word('siz|sizin|size|sizi|sizde|sizden') },
+    id: { informal: word('kamu|kau|engkau|dirimu'), formal: word('Anda', 'gu') },
+    vi: { informal: word('mày|cậu'), formal: word('bạn') },
+    // A Devanagari vowel sign is a mark, not a letter, so `word` can also
+    // match the start of a longer form (तुम in तुम्हारा); every form in each
+    // list is the same register, so the count still says the right thing.
+    hi: { informal: word('तुम|तुम्हारा|तुम्हारी|तुम्हारे|तुम्हें|तू|तेरा|तेरी'), formal: word('आप|आपका|आपकी|आपके|आपको') },
+    fa: { informal: word('تو'), formal: word('شما') },
 };
 /**
  * Japanese makes the same choice, spelled as a verb ending rather than a
@@ -296,8 +303,12 @@ for (const file of readdirSync(localesDir).filter((f) => f.endsWith('.json'))) {
         if (value !== value.trim() && src === src.trim()) shape.push('stray space');
         if (/…$/.test(src) && !/…$/.test(value)) shape.push('lost ellipsis');
         if (/\.\.\./.test(value) && /…/.test(src)) shape.push('dots for ellipsis');
-        if (/[.?!]$/.test(src) && !/[.?!。？！]$/.test(value)) shape.push('lost terminal punctuation');
-        if (!/[.?!:]$/.test(src) && /[.。]$/.test(value)) shape.push('added full stop');
+        // Hindi ends a sentence with । and Persian asks with ؟; Thai ends one
+        // with a space, never a full stop, so a Thai line cannot lose one.
+        if (code !== 'th' && /[.?!]$/.test(src) && !/[.?!。？！।؟]$/.test(value)) shape.push('lost terminal punctuation');
+        // "3 h" is "3 घं." or "3 ชม.": a unit's abbreviation dot, not a full stop.
+        const unit = /(?:^|[\d\s<]|\}\})(?:h|m|s|min|d|mo|y)$/.test(src);
+        if (!/[.?!:]$/.test(src) && /[.。]$/.test(value) && !unit) shape.push('added full stop');
         if (shape.length) {
             findings.shape.push([key, shape.join(', ')]);
             dumpRows.push({ loc: code, col: 'shape', key, src, value, faults: shape });

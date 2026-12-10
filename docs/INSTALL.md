@@ -92,7 +92,7 @@ checks waits, unmarked, until it is back. Step by step in [REMOTE_ACCESS.md](REM
 
 ## Interface language
 
-The interface is available in fourteen languages (Settings → General → *Interface language*).
+The interface is available in twenty languages (Settings → General → *Interface language*).
 Corrections and new languages are welcome; see [I18N.md](I18N.md).
 
 ## Updates

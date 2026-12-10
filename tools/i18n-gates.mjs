@@ -147,9 +147,21 @@ ok('the html lang attribute follows the language', /documentElement\.lang = /.te
         return documentElement.lang;
     };
     check('a Russian browser with nothing cached states ru', run({ languages: ['ru-RU', 'en-US'] }), 'ru');
-    check('a language the app lacks is skipped for the next one', run({ languages: ['ko', 'pt_BR'] }), 'pt');
+    check('a language the app lacks is skipped for the next one', run({ languages: ['sw', 'pt_BR'] }), 'pt');
     check('tags are read case-blind', run({ languages: ['DE-AT'] }), 'de');
-    check('none it has is English', run({ languages: ['ko', 'he'] }), 'en');
+    check('none it has is English', run({ languages: ['sw', 'km'] }), 'en');
+    const runDir = (navigator) => {
+        const documentElement = { lang: 'en' };
+        new Function('document', 'navigator', 'localStorage', boot)({ documentElement }, navigator, { getItem: () => null });
+        return `${documentElement.lang} ${documentElement.dir}`;
+    };
+    check('a Persian browser states fa, right to left', runDir({ languages: ['fa-IR'] }), 'fa rtl');
+    check('...an Arabic one ar, right to left', runDir({ languages: ['ar-EG'] }), 'ar rtl');
+    check('...a Thai one th, left to right', runDir({ languages: ['th-TH'] }), 'th ltr');
+    const RTL_SET = (i18nSrc.match(/const RTL = new Set\((\[[^\]]*\])\)/) || [, '[]'])[1];
+    const bootRtl = (boot.match(/var RTL = (\[[^\]]*\])/) || [, '[]'])[1];
+    const shippedRtl = (list) => JSON.parse(list.replace(/'/g, '"')).filter((c) => appCodes.includes(c)).sort().join(',');
+    check('the boot lays out right to left the same shipped languages as the app', shippedRtl(bootRtl), shippedRtl(RTL_SET));
     check('the language this device showed last wins over the browser', run({ languages: ['ru'] }, 'nl'), 'nl');
     check('a cached auto follows the browser', run({ languages: ['fr'] }, 'auto'), 'fr');
     check('a cached code the app does not have is ignored', run({ languages: ['de'] }, 'xx'), 'de');
@@ -213,6 +225,34 @@ function readdirAll(dir, out = []) {
         else if (/\.(tsx?|css)$/.test(f)) out.push(p);
     }
     return out;
+}
+
+// --- one calendar and one set of digits, whatever the language ---------------
+// The schedule, the calendar grid and every date the app stores are Gregorian,
+// and i18next prints a {{count}} in Western digits. Intl's own default for
+// Persian is the Solar Hijri calendar in Persian digits: a December grid came
+// out headed آذر, a month that starts on 22 November, beside counts in other
+// digits. So every interface language hands Intl the Gregorian calendar and
+// Western digits (`src/i18n/intlTag.ts`), and the month and year a learner
+// reads are the ones the grid draws.
+{
+    const { transformSync } = await import('esbuild');
+    const tagSrc = transformSync(readFileSync(join(repoRoot, 'src', 'i18n', 'intlTag.ts'), 'utf8'), { loader: 'ts', format: 'esm' }).code;
+    const { intlTag } = await import('data:text/javascript,' + encodeURIComponent(tagSrc));
+    const appCodes = [...i18nSrc.matchAll(/\{ code: '([a-z]+)', name:/g)].map((m) => m[1]);
+    const off = appCodes.filter((c) => {
+        const d = new Intl.DateTimeFormat(intlTag(c)).resolvedOptions();
+        const n = new Intl.NumberFormat(intlTag(c)).resolvedOptions();
+        return d.calendar !== 'gregory' || n.numberingSystem !== 'latn' || !d.locale.startsWith(c);
+    });
+    check('every interface language formats dates in the Gregorian calendar and numbers in Western digits', off.join(', '), '');
+    const dec10 = new Date(Date.UTC(2026, 11, 10));
+    const month = (c) => new Intl.DateTimeFormat(intlTag(c), { month: 'long', timeZone: 'UTC' }).format(dec10);
+    const year = (c) => new Intl.DateTimeFormat(intlTag(c), { year: 'numeric', timeZone: 'UTC' }).format(dec10);
+    ok('Persian names December, not the solar month آذر', appCodes.includes('fa') && month('fa') !== new Intl.DateTimeFormat('fa', { month: 'long', timeZone: 'UTC' }).format(dec10), month('fa'));
+    ok('Thai reads the year 2026, not the Buddhist 2569', !appCodes.includes('th') || year('th').includes('2026'), year('th'));
+    check('Persian counts in Western digits', new Intl.NumberFormat(intlTag('fa')).format(1234), '1,234');
+    check('a language Intl already formats that way keeps its plain tag', intlTag('de'), 'de');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

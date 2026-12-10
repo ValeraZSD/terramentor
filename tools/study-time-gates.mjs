@@ -32,7 +32,7 @@
 //      pauses it, a widget's frame reports its use, and the old dead table and
 //      route are gone — the last proved by booting a SECOND process.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -278,7 +278,8 @@ section('1b. saying a duration');
         const { createCanvas } = require('@napi-rs/canvas');
         const cert = await import(pathToFileURL(await bundleClient('src/components/completion/certificate.ts')).href);
         const ctx = createCanvas(10, 10).getContext('2d');
-        const values = ['en', 'ar', 'de', 'es', 'fr', 'it', 'ja', 'nl', 'pl', 'pt', 'ru', 'tr', 'uk', 'zh']
+        // Every interface language, read from the locale folder so a new one is measured too.
+        const values = readdirSync(join(repoRoot, 'src', 'locales')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5))
             .flatMap(l => [152 * H + 25 * M, 9 * H + 45 * M].map(ms => formatStudyTime(ms, l, less, { compact: true })));
         const content = {
             title: 'A course', eyebrow: 'Finished', subtitle: '2026', icon: null, emoji: '', caption: '', story: '', chart: null,
