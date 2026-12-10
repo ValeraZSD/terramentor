@@ -241,14 +241,18 @@ function accept(items, answers, current, stats) {
             if (proseWords(it.english) > 2) { stats.echoed++; continue; }
             stats.unchanged++;
         }
-        current[it.key] = v.trim();
+        // A piece the code glues onto other text (" — stopped early") keeps
+        // the English's edge spaces, or the two run together on screen.
+        current[it.key] = it.english.match(/^\s*/)[0] + v.trim() + it.english.match(/\s*$/)[0];
     }
 }
 
 /** Words a reader would read in a string: not a {{placeholder}}, not a quoted
  *  JSON key in a format example (`{ "nodes": [ … ] }` stays as it is in every
- *  language), not a unit like `px`. */
+ *  language), not a unit like `px`. A name with no space in it
+ *  (`nomic-embed-text`) is one word. */
 function proseWords(s) {
-    return (String(s).replace(/\{\{[^}]*\}\}/g, ' ').replace(/"[^"]*"\s*:/g, ' ').match(/\p{L}{2,}/gu) || [])
-        .filter((w) => !/^(px|KB|MB|GB|ms|fps)$/.test(w)).length;
+    const text = String(s).replace(/\{\{[^}]*\}\}/g, ' ').replace(/"[^"]*"\s*:/g, ' ');
+    if (!/\s/.test(text.trim())) return 1;
+    return (text.match(/\p{L}{2,}/gu) || []).filter((w) => !/^(px|KB|MB|GB|ms|fps)$/.test(w)).length;
 }
