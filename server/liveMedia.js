@@ -6,8 +6,10 @@
 // their topic or course) the row stays, so Restore has the file to show again.
 // Until then the file is not live content: it is not listed, described by a
 // model, served or exported. A row is in use while a live card or a live bank
-// of its own course names its hash. One exception, for serving only: a kept
-// sitting record of a live topic or course that names it (`shownMediaRow`).
+// of its own course names its hash. Two exceptions, for serving only: a kept
+// sitting record of a live topic or course that names it, and a photo a live
+// topic of its course holds (`node_photos`, server/topicPhotos.js), which the
+// topic's own credit line describes (`shownMediaRow`).
 
 import db from './database.js';
 
@@ -69,7 +71,8 @@ export const mediaInUse = (hash) => !!inUseMediaRow(hash);
 let recordStmt = null;
 /**
  * The `media_files` row a picture and its `/info` are served from: one in use
- * (`inUseMediaRow`), else one a kept sitting record of a live course names.
+ * (`inUseMediaRow`), else one a kept sitting record of a live course names,
+ * else a photo a live topic of its course holds.
  * The second kind is served only: it is not listed, swept or described.
  */
 export function shownMediaRow(hash) {
@@ -83,7 +86,9 @@ export function shownMediaRow(hash) {
                     WHERE n.project_id = mf.project_id AND instr(sr.items, mf.hash) > 0)
             OR EXISTS (SELECT 1 FROM live_projects p JOIN exam_papers ep ON ep.project_id = p.id
                     JOIN exam_paper_parts pp ON pp.paper_id = ep.id
-                    WHERE p.id = mf.project_id AND pp.item IS NOT NULL AND instr(pp.item, mf.hash) > 0))
+                    WHERE p.id = mf.project_id AND pp.item IS NOT NULL AND instr(pp.item, mf.hash) > 0)
+            OR EXISTS (SELECT 1 FROM live_nodes n JOIN node_photos ph ON ph.node_id = n.id
+                    WHERE n.project_id = mf.project_id AND ph.status = 'found' AND ph.hash = mf.hash))
         ORDER BY mf.id
         LIMIT 1
     `);

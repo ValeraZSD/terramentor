@@ -8,6 +8,8 @@ import { importedQuestion, portableQuestion } from './questionTrust.js';
 import { setNewPerDay } from './decks.js';
 import { mediaStorage } from './vaultStorage.js';
 import { releaseUuid } from './softDelete.js';
+import { PHOTO_BYTES, PHOTO_MIMES } from './topicPhotos.js';
+import { syncPhotoCards } from './photoCards.js';
 import { parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
 
 // IMPORT / EXPORT
@@ -55,10 +57,15 @@ const provenanceModel = (stored) => {
 // ~10 s, every other request waiting behind it.
 const once = (sql) => { let stmt; return () => (stmt ??= db.prepare(sql)); };
 const quizzesOfNode = once('SELECT questions, generated_by FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id');
-const cardsOfNode = once('SELECT uuid, front, back, extra, extra_front, media, say, generated_by FROM live_flashcards flashcards WHERE node_id = ? ORDER BY id');
+// A card made from a photo stays home: the photo travels, and the importing
+// library makes its card again (server/photoCards.js).
+const cardsOfNode = once('SELECT uuid, front, back, extra, extra_front, media, say, generated_by FROM live_flashcards flashcards WHERE node_id = ? AND photo_uuid IS NULL ORDER BY id');
 const resourcesOfNode = once('SELECT uuid, title, url, type, completed FROM live_resources resources WHERE node_id = ? ORDER BY position');
 const cardMediaOfProject = once(`SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
     WHERE n.project_id = ? AND f.media IS NOT NULL`);
+// The photos a live topic of the course holds (server/topicPhotos.js).
+const photoMediaOfProject = once(`SELECT ph.hash FROM node_photos ph JOIN live_nodes n ON n.id = ph.node_id
+    WHERE n.project_id = ? AND ph.status = 'found' AND ph.hash IS NOT NULL`);
 
 /** A topic's links in export order. */
 const exportedResourceRows = (nodeId) => resourcesOfNode().all(nodeId);
@@ -161,7 +168,8 @@ const exportedFlashcards = (nodeId, mediaNames = null) => {
  * is the author's (`media_files.filename`), which two different files may
  * share; a collision keeps the first and prefixes the rest with their hash,
  * so every entry in the bundle's `media/` folder is one file. Only the files
- * the exported (live) cards name: a file only deleted cards show stays home.
+ * the exported (live) cards and live topics' photos name: a file only deleted
+ * cards show stays home.
  */
 const projectMediaNames = (projectId) => {
     const rows = db.prepare('SELECT hash, filename, mime, kind FROM media_files WHERE project_id = ? ORDER BY id').all(projectId);
@@ -173,6 +181,7 @@ const projectMediaNames = (projectId) => {
             for (const m of Array.isArray(parsed?.[side]) ? parsed[side] : []) if (typeof m?.hash === 'string') named.add(m.hash);
         }
     }
+    for (const hash of photoMediaOfProject().pluck().all(projectId)) named.add(hash);
     const names = new Map();
     const used = new Set();
     for (const r of rows) {
@@ -258,6 +267,23 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const declaredBy = (model) => (model ? JSON.stringify({ model, via: 'import' }) : null);
+    // A topic's photos (server/topicPhotos.js): one whose file the bundle
+    // carried is kept with its credit; the rest keep their example, so the
+    // topic page can look for a photo again. No model of ours named them; the
+    // model the file names for their words is kept as its claim, like a card's,
+    // and the card made from the photo carries it (server/photoCards.js).
+    const insertPhoto = db.prepare(`
+        INSERT INTO node_photos (node_id, position, subject, search, shows, answer, status, hash, width, height,
+            file_title, author, licence, licence_url, source_url, generated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    // The photo's file carries the course's words for it, so it reads aloud
+    // and is not queued as an undescribed card picture.
+    const describePhoto = db.prepare(`
+        UPDATE media_files SET description = ?, described_by = 'author'
+        WHERE project_id = ? AND hash = ? AND (description IS NULL OR description = '')
+    `);
+    const photoAlt = (subject, shows) => (shows ? `${subject}. ${shows}` : subject).slice(0, 1000);
     let cardCount = 0;
     let unresolvedMedia = 0;
     const resolveMedia = (media) => {
@@ -306,10 +332,24 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
                 declaredBy(card.generated_by), claimUuid('flashcards', card.uuid), speechMarksColumn(card.say));
             cardCount++;
         }
+        (node.photos || []).forEach((p, idx) => {
+            // Only a file of a kind the app keeps a photo as: a course file
+            // could name its audio or a huge picture as a "photo".
+            const file = p.media && p.credit ? mediaByName?.get(p.media) : null;
+            const found = file && file.kind === 'image' && PHOTO_MIMES.has(file.mime)
+                && !(file.size > PHOTO_BYTES) ? file : null;
+            const c = found ? p.credit : {};
+            insertPhoto.run(newNodeId, idx, p.subject, p.search || '', p.shows || '', p.answer || null, found ? 'found' : 'none',
+                found?.hash ?? null, c.width ?? null, c.height ?? null, c.file_title ?? null, c.author ?? null,
+                c.licence ?? null, c.licence_url ?? null, c.source_url ?? null, declaredBy(p.generated_by));
+            if (found) describePhoto.run(photoAlt(p.subject, p.shows), newProjectId, found.hash);
+        });
         node.children.forEach((child, idx) => walk(child, newNodeId, idx, path));
     };
 
     nodes.forEach((node, idx) => walk(node, null, idx, []));
+    // The photos it brought get their cards, like photos found here.
+    syncPhotoCards(newProjectId);
     return { cardCount, unresolvedMedia };
 }
 

@@ -127,6 +127,9 @@ different cases, covered with the other limits under "What is NOT protected".
     download, which happens only when you press the update button.
   - **(e) Web search for an ANSWER**, described under "Web search for answers", which is also
     **off by default**.
+  - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
+    created with the "Photos" job on (**on by default**) and when you press **Look again** on
+    such a topic, described under "Photos for topics learned by sight".
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -1112,6 +1115,53 @@ and is described here in the same detail as the update check.
   language, number format), each shown at once with an Undo; it can never change the AI,
   sign-in or learning settings.
 
+## Photos for topics learned by sight
+
+A course about telling things apart by how they look (buildings, plants and animals,
+artworks) is taught with real photos of named examples, found in Wikimedia Commons
+(`server/topicPhotos.js`).
+
+- **A switch, on by default, and only for creation.** Settings → AI & Models → Model jobs →
+  "Photos" sits beside "Resource hunting". With it on, a course you create with AI looks for photos once
+  its outline is written, as a task in the task list that you can stop. With it off, creating a
+  course opens no connection for photos. On a topic that has examples, **Look again** runs the
+  same search for that topic only, when you press it, with the switch on or off (like **Find
+  resources**: a press is the request). No connection for photos starts when the app
+  starts: at start it only makes, from photos already kept, the cards that have none yet.
+- **Where it connects.** `commons.wikimedia.org` (the archive's search) and the archive's file
+  hosts `thumb.wikimedia.org` and `upload.wikimedia.org` (the chosen photo, at the 960 px width
+  the archive keeps rendered; the archive's `utm_` tags are taken off the address first).
+  Nothing else: the app downloads only the addresses the archive's own search answered with,
+  never an address a model wrote, and a redirect to any other host is refused. Both go
+  through `server/netSafety.js` like every other fetch.
+- **What it sends.** Search words for each example (written by the course's model from the
+  course name, its description and the topic titles, or carried by a course file you imported;
+  your notes and documents are not in front of it), with a filter for bitmap files; a
+  User-Agent naming the app, its version, its project page (or the update repository the
+  server was started with, `UPDATE_REPO_URL`) and the Node.js version it runs on, because Wikimedia refuses anonymous clients, and your IP, as a browser
+  would. No key, no account.
+- **How often, and how much.** One request at a time, at least a second apart, each given up
+  after 30 seconds. A "slow down" answer (429, 503 or a lag notice) is waited out once, for as
+  long as its `Retry-After` asks between 1 and 120 seconds (5 when it names none); the same
+  request answered so a second time stops the run. A search answer is read up to 2 MB and a photo up to 4 MB, and a larger one is
+  dropped. At most 12 topics a course and 4 examples a topic are searched.
+- **Which topics.** The course's model is shown at most its first 60 topics and picks at most
+  12 of them; a larger course gets photos only among those.
+- **What is kept.** Only photos under CC0, public domain, CC BY or CC BY-SA, of a sensible size
+  and shape, that the archive does not mark non-free or restricted. Each is stored in the
+  library's media folder, so the course works offline, with the author, licence and source page
+  the archive records for it; a topic's page shows that credit, with links, under each photo.
+  Where a photo is asked about (a round of "Which one is this?", a photo card's front) the
+  credit waits until the answer is given, because an author or a file page often names the
+  place; small previews in a card list or the card editor show none. A JSON export carries the credit, a course bundle the files as well. The credit is the
+  archive's record, copied as it stands: Wikimedia gives no warranty on it, and neither does
+  this app.
+- **Models.** The course's model names the examples and picks among the search results by
+  number. When the vision job's model is known to see images, it also looks at each photo
+  before it is kept (at most 24 a run). These calls go to your configured endpoints, like the
+  rest of course creation.
+- **The activity log** records each run as numbers only (topics, photos found, requests).
+
 ## The MCP server (an agent in another app)
 
 `mcp/` is an optional MCP server (`docs/MCP.md`). It lets an agent harness on this computer,
@@ -1269,10 +1319,13 @@ about ten minutes:
 4. You should see **zero** outbound connections beyond loopback.
 5. Now turn AI features on and repeat. You should see connections to your configured endpoint
    (and to the connections you gave a job or chose as backups, if you did)
-   and to nothing else, with one exception you can switch off: creating a project with
+   and to nothing else, except for the following, each started by a setting you can turn off or a button you press: creating a project with
    "Find resources" on adds DuckDuckGo, Wikipedia, GitHub (and your SearXNG, and any hosted
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
+   With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
+   and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Look again**
+   on one topic reaches them for that topic only, with the job on or off, like **Find resources**.
    Reading a link added as course material reaches that link's host (and `www.youtube.com` for
    a video, up to six requests), once per link pasted, dropped or added in the New course
    window, or per press of Create on the assistant's card. Any of

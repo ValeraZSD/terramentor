@@ -723,7 +723,8 @@ export type AITaskKind =
     | 'today_chat' | 'quiz' | 'mastery_check'
     | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
     | 'bulk' | 'recover' | 'placement' | 'atlas'
-    | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course' | 'instruments';
+    | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course' | 'instruments'
+    | 'find_photos';
 
 export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled';
 
@@ -735,7 +736,7 @@ export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 export interface AITaskOrigin {
     surface: 'assistant' | 'feed' | 'topic' | 'project' | 'projects' | 'settings' | 'atlas' | 'app';
     detail?: string;
-    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'search_words';
+    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'search_words' | 'find_photos';
     projectId?: number;
     nodeId?: number;
     messageId?: number;
@@ -1034,6 +1035,11 @@ export interface FeedLessonCard extends FeedCardCommon {
     preQuestions?: { feedItemId: number | null; question: QuizQuestion }[];
     /** A model is set up to mark the learner's own account of this part. */
     explainBack?: boolean;
+    /** A topic learned by sight: the photos this part's text places with
+     *  `[[photo:<uuid>]]` lines, drawn where each line stands. */
+    photos?: TopicPhoto[];
+    /** The topic's photos no part places, drawn after the text, on one part only. */
+    photoStrip?: TopicPhoto[];
     /** A part of a finished or skipped topic, kept to read again
      *  (`server/savedLessons.js`): read-only, nothing to press. With
      *  `degraded` it is the topic's Overview, when no part was kept. */
@@ -1071,6 +1077,63 @@ export interface LessonSummary {
     read: number;
     /** The topic was edited after its lesson was written. */
     changed: boolean;
+}
+
+/** One photo of a topic learned by sight (server/topicPhotos.js `photoView`):
+ *  the stored file and the archive's credit. */
+export interface TopicPhoto {
+    uuid: string;
+    hash: string;
+    /** The example it shows ("Tōdai-ji Great Buddha Hall"). */
+    subject: string;
+    /** What to look at in it, written by the model; may be empty. */
+    shows: string;
+    width: number | null;
+    height: number | null;
+    author: string | null;
+    licence: string | null;
+    licenceUrl: string | null;
+    sourceUrl: string | null;
+    /** A model that sees images confirmed it shows the example. */
+    checked: boolean;
+}
+
+/** `GET /api/nodes/:id/photos`. `state` null = the topic is not learned by sight. */
+export interface TopicPhotos {
+    state: 'pending' | 'found' | 'none' | null;
+    photos: TopicPhoto[];
+    /** The course's run is still deciding which topics are learned by sight. */
+    planning?: boolean;
+}
+
+/** `GET /api/projects/:id/photo-practice`: offered when the photos show two or more kinds. */
+export interface PhotoPracticeState {
+    topics: number;
+    photos: number;
+    /** How many kinds of thing the photos show: practice needs two. */
+    kinds: number;
+    available: boolean;
+}
+
+/** One "which one is this?": the photo alone, nothing that names its answer. */
+export interface PhotoRoundItem {
+    photo: string;
+    nodeId: number;
+    hash: string;
+    width: number | null;
+    height: number | null;
+    /** What the photo may be: each kind by its `key` (sent back as the pick) and the words it is named by. */
+    options: { key: string; title: string }[];
+}
+
+/** The server's verdict on a pick, with the photo shown and (when wrong) one of the topic picked. */
+export interface PhotoVerdict {
+    correct: boolean;
+    /** What the photo is, and the topic it was answered on. */
+    answer: { key: string; title: string; nodeId: number };
+    shown: TopicPhoto & { topic: string };
+    picked: (TopicPhoto & { topic: string }) | null;
+    duplicate?: boolean;
 }
 
 /** A lesson part already read (`readLessonParts`, server/feed.js); the text
@@ -2066,6 +2129,8 @@ export interface Flashcard {
     /** Which rung of the (re)learning ladder the card is on. 0 for anything not
      *  mid-ladder. Persisted because FSRS's next step depends on it. */
     learning_steps?: number | null;
+    /** The topic photo a card was made from (server/photoCards.js); reported as that photo. */
+    photo_uuid?: string | null;
     /** Supporting lines shown under the ANSWER — a reading, an example sentence,
      *  its translation. Newline-separated; never part of the answer itself. */
     extra?: string | null;

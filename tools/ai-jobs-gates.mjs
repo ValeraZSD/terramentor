@@ -466,6 +466,47 @@ jobs.setJobRoute('vision', [{ connectionId: idA, model: 'model-a', effort: '' }]
     check('...while the last one\'s empty reading is the answer, as it was: nothing legible', lone === '', String(lone));
 }
 {
+    // Work nobody watches (a photo search) asks `seenOnly`: a picture goes
+    // only to a model known to see ('yes', Ollama's own capabilities), never
+    // to one the catalogue merely lists, even as the fallback.
+    const O = { plan: [], hits: [] };
+    O.server = createServer((req, res) => {
+        req.on('data', () => { });
+        req.on('end', () => {
+            O.hits.push({ url: req.url });
+            const step = req.url === '/api/show' ? null : O.plan.shift();
+            res.writeHead(step?.status ?? 200, { 'Content-Type': 'application/json' });
+            if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['completion', 'vision'] }));
+            if (step?.status) return res.end('{"error":"busy"}');
+            res.end(JSON.stringify({ model: 'eyes-o', created_at: new Date().toISOString(), message: { role: 'assistant', content: 'from O' }, done: true }));
+        });
+    });
+    await new Promise((r) => O.server.listen(0, '127.0.0.1', r));
+    const idO = conns.addConnection({ kind: 'ollama', baseUrl: `http://127.0.0.1:${O.server.address().port}`, model: 'eyes-o' });
+    const listed = { json: { data: { architecture: { input_modalities: ['text', 'image'] } } } };
+    const chats = (s) => s.hits.filter(h => !h.url.includes('/endpoints') && h.url !== '/api/show').length;
+    jobs.setJobRoute('vision', [{ connectionId: idA, model: 'listed-a', effort: '' }, { connectionId: idO, model: 'eyes-o', effort: '' }]);
+    reset(); O.hits = [];
+    A.plan = [listed];
+    const out = await transcribeImageToText(Buffer.from('png'), { timeout: 5000, seenOnly: true }).catch(e => `error ${e.message}`);
+    check('seenOnly skips a model the catalogue only lists and reads the picture on the one known to see',
+        out === 'from O' && chats(A) === 0 && chats(O) === 1, `${out}, A ${chats(A)}, O ${chats(O)}`);
+    jobs.setJobRoute('vision', [{ connectionId: idO, model: 'eyes-o', effort: '' }, { connectionId: idA, model: 'listed-a', effort: '' }]);
+    reset(); O.hits = [];
+    O.plan = [{ status: 503 }, { status: 503 }, { status: 503 }];
+    const failed = await transcribeImageToText(Buffer.from('png'), { timeout: 5000, seenOnly: true }).catch(e => `error ${e.message}`);
+    check('...and when the model that sees fails, the picture is not handed to the listed one behind it',
+        String(failed).startsWith('error') && chats(A) === 0, `${failed}, A ${chats(A)}`);
+    reset();
+    O.plan = [{ status: 503 }, { status: 503 }, { status: 503 }];
+    const plain = await transcribeImageToText(Buffer.from('png'), { timeout: 5000 }).catch(e => `error ${e.message}`);
+    check('...while a picture the learner sends still falls over to the next model as before', plain === 'from A' && chats(A) === 1,
+        `${plain}, A ${chats(A)}`);
+    jobs.setJobRoute('vision', [{ connectionId: idA, model: 'model-a', effort: '' }]);
+    await conns.removeConnection(idO);
+    O.server.close();
+}
+{
     // A picture in a deck is described for a learner who cannot see it. The
     // vision job read it, so the row names the model that did: here the
     // backup, after the first choice answered 404.

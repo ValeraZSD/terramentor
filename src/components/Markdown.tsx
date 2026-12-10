@@ -37,6 +37,7 @@ import { useNumberFormat } from '../hooks/useNumberFormat';
 import { Button } from './ui/Button';
 import { isInertOwnAddress, isSameOrigin, planLink } from '../utils/sameOrigin';
 import { splitSourcesTail } from '../utils/citations';
+import { stripPhotoMarkers } from '../utils/photoMarkers';
 import SourceList from './SourceList';
 
 /** Fence languages held back / labelled while streaming: visuals, the drill
@@ -595,7 +596,10 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
     // The server's `Sources:` line is taken off the answer and drawn as things
     // to open (SourceList), never rendered as markdown: a document's link is an
     // `/api/` address, which an answer's own links may never be (MarkdownLink).
-    const { body: readable, sources } = useMemo(() => splitSourcesTail(safeContent), [safeContent]);
+    // A photo's place in a lesson (`[[photo:<uuid>]]`, server/topicPhotos.js) is
+    // drawn by the lesson card itself; anywhere else the line is dropped, never
+    // shown as text.
+    const { body: readable, sources } = useMemo(() => splitSourcesTail(stripPhotoMarkers(safeContent)), [safeContent]);
     // Repair layers, in order: unwrap a visual fence the model nested inside
     // another, find the assistant's side-by-side cards (before the layers
     // below, so a side's code is never read as prose by them), fix math

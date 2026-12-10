@@ -2841,6 +2841,55 @@ try {
   console.error('[Migration] per-project setting keys (non-fatal):', e.message);
 }
 
+// The photos of a topic learned by sight (server/topicPhotos.js): one row per
+// example the model named (a building, a species, a painting), in the order it
+// named them. `status` is 'pending' until the search ran, then 'found' (the
+// picture is `hash` in the media store, a `media_files` row of the course) or
+// 'none'. The credit is the archive's own: `author`, `licence`, `licence_url`
+// and `source_url` (the file's page) come from its answer, never from a model.
+// `checked_by` names the model that looked at the photo and confirmed it shows
+// the example (provenance JSON), NULL when none looked. Created before the uuid loop below, which gives it its uuid
+// trigger and index.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS node_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT,
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    subject TEXT NOT NULL,
+    search TEXT NOT NULL DEFAULT '',
+    shows TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'found', 'none')),
+    hash TEXT DEFAULT NULL,
+    width INTEGER DEFAULT NULL,
+    height INTEGER DEFAULT NULL,
+    file_title TEXT DEFAULT NULL,
+    author TEXT DEFAULT NULL,
+    licence TEXT DEFAULT NULL,
+    licence_url TEXT DEFAULT NULL,
+    source_url TEXT DEFAULT NULL,
+    checked_by TEXT DEFAULT NULL,
+    generated_by TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL DEFAULT (${NOW_ISO})
+  );
+  CREATE INDEX IF NOT EXISTS idx_node_photos_node ON node_photos(node_id, position);
+`);
+// A card made from one of those photos (server/photoCards.js) names it by the
+// photo's uuid: the card is made once per photo, and a course file leaves it
+// out because the importing library makes it again from the photo. One card
+// per photo, deleted ones included, is held by the index, not only by the code
+// that reads before it writes.
+addColumnIfMissing('flashcards', 'photo_uuid', 'TEXT DEFAULT NULL');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_flashcards_photo_once ON flashcards(photo_uuid) WHERE photo_uuid IS NOT NULL');
+// When the photo's card was made. The photo keeps it, so a card the learner
+// deleted and then removed for good from Recently deleted is not made again.
+addColumnIfMissing('node_photos', 'card_made_at', 'TEXT DEFAULT NULL');
+// What the photo IS, in the words a learner names it by (a style, a species, a
+// country's buildings), the same for every photo of that kind in the course:
+// the practice round's options and the card's back (server/photoPractice.js).
+// NULL = the photo is named by its topic's title, as before it was kept.
+addColumnIfMissing('node_photos', 'answer', 'TEXT DEFAULT NULL');
+
 // Every change to a card's schedule that is not a review: a report parking the
 // card, the edit that unparks it, a schedule written directly, a rating taken
 // back. The review log holds the reviews; together they are everything that

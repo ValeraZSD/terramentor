@@ -200,6 +200,7 @@ const KIND_WORDS = {
     feed: 'Preparing feed lessons',
     atlas: 'Naming atlas regions',
     instruments: 'Building practice for a topic',
+    find_photos: 'Finding photos for topics',
 };
 
 /** Kinds whose label is the learner's topic title rather than the app's own sentence. */

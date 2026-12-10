@@ -262,7 +262,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                     the full review session. `min-h-full` centres a short card
                     and simply stops applying once the card is taller than the
                     plate, instead of overflowing out of both ends. */}
-                <div className={`h-full overflow-y-auto overscroll-contain p-4 sm:p-6 rounded-2xl border-2 transition-colors duration-300 bg-white dark:bg-slate-800 ${queue.flipped
+                <div data-card-scroll className={`h-full overflow-y-auto overscroll-contain p-4 sm:p-6 rounded-2xl border-2 transition-colors duration-300 bg-white dark:bg-slate-800 ${queue.flipped
                     ? 'border-accent/40'
                     : 'border-slate-200 dark:border-slate-600'
                     }`}>
