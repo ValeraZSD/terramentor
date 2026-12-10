@@ -16,6 +16,8 @@ import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
 import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
 import { jobReady } from '../aiJobs.js';
+import { extension } from '../extension.js';
+import { settingSpec } from '../settingsSchema.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage } from '../clientError.js';
@@ -85,9 +87,13 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     // Whether the assistant's turn and a course run would find a model: read
     // from each job's own list (aiJobs.js `jobReady`), never the main model
     // alone, since a job can have a model of its own while that one is unset.
+    // A deployment that sets the model itself refuses the provider setting
+    // (server/extension.js `settingRefusal`): asked the same way the settings
+    // writer asks, so the first-run screens skip a setup that would be refused.
+    const modelFixed = !!extension().settingRefusal?.(settingSpec('ai_provider'), 'ai_provider');
     res.json({
         ...settings, hasApiKey, connected: aiConnected(settings),
-        chatReady: jobReady('conversation'), coursesReady: jobReady('courses'), ...health,
+        chatReady: jobReady('conversation'), coursesReady: jobReady('courses'), modelFixed, ...health,
     });
 }));
 

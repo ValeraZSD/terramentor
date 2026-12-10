@@ -16,7 +16,10 @@
 //   2. A failed update check beside a good version answer keeps the version.
 //   3-6. An update read older than a toggle or a Download press, pressed before the
 //      load or during it, does not undo what the press wrote.
-// Red on the pre-fix code: 1 (step 1) and 2; 5 and 6 on 88ee6ffa.
+//   7. A server that sets the model itself (the status says `modelFixed`) gets three
+//      steps: no model step, whose every button that server refuses, and a summary
+//      that sends no one to connect a model in Settings.
+// Red on the pre-fix code: 1 (step 1) and 2; 5 and 6 on 88ee6ffa; 7 on c53d4ade.
 // No model, no network.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -235,6 +238,70 @@ section('6. a download already on the wire when the load starts keeps its answer
     await act(async () => { releaseRead(); await loading; await settle(); });
     check('the older read does not undo the earlier download', useStore.getState().updateStatus?.install?.phase === 'downloading', JSON.stringify(useStore.getState().updateStatus));
     v.close();
+}
+
+section('7. a server that sets the model itself is not asked for one');
+{
+    // The server refuses every write to the provider (an extension's
+    // settingRefusal) and says so in the status: the model step would be a
+    // form whose every button the server turns down.
+    const FIXED = { provider: 'openai', model: 'fixed-model-1', enabled: true, available: true, hasApiKey: true, baseUrl: 'https://models.example/v1', modelFixed: true };
+    const fixedPage = (step, status = FIXED) => {
+        const w = page((url) => {
+            if (url.includes('/api/ai/status')) return { status: 200, body: status };
+            const b = reply(url);
+            return b === null ? null : { status: 200, body: b };
+        });
+        w.sessionStorage.setItem('terramentor-welcome-step', String(step));
+        const { useStore, mount, act } = w.__gate;
+        useStore.setState({ appVersion: VERSION });
+        const r = mount(w.document.getElementById('root'));
+        const text = () => w.document.body.textContent.replace(/\s+/g, ' ');
+        const press = async (label) => {
+            const b = [...w.document.querySelectorAll('button')].find(x => x.textContent.trim() === label);
+            if (!b) return false;
+            await act(async () => { b.click(); await settle(); });
+            return true;
+        };
+        const close = () => { act(() => r.unmount()); w.close(); };
+        return { w, act, text, press, close };
+    };
+
+    const first = fixedPage(0);
+    await first.act(async () => { await settle(); });
+    check('the first step counts three steps', first.text().includes('1 / 3') && !first.text().includes('1 / 4'), first.text().slice(0, 200));
+    check('...and says three, not four', first.text().includes('Three short steps') && !first.text().includes('Four short steps'));
+    first.close();
+
+    const about = fixedPage(1);
+    await about.act(async () => { await settle(); });
+    const pressed = await about.press('Continue');
+    const after = about.text();
+    check('Continue on About you goes past the model step', pressed && !after.includes('Connect an AI model') && after.includes('3 / 3'), after.slice(0, 240));
+    check('...to a summary that names the model the server set, as connected', after.includes("You're set up") && after.includes('fixed-model-1') && !after.includes('Not connected'));
+    check('...and tells no one to connect a model in Settings', !after.includes('connect it in Settings'));
+    await about.press('Back');
+    check('Back from the summary returns to About you', about.text().includes('About you') && about.text().includes('2 / 3'), about.text().slice(0, 200));
+    about.close();
+
+    const resumed = fixedPage(2);
+    await resumed.act(async () => { await settle(); });
+    check('a page reloaded on the model step lands on the summary instead', !resumed.text().includes('Connect an AI model') && resumed.text().includes('3 / 3'), resumed.text().slice(0, 200));
+    resumed.close();
+
+    const down = fixedPage(3, { ...FIXED, available: false });
+    await down.act(async () => { await settle(); });
+    check('a set model that does not answer is not shown as connected, and still no Settings errand', down.text().includes('Nearly there') && !down.text().includes('connect it in Settings'), down.text().slice(0, 300));
+    down.close();
+
+    const own = fixedPage(0, { ...FIXED, modelFixed: false });
+    await own.act(async () => { await settle(); });
+    check('a library that chooses its own model still has four steps', own.text().includes('1 / 4') && own.text().includes('Four short steps'));
+    own.close();
+    const ownModel = fixedPage(2, { ...FIXED, modelFixed: false });
+    await ownModel.act(async () => { await settle(); });
+    check('...and its model step', ownModel.text().includes('Connect an AI model'));
+    ownModel.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
