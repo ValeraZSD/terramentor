@@ -498,12 +498,15 @@ export function MenuPopover({ open, onClose, anchorRef, label, align = 'start', 
  * Tab stays inside, Escape closes, focus goes back to the button — floating
  * beside the button, under a finger as with a mouse.
  */
-export function PanelPopover({ open, onClose, anchorRef, label, align = 'start', width, className, initialFocus, children }: {
+export function PanelPopover({ open, onClose, anchorRef, label, describedBy, align = 'start', width, className, initialFocus, children }: {
     open: boolean;
     onClose: () => void;
     anchorRef: RefObject<HTMLElement | null>;
     /** The panel's name, for a screen reader. */
     label: string;
+    /** The id of the text inside that says what the panel is: read with its
+     *  name as focus enters, so a panel of plain text is heard, not silent. */
+    describedBy?: string;
     align?: 'start' | 'end';
     /** The panel's width class (`w-72`); capped to the screen when narrower. */
     width: string;
@@ -540,6 +543,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, align = 'start',
                     ref={panelRef}
                     role="dialog"
                     aria-label={label}
+                    aria-describedby={describedBy}
                     // Where focus lands when nothing inside asks for it.
                     tabIndex={-1}
                     {...KEEP_EVENTS}
