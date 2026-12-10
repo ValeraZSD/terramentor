@@ -849,6 +849,13 @@ await until(() => photoTask()?.status !== 'running' && tasks.listTasks().every(t
 const after20 = tasks.listTasks().find(t => t.id === waiting?.id);
 ok('a run stopped while it waited, its course deleted meanwhile, says stopped, not finished', second20?.started === true
     && stopped?.ok === true && after20?.status === 'cancelled', JSON.stringify({ second20, stopped, status: after20?.status }));
+// A process stopped mid-run leaves rows waiting; the next start settles them.
+if (busyHalls && hasTable) db.prepare(`UPDATE node_photos SET status = 'pending', hash = NULL WHERE node_id = ?`).run(busyHalls.id);
+const settled = photos?.settleStalePhotos?.();
+ok('at startup, rows a stopped process left waiting read as none', settled > 0 && !!busyHalls
+    && photoRows(busyHalls.id).every(r => r.status === 'none'), JSON.stringify({ settled, rows: busyHalls && photoRows(busyHalls.id).map(r => r.status) }));
+const indexSrc = readFileSync(SERVER_DIR ? join(SERVER_DIR, 'index.js') : new URL('../server/index.js', import.meta.url), 'utf8');
+ok('...which the server does as it starts', /settleStalePhotos\(\)/.test(indexSrc));
 
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));
