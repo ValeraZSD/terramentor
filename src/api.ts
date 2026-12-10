@@ -11,7 +11,7 @@ import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, LessonSummary, LessonWrite, LookBackOffer, ProjectUpdate, QuizQuestion, RetentionForecast } from './types';
+import type { EmptiedRow, LessonSummary, LessonWrite, LookBackOffer, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
@@ -2442,6 +2442,13 @@ export const api = {
     // demand above a part that starts mid-topic (LessonCard).
     getReadLessonParts: (nodeId: number, before: number) =>
         request<{ parts: FeedReadPart[] }>(`/feed/nodes/${nodeId}/read-parts?before=${before}`),
+
+    // A topic learned by sight: its photos with their credit, and a new look
+    // for them when none were found.
+    getTopicPhotos: (nodeId: number) =>
+        request<TopicPhotos>(`/nodes/${nodeId}/photos`),
+    findTopicPhotos: (nodeId: number) =>
+        request<TopicPhotos & { started: boolean }>(`/nodes/${nodeId}/photos/find`, { method: 'POST' }),
 
     // The topic a course's Study opens on, and whether its lesson is written
     // (the creation screen's Start studying).
