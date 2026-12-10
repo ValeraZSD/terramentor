@@ -434,7 +434,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
  */
 export async function startInstrumentBuild({ projectId, nodeId, origin, caps }) {
     const tasks = await import('../tasks.js');
-    const info = db.prepare('SELECT n.title, p.name AS projectName, p.color AS projectColor FROM nodes n JOIN projects p ON p.id = n.project_id WHERE n.id = ? AND n.project_id = ?').get(nodeId, projectId);
+    const info = db.prepare('SELECT n.title, p.name AS projectName, p.color AS projectColor FROM live_nodes n JOIN live_projects p ON p.id = n.project_id WHERE n.id = ? AND n.project_id = ?').get(nodeId, projectId);
     if (!info) throw new Error('No such topic in this course.');
     const { task } = tasks.createTask({
         kind: 'instruments',
