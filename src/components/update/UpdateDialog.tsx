@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, Download, ExternalLink, Loader2 } from 'lucide-react';
 import Modal from '../Modal';
 import { Button, ButtonLink } from '../ui/Button';
 import ProgressBar from '../ui/ProgressBar';
+import { DIALOG_BODY } from '../ui/Dialog';
 import { useStore } from '../../store';
 import { useDesktop } from '../../hooks/useDesktop';
 import { api } from '../../api';
@@ -38,6 +39,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     const refresh = useStore(s => s.refreshUpdates);
     const addToast = useStore(s => s.addToast);
     const view = updateView(status);
+    const notesHeading = useId();
     // Once that download is over (stopped, failed, ready) the line has said
     // its piece; a later download of the same version is not "instead".
     useEffect(() => { if (view.kind !== 'downloading') setOvertaken(null); }, [view.kind]);
@@ -46,16 +48,20 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     if (!status || view.kind === 'none') return null;
 
     const releaseUrl = status.latest?.url || `${status.repoUrl}/releases`;
-    // What changed, in the dialog itself. An answer stored before the app
-    // kept notes has none, and then the release page is the way to them.
+    // What changed, in the dialog itself, at every step from the offer to the
+    // restart: preparing and downloading too, which is when a desktop press
+    // first opens this dialog (that press downloads at once) and when there
+    // is time to read. The list sits under the step's own lines and is the
+    // one part that scrolls, so the progress stays in view while it is read
+    // and the list does not move when the step changes. An answer stored
+    // before the app kept notes has none, and then the release page is the
+    // way to them.
     const notes = status.latest?.notes?.releases.length ? status.latest.notes : null;
     const changes = notes ? (
-        <div className="border-t border-slate-200 dark:border-slate-700 pt-3">
-            <p className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("What's new")}</p>
-            <div className="max-h-[min(40vh,20rem)] overflow-y-auto overscroll-contain pe-1">
-                <ReleaseNotesList notes={notes} repoUrl={status.repoUrl} />
-            </div>
-        </div>
+        <section aria-labelledby={notesHeading} className={`${DIALOG_BODY} max-h-[28rem] border-t border-slate-200 dark:border-slate-700 px-6 pt-3 pb-4`}>
+            <p id={notesHeading} className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("What's new")}</p>
+            <ReleaseNotesList notes={notes} repoUrl={status.repoUrl} />
+        </section>
     ) : null;
     const whatsNew = notes ? null : (
         <ButtonLink href={releaseUrl} target="_blank" rel="noopener noreferrer" variant="quiet" trailing={<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />}>
@@ -107,7 +113,6 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                     <p className="text-amber-700 dark:text-amber-300">{t("Something on this page is not finished: text you typed and have not saved, an answer still arriving, or a review session. Finish it first, or it is lost.")}</p>
                 )}
                 {restartError && <p role="alert" className="text-red-700 dark:text-red-300">{restartError}</p>}
-                {changes}
             </>
         );
         left = whatsNew;
@@ -130,7 +135,10 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                     <p role="status">{t("A newer version came out after {{version}} was downloaded, so Terramentor is getting that one instead. Nothing was installed yet.", { version: unbroken(overtaken.from) })}</p>
                 )}
                 <ProgressBar value={view.percent ?? 2} unknown={view.percent == null} label={t("Download progress")} />
-                <p className="text-slate-600 dark:text-slate-300">
+                {/* Two lines kept for it: "Checking what you already have…"
+                    wraps, "3.4 of 8.1 MB" does not, and the dialog is centred,
+                    so without them it jumps when the bytes start coming. */}
+                <p className="min-h-[2lh] text-slate-600 dark:text-slate-300">
                     {install.total <= 0 || view.checking
                         ? t("Checking what you already have, so that only the changes are downloaded.")
                         : install.mode === 'full'
@@ -170,7 +178,6 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                 {status.latest?.packageSize ? (
                     <p className="text-slate-600 dark:text-slate-300">{t("Download: at most {{size}} MB, usually a few MB, because only what changed is fetched.", { size: megabytes(status.latest.packageSize) })}</p>
                 ) : null}
-                {changes}
             </>
         );
         left = whatsNew;
@@ -182,19 +189,23 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         );
     } else {
         title = t("Terramentor {{version}} is available", { version: unbroken(view.version) });
-        body = <><HowToUpdate />{changes}</>;
+        body = <HowToUpdate />;
         left = whatsNew;
         buttons = <Button variant="neutral" onClick={onClose}>{t("Close")}</Button>;
     }
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="max-w-lg" footer={<>
+        <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="max-w-lg" fill footer={<>
             {/* The buttons are one group pushed right, so on a phone they wrap
                 together under "What's new" instead of one by one. */}
             {left}
             <div className="ms-auto flex flex-wrap justify-end gap-2">{buttons}</div>
         </>}>
-            <div className="space-y-3 text-sm text-slate-700 dark:text-slate-200">{body}</div>
+            {/* With a list under it, the step's lines hold still above it; on
+                their own they are the part that scrolls. A window too short
+                for both scrolls the whole dialog (DIALOG_SHELL). */}
+            <div className={`${changes ? 'shrink-0' : DIALOG_BODY} space-y-3 px-6 py-4 text-sm text-slate-700 dark:text-slate-200`}>{body}</div>
+            {changes}
         </Modal>
     );
 }
