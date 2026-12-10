@@ -46,7 +46,9 @@ export default function ScheduleModal() {
     const removeSchedule = useStore(s => s.removeSchedule);
     const showConfirm = useStore(s => s.showConfirm);
     const openPlacement = useStore(s => s.openPlacement);
-    const setWorkspaceView = useStore(s => s.setWorkspaceView);
+    // The app's navigate (`useAppNavigate`, kept by the router sync): the
+    // dialog is mounted at the root, and is also mounted alone in tests.
+    const navigate = useStore(s => s._navigate);
     const project = projects.find(p => p.id === projectId);
 
     const today = todayStr();
@@ -218,7 +220,9 @@ export default function ScheduleModal() {
                     title: t("Study only the topics that fit"),
                     body: t("Choose in the outline what to study and skip the rest."),
                     action: t("Choose topics"),
-                    run: () => { setWorkspaceView('tree'); setOpen(false); },
+                    // By address: the plan opens on Today too, where no
+                    // course is open for a workspace view to switch.
+                    run: () => { setOpen(false); navigate?.(`/project/${project.id}/tree`); },
                 };
             case 'plan_weekly': {
                 if (v.unit === 'cards') return null;

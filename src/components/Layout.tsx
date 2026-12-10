@@ -19,6 +19,7 @@ import ExposedBanner from './ExposedBanner';
 import HomeScreenTip from './HomeScreenTip';
 import MasteryGateModal from './MasteryGateModal';
 import PlacementModal from './PlacementModal';
+import ScheduleModal from './ScheduleModal';
 import AnkiImportModal from './AnkiImportModal';
 import WordListModal from './WordListModal';
 import CourseUpdateModal from './CourseUpdateModal';
@@ -697,6 +698,11 @@ export default function Layout({ children }: { children: ReactNode }) {
                     projectName={placement.projectName}
                 />
             )}
+
+            {/* A course's plan (start, deadline, study days): opened from the
+                course's own pages and from Today's getting-started checklist,
+                which is not inside a course. */}
+            <ScheduleModal />
 
             {/* Reachable from Settings and from the projects grid, so it is
                 mounted at the root rather than inside either. */}
