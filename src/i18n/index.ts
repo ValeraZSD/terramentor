@@ -30,6 +30,7 @@
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import enPlurals from './enPlurals';
+import { intlTag } from './intlTag';
 
 /** Locales the app can be read in. Native names, because a person looking for
  *  their language in a list is looking for it in their language. Order is by
@@ -39,15 +40,21 @@ export const LANGUAGES: { code: string; name: string }[] = [
     { code: 'ar', name: 'العربية' },
     { code: 'de', name: 'Deutsch' },
     { code: 'es', name: 'Español' },
+    { code: 'fa', name: 'فارسی' },
     { code: 'fr', name: 'Français' },
+    { code: 'hi', name: 'हिन्दी' },
+    { code: 'id', name: 'Bahasa Indonesia' },
     { code: 'it', name: 'Italiano' },
     { code: 'ja', name: '日本語' },
+    { code: 'ko', name: '한국어' },
     { code: 'nl', name: 'Nederlands' },
     { code: 'pl', name: 'Polski' },
     { code: 'pt', name: 'Português' },
     { code: 'ru', name: 'Русский' },
+    { code: 'th', name: 'ไทย' },
     { code: 'tr', name: 'Türkçe' },
     { code: 'uk', name: 'Українська' },
+    { code: 'vi', name: 'Tiếng Việt' },
     { code: 'zh', name: '中文' },
 ];
 
@@ -55,7 +62,7 @@ export const DEFAULT_LANGUAGE = 'en';
 export const LANGUAGE_STORAGE_KEY = 'terramentor-lang';
 
 /** Right-to-left scripts: `<html dir="rtl">` for these, and the layout follows
- *  (logical classes everywhere, `tools/rtl-gates.mjs`). Arabic ships. */
+ *  (logical classes everywhere, `tools/rtl-gates.mjs`). Arabic and Persian ship. */
 const RTL = new Set(['ar', 'he', 'fa', 'ur']);
 
 const SUPPORTED = new Set(LANGUAGES.map((l) => l.code));
@@ -241,9 +248,11 @@ export function resolveLanguagePreference(preference: string | null | undefined)
     return detectLanguage(preference, typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : []);
 }
 
-/** The BCP-47 tag to hand to `Intl` — dates, numbers, relative times. */
+/** The BCP-47 tag to hand to `Intl` — dates, numbers, relative times — with
+ *  the Gregorian calendar and Western digits pinned where Intl would differ
+ *  (`intlTag.ts`). Its language part is still the interface language. */
 export function currentLocale(): string {
-    return i18next.language || DEFAULT_LANGUAGE;
+    return intlTag(i18next.language || DEFAULT_LANGUAGE);
 }
 
 // Boot: the cached language, applied before React mounts (main.tsx awaits it).

@@ -1,11 +1,11 @@
 import type {
     FeedCard, FeedCheckpointCard, FeedFlashcardCard, FeedLessonCard, FeedLookBackCard,
-    FeedNoticeCard, FeedPracticeCard, FeedQuestionCard, FeedRecallCard, FeedRevisitCard,
+    FeedNoticeCard, FeedPracticeCard, FeedQuestionCard, FeedRecallCard, FeedReviewsCard, FeedRevisitCard,
 } from '../../types';
 
 /** Cards that belong to a topic's own narrative, so they group into a chapter. */
 export type ChapterCard = FeedLessonCard | FeedQuestionCard | FeedCheckpointCard | FeedPracticeCard | FeedRevisitCard;
-export type StandaloneCard = FeedFlashcardCard | FeedRecallCard | FeedNoticeCard | FeedLookBackCard;
+export type StandaloneCard = FeedFlashcardCard | FeedRecallCard | FeedNoticeCard | FeedLookBackCard | FeedReviewsCard;
 
 export type FeedGroup =
     | { type: 'chapter'; head: ChapterCard; cards: ChapterCard[]; continued: boolean }

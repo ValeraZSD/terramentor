@@ -6,13 +6,14 @@
 // platform from one machine. `launcher.js` is the thin script that runs them.
 
 import { existsSync, statSync, renameSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, linkSync, rmSync, readlinkSync } from 'node:fs';
+import { rm as rmAsync } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { join, resolve, dirname, posix, win32 } from 'node:path';
 import { delimiter } from 'node:path';
 import { libraryId, resolveDataPaths, userDataDir } from '../server/paths.js';
-import { OWNER_PROOF_TTL_S, loadInstanceKey, newNonce, ownerProof, provesInstance } from '../server/instanceKey.js';
+import { OWNER_PROOF_TTL_S, loadInstanceKey, newNonce, openFileProof, ownerProof, provesInstance } from '../server/instanceKey.js';
 import { macBundleOf } from '../server/appPlacement.js';
 
 export const APP_NAME = 'Terramentor';
@@ -456,7 +457,11 @@ export function writeLaunchPage({ appUrl, key, profileDir, proof = ownerProof, n
     let target;
     try {
         const url = new URL(appUrl);
-        target = `${url.origin}/api/auth/launch?proof=${encodeURIComponent(proof(key, Number(url.port) || (url.protocol === 'https:' ? 443 : 80)))}`;
+        // A file the window was asked to open rides along in the fragment
+        // (openFileUrl): a redirect without a fragment of its own keeps the
+        // request's, so it reaches "/" with the cookie.
+        const opening = OPEN_FILE_FRAGMENT.test(url.hash) ? url.hash : '';
+        target = `${url.origin}/api/auth/launch?proof=${encodeURIComponent(proof(key, Number(url.port) || (url.protocol === 'https:' ? 443 : 80)))}${opening}`;
     } catch { return null; }
     const dir = join(profileDir, LAUNCH_PAGE_FOLDER);
     try {
@@ -476,9 +481,10 @@ export function writeLaunchPage({ appUrl, key, profileDir, proof = ownerProof, n
 
 /** The page: go on to the launch address at once, replacing itself in the window's history. */
 export function launchPageHtml(target) {
-    // The address is ours (origin, path, a token of [A-Za-z0-9._-]), but it is
+    // The address is ours (origin, path, a token of [A-Za-z0-9._-], at most an
+    // #open-file=<hex> fragment), but it is
     // written into a script and an attribute, so nothing in it may end either.
-    const safe = String(target).replace(/[^A-Za-z0-9:/?=&%._~-]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+    const safe = String(target).replace(/[^A-Za-z0-9:/?=&%._~#-]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
     return [
         '<!doctype html>',
         '<meta charset="utf-8">',
@@ -537,25 +543,27 @@ export function profileInUse(profileDir, { platform = process.platform, fs = { r
  * profile's saved pages unless its marker says a page of this build already
  * started there. So the first start of a new build, and every start after a
  * window that never came up, begins from the server alone. Nothing is done
- * while a browser runs on the profile. Each folder is renamed aside first
- * (which fails, and leaves it, if anything holds a file in it), then removed;
- * a rename an earlier start could not remove is swept here.
- * Returns `{ cleared: [names], why }`.
+ * while a browser runs on the profile. Each folder is renamed aside (which
+ * fails, and leaves it, if anything holds a file in it); the renamed folders,
+ * and those an earlier start left, are returned in `asides` for
+ * `removeAsides`, which the launcher runs once the window is up: deleting
+ * them here held every start of a new build back by a second (1.07 s measured
+ * after an update), and the rename alone already takes them out of the
+ * browser's way.
+ * Returns `{ cleared: [names], why, asides: [paths] }`.
  */
-export function clearStaleWindowContent({ profileDir, build, inUse = profileInUse, fs = { existsSync, readFileSync, readdirSync, renameSync, rmSync }, now = Date.now } = {}) {
-    if (!profileDir || !build) return { cleared: [], why: 'no build' };
+export function clearStaleWindowContent({ profileDir, build, inUse = profileInUse, fs = { existsSync, readFileSync, readdirSync, renameSync }, now = Date.now } = {}) {
+    if (!profileDir || !build) return { cleared: [], why: 'no build', asides: [] };
     const pages = join(profileDir, 'Default');
-    if (!fs.existsSync(pages)) return { cleared: [], why: 'new profile' };
+    if (!fs.existsSync(pages)) return { cleared: [], why: 'new profile', asides: [] };
     let marker = null;
     try { marker = fs.readFileSync(join(profileDir, WINDOW_MARKER), 'utf8').trim(); } catch { /* none yet */ }
-    if (inUse(profileDir)) return { cleared: [], why: 'in use' };
+    if (inUse(profileDir)) return { cleared: [], why: 'in use', asides: [] };
     let leftovers = [];
     // Only renames of the folders below: a browser folder that happens to end so is not ours.
     try { leftovers = fs.readdirSync(pages).filter((name) => SAVED_PAGES.some((kept) => name.startsWith(`${kept}.stale-`) && /^\d+$/.test(name.slice(kept.length + '.stale-'.length)))); } catch { /* listed below again */ }
-    for (const name of leftovers) {
-        try { fs.rmSync(join(pages, name), { recursive: true, force: true }); } catch { /* next time */ }
-    }
-    if (marker === build) return { cleared: [], why: 'this build started here' };
+    const asides = leftovers.map((name) => join(pages, name));
+    if (marker === build) return { cleared: [], why: 'this build started here', asides };
     const cleared = [];
     const stamp = now();
     for (const name of SAVED_PAGES) {
@@ -564,9 +572,15 @@ export function clearStaleWindowContent({ profileDir, build, inUse = profileInUs
         const aside = `${dir}.stale-${stamp}`;
         try { fs.renameSync(dir, aside); } catch { continue; }
         cleared.push(name);
-        try { fs.rmSync(aside, { recursive: true, force: true }); } catch { /* swept on a later start */ }
+        asides.push(aside);
     }
-    return { cleared, why: marker ? `the last window started build ${marker}` : 'no window has started this build here' };
+    return { cleared, why: marker ? `the last window started build ${marker}` : 'no window has started this build here', asides };
+}
+
+/** Delete the folders `clearStaleWindowContent` set aside. Never throws: one
+ *  that cannot go now is found and swept by a later start. */
+export async function removeAsides(paths, { remove = (p) => rmAsync(p, { recursive: true, force: true }) } = {}) {
+    await Promise.all((paths || []).map((p) => remove(p).catch(() => {})));
 }
 
 /** Remove launch pages old enough that their proof has expired. */
@@ -610,6 +624,112 @@ export async function findRunningInstance({ ports, dataDir, key, fetchImpl = glo
 
 export function portRange(start = DEFAULT_PORT, count = PORT_ATTEMPTS) {
     return Array.from({ length: count }, (_, i) => start + i);
+}
+
+// --- opening a course file ------------------------------------------------------
+// A `.studyvault` double-clicked in the file manager reaches the launcher as an
+// argument: `--open <path>` from the Windows file type the installer registers,
+// a bare path from the Linux menu entry's `%f` or from a file dropped on the
+// program. The launcher registers it with the server under the library's key
+// and opens the window on a token for it (server/openedFiles.js says why the
+// window never gets the path).
+
+/** Flags whose next argument is their value, never a file to open. */
+const VALUE_FLAGS = new Set(['--data-dir', '--port', '--open']);
+/** What a bare argument must name to be taken as the file (server/openedFiles.js OPENABLE). */
+const COURSE_FILE_NAME = /\.studyvault$/i;
+
+/** The file this launch was asked to open, or null. `--open <path>` wins; else
+ *  the first argument that is neither a flag nor a flag's value and names a
+ *  course file, so a stray word never asks for a window of its own. A flag right
+ *  after `--open` stays a flag. desktop/wrappers/Launcher.cs `SplitOpenRequest`
+ *  is the same rule, and tools/open-file-gates.mjs holds the two together. */
+export function openRequest(argv) {
+    let named = null, bare = null;
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        if (a === '--open') {
+            const value = argv[i + 1];
+            if (typeof value !== 'string' || value.startsWith('--')) continue;
+            if (named == null && value) named = value;
+            i++;
+            continue;
+        }
+        if (VALUE_FLAGS.has(a)) { i++; continue; }
+        if (a.startsWith('--')) continue;
+        if (bare == null && COURSE_FILE_NAME.test(a)) bare = a;
+    }
+    return named ?? bare;
+}
+
+/** The fragment the window opens with: read by the page (src/utils/openedCourseLink.ts), never sent to the server. */
+export const OPEN_FILE_PARAM = 'open-file';
+/** That fragment and nothing else: the token the server handed out. */
+const OPEN_FILE_FRAGMENT = new RegExp(`^#${OPEN_FILE_PARAM}=[0-9a-f]{64}$`);
+
+export function openFileUrl(url, token) {
+    return `${url.replace(/\/+$/, '')}/#${OPEN_FILE_PARAM}=${token}`;
+}
+
+/**
+ * Register `path` with the server at `url` (listening on `port`) and return
+ * `{ token }`, or `{ error }` saying why not. The proof is made under `key`,
+ * the library's instance key, which the server checks before it looks at the
+ * path at all.
+ */
+export async function registerOpenFile({ url, port, key, path, fetchImpl = globalThis.fetch, nonce = newNonce, timeoutMs = 5000 }) {
+    if (!key) return { error: 'no instance key to prove the request with' };
+    if (!path) return { error: 'no file' };
+    const challenge = nonce();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+        const res = await fetchImpl(`${url.replace(/\/+$/, '')}/api/desktop/open-file`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, nonce: challenge, proof: openFileProof(key, challenge, port, path) }),
+            signal: ctrl.signal,
+        });
+        const body = await res.json().catch(() => null);
+        if (res.ok && typeof body?.token === 'string' && /^[0-9a-f]{64}$/.test(body.token)) return { token: body.token };
+        return { error: typeof body?.error === 'string' ? body.error : `the server answered ${res.status}` };
+    } catch (e) {
+        return { error: e?.message || String(e) };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// --- a copy the Windows installer put in place ---------------------------------------
+// desktop/installer/Terramentor.iss installs the same folder the zip holds into
+// %LOCALAPPDATA%\Programs\Terramentor, with its uninstaller in a folder of its
+// own inside it. No release's file list names that folder, so a one-click
+// update (desktop/updater.js) swaps the app around it and leaves it alone.
+
+/** The installer's folder inside the app folder. */
+export const SETUP_DIR = 'uninstall';
+/** The installer's AppId: its uninstall entry is `{<id>}_is1` under the current user. */
+export const SETUP_APP_ID = 'FAB61417-9642-4E5C-81D3-61B06762DEB7';
+export const UNINSTALL_KEY = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{${SETUP_APP_ID}}_is1`;
+
+/** Whether the copy in `appRoot` was put there by the installer. */
+export function installedBySetup(appRoot, { exists = existsSync } = {}) {
+    return exists(join(appRoot, SETUP_DIR, 'unins000.exe'));
+}
+
+/**
+ * The `reg` command that brings the uninstall entry's version up to `version`,
+ * or null when it already says that or there is no entry. `queried` is what
+ * `reg query <UNINSTALL_KEY> /v DisplayVersion` printed (null when it failed:
+ * no entry, which this never creates). A one-click update changes the app
+ * without the installer, and Windows' list of apps would go on naming the
+ * version that was installed.
+ */
+export function uninstallVersionUpdate(queried, version) {
+    if (typeof queried !== 'string' || !version || !/^[\w.+-]{1,64}$/.test(version)) return null;
+    const m = /DisplayVersion\s+REG_SZ\s+(\S*)/.exec(queried);
+    if (!m || m[1] === version) return null;
+    return { cmd: 'reg.exe', args: ['add', UNINSTALL_KEY, '/v', 'DisplayVersion', '/t', 'REG_SZ', '/d', version, '/f'] };
 }
 
 // --- one start at a time ------------------------------------------------------

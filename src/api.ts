@@ -15,6 +15,7 @@ import type { EmptiedRow, LessonSummary, LessonWrite, LookBackOffer, ProjectUpda
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
+import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
 
@@ -1168,6 +1169,22 @@ export const api = {
         return res.json();
     },
 
+    /** The course file the desktop app was asked to open, by the one-use token
+     *  its window was opened with (server/openedFiles.js). Imports nothing. */
+    openedFile: async (token: string): Promise<File> => {
+        const res = await apiFetch(`${BASE}/desktop/opened-file/${encodeURIComponent(token)}`);
+        if (!res.ok) {
+            let msg = `Error ${res.status}`;
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
+            throw new Error(msg);
+        }
+        let name = '';
+        try { name = decodeURIComponent(res.headers.get('X-File-Name') ?? ''); } catch { /* malformed: the default */ }
+        // The server sends only .studyvault files; the name decides which door imports it.
+        if (!/\.studyvault$/i.test(name)) name = 'course.studyvault';
+        return new File([await res.blob()], name, { type: 'application/octet-stream' });
+    },
+
     // UPDATING AN INSTALLED COURSE FROM A NEWER FILE
 
     /** What a course file would change in the copy of its course already in
@@ -1590,13 +1607,15 @@ export const api = {
             }),
         }),
 
-    /** What a selected piece of a lesson means: 1-3 sentences, stored nowhere.
-     *  Only ever called from a press on Explain, never from the selection.
-     *  `part` is the lesson part around it, so the answer fits the lesson. */
-    explainSelection: (nodeId: number, text: string, sentence: string, part: string) =>
+    /** What a selected piece of a course's text means: 1-3 sentences, stored
+     *  nowhere. Only ever called from a press on Explain, never from the
+     *  selection. `part` is the text around it (a lesson part, a question with
+     *  its answer, a topic's text, a card), `kind` says which, so the answer
+     *  fits where it was asked. */
+    explainSelection: (nodeId: number, text: string, sentence: string, part: string, kind: ExplainKind = 'lesson', unanswered = false) =>
         request<{ explanation: string }>('/ai/explain-selection', {
             method: 'POST',
-            body: JSON.stringify({ nodeId, text, sentence, part }),
+            body: JSON.stringify({ nodeId, text, sentence, part, kind, ...(unanswered ? { unanswered: true } : {}) }),
         }),
 
     /**
@@ -1613,8 +1632,9 @@ export const api = {
 
     /** First-run checklist state — every step derived from real data, server-side. */
     getOnboarding: () => request<{ dismissed: boolean; steps: Record<string, boolean> }>('/onboarding'),
-    dismissOnboarding: () =>
-        request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed: true }) }),
+    /** `false` brings the checklist back (the Undo on its dismissal). */
+    dismissOnboarding: (dismissed = true) =>
+        request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),
 
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
@@ -2386,9 +2406,13 @@ export const api = {
         request<{ ok: boolean }>(`/atlas/regions/${signature}/name`, { method: 'DELETE' }),
 
     // LEARNING FEED (home page)
-    getFeed: (exclude?: string[], limit = 15, scope?: FeedScope, courses?: number[], practice?: FeedPractice | null) => {
+    getFeed: (exclude?: string[], limit = 15, scope?: FeedScope, courses?: number[], practice?: FeedPractice | null, opts?: { updates?: boolean }) => {
         const params = new URLSearchParams({ limit: String(limit) });
         if (exclude && exclude.length) params.set('exclude', exclude.join(','));
+        // A background pull, not a page asked for by scrolling: new teaching
+        // of the courses on screen only, never more flashcards (`composeFeed`'s
+        // `updates`).
+        if (opts?.updates) params.set('updates', '1');
         // Today's course blocks already on screen, in order: the block the
         // reader is in continues before the next course opens.
         if (!scope && courses && courses.length) params.set('courses', courses.join(','));
@@ -2658,10 +2682,10 @@ export const api = {
         throw new Error('The placement stream ended without finishing.');
     },
 
-    answerPlacement: (probeId: number, questionIndex: number, answer: string) =>
+    answerPlacement: (probeId: number, questionIndex: number, answer: string, helped = false) =>
         request<PlacementAnswerResult>(`/placement/probe/${probeId}/answer`, {
             method: 'POST',
-            body: JSON.stringify({ questionIndex, answer }),
+            body: JSON.stringify({ questionIndex, answer, ...(helped ? { helped: true } : {}) }),
             // An open answer is graded by the model, which on a cold local model
             // can outlast the default timeout.
             timeout: 120000,

@@ -11,11 +11,11 @@
 // A file, not an inline <script>, for the reason theme-boot.js gives: the
 // script-src policy runs only scripts the app serves. The list below must name
 // the same codes as LANGUAGES in src/i18n/index.ts (tools/i18n-gates.mjs).
-// It sets `dir` too: the splash and the first frame of an Arabic interface are
+// It sets `dir` too: the splash and the first frame of an Arabic or Persian interface are
 // laid out right to left from the start, not flipped once React mounts.
 (function () {
-    var SUPPORTED = ['en', 'ar', 'de', 'es', 'fr', 'it', 'ja', 'nl', 'pl', 'pt', 'ru', 'tr', 'uk', 'zh'];
-    var RTL = ['ar'];
+    var SUPPORTED = ['en', 'ar', 'de', 'es', 'fa', 'fr', 'hi', 'id', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'ru', 'th', 'tr', 'uk', 'vi', 'zh'];
+    var RTL = ['ar', 'fa'];
     try {
         var pick = null;
         var cached = null;

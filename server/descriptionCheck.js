@@ -109,7 +109,8 @@ const SCRIPT_OF = {
     ru: /[Ѐ-ӿ]/gu, uk: /[Ѐ-ӿ]/gu, bg: /[Ѐ-ӿ]/gu,
     el: /[Ͱ-Ͽ]/gu,
     ja: /[぀-ヿ一-鿿㐀-䶿]/gu, zh: /[一-鿿㐀-䶿]/gu, ko: /[가-힯ᄀ-ᇿ]/gu,
-    ar: /[؀-ۿ]/gu, he: /[֐-׿]/gu, hi: /[ऀ-ॿ]/gu,
+    ar: /[؀-ۿ]/gu, fa: /[؀-ۿ]/gu, he: /[֐-׿]/gu, hi: /[ऀ-ॿ]/gu,
+    th: /[฀-๿]/gu,
 };
 const LATIN = /[A-Za-zÀ-ɏ]/gu;
 const count = (s, re) => (s.match(re) || []).length;
@@ -143,7 +144,9 @@ export function wrongLanguage(text, wanted) {
         // Code, a formula or a name in Latin letters may follow a short native
         // description ("代码截图: for i in range(10)"): only a text with next
         // to nothing in its own script is in the wrong one.
-        const own = count(s, SCRIPT_OF[code]);
+        // Letters only: Thai or Arabic digits in an English text ("holding ๑๒๓
+        // apples") are not a description in that language.
+        const own = count(s.replace(/\P{L}+/gu, ''), SCRIPT_OF[code]);
         // A Chinese, Japanese or Korean word is often two characters
         // ("Photoshop界面"): there one character of the script is enough.
         const floor = ['zh', 'ja', 'ko'].includes(code) ? 1 : 3;

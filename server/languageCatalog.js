@@ -36,4 +36,8 @@ export const LANGUAGES = [
     { code: 'ar', name: 'Arabic', endonym: 'العربية', scripts: ['Arabic'] },
     { code: 'he', name: 'Hebrew', endonym: 'עברית', scripts: ['Hebrew'] },
     { code: 'hi', name: 'Hindi', endonym: 'हिन्दी', scripts: ['Devanagari'] },
+    { code: 'fa', name: 'Persian', endonym: 'فارسی', scripts: ['Arabic'] },
+    { code: 'th', name: 'Thai', endonym: 'ไทย', scripts: ['Thai'] },
+    { code: 'vi', name: 'Vietnamese', endonym: 'Tiếng Việt', scripts: [] },
+    { code: 'id', name: 'Indonesian', endonym: 'Bahasa Indonesia', scripts: [] },
 ];

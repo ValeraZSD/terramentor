@@ -808,6 +808,24 @@ console.log('\n--- one Node everywhere ---');
     }
     ok('every pin is a Node every installed package accepts', outside.length === 0, [...new Set(outside)].slice(0, 6).join('; '));
     ok('the CI matrix runs the floor itself', pins.some(p => p.where === 'gates.yml matrix' && floor && p.major === floor[0]));
+
+    // The Node every desktop download ships is the one the release's desktop
+    // job runs: tools/build-desktop.mjs copies it into the package. A bare
+    // major there took whatever 24 the runner had cached (24.22.3 on 8 Dec
+    // 2026, with 24.24.0 out), and a different node.exe is ~35 MB of the next
+    // update that nobody chose. So that job reads .nvmrc, and .nvmrc names one
+    // exact version, which moves only by a commit.
+    const nvmrcText = existsSync(nvmrc) ? readFileSync(nvmrc, 'utf8').trim() : '';
+    const exact = /^\d+\.\d+\.\d+$/.test(nvmrcText) ? parse(nvmrcText) : null;
+    ok('.nvmrc names one exact Node, x.y.z', !!exact, nvmrcText || 'no .nvmrc');
+    const refuse = exact ? ranges.filter(r => !r.dev && satisfies(r.range, exact) === false) : [];
+    ok('…one the declared floor and every package that ships accept', !!exact && (!floor || cmp(exact, floor) >= 0) && refuse.length === 0,
+        refuse.map(r => `${r.name} wants "${r.range}"`).join(', '));
+    const release = readFileSync(join(wfDir, 'release.yml'), 'utf8');
+    const desktopJob = /^ {2}desktop:\s*\n([\s\S]*?)(?=^ {2}[\w-]+:\s*$)/m.exec(release)?.[1] || '';
+    ok('the release desktop job takes its Node from .nvmrc, and from nothing else',
+        /node-version-file:\s*['"]?\.nvmrc['"]?\s*$/m.test(desktopJob) && !/node-version:/.test(desktopJob),
+        desktopJob ? desktopJob.match(/node-version[\w-]*:.*$/gm)?.map((l) => l.trim()).join(', ') || 'no setup-node' : 'no desktop job found');
 }
 
 // ---------------------------------------------------------------------------

@@ -9,7 +9,7 @@
 // delete that file and snapshot the half-migrated library under the same name.
 // Proved here by booting
 // the real module twice, in two processes, against a scratch library.
-import { mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync, openSync, readSync, closeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -47,11 +47,27 @@ writeFileSync(launcher, [
     `process.env.DB_PATH = ${JSON.stringify(dbPath)};`,
     `process.env.DATA_DIR = ${JSON.stringify(scratch)};`,
     `process.env.VAULT_ROOT = ${JSON.stringify(join(scratch, 'vault'))};`,
+    // GATE_FAIL_COPY: the snapshot's file copy fails, as when a scanner holds
+    // the new file; fs is patched before the module binds its imports.
+    `if (process.env.GATE_FAIL_COPY) {`,
+    `    const { createRequire, syncBuiltinESMExports } = await import('node:module');`,
+    `    const fs = createRequire(import.meta.url)('node:fs');`,
+    `    const copy = fs.copyFileSync;`,
+    `    fs.copyFileSync = (from, to, ...rest) => { if (String(to).endsWith('.partial')) throw Object.assign(new Error('held by another program'), { code: 'EBUSY' }); return copy(from, to, ...rest); };`,
+    `    syncBuiltinESMExports();`,
+    `}`,
+    // GATE_FAIL_CHECKPOINT: the WAL checkpoint before the copy throws (an I/O error).
+    `if (process.env.GATE_FAIL_CHECKPOINT) {`,
+    `    const { createRequire } = await import('node:module');`,
+    `    const Database = createRequire(${JSON.stringify(join(root, 'server', 'database.js'))})('better-sqlite3');`,
+    `    const pragma = Database.prototype.pragma;`,
+    `    Database.prototype.pragma = function (source, ...rest) { if (/wal_checkpoint/i.test(source)) throw Object.assign(new Error('disk I/O error'), { code: 'SQLITE_IOERR' }); return pragma.call(this, source, ...rest); };`,
+    `}`,
     // GATE_DB_MODULE names another copy of the module (the pre-fix one, for the control run).
     `const { default: db } = await import(${JSON.stringify(pathToFileURL(join(root, 'server', process.env.GATE_DB_MODULE || 'database.js')).href)});`,
     'db.close();',
 ].join('\n'));
-const boot = () => spawnSync(process.execPath, [launcher], { cwd: root, encoding: 'utf8' });
+const boot = (env = {}) => spawnSync(process.execPath, [launcher], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env } });
 const markerIn = (file) => {
     const db = new Database(file, { readonly: true });
     try { return db.prepare('SELECT v FROM gate_marker').get()?.v; } finally { db.close(); }
@@ -77,6 +93,71 @@ check('the retry KEEPS the original snapshot rather than replacing it with the h
     existsSync(target) && markerIn(target) === 'original', existsSync(target) ? markerIn(target) : 'snapshot gone');
 check('the retry says it kept it', /Keeping the snapshot/.test(second.stdout || ''), (second.stdout || '').slice(0, 200));
 check('no partial file is left behind', !readdirSync(scratch).some(f => f.endsWith('.partial')));
+
+// The snapshot is the WAL folded into the file and the file copied (a tenth
+// of the time VACUUM INTO took on a real library). Writes still in the WAL
+// must be in it, and a reader that keeps the checkpoint from finishing must
+// not leave them out: then it is VACUUM INTO, as before.
+for (const [label, holdRead] of [['the checkpoint finishes', false], ['a reader holds the log open', true]]) {
+    const ver = holdRead ? '0.0.3-gate' : '0.0.2-gate';
+    const snap = `${dbPath}.pre-${ver}.bak`;
+    const keep = new Database(dbPath);
+    keep.pragma('journal_mode = WAL');
+    keep.pragma('wal_autocheckpoint = 0');
+    keep.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(ver);
+    keep.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
+    keep.prepare('UPDATE gate_marker SET v = ?').run(`in the log ${ver}`);
+    if (holdRead) { keep.exec('BEGIN'); keep.prepare('SELECT count(*) FROM gate_marker').get(); }
+    // What a start that crashed mid-copy leaves: journal files beside the
+    // half-made copy, which a fresh copy must not be read together with.
+    for (const side of ['-wal', '-shm', '-journal']) writeFileSync(`${snap}.partial${side}`, 'stale');
+    const run = boot();
+    if (holdRead) keep.exec('COMMIT');
+    keep.close();
+    check(`${label}: the start succeeds`, run.status === 0, (run.stderr || '').slice(0, 300));
+    check(`${label}: the snapshot holds the writes that were still in the log`, existsSync(snap) && markerIn(snap) === `in the log ${ver}`, existsSync(snap) ? markerIn(snap) : 'no snapshot');
+    check(`${label}: taken by ${holdRead ? 'VACUUM INTO' : 'checkpoint and copy'}`, new RegExp(`\\(${holdRead ? 'vacuum' : 'copy'}\\)`).test(run.stdout || ''), (run.stdout || '').split('\n').find((l) => l.includes('Snapshot')) || '');
+    // A copied file carries the library's WAL mark (header bytes 18-19 = 2);
+    // VACUUM INTO's never did. Either way the snapshot is a plain file, alone.
+    const mark = existsSync(snap) ? (() => { const b = Buffer.alloc(20); const fd = openSync(snap, 'r'); try { readSync(fd, b, 0, 20, 0); } finally { closeSync(fd); } return `${b[18]},${b[19]}`; })() : 'none';
+    check(`${label}: the snapshot is a plain file, nothing beside it`, mark === '1,1' && !existsSync(`${snap}-wal`) && !existsSync(`${snap}-shm`), `header ${mark}`);
+    const leftover = readdirSync(scratch).filter((f) => f.includes('.partial'));
+    check(`${label}: no half-made copy or journal of one is left`, leftover.length === 0, leftover.join());
+}
+
+// A file copy that fails (a scanner holding the new file) is not a refused
+// start: the snapshot is taken by VACUUM INTO instead, as before the copy.
+{
+    const ver = '0.0.4-gate';
+    const snap = `${dbPath}.pre-${ver}.bak`;
+    const db = new Database(dbPath);
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(ver);
+    db.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
+    db.prepare('UPDATE gate_marker SET v = ?').run(`before ${ver}`);
+    db.close();
+    const run = boot({ GATE_FAIL_COPY: '1' });
+    check('a file copy that fails: the start still succeeds', run.status === 0, (run.stderr || '').slice(0, 300));
+    check('…the snapshot is taken by VACUUM INTO and holds the library', /\(vacuum\)/.test(run.stdout || '') && existsSync(snap) && markerIn(snap) === `before ${ver}`,
+        (run.stdout || '').split('\n').find((l) => l.includes('Snapshot')) || 'no snapshot line');
+    const leftover = readdirSync(scratch).filter((f) => f.includes('.partial'));
+    check('…and no half-made copy is left', leftover.length === 0, leftover.join());
+}
+
+// The same for the WAL checkpoint before the copy: an error there is not a
+// refused start either.
+{
+    const ver = '0.0.5-gate';
+    const snap = `${dbPath}.pre-${ver}.bak`;
+    const db = new Database(dbPath);
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(ver);
+    db.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
+    db.prepare('UPDATE gate_marker SET v = ?').run(`before ${ver}`);
+    db.close();
+    const run = boot({ GATE_FAIL_CHECKPOINT: '1' });
+    check('a checkpoint that fails: the start still succeeds', run.status === 0, (run.stderr || '').slice(0, 300));
+    check('…the snapshot is taken by VACUUM INTO and holds the library', /\(vacuum\)/.test(run.stdout || '') && existsSync(snap) && markerIn(snap) === `before ${ver}`,
+        (run.stdout || '').split('\n').find((l) => l.includes('Snapshot')) || 'no snapshot line');
+}
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle briefly */ }
 console.log(`\n${pass} passed, ${fail} failed`);

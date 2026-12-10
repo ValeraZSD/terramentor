@@ -65,9 +65,23 @@ const TINT_WORDS = ['warm', 'cream', 'sepia', 'black', 'oled', 'ink', 'none', 'p
     'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose',
     'red', 'orange', 'amber', 'green', 'emerald', 'teal'];
 /** The interface languages (src/i18n/index.ts LANGUAGES), code and own name. */
-const UI_LANGUAGES = [['en', 'English'], ['ar', 'العربية'], ['de', 'Deutsch'], ['es', 'Español'], ['fr', 'Français'],
-    ['it', 'Italiano'], ['ja', '日本語'], ['nl', 'Nederlands'], ['pl', 'Polski'], ['pt', 'Português'],
-    ['ru', 'Русский'], ['tr', 'Türkçe'], ['uk', 'Українська'], ['zh', '中文']];
+const UI_LANGUAGES = [['en', 'English'], ['ar', 'العربية'], ['de', 'Deutsch'], ['es', 'Español'], ['fa', 'فارسی'],
+    ['fr', 'Français'], ['hi', 'हिन्दी'], ['id', 'Bahasa Indonesia'], ['it', 'Italiano'], ['ja', '日本語'],
+    ['ko', '한국어'], ['nl', 'Nederlands'], ['pl', 'Polski'], ['pt', 'Português'], ['ru', 'Русский'],
+    ['th', 'ไทย'], ['tr', 'Türkçe'], ['uk', 'Українська'], ['vi', 'Tiếng Việt'], ['zh', '中文']];
+const DOT_ABOVE = String.fromCharCode(0x307);
+/** Folded as the client's `foldName` (src/i18n/index.ts): "İngilizce" and "ingilizce" match. */
+const foldName = s => s.trim().normalize('NFD').toLowerCase().split(DOT_ABOVE).join('').replace(/ı/g, 'i');
+/** A language's English name ("Persian"), which the client accepts too. */
+const englishName = (code) => {
+    try {
+        const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? '';
+        return name === code ? '' : name;
+    } catch {
+        return '';
+    }
+};
+const UI_LANGUAGE_NAMES = UI_LANGUAGES.map(([code, own]) => [code, [own, englishName(code)].filter(Boolean).map(foldName)]);
 /** src/utils/numberFormat.ts NUMBER_STYLES ids, whitespace flattened. */
 const NUMBER_STYLE_IDS = ['1,234.5', '1.234,5', '1 234,5', '1 234.5', '1234.5'];
 const HEX6 = /^#[0-9a-f]{6}$/i;
@@ -100,7 +114,10 @@ function acceptedKey(rawKey, rawValue) {
     if (key === 'ui_scale') return percentIn(value, 80, 160) ? key : null;
     if (key === 'theme_tint') return TINT_WORDS.includes(v) || HEX6.test(value) ? key : null;
     if (key === 'accent_color') return ACCENT_WORDS.includes(v) || HEX6.test(value) ? key : null;
-    if (key === 'ui_language') return v === 'auto' || UI_LANGUAGES.some(([code, name]) => code === v || name.toLowerCase() === v) ? key : null;
+    if (key === 'ui_language') {
+        const folded = foldName(value);
+        return v === 'auto' || UI_LANGUAGE_NAMES.some(([code, names]) => code === v || names.includes(folded)) ? key : null;
+    }
     if (key === 'number_format') return v === 'auto' || NUMBER_STYLE_IDS.includes(flat(value)) ? key : null;
     return null;
 }

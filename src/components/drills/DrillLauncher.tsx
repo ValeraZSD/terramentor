@@ -66,7 +66,7 @@ export function FlashcardDrillLauncher({ nodeId, nodeTitle }: { nodeId: number; 
     const spec = useMemo(() => (cards ? drillFromFlashcards(cards, nodeTitle, t) : null), [cards, nodeTitle, t]);
 
     if (!spec) return null;
-    return <LauncherCard spec={{ ...spec, nodeId }} open={open} setOpen={setOpen} />;
+    return <LauncherCard spec={{ ...spec, nodeId, nodeTitle }} open={open} setOpen={setOpen} />;
 }
 
 function LauncherCard({ spec, open, setOpen }: { spec: DrillSpec; open: boolean; setOpen: (v: boolean) => void }) {
