@@ -372,9 +372,10 @@ function armWindowStep(windowMode) {
         const bound = setTimeout(go, ARM_WAIT_MS);
         try {
             child = spawn(step.cmd, step.args, { detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-            child.stdout.once('data', go);
             child.once('error', go);
             child.once('exit', go);
+            child.stdout?.on('error', () => { /* the step was stopped; the window opens anyway */ });
+            child.stdout?.once('data', go);
             child.unref();
         } catch { go(); }
     });

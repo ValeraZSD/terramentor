@@ -52,8 +52,8 @@ static class Launcher
     [STAThread]
     static int Main(string[] args)
     {
-        // Not a start of the app: desktop/launcher.js runs this after it asked
-        // the browser for a window (WindowFront below). Before the single
+        // Not a start of the app: desktop/launcher.js runs this just before it
+        // asks the browser for a window (WindowFront below). Before the single
         // instance, because the app holding it is what asked.
         if (args.Length > 0 && args[0] == WindowFront.FLAG) return WindowFront.Run(args);
 
