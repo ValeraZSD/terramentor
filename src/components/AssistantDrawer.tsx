@@ -259,9 +259,11 @@ function ConversationList({ conversations, currentId, disabled, onOpen, onDelete
     const onAsk = useCallback((c: ChatConversation, ask: boolean) => {
         setAskingId(prev => (ask ? c.id : prev === c.id ? null : prev));
     }, []);
-    // The row whose Delete was pressed and is waiting on the server. It keeps
-    // its question through a reply starting or a search being typed, so a
-    // failure still has the question to come back to.
+    // The row whose Delete was pressed and is waiting on the server. While it
+    // is on the list it keeps its question through a reply starting or a
+    // search that still finds it. A search that hides it unmounts the
+    // question; focus is in the field then, so nothing moves, and askingId
+    // brings the question back with the row if the delete failed.
     const [deletingId, setDeletingId] = useState<number | null>(null);
     const deleteOne = useCallback(async (c: ChatConversation) => {
         setDeletingId(c.id);
