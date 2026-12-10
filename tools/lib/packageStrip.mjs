@@ -8,15 +8,21 @@
 // Licence and notice files stay whatever their extension: the packages'
 // licences ask for their text to travel with the code.
 
-import { readdirSync, lstatSync, rmSync } from 'node:fs';
+import { readdirSync, lstatSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 const KEEP_NAME = /^(licen[cs]e|licence|notice|copying|authors|patents)([.-]|$)/i;
 
-/** The platform a package is built for, as better-sqlite3 names its binaries
- *  (`win32-x64`). The desktop package carries the official Node build, which on
- *  Linux is glibc, so the musl binary is never the one it loads. */
-export const BUILD_TARGET = `${process.platform}-${process.arch}`;
+/** The platform a package runs on, named as better-sqlite3 names its binaries
+ *  (`win32-x64`, `linuxmusl-arm64`). The package runs the very Node that built
+ *  it (build-desktop.mjs copies `process.execPath`), so that is the build's own
+ *  platform; a Linux Node linked against musl reports no glibc version. */
+export function buildTarget(platform = process.platform, arch = process.arch,
+    glibc = process.report?.getReport?.().header?.glibcVersionRuntime) {
+    return `${platform === 'linux' && !glibc ? 'linuxmusl' : platform}-${arch}`;
+}
+
+export const BUILD_TARGET = buildTarget();
 
 /** True when a path under node_modules (forward slashes, no leading
  *  `node_modules/`) is a file the app never reads. `target` is the platform
@@ -34,8 +40,14 @@ export function strippable(rel, target = BUILD_TARGET) {
     return false;
 }
 
-/** Delete every strippable file under `nodeModules`; returns what went. */
-export function stripNodeModules(nodeModules) {
+/** Delete every strippable file under `nodeModules`; returns what went. Throws,
+ *  deleting nothing, when better-sqlite3 ships no module for `target`: the
+ *  strip would otherwise leave the package without its database driver. */
+export function stripNodeModules(nodeModules, target = BUILD_TARGET) {
+    const prebuilds = join(nodeModules, 'better-sqlite3', 'prebuilds');
+    if (existsSync(prebuilds) && !existsSync(join(prebuilds, `${target}.node`))) {
+        throw new Error(`better-sqlite3 ships no prebuilds/${target}.node; refusing to strip the others`);
+    }
     let files = 0;
     let bytes = 0;
     // Returns true when the folder is left empty, so it goes too.
@@ -49,7 +61,7 @@ export function stripNodeModules(nodeModules) {
                 if (walk(p, r)) rmSync(p, { recursive: true, force: true }); else left++;
                 continue;
             }
-            if (!strippable(r)) { left++; continue; }
+            if (!strippable(r, target)) { left++; continue; }
             bytes += lstatSync(p).size;
             rmSync(p, { force: true });
             files++;
