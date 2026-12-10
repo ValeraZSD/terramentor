@@ -23,6 +23,7 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import CardMedia, { CardAudioProvider, parseCardMedia } from '../CardMedia';
 import { explainRegion } from '../../utils/lessonSelection';
 import { useExplainHelp } from '../../hooks/useExplainHelp';
+import { textDirection } from '../../utils/direction';
 
 interface Props {
     spec: DrillSpec;
@@ -651,6 +652,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                     type="button"
                                     data-answer-option
                                     onClick={() => gradeChoice(option, idx)}
+                                    // Course text, laid out in its own direction (ChoiceInput).
+                                    dir={textDirection(option)}
                                     aria-pressed={pick.confirm && !feedback ? pick.armed === idx : undefined}
                                     disabled={!!feedback}
                                     className={`flex items-center gap-3 min-h-12 rounded-xl border-2 text-base font-medium text-slate-800 dark:text-slate-100 transition ${longOptions ? 'px-3.5 py-3 text-start' : 'px-4 py-3 justify-center text-center'} ${cls}`}

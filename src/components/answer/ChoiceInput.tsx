@@ -10,6 +10,7 @@ import { choiceColumns, visualLength } from './choiceLayout';
 import { useStore } from '../../store';
 import { DOUBLE_PRESS_MS } from '../../hooks/useConfirmPress';
 import { usePointerVerb } from '../../utils/platform';
+import { textDirection } from '../../utils/direction';
 
 const norm = (s: string) => s.toLowerCase().trim();
 
@@ -131,6 +132,11 @@ export default function ChoiceInput({ question, value, onChange, onCommit, disab
                             key={pair ? option : idx}
                             type="button"
                             onClick={() => choose(option)}
+                            // An option is course text and is laid out in its own
+                            // direction: an English option in the Persian interface
+                            // starts at the left, as its question above does. True
+                            // and False are interface words and keep the page's.
+                            dir={pair ? undefined : textDirection(option)}
                             disabled={disabled || !!result}
                             aria-pressed={!result && value === option}
                             className={cx(

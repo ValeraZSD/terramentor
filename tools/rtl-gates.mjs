@@ -281,7 +281,36 @@ for (const [name, file] of iconsUsed) {
         // slash the two numbers swap places in a right-to-left line.
         const spaced = Object.entries(locale).filter(([, v]) => typeof v === 'string' && /(?:\}\}|\d)\s+\/\s+(?:\{\{|\d)/.test(v)).map(([k]) => k);
         ok(`${c}: a count is written without spaces round its slash`, spaced.length === 0, `${spaced.length} spaced: ${spaced.slice(0, 3).join(' | ')}`);
+        // An empty "()" after a Latin word ("rgb() or hsl()") has no letter
+        // inside to take a direction from, so right to left moves it to the
+        // word's other side ("()rgb"); a left-to-right mark after it keeps it.
+        const calls = Object.entries(locale).filter(([, v]) => typeof v === 'string' && /[A-Za-z]\(\)(?!‎)/.test(v)).map(([k]) => k);
+        ok(`${c}: an empty () after a Latin word is held by a left-to-right mark`, calls.length === 0, `${calls.length}: ${calls.slice(0, 3).join(' | ')}`);
+        // "21+" reads "+21" in a right-to-left line: the plus sign is neutral
+        // and lands on the number's far side. Say "21 or more" in words.
+        const plus = Object.entries(locale).filter(([, v]) => typeof v === 'string' && /(?:\}\}|\d)\+(?![\d{])/.test(v)).map(([k]) => k);
+        ok(`${c}: "N or more" is written in words, not N+`, plus.length === 0, `${plus.length}: ${plus.slice(0, 3).join(' | ')}`);
     }
+}
+
+// ------------------------------------------------------------------ 9. course text keeps its own direction
+
+// A course's text is often in another language than the interface. Each
+// component that renders it takes the direction of the text's first letter,
+// so an English question in the Persian interface keeps its question mark at
+// the end, not at the start ("?What does waxing mean").
+for (const [file, why] of [
+    ['src/components/Markdown.tsx', 'lessons, notes, visual stems'],
+    ['src/components/CardFace.tsx', 'flashcard faces'],
+    ['src/components/MathText.tsx', 'questions, options, explanations, drills'],
+    // An answer option is a box of its own: it is laid out in its text's
+    // direction, so an English option starts at the left in Persian too.
+    ['src/components/answer/ChoiceInput.tsx', 'choice options'],
+    ['src/components/answer/SequenceInput.tsx', 'steps to put in order'],
+    ['src/components/drills/DrillPlayer.tsx', 'drill options'],
+]) {
+    const src = readFileSync(path.join(ROOT, file), 'utf8');
+    ok(`${file} (${why}) renders course text in its own direction`, /dir="auto"|dir=\{[^}]*textDirection\(/.test(src));
 }
 
 // ------------------------------------------------------------------ report

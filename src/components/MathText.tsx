@@ -94,8 +94,13 @@ const MathText = memo(({ content, className = '', lines = false, inline = false 
     );
     const safe = bindMathPunctuation(bindUnitsToMath(inline ? clean : promoteInlineDisplay(clean)));
 
+    // Course text reads in its own direction, not the interface's (the same
+    // rule `Markdown` and `CardFace` follow): an English question in a Persian
+    // or Arabic interface keeps its question mark at the end, and an Arabic
+    // option in an English one reads right to left. `auto` takes the direction
+    // of the text's first letter and isolates it from the label around it.
     return (
-        <span className={className}>
+        <span dir="auto" className={className}>
             <ReactMarkdown
                 remarkPlugins={lines ? [remarkMath, remarkBreaks] : [remarkMath]}
                 rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}
