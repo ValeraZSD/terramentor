@@ -777,8 +777,10 @@ ok('while the plan is asked for, a topic page is told to check back (planning)',
 ok('...and once the run is over it is not', !!keptTopic && photos?.topicPhotos(keptTopic.id).planning === false);
 const sectionSrc = readFileSync(join(srcRoot, 'components/TopicPhotosSection.tsx'), 'utf8');
 ok('the topic page keeps checking while the course is planning', /data\?\.planning/.test(sectionSrc));
-ok('...drops a reply that an earlier read or Look again has superseded', /mine !== latest\.current/.test(sectionSrc)
-    && /const mine = \+\+latest\.current;[\s\S]*findTopicPhotos/.test(sectionSrc));
+ok('...drops a read that Look again has superseded', /if \(mine !== era\.current\) return;/.test(sectionSrc)
+    && /const mine = \+\+era\.current;[\s\S]*findTopicPhotos/.test(sectionSrc));
+ok('...while a check-back never supersedes a read still out (a slow server still gets its answer shown)',
+    /if \(tick && reading\.current\) return;/.test(sectionSrc) && !/\+\+era\.current;\s*\n\s*try \{\s*\n\s*const next = await api\.getTopicPhotos/.test(sectionSrc));
 ok('...and tries a failed first read again', /setTimeout\(\(\) => \{ void load\(\); \}/.test(sectionSrc));
 
 // ---- 19. a follow-up that cannot start leaves nothing pending ---------------------
