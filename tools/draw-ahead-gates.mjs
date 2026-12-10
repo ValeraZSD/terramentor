@@ -81,6 +81,8 @@ setTimeout(() => {
 //   refused HTTP 401 "Invalid API key": the account, not the brief
 //   limited HTTP 429 with an empty body: a rate limit, after the AI layer's
 //          own tries
+//   limitedWords HTTP 429 "Rate limit exceeded": the same, in the words the
+//          retry test reads as transient
 //   hold  streams a first chunk, then waits for `release()` (which lets
 //          every held call go, so a second call made by mistake cannot hang)
 // and `busyFor`: whatever the mode, the next N calls answer 503 first.
@@ -126,6 +128,11 @@ const stub = createServer((req, res) => {
         if (mode === 'limited') {
             res.writeHead(429, { 'retry-after': '0' });
             res.end();
+            return;
+        }
+        if (mode === 'limitedWords') {
+            res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0' });
+            res.end('{"error":{"message":"Rate limit exceeded: too many requests per minute"}}');
             return;
         }
         const held = mode === 'hold';
@@ -702,7 +709,7 @@ check('the step names what it does on the chip, and carries the build key while 
 const one = src.slice(src.indexOf('async function generateOne'), src.indexOf("if (missing.type === 'widget')"));
 check('generateOne hands a missing drawing to drawAheadStep', /if \(missing\.type === 'visual'\) return drawAheadStep\(f, missing, signal\);/.test(one), one.slice(-300));
 const step = src.slice(src.indexOf('export async function drawAheadStep'), src.indexOf('const DRAW_AHEAD_PAUSE_MS'));
-check('the step draws through drawAhead, handing it the feed\'s one transient retry', step.length > 0 && /await drawAhead\(/.test(step) && /retry: \{ when: \(err\) => isTransient\(err, signal\), delayMs: RETRY_DELAY_MS \}/.test(step), step.slice(0, 400));
+check('the step draws through drawAhead, handing it the feed\'s one transient retry (never for a rate limit)', step.length > 0 && /await drawAhead\(/.test(step) && /retry: \{ when: \(err\) => isTransient\(err, signal\) && !rateLimited\(err\), delayMs: RETRY_DELAY_MS \}/.test(step), step.slice(0, 400));
 const gen = src.slice(src.indexOf('async function generateStep'), src.indexOf('const interactiveWorkActive'));
 check('…and generateStep does not retry a drawing a second time around it', /if \(missing\.type === 'visual' \|\| !isTransient\(err, signal\)\) throw err;/.test(gen), gen.slice(0, 500));
 const route = readFileSync(new URL('../server/routes/visuals.js', import.meta.url), 'utf8');
@@ -778,12 +785,33 @@ mode = 'limited';
 const LIM = pendingVisual(node);
 drawCalls.length = 0; warned.length = 0;
 const limited = await stepQuietly(LIM);
+const limitedCalls = drawCalls.length;
 check('a rate limit that outlasted the AI layer\'s tries does not throw into the burst (the next lesson is still written)', limited === null && drawCalls.length >= 1, `threw ${limited?.message}, ${drawCalls.length} calls`);
 check('…is recorded against no brief', vb.buildFailure(LIM.hash) === null, JSON.stringify(vb.buildFailure(LIM.hash)));
 check('…and makes drawing ahead wait', pendingVisual(node) === null && warned.some(w => /recorded against nothing, waits 5 min/.test(w)), JSON.stringify(warned));
 for (let i = 0; i < 2; i++) { endDrawAheadWaitForTest(); await stepQuietly(LIM); }
 endDrawAheadWaitForTest();
 check('…and never passes the brief over: only a transient failure counts against it', pendingVisual(node)?.hash === LIM.hash, JSON.stringify(picked()));
+resetDrawAheadPauseForTest();
+
+// The same limit in words, as most endpoints send it: the retry test reads
+// "rate limit" as transient, and still it is the account's, not the brief's.
+mode = 'limitedWords';
+drawCalls.length = 0; warned.length = 0;
+const worded = await stepQuietly(LIM);
+check('a rate limit in words gets no try of drawing ahead\'s own after the AI layer\'s (as many calls as the bare 429), and does not throw into the burst', worded === null && drawCalls.length === limitedCalls, `threw ${worded?.message}, ${drawCalls.length} calls vs ${limitedCalls}`);
+check('…is recorded against no brief, and makes drawing ahead wait', vb.buildFailure(LIM.hash) === null && pendingVisual(node) === null && warned.some(w => /rate-limited, recorded against nothing, waits 5 min/.test(w)), JSON.stringify(warned));
+for (let i = 0; i < 2; i++) { endDrawAheadWaitForTest(); await stepQuietly(LIM); }
+endDrawAheadWaitForTest();
+check('…and never passes the brief over', pendingVisual(node)?.hash === LIM.hash, JSON.stringify(picked()));
+check('a rate limit is read by its status or its words, never a host\'s',
+    vb.rateLimited(Object.assign(new Error('Rate limit exceeded'), { httpStatus: 429 })) && vb.rateLimited(new Error('Chat request failed (429)'))
+    && vb.rateLimited(new Error('429 Too Many Requests')) && vb.rateLimited(new Error('rate limit reached for requests'))
+    && !vb.rateLimited(new Error('Chat request failed (500)')) && !vb.rateLimited(new Error('POST https://ratelimit.example/v1 failed (500)'))
+    && !vb.rateLimited(new Error('no <svg> element in the output')));
+const MID = asMissing(brief('a limit met halfway through the answer'));
+check('…and one the stream reports mid-answer (its status, not the number, in the text) is recorded against no brief, a press\'s as much as a drawing ahead\'s',
+    vb.recordBuildFailure({ hash: MID.hash, kind: 'animation', error: Object.assign(new Error('Rate limit exceeded'), { httpStatus: 429 }) }) === false && vb.buildFailure(MID.hash) === null);
 resetDrawAheadPauseForTest();
 
 // The wait ends by itself: a burst with nothing else to do has stopped by

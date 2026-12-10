@@ -14,7 +14,7 @@ import { generateMaterial, writeLessonCards, checkLessons, checkWantsLessons, ba
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
-import { autoBuildVerdict, buildFailure, claimUnaskedBuild, nextUnaskedBuildAt, recordBuildFailure, refusedTheAccount } from './visualBuilds.js';
+import { autoBuildVerdict, buildFailure, claimUnaskedBuild, nextUnaskedBuildAt, rateLimited, recordBuildFailure, refusedTheAccount } from './visualBuilds.js';
 import { briefsIn, getCachedVisual, visualBriefHash } from './visualAuthor.js';
 import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
@@ -1026,7 +1026,8 @@ const NEAR_VISUAL_LESSONS = 2;
  * outlast, no model for drawings, its own bookkeeping): a drawing is made
  * ahead of the reader, so it never holds back a lesson, and a lesson the
  * endpoint refuses too fails on its own. Only a transient failure counts
- * against the brief. A stopped feed's error is thrown on.
+ * against the brief, and a rate limit is never one, whatever its words: it
+ * gets no retry of drawAhead's either. A stopped feed's error is thrown on.
  */
 export async function drawAheadStep(f, missing, signal) {
     if (claimUnaskedBuild({ hash: missing.hash })) {
@@ -1037,19 +1038,22 @@ export async function drawAheadStep(f, missing, signal) {
     let out;
     try {
         // Its one retry after a transient failure is drawAhead's own (see
-        // generateStep), so the drawing stays joinable through the wait.
+        // generateStep), so the drawing stays joinable through the wait. Not
+        // after a rate limit, however worded: the AI layer has waited that
+        // out already, and it is the account's, never the brief's.
         out = await drawAhead({
             kind: missing.kind, brief: missing.brief, hash: missing.hash, signal,
-            retry: { when: (err) => isTransient(err, signal), delayMs: RETRY_DELAY_MS },
+            retry: { when: (err) => isTransient(err, signal) && !rateLimited(err), delayMs: RETRY_DELAY_MS },
         });
     } catch (err) {
         if (signal?.aborted) throw err;
         const refused = refusedTheAccount(err);
-        const transient = !refused && isTransient(err, signal);
+        const limited = !refused && rateLimited(err);
+        const transient = !refused && !limited && isTransient(err, signal);
         if (transient) countEndpointFailure(missing.hash);
         const wait = drawAheadPauseAfter(++drawAheadFailuresInARow);
         pauseDrawingAhead(wait);
-        const why = refused ? 'the endpoint refused the account' : transient ? 'failed twice for the endpoint' : 'failed, recorded against nothing';
+        const why = refused ? 'the endpoint refused the account' : limited ? 'rate-limited, recorded against nothing' : transient ? 'failed twice for the endpoint' : 'failed, recorded against nothing';
         console.warn(`[FeedGen] Drawing ahead for "${f.title}" (${missing.kind}): ${why}, waits ${Math.round(wait / 60000)} min: ${err?.message}`);
         return;
     }

@@ -58,7 +58,7 @@ export function builtBy(err, answered) {
 /**
  * Record that the model failed this build. Returns whether anything was
  * written: an unreachable, busy or cancelled endpoint writes nothing, and nor
- * does a refused account (`refusedTheAccount`).
+ * does a refused or rate-limited account (`refusedTheAccount`, `rateLimited`).
  *
  * `fromRenderer`: the failure was found by EXECUTING the build (the page's
  * probe), not by calling the model — its message is a runtime error from the
@@ -67,7 +67,7 @@ export function builtBy(err, answered) {
  */
 export function recordBuildFailure({ hash, kind, error, model = null, fromRenderer = false }) {
     if (!hash || !BUILD_KINDS.has(kind)) return false;
-    if (!fromRenderer && (isUnavailable(error) || refusedTheAccount(error))) return false;
+    if (!fromRenderer && (isUnavailable(error) || refusedTheAccount(error) || rateLimited(error))) return false;
     const reason = String(error?.message || error || 'the build failed').replace(/\s+/g, ' ').slice(0, 300);
     // The model that failed: the one the call stopped on (a backup, after the
     // first choice fell over), or the one whose answer did not build.
@@ -100,6 +100,19 @@ export function recordBuildFailure({ hash, kind, error, model = null, fromRender
 const ACCOUNT_REFUSALS = new Set([401, 402]);
 export function refusedTheAccount(err) {
     return ACCOUNT_REFUSALS.has(httpStatusOf(err));
+}
+
+/**
+ * The endpoint rate-limited the account: a 429, or its words. That is the
+ * account's for now, not the brief's, so it is never recorded against one
+ * either. A 429 the stream reports mid-answer carries the status but not the
+ * number in its text ("Rate limit exceeded"), so the outage test's "429"
+ * misses it; an error with no status at all is read for the words.
+ */
+const RATE_LIMIT_WORDS = /rate.?limit|too many requests/;
+export function rateLimited(err) {
+    if (httpStatusOf(err) === 429) return true;
+    return RATE_LIMIT_WORDS.test(String(err?.message || '').toLowerCase().replace(/[a-z][a-z0-9+.-]*:\/\/\S*/g, ' '));
 }
 
 /** A build that succeeded is no longer a failure. */
