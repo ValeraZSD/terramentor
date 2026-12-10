@@ -55,9 +55,9 @@ const MAX_HEIGHT = 560;
  * bootstrap, which calls hold() and resume(). Time runs on through noLoop():
  * p5's frame clock (deltaTime) reads the requestAnimationFrame timestamp,
  * millis() reads performance.now(), and a sketch may read performance.now()
- * or Date.now() itself. Each of them leaves out the time held (Date.now()
- * stands on the whole millisecond it was held at, never a rounding of the
- * wait, which could step it back one), so a sketch
+ * or Date.now() itself. Each of them leaves out the time held, and while held
+ * stands on the instant it was held at (one read of the real clock, never a
+ * difference of two, which could step it back), so a sketch
  * that moves by any of them goes on from the frame shown under Play
  * instead of leaping by the wait. A calendar read (new Date(), hour()) keeps
  * the real time of day. Held, it stops on the frame shown: p5 1.x's noLoop()
@@ -65,20 +65,26 @@ const MAX_HEIGHT = 560;
  * for would still draw once, so hold() takes that request back. And a sketch
  * held from the start is held by its first frame itself (p5's 'post' hook,
  * registered before p5 makes the sketch), not some frames later when the
- * bootstrap first finds its canvas. tools/still-first-gates.mjs runs this
+ * bootstrap first finds its canvas. Play restarts only a loop the hold
+ * stopped: a sketch that called noLoop() itself (a still picture, drawn once)
+ * stays still. The bootstrap's own timing (the study clock's once a second)
+ * reads `realDateNow`, the real clock. tools/still-first-gates.mjs runs this
  * text as is, in a page without p5 and in the real p5.
  */
 export const HELD_CLOCK_JS = `
-    var heldAt = 0, heldFor = 0, heldWall = 0, wallHeldFor = 0;
+    var heldAt = 0, heldFor = 0, heldWall = 0, wallHeldFor = 0, loopStopped = false;
     var realNow = performance.now.bind(performance);
     var realDateNow = Date.now.bind(Date);
     var realFrame = window.requestAnimationFrame && window.requestAnimationFrame.bind(window);
-    function waited() { return heldFor + (heldAt ? realNow() - heldAt : 0); }
-    performance.now = function () { return realNow() - waited(); };
+    function sketchTime(t) { return heldAt ? heldAt - heldFor : t - heldFor; }
+    performance.now = function () { return sketchTime(realNow()); };
     Date.now = function () { return heldAt ? heldWall : realDateNow() - wallHeldFor; };
-    if (realFrame) window.requestAnimationFrame = function (cb) { return realFrame(function (t) { cb(t - waited()); }); };
+    if (realFrame) window.requestAnimationFrame = function (cb) { return realFrame(function (t) { cb(sketchTime(t)); }); };
     function hold() {
-        if (!heldAt) { heldAt = realNow(); heldWall = realDateNow() - wallHeldFor; }
+        if (!heldAt) {
+            heldAt = realNow(); heldWall = realDateNow() - wallHeldFor;
+            loopStopped = typeof window.isLooping !== 'function' || window.isLooping();
+        }
         window.noLoop();
         var inst = window.p5 && window.p5.instance;
         if (inst && inst._requestAnimId && window.cancelAnimationFrame) window.cancelAnimationFrame(inst._requestAnimId);
@@ -89,9 +95,11 @@ export const HELD_CLOCK_JS = `
         P.prototype.registerMethod('post', function () { if (shouldHold()) hold(); });
     }
     function resume() {
+        var wasHeld = !!heldAt;
         if (heldAt) { heldFor += realNow() - heldAt; wallHeldFor = realDateNow() - heldWall; }
         heldAt = 0;
-        window.loop();
+        if (!wasHeld || loopStopped) window.loop();
+        loopStopped = false;
     }`;
 
 /**
@@ -333,7 +341,7 @@ ${CLICK_PAUSE_JS}
     // being played with: say so, at most once a second.
     var lastActive = 0;
     function active() {
-        var n = Date.now();
+        var n = realDateNow();
         if (n - lastActive < 1000) return;
         lastActive = n;
         send('active');

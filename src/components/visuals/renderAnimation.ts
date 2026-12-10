@@ -14,9 +14,17 @@ import { motionReduced } from '../../utils/accessibility';
 // Sanitization in sanitizeSvgAnim.ts guarantees the markup is inert.
 
 /** Class + injected rule that freezes CSS keyframe animations alongside SMIL:
- *  the scene's root too, which a scene's own `svg { animation: … }` moves. */
+ *  the scene's root too, which a scene's own `svg { animation: … }` moves.
+ *  Inside a cascade layer, an `!important` outranks every unlayered one, so a
+ *  scene's own `#id { animation: … !important }` (the sanitiser keeps both)
+ *  stops too; the scene cannot declare a layer (the sanitiser drops `@layer`).
+ *  An `!important` in a `style` attribute would outrank both, so the sanitiser
+ *  keeps an inline play state without it. The plain rule before the layer is
+ *  for a browser without layers. Removing the
+ *  class lets the scene's own rules run again. */
 const PAUSED_CLASS = 'vb-anim-paused';
-const PAUSE_STYLE = `svg.${PAUSED_CLASS}, svg.${PAUSED_CLASS} * { animation-play-state: paused !important; }`;
+const PAUSED_RULE = `svg.${PAUSED_CLASS}, svg.${PAUSED_CLASS} * { animation-play-state: paused !important; }`;
+const PAUSE_STYLE = `${PAUSED_RULE} @layer vb-paused { ${PAUSED_RULE} }`;
 
 /**
  * Inline icons for the two controls — the same lucide outlines the rest of

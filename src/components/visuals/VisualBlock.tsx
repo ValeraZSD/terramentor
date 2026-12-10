@@ -457,8 +457,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     /** The drawing on the stage is held still, and this plays it. */
     const [held, setHeld] = useState(false);
     const playRef = useRef<(() => void) | null>(null);
-    /** The reader paused it after Play (onPaused): a redraw (a new width, a theme) arrives held again. */
-    const pausedRef = useRef(false);
+    /**
+     * The source generation (sourceGenRef) of the drawing the reader paused
+     * after Play (onPaused), -1 for none: a redraw of it (a new width, a
+     * theme) arrives held again. A pause on the old picture while a new
+     * source is drawn stays with that picture: the new drawing is not held by it.
+     */
+    const pausedRef = useRef(-1);
     /** Held by the reader's pause just now: the dim eases in and the mark fades in; `focus`: the press was in the picture, so its Play takes focus. */
     const [pausedHere, setPausedHere] = useState<{ focus: boolean } | null>(null);
     /** Play was pressed with motion on: the mark fades out over the started drawing ('lifted': grown under a resting pointer). */
@@ -497,7 +502,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         if (!own) {
             motionAskedRef.current = false;
             playedRef.current = false;
-            pausedRef.current = false;
+            pausedRef.current = -1;
         } else {
             // The picture on the stage is this source's drawing already, and
             // so is one still being drawn for it under the generation before
@@ -505,6 +510,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             // the same, so nothing starts it again).
             shownGenRef.current = sourceGenRef.current;
             echoOfGenRef.current = genBefore;
+            // A pause on it stays on it.
+            if (pausedRef.current === genBefore) pausedRef.current = sourceGenRef.current;
         }
     }, [debouncedCode]);
 
@@ -715,7 +722,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             playedRef.current = true;
         }
         playRef.current = null;
-        pausedRef.current = false;
+        pausedRef.current = -1;
         play?.();
         setHeld(false);
         setPausedHere(null);
@@ -776,7 +783,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 if ((trimmed && trimmed !== currentCode.trim()) || redrawn) {
                     motionAskedRef.current = true;
                     playedRef.current = false;
-                    pausedRef.current = false;
+                    pausedRef.current = -1;
                 }
                 if (trimmed && trimmed !== currentCode.trim()) {
                     repairTriedRef.current = false;   // a new spec deserves its own repair budget
@@ -951,10 +958,10 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 const requestedNow = drawRequestedRef.current && !lookupOnly;
                 mayBuildRef.current = autoBuildNow || requestedNow;
                 // Arrives still unless the reader asked for it to move (see
-                // motionAskedRef), or paused it since; the renderer hands back
-                // its Play.
+                // motionAskedRef), or paused this source's drawing since; the
+                // renderer hands back its Play.
                 const arrivesStill = () => STILL_KINDS.has(kind)
-                    && (pausedRef.current || !motionAskedRef.current || (motionReduced() && !playedRef.current));
+                    && (pausedRef.current === sourceGenRef.current || !motionAskedRef.current || (motionReduced() && !playedRef.current));
                 const still = arrivesStill();
                 const heldBy: { play: ((opts?: { focus?: boolean }) => void) | null } = { play: null };
                 cleanup = await render(scratch, activeCode, {
@@ -967,13 +974,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     // picture shows until the swap).
                     onPaused: (resume) => {
                         if (containerRef.current !== el) return;
-                        pausedRef.current = true;
+                        pausedRef.current = shownGenRef.current;
                         playRef.current = resume;
                         setPausedHere({ focus: el.contains(document.activeElement) });
                         setHeld(true);
-                        // That redraw began moving, before the pause: it is
-                        // asked for again, to arrive held.
-                        if (cancelled) setRenderNonce(n => n + 1);
+                        // A redraw of this drawing began moving, before the
+                        // pause: it is asked for again, to arrive held. A
+                        // new source's drawing is left to arrive as it would.
+                        if (cancelled && pausedRef.current === sourceGenRef.current) setRenderNonce(n => n + 1);
                     },
                     isDark: paletteRef.current.dark,
                     palette: paletteRef.current,

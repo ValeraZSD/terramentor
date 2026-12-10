@@ -117,7 +117,9 @@ window.HTMLCanvasElement.prototype.getContext = () => ({
     },
 });
 
-globalThis.__author = { calls: [], answer: '' };
+// A test holds every answer back by setting `gate` to a promise: a lookup or a
+// build answers once it settles.
+globalThis.__author = { calls: [], answer: '', gate: null };
 const stubs = {
     store: `const state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
             export const useStore = Object.assign((sel) => sel(state), { getState: () => state });
@@ -126,6 +128,7 @@ const stubs = {
     api: `export const api = {
             authorVisual: async (kind, brief, opts = {}) => {
                 globalThis.__author.calls.push({ kind, opts: { ...opts } });
+                if (globalThis.__author.gate) await globalThis.__author.gate;
                 if (opts.cacheOnly) return { spec: '', cached: false };
                 return { spec: globalThis.__author.answer, cached: false };
             },
@@ -316,6 +319,10 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     const pausedBy = pauseRule.slice(0, pauseRule.indexOf('{')).trim();
     const inner = running.querySelector('circle, g, path, rect');
     check('…its CSS animations stop too, on the scene\'s root as on everything in it', !!pausedBy && running.matches(pausedBy) && !!inner?.matches(pausedBy), `rule "${pauseRule}", root ${!!pausedBy && running.matches(pausedBy)}, inner ${!!pausedBy && !!inner?.matches(pausedBy)}`);
+    // jsdom has no cascade layers to weigh; in Edge the plain rule loses to a
+    // scene's `svg#id { animation: … !important }` and the layered one wins.
+    const layered = /@layer [\w-]+ \{\s*([^{]+)\{\s*animation-play-state: paused !important;\s*\}\s*\}/.exec(pauseRule);
+    check('…stated in a cascade layer as well, so it outranks a scene rule that is `!important` too, whatever its selector', !!layered && layered[1].trim() === pausedBy, `rule "${pauseRule}"`);
     check('…and focus, which was on the picture, is on that Play', window.document.activeElement === playButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
     await click(running);
     check('…a click that reaches the paused picture itself changes nothing (the Play covering it answers presses)', running.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true, `paused ${running.__paused}, play ${!!playButton()}`);
@@ -365,6 +372,33 @@ console.log('\n--- a pause belongs to its drawing: a new source asked for plays 
     await click(button(/Draw it/));
     await settle(700);
     check('a new source then drawn on request plays when it lands (the press was the ask), not held by the old pause', !!scene() && !playButton() && scene()?.__paused === false, `scene ${!!scene()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
+    m.unmount();
+}
+{
+    // The pause comes while the new source is looked up: the old picture
+    // still shows, and its pause stays with it.
+    globalThis.__author.answer = SPEC2;
+    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    await click(playButton());
+    await settle(450);
+    let answerLookup;
+    globalThis.__author.gate = new Promise(r => { answerLookup = r; });
+    globalThis.__author.calls = [];
+    m.render({ ...lessonProps, code: BRIEF });
+    await settle(450);
+    await settle(200);
+    const old = scene();
+    check('while a new source is looked up, the old drawing still shows, running', !!old && old.__paused === false && !playButton() && globalThis.__author.calls.length > 0, `scene ${!!old}, paused ${old?.__paused}, lookups ${globalThis.__author.calls.length}`);
+    await click(old);
+    check('…a click pauses it there, under its Play', !!playButton() && old?.__paused === true, `play ${!!playButton()}, paused ${old?.__paused}`);
+    answerLookup();
+    globalThis.__author.gate = null;
+    await settle(600);
+    check('…the new source, undrawn, offers Draw it', !!button(/Draw it/), text());
+    await click(button(/Draw it/));
+    await settle(700);
+    check('…and drawn on that press, it plays when it lands: the pause was the old drawing\'s', !!scene() && scene() !== old && !playButton() && scene()?.__paused === false, `scene ${!!scene()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
 }
 
@@ -554,6 +588,31 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     const beforeResize = scene();
     await resize(500);
     check('…nor does a redraw at a new width after that', !playButton() && scene()?.__paused === false && scene() !== beforeResize, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== beforeResize}`);
+    m.unmount();
+    globalThis.__repairAnswer = '';
+}
+{
+    // Paused before its fix comes back as the source: still the same drawing,
+    // so the pause holds through the next redraw as well.
+    const BROKEN = '<svg viewBox="0 0 10 10"><circle r="1"/></svg>';
+    globalThis.__repairAnswer = SPEC;
+    let m = null;
+    let props = { ...lessonProps, autoRepair: true, code: BROKEN };
+    let echo = null;
+    props.onRepaired = (_from, to) => { echo = () => { props = { ...props, code: to }; m.render(props); }; };
+    m = globalThis.__mount(host, props);
+    await settle(700);
+    await settle(400);
+    await click(playButton());
+    await settle(450);
+    await click(scene());
+    check('a repaired drawing played, then paused, is under its Play before its fix comes back as the source', !!playButton() && scene()?.__paused === true && !!echo, `play ${!!playButton()}, paused ${scene()?.__paused}, echo ${!!echo}`);
+    await act(async () => { echo?.(); });
+    await settle(450);
+    await settle(700);
+    const pausedScene = scene();
+    await resize(globalThis.__widths.block - 60);
+    check('…and redrawn at a new width once the fix came back, it arrives held: the pause was on this drawing', !!playButton() && scene()?.__paused === true && scene() !== pausedScene, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== pausedScene}`);
     m.unmount();
     globalThis.__repairAnswer = '';
 }
@@ -788,6 +847,16 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
         clock2.resume();
         page2.real += 5;
         check('…and after Play it goes on from there by the time since', sandbox2.Date.now() === 1.7e12 + 5016 + 5, String(sandbox2.Date.now() - 1.7e12));
+        // A real clock that moves on between any two reads, by more each time.
+        const page3 = { real: 100, step: 1 };
+        const sandbox3 = { window: { noLoop() {}, loop() {} }, performance: { now: () => (page3.real += page3.step++) }, Date: { now: () => 1.7e12 }, Math };
+        const clock3 = vm.runInNewContext(`(function () {${clockJs}\n    return { hold: hold, resume: resume }; })()`, sandbox3);
+        clock3.hold();
+        const held3 = [0, 1, 2, 3].map(() => sandbox3.performance.now());
+        check('…held, performance.now() reads one instant every time, however the real clock moves between its reads (never a step back)', held3.every(v => v === held3[0]), held3.join());
+        clock3.resume();
+        const after3 = sandbox3.performance.now();
+        check('…and after Play it goes on from that instant', after3 > held3[0], `${held3[0]} -> ${after3}`);
     }
     check('…and under the Play button the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
@@ -865,37 +934,60 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
         check('…nor a press on an element it gave a press of its own (createDiv().mouseClicked(fn)), or on what is inside it; the canvas still pauses', real.ready && real.pause.pressPauses(real.el('#own')) === false && real.pause.pressPauses(real.el('#own b')) === false && real.pause.pressPauses(real.canvas) === true);
         real.close();
 
-        // The hold itself, in the real p5 with jsdom's frame clock: a sketch
-        // that counts its draws. The held clock goes in before p5 makes the
-        // sketch, as in the bootstrap.
+        // The hold itself, in the real p5: a sketch that counts its draws. The
+        // browser's frames and clock are in the gate's hand, so no check waits
+        // on the machine's speed: a frame comes only when the gate gives one,
+        // 20 ms after the last (p5 draws at most one per 1000/60 ms). The held
+        // clock goes in before p5 makes the sketch, as in the bootstrap.
         const wait = (ms) => new Promise(r => setTimeout(r, ms));
-        const countingSketch = async (heldFromTheStart) => {
-            const frame = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://localhost/', virtualConsole });
+        const countingSketch = async (heldFromTheStart, stopsItself = false) => {
+            const frame = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', url: 'http://localhost/', virtualConsole });
             const fw = frame.window;
+            let now = 1000, nextId = 0;
+            const queued = new Map();
+            fw.performance.now = () => now;
+            fw.requestAnimationFrame = (cb) => { const id = ++nextId; queued.set(id, cb); return id; };
+            fw.cancelAnimationFrame = (id) => { queued.delete(id); };
+            const frames = (n) => {
+                for (let i = 0; i < n; i++) {
+                    now += 20;
+                    const due = [...queued.values()];
+                    queued.clear();
+                    for (const cb of due) cb(now);
+                }
+            };
             fw.HTMLCanvasElement.prototype.getContext = function () { return this.__ctx || (this.__ctx = stubCtx()); };
-            fw.eval('window.__draws = 0; window.setup = function () { createCanvas(200, 100); window.__ready = true; }; window.draw = function () { window.__draws++; };');
+            // stopsItself: a still picture, drawn once (noLoop() in its draw).
+            fw.eval(`window.__draws = 0; window.setup = function () { createCanvas(200, 100); window.__ready = true; }; window.draw = function () { window.__draws++;${stopsItself ? ' noLoop();' : ''} };`);
             fw.eval(p5Lib);
             fw.eval(`(function () { var played = false;\n${clockJs}\n    window.__clock = { hold: hold, resume: function () { played = true; resume(); } };\n    if (${heldFromTheStart}) holdAtFirstFrame(function () { return !played; }); })();`);
             fw.eval('if (!p5.instance) new p5();');
             for (let i = 0; i < 100 && !fw.__ready; i++) await wait(20);
-            return { ready: !!fw.__ready, draws: () => fw.__draws, clock: fw.__clock, looping: () => fw.isLooping(), close: () => fw.close() };
+            return { ready: !!fw.__ready, frames, draws: () => fw.__draws, clock: fw.__clock, looping: () => fw.isLooping(), close: () => fw.close() };
         };
         let counting = await countingSketch(false);
-        await wait(150);
+        counting.frames(5);
         const ran = counting.draws();
         counting.clock.hold();
-        await wait(150);
-        check('…in the real p5, a sketch held between frames stops on the frame shown: the frame p5 had already asked for draws nothing (its noLoop() alone lets it)', counting.ready && ran > 2 && counting.draws() === ran && !counting.looping(), `ready ${counting.ready}, ${ran} draws, then ${counting.draws()}`);
+        counting.frames(5);
+        check('…in the real p5, a sketch held between frames stops on the frame shown: the frame p5 had already asked for draws nothing (its noLoop() alone lets it)', counting.ready && ran === 5 && counting.draws() === ran && !counting.looping(), `ready ${counting.ready}, ${ran} draws, then ${counting.draws()}`);
         counting.clock.resume();
-        await wait(150);
+        counting.frames(3);
         check('…and Play runs it on', counting.draws() > ran && counting.looping(), `${ran} -> ${counting.draws()}`);
         counting.close();
         counting = await countingSketch(true);
-        await wait(150);
+        counting.frames(5);
         check('…held from the start, it stops on its very first frame (p5\'s post hook), not frames later at the bootstrap\'s first look', counting.ready && counting.draws() === 1 && !counting.looping(), `ready ${counting.ready}, ${counting.draws()} draws`);
         counting.clock.resume();
-        await wait(150);
+        counting.frames(3);
         check('…and Play runs it from there', counting.draws() > 1 && counting.looping(), `${counting.draws()} draws`);
+        counting.close();
+        counting = await countingSketch(true, true);
+        counting.frames(3);
+        const stillDrawn = counting.draws();
+        counting.clock.resume();
+        counting.frames(5);
+        check('…a sketch that stopped itself in its first frame (noLoop() in its draw) stays still after Play: Play restarts only a loop the hold stopped', counting.ready && stillDrawn === 1 && counting.draws() === 1 && !counting.looping(), `ready ${counting.ready}, ${stillDrawn} draws, then ${counting.draws()}, looping ${counting.looping()}`);
         counting.close();
 
         // The whole document a lesson shows, bootstrap and all, past its first
@@ -911,18 +1003,22 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
             const sent = [];
             const queued = new Map();
             let nextId = 0;
-            // A frame's timestamp is the real time, as a browser's is: the
-            // held clock wraps this and takes the held time off itself.
-            let realNow = null;
+            // The page's clocks are in the gate's hand too. Its frame clock
+            // moves 20 ms a frame, and a frame's timestamp reads it, as a
+            // browser's reads the page's own clock: the held clock wraps both
+            // and takes the held time off itself. Its wall clock (Date.now)
+            // moves only when the gate moves it.
+            let now = 1000, wall = 1.7e12;
             const frame = new JSDOM(doc, {
                 runScripts: 'dangerously', url: 'http://localhost/', virtualConsole,
                 beforeParse(w) {
                     w.HTMLCanvasElement.prototype.getContext = function () { return this.__ctx || (this.__ctx = stubCtx()); };
-                    realNow = w.performance.now.bind(w.performance);
+                    w.performance.now = () => now;
+                    w.Date.now = () => wall;
                     w.requestAnimationFrame = (cb) => {
                         const id = ++nextId;
                         queued.set(id, cb);
-                        if (framesCome) w.setTimeout(() => { if (queued.delete(id)) cb(realNow()); }, 1);
+                        if (framesCome) w.setTimeout(() => { if (queued.delete(id)) cb(now += 20); }, 1);
                         return id;
                     };
                     w.cancelAnimationFrame = (id) => { queued.delete(id); };
@@ -930,9 +1026,15 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
                 },
             });
             const fw = frame.window;
-            const tick = () => { const due = [...queued.values()]; queued.clear(); for (const cb of due) cb(realNow()); };
+            const tick = () => { const due = [...queued.values()]; queued.clear(); now += 20; for (const cb of due) cb(now); };
             for (let i = 0; i < 100 && !sent.includes('ok') && !sent.includes('error'); i++) await wait(20);
-            return { sent, tick, draws: () => fw.__draws || 0, looping: () => !!fw.isLooping?.(), play: () => fw.postMessage({ __p5: TOKEN, type: 'play' }, '*'), post: (data) => fw.postMessage({ __p5: TOKEN, ...data }, '*'), close: () => fw.close() };
+            return {
+                sent, tick, draws: () => fw.__draws || 0, looping: () => !!fw.isLooping?.(),
+                play: () => fw.postMessage({ __p5: TOKEN, type: 'play' }, '*'), post: (data) => fw.postMessage({ __p5: TOKEN, ...data }, '*'),
+                // The wall clock moves on; a press lands in the sketch.
+                later: (ms) => { wall += ms; }, press: () => fw.dispatchEvent(new fw.Event('pointerdown')),
+                close: () => fw.close(),
+            };
         };
         for (const framesCome of [true, false]) {
             const how = framesCome ? 'its frames come at once' : 'no frame comes (out of sight)';
@@ -974,6 +1076,29 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
             check('…and a Play sent again when the first never reached the sketch runs it', whole.looping() && whole.draws() > 1, `looping ${whole.looping()}, ${whole.draws()} draws`);
             whole.close();
         }
+        {
+            // The study clock hears the sketch played with at most once a
+            // second, by the real clock: a pause stops the sketch's clock, not
+            // that one. Pressed, paused for 5 s, played, pressed again: heard twice.
+            const whole = await wholeDoc(true);
+            await wait(100);
+            whole.play();
+            for (let i = 0; i < 3; i++) { await wait(20); whole.tick(); }
+            const actives = () => whole.sent.filter(type => type === 'active').length;
+            whole.press();
+            await wait(30);
+            const first = actives();
+            whole.post({ type: 'pause' });
+            await wait(30);
+            whole.later(5000);
+            whole.play();
+            await wait(30);
+            whole.later(100);
+            whole.press();
+            await wait(30);
+            check('…a press on the sketch tells the study clock again 5 s after the last, a pause and a Play in between (its once-a-second limit reads the real clock, not the held one)', first === 1 && whole.sent.includes('paused') && actives() === 2, `sent ${whole.sent}`);
+            whole.close();
+        }
     }
     check('…the bootstrap holds a still sketch from its first frame, unless Play came first', /\n\s*if \(STILL\) holdAtFirstFrame\(function \(\) \{ return !playAsked; \}\);\r?\n/.test(p5));
     check('…and hears a Play once per load, then only to run a held sketch on: the Play the host sends again when the sketch is up does not undo a noLoop() the sketch made itself',
@@ -986,7 +1111,9 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
         && /const play = \(\) => \{[^}]*askPlay\(false\);/.test(p5));
     const anim = read('src/components/visuals/renderAnimation.ts');
     check('the animation pauses the same way, only for a host that shows it paused', /if \(ctx\.onPaused\) \{/.test(anim) && /stage\.addEventListener\('click'/.test(anim));
-    check('the shell keeps a paused drawing held through a redraw', /const arrivesStill = \(\) => STILL_KINDS\.has\(kind\)\s*&& \(pausedRef\.current \|\| !motionAskedRef\.current/.test(block));
+    check('the shell keeps a paused drawing held through a redraw of it, never through a new source\'s', /const arrivesStill = \(\) => STILL_KINDS\.has\(kind\)\s*&& \(pausedRef\.current === sourceGenRef\.current \|\| !motionAskedRef\.current/.test(block)
+        && /pausedRef\.current = shownGenRef\.current;/.test(block)
+        && /if \(cancelled && pausedRef\.current === sourceGenRef\.current\) setRenderNonce\(/.test(block));
     check('the shell holds both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
     const css = read('src/index.css');
     const overlay = read('src/components/ui/PlayOverlay.tsx');

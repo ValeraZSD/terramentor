@@ -343,6 +343,9 @@ function splitSelectors(list: string): string[] {
  *     selector naming `svg` or `:root` means the drawing itself);
  *   - `@keyframes` get a per-drawing name, and every `animation-name` in the
  *     sheet and in `style` attributes follows it;
+ *   - an `animation-play-state` in a `style` attribute loses `!important`:
+ *     the host's pause is an `!important` sheet rule (renderAnimation.ts),
+ *     and an important inline declaration outranks every sheet rule;
  *   - `@media` / `@supports` keep their condition, with their rules scoped;
  *   - everything else (`@import`, `@font-face`, `@namespace`, `@page`) is
  *     dropped — none of it draws, and two of them fetch.
@@ -429,6 +432,7 @@ function scopeStyles(svg: SVGSVGElement): void {
             if (!css) continue;
             const name = css.getPropertyValue('animation-name');
             if (name) css.setProperty('animation-name', renameAnimations(name), css.getPropertyPriority('animation-name'));
+            if (css.getPropertyPriority('animation-play-state')) css.setProperty('animation-play-state', css.getPropertyValue('animation-play-state'));
         }
     }
 }

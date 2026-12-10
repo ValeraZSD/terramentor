@@ -291,6 +291,22 @@ section('SVG animation: one rule for "animated by CSS", shared with the motion p
     check('a scene animated by animation-name alone is not refused as still', thrown === null, thrown?.message);
 }
 
+section('SVG animation: a scene\'s own play state never outranks the host\'s pause');
+{
+    // The host pauses a drawing with an `!important` sheet rule, and an
+    // important declaration in a style attribute outranks every sheet rule, a
+    // layered one too: the scene keeps its play state, not its `!important`.
+    let out = null, thrown = null;
+    try {
+        out = svgAnim.sanitizeAnimatedSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300"><style>@keyframes pulse { to { opacity: 0.5 } }</style>'
+            + '<circle cx="50" cy="50" r="20" style="animation: pulse 1s infinite !important"/>'
+            + '<circle cx="150" cy="50" r="20" style="animation-name: pulse; animation-duration: 1s; animation-play-state: running !important"/></svg>');
+    } catch (e) { thrown = e; }
+    const styles = out ? [...out.querySelectorAll('circle')].map(c => c.style) : [];
+    check('an inline animation-play-state, written out or in the animation shorthand, keeps its value but not its !important', styles.length === 2 && styles.every(s => s.getPropertyValue('animation-play-state') === 'running' && s.getPropertyPriority('animation-play-state') === ''), thrown?.message ?? styles.map(s => s.cssText).join(' | '));
+    check('…and the rest of its animation, under the drawing\'s own keyframes name', styles.length === 2 && styles.every(s => /^pulse-\S+$/.test(s.getPropertyValue('animation-name'))), styles.map(s => s.getPropertyValue('animation-name')).join(' | '));
+}
+
 rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
