@@ -156,7 +156,8 @@ setSetting('ai_enabled', 'true');
 // The model gate sizes a model it knows; this stub it does not, so it is told.
 setSetting('visual_tier', 'full');
 
-const { pendingVisual, drawAheadStep, resetDrawAheadPauseForTest } = await import(B + 'feedGen.js');
+const { pendingVisual, drawAheadStep, drawAheadPauseAfter, resetDrawAheadPauseForTest, pauseDrawingAheadForTest, endDrawAheadWaitForTest } = await import(B + 'feedGen.js');
+const { httpStatusOf } = await import(B + 'failureFacts.js');
 const { drawAhead, drawingAhead } = await import(B + 'drawAhead.js');
 const { getCachedVisual, visualBriefHash } = await import(B + 'visualAuthor.js');
 const vb = await import(B + 'visualBuilds.js');
@@ -694,9 +695,9 @@ const asMissing = (text) => ({ type: 'visual', kind: 'animation', brief: text, h
 // The step's own words say how long drawing ahead waits.
 const warned = [];
 const realWarn = console.warn;
-const stepQuietly = async (missing) => {
+const stepQuietly = async (missing, signal) => {
     console.warn = (...parts) => { warned.push(parts.join(' ')); };
-    try { await drawAheadStep(target, missing); return null; }
+    try { await drawAheadStep(target, missing, signal); return null; }
     catch (err) { return err; }
     finally { console.warn = realWarn; }
 };
@@ -723,13 +724,88 @@ check('…a drawing that works in between starts the count again', warned.some(w
 resetDrawAheadPauseForTest();
 check('once the wait is over, drawing ahead goes on', pendingVisual(node) !== null);
 
+check('the wait doubles from 5 minutes and stops at an hour',
+    [1, 2, 3, 4, 5, 6, 12].map(n => drawAheadPauseAfter(n) / 60000).join() === '5,10,20,40,60,60,60',
+    [1, 2, 3, 4, 5, 6, 12].map(n => drawAheadPauseAfter(n) / 60000).join());
+
+// A refused key or an account out of credit: the drawing (a reasoning call
+// with a large answer budget) can be refused credit a short lesson call still
+// gets, so it holds back no lesson either.
 mode = 'refused';
 const REF = asMissing(brief('a pulse crossing a knot'));
-drawCalls.length = 0;
+drawCalls.length = 0; warned.length = 0;
 const refused = await stepQuietly(REF);
-check('a refused key is thrown, so the burst backs off', /401/.test(refused?.message || ''), String(refused?.message));
-check('…and recorded against no brief (it is drawn once the key is fixed)', vb.buildFailure(REF.hash) === null, JSON.stringify(vb.buildFailure(REF.hash)));
-check('…nor does it make drawing ahead wait', pendingVisual(node) !== null);
+check('a refused account does not throw into the burst (the next lesson is still written)', refused === null && drawCalls.length === 1, `threw ${refused?.message}, ${drawCalls.length} calls`);
+check('…is recorded against no brief (it is drawn once the key is fixed)', vb.buildFailure(REF.hash) === null, JSON.stringify(vb.buildFailure(REF.hash)));
+check('…and makes drawing ahead wait, as an endpoint failure does', pendingVisual(node) === null && warned.some(w => /refused the account.*waits 5 min/.test(w)), JSON.stringify(warned));
+check('a refusal is read as the burst reads every status: 401 and 402 tagged or in the message, never a host\'s digits',
+    vb.refusedTheAccount(Object.assign(new Error('x'), { status_code: 402 })) && vb.refusedTheAccount(new Error('Chat request failed (401)'))
+    && !vb.refusedTheAccount(new Error('POST https://h.example/failed (401)/v1 failed (500)')) && !vb.refusedTheAccount(new Error('Chat request failed (429)'))
+    && httpStatusOf(new Error('POST https://h.example/failed (401)/v1 failed (500)')) === 500);
+resetDrawAheadPauseForTest();
+
+// The wait ends by itself: a burst with nothing else to do has stopped by
+// then, so one is started to make the drawings it held back.
+const resumed = [];
+resetDrawAheadPauseForTest({ onResume: () => resumed.push(Date.now()) });
+pauseDrawingAheadForTest(200);
+check('while drawing ahead waits, pendingVisual offers nothing', pendingVisual(node) === null);
+await tick(100);
+pauseDrawingAheadForTest(400);
+const waitEnds = Date.now() + 400;
+await until(() => resumed.length > 0, 3000);
+await tick(150);
+check('when the wait is over a burst is started, once, and not before a wait made longer meanwhile is over',
+    resumed.length === 1 && resumed[0] >= waitEnds, `${resumed.length} started, ${resumed[0] - waitEnds} ms after the end`);
+check('…and pendingVisual offers again', pendingVisual(node) !== null);
+resetDrawAheadPauseForTest();
+
+// A drawing the feed stops halfway (the learner started other work) says
+// nothing about the endpoint.
+const stopHalfway = async (missing) => {
+    mode = 'hold'; holdThen = 'draw';
+    const stop = new AbortController();
+    const stepping = stepQuietly(missing, stop.signal);
+    let ended = false;
+    stepping.finally(() => { ended = true; });
+    await until(() => heldCalls.length > 0);
+    stop.abort();
+    await until(() => ended, 3000);
+    release();
+    return { ended, err: await stepping };
+};
+vb.resetUnaskedBuildsForTest(); // every step spends one of the hour's
+mode = 'gateway'; warned.length = 0;
+await stepQuietly(asMissing(brief('a pulse before a stop')));
+warned.length = 0;
+const HALFWAY = asMissing(brief('a pulse stopped halfway'));
+const halfway = await stopHalfway(HALFWAY);
+check('a drawing stopped halfway ends the step quietly and draws nothing', halfway.ended && halfway.err === null && warned.length === 0 && !getCachedVisual(HALFWAY.hash), `${halfway.ended} ${halfway.err?.message} ${JSON.stringify(warned)}`);
+mode = 'gateway'; warned.length = 0;
+await stepQuietly(asMissing(brief('a pulse after a stop')));
+check('…does not start the count of failures in a row again', warned.some(w => /waits 10 min/.test(w)), JSON.stringify(warned));
+resetDrawAheadPauseForTest();
+await stopHalfway(asMissing(brief('a pulse stopped again')));
+check('…nor makes drawing ahead wait', pendingVisual(node) !== null);
+
+// A brief the endpoint fails over and over (a gateway that cuts its long
+// drawing off) is passed over, so the briefs behind it are still drawn.
+lesson(14, 'ready', [PROSE, fence('animation', brief('a wave passing a buoy'))].join('\n\n'));
+resetDrawAheadPauseForTest();
+vb.resetUnaskedBuildsForTest();
+const stuck = pendingVisual(node);
+mode = 'gateway';
+await stepQuietly(stuck);
+await stepQuietly(stuck);
+endDrawAheadWaitForTest();
+check('a brief the endpoint failed twice running is still offered', pendingVisual(node)?.hash === stuck.hash, JSON.stringify(picked()));
+await stepQuietly(stuck);
+endDrawAheadWaitForTest();
+const behind = pendingVisual(node);
+check('…after the third it is passed over, so the briefs behind it are drawn', behind !== null && behind.hash !== stuck.hash, JSON.stringify(picked()));
+check('…and still nothing is recorded against it (a press draws it)', vb.buildFailure(stuck.hash) === null, JSON.stringify(vb.buildFailure(stuck.hash)));
+resetDrawAheadPauseForTest();
+check('…until the server starts again', pendingVisual(node)?.hash === stuck.hash, JSON.stringify(picked()));
 
 mode = 'draw';
 vb.resetUnaskedBuildsForTest();

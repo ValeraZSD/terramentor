@@ -2,6 +2,7 @@ import db from './database.js';
 import { disabledVisualKinds, visualKindAllowed } from './ai.js';
 import { firstChoice } from './aiJobs.js';
 import { isUnavailable } from './embeddings.js';
+import { httpStatusOf } from './failureFacts.js';
 
 /**
  * When may a widget, an animation or a simulation be BUILT without anyone
@@ -94,13 +95,11 @@ export function recordBuildFailure({ hash, kind, error, model = null, fromRender
  * (401) or an account out of credit (402). No model read the brief, so a
  * record would keep the brief from every unasked build (and from the feed's
  * drawing ahead, which skips any brief on record) after the key is fixed.
- * Read from the status ai.js tags the error with, or from its message.
+ * The status is read as the feed's retry test reads it (`httpStatusOf`).
  */
 const ACCOUNT_REFUSALS = new Set([401, 402]);
 export function refusedTheAccount(err) {
-    const tagged = Number(err?.httpStatus ?? err?.status_code);
-    const status = Number.isInteger(tagged) && tagged > 0 ? tagged : Number(/failed \((\d{3})\)/.exec(String(err?.message || ''))?.[1]);
-    return ACCOUNT_REFUSALS.has(status);
+    return ACCOUNT_REFUSALS.has(httpStatusOf(err));
 }
 
 /** A build that succeeded is no longer a failure. */

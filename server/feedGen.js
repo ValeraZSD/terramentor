@@ -14,7 +14,7 @@ import { generateMaterial, writeLessonCards, checkLessons, checkWantsLessons, ba
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
-import { autoBuildVerdict, buildFailure, claimUnaskedBuild, nextUnaskedBuildAt, recordBuildFailure } from './visualBuilds.js';
+import { autoBuildVerdict, buildFailure, claimUnaskedBuild, nextUnaskedBuildAt, recordBuildFailure, refusedTheAccount } from './visualBuilds.js';
 import { briefsIn, getCachedVisual, visualBriefHash } from './visualAuthor.js';
 import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
@@ -30,7 +30,7 @@ import { askNewVersion, lessonReading, newVersionPending, replaceLessonPart } fr
 import { topicSourceHash } from './topicSource.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
-import { rejected } from './failureFacts.js';
+import { httpStatusOf, rejected } from './failureFacts.js';
 
 /**
  * Background generator for the learning feed's teaching cache (feed_items).
@@ -770,9 +770,7 @@ const STATUS_IN_TEXT = new RegExp(
 export function isTransient(err, signal) {
     if (signal?.aborted || err?.final === true) return false;
     const msg = String(err?.message || '').toLowerCase().replace(/[a-z][a-z0-9+.-]*:\/\/\S*/g, ' ');
-    // The Ollama client says it as `status_code` (as server/ai.js reads it).
-    const tagged = Number(err?.httpStatus ?? err?.status_code);
-    const status = Number.isInteger(tagged) && tagged > 0 ? tagged : Number(/failed \((\d{3})\)/.exec(msg)?.[1]);
+    const status = httpStatusOf(err);
     if (TRANSIENT_STATUSES.has(status)) return true;
     if (Number.isNaN(status) && STATUS_IN_TEXT.test(msg)) return true;
     return TRANSIENT_WORDS.test(msg);
@@ -1019,8 +1017,13 @@ const NEAR_VISUAL_LESSONS = 2;
  * sake, its one retry included (a gateway that cuts a long drawing's stream
  * off while short lessons still get through), records nothing and holds back
  * no lesson: drawing ahead waits, longer each time in a row, and the burst
- * goes on to the next lesson. Anything else drawAhead throws (no model, a
- * refused key, its own bookkeeping) is thrown on: the burst backs off.
+ * goes on to the next lesson. After DRAW_AHEAD_TRIES_PER_BRIEF of those in a
+ * row the brief is passed over (pendingVisual), so it holds back no other
+ * brief either. A refused account (a key the endpoint does not take, or no
+ * credit for a drawing's large answer while a lesson's still fits) waits the
+ * same way: a lesson the endpoint refuses too fails on its own. Anything else
+ * drawAhead throws (no model, its own bookkeeping) is thrown on: the burst
+ * backs off.
  */
 export async function drawAheadStep(f, missing, signal) {
     if (claimUnaskedBuild({ hash: missing.hash })) {
@@ -1037,15 +1040,18 @@ export async function drawAheadStep(f, missing, signal) {
             retry: { when: (err) => isTransient(err, signal), delayMs: RETRY_DELAY_MS },
         });
     } catch (err) {
-        if (!isTransient(err, signal)) throw err;
-        drawAheadFailuresInARow++;
-        const wait = Math.min(DRAW_AHEAD_PAUSE_MAX_MS, DRAW_AHEAD_PAUSE_MS * 2 ** (drawAheadFailuresInARow - 1));
+        const refused = !signal?.aborted && refusedTheAccount(err);
+        if (!refused && !isTransient(err, signal)) throw err;
+        if (!refused) countEndpointFailure(missing.hash);
+        const wait = drawAheadPauseAfter(++drawAheadFailuresInARow);
         pauseDrawingAhead(wait);
-        console.warn(`[FeedGen] Drawing ahead for "${f.title}" (${missing.kind}) failed twice for the endpoint, waits ${Math.round(wait / 60000)} min: ${err?.message}`);
+        const why = refused ? 'the endpoint refused the account' : 'failed twice for the endpoint';
+        console.warn(`[FeedGen] Drawing ahead for "${f.title}" (${missing.kind}): ${why}, waits ${Math.round(wait / 60000)} min: ${err?.message}`);
         return;
     }
     if (out.failed) console.warn(`[FeedGen] Drawing ahead failed for "${f.title}" (${missing.kind}): ${out.error?.message}`);
     else if (!out.cancelled) drawAheadFailuresInARow = 0;
+    if (!out.cancelled) endpointFailuresByBrief.delete(missing.hash);
 }
 
 // Drawing ahead stands aside (pendingVisual offers nothing) until this time:
@@ -1055,6 +1061,11 @@ const DRAW_AHEAD_PAUSE_MAX_MS = 60 * 60 * 1000;
 let drawAheadPausedUntil = 0;
 let drawAheadFailuresInARow = 0;
 let drawAheadKick = null;
+let resumeDrawingAhead = () => ensureBuffer();
+/** How long drawing ahead waits after this many endpoint failures in a row: 5 minutes, doubling, at most an hour. */
+export function drawAheadPauseAfter(failuresInARow) {
+    return Math.min(DRAW_AHEAD_PAUSE_MAX_MS, DRAW_AHEAD_PAUSE_MS * 2 ** (Math.max(1, failuresInARow) - 1));
+}
 function pauseDrawingAhead(ms) {
     drawAheadPausedUntil = Math.max(drawAheadPausedUntil, Date.now() + Math.max(0, ms));
     kickWhenDrawingResumes();
@@ -1067,14 +1078,43 @@ function kickWhenDrawingResumes() {
     drawAheadKick = setTimeout(() => {
         drawAheadKick = null;
         if (Date.now() < drawAheadPausedUntil) kickWhenDrawingResumes();
-        else ensureBuffer();
+        else resumeDrawingAhead();
     }, wait + 50);
     drawAheadKick.unref?.();
 }
-/** For the gates: drawing ahead as at start, no wait and no failures counted. */
-export function resetDrawAheadPauseForTest() {
+
+// A brief the endpoint failed this many times running is passed over until
+// the server starts again (a press still draws it): the same gateway that
+// cuts its long drawing off would do so every time, and since drawing ahead
+// takes a topic's briefs in reading order, the briefs behind it would never
+// be drawn. Nothing is recorded: the brief is fine, and another endpoint, or
+// the same one tomorrow, may draw it.
+const DRAW_AHEAD_TRIES_PER_BRIEF = 3;
+const BRIEFS_REMEMBERED = 500;
+const endpointFailuresByBrief = new Map(); // brief hash -> failures in a row, oldest first
+function countEndpointFailure(hash) {
+    const n = (endpointFailuresByBrief.get(hash) ?? 0) + 1;
+    endpointFailuresByBrief.delete(hash);
+    endpointFailuresByBrief.set(hash, n);
+    while (endpointFailuresByBrief.size > BRIEFS_REMEMBERED) endpointFailuresByBrief.delete(endpointFailuresByBrief.keys().next().value);
+}
+const passedOver = (hash) => (endpointFailuresByBrief.get(hash) ?? 0) >= DRAW_AHEAD_TRIES_PER_BRIEF;
+
+/** For the gates: drawing ahead as at start, no wait and no failures counted;
+ *  `onResume` stands in for the burst the end of a wait starts. */
+export function resetDrawAheadPauseForTest({ onResume = null } = {}) {
     drawAheadPausedUntil = 0;
     drawAheadFailuresInARow = 0;
+    endpointFailuresByBrief.clear();
+    if (drawAheadKick) clearTimeout(drawAheadKick);
+    drawAheadKick = null;
+    resumeDrawingAhead = onResume ?? (() => ensureBuffer());
+}
+/** For the gates: make drawing ahead wait `ms` more, as a failure does. */
+export const pauseDrawingAheadForTest = (ms) => pauseDrawingAhead(ms);
+/** For the gates: end the wait now, keeping the failures counted. */
+export function endDrawAheadWaitForTest() {
+    drawAheadPausedUntil = 0;
     if (drawAheadKick) clearTimeout(drawAheadKick);
     drawAheadKick = null;
 }
@@ -1094,8 +1134,8 @@ export function resetDrawAheadPauseForTest() {
  * is left to the reader's own press. The verdict compares the model that
  * failed with today's first choice, and a backup that failed is recorded
  * under its own name: the burst would pick the same brief again at once and
- * spend a model call on every pass. Nothing while drawing ahead waits
- * (`drawAheadStep`).
+ * spend a model call on every pass. Nothing while drawing ahead waits, and
+ * never a brief the endpoint keeps failing (`drawAheadStep`).
  */
 export function pendingVisual(nodeId, { near = false } = {}) {
     if (!getFeedSettings().drawAhead) return null;
@@ -1105,7 +1145,7 @@ export function pendingVisual(nodeId, { near = false } = {}) {
         for (const { kind, brief } of briefsIn(lesson.content)) {
             const hash = visualBriefHash(kind, brief);
             if (getCachedVisual(hash) || drawingAhead(hash) || tasks.findByDedupeKey(`visual:${hash}`)) continue;
-            if (buildFailure(hash) || !autoBuildVerdict({ kind, hash }).build) continue;
+            if (passedOver(hash) || buildFailure(hash) || !autoBuildVerdict({ kind, hash }).build) continue;
             return { type: 'visual', lessonId: lesson.id, kind, brief, hash };
         }
     }

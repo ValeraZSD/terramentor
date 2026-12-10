@@ -50,9 +50,9 @@ export function followDrawing(entry, onEvent) {
 /**
  * Draw one brief ahead. Resolves `{ spec }` drawn, `{ failed: true, error }`
  * when the model got it wrong (recorded), or `{ cancelled: true }`; THROWS
- * when nothing could be recorded against the brief (an outage, a final
- * refusal), so the feed's burst backs off as it does for any step the
- * endpoint failed, instead of picking the same brief again at once.
+ * when nothing could be recorded against the brief (an outage, a refused
+ * account, a final refusal), so the feed's step (feedGen.drawAheadStep)
+ * decides what waits, instead of picking the same brief again at once.
  *
  * `retry` ({ when(err), delayMs }): one more try after a failure `when` calls
  * passing, with the drawing still listed as running through the wait, so a
