@@ -166,6 +166,7 @@ function runInChild(modulePath, input, { heapMb, timeoutMs, replyMb = DEFAULT_RE
             });
         } catch (err) {
             gone();
+            if (err && typeof err === 'object') err.notStarted = true;
             throw err;
         }
         let stderr = '';
@@ -198,9 +199,16 @@ function runInChild(modulePath, input, { heapMb, timeoutMs, replyMb = DEFAULT_RE
             }
             finish(resolve, msg?.result);
         });
-        child.once('error', (err) => {
+        // `on`, not `once`: a child that never started errors twice (its
+        // start, then the input sent to it), and an error with no listener
+        // left would end the server.
+        child.on('error', (err) => {
             child.kill('SIGKILL');
-            if (child.pid === undefined) gone();
+            if (child.pid === undefined) {
+                gone();
+                // It never ran: a refusal, not a run that failed (checks.js).
+                if (!settled && err && typeof err === 'object') err.notStarted = true;
+            }
             finish(reject, err);
         });
         // `close`, not `exit`: it comes after the IPC channel has drained, so a

@@ -599,9 +599,10 @@ export async function runChecks(instrument, { baseSeed, gather = gatherHere } = 
     try {
         facts = await gather({ kind, code, manifest, plan });
     } catch (err) {
-        // A child the server turned away (isolatedProcess.js `busy`) never ran
-        // the instrument: no report, the caller says the checks could not run.
-        if (err?.busy) throw err;
+        // A child the server turned away (isolatedProcess.js `busy`) or one
+        // that could not start (`notStarted`) never ran the instrument: no
+        // report, the caller says the checks could not run.
+        if (err?.busy || err?.notStarted) throw err;
         facts = { failed: String(err?.message || err), sample: [], ms: {} };
     }
     if (!push(1, checkContract([], facts))) return report(facts);

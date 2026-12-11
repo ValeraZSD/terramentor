@@ -167,6 +167,17 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
     try { await runIsolated(child, { marker: marker(2), fail: true }, limits); } catch (e) { failed = e.message; }
     ok('a child that fails releases its slot once too', /the child says no/.test(failed) && await releasedOnce(released), JSON.stringify({ failed, released }));
 
+    // A child that cannot start (no program to start it with) never ran: the
+    // error says so, apart from a run that failed, and the slot goes back once.
+    released.length = 0;
+    globalThis.__slot = () => () => released.push('not started');
+    const realExec = process.execPath;
+    let unstarted = null;
+    process.execPath = join(scratch, 'no-such-node.exe');
+    try { await runIsolated(child, { marker: marker('unstarted') }, limits); } catch (e) { unstarted = e; } finally { process.execPath = realExec; }
+    ok('a child that cannot start is said never to have started, and releases its slot once',
+        unstarted?.notStarted === true && !existsSync(marker('unstarted')) && await releasedOnce(released), JSON.stringify({ e: unstarted?.message, notStarted: unstarted?.notStarted, released }));
+
     for (const [label, hook, said] of [
         ['throws', () => { throw new Error('All slots on this machine are taken'); }, /All slots on this machine are taken/],
         ['rejects', async () => { throw new Error('Over the machine\'s cap'); }, /Over the machine's cap/],
