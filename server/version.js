@@ -549,7 +549,9 @@ export function notesSince(releases, current, { nightly = false } = {}) {
     // which is not always the one before it (1.3.0-nightly.20261022.3 repeats
     // every line of .22.2, .22.1 and .21.1). Read newest first, a line already
     // shown is not shown again, and a release left with nothing is dropped.
-    // Newest first, each release takes what is left of `NOTES_TOTAL`.
+    // Newest first, each release takes what is left of `NOTES_TOTAL`; one with
+    // no lines left to list (only a headline or library bumps) takes none, so
+    // it is still shown once the lines run out.
     const seen = new Set();
     const kept = [];
     let omitted = 0;
@@ -559,7 +561,7 @@ export function notesSince(releases, current, { nightly = false } = {}) {
         fresh.forEach((line) => seen.add(line));
         const note = capNote(n, fresh, dict, NOTES_ITEMS);
         if (!(note.title || note.items.length || note.libraries)) continue;
-        if (kept.length >= NOTES_RELEASES || room <= 0) { omitted++; continue; }
+        if (kept.length >= NOTES_RELEASES || (room <= 0 && note.items.length)) { omitted++; continue; }
         const fitted = note.items.length > room ? capNote(n, fresh, dict, room) : note;
         room -= fitted.items.length;
         kept.push(fitted);

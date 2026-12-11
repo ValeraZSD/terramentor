@@ -606,10 +606,12 @@ console.log('\n--- what changed, in the learner\'s language ---');
     // every two minutes. The release that meets the cap keeps its big lines.
     const many = (k, n) => Array.from({ length: n }, (_, i) => `R${k} line ${i}`);
     const sizedRel = (k, n) => rel(`v2.0.0-nightly.2026120${k}.1`, { body: `${nightly(many(k, n))}\n${notesI18nBlock(Object.fromEntries(many(k, n).map((l, i) => [l, { size: i < 10 ? 'small' : 'big', ru: l }])))}` });
-    const full = notesSince([1, 2, 3, 4].map((k) => sizedRel(k, 25)), '1.0.0', { nightly: true });
+    const bumps = rel('v2.0.0-nightly.20261200.1', { body: nightly(['Bump vite from 7.0.0 to 7.1.0']) });
+    const full = notesSince([bumps, ...[1, 2, 3, 4].map((k) => sizedRel(k, 25))], '1.0.0', { nightly: true });
     check('at most sixty lines across releases; the one that meets the cap keeps its big lines and counts the rest',
-        [full.releases.map((r) => [r.items.length, r.more]), full.omitted, full.releases[2].sizes.every((s) => s === 'big'), full.releases[2].local.ru.items.length],
-        [[[25, 0], [25, 0], [10, 15]], 1, true, 10]);
+        [full.releases.map((r) => [r.items.length, r.more, r.libraries]), full.omitted, full.releases[2].sizes.every((s) => s === 'big'), full.releases[2].local.ru.items.length],
+        [[[25, 0, 0], [25, 0, 0], [10, 15, 0], [0, 0, 1]], 1, true, 10]);
+    check('…and a release with only library bumps still shows after the lines run out', full.releases[3].version, '2.0.0-nightly.20261200.1');
 
     // The script's check of a model answer.
     const lines = ['Ask before deleting a chat', 'Pin Node to 24', 'Photo cards'];
