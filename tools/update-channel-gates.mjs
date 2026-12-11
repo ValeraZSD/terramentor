@@ -581,6 +581,12 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('across nightlies a repeated line is listed once, and each release\'s languages match its own lines',
         since.releases.map((r) => [r.items, r.local?.ru?.items ?? null, r.more, r.libraries]),
         [[['New thing', 'Ask before deleting a chat'], ['Новое', 'Спрашивает'], 0, 0], [[], null, 1, 1]]);
+    // A line whose markup reads differently when cleaned twice still finds its translation.
+    const marked = nightly(['Render *`*bold*`* in notes']);
+    const [markedLine] = i18n.sourceLines(marked, 'nightly');
+    const markedDict = i18n.checkAnswer({ lines: [{ en: 'Bold text shows as bold', drop: false, ru: 'Жирный текст' }] }, [markedLine], ['ru'], 'nightly').lines;
+    check('a line with markup is keyed exactly as the app reads it, so its translation is found',
+        releaseNote(rel('v1.1.0-nightly.20261213.1', { body: `${marked}\n${notesI18nBlock(markedDict)}` })).local?.ru?.items, ['Жирный текст']);
 
     // The script's check of a model answer.
     const lines = ['Ask before deleting a chat', 'Pin Node to 24', 'Photo cards'];
