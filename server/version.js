@@ -335,7 +335,11 @@ function onNightlyChannel(r) {
 
 /** How much of the release notes the answer keeps: the newest releases, the
  *  first lines of each. The rest is one link away, and the stored answer
- *  stays under ~25 KB at the very most (6 × 8 lines × 480 characters). */
+ *  stays under ~25 KB at the very most (6 × 8 lines × 480 characters) for
+ *  each language a release's notes come in. A nightly line runs ~60
+ *  characters and an install a day behind is shown one release: ~6 KB with
+ *  all twenty languages. Six stable releases of long sentences reach a few
+ *  hundred KB. */
 export const NOTES_RELEASES = 6;
 export const NOTES_ITEMS = 8;
 /** A full release's sentence runs to ~300 characters; one cut in the middle
@@ -378,8 +382,18 @@ export function plainLine(s) {
  *     paragraph's sentences are counted with the rest on the release page.
  *
  * Library bumps are counted, not listed: `libraries` says how many.
+ *
+ * A body may also carry its lines in every interface language (see
+ * `notesI18nBlock`): then `local` holds, per language code, the headline and
+ * the lines in that language, and a line the translation marked as not news
+ * for a learner (a build or test change) is left out and counted in `more`.
  */
 export function releaseNote(release, { cap = NOTES_ITEMS } = {}) {
+    const { dict, ...note } = parseNote(release);
+    return capNote(note, note.items, dict, cap);
+}
+
+function parseNote(release) {
     const body = String(release?.body || '').replace(/\r\n?/g, '\n');
     // Spaces and tabs only around the rule: `\s*` there also eats newlines
     // and backtracks over a long run of blank lines.
@@ -420,10 +434,92 @@ export function releaseNote(release, { cap = NOTES_ITEMS } = {}) {
         version: String(release?.tag_name || '').replace(/^v/, ''),
         publishedAt: typeof release?.published_at === 'string' ? release.published_at : null,
         title,
-        items: items.slice(0, cap),
-        more: Math.max(0, items.length - cap) + unlisted,
+        items,
+        more: unlisted,
         libraries,
+        dict: readNotesI18n(body),
     };
+}
+
+/** `items` of `note` cut to `cap`, with the lines the translation dropped
+ *  counted in `more` and `local` built for the lines kept. */
+function capNote(note, items, dict, cap) {
+    const kept = dict ? items.filter((line) => dict[line] !== null) : items;
+    const shown = kept.slice(0, cap);
+    const out = { ...note, items: shown, more: note.more + (items.length - kept.length) + Math.max(0, kept.length - cap) };
+    const local = dict ? localNotes(dict, note.title, shown) : null;
+    if (local) out.local = local;
+    return out;
+}
+
+/**
+ * The marker of the translations block: an HTML comment after the install
+ * text, so the release page shows nothing of it and `releaseNote`, which
+ * reads only above the rule, never lists it. Written by
+ * `tools/release-notes-i18n.mjs` while the release is built, one model call
+ * per release; a release without one is shown in English, as before.
+ *
+ * Inside: `{"v":1,"lines":{"<line as releaseNote reads it>": {"en": "...",
+ * "ru": "...", ...} or null}}`, null for a line that is not news for a
+ * learner. `<` and `>` are escaped, so no line can close the comment.
+ */
+export const NOTES_I18N_MARK = 'terramentor-notes-i18n';
+const NOTES_I18N_LANGS = 40;
+
+export function notesI18nBlock(lines) {
+    const json = JSON.stringify({ v: 1, lines }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+    return `<!-- ${NOTES_I18N_MARK}\n${json}\n-->\n`;
+}
+
+/** The block's lines, checked: only strings under a language code, each
+ *  read as `plainLine` reads a line, so a translation can never carry more
+ *  than an English line could. Anything else in it is ignored. */
+export function readNotesI18n(body) {
+    const open = `<!-- ${NOTES_I18N_MARK}\n`;
+    // A release edited on GitHub's page comes back with CRLF line ends;
+    // `parseNote` already evens them out, a direct caller may not.
+    const text = String(body || '').replace(/\r\n?/g, '\n');
+    const at = text.lastIndexOf(open);
+    if (at < 0) return null;
+    const start = at + open.length;
+    const end = text.indexOf('\n-->', start);
+    if (end < 0) return null;
+    let parsed;
+    try { parsed = JSON.parse(text.slice(start, end)); } catch { return null; }
+    if (parsed?.v !== 1 || !parsed.lines || typeof parsed.lines !== 'object' || Array.isArray(parsed.lines)) return null;
+    const dict = Object.create(null);
+    for (const [key, text] of Object.entries(parsed.lines)) {
+        // A key is only looked up, never shown: it must equal the line as
+        // `releaseNote` read it, so it is taken exactly as written.
+        if (!key) continue;
+        if (text === null) { dict[key] = null; continue; }
+        if (!text || typeof text !== 'object' || Array.isArray(text)) continue;
+        const langs = Object.create(null);
+        for (const [lang, value] of Object.entries(text).slice(0, NOTES_I18N_LANGS)) {
+            if (!/^[a-z]{2,3}$/.test(lang) || typeof value !== 'string') continue;
+            const plain = plainLine(value);
+            if (plain) langs[lang] = plain;
+        }
+        dict[key] = langs;
+    }
+    return Object.keys(dict).length ? dict : null;
+}
+
+/** Per language, the headline and lines in it. A language that lacks any
+ *  shown line is left out, so a list never mixes two languages; a headline
+ *  it lacks stays as written. Null when no language covers every line. */
+function localNotes(dict, title, items) {
+    const langs = new Set();
+    for (const line of [title, ...items]) if (line && dict[line]) Object.keys(dict[line]).forEach((l) => langs.add(l));
+    const local = {};
+    for (const lang of langs) {
+        if (!items.every((line) => dict[line]?.[lang])) continue;
+        local[lang] = {
+            title: title ? dict[title]?.[lang] || title : null,
+            items: items.map((line) => dict[line]?.[lang] || line),
+        };
+    }
+    return Object.keys(local).length ? local : null;
 }
 
 /**
@@ -443,10 +539,10 @@ export function notesSince(releases, current, { nightly = false } = {}) {
     // every line of .22.2, .22.1 and .21.1). Read newest first, a line already
     // shown is not shown again, and a release left with nothing is dropped.
     const seen = new Set();
-    const notes = newer.map((r) => releaseNote(r, { cap: Infinity })).map((n) => {
+    const notes = newer.map(parseNote).map(({ dict, ...n }) => {
         const fresh = n.items.filter((line) => !seen.has(line));
         fresh.forEach((line) => seen.add(line));
-        return { ...n, items: fresh.slice(0, NOTES_ITEMS), more: n.more + Math.max(0, fresh.length - NOTES_ITEMS) };
+        return capNote(n, fresh, dict, NOTES_ITEMS);
     }).filter((n) => n.title || n.items.length || n.libraries);
     return { releases: notes.slice(0, NOTES_RELEASES), omitted: Math.max(0, notes.length - NOTES_RELEASES) };
 }

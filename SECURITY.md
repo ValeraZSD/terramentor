@@ -854,7 +854,11 @@ would reach the network without you asking for something, so it is built to be c
   goes only to the Terramentor server the page came from and never reaches GitHub.
 - **The check installs nothing, and downloads nothing.** It only tells you a new version exists.
   The same answer carries the release notes shown under "What's new", so reading them asks
-  nothing more of the network.
+  nothing more of the network. That includes the notes in your interface language: they are
+  written once, while the release is built, and stored in the release itself, so your app
+  never contacts a translation service and your language is never sent anywhere. Building them
+  sends the release's change titles (the same lines its release page shows) to Anthropic's API
+  from the project's release workflow; nothing from any install is part of it.
 - **Turning it off stops it immediately**: the timer is cancelled, not merely ignored.
 
 ### Installing an update (the desktop app)
