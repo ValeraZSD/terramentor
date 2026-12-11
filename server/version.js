@@ -475,9 +475,10 @@ export function notesI18nBlock(lines) {
  *  read as `plainLine` reads a line, so a translation can never carry more
  *  than an English line could. Anything else in it is ignored. */
 export function readNotesI18n(body) {
-    const at = String(body || '').lastIndexOf(`<!-- ${NOTES_I18N_MARK}\n`);
+    const open = `<!-- ${NOTES_I18N_MARK}\n`;
+    const at = String(body || '').lastIndexOf(open);
     if (at < 0) return null;
-    const start = at + NOTES_I18N_MARK.length + 6;
+    const start = at + open.length;
     const end = body.indexOf('\n-->', start);
     if (end < 0) return null;
     let parsed;
