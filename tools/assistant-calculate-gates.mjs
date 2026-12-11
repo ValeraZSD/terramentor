@@ -391,8 +391,12 @@ console.log('\nPrompt and wiring\n');
     const { ATTACH_HINT } = await import('../server/chatAttachments.js');
     check('the photo hint names the + and asks for working on paper', /\+ beside the message box/.test(ATTACH_HINT) && /on paper/.test(ATTACH_HINT));
     const actions = src('src/components/AiActions.tsx');
-    check('the chat draws a row for each new lookup', /calculate_exact: Calculator/.test(actions) && /past_mistakes: History/.test(actions)
+    check('the chat draws a row for each new lookup', /calculate_exact: Calculator/.test(actions) && /past_mistakes: ListX/.test(actions)
         && /tr\("calculated \{\{count\}\} times"/.test(actions) && /tr\("looked through your past answers \{\{count\}\} times"/.test(actions));
+    // A wrapped row keeps its mark after its last words (inside the text, in
+    // the group that cannot break), not at the panel's far edge.
+    check('the row mark ends the text, not the row box', /whitespace-nowrap">· \{outcome\}\{mark\}/.test(actions)
+        && /whitespace-nowrap">”\{mark\}/.test(actions) && !/<\/span>\s*\{running\s*\?/.test(actions));
 }
 
 try { db.close(); } catch { /* already closed */ }

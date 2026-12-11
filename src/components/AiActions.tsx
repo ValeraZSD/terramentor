@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, History } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -35,7 +35,8 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     read_document: FileText,
     read_topic: BookOpen,
     find_in_chats: MessagesSquare,
-    past_mistakes: History,
+    // Not `History`: that clock is the drawer header's chat-list button.
+    past_mistakes: ListX,
     calculate_exact: Calculator,
 };
 
@@ -96,6 +97,17 @@ export default function AiActions({ actions, className = '', compact = false }: 
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
                                 : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
+                // The mark sits INSIDE the text, after its last word: a mark
+                // beside a wrapped text box lands at the panel's far edge,
+                // away from the row it belongs to, while a short row's sits
+                // right after its words.
+                const markCls = `${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} inline-block ms-1.5 align-[-0.125em] text-slate-400`;
+                const mark = running
+                    ? <Loader2 className={`${markCls} animate-spin`} aria-hidden="true" />
+                    : failed
+                        ? <X className={`${markCls} dark:text-slate-500`} aria-hidden="true" />
+                        : <Check className={`${markCls} dark:text-slate-500`} aria-hidden="true" />;
+                const quoted = a.label || a.arg;
                 return (
                     <li
                         key={`${a.tool}:${a.arg}:${i}`}
@@ -105,19 +117,22 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         <span className="min-w-0 break-words">
                             <span className="text-slate-600 dark:text-slate-300">{verb}</span>
                             {' '}
-                            <span className="text-slate-500 dark:text-slate-400">“{a.label || a.arg}”</span>
-                            {outcome && (
+                            {/* The dot and the count with its word wrap as one
+                                (never "· 7" ending a line and "wrong answers"
+                                starting the next), and the mark wraps with
+                                whatever ends the row, never alone. */}
+                            {outcome ? (
                                 <>
-                                    {' · '}
-                                    <span>{outcome}</span>
+                                    <span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>
+                                    {' '}
+                                    <span className="whitespace-nowrap">· {outcome}{mark}</span>
                                 </>
+                            ) : (
+                                <span className="text-slate-500 dark:text-slate-400">
+                                    “{quoted}<span className="whitespace-nowrap">”{mark}</span>
+                                </span>
                             )}
                         </span>
-                        {running
-                            ? <Loader2 className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} mt-1 shrink-0 animate-spin text-slate-400`} aria-hidden="true" />
-                            : failed
-                                ? <X className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} mt-1 shrink-0 text-slate-400 dark:text-slate-500`} aria-hidden="true" />
-                                : <Check className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} mt-1 shrink-0 text-slate-400 dark:text-slate-500`} aria-hidden="true" />}
                     </li>
                 );
             })}
