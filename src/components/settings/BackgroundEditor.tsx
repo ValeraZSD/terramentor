@@ -25,6 +25,7 @@ import {
     clampCustomMark, customDesignMarkup, laneVeil, narrowVeil, patternInk, storedCustomDesign,
     type CustomDesign, type CustomMark, type CustomShape,
 } from '../../utils/pagePattern';
+import { angleAround, endsPinch, snapTurn, turnFromGrab } from '../../utils/designGesture';
 
 /**
  * YOUR DESIGN, MADE BY HAND (Settings → Background → Your design).
@@ -64,8 +65,6 @@ const NEW_SIZE = 0.06;
 const NEW_DOT_SIZE = 0.025;
 /** How close, in board pixels, a dragged shape comes before it clicks onto a line. */
 const SNAP_PX = 6;
-/** How close, in degrees, a turn comes to a multiple of 45° before it clicks onto it. */
-const TURN_MAGNET = 5;
 /** Changes of one kind closer together than this are one step of undo
  *  (a slider's drag, a run of arrow nudges). */
 const MERGE_MS = 800;
@@ -127,18 +126,11 @@ function ShapeIcon({ shape, className }: { shape: CustomShape; className?: strin
 type Gesture =
     | { kind: 'move'; pointer: number; i: number; grab: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; key: string }
     | { kind: 'scale'; pointer: number; i: number; start: CustomMark; d0: number; key: string }
-    | { kind: 'turn'; pointer: number; i: number; key: string }
-    | { kind: 'pinch'; i: number; start: CustomMark; d0: number; a0: number; key: string };
+    | { kind: 'turn'; pointer: number; i: number; start: CustomMark; a0: number; key: string }
+    | { kind: 'pinch'; ids: [number, number]; i: number; start: CustomMark; d0: number; a0: number; key: string };
 
 interface Guides { x: number | null; mirror: number | null; y: number | null }
 const NO_GUIDES: Guides = { x: null, mirror: null, y: null };
-
-/** A turn on its magnets: every 45°, or 15° steps with Shift. */
-function snapTurn(deg: number, fine: boolean): number {
-    if (fine) return Math.round(deg / 15) * 15;
-    const near = Math.round(deg / 45) * 45;
-    return Math.abs(deg - near) <= TURN_MAGNET ? near : Math.round(deg);
-}
 
 export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     const { t } = useTranslation();
@@ -191,11 +183,18 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         };
     }, [flush]);
     // A write that failed is put back by the store, with its notice; the board
-    // then shows what the page draws, not a design that was never kept.
+    // then shows what the page draws, not a design that was never kept. The
+    // design that was not kept is one Redo away, which writes it again, and a
+    // drag in hand ends: its shape may no longer be in the list.
     useEffect(() => {
         const row = storedCustomDesign(saved);
         if (row === sent.current || pending.current) return;
         sent.current = row;
+        dropGesture();
+        if (storedCustomDesign(designRef.current) !== row) {
+            future.current.push(designRef.current);
+            setHistoryTick(n => n + 1);
+        }
         designRef.current = saved;
         setDesign(saved);
         setSelected(s => (s !== null && s < saved.marks.length ? s : null));
@@ -220,6 +219,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     const travel = (from: MutableRefObject<CustomDesign[]>, to: MutableRefObject<CustomDesign[]>) => {
         const back = from.current.pop();
         if (!back) return;
+        dropGesture();
         to.current.push(designRef.current);
         last.current = { key: '', at: 0 };
         designRef.current = back;
@@ -297,6 +297,14 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     const gestureRun = useRef(0);
     const [guides, setGuides] = useState<Guides>(NO_GUIDES);
     const [turning, setTurning] = useState<number | null>(null);
+    /** The gesture in hand ends where it is: the list it held a place in has
+     *  changed (a delete, undo, redo, a write put back), and the shape now at
+     *  that place is another one. Fingers still down start nothing new. */
+    const dropGesture = () => {
+        gesture.current = null;
+        setGuides(NO_GUIDES);
+        setTurning(null);
+    };
 
     const local = (e: { clientX: number; clientY: number }) => {
         const r = boardRef.current!.getBoundingClientRect();
@@ -308,9 +316,9 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         const i = selected;
         const m = i !== null ? designRef.current.marks[i] : null;
         if (i === null || !m || pointers.current.size !== 2) return;
-        const [a, b] = [...pointers.current.values()];
+        const [[ida, a], [idb, b]] = [...pointers.current.entries()];
         gesture.current = {
-            kind: 'pinch', i, start: m, key: `g${++gestureRun.current}`,
+            kind: 'pinch', ids: [ida, idb], i, start: m, key: `g${++gestureRun.current}`,
             d0: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
             a0: Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI,
         };
@@ -333,7 +341,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
             if (handle === 'scale') {
                 gesture.current = { kind: 'scale', pointer: e.pointerId, i: selected, start: mark, d0: Math.max(4, Math.hypot(p.x - c.x, p.y - c.y)), key };
             } else {
-                gesture.current = { kind: 'turn', pointer: e.pointerId, i: selected, key };
+                gesture.current = { kind: 'turn', pointer: e.pointerId, i: selected, start: mark, a0: angleAround(c, p), key };
                 setTurning(mark.turn);
             }
             e.preventDefault();
@@ -358,7 +366,8 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         const g = gesture.current;
         if (!g || bw === 0) return;
         if (g.kind === 'pinch') {
-            const [a, b] = [...pointers.current.values()];
+            const a = pointers.current.get(g.ids[0]), b = pointers.current.get(g.ids[1]);
+            if (!a || !b) return;
             const d = Math.hypot(b.x - a.x, b.y - a.y);
             const turn = g.start.turn + Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI - g.a0;
             change(g.i, { size: g.start.size * d / g.d0, turn: snapTurn(turn, false) }, g.key);
@@ -392,8 +401,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
             const c = centre(g.start);
             change(g.i, { size: g.start.size * Math.hypot(p.x - c.x, p.y - c.y) / g.d0 }, g.key);
         } else {
-            const c = centre(m);
-            const turn = snapTurn(Math.atan2(p.y - c.y, p.x - c.x) * 180 / Math.PI + 90, e.shiftKey);
+            const turn = turnFromGrab(g.start.turn, g.a0, angleAround(centre(m), p), e.shiftKey);
             const norm = ((turn % 360) + 540) % 360 - 180;
             setTurning(norm === -180 ? 180 : norm);
             change(g.i, { turn }, g.key);
@@ -403,7 +411,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     const onPointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
         pointers.current.delete(e.pointerId);
         const g = gesture.current;
-        if (g && (g.kind === 'pinch' || g.pointer === e.pointerId)) {
+        if (g && (g.kind === 'pinch' ? endsPinch(g.ids, e.pointerId) : g.pointer === e.pointerId)) {
             gesture.current = null;
             setGuides(NO_GUIDES);
             setTurning(null);
@@ -472,6 +480,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     };
     const remove = () => {
         if (selected === null) return;
+        dropGesture();
         apply({ marks: designRef.current.marks.filter((_, i) => i !== selected) });
         setSelected(null);
     };
