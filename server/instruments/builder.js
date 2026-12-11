@@ -436,8 +436,10 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             // newest version, with that version's own verdict.
             const newest = newestOf(row.instrument_uuid) ?? row;
             const onNewest = newest.id === row.id;
+            // A verdict the database would not take is not the instrument's:
+            // the result gives the stored one, as `list` does.
             const info = onNewest
-                ? { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits, ...(unrecorded ? { unrecorded } : {}) }
+                ? { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: unrecorded ? lastPassed(row.id) : full.passed, submits: d.submits, ...(unrecorded ? { unrecorded } : {}) }
                 : { name: entry?.name ?? d.name, instrument: newest.instrument_uuid, version: newest.version, kind: newest.kind, passed: lastPassed(newest.id), submits: Math.max(entry?.submits ?? 0, d.submits) };
             if (entry) {
                 if (onNewest || entry.version !== newest.version) delete entry.unrecorded;
@@ -502,6 +504,17 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 if (entry) entry.unsaved = e.message;
                 else saved.push({ name: d.name, kind: d.kind, passed: null, submits: d.submits, unsaved: e.message });
             }
+        }
+        // Another build may have saved a newer version of an instrument this
+        // one saved: each ends on its newest version, the one `read` gives,
+        // with that version's verdict. The submit count stays this build's.
+        for (const entry of saved) {
+            if (!entry.instrument) continue;
+            let newest = null;
+            try { newest = newestOf(entry.instrument); } catch { /* it keeps the version this build saved */ }
+            if (!newest || newest.version === entry.version) continue;
+            delete entry.unrecorded;
+            Object.assign(entry, { version: newest.version, kind: newest.kind, passed: lastPassed(newest.id) });
         }
         // `cancelled` is the flag the task list reads (tasks.js settle).
         return { status: reason ? 'stopped' : 'finished', reason, message, summary, model: whoIs(start), rounds, instruments: saved, usage: tally.byModel(), ...(reason === 'cancelled' ? { cancelled: true } : {}) };

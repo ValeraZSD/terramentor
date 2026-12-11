@@ -259,17 +259,39 @@ section('C. runtime: pinned calls, token counts, thinking level');
     // Read on after the finish for its figures, a counting caller still waits
     // no longer than the usage wait for a provider that holds the stream open.
     reset();
+    // Its running figure comes before the finish and its real one after it:
+    // a reader that stopped at the finish would count the first.
     A.plan = [{ raw: true, holdOpenMs: 8000, frames: [
         { choices: [{ delta: { content: 'held' } }], usage: { prompt_tokens: 120, completion_tokens: 3 } },
         { choices: [{ delta: {}, finish_reason: 'stop' }] },
+        { choices: [], usage: { prompt_tokens: 120, completion_tokens: 5 } },
     ] }];
     heard.length = 0;
-    const heldFrom = Date.now();
+    const heldFrom = performance.now();
     const held = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
-    const heldMs = Date.now() - heldFrom;
-    check(`a provider that holds the stream open after the finish keeps a counting caller about the usage wait (${ai.USAGE_WAIT.ms} ms), not until it lets go`,
-        !held.error && textOf(held.parts) === 'held' && heldMs < ai.USAGE_WAIT.ms + 3000 && heard.length === 1 && heard[0].u.completion_tokens === 3,
+    const heldMs = performance.now() - heldFrom;
+    check(`a provider that holds the stream open after the finish keeps a counting caller about the usage wait (${ai.USAGE_WAIT.ms} ms), not until it lets go, and its figure after the finish is the one counted`,
+        !held.error && textOf(held.parts) === 'held' && heldMs < ai.USAGE_WAIT.ms + 3000 && heard.length === 1 && heard[0].u.completion_tokens === 5,
         short({ heldMs, e: held.error?.message, heard: heard.map((h) => h.u) }));
+    // Past the wait nothing more is read, not even a frame already waiting:
+    // with no wait at all, a figure sent right behind the finish (here it
+    // arrives in the same chunk) is not counted, and the caller estimates.
+    reset();
+    const waitBefore = ai.USAGE_WAIT.ms;
+    ai.USAGE_WAIT.ms = 0;
+    A.plan = [{ raw: true, holdOpenMs: 8000, frames: [
+        { choices: [{ delta: { content: 'late' } }] },
+        { choices: [{ delta: {}, finish_reason: 'stop' }] },
+        { choices: [], usage: { prompt_tokens: 120, completion_tokens: 7 } },
+    ] }];
+    heard.length = 0;
+    const lateFrom = performance.now();
+    let lateFig;
+    try { lateFig = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) })); } finally { ai.USAGE_WAIT.ms = waitBefore; }
+    const lateMs = performance.now() - lateFrom;
+    check('...and once the wait is over not even a frame already waiting is read',
+        !lateFig.error && textOf(lateFig.parts) === 'late' && heard.length === 0 && lateMs < 3000,
+        short({ lateMs: Math.round(lateMs), e: lateFig.error?.message, heard: heard.map((h) => h.u) }));
 
     reset();
     A.plan = [{ raw: true, frames: [
@@ -314,6 +336,16 @@ section('C. runtime: pinned calls, token counts, thinking level');
     check('...and figures it sends after the finish anyway, unasked, still arrive',
         !lateUnasked.error && textOf(lateUnasked.parts) === 'unasked' && A.hits.length === 2 && heard.length === 1 && heard[0].u.completion_tokens === 3,
         short({ e: lateUnasked.error?.message, hits: A.hits.length, heard: heard.map((h) => h.u) }));
+
+    // A deployment's own extra body may set the field too: the retry sends none.
+    reset();
+    const extraBefore = process.env.AI_EXTRA_BODY;
+    process.env.AI_EXTRA_BODY = '{"stream_options":{"include_usage":true}}';
+    A.plan = [refusesField, refusesField];
+    const deployed = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: () => {} }));
+    if (extraBefore === undefined) delete process.env.AI_EXTRA_BODY; else process.env.AI_EXTRA_BODY = extraBefore;
+    check('...also when the deployment\'s extra body sets the field: the retry sends none and is answered',
+        !deployed.error && textOf(deployed.parts) === 'without' && A.hits.length === 2 && !('stream_options' in (A.hits[1]?.json ?? {})), short({ e: deployed.error?.message, hits: A.hits.length }));
 
     // A usage block without both counts is no count: the caller estimates.
     for (const [label, usage] of [['an empty usage block', {}], ['one with no reply count', { prompt_tokens: 40 }], ['one with a negative count', { prompt_tokens: 40, completion_tokens: -1 }]]) {
@@ -378,6 +410,14 @@ section('C. runtime: pinned calls, token counts, thinking level');
     let turnedGen = null;
     try { turnedGen = await ai.generateResponse('hi', 'sys', [], { job: 'checks', operation: 'verify', pick: (chain) => [...chain].reverse() }); } catch (e) { turnedGen = e; }
     check('...in a plain call too', turnedGen === `from ${A.name}` && A.hits.length === 1 && G.hits.length === 0, String(turnedGen?.message ?? turnedGen));
+    // The builder, first in the turned list, answers nothing: the note on the
+    // job names its place in the list the learner set (second), not in the pick.
+    reset();
+    A.plan = [{ raw: true, frames: [{ choices: [{ delta: {}, finish_reason: 'stop' }] }] }];
+    const fellTo = await drain(ai.streamResponse('hi', 'sys', [], { job: 'checks', operation: 'verify', pick: (chain) => [...chain].reverse() }));
+    const fellNote = jobs.getFallbackNotes().checks;
+    check('...and a fall-over within it names the failed model\'s place in the list the learner set',
+        !fellTo.error && G.hits.length === 1 && fellNote?.place === 2 && fellNote?.model === BUILDER, short({ e: fellTo.error?.message, a: A.hits.length, g: G.hits.length, fellNote }));
 
     reset();
     const none = await drain(ai.streamResponse('hi', 'sys', [], { job: 'checks', operation: 'verify', pick: () => [] }));
@@ -430,6 +470,25 @@ section('C. runtime: pinned calls, token counts, thinking level');
         db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_enabled', 'true')").run();
         check('a check\'s call refused before it was sent (AI switched off) is not charged an estimate',
             !!off && A.hits.length === 0 && G.hits.length === 0 && unmetered.length === 0, short({ e: off?.message, hits: A.hits.length + G.hits.length, unmetered: unmetered.length }));
+        // Nor is one whose job's only connection was removed.
+        reset();
+        unmetered.length = 0;
+        const idGone = conns.addConnection({ kind: 'custom', baseUrl: G.url, model: 'soon-gone' });
+        jobs.setJobRoute('checks', [{ connectionId: idGone }]);
+        await conns.removeConnection(idGone);
+        let routeGone = null;
+        try { await callers.grade(builderEntry, { criteria: [{ name: 'x', levels: ['a', 'b'] }], shown: [], skill: 's', brief: null, answer: 'a' }); } catch (e) { routeGone = e; }
+        jobs.setJobRoute('checks', [{ connectionId: idOther }, { connectionId: idBuilder }]);
+        check('...nor one whose job\'s only connection was removed',
+            !!routeGone && A.hits.length === 0 && G.hits.length === 0 && unmetered.length === 0, short({ e: routeGone?.message, gone: routeGone?.jobRouteGone, unmetered: unmetered.length }));
+        // A thinking model's thinking is part of what an unmetered call spent.
+        reset();
+        unmetered.length = 0;
+        A.plan = [{ raw: true, frames: [{ choices: [{ delta: { reasoning_content: 'Weighing the levels one by one.' } }] }, { choices: [{ delta: { content: '{"levels": {"x": 1}}' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }] }];
+        const thoughtReply = await callers.grade(builderEntry, { criteria: [{ name: 'x', levels: ['a', 'b'] }], shown: [], skill: 's', brief: null, answer: 'b' });
+        check('...and an unmetered call that thought is estimated with its thinking, while its reader gets only the answer',
+            unmetered.length === 1 && unmetered[0].reply.includes('Weighing the levels') && unmetered[0].reply.includes('"levels"') && thoughtReply === '{"levels": {"x": 1}}',
+            short({ told: unmetered.map((u) => u.reply), thoughtReply }));
     }
 }
 
@@ -711,6 +770,11 @@ if (ready) {
     const halves = ['.5', '0,5', '0.5', 'about 0.5', '0.5 of it', 'about 0,5', 'roughly 0,5 of it', 'about .5'];
     check('a verifier\'s number is read the way a learner\'s is: ".5", "0,5", "about 0.5" and "about 0,5" are all one half',
         halves.every((a) => mc.judge(half, halfItem, a).right === true), short(halves.map((a) => mc.judge(half, halfItem, a).value)));
+    const wide = { ...CHART.manifest, input: { ...CHART.manifest.input, min: 0, max: 200, tolerance: 0 } };
+    const hundredItem = { prompt: 'How many?', input: { kind: 'numeric' }, key: 100 };
+    const hundreds = ['1e2', 'about 1e2', 'roughly 1E2 of them', '100'];
+    check('...and a number in exponent form inside prose is read whole: "about 1e2" is a hundred, never 1',
+        hundreds.every((a) => mc.judge(wide, hundredItem, a).right === true), short(hundreds.map((a) => mc.judge(wide, hundredItem, a).value)));
 
     const noPicsFree = { ...FREE.chart, checks: FREE.chart.checks.map((c) => (c.id === 4 ? { ...c, stats: { ...c.stats, pictures: 0 } } : c)) };
     const eyes = callersWith({ blind: () => '50' });
@@ -899,6 +963,12 @@ if (ready) {
     check('with no model of the builder\'s family, check 6 runs half-crossed and says so',
         noHome.c6?.passed === true && noHome.c6?.stats?.home === null && /no model of the builder's family/.test(noHome.c6?.stats?.crossed ?? '')
         && noHome.c6?.sameFamily === false && noHome.report.checkedBy?.sameFamily === false, short({ stats: noHome.c6?.stats?.crossed, same: noHome.c6?.sameFamily }));
+    // Cross anchors are scored by a grader of the builder's family: with none,
+    // none are asked for, so a writer that would fail them fails nothing.
+    const noCross = callersWith({ grade: honest(), cross: () => 'Not the answers asked for.' });
+    const alone = await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: [OTHER_E], callers: noCross, render, make, vision });
+    check('...and asks for no cross anchors, which nobody would grade',
+        c6of(alone)?.passed === true && noCross.count('cross') === 0, short({ c6: codes(c6of(alone)), cross: noCross.count('cross') }));
     check('...and nobody grades the cross anchors as the builder\'s family', noHome.callers.calls.filter((c) => c.kind === 'grade').every((c) => c.model === OTHER));
 }
 
@@ -1224,6 +1294,30 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     const r1 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'r1')?.content ?? '';
     check('a report that could not be recorded leaves the saved instrument in the reply and the result, saying so',
         /Saved as instrument/.test(r1) && /not recorded/.test(r1) && odd.instruments.some((i) => i.name === 'odd' && i.instrument && /not recorded/.test(i.unrecorded ?? '')), short({ r1: r1.slice(-200), i: odd.instruments }));
+    // A pass whose report could not be stored is not the instrument's verdict:
+    // the result gives the stored one (here none), as `list` does.
+    reset();
+    A.plan = [round([['p0', ...draft('lostpass', variant(CHART, 'lost pass'))], ['p1', 'submit', { name: 'lostpass' }]]), round([['p2', 'finish', { summary: 'Lost pass.' }]])];
+    const lostPass = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ check: async (i) => ({ ...(await runChecks(i, { baseSeed: 'model-gate-build' })), passed: true, unrecordable: 1n }) }) });
+    const lost = lostPass.instruments.find((i) => i.name === 'lostpass');
+    check('...and a pass that could not be recorded is not reported as the instrument\'s verdict', !!lost?.instrument && lost.passed === null && /not recorded/.test(lost.unrecorded ?? ''), short(lost));
+
+    // Another build saves a newer version of an instrument this one submitted:
+    // this build's result ends on the newest version, as `read` gives it.
+    reset();
+    const elsewhere = variant(CHART, 'saved by another build');
+    A.plan = [round([['o0', ...draft('shared', variant(CHART, 'shared v1'))], ['o1', 'submit', { name: 'shared' }]]), round([['o2', 'finish', { summary: 'Shared.' }]])];
+    let sharedUuid = null;
+    const sharedBuild = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps(), emit: (e) => {
+        if (e.instrument && !sharedUuid) {
+            sharedUuid = e.instrument.instrument;
+            saveInstrument(db, { projectId: pid, nodeId: nid, kind: elsewhere.kind, manifest: elsewhere.manifest, code: elsewhere.code, builtBy: BUILDER, instrumentUuid: sharedUuid });
+        }
+    } });
+    const sharedNewest = sharedUuid ? db.prepare('SELECT version FROM instruments WHERE instrument_uuid = ? ORDER BY id DESC LIMIT 1').get(sharedUuid) : null;
+    const sharedEnd = sharedBuild.instruments.find((i) => i.instrument === sharedUuid);
+    check('an instrument another build saved a newer version of meanwhile ends this build on that version, with its verdict',
+        !!sharedNewest && sharedEnd?.version === sharedNewest.version && sharedEnd.passed === null, short({ end: sharedEnd, newest: sharedNewest?.version?.slice(0, 12) }));
 
     reset();
     A.plan = [
@@ -1362,9 +1456,11 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     reset();
     const pricey = callersWith({ blind: () => '50' });
     A.plan = [round([['t2', ...draft('pricey', variant(CHART, 'pricey'))], ['t3', 'submit', { name: 'pricey' }]], { prompt_tokens: 900, completion_tokens: 200 })];
-    const overCap = await buildInstruments({ projectId: pid, nodeId: nid, caps: { tokens: 1000 }, deps: deps({ callers: pricey }) });
-    check('...and a submit asked for past the cap runs no model check', overCap.status === 'stopped' && overCap.reason === 'tokens' && pricey.count() === 0,
-        short({ s: overCap.status, r: overCap.reason, calls: pricey.count() }));
+    let freeRuns = 0;
+    const overCap = await buildInstruments({ projectId: pid, nodeId: nid, caps: { tokens: 1000 },
+        deps: deps({ callers: pricey, check: (instrument) => { freeRuns++; return runChecks(instrument, { baseSeed: 'model-gate-build' }); } }) });
+    check('...and a submit asked for past the cap runs no check at all, free or model', overCap.status === 'stopped' && overCap.reason === 'tokens' && pricey.count() === 0 && freeRuns === 0,
+        short({ s: overCap.status, r: overCap.reason, calls: pricey.count(), freeRuns }));
 
     // The checks' calls are model calls too: a submit that reaches the cap
     // partway starts no more of them.

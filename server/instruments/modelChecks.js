@@ -210,12 +210,12 @@ const flagOf = (v) => (v === null || v === undefined || v === false ? null : typ
 
 // A number the way the learner's answer is read (answerFormats.js: ".5",
 // "0,5", "75%"); failing that, the first number in the text, read whole the
-// same way ("about 0,5" is a half, never 0).
+// same way ("about 0,5" is a half, never 0; "about 1e2" a hundred, never 1).
 const numberIn = (text) => {
     const s = String(text ?? '').split(String.fromCharCode(0x2212)).join('-');
     const read = parseNumber(s);
     if (read !== null) return read;
-    const m = s.match(/-?(?:\d+(?:[.,]\d+)*|[.,]\d+)/);
+    const m = s.match(/-?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][-+]?\d+)?/);
     return m ? parseNumber(m[0]) : null;
 };
 
@@ -569,7 +569,9 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     const examples = new Set(shown.map((a) => (typeof a.answer === 'string' ? plain(a.answer) : '')));
     const readAnswers = (v) => (Array.isArray(v?.answers) && v.answers.length === count && v.answers.every((a) => typeof a === 'string' && a.trim())
         && new Set(v.answers.map(plain)).size === count && !v.answers.some((a) => examples.has(plain(a))) ? v.answers : null);
-    const written = await askUntil(() => callers.crossAnchors(away, { brief, skill: manifest.skill, criteria, targets }), readAnswers);
+    // Only a grader of the builder's family scores them: with none, none are
+    // asked for (the brief still serves the controls below).
+    const written = home ? await askUntil(() => callers.crossAnchors(away, { brief, skill: manifest.skill, criteria, targets }), readAnswers) : [];
     if (!written) {
         findings.push(finding('cross-anchors', `The second family did not write the ${count} cross anchors asked for.`));
         return { findings, stats };
@@ -789,16 +791,21 @@ export function modelCallers({ signal, onUsage, onUnmetered } = {}) {
         return {
             heard: counts ? { onUsage: (u, who) => { metered = true; onUsage?.(u, who); } } : {},
             async read(stream) {
+                // The reader gets the answer; an estimate counts the thinking too.
                 let reply = '';
+                let thought = '';
                 try {
-                    for await (const part of stream) if (part?.type === 'content' && part.content) reply += part.content;
+                    for await (const part of stream) {
+                        if (part?.type === 'content' && part.content) reply += part.content;
+                        else if (part?.type === 'thinking' && part.content) thought += part.content;
+                    }
                     return reply;
                 } catch (e) {
                     // Refused before it was sent (ai.js `notSent`): nothing spent.
                     if (e?.notSent || e?.modelChanged) sent = false;
                     throw e;
                 } finally {
-                    if (counts && sent && !metered) onUnmetered?.(msgs, reply, entry);
+                    if (counts && sent && !metered) onUnmetered?.(msgs, `${thought}${reply}`, entry);
                 }
             },
         };

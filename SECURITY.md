@@ -629,8 +629,9 @@ different cases, covered with the other limits under "What is NOT protected".
   connections already set up, so they add no outbound host. The builder's tools write drafts,
   run and draw them through the same child process, and save them to the course; none of them
   changes what a check does or reads a file, and the code they run has no network. Only `submit`
-  makes calls, the checking models' calls described here, and it records the report the checks
-  wrote, as they wrote it. A build has its own caps on
+  makes calls, the checking models' calls described here; it saves the instrument, then records
+  the report the checks wrote, as they wrote it. A report the database will not take leaves the
+  instrument saved without a verdict, and `submit` says the report was not recorded. A build has its own caps on
   rounds and tokens (a call sent whose connection reports no usable token counts, including one
   that fails part-way, is charged an estimate of what it sent and got), stays on the model it started with, and stops with its drafts saved when
   a call would go to another one; a draft that cannot be saved (empty code, or a copy of
