@@ -155,9 +155,9 @@ ok('the wide shape states its measurements where they can be read',
 /** What the component demands before it will lay the row out, in rem. */
 const threshold = (chip) =>
     B.cols * chip + (B.cols - 1) * B.gap + B.row + B.valueMin;
-/** What the row actually DRAWS, with the field at its own `w-36` and no slack. */
+/** What the row actually DRAWS: the value column is `basis-44`, 11rem, and does not grow. */
 const drawn = (chip) =>
-    B.cols * chip + (B.cols - 1) * B.gap + B.row + 9;
+    B.cols * chip + (B.cols - 1) * B.gap + B.row + 11;
 for (const [who, chip] of [['a mouse', B.chip], ['a finger', B.chipTouch]]) {
     ok(`the row it chooses for ${who} fits the field it draws`,
         drawn(chip) <= threshold(chip),
@@ -176,8 +176,12 @@ ok('a 736px card takes the wide shape under either pointer',
     fits(736, 16, false) && fits(736, 16, true));
 ok('a 612px card takes it under either pointer, now the eyedropper is not in the row',
     fits(612, 16, false) && fits(612, 16, true));
-ok('a 540px box takes it under a mouse and not under a finger',
-    fits(540, 16, false) && !fits(540, 16, true));
+ok('a 570px box takes it under a mouse and not under a finger',
+    fits(570, 16, false) && !fits(570, 16, true));
+// Beside the palette each chip row is also a row of the value column (the
+// field, then the eyedropper), so a chip is never shorter than a field.
+ok('beside the value a chip is never shorter than the field it stands level with (2.5rem, `h-10`)',
+    B.chip >= 2.5 && B.chipTouch >= 2.75, `chip ${B.chip}rem, touch ${B.chipTouch}rem`);
 ok('a 348px phone takes it under neither',
     !fits(348, 16, false) && !fits(348, 16, true));
 ok('and the bar rises with ui_scale rather than the row overflowing',
@@ -203,24 +207,39 @@ ok('and the bar rises with ui_scale rather than the row overflowing',
     ok('…and the palette group carries a real floor, not just min-w-0',
         /minWidth:\s*`\$\{groupRem\(touch \? CHIP_TOUCH_REM : CHIP_REM\)\}rem`/.test(src),
         'min-w-0 lets a flex child be squeezed under its own content');
-    // The eyedropper stands with the value it sets, under the field, in both
+    // The eyedropper stands with the value it sets, beside the field, in both
     // shapes. At the end of the palette, block-high, it read as a seventeenth chip.
-    ok('the eyedropper stands under the value in both shapes, not after the chips',
-        (src.match(/\{pipette\}/g) || []).length === 2 && !/\{beside && pipette\}/.test(src),
+    ok('the eyedropper stands with the value in both shapes, not after the chips',
+        (src.match(/\{pipette\}/g) || []).length === 2 && !/\{beside && pipette\}/.test(src)
+        && /\{field\}\s*\{pipette\}/.test(src) && (src.match(/\{field\}\s*\{pipette\}/g) || []).length === 2,
         'a copy beside the chips is the seventeenth swatch again');
-    ok('the eyedropper says what it does, in ink that reads on the colour it holds',
-        /<span className="min-w-0">\{t\("Pick any colour"\)\}<\/span>/.test(src)
-        && /tickInkOn\(swatch\(swatchValue\)\)/.test(src),
-        'a bare colour block gives no hint that it opens a picker');
-    // Its words in a long language ("Выберите любой цвет") are wider than the
-    // value column: a fixed height and `truncate` cut them to "Выберите любой…".
+    // An ordinary outlined button with a square of the colour: a button FILLED
+    // with the colour put black ink on a mid blue, which read poorly.
     const pipetteLabel = src.slice(src.indexOf('const pipette = ('), src.indexOf('</label>', src.indexOf('const pipette = (')));
+    ok('the eyedropper says what it does, on the app\'s own outlined button, with a square of the colour',
+        /<span className="min-w-0 text-center">\{t\("Pick any colour"\)\}<\/span>/.test(src)
+        && /CONTROL_BASE, CONTROL_VARIANT\.neutral/.test(pipetteLabel)
+        && !/style=\{\{ backgroundColor: swatch\(swatchValue\) \}\}\s*>/.test(pipetteLabel.split('<span')[0])
+        && /aria-hidden="true"[\s\S]*?style=\{\{ backgroundColor: swatch\(swatchValue\) \}\}/.test(pipetteLabel),
+        'a bare colour block gives no hint that it opens a picker; a filled one reads poorly on mid colours');
+    // Its words in a long language are wider than the value column: a fixed
+    // height and `truncate` cut them. On its own line the floor is a control's,
+    // beside the palette the chip row's.
     ok('…and says it whole in every language: a second line, never an ellipsis',
-        /\bmin-h-10\b/.test(pipetteLabel) && !/(?<![\w-])h-10\b/.test(pipetteLabel) && !/\btruncate\b/.test(pipetteLabel),
+        /'min-h-10 py-1 touch:min-h-11'/.test(pipetteLabel) && !/(?<![\w-])h-10\b/.test(pipetteLabel) && !/\btruncate\b/.test(pipetteLabel),
         'a fixed-height label cuts a long translation');
-    ok('…and its lower edge is the palette\'s second row\'s',
-        /flex min-w-0 shrink-0 basis-44 flex-col self-stretch/.test(src) && /<div className="mt-auto pt-2">\{pipette\}<\/div>/.test(src),
-        'a value column as tall as its own content ends a few pixels above the chips');
+    // Beside the palette the value column is as tall as the palette and split
+    // into its two rows at its gap: the field level with the first row of chips,
+    // the eyedropper with the second. No strip under the chips, none under the
+    // button. On its own line the two share the palette's width, split at its gap.
+    ok('…and beside the palette the field and the eyedropper are its two chip rows, edge for edge',
+        /className="grid min-w-0 shrink-0 basis-44 self-stretch"/.test(src)
+        && /gridTemplateRows: 'repeat\(2, minmax\(0, 1fr\)\)', rowGap: `\$\{BESIDE_GAP_REM\}rem`/.test(src)
+        && /beside \? 'h-full min-h-0'/.test(pipetteLabel),
+        'a value column as tall as its own content leaves a strip under the chips or the button');
+    ok('…and on its own line they are the palette\'s two halves, split at its gap',
+        /<div className="grid grid-cols-2" style=\{\{ gap: half \? DENSE_GAP : GAP \}\}>/.test(src),
+        'a field of its own width leaves the button hanging short of the chips\' edge');
 }
 
 // ---------------------------------------------------------------------------
