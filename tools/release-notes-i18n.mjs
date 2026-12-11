@@ -26,14 +26,15 @@
 import { readFileSync, writeFileSync, readdirSync, renameSync, appendFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseNote, notesI18nBlock, readNotesI18n, plainLine } from '../server/version.js';
+import { releaseNote, notesI18nBlock, readNotesI18n, plainLine, NOTES_ITEMS } from '../server/version.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MODEL = process.env.NOTES_I18N_MODEL || 'claude-sonnet-5-5';
 const TIMEOUT_MS = 4 * 60 * 1000;
 /** A second call needs about this long: 20 s for five lines, 120 s for 32 (measured 11 Dec 2026). */
 const RETRY_ROOM_MS = 90 * 1000;
-const MAX_LINES = 40;
+/** As many lines as the app keeps of a release, so none it lists is untranslated. */
+const MAX_LINES = NOTES_ITEMS;
 /** The app's own cap on a line (`NOTE_ITEM_CHARS` in server/version.js). */
 const MAX_CHARS = 480;
 /** GitHub refuses a release body over 125,000 characters; the block is left
@@ -131,8 +132,9 @@ const badLine = (v) => typeof v !== 'string' || !v.trim() || v.length > MAX_CHAR
  * back. The answer must have one entry per line; a language with any bad
  * line is left out whole; an unusable "en" keeps the line as written. A
  * release where every line would be dropped keeps them all. A line's size
- * is kept when it is "big" or "small"; any other answer makes it big, so a
- * slip of the model can only show a line, never fold it.
+ * is kept when it is "big" or "small"; any other answer leaves it unsized,
+ * which the app shows as big, so a slip of the model can only show a line,
+ * never fold it; the summary counts those lines.
  */
 export function checkAnswer(answer, lines, codes, channel) {
     const list = answer?.lines;
@@ -149,14 +151,18 @@ export function checkAnswer(answer, lines, codes, channel) {
     });
     if (!good.some((c) => c !== 'en')) return { lines: null, problems: [...problems, 'no language usable'] };
     const out = {};
+    let unsized = 0;
     lines.forEach((line, i) => {
         const key = plainLine(line);
         if (dropped(i)) { out[key] = null; return; }
-        const text = { size: list[i]?.size === 'small' ? 'small' : 'big' };
+        const size = list[i]?.size;
+        const text = size === 'big' || size === 'small' ? { size } : {};
+        if (!text.size) unsized++;
         for (const c of good) text[c] = list[i][c].trim();
         if (channel === 'stable') text.en = key;
         out[key] = text;
     });
+    if (unsized) problems.push(`size: ${unsized} line${unsized === 1 ? '' : 's'} without a size, shown as big`);
     return { lines: out, problems };
 }
 
@@ -259,7 +265,7 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
         '',
         '| line | size | en |',
         '|---|---|---|',
-        ...Object.entries(block).map(([k, v]) => `| ${k.replace(/\|/g, '/')} | ${v ? v.size : ''} | ${v ? (v.en || '').replace(/\|/g, '/') : '(not shown)'} |`),
+        ...Object.entries(block).map(([k, v]) => `| ${k.replace(/\|/g, '/')} | ${v ? v.size || '' : ''} | ${v ? (v.en || '').replace(/\|/g, '/') : '(not shown)'} |`),
     ].join('\n'));
     return 0;
 }

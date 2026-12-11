@@ -19,9 +19,9 @@ import { bySize, noteIn, releasePage, unbroken } from './updateView';
  *
  * `limit` is for the header's hover card: the first lines of the newest
  * release, big ones first, and a count of the rest, never a scroll inside a
- * tooltip. A
- * release with a headline (a stable one) stands there as its headline: its
- * sentences are paragraphs, too long for a card read in passing.
+ * tooltip. A release with a headline (a stable one) stands there as its
+ * headline: its sentences are paragraphs, too long for a card read in
+ * passing.
  */
 export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Notes; repoUrl: string; limit?: number }) {
     const { t, i18n } = useTranslation();
@@ -106,7 +106,7 @@ function Lines({ release, repoUrl }: { release: ReleaseNote; repoUrl: string }) 
         <>
             {big.length > 0 && <NoteList items={big} />}
             {small.length > 0 && (
-                <Explain summary={t("{{count}} smaller change", { count: small.length })} className={big.length ? 'mt-2' : 'mt-1'}>
+                <Explain summary={t("{{count}} smaller change", { count: small.length })} className="mt-2">
                     <NoteList items={small} />
                 </Explain>
             )}

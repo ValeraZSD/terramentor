@@ -123,13 +123,14 @@ const count = (html, s) => html.split(s).length - 1;
     const long = render({ omitted: 0, releases: [release('1.8.0-nightly.20261211.3', '2026-12-11', many)] });
     check('...however many lines it has', many.every((x) => long.includes(`>${x}<`)) && !/on GitHub/.test(long), long.slice(0, 300));
     const allSmall = render({ omitted: 0, releases: [release('1.8.0-nightly.20261211.4', '2026-12-11', ['Tiny'], { sizes: ['small'] })] });
-    check('a release of small lines only is its fold, with no empty list above it', allSmall.includes('<details') && (allSmall.match(/<ul/g) || []).length === 1, allSmall);
+    check('a release of small lines only lists them, with nothing to fold them under', allSmall.includes('>Tiny<') && !allSmall.includes('<details'), allSmall);
     const past = render({ omitted: 0, releases: [release('1.8.0-nightly.20261211.5', '2026-12-11', ['A'], { more: 2, technical: 1 })] });
     check('lines past the cap still say "more" on GitHub, counted with the rest', /3 more changes on GitHub/.test(past), past);
 
     const card = render({ omitted: 0, releases: [sized] }, 3);
     const shown = [...card.matchAll(/<span class="line-clamp-2">([^<]*)<\/span>/g)].map((m) => m[1]);
     check('the hover card shows big lines first', JSON.stringify(shown) === JSON.stringify(['Big one', 'Big two', 'Small one']), JSON.stringify(shown));
+    check('...and counts every line it leaves out, the technical ones too', /and 5 more changes/.test(card), card);
 }
 
 try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }

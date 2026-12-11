@@ -336,12 +336,16 @@ function onNightlyChannel(r) {
 /** How much of the release notes the answer keeps: the newest releases, and
  *  every line of each up to a cap no nightly has reached (the longest, 32
  *  lines, was 1.3.0-nightly.20261022.3), so the window can show them all and
- *  fold the small ones rather than cut by merge order. A nightly line runs
- *  ~60 characters and an install a day behind is shown one release: ~10 KB
- *  with all twenty languages for a ten-line nightly. The answer is asked for
- *  once and sent as a 304 while it is unchanged. */
+ *  fold the small ones rather than cut by merge order; and at most
+ *  `NOTES_TOTAL` lines over all of them, since the answer carries every
+ *  language and an open page asks for it every two minutes. Measured with
+ *  70-character lines in twenty languages: ~23 KB for a ten-line nightly,
+ *  ~72 KB for 32 lines, so ~130 KB at the 60-line total (it was ~540 KB at
+ *  six full releases of 40). A line cut by either cap is counted in `more`,
+ *  small ones before big; a release past the total in `omitted`. */
 export const NOTES_RELEASES = 6;
 export const NOTES_ITEMS = 40;
+export const NOTES_TOTAL = 60;
 /** A full release's sentence runs to ~300 characters; one cut in the middle
  *  says less than none. */
 const NOTE_ITEM_CHARS = 480;
@@ -449,7 +453,10 @@ function parseNote(release) {
  *  them; a line it left unsized counts as big, so nothing goes unseen. */
 function capNote(note, items, dict, cap) {
     const kept = dict ? items.filter((line) => dict[line] !== null) : items;
-    const shown = kept.slice(0, cap);
+    // Past the cap the small lines go first; the window splits by size
+    // anyway, so big-then-small changes nothing it shows.
+    const small = (line) => dict?.[line]?.size === 'small';
+    const shown = (kept.length > cap ? [...kept.filter((l) => !small(l)), ...kept.filter(small)] : kept).slice(0, cap);
     const out = { ...note, items: shown, more: note.more + Math.max(0, kept.length - cap), technical: items.length - kept.length };
     const local = dict ? localNotes(dict, note.title, shown) : null;
     if (local) out.local = local;
@@ -542,13 +549,22 @@ export function notesSince(releases, current, { nightly = false } = {}) {
     // which is not always the one before it (1.3.0-nightly.20261022.3 repeats
     // every line of .22.2, .22.1 and .21.1). Read newest first, a line already
     // shown is not shown again, and a release left with nothing is dropped.
+    // Newest first, each release takes what is left of `NOTES_TOTAL`.
     const seen = new Set();
-    const notes = newer.map(parseNote).map(({ dict, ...n }) => {
+    const kept = [];
+    let omitted = 0;
+    let room = NOTES_TOTAL;
+    for (const { dict, ...n } of newer.map(parseNote)) {
         const fresh = n.items.filter((line) => !seen.has(line));
         fresh.forEach((line) => seen.add(line));
-        return capNote(n, fresh, dict, NOTES_ITEMS);
-    }).filter((n) => n.title || n.items.length || n.libraries);
-    return { releases: notes.slice(0, NOTES_RELEASES), omitted: Math.max(0, notes.length - NOTES_RELEASES) };
+        const note = capNote(n, fresh, dict, NOTES_ITEMS);
+        if (!(note.title || note.items.length || note.libraries)) continue;
+        if (kept.length >= NOTES_RELEASES || room <= 0) { omitted++; continue; }
+        const fitted = note.items.length > room ? capNote(n, fresh, dict, room) : note;
+        room -= fitted.items.length;
+        kept.push(fitted);
+    }
+    return { releases: kept, omitted };
 }
 
 /**

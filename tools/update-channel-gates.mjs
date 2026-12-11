@@ -539,8 +539,8 @@ console.log('\n--- what changed, from the release bodies ---');
     const big = releaseNote(rel('v3.0.0-nightly.20261101.1', { body: Array.from({ length: 32 }, (_, i) => `- Item ${i}`).join('\n') }));
     check('every line of a 32-line nightly is kept', [big.items.length, big.more], [32, 0]);
     const long = releaseNote(rel('v3.0.0-nightly.20261101.2', { body: Array.from({ length: 45 }, (_, i) => `- Item ${i}`).join('\n') }));
-    check('past forty lines a release the rest are counted', [long.items.length, long.more, long.items[39]], [40, 5, 'Item 39']);
-    check('…and so are they in the check\'s answer', notesSince([rel('v3.0.0-nightly.20261101.2', { body: Array.from({ length: 45 }, (_, i) => `- Item ${i}`).join('\n') })], '1.0.0', { nightly: true }).releases[0]?.items.length, 40);
+    check('a release keeps forty lines and counts the rest as more', [long.items.length, long.more, long.items[39]], [40, 5, 'Item 39']);
+    check('…and so does the list of releases since the running version', notesSince([rel('v3.0.0-nightly.20261101.2', { body: Array.from({ length: 45 }, (_, i) => `- Item ${i}`).join('\n') })], '1.0.0', { nightly: true }).releases[0]?.items.length, 40);
 
     // The check stores them with the answer, from the same request.
     globalThis.fetch = respond(200, list);
@@ -584,9 +584,6 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('a sized block gives each listed line its size, and an unknown or missing size is big (shown, never folded)',
         [sized.items, sized.sizes], [['New quiz kind', 'Fix a typo', 'Rename a field', 'Unsized line'], ['big', 'small', 'big', 'big']]);
     check('…the size is never read as a language', [Object.keys(sized.local || {}).sort(), sized.local?.ru?.items?.[1]], [['ru'], 'Исправлена опечатка']);
-    // An app from before sizes reads any two- or three-letter key as a language:
-    // the key must stay longer than that.
-    check('…and its key is one an app from before sizes skips', /^[a-z]{2,3}$/.test('size'), false);
     check('the block sits below the rule, so no line of it is ever listed', n.items.some((x) => /terramentor|\{/.test(x)), false);
 
     const hostile = notesI18nBlock({ 'Ask before deleting a chat': { ru: 'evil --> <script>x</script> [link](https://example.com)', 'NOT-A-LANG': 'x', de: 42 } });
@@ -605,16 +602,25 @@ console.log('\n--- what changed, in the learner\'s language ---');
         since.releases.map((r) => [r.items, r.local?.ru?.items ?? null, r.sizes ?? null, r.more, r.technical, r.libraries]),
         [[['New thing', 'Ask before deleting a chat'], ['Новое', 'Спрашивает'], ['small', 'big'], 0, 0, 0], [[], null, null, 0, 1, 1]]);
 
+    // Sixty lines across all releases at most: the answer is stored and sent
+    // every two minutes. The release that meets the cap keeps its big lines.
+    const many = (k, n) => Array.from({ length: n }, (_, i) => `R${k} line ${i}`);
+    const sizedRel = (k, n) => rel(`v2.0.0-nightly.2026120${k}.1`, { body: `${nightly(many(k, n))}\n${notesI18nBlock(Object.fromEntries(many(k, n).map((l, i) => [l, { size: i < 10 ? 'small' : 'big', ru: l }])))}` });
+    const full = notesSince([1, 2, 3, 4].map((k) => sizedRel(k, 25)), '1.0.0', { nightly: true });
+    check('at most sixty lines across releases; the one that meets the cap keeps its big lines and counts the rest',
+        [full.releases.map((r) => [r.items.length, r.more]), full.omitted, full.releases[2].sizes.every((s) => s === 'big'), full.releases[2].local.ru.items.length],
+        [[[25, 0], [25, 0], [10, 15]], 1, true, 10]);
+
     // The script's check of a model answer.
     const lines = ['Ask before deleting a chat', 'Pin Node to 24', 'Photo cards'];
-    const entry = (en, drop = false, over = {}) => ({ en, drop, ru: `ru ${en}`, nl: `nl ${en}`, ...over });
+    const entry = (en, drop = false, over = {}) => ({ en, drop, size: 'big', ru: `ru ${en}`, nl: `nl ${en}`, ...over });
     const good = { lines: [entry('Deleting a chat asks first'), { drop: true }, entry('Photo cards')] };
     const ok = i18n.checkAnswer(good, lines, ['ru', 'nl'], 'nightly');
     check('a dropped line needs no wording, and every language of the rest is kept',
         [ok.lines['Pin Node to 24'], Object.keys(ok.lines['Photo cards']).filter((k) => k !== 'size').sort(), ok.problems], [null, ['en', 'nl', 'ru'], []]);
     const sizedAnswer = i18n.checkAnswer({ lines: [entry('a', false, { size: 'small' }), { drop: true }, entry('c', false, { size: 'tiny' })] }, lines, ['ru', 'nl'], 'nightly');
-    check('each kept line carries the model\'s size, and a size it got wrong is big',
-        [sizedAnswer.lines['Ask before deleting a chat'].size, sizedAnswer.lines['Photo cards'].size], ['small', 'big']);
+    check('each kept line carries the model\'s size; a size it got wrong is left out and said',
+        [sizedAnswer.lines['Ask before deleting a chat'].size, 'size' in sizedAnswer.lines['Photo cards'], sizedAnswer.problems.some((p) => /size: 1 line without a size, shown as big/.test(p))], ['small', false, true]);
     check('…which the app reads back as written', releaseNote(rel('v1.1.0-nightly.20261211.6', { body: `${nightly(lines)}\n${notesI18nBlock(sizedAnswer.lines)}` })).sizes, ['small', 'big']);
     const oneBad = i18n.checkAnswer({ lines: [entry('a'), entry('b'), entry('c', false, { nl: 'two\nlines' })] }, lines, ['ru', 'nl'], 'nightly');
     check('a language with one unusable line is left out whole, the others stay', Object.keys(oneBad.lines['Photo cards']).filter((k) => k !== 'size').sort(), ['en', 'ru']);
