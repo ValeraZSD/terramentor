@@ -7,7 +7,8 @@
  *
  * Reads the lines the app will show (`releaseNote` in server/version.js, the
  * same parser the update window uses), makes ONE model call that words each
- * line for a learner and translates it into every language in src/locales/,
+ * line for a learner, marks it big (always shown) or small (folded under a
+ * count) and translates it into every language in src/locales/,
  * checks the answer, and appends it to the notes file as the HTML comment
  * `notesI18nBlock` writes (invisible on the release page). The app then shows
  * the learner's language and falls back to English for anything missing.
@@ -90,8 +91,9 @@ export function prompt(lines, locales, channel) {
             ? '2. "drop": true only when the change cannot be seen or felt by someone using the app (build, tests, CI, release tooling, code clean-up, documentation, dependency or version pins). Anything a learner could notice keeps drop false. When unsure, false. A dropped line needs no "en" or language keys.'
             : '2. "drop": always false.',
         `3. One key per language code (${codes.join(', ')}): your "en" line translated, natural and short, in the register the app uses with its learner (follow the interface strings below for the words for its parts and for how it addresses the learner, formal or informal). A statement of what changed, never an order to the reader.`,
+        '4. "size": "big" for a change a learner would notice or want to know about (something new they can do, a change in how something they use behaves, a fix to something they use); "small" for polish (wording, spacing, a colour, a rare corner case). The window always shows the big ones and folds the small ones under a count. When unsure, "big".',
         'Keep product and language names, numbers and anything in backticks as they are. No links, no markdown, one line each.',
-        'Reply with ONE JSON object and nothing else: {"lines":[{"en":"...","drop":false,' + codes.map((c) => `"${c}":"..."`).join(',') + '}, ...]}, one entry per input line, in order.',
+        'Reply with ONE JSON object and nothing else: {"lines":[{"en":"...","drop":false,"size":"big",' + codes.map((c) => `"${c}":"..."`).join(',') + '}, ...]}, one entry per input line, in order.',
         '',
         'Interface strings per language (English = translation):',
         glossary,
@@ -128,7 +130,9 @@ const badLine = (v) => typeof v !== 'string' || !v.trim() || v.length > MAX_CHAR
  * The block's lines from a model answer, or null when nothing usable came
  * back. The answer must have one entry per line; a language with any bad
  * line is left out whole; an unusable "en" keeps the line as written. A
- * release where every line would be dropped keeps them all.
+ * release where every line would be dropped keeps them all. A line's size
+ * is kept when it is "big" or "small"; any other answer makes it big, so a
+ * slip of the model can only show a line, never fold it.
  */
 export function checkAnswer(answer, lines, codes, channel) {
     const list = answer?.lines;
@@ -148,7 +152,7 @@ export function checkAnswer(answer, lines, codes, channel) {
     lines.forEach((line, i) => {
         const key = plainLine(line);
         if (dropped(i)) { out[key] = null; return; }
-        const text = {};
+        const text = { size: list[i]?.size === 'small' ? 'small' : 'big' };
         for (const c of good) text[c] = list[i][c].trim();
         if (channel === 'stable') text.en = key;
         out[key] = text;
@@ -238,8 +242,9 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
         return 0;
     }
     const kept = Object.values(block).filter(Boolean);
-    const langs = kept.length ? Object.keys(kept[0]).length : 0;
+    const langs = kept.length ? Object.keys(kept[0]).filter((k) => k !== 'size').length : 0;
     const dropped = Object.values(block).filter((v) => v === null).length;
+    const small = kept.filter((v) => v.size === 'small').length;
     if (args.dry) process.stdout.write(text);
     else {
         const tmp = `${args.notes}.i18n-tmp`;
@@ -249,12 +254,12 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
     summary([
         '### Notes in every language',
         '',
-        `${lines.length} lines, ${langs} languages${dropped ? `, ${dropped} not news for a learner` : ''} (${usage}).`,
+        `${lines.length} lines, ${langs} languages${dropped ? `, ${dropped} not news for a learner` : ''}${small ? `, ${small} folded as small` : ''} (${usage}).`,
         ...problems.map((x) => `- ${x}`),
         '',
-        '| line | en |',
-        '|---|---|',
-        ...Object.entries(block).map(([k, v]) => `| ${k.replace(/\|/g, '/')} | ${v ? (v.en || '').replace(/\|/g, '/') : '(not shown)'} |`),
+        '| line | size | en |',
+        '|---|---|---|',
+        ...Object.entries(block).map(([k, v]) => `| ${k.replace(/\|/g, '/')} | ${v ? v.size : ''} | ${v ? (v.en || '').replace(/\|/g, '/') : '(not shown)'} |`),
     ].join('\n'));
     return 0;
 }

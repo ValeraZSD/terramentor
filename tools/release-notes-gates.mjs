@@ -10,7 +10,11 @@
 //   - different days: a heading each;
 //   - a stable release keeps its headline as its own heading, even on a day a
 //     nightly was also cut;
-//   - every release keeps its "more on GitHub" link, to its own release page.
+//   - every release keeps its "more on GitHub" link, to its own release page;
+//   - a release that sizes its lines lists the big ones and folds the small
+//     ones under "N smaller changes", opened in place; one that does not
+//     lists every line; GitHub is linked only for what is never listed;
+//   - the header's hover card puts the big lines first.
 
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,7 +43,7 @@ await esbuild.build({
     stdin: {
         contents: "import { createElement } from 'react'; import { renderToStaticMarkup } from 'react-dom/server';"
             + " import ReleaseNotesList from './src/components/update/ReleaseNotes';"
-            + ' export const render = (notes) => renderToStaticMarkup(createElement(ReleaseNotesList, { notes, repoUrl: "https://example.test/r" }));',
+            + ' export const render = (notes, limit) => renderToStaticMarkup(createElement(ReleaseNotesList, { notes, repoUrl: "https://example.test/r", limit }));',
         resolveDir: repoRoot, loader: 'js',
     },
     bundle: true, format: 'cjs', platform: 'node', outfile: out, jsx: 'automatic', logLevel: 'silent',
@@ -47,8 +51,8 @@ await esbuild.build({
 const { render } = require(out);
 
 // Noon UTC: the same calendar day in every time zone a runner may sit in.
-const release = (version, day, items, { title = null, more = 0 } = {}) =>
-    ({ version, publishedAt: `${day}T12:00:00Z`, title, items, more, libraries: 0 });
+const release = (version, day, items, { title = null, more = 0, ...rest } = {}) =>
+    ({ version, publishedAt: `${day}T12:00:00Z`, title, items, more, libraries: 0, ...rest });
 const headings = (html) => [...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((m) => m[1]);
 const count = (html, s) => html.split(s).length - 1;
 
@@ -96,6 +100,36 @@ const count = (html, s) => html.split(s).length - 1;
 {
     const html = render({ omitted: 0, releases: [release('1.7.0-nightly.20261129.1', '2026-11-29', ['Only line'])] });
     check('one nightly: one heading, its number under it', headings(html).length === 1 && html.includes('nightly.20261129.1'));
+}
+
+// Big and small: the window shows every big line and folds the small ones
+// in the app, rather than cutting by merge order and sending the rest to GitHub.
+{
+    const lines = ['Big one', 'Small one', 'Big two', 'Small two', 'Small three'];
+    const sized = release('1.8.0-nightly.20261211.1', '2026-12-11', lines, { sizes: ['big', 'small', 'big', 'small', 'small'], technical: 2, libraries: 1 });
+    const html = render({ omitted: 0, releases: [sized] });
+    const fold = /<details[^>]*>([\s\S]*?)<\/details>/.exec(html);
+    const before = fold ? html.slice(0, fold.index) : html;
+    check('a sized release lists its big lines outside the fold', ['Big one', 'Big two'].every((x) => before.includes(x)) && !/Small/.test(before), html);
+    check('...and its small ones inside one fold, shut until opened, in their order',
+        !!fold && !/<details[^>]*\sopen(?:=|>|\s)/.test(html) && /Small one[\s\S]*Small two[\s\S]*Small three/.test(fold[1]) && !/Big/.test(fold[1]), html);
+    check('...the fold says how many it holds', !!fold && /3 smaller changes/.test(fold[1]), fold?.[1]);
+    check('...and GitHub is linked for the build and library changes only, said as such',
+        /3 technical changes on GitHub/.test(html) && !/more change/.test(html), html);
+
+    const unsized = render({ omitted: 0, releases: [release('1.8.0-nightly.20261211.2', '2026-12-11', lines)] });
+    check('a release without sizes lists every line and folds nothing', lines.every((x) => unsized.includes(x)) && !unsized.includes('<details'), unsized);
+    const many = Array.from({ length: 30 }, (_, i) => `Line ${i + 1}`);
+    const long = render({ omitted: 0, releases: [release('1.8.0-nightly.20261211.3', '2026-12-11', many)] });
+    check('...however many lines it has', many.every((x) => long.includes(`>${x}<`)) && !/on GitHub/.test(long), long.slice(0, 300));
+    const allSmall = render({ omitted: 0, releases: [release('1.8.0-nightly.20261211.4', '2026-12-11', ['Tiny'], { sizes: ['small'] })] });
+    check('a release of small lines only is its fold, with no empty list above it', allSmall.includes('<details') && (allSmall.match(/<ul/g) || []).length === 1, allSmall);
+    const past = render({ omitted: 0, releases: [release('1.8.0-nightly.20261211.5', '2026-12-11', ['A'], { more: 2, technical: 1 })] });
+    check('lines past the cap still say "more" on GitHub, counted with the rest', /3 more changes on GitHub/.test(past), past);
+
+    const card = render({ omitted: 0, releases: [sized] }, 3);
+    const shown = [...card.matchAll(/<span class="line-clamp-2">([^<]*)<\/span>/g)].map((m) => m[1]);
+    check('the hover card shows big lines first', JSON.stringify(shown) === JSON.stringify(['Big one', 'Big two', 'Small one']), JSON.stringify(shown));
 }
 
 try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
