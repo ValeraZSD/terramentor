@@ -22,7 +22,7 @@
 //
 // No network: GitHub is a stub, and the stored state lives in a scratch library.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -542,6 +542,92 @@ console.log('\n--- what changed, from the release bodies ---');
     const res = await fetchLatestRelease(undefined, { channel: 'nightly', current: '1.3.0-nightly.20261022.2' });
     check('the check\'s answer carries what changed since the running version', res.latest?.notes?.releases?.length, 2);
     globalThis.fetch = realFetch;
+}
+
+// ---------------------------------------------------------------------------
+// What changed, in every interface language (tools/release-notes-i18n.mjs)
+// ---------------------------------------------------------------------------
+console.log('\n--- what changed, in the learner\'s language ---');
+{
+    const { releaseNote, notesSince, notesI18nBlock, readNotesI18n } = await import('../server/version.js');
+    const i18n = await import('./release-notes-i18n.mjs');
+    const nightly = (lines) => `Nightly build of \`abc1234\`.\n\nChanges since v1.0.0:\n\n${lines.map((l) => `- ${l} (#1) (abc1234)`).join('\n')}\n\n---\n\n**Desktop app:** download the zip.\n`;
+    const body = nightly(['Ask before deleting a chat', 'Pin Node to 24', 'Bump vite from 7 to 8']);
+    const block = notesI18nBlock({
+        'Ask before deleting a chat': { en: 'Deleting a chat asks you first', ru: 'Удаление чата теперь спрашивает', nl: 'Een chat verwijderen vraagt eerst' },
+        'Pin Node to 24': null,
+    });
+    const n = releaseNote(rel('v1.1.0-nightly.20261211.1', { body: `${body}\n${block}` }));
+    check('a release with translations lists its English as before, less the lines marked not news',
+        [n.items, n.libraries, n.more], [['Ask before deleting a chat'], 1, 1]);
+    check('…and carries each language\'s lines in the same order', [n.local?.ru?.items, n.local?.nl?.items, n.local?.en?.items],
+        [['Удаление чата теперь спрашивает'], ['Een chat verwijderen vraagt eerst'], ['Deleting a chat asks you first']]);
+    const plain = releaseNote(rel('v1.1.0-nightly.20261211.1', { body }));
+    check('a release without them is read exactly as before, with no local field', [plain.items.length, 'local' in plain], [2, false]);
+    check('the block sits below the rule, so no line of it is ever listed', n.items.some((x) => /terramentor|\{/.test(x)), false);
+
+    const hostile = notesI18nBlock({ 'Ask before deleting a chat': { ru: 'evil --> <script>x</script> [link](https://example.com)', 'NOT-A-LANG': 'x', de: 42 } });
+    check('a line cannot close the comment that carries it', hostile.indexOf('-->'), hostile.length - 4);
+    const h = releaseNote(rel('v1.1.0-nightly.20261211.2', { body: `${body}\n${hostile}` }));
+    check('…and a translation is read as an English line is (no link, no markup) and only under a language code',
+        [h.local?.ru?.items?.[0], Object.keys(h.local || {}).sort()], ['evil --> <script>x</script> link', ['ru']]);
+    for (const [name, broken] of [['not JSON', '<!-- terramentor-notes-i18n\n{"v":1,\n-->'], ['another version', '<!-- terramentor-notes-i18n\n{"v":2,"lines":{}}\n-->'], ['never closed', '<!-- terramentor-notes-i18n\n{"v":1,"lines":{}}']]) {
+        check(`a block that is ${name} is ignored and the notes stay English`, [readNotesI18n(`${body}\n${broken}`), 'local' in releaseNote(rel('v1.1.0', { body: `${body}\n${broken}`, prerelease: true }))], [null, false]);
+    }
+    // A newer nightly repeats an older one's line: shown once, in the newer one's words.
+    const newer = rel('v1.1.0-nightly.20261212.1', { body: `${nightly(['New thing', 'Ask before deleting a chat'])}\n${notesI18nBlock({ 'New thing': { ru: 'Новое' }, 'Ask before deleting a chat': { ru: 'Спрашивает' } })}` });
+    const older = rel('v1.1.0-nightly.20261211.1', { body: `${body}\n${block}` });
+    const since = notesSince([older, newer], '1.0.0', { nightly: true });
+    check('across nightlies a repeated line is listed once, and each release\'s languages match its own lines',
+        since.releases.map((r) => [r.items, r.local?.ru?.items ?? null, r.more, r.libraries]),
+        [[['New thing', 'Ask before deleting a chat'], ['Новое', 'Спрашивает'], 0, 0], [[], null, 1, 1]]);
+
+    // The script's check of a model answer.
+    const lines = ['Ask before deleting a chat', 'Pin Node to 24', 'Photo cards'];
+    const entry = (en, drop = false, over = {}) => ({ en, drop, ru: `ru ${en}`, nl: `nl ${en}`, ...over });
+    const good = { lines: [entry('Deleting a chat asks first'), { drop: true }, entry('Photo cards')] };
+    const ok = i18n.checkAnswer(good, lines, ['ru', 'nl'], 'nightly');
+    check('a dropped line needs no wording, and every language of the rest is kept',
+        [ok.lines['Pin Node to 24'], Object.keys(ok.lines['Photo cards']).sort(), ok.problems], [null, ['en', 'nl', 'ru'], []]);
+    const oneBad = i18n.checkAnswer({ lines: [entry('a'), entry('b'), entry('c', false, { nl: 'two\nlines' })] }, lines, ['ru', 'nl'], 'nightly');
+    check('a language with one unusable line is left out whole, the others stay', Object.keys(oneBad.lines['Photo cards']).sort(), ['en', 'ru']);
+    check('an answer with the wrong number of lines is not used', i18n.checkAnswer({ lines: [entry('a')] }, lines, ['ru'], 'nightly').lines, null);
+    const stable = i18n.checkAnswer({ lines: [entry('Reworded'), entry('x', true), entry('y')] }, lines, ['ru'], 'stable');
+    check('a stable release keeps its English as written and drops nothing', [stable.lines['Ask before deleting a chat'].en, stable.lines['Pin Node to 24'] !== null], ['Ask before deleting a chat', true]);
+    const allGone = i18n.checkAnswer({ lines: lines.map((l) => entry(l, true)) }, lines, ['ru'], 'nightly');
+    check('when every line would be dropped, none is', Object.values(allGone.lines).every(Boolean), true);
+    check('the answer is read past a fence and a remark after the object',
+        i18n.readJson('```json\n{"lines":[{"en":"a } b"}]}\n```\nNote: done.').lines[0].en, 'a } b');
+
+    // The whole step, with the model faked: never fails the release.
+    const dir = mkdtempSync(join(tmpdir(), 'tm-notes-'));
+    const file = join(dir, 'release-notes.md');
+    const locales = { en: { Today: 'Today' }, ru: { Today: 'Сегодня' }, nl: { Today: 'Vandaag' } };
+    const nightlyText = nightly(lines);
+    const answer = { lines: [entry('Deleting a chat asks first'), { drop: true }, entry('Photo cards')] };
+    const reply = (status, json) => async () => ({ ok: status < 300, status, json: async () => json });
+    const calls = [];
+    const fake = (...steps) => async (url, init) => { calls.push(JSON.parse(init.body)); return steps.shift()(); };
+    const run = async (fetchImpl, env = { ANTHROPIC_API_KEY: 'k' }) => {
+        writeFileSync(file, nightlyText);
+        calls.length = 0;
+        const code = await i18n.main(['--notes', file, '--channel', 'nightly'], { fetchImpl, env, locales });
+        return { code, text: readFileSync(file, 'utf8') };
+    };
+    let r = await run(fake(reply(200, { content: [{ type: 'text', text: JSON.stringify(answer) }], usage: {} })));
+    const written = releaseNote(rel('v1.1.0-nightly.20261211.3', { body: r.text }));
+    check('a good answer is written into the notes and read back by the app',
+        [r.code, written.items, written.local?.ru?.items, r.text.startsWith(nightlyText)], [0, ['Ask before deleting a chat', 'Photo cards'], ['ru Deleting a chat asks first', 'ru Photo cards'], true]);
+    check('…with one call that names the model and sends each language\'s own words', [calls.length, calls[0]?.model, /ru: Today = Сегодня/.test(calls[0]?.system)], [1, 'claude-sonnet-5-5', true]);
+    r = await run(fake(reply(529, { error: { message: 'Overloaded' } }), reply(200, { content: [{ type: 'text', text: JSON.stringify(answer) }], usage: {} })));
+    check('a busy model is asked once more', [calls.length, !!readNotesI18n(r.text)], [2, true]);
+    r = await run(fake(reply(401, { error: { message: 'invalid x-api-key' } })));
+    check('a refused key is not retried, and the notes stay English with exit 0', [calls.length, r.text, r.code], [1, nightlyText, 0]);
+    r = await run(fake(reply(200, { content: [{ type: 'text', text: 'Sorry, no.' }], usage: {} }), reply(200, { content: [{ type: 'text', text: '{"lines":[]}' }], usage: {} })));
+    check('two unusable answers leave the notes as they were', [calls.length, r.text], [2, nightlyText]);
+    r = await run(fake(), {});
+    check('with no key nothing is called and nothing changes', [calls.length, r.text, r.code], [0, nightlyText, 0]);
+    rmSync(dir, { recursive: true, force: true });
 }
 
 console.log('\n--- a press acts on the newest release, not the stored answer ---');

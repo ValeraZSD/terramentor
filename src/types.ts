@@ -2764,6 +2764,9 @@ export interface ReleaseNote {
     more: number;
     /** Library bumps, counted rather than listed. */
     libraries: number;
+    /** The headline and lines per interface language code, when the release
+     *  carries them (`en` may reword the English); absent means English only. */
+    local?: Record<string, { title: string | null; items: string[] }>;
 }
 
 export interface ReleaseNotes {

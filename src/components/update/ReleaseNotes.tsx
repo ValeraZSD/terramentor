@@ -3,7 +3,7 @@ import { ExternalLink } from 'lucide-react';
 import type { ReleaseNote, ReleaseNotes as Notes } from '../../types';
 import { uiLocale } from '../../utils/locale';
 import { ButtonLink } from '../ui/Button';
-import { releasePage, unbroken } from './updateView';
+import { noteIn, releasePage, unbroken } from './updateView';
 
 /**
  * What changed, in the app: one section per release, newest first, each a
@@ -17,12 +17,14 @@ import { releasePage, unbroken } from './updateView';
  * sentences are paragraphs, too long for a card read in passing.
  */
 export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Notes; repoUrl: string; limit?: number }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    // Each release in the interface language, where it carries one.
+    const releases = notes.releases.map((r) => ({ ...r, ...noteIn(r, i18n.language) }));
     if (limit != null) {
-        const lines = notes.releases.flatMap((r) => (r.title ? [r.title] : r.items));
+        const lines = releases.flatMap((r) => (r.title ? [r.title] : r.items));
         const shown = lines.slice(0, limit);
         const rest = lines.length - shown.length
-            + notes.releases.reduce((n, r) => n + hidden(r) + (r.title ? r.items.length : 0), 0);
+            + releases.reduce((n, r) => n + hidden(r) + (r.title ? r.items.length : 0), 0);
         return (
             <>
                 <ul className="list-disc ps-4 space-y-1">
@@ -36,7 +38,7 @@ export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Not
     }
     return (
         <div className="space-y-4">
-            {byHeading(notes.releases).map((group) => (
+            {byHeading(releases).map((group) => (
                 <Day key={group.releases[0].release.version} group={group} repoUrl={repoUrl} />
             ))}
             {notes.omitted > 0 && (

@@ -1,4 +1,4 @@
-import type { UpdateStatus } from '../../types';
+import type { ReleaseNote, UpdateStatus } from '../../types';
 import { num } from '../../utils/numberFormat';
 
 /**
@@ -49,6 +49,16 @@ export function megabytes(bytes: number): string {
 /** A version for a sentence: non-breaking hyphens, so a phone never ends a
  *  line on "1.3.0-" and starts the next with "nightly.20261026.1". */
 export const unbroken = (version: string): string => version.replace(/-/g, '‑');
+
+/** A release's headline and lines in the interface language: its own
+ *  translation, else its English (reworded when the release carries that),
+ *  else the lines as written. Each language is whole or not used, so a list
+ *  never mixes two languages. */
+export function noteIn(release: ReleaseNote, language: string): { title: string | null; items: string[] } {
+    const local = release.local;
+    const own = local?.[language.split('-')[0]] ?? local?.en;
+    return own && own.items.length === release.items.length ? own : { title: release.title, items: release.items };
+}
 
 /** A release's page on GitHub. The version comes from a release body or tag,
  *  so it is encoded rather than trusted to be URL-shaped. */

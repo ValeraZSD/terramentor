@@ -548,6 +548,20 @@ jobs:
           PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: node tools/release.mjs notes --channel "$CHANNEL" --version "$VERSION" --sha "$REF" --since "$PREVIOUS" --out release-notes.md
 
+      # The same lines in every interface language, worded for a learner: one
+      # model call, appended to the body as a comment the release page does
+      # not show and the app's update window reads. It never holds a release:
+      # any failure leaves the notes in English, and the app falls back to them.
+      # Published releases only, so a pull request's dry run costs nothing.
+      - name: Release notes in every language
+        if: needs.plan.outputs.publish == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: node tools/release-notes-i18n.mjs --notes release-notes.md --channel "$CHANNEL"
+
       # A tag that is already published is refused here, never rebuilt in place.
       # Drafts an earlier, failed attempt left behind go, so the release action
       # makes a fresh draft on this run's commit instead of reusing one.
