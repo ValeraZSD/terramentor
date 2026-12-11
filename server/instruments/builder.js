@@ -275,10 +275,13 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
         return row;
     };
     // An instrument's newest saved version, the one `read` gives, and a
-    // version's last verdict (null: never checked).
-    const newestOf = (uuid) => db.prepare('SELECT * FROM instruments WHERE project_id = ? AND instrument_uuid = ? ORDER BY id DESC LIMIT 1').get(projectId, uuid);
+    // version's last verdict (null: never checked). Each is read per submit
+    // and per instrument as the build ends: prepared once, on first use.
+    let newestStmt = null;
+    let passedStmt = null;
+    const newestOf = (uuid) => (newestStmt ??= db.prepare('SELECT * FROM instruments WHERE project_id = ? AND instrument_uuid = ? ORDER BY id DESC LIMIT 1')).get(projectId, uuid);
     const lastPassed = (id) => {
-        const last = db.prepare('SELECT passed FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1').get(id);
+        const last = (passedStmt ??= db.prepare('SELECT passed FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1')).get(id);
         return last ? last.passed === 1 : null;
     };
     const atRequests = (d, args, count) => {

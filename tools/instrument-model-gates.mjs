@@ -1319,6 +1319,21 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     check('an instrument another build saved a newer version of meanwhile ends this build on that version, with its verdict',
         !!sharedNewest && sharedEnd?.version === sharedNewest.version && sharedEnd.passed === null, short({ end: sharedEnd, newest: sharedNewest?.version?.slice(0, 12) }));
 
+    // A build reads each instrument's newest version on every submit and once
+    // more per instrument as it ends: it prepares that statement once, not per read.
+    reset();
+    A.plan = [round([['m0', ...draft('memo1', variant(CHART, 'memo one'))], ['m1', 'submit', { name: 'memo1' }], ['m2', ...draft('memo2', variant(CHART, 'memo two'))], ['m3', 'submit', { name: 'memo2' }]]), round([['m4', 'finish', { summary: 'Two.' }]])];
+    const realPrepare = db.prepare;
+    let newestPrepared = 0;
+    db.prepare = function (sql, ...rest) {
+        if (/FROM instruments WHERE project_id = \? AND instrument_uuid = \? ORDER BY id DESC LIMIT 1/.test(sql)) newestPrepared++;
+        return realPrepare.call(this, sql, ...rest);
+    };
+    let memo;
+    try { memo = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() }); } finally { db.prepare = realPrepare; }
+    check('a build prepares its newest-version read once, however many instruments it saves and ends on',
+        memo.instruments.filter((i) => i.instrument).length === 2 && newestPrepared === 1, short({ newestPrepared, saved: memo.instruments.length }));
+
     reset();
     A.plan = [
         round([['u0', ...draft('odd2', variant(CHART, 'odd2'))], ['u1', 'submit', { name: 'odd2' }]]),
