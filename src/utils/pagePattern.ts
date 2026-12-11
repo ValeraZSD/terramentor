@@ -45,13 +45,16 @@ export type TilePatternId = Exclude<PagePatternId, 'none' | 'custom'>;
 
 export const DEFAULT_PAGE_PATTERN: PagePatternId = 'none';
 
-/** Strength, Size and Spacing are three sliders from 0 to 100 in steps of 5,
- *  so they read alike; what each level draws is worked out below. Strength 0
- *  is the faintest drawing that still shows, never none (that is No pattern). */
-export const MIN_PATTERN_STRENGTH = 0;
-export const MAX_PATTERN_STRENGTH = 100;
-export const PATTERN_STRENGTH_STEP = 5;
-export const DEFAULT_PATTERN_STRENGTH = 50;
+/** Strength, Size and Spacing are three sliders of levels from 1 to 10, so
+ *  they read alike and each step is a change you can see; what each level
+ *  draws is worked out below. Strength 1 is the faintest drawing that still
+ *  shows, never none (that is No pattern). The strength row holds ten times
+ *  the level (10 to 100), what it always held, so a row saved before the
+ *  levels draws as it did. */
+export const MIN_PATTERN_STRENGTH = 1;
+export const MAX_PATTERN_STRENGTH = 10;
+export const PATTERN_STRENGTH_STEP = 1;
+export const DEFAULT_PATTERN_STRENGTH = 5;
 
 /** The tile's side in its own units at Normal spacing. It is drawn at that many
  *  CSS pixels at 100% interface size and Medium size, and scales with the
@@ -59,36 +62,41 @@ export const DEFAULT_PATTERN_STRENGTH = 50;
  *  interface gets larger leaves, not more of them. */
 export const TILE = 320;
 
-/** How large the drawing is, as a level from 0 to 100: the whole tile, shapes
- *  and the gaps between them, drawn larger. Each step of 5 draws it 11% larger
- *  (`sizePercent`), so a step looks the same size anywhere on the track: level
- *  25 is the default drawing, 0 is 59% of it and 100 is 476%, a little over
- *  three times the 140% the slider used to stop at. A tile that large is no
- *  cost: measured in Edge, an 8,000 px tile at three times pixel density drew
- *  sharp in 9 ms, as an SVG is drawn from its shapes, not from a bitmap. */
+/** How large the drawing is, as a level from 1 to 10: the whole tile, shapes
+ *  and the gaps between them, drawn larger. Each level draws it a quarter
+ *  larger than the one before (`sizePercent`), so a step looks the same size
+ *  anywhere on the track: level 3 is the default drawing (100%, what it always
+ *  was), 1 is 64% of it and 10 is 477%, over three times the 140% the slider
+ *  used to stop at. A tile that large is no cost: measured in Edge, an
+ *  8,000 px tile at three times pixel density drew sharp in 9 ms, as an SVG is
+ *  drawn from its shapes, not from a bitmap. */
 export type PatternSize = number;
-export const MIN_PATTERN_SIZE = 0;
-export const MAX_PATTERN_SIZE = 100;
-export const PATTERN_SIZE_STEP = 5;
-export const DEFAULT_PATTERN_SIZE: PatternSize = 25;
-/** How many times larger the drawing gets over the whole track. */
-const SIZE_RANGE = 8;
+export const MIN_PATTERN_SIZE = 1;
+export const MAX_PATTERN_SIZE = 10;
+export const PATTERN_SIZE_STEP = 1;
+export const DEFAULT_PATTERN_SIZE: PatternSize = 3;
+/** How much larger each size level draws than the one below. */
+const SIZE_STEP_RATIO = 1.25;
 
-/** How close the shapes sit, as a level from 0 to 100: the side of the square
+/** How close the shapes sit, as a level from 1 to 10: the side of the square
  *  the same shapes are spread over, at the same drawn size. They are placed once
  *  on the closest square and moved apart for the others (`computeLayout`), so
  *  every spacing draws the same shapes in the same arrangement and only the room
- *  between them changes. Level 0 is 90% of the default square (288 units), the
- *  closest every pattern still places all its shapes on; each step of 5 adds
- *  7.4%, so 100 is 378%, three times the 125% the slider used to stop at, and
- *  10 is the default (104%). */
+ *  between them changes. In percent of the default square: level 1 is 90% (288
+ *  units), the closest every pattern still places all its shapes on; level 2 is
+ *  the default, 100%, what it always was; each level after adds about 18%, to
+ *  375% at 10, three times the 125% the slider used to stop at. Each is a whole
+ *  5%, because the layout grows in steps of 5% (`SPACING_GROWTH`) and a level is
+ *  a step on that way: the default is reached through 95% exactly as it always
+ *  was, so it draws the same scatter it always drew. */
 export type PatternSpacing = number;
-export const MIN_PATTERN_SPACING = 0;
-export const MAX_PATTERN_SPACING = 100;
-export const PATTERN_SPACING_STEP = 5;
-export const DEFAULT_PATTERN_SPACING: PatternSpacing = 10;
-const SPACING_RANGE = 4.2;
-const CLOSEST_SPACING = 90;
+export const MIN_PATTERN_SPACING = 1;
+export const MAX_PATTERN_SPACING = 10;
+export const PATTERN_SPACING_STEP = 1;
+export const DEFAULT_PATTERN_SPACING: PatternSpacing = 2;
+const SPACING_STOPS = [90, 100, 120, 140, 165, 195, 230, 270, 320, 375] as const;
+/** The layout's way from the closest square to the widest, in percent. */
+const SPACING_GROWTH = 5;
 
 /** A size level as a share of the default drawing, in percent. Any level in
  *  the range, between stops too (a glide). */
@@ -96,20 +104,24 @@ export function sizePercent(level: number): number {
     // Clamped by hand: this runs while the module loads (the ranges below),
     // before `inRange` further down exists.
     const v = Math.min(MAX_PATTERN_SIZE, Math.max(MIN_PATTERN_SIZE, level));
-    return 100 * SIZE_RANGE ** ((v - DEFAULT_PATTERN_SIZE) / 100);
+    return 100 * SIZE_STEP_RATIO ** (v - DEFAULT_PATTERN_SIZE);
 }
 
-/** A spacing level as a share of the default square's side, in percent. */
+/** A spacing level as a share of the default square's side, in percent. A
+ *  level between two stops is drawn by `sideAt`, never asked of this. */
 export function spacingPercent(level: number): number {
-    const v = Math.min(MAX_PATTERN_SPACING, Math.max(MIN_PATTERN_SPACING, level));
-    return CLOSEST_SPACING * SPACING_RANGE ** (v / 100);
+    // Clamped by hand, like `sizePercent`: the ranges below call it at load.
+    const v = Number.isFinite(level) ? Math.round(Math.min(MAX_PATTERN_SPACING, Math.max(MIN_PATTERN_SPACING, level))) : DEFAULT_PATTERN_SPACING;
+    return SPACING_STOPS[v - MIN_PATTERN_SPACING];
 }
 
 /** What the setting row holds for a level: the percent it draws, whole. Rows
  *  written before the levels hold a percent too (75 to 140, 90 to 125), so an
  *  old row still means what it drew, at the nearest level. */
 export const storedPatternSize = (level: number) => String(Math.round(sizePercent(clampSizeLevel(level))));
-export const storedPatternSpacing = (level: number) => String(Math.round(spacingPercent(clampSpacingLevel(level))));
+export const storedPatternSpacing = (level: number) => String(spacingPercent(level));
+/** The strength row: ten times the level, as it always was. */
+export const storedPatternStrength = (level: number) => String(clampPatternStrength(level) * 10);
 /** The whole percents a size and a spacing row may hold (the server's range). */
 export const PATTERN_SIZE_PERCENT_RANGE = [Math.round(sizePercent(MIN_PATTERN_SIZE)), Math.round(sizePercent(MAX_PATTERN_SIZE))] as const;
 export const PATTERN_SPACING_PERCENT_RANGE = [Math.round(spacingPercent(MIN_PATTERN_SPACING)), Math.round(spacingPercent(MAX_PATTERN_SPACING))] as const;
@@ -143,7 +155,7 @@ export function patternStroke(size: PatternSize): number {
 
 // ---- Between two stops -----------------------------------------------------------
 //
-// A setting rests on a 5% stop, but the page glides from one stop to the next
+// A setting rests on a level, but the page glides from one level to the next
 // (store.ts `glidePattern`) and follows a drag between them, so the drawing is
 // also made for any value in between. At a stop each of these gives exactly
 // what the stop's own function gives, so a glide ends on the resting picture.
@@ -223,49 +235,60 @@ export function isPagePatternId(value: unknown): value is PagePatternId {
     return typeof value === 'string' && (PAGE_PATTERN_IDS as readonly string[]).includes(value);
 }
 
-/** A strength the setting may hold: a whole step inside the range, else the default. */
-export function clampPatternStrength(value: unknown): number {
-    const n = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10);
-    if (!Number.isFinite(n)) return DEFAULT_PATTERN_STRENGTH;
-    const stepped = Math.round(n / PATTERN_STRENGTH_STEP) * PATTERN_STRENGTH_STEP;
-    return Math.min(MAX_PATTERN_STRENGTH, Math.max(MIN_PATTERN_STRENGTH, stepped));
+/** A whole level inside a slider's range; anything that is not a number is the default. */
+const toLevel = (level: number, min: number, max: number, fallback: number) =>
+    Number.isFinite(level) ? Math.min(max, Math.max(min, Math.round(level))) : fallback;
+
+/** A strength level from the slider: the nearest level, else the default. */
+export function clampPatternStrength(level: number): number {
+    return toLevel(level, MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_STRENGTH);
 }
 
-/** A level on a slider's stops: a whole step of 5 from 0 to 100. */
-const toStop = (level: number, step: number) => Math.min(100, Math.max(0, Math.round(level / step) * step));
-
-/** A size level from the slider: the nearest stop, else the default. */
+/** A size level from the slider: the nearest level, else the default. */
 export function clampSizeLevel(level: number): PatternSize {
-    return Number.isFinite(level) ? toStop(level, PATTERN_SIZE_STEP) : DEFAULT_PATTERN_SIZE;
+    return toLevel(level, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, DEFAULT_PATTERN_SIZE);
 }
 
-/** A spacing level from the slider: the nearest stop, else the default. */
+/** A spacing level from the slider: the nearest level, else the default. */
 export function clampSpacingLevel(level: number): PatternSpacing {
-    return Number.isFinite(level) ? toStop(level, PATTERN_SPACING_STEP) : DEFAULT_PATTERN_SPACING;
+    return toLevel(level, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, DEFAULT_PATTERN_SPACING);
 }
 
-/** A percent from a setting row: a number, a numeric string or one of the old
+/** A number from a setting row: a number, a numeric string or one of the old
  *  step names; null for anything else. */
-function storedPercent(value: unknown, named: Record<string, number>): number | null {
+function storedNumber(value: unknown, named: Record<string, number> = {}): number | null {
     if (typeof value === 'string' && Object.prototype.hasOwnProperty.call(named, value)) return named[value];
     const n = typeof value === 'number' ? value : Number.parseFloat(String(value ?? ''));
     return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** The size level a setting row holds (`storedPatternSize`), at the nearest stop; else the default. */
-export function patternSizeLevel(value: unknown): PatternSize {
-    const p = storedPercent(value, NAMED_SIZE);
-    return p === null ? DEFAULT_PATTERN_SIZE : clampSizeLevel(DEFAULT_PATTERN_SIZE + 100 * Math.log(p / 100) / Math.log(SIZE_RANGE));
+/** The level whose percent is nearest a stored percent, by ratio: 110 is
+ *  nearer 120 than 100, as a step reads the same at any size. */
+function nearestLevel(percent: number, min: number, max: number, percentOf: (level: number) => number): number {
+    let best = min;
+    for (let level = min + 1; level <= max; level++) {
+        if (Math.abs(Math.log(percent / percentOf(level))) < Math.abs(Math.log(percent / percentOf(best)))) best = level;
+    }
+    return best;
 }
 
-/** The spacing level a setting row holds (`storedPatternSpacing`), at the nearest stop; else the default. */
+/** The strength level a setting row holds (`storedPatternStrength`, 10 to
+ *  100, steps of 5 before the levels), at the nearest level; else the default. */
+export function patternStrengthLevel(value: unknown): number {
+    const n = storedNumber(value);
+    return n === null ? DEFAULT_PATTERN_STRENGTH : clampPatternStrength(n / 10);
+}
+
+/** The size level a setting row holds (`storedPatternSize`), at the nearest level; else the default. */
+export function patternSizeLevel(value: unknown): PatternSize {
+    const p = storedNumber(value, NAMED_SIZE);
+    return p === null ? DEFAULT_PATTERN_SIZE : nearestLevel(p, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, sizePercent);
+}
+
+/** The spacing level a setting row holds (`storedPatternSpacing`), at the nearest level; else the default. */
 export function patternSpacingLevel(value: unknown): PatternSpacing {
-    const p = storedPercent(value, NAMED_SPACING);
-    // 100 was the default before the levels and no stop writes it (the two
-    // beside it hold 97 and 104): it reads as the default it was, so a row
-    // saved at the old default draws what no row draws.
-    if (p === null || p === 100) return DEFAULT_PATTERN_SPACING;
-    return clampSpacingLevel(100 * Math.log(p / CLOSEST_SPACING) / Math.log(SPACING_RANGE));
+    const p = storedNumber(value, NAMED_SPACING);
+    return p === null ? DEFAULT_PATTERN_SPACING : nearestLevel(p, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, spacingPercent);
 }
 
 // ---- The colour choice ---------------------------------------------------------
@@ -618,10 +641,13 @@ export function computeLayout(
     // The dots are texture, not shapes: as many to the same area at every
     // spacing, so a wider one opens room between the shapes, not bare patches.
     // They are what fills the holes, so each looks harder for the emptiest spot.
-    // A spacing is reached one step at a time from the closest: each step moves
-    // what is there apart and adds the dots its extra area needs. So every
-    // spacing holds the one before it, moved apart, and dragging the slider
-    // spreads the same scatter instead of throwing the dots somewhere new.
+    // A spacing is reached a step of 5% at a time from the closest: each step
+    // moves what is there apart and adds the dots its extra area needs. So
+    // every spacing holds the one before it, moved apart, and dragging the
+    // slider spreads the same scatter instead of throwing the dots somewhere
+    // new. The steps are 5% whatever the slider's levels are, so a level draws
+    // what the same percent drew before the levels (the default, 100%, is
+    // reached through 95% as it always was).
     let dots = 0;
     const addDots = () => {
         const want = Math.round(spec.dots * (square / TILE) ** 2);
@@ -632,13 +658,15 @@ export function computeLayout(
     };
     addDots();
     passing?.(MIN_PATTERN_SPACING, placed.map(p => ({ ...p })));
-    for (let step = MIN_PATTERN_SPACING + PATTERN_SPACING_STEP; square < side; step += PATTERN_SPACING_STEP) {
-        const next = Math.min(side, patternSide(step));
+    for (let percent = spacingPercent(MIN_PATTERN_SPACING) + SPACING_GROWTH; square < side; percent += SPACING_GROWTH) {
+        const next = Math.min(side, Math.round(TILE * percent / 100));
         const grow = next / square;
         for (const p of placed) { p.x *= grow; p.y *= grow; }
         square = next;
         addDots();
-        if (square < side) passing?.(step, placed.map(p => ({ ...p })));
+        // A slider level on the way is kept for the run that asks for it.
+        const level = (SPACING_STOPS as readonly number[]).indexOf(percent) + MIN_PATTERN_SPACING;
+        if (square < side && level >= MIN_PATTERN_SPACING) passing?.(level, placed.map(p => ({ ...p })));
     }
     return placed;
 }
@@ -935,13 +963,15 @@ function customImage(
     return image;
 }
 
-/** The spacing a glide draws between stops goes in quarter percents: a quarter
- *  moves a shape at the tile's far edge by about a pixel at the largest size
- *  and 100% interface, too little to read as a step, and a glide that
- *  comes back over the same ground (a wiggle) reuses pictures the browser has
- *  already decoded. Measured in Edge, a new picture every frame took 12 ms a
- *  frame; reused quarter-percent pictures 6 ms, as fast as a page standing still. */
-const FRAME_SPACING_STEP = 0.25;
+/** The spacing a glide draws between two levels goes in fiftieths of a level:
+ *  at the default size and 100% interface a fiftieth moves a shape at the
+ *  tile's far edge by 1.3 px between the default and the level above, and by
+ *  3.5 px between the two widest, less than a frame of the glide moves it; and
+ *  a glide that comes back over the same ground (a wiggle) reuses pictures the
+ *  browser has already decoded. Measured in Edge, a new picture every frame
+ *  took 12 ms a frame; reused pictures 6 ms, as fast as a page standing still.
+ *  A division, not a multiple of 0.02, so a level comes out whole. */
+const FRAMES_PER_SPACING_LEVEL = 50;
 
 /** The frame pictures made lately, by what they draw. Kept apart from the
  *  resting pictures (`images`), which a glide would otherwise push out. */
@@ -966,7 +996,7 @@ export function patternFrame(
             lane: laneVeil(mode, tint, strength, colour, custom),
         };
     }
-    const at = Math.round(inRange(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING) / FRAME_SPACING_STEP) * FRAME_SPACING_STEP;
+    const at = Math.round(inRange(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING) * FRAMES_PER_SPACING_LEVEL) / FRAMES_PER_SPACING_LEVEL;
     const z = inRange(size, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
     const stop = at % PATTERN_SPACING_STEP === 0 && z % PATTERN_SIZE_STEP === 0;
     const tileRem = stop ? patternTileRem(at, z) : Math.round(tileRemOf(sideAt(at), z) * 1000) / 1000;
@@ -975,11 +1005,11 @@ export function patternFrame(
     // picture, as the resting picture does, so a size glide makes one picture
     // per pixel and not one per frame.
     const tilePx = colour.mode !== 'gradient' ? 0 : Math.round(tileRem * rootPx);
-    // The line is drawn with the nearest stop's stroke: it differs from the
-    // exact one by at most 3.5% of its width, and so a size glide, which the
-    // stylesheet scales, keeps one picture between two half-stops instead of
-    // asking for a new one nearly every frame.
-    const lineSize = inRange(Math.round(z / PATTERN_SIZE_STEP) * PATTERN_SIZE_STEP, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
+    // The line is drawn with the nearest quarter level's stroke: it differs
+    // from the exact one by at most 3% of its width, and so a size glide,
+    // which the stylesheet scales, keeps one picture for a quarter of a level
+    // instead of asking for a new one nearly every frame.
+    const lineSize = inRange(Math.round(z * 4) / 4, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
     const colourKey = `${colour.mode}|${colour.mode === 'solid' ? colour.solid : ''}|${colour.mode === 'gradient' ? colour.corners.join() : ''}`;
     const key = `${id}|${ink}|${opacity}|${at}|${lineSize}|${colourKey}|${tilePx}`;
     let image = frames.get(key);

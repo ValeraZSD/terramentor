@@ -139,10 +139,12 @@ const isPatternColour = (v) => {
 /** Your design (src/utils/pagePattern.ts storedCustomDesign): { v: 1, m: [...] },
  *  at most 60 marks, each [shape, x, y, size, turn] and an optional hex colour,
  *  inside the ranges clampCustomMark keeps. The shape is a name the client
- *  checks against its own list; here only its form. */
+ *  checks against its own list; here only its form.
+ *  @param {unknown} v */
 const isCustomDesign = (v) => {
     if (!isPlainObject(v)) return false;
     const o = /** @type {Record<string, unknown>} */ (v);
+    /** @type {(n: unknown, min: number, max: number) => boolean} */
     const num = (n, min, max) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
     return Object.keys(o).every((key) => key === 'v' || key === 'm') && o.v === 1
         && Array.isArray(o.m) && o.m.length <= 60
@@ -209,13 +211,15 @@ export const SETTINGS = {
     app_icon_radius: client('ui', int(0, 50)),
     // The drawing behind a screen's content (src/utils/pagePattern.ts PAGE_PATTERN_IDS).
     page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots', 'custom')),
-    page_pattern_strength: client('ui', int(0, 100)),
+    // Ten times the strength level, 10 to 100 (storedPatternStrength there;
+    // older libraries hold steps of 5 in the same range).
+    page_pattern_strength: client('ui', int(10, 100)),
     // Its size and how close its shapes sit, as the percent of the default a
     // slider level draws (PATTERN_SIZE_PERCENT_RANGE and _SPACING_ there; older
     // libraries hold 75 to 140 and 90 to 125, or the step names
     // small/medium/large and close/normal/wide, which the client reads).
-    page_pattern_size: client('ui', int(59, 476)),
-    page_pattern_spacing: client('ui', int(90, 378)),
+    page_pattern_size: client('ui', int(64, 477)),
+    page_pattern_spacing: client('ui', int(90, 375)),
     // Its colour: { mode: page|solid|gradient, solid: hex, corners: [4 hex] } (clampPatternColour).
     page_pattern_colour: client('ui', json(256, isPatternColour)),
     // Your design, kept while another pattern is chosen (isCustomDesign).

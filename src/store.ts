@@ -32,7 +32,7 @@ import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
     type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, type CustomDesign, DEFAULT_PAGE_PATTERN,
-    clampSizeLevel, clampSpacingLevel, patternSizeLevel, patternSpacingLevel, storedPatternSize, storedPatternSpacing,
+    clampSizeLevel, clampSpacingLevel, patternSizeLevel, patternSpacingLevel, patternStrengthLevel, storedPatternSize, storedPatternSpacing, storedPatternStrength,
     clampCustomDesign, storedCustomDesign, clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame, patternTileCss,
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING,
 } from './utils/pagePattern';
@@ -212,7 +212,8 @@ interface ThemeCache {
     /** The tile's drawn side in rem (Size and Spacing), on `--page-pattern-size`. */
     pagePatternTileRem?: number;
     pagePatternId?: string;
-    pagePatternStrength?: number;
+    /** The row's value, ten times the level (a number in caches written before the levels). */
+    pagePatternStrength?: string | number;
     /** Size and Spacing as their rows hold them (the percent drawn); an older
      *  cache holds the same, or a step name. */
     pagePatternSize?: number | string;
@@ -268,7 +269,7 @@ let pagePatternPref: {
     const cache = readThemeCache();
     return {
         id: isPagePatternId(cache.pagePatternId) ? cache.pagePatternId : DEFAULT_PAGE_PATTERN,
-        strength: clampPatternStrength(cache.pagePatternStrength),
+        strength: patternStrengthLevel(cache.pagePatternStrength),
         size: patternSizeLevel(cache.pagePatternSize),
         spacing: patternSpacingLevel(cache.pagePatternSpacing),
         colour: clampPatternColour(cache.pagePatternColour),
@@ -436,7 +437,7 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
         otherPageVeilLane: choice === 'system' ? laneVeil(other, tint, strength, colour, drawn) : undefined,
         pagePatternTileRem: tileRem,
         pagePatternId: id,
-        pagePatternStrength: strength,
+        pagePatternStrength: storedPatternStrength(strength),
         pagePatternSize: storedPatternSize(size),
         pagePatternSpacing: storedPatternSpacing(spacing),
         pagePatternColour: colour,
@@ -1919,7 +1920,7 @@ export const useStore = create<AppState>((set, get) => ({
         paint(value, Number.isFinite(strength) ? strength : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
         if (value === before) return;
-        await saveSetting(get, 'page_pattern_strength', String(value), before, value, paint);
+        await saveSetting(get, 'page_pattern_strength', storedPatternStrength(value), before, value, paint);
     },
 
     setPatternSize: async (size) => {
@@ -2138,7 +2139,7 @@ export const useStore = create<AppState>((set, get) => ({
             const uiScale = clampUiScale(settings.ui_scale ?? DEFAULT_UI_SCALE);
             // Unknown (a pattern a later build added) is no pattern, never a guess.
             const pagePattern = isPagePatternId(settings.page_pattern) ? settings.page_pattern : DEFAULT_PAGE_PATTERN;
-            const patternStrength = clampPatternStrength(settings.page_pattern_strength);
+            const patternStrength = patternStrengthLevel(settings.page_pattern_strength);
             const patternSize = patternSizeLevel(settings.page_pattern_size);
             const patternSpacing = patternSpacingLevel(settings.page_pattern_spacing);
             const patternColour = clampPatternColour(settings.page_pattern_colour);

@@ -80,7 +80,7 @@ try {
             'MIN_PATTERN_SIZE', 'MAX_PATTERN_SIZE', 'PATTERN_SIZE_STEP', 'DEFAULT_PATTERN_SIZE',
             'MIN_PATTERN_SPACING', 'MAX_PATTERN_SPACING', 'PATTERN_SPACING_STEP', 'DEFAULT_PATTERN_SPACING',
             'patternSide', 'patternTileRem', 'patternStroke', 'clampSizeLevel', 'clampSpacingLevel', 'patternSizeLevel', 'patternSpacingLevel',
-            'storedPatternSize', 'storedPatternSpacing', 'PATTERN_SIZE_PERCENT_RANGE', 'PATTERN_SPACING_PERCENT_RANGE',
+            'storedPatternSize', 'storedPatternSpacing', 'storedPatternStrength', 'patternStrengthLevel', 'PATTERN_SIZE_PERCENT_RANGE', 'PATTERN_SPACING_PERCENT_RANGE',
             'EMPTY_CUSTOM_DESIGN', 'MAX_CUSTOM_MARKS', 'CUSTOM_SIZE_MIN', 'CUSTOM_SIZE_MAX', 'CUSTOM_BLEED', 'CUSTOM_SHAPE_GROUPS', 'CUSTOM_SHAPE_NAMES',
             'isCustomShape', 'clampCustomDesign', 'storedCustomDesign', 'customDesignSvg', 'customCardImage',
             'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil', 'patternFrame', 'PATTERN_STRENGTH_STEP', 'patternTileCss'],
@@ -95,24 +95,26 @@ const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, compute
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
     patternSide, patternTileRem, patternStroke, clampSizeLevel, clampSpacingLevel, patternSizeLevel, patternSpacingLevel,
-    storedPatternSize, storedPatternSpacing, PATTERN_SIZE_PERCENT_RANGE, PATTERN_SPACING_PERCENT_RANGE,
+    storedPatternSize, storedPatternSpacing, storedPatternStrength, patternStrengthLevel, PATTERN_SIZE_PERCENT_RANGE, PATTERN_SPACING_PERCENT_RANGE,
     EMPTY_CUSTOM_DESIGN, MAX_CUSTOM_MARKS, CUSTOM_SIZE_MIN, CUSTOM_SIZE_MAX, CUSTOM_BLEED, CUSTOM_SHAPE_GROUPS, CUSTOM_SHAPE_NAMES,
     isCustomShape, clampCustomDesign, storedCustomDesign, customDesignSvg, customCardImage,
     DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil, patternFrame, PATTERN_STRENGTH_STEP, patternTileCss } = mod;
-// Size and Spacing are sliders from 0 to 100: every stop each can rest on,
+// Size and Spacing are levels from 1 to 10: every level each can rest on,
 // listed from the slider's own ends and step.
 const stops = (min, max, step) => Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
 const PATTERN_SIZES = stops(MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP);
 const PATTERN_SPACINGS = stops(MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP);
 // What a level draws, defined here from what the sliders promise, not read
-// from the module. A size level draws the whole tile at 8^((level - 25) / 100)
-// of the default drawing: 25 is the default, every step of 5 is the same 11%
-// larger, and 100 is 476%, over three times the 140% the slider used to stop
-// at. A spacing level spreads the shapes over 90% x 4.2^(level / 100) of TILE:
-// 0 is the closest every pattern still fits (the old Closer), and 100 is 378%,
-// three times the old 125% end.
-const SCALE = (size) => 8 ** ((size - 25) / 100);
-const SPREAD = (spacing) => 0.9 * 4.2 ** (spacing / 100);
+// from the module. A size level draws the whole tile at 1.25^(level - 3) of the
+// default drawing: 3 is the default (100%, as before the levels), every level
+// is the same quarter larger, and 10 is 477%, over three times the 140% the
+// slider used to stop at. A spacing level spreads the shapes over a share of
+// TILE: 1 is 90%, the closest every pattern still fits (the old Closer), 2 is
+// the default, 100%, and the rest about 18% apart to 375%, three times the old
+// 125% end, each a whole 5% (the layout grows in steps of 5%).
+const SCALE = (size) => 1.25 ** (size - 3);
+const SPREADS = [0.9, 1, 1.2, 1.4, 1.65, 1.95, 2.3, 2.7, 3.2, 3.75];
+const SPREAD = (spacing) => SPREADS[spacing - 1];
 const SIDE = (spacing) => Math.round(TILE * SPREAD(spacing));
 const { themeRamp } = await import(pathToFileURL(join(root, 'src/utils/themeRamp.ts')).href);
 // The icon outlines, read from their own file: each outline as it reads inside
@@ -197,8 +199,9 @@ const MAX_HOLE = 30;
 for (const id of ICON_PATTERNS) layoutPattern(id, MAX_PATTERN_SPACING);
 // The layouts the full count gives: `room` skips shapes and stops early only
 // where the answer cannot change. Pinned after a run that counted every
-// shape against every spot (11 Dec 2026: 8 patterns at 21 levels, none
-// different); a change to the layouts on purpose sets a new digest.
+// shape against every spot (11 Dec 2026: 8 patterns at 10 levels, none
+// different; levels 1 and 2 also equal to the 90% and 100% layouts drawn
+// before the levels); a change to the layouts on purpose sets a new digest.
 {
     const hash = createHash('sha256');
     for (const id of [...ICON_PATTERNS].sort()) {
@@ -206,7 +209,7 @@ for (const id of ICON_PATTERNS) layoutPattern(id, MAX_PATTERN_SPACING);
     }
     const digest = hash.digest('hex');
     ok('every pattern\'s layout at every spacing is the one the full count gives',
-        digest === '0ac51d0714e90d65391e68947b4f2a38be708ae2839700e03d14166fadf6bbc5', `digest ${digest}`);
+        digest === '13e3b6642832aaa5fa2b04758e4864bd8e74894915f54dd5f475be35d944ad36', `digest ${digest}`);
 }
 
 for (const id of ICON_PATTERNS) {
@@ -300,17 +303,18 @@ for (const id of ICON_PATTERNS) {
     const sides = PATTERN_SPACINGS.filter((s) => patternSide(s) !== SIDE(s));
     ok('size · a spacing spreads the shapes over its share of TILE', sides.length === 0,
         sides.map((s) => `${s}: ${patternSide(s)} vs ${SIDE(s)}`).join('; '));
-    ok('size · both sliders run from 0 to 100 in steps of 5, each default on a stop',
-        MIN_PATTERN_SIZE === 0 && MAX_PATTERN_SIZE === 100 && PATTERN_SIZE_STEP === 5
-        && MIN_PATTERN_SPACING === 0 && MAX_PATTERN_SPACING === 100 && PATTERN_SPACING_STEP === 5
-        && PATTERN_SIZES.includes(DEFAULT_PATTERN_SIZE) && PATTERN_SPACINGS.includes(DEFAULT_PATTERN_SPACING),
-        `size ${MIN_PATTERN_SIZE}-${MAX_PATTERN_SIZE} by ${PATTERN_SIZE_STEP}, spacing ${MIN_PATTERN_SPACING}-${MAX_PATTERN_SPACING} by ${PATTERN_SPACING_STEP}`);
-    // The defaults draw what the page drew before the levels, within 5%: a
-    // unit to a pixel, on a square near TILE.
+    ok('size · all three sliders run from 1 to 10 in whole levels, each default on a level',
+        [[MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP], [MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP],
+            [MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP]].every(([lo, hi, step]) => lo === 1 && hi === 10 && step === 1)
+        && PATTERN_SIZES.includes(DEFAULT_PATTERN_SIZE) && PATTERN_SPACINGS.includes(DEFAULT_PATTERN_SPACING)
+        && Number.isInteger(DEFAULT_PATTERN_STRENGTH) && DEFAULT_PATTERN_STRENGTH >= 1 && DEFAULT_PATTERN_STRENGTH <= 10,
+        `size ${MIN_PATTERN_SIZE}-${MAX_PATTERN_SIZE} by ${PATTERN_SIZE_STEP}, spacing ${MIN_PATTERN_SPACING}-${MAX_PATTERN_SPACING} by ${PATTERN_SPACING_STEP}, strength ${MIN_PATTERN_STRENGTH}-${MAX_PATTERN_STRENGTH} by ${PATTERN_STRENGTH_STEP}`);
+    // The defaults draw exactly what the page drew before the levels: a unit
+    // to a pixel, on TILE itself, so a page nobody has tuned does not change.
     const restSide = patternSide(DEFAULT_PATTERN_SPACING);
     const restTile = patternTileRem(DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE) * 16;
-    ok('size · the defaults draw a unit to a pixel, on a square within 5% of TILE',
-        Math.abs(restTile - restSide) < 0.1 && Math.abs(restSide / TILE - 1) <= 0.05,
+    ok('size · the defaults draw what they always drew: a unit to a pixel, on TILE',
+        Math.abs(restTile - restSide) < 0.1 && restSide === TILE,
         `${restTile.toFixed(1)} px for a ${restSide}-unit square`);
     // The largest size and spacing are at least three times the ends the
     // sliders had before (140% and 125%); the smallest are no larger than the
@@ -339,9 +343,9 @@ for (const id of ICON_PATTERNS) {
     ok('size · a larger drawing never draws a thinner line, and the smallest keeps two thirds of the default\'s',
         lines.every((l, i) => i === 0 || l.line >= lines[i - 1].line * 0.99) && lines[0].line >= 2 / 3,
         lines.map((l) => `${l.z}: ${(l.line * 100).toFixed(0)}%`).join(', '));
-    ok('size · a level off the track lands on the nearest stop, one that is no number on the default',
-        clampSizeLevel(-5) === 0 && clampSizeLevel(999) === 100 && clampSizeLevel(37) === 35 && clampSizeLevel(38) === 40
-        && clampSizeLevel(NaN) === DEFAULT_PATTERN_SIZE && clampSpacingLevel(Infinity) === DEFAULT_PATTERN_SPACING && clampSpacingLevel(12.4) === 10,
+    ok('size · a level off the track lands on the nearest level, one that is no number on the default',
+        clampSizeLevel(-5) === 1 && clampSizeLevel(999) === 10 && clampSizeLevel(3.4) === 3 && clampSizeLevel(3.6) === 4
+        && clampSizeLevel(NaN) === DEFAULT_PATTERN_SIZE && clampSpacingLevel(Infinity) === DEFAULT_PATTERN_SPACING && clampSpacingLevel(2.4) === 2,
         'clampSizeLevel() / clampSpacingLevel()');
     // The row keeps the percent a level draws, so a row means one drawing to
     // every version: each stop is saved as its whole percent and read back as
@@ -354,13 +358,13 @@ for (const id of ICON_PATTERNS) {
     ];
     ok('size · every stop is saved as the percent it draws and read back as itself', roundTrip.length === 0, roundTrip.slice(0, 4).join('; '));
     // A row saved before the levels holds a percent (75 to 140, 90 to 125) or
-    // a step name, and reads as the stop whose drawing is nearest; the old
-    // default (100, "medium", "normal") reads as the default, as no row does.
-    ok('size · a row saved at the old default reads as the default, never the stop beside it',
+    // a step name, and reads as the level whose drawing is nearest; the old
+    // default (100, "medium", "normal") is the default, which saves it still.
+    ok('size · a row saved at the old default reads as the default, and the default saves that row',
         ['100', 100, 'medium'].every((v) => patternSizeLevel(v) === DEFAULT_PATTERN_SIZE)
         && ['100', 100, 'normal'].every((v) => patternSpacingLevel(v) === DEFAULT_PATTERN_SPACING)
-        && !PATTERN_SPACINGS.some((sp) => storedPatternSpacing(sp) === '100'),
-        `spacing 100 reads as ${patternSpacingLevel('100')}, the default is ${DEFAULT_PATTERN_SPACING}`);
+        && storedPatternSize(DEFAULT_PATTERN_SIZE) === '100' && storedPatternSpacing(DEFAULT_PATTERN_SPACING) === '100',
+        `spacing 100 reads as ${patternSpacingLevel('100')}, the default is ${DEFAULT_PATTERN_SPACING} and saves ${storedPatternSpacing(DEFAULT_PATTERN_SPACING)}`);
     const nearest = (want, levels, pct) => levels.reduce((best, l) => (Math.abs(Math.log(pct(l) / want)) < Math.abs(Math.log(pct(best) / want)) ? l : best));
     const older = [
         ...stops(75, 140, 5).map((pc) => [String(pc), pc, 'size']), ['small', 75, 'size'], ['medium', 100, 'size'], ['large', 140, 'size'],
@@ -554,20 +558,35 @@ ok('control · a # survives the trip through the data URL', (() => {
     ok(`gradient · the picture is under ${MAX_URL / 1000} KB`, largest <= MAX_URL, `${largest} characters`);
 }
 
-// Strength is a whole step inside the range, whatever is stored.
+// Strength is a whole level inside the range, whatever is asked or stored.
+// The row holds ten times the level (10 to 100), what it held before the
+// levels, when it moved in steps of 5: an old row reads as the level nearest,
+// and every level draws the opacity its row drew then (10 x level).
 ok('strength · out-of-range and junk values land inside the range',
     clampPatternStrength(0) === MIN_PATTERN_STRENGTH && clampPatternStrength(999) === MAX_PATTERN_STRENGTH
-    && clampPatternStrength('abc') === DEFAULT_PATTERN_STRENGTH && clampPatternStrength(52) === 50 && clampPatternStrength('70') === 70,
+    && clampPatternStrength(NaN) === DEFAULT_PATTERN_STRENGTH && clampPatternStrength(5.2) === 5 && clampPatternStrength(6.6) === 7,
     'clampPatternStrength()');
+ok('strength · each level is saved as ten times itself and read back as itself; older rows read as the nearest level',
+    stops(MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP).every((l) => storedPatternStrength(l) === String(l * 10) && patternStrengthLevel(storedPatternStrength(l)) === l)
+    && patternStrengthLevel('50') === 5 && patternStrengthLevel('55') === 6 && patternStrengthLevel(45) === 5 && patternStrengthLevel('10') === 1
+    && [null, undefined, '', 'abc', '0', '-20', {}].every((v) => patternStrengthLevel(v) === DEFAULT_PATTERN_STRENGTH),
+    'storedPatternStrength() / patternStrengthLevel()');
+{
+    // The opacities before the levels: 10 to 100 over [0.1, 0.42] light and [0.08, 0.3] dark.
+    const before = (mode, row) => { const [lo, hi] = mode === 'dark' ? [0.08, 0.3] : [0.1, 0.42]; return Math.round((lo + (row - 10) / 90 * (hi - lo)) * 100) / 100; };
+    const bad = stops(MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP).flatMap((l) => ['light', 'dark']
+        .filter((mode) => patternInk(mode, '#bbf7d0', l).opacity !== before(mode, l * 10)).map((mode) => `${mode} ${l}: ${patternInk(mode, '#bbf7d0', l).opacity} vs ${before(mode, l * 10)}`));
+    ok('strength · every level draws the opacity its row drew before the levels', bad.length === 0, bad.join('; '));
+}
 // The veils are worked out for the opacity the SVG draws, not a nearby one:
 // the ink's opacity is already what the SVG writes, at every strength.
 {
     const bad = [];
     for (const mode of ['light', 'dark']) {
-        for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += 5) {
+        for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += PATTERN_STRENGTH_STEP) {
             const { ink, opacity } = patternInk(mode, '#fde68a', s);
             const written = Number(/<g fill="none"[^>]* opacity="([\d.]+)"/.exec(patternSvg('leaves', ink, opacity))?.[1]);
-            if (written !== opacity) bad.push(`${mode} ${s}%: ink ${opacity}, SVG ${written}`);
+            if (written !== opacity) bad.push(`${mode} ${s}: ink ${opacity}, SVG ${written}`);
         }
     }
     ok('strength · the opacity the veils are worked out for is the one the SVG draws', bad.length === 0, bad.slice(0, 3).join('; '));
@@ -605,12 +624,12 @@ for (const tint of TINTS) {
         // A canvas with no room beside its column (a phone) lays one even veil
         // over everything, as light as the text allows at that strength.
         const bad = [];
-        for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += 5) {
+        for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += PATTERN_STRENGTH_STEP) {
             const v = narrowVeil(mode, tint, s);
             const p = patternInk(mode, tint, s);
             const under = ratio(muted, mix(mix(page, hexToRgb(p.ink), p.opacity), page, v));
             const fine = plain < 4.5 ? under >= plain * 0.97 : under >= 4.5;
-            if (!fine || v < NARROW_VEIL_FLOOR || v > LANE_VEIL[mode]) bad.push(`${s}%: veil ${v}, ${under.toFixed(2)}:1`);
+            if (!fine || v < NARROW_VEIL_FLOOR || v > LANE_VEIL[mode]) bad.push(`${s}: veil ${v}, ${under.toFixed(2)}:1`);
         }
         ok(`${mode} · ${tint} · muted text under the narrow-screen veil stays readable at every strength`, bad.length === 0, bad.join('; '));
         // And the drawing is there to see at the weakest strength: not a
@@ -652,7 +671,7 @@ for (const tint of TINTS) {
                     const [tl, tr, br, bl] = colour.corners.map(hexToRgb);
                     for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) inks.push(mix(mix(tl, tr, i / N), mix(bl, br, i / N), j / N));
                 }
-                for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += 10) {
+                for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += PATTERN_STRENGTH_STEP) {
                     const { opacity } = patternInk(mode, tint, s);
                     for (const [where, v] of [['column', laneVeil(mode, tint, s, colour)], ['narrow', narrowVeil(mode, tint, s, colour)]]) {
                         const worst = Math.min(...inks.map((ink) => ratio(muted, mix(mix(page, ink, opacity), page, v))));
@@ -674,7 +693,7 @@ for (const tint of TINTS) {
         const one = { mode: 'solid', solid: middle, corners: DEFAULT_PATTERN_COLOUR.corners };
         for (const tint of TINTS) {
             for (const mode of ['light', 'dark']) {
-                for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += 10) {
+                for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += PATTERN_STRENGTH_STEP) {
                     if (narrowVeil(mode, tint, s, blend) < narrowVeil(mode, tint, s, one)) under.push(`${a}-${b} ${mode} ${tint} ${s}% narrow`);
                     if (laneVeil(mode, tint, s, blend) < laneVeil(mode, tint, s, one)) under.push(`${a}-${b} ${mode} ${tint} ${s}% column`);
                 }
@@ -696,10 +715,11 @@ const accepts = (key, v) => { try { SETTINGS[key].validate(v); return true; } ca
 ok('schema · page_pattern takes exactly the patterns the app has',
     PAGE_PATTERN_IDS.every((id) => accepts('page_pattern', id)) && !accepts('page_pattern', 'bogus') && !accepts('page_pattern', ''),
     `validator and PAGE_PATTERN_IDS disagree`);
-ok('schema · page_pattern_strength takes the slider\'s range and nothing past it',
-    accepts('page_pattern_strength', String(MIN_PATTERN_STRENGTH)) && accepts('page_pattern_strength', String(MAX_PATTERN_STRENGTH))
-    && !accepts('page_pattern_strength', String(MIN_PATTERN_STRENGTH - 1)) && !accepts('page_pattern_strength', String(MAX_PATTERN_STRENGTH + 1)),
-    'validator range and MIN/MAX_PATTERN_STRENGTH disagree');
+ok('schema · page_pattern_strength takes every level\'s row and older rows, and nothing past them',
+    stops(MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP).every((l) => accepts('page_pattern_strength', storedPatternStrength(l)))
+    && stops(10, 100, 5).every((row) => accepts('page_pattern_strength', String(row)))
+    && !accepts('page_pattern_strength', '9') && !accepts('page_pattern_strength', '101') && !accepts('page_pattern_strength', 'strong'),
+    'validator range and storedPatternStrength disagree');
 ok('schema · both rows are client-writable and kept per device like the interface size',
     SETTINGS.page_pattern?.writable === 'client' && SETTINGS.page_pattern_strength?.writable === 'client'
     && settingScope('page_pattern') === settingScope('ui_scale') && settingScope('page_pattern_strength') === settingScope('ui_scale'),
@@ -812,7 +832,7 @@ ok('schema · size, spacing, colour and your design are client-writable and kept
     const { ink, opacity } = patternInk('light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH);
     ok('design · the page draws it in the page\'s shade at the strength\'s opacity, and an empty design draws nothing',
         decoded === customDesignSvg(back, ink, opacity).replace(/"/g, "'").replace(/\s+/g, ' ')
-        && pagePatternImage('custom', 'light', '#bbf7d0', 50, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, EMPTY_CUSTOM_DESIGN) === null,
+        && pagePatternImage('custom', 'light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, EMPTY_CUSTOM_DESIGN) === null,
         decoded.slice(0, 120) || 'not a url("data:image/svg+xml,...") value');
 
     // The fullest design: as many marks as it may hold, as many different
@@ -869,9 +889,9 @@ ok('schema · size, spacing, colour and your design are client-writable and kept
         }
     }
     ok('design · the veils read past every colour the design draws in', veilBad.length === 0, veilBad.join('; '));
-    const frame = patternFrame('custom', 'dark', '#bbf7d0', 50, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back);
+    const frame = patternFrame('custom', 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back);
     ok('design · a glide frame at a stop is the resting picture and veils',
-        frame.image === pagePatternImage('custom', 'dark', '#bbf7d0', 50, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back)
+        frame.image === pagePatternImage('custom', 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back)
         && frame.narrow === narrowVeil('dark', '#bbf7d0', 50, DEFAULT_PATTERN_COLOUR, back) && frame.lane === laneVeil('dark', '#bbf7d0', 50, DEFAULT_PATTERN_COLOUR, back),
         'patternFrame(custom) and the page at rest disagree');
 }
@@ -1102,7 +1122,7 @@ ok('store · Higher contrast paints and caches no pattern',
     for (const id of ['leaves', 'dots']) {
         for (const colour of COLOURS) {
             for (const mode of ['light', 'dark']) {
-                for (const [strength, spacing, size] of [[MIN_PATTERN_STRENGTH, MIN_PATTERN_SPACING, MIN_PATTERN_SIZE], [55, 45, 65], [MAX_PATTERN_STRENGTH, MAX_PATTERN_SPACING, MAX_PATTERN_SIZE]]) {
+                for (const [strength, spacing, size] of [[MIN_PATTERN_STRENGTH, MIN_PATTERN_SPACING, MIN_PATTERN_SIZE], [6, 5, 7], [MAX_PATTERN_STRENGTH, MAX_PATTERN_SPACING, MAX_PATTERN_SIZE]]) {
                     const f = patternFrame(id, mode, '#bbf7d0', strength, spacing, size, colour, 16);
                     const at = `${id} ${colour.mode} ${mode} ${strength}/${spacing}/${size}`;
                     if (f.image !== pagePatternImage(id, mode, '#bbf7d0', strength, spacing, size, colour, 16)) off.push(`${at}: picture`);
@@ -1117,7 +1137,7 @@ ok('store · Higher contrast paints and caches no pattern',
 
     // The tile grows steadily with spacing and with size, the ink with strength.
     const sweep = (min, max, n = 140) => Array.from({ length: n + 1 }, (_, i) => min + (max - min) * i / n);
-    const tile = (spacing, size) => patternFrame('leaves', 'dark', '#bbf7d0', 50, spacing, size, DEFAULT_PATTERN_COLOUR, 16).tileRem;
+    const tile = (spacing, size) => patternFrame('leaves', 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, spacing, size, DEFAULT_PATTERN_COLOUR, 16).tileRem;
     const rising = (xs) => xs.every((x, i) => i === 0 || x >= xs[i - 1]);
     const bySpacing = sweep(MIN_PATTERN_SPACING, MAX_PATTERN_SPACING).map((v) => tile(v, DEFAULT_PATTERN_SIZE));
     const bySize = sweep(MIN_PATTERN_SIZE, MAX_PATTERN_SIZE).map((v) => tile(DEFAULT_PATTERN_SPACING, v));
@@ -1139,19 +1159,30 @@ ok('store · Higher contrast paints and caches no pattern',
         rising(inks) && new Set(inks).size > STRENGTHS.length && Math.max(...inks.slice(1).map((x, i) => x - inks[i])) <= 0.011,
         `${inks.length} frames, ${new Set(inks).size} opacities, from ${inks[0]} to ${inks.at(-1)}`);
 
-    // Between two spacings the shapes slide: just past a stop every mark sits
-    // where the stop drew it, just before the next one where that one does, and
-    // only dots come or go (fading), never an icon.
-    const near = (a, b) => a.length === b.length && a.every(([x, y], i) => Math.hypot(x - b[i][0], y - b[i][1]) < 0.6);
+    // Between two spacings the shapes slide: one glide step past a level every
+    // mark is where the level drew it, moved apart in proportion to the side
+    // that step draws, one step before the next level likewise from where that
+    // one draws it, and only dots come or go (fading), never an icon. A glide
+    // step is a fiftieth of a level (FRAMES_PER_SPACING_LEVEL). The shapes
+    // themselves are compared, not the copies one tile over: a shape near an
+    // edge takes a copy across it once the square has grown enough for its ink
+    // to cross, which is the seam kept whole, not a shape moving.
+    const STEP = 1 / 50;
+    const own = (marks, side) => marks.filter(([x, y]) => x >= 0 && x < side && y >= 0 && y < side);
+    const near = (a, b, k, side) => {
+        const drawn = own(a, side * k), was = own(b, side);
+        return drawn.length === was.length && drawn.every(([x, y], i) => Math.hypot(x - was[i][0] * k, y - was[i][1] * k) < 0.6);
+    };
     const jumps = [];
     for (const id of ICON_PATTERNS) {
         for (let lo = MIN_PATTERN_SPACING; lo < MAX_PATTERN_SPACING; lo += PATTERN_SPACING_STEP) {
             const hi = lo + PATTERN_SPACING_STEP;
-            const svgAt = (v) => frameSvg(id, 'dark', '#bbf7d0', 50, v, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16);
+            const svgAt = (v) => frameSvg(id, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, v, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16);
             const full = (svg) => marksOf(svg.replace(/<[^>]* opacity="0?\.\d+"\/>/g, ''));
-            const startMarks = full(svgAt(lo + 0.01)), endMarks = marksOf(svgAt(hi - 0.01));
-            if (!near(startMarks, marksOf(patternSvg(id, INK, 0.3, lo)))) jumps.push(`${id} ${lo}→: leaves ${lo} with a jump`);
-            if (!near(endMarks, marksOf(patternSvg(id, INK, 0.3, hi)))) jumps.push(`${id} →${hi}: arrives at ${hi} with a jump`);
+            const startMarks = full(svgAt(lo + STEP)), endMarks = marksOf(svgAt(hi - STEP));
+            const sideAt = (v) => SIDE(lo) + (v - lo) * (SIDE(hi) - SIDE(lo));
+            if (!near(startMarks, marksOf(patternSvg(id, INK, 0.3, lo)), sideAt(lo + STEP) / SIDE(lo), SIDE(lo))) jumps.push(`${id} ${lo}→: leaves ${lo} with a jump`);
+            if (!near(endMarks, marksOf(patternSvg(id, INK, 0.3, hi)), sideAt(hi - STEP) / SIDE(hi), SIDE(hi))) jumps.push(`${id} →${hi}: arrives at ${hi} with a jump`);
             const fading = [...svgAt(lo + PATTERN_SPACING_STEP / 2).matchAll(/<(\w+)[^>]* opacity="0?\.\d+"\/>/g)].map((m) => m[1]);
             if (fading.some((tag) => tag !== 'circle')) jumps.push(`${id} ${lo}-${hi}: an icon fades instead of a dot`);
         }
