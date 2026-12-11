@@ -452,8 +452,8 @@ export default function ColorField({
     // the end of the palette, a tall swatch that read as a seventeenth chip.)
     // It is an ordinary outlined button with a small square of the colour
     // picked, the one the editor's own colour switch draws: a whole button
-    // FILLED with the colour put black ink on a mid blue, which read poorly
-    // and looked like nothing else in the app.
+    // FILLED with the colour puts black ink on a mid blue, which reads poorly
+    // and looks like nothing else in the app.
     const pipette = (
         <label
             className={cx(
@@ -486,8 +486,8 @@ export default function ColorField({
     // The field and the eyedropper share their box's width: beside the palette
     // they are its last column, one per chip row; on their own line they are
     // two halves of the palette's width, split where its chips split. So no
-    // edge of the block stops short of another (the field used to be its own
-    // `w-36`, which left the eyedropper hanging under the chips).
+    // edge of the block stops short of another: a field of its own fixed width
+    // would leave the eyedropper hanging under the chips.
     const field = (
         <input
             type="text"
@@ -520,8 +520,8 @@ export default function ColorField({
     );
 
     // The sentence is the block's last line in both shapes: under the field
-    // inside the value column it made that column taller than the two chip rows
-    // beside it, and left a strip under the chips.
+    // inside the value column it would make that column taller than the two
+    // chip rows beside it, and leave a strip under the chips.
     const sentence = (
         <p className={cx(
             'mt-1.5 text-sm',
