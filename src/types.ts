@@ -2763,8 +2763,18 @@ export interface ReleaseNote {
     items: string[];
     /** Lines not kept. */
     more: number;
+    /** Lines the release build marked as not news for a learner (build,
+     *  tests, tooling): counted, never listed. Absent in an older answer. */
+    technical?: number;
     /** Library bumps, counted rather than listed. */
     libraries: number;
+    /** Per line of `items`: `big` is always shown, `small` folds under a
+     *  count. Absent when the release does not size its lines: then every
+     *  line is shown. */
+    sizes?: Array<'big' | 'small'>;
+    /** The headline and lines per interface language code, when the release
+     *  carries them (`en` may reword the English); absent means English only. */
+    local?: Record<string, { title: string | null; items: string[] }>;
 }
 
 export interface ReleaseNotes {

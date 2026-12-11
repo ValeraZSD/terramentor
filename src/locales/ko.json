@@ -160,6 +160,8 @@
   "{{count}} regions unnamed_other": "이름 없는 영역 {{count}}개",
   "{{count}} reports_other": "신고 {{count}}건",
   "{{count}} slides_other": "슬라이드 {{count}}장",
+  "{{count}} smaller change_other": "작은 변경 사항 {{count}}건",
+  "{{count}} technical change on GitHub_other": "GitHub의 기술적 변경 사항 {{count}}건",
   "{{count}} terms added to your daily review_other": "용어 {{count}}개가 일일 복습에 추가되었어요",
   "{{count}} to revisit_other": "다시 볼 답변 {{count}}개",
   "{{count}} topics did not match — see the list._other": "주제 {{count}}개가 일치하지 않았어요 — 목록을 확인해 주세요.",
