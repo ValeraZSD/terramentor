@@ -274,6 +274,13 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
         d.savedVersion = row.version;
         return row;
     };
+    // An instrument's newest saved version, the one `read` gives, and a
+    // version's last verdict (null: never checked).
+    const newestOf = (uuid) => db.prepare('SELECT * FROM instruments WHERE project_id = ? AND instrument_uuid = ? ORDER BY id DESC LIMIT 1').get(projectId, uuid);
+    const lastPassed = (id) => {
+        const last = db.prepare('SELECT passed FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1').get(id);
+        return last ? last.passed === 1 : null;
+    };
     const atRequests = (d, args, count) => {
         const rng = seededRng(randomBytes(8).toString('hex'));
         return Array.from({ length: count }, () => ({
@@ -352,6 +359,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             const out = [];
             const drawn = [];
             for (const theme of ['light', 'dark']) {
+                // A cancel during the light picture draws no dark one.
+                signal?.throwIfAborted();
                 const [r] = await run.render(instrumentOf(d), [at], { theme, widthPx: CHECK.widthPx });
                 if (r.error) return `The item could not be drawn: ${r.error.message}`;
                 if (r.png) drawn.push({ mime: 'image/png', base64: Buffer.from(r.png).toString('base64'), theme });
@@ -385,6 +394,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             let full;
             try {
                 const free = await run.check(instrumentOf(d));
+                // A cancel during the free checks starts no model check.
+                signal?.throwIfAborted();
                 full = free.passed ? await modelChecks(d, free) : await runModelChecks(instrumentOf(d), free, {});
                 // A check that could not run for want of a model (none on the
                 // Checks job sees pictures) gave no verdict either.
@@ -420,8 +431,18 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             }
             d.passed = full.passed;
             const entry = saved.find((s) => s.instrument === row.instrument_uuid);
-            const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits, ...(unrecorded ? { unrecorded } : {}) };
-            if (entry) { delete entry.unrecorded; Object.assign(entry, info); } else saved.push(info);
+            // An older version checked again (saveInstrument found its row)
+            // has its report on it, above; the instrument still ends on its
+            // newest version, with that version's own verdict.
+            const newest = newestOf(row.instrument_uuid) ?? row;
+            const onNewest = newest.id === row.id;
+            const info = onNewest
+                ? { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits, ...(unrecorded ? { unrecorded } : {}) }
+                : { name: entry?.name ?? d.name, instrument: newest.instrument_uuid, version: newest.version, kind: newest.kind, passed: lastPassed(newest.id), submits: Math.max(entry?.submits ?? 0, d.submits) };
+            if (entry) {
+                if (onNewest || entry.version !== newest.version) delete entry.unrecorded;
+                Object.assign(entry, info);
+            } else saved.push(info);
             emit({ instrument: info });
             return afterReport(full, `Saved as instrument ${row.instrument_uuid} (submit ${d.submits} of ${limits.submitsPerInstrument}).${unrecorded ? ` ${unrecorded}` : ''}`);
         },
@@ -456,7 +477,9 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
         // Every draft not saved as it stands is saved now, unchecked.
         for (const d of drafts.values()) {
             const v = versionOf(d);
-            if (!v || v === d.savedVersion) continue;
+            // No version (a manifest too deep to hash) is not a saved one: the
+            // save below refuses it, and the draft is listed unsaved, with why.
+            if (v && v === d.savedVersion) continue;
             try {
                 // A draft edited after its submit ends as the new version,
                 // unchecked, unless that version was checked already (another
@@ -466,11 +489,10 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 // (saveInstrument): the instrument still ends on its newest
                 // version, the one `read` gives, and an entry already on that
                 // one stays as it is.
-                const newest = db.prepare('SELECT * FROM instruments WHERE project_id = ? AND instrument_uuid = ? ORDER BY id DESC LIMIT 1').get(projectId, row.instrument_uuid) ?? row;
+                const newest = newestOf(row.instrument_uuid) ?? row;
                 const entry = saved.find((s) => s.instrument === row.instrument_uuid);
                 if (entry && entry.version === newest.version) continue;
-                const last = db.prepare('SELECT passed FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1').get(newest.id);
-                const info = { name: d.name, instrument: newest.instrument_uuid, version: newest.version, kind: newest.kind, passed: last ? last.passed === 1 : null, submits: Math.max(d.submits, submitted.get(row.instrument_uuid) ?? 0) };
+                const info = { name: d.name, instrument: newest.instrument_uuid, version: newest.version, kind: newest.kind, passed: lastPassed(newest.id), submits: Math.max(d.submits, submitted.get(row.instrument_uuid) ?? 0) };
                 // A warning about an earlier version's report is not about this one.
                 if (entry) { delete entry.unrecorded; Object.assign(entry, info); } else saved.push(info);
             } catch (e) {
@@ -502,13 +524,21 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             let thinking = '';
             let calls = null;
             let metered = false;
-            for await (const part of streamResponse(msgs, '', [], {
-                job: 'courses', operation: 'instruments', callId: 'instrument.build',
-                tools: BUILD_TOOLS, pick: pin, onUsage: (u, who) => { metered = true; tally.add(u, who); }, signal, think: true,
-            })) {
-                if (part?.type === 'content' && part.content) text += part.content;
-                else if (part?.type === 'thinking' && part.content) thinking += part.content;
-                else if (part?.type === 'tool_calls' && Array.isArray(part.calls) && part.calls.length) calls = part.calls;
+            try {
+                for await (const part of streamResponse(msgs, '', [], {
+                    job: 'courses', operation: 'instruments', callId: 'instrument.build',
+                    tools: BUILD_TOOLS, pick: pin, onUsage: (u, who) => { metered = true; tally.add(u, who); }, signal, think: true,
+                })) {
+                    if (part?.type === 'content' && part.content) text += part.content;
+                    else if (part?.type === 'thinking' && part.content) thinking += part.content;
+                    else if (part?.type === 'tool_calls' && Array.isArray(part.calls) && part.calls.length) calls = part.calls;
+                }
+            } catch (err) {
+                // A round that failed once sent still spent: its estimate,
+                // unless its tokens were told or it was refused before it was
+                // sent (ai.js `notSent`).
+                if (!metered && !err?.notSent) tally.charge(msgs, `${thinking}${text}`, start);
+                throw err;
             }
             // A connection that reports no tokens is charged its estimate,
             // so the cap still holds (usageTally).
@@ -543,10 +573,11 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                             if (c.name === 'finish') finished = true;
                         } catch (e) {
                             if (signal?.aborted || e?.buildStop) throw e;
-                            // A machine that turns the free tools away (busy)
-                            // is counted with the checks that could not run;
-                            // the instrument's own failures are tool results.
-                            if (e?.busy && ++checkFailures >= limits.checkFailures) {
+                            // A machine that turns the free tools away (busy,
+                            // or a child that could not start) is counted with
+                            // the checks that could not run; the instrument's
+                            // own failures are tool results.
+                            if ((e?.busy || e?.notStarted) && ++checkFailures >= limits.checkFailures) {
                                 throw failure('checks', `The machine turned the runs away ${checkFailures} times in this build (last: ${e.message}). Its drafts are saved.`);
                             }
                             result = `That did not work: ${e?.message || e}`;

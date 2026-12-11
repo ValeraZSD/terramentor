@@ -370,7 +370,10 @@ async function verifyItems(instrument, free, { verifier, callers, render, drawn:
             // letter or digit left ("...") gives it nothing to grade.
             return normalizeTyped(answer) !== '';
         };
-        const readBlind = (item) => (v) => (v && Object.hasOwn(v, 'answer') && v.answer !== null && String(v.answer).trim() && readable(item, v.answer) ? { answer: v.answer } : null);
+        // An answer is text, a number or true/false: an object or a list
+        // would be read as its string form ("[object Object]").
+        const scalar = (a) => typeof a === 'string' || typeof a === 'number' || typeof a === 'boolean';
+        const readBlind = (item) => (v) => (v && Object.hasOwn(v, 'answer') && scalar(v.answer) && String(v.answer).trim() && readable(item, v.answer) ? { answer: v.answer } : null);
         let right = 0;
         let answered = 0;
         for (const d of pictured) {
@@ -560,7 +563,12 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     }
     const count = Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / C));
     const targets = crossTargets(criteria, count, free.baseSeed);
-    const readAnswers = (v) => (Array.isArray(v?.answers) && v.answers.length === count && v.answers.every((a) => typeof a === 'string' && a.trim()) ? v.answers : null);
+    // Held out from the grader: every answer its own, none a copy of an
+    // example the grader is shown (compared without case or spacing).
+    const plain = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+    const examples = new Set(shown.map((a) => (typeof a.answer === 'string' ? plain(a.answer) : '')));
+    const readAnswers = (v) => (Array.isArray(v?.answers) && v.answers.length === count && v.answers.every((a) => typeof a === 'string' && a.trim())
+        && new Set(v.answers.map(plain)).size === count && !v.answers.some((a) => examples.has(plain(a))) ? v.answers : null);
     const written = await askUntil(() => callers.crossAnchors(away, { brief, skill: manifest.skill, criteria, targets }), readAnswers);
     if (!written) {
         findings.push(finding('cross-anchors', `The second family did not write the ${count} cross anchors asked for.`));
@@ -786,7 +794,8 @@ export function modelCallers({ signal, onUsage, onUnmetered } = {}) {
                     for await (const part of stream) if (part?.type === 'content' && part.content) reply += part.content;
                     return reply;
                 } catch (e) {
-                    if (e?.modelChanged) sent = false;
+                    // Refused before it was sent (ai.js `notSent`): nothing spent.
+                    if (e?.notSent || e?.modelChanged) sent = false;
                     throw e;
                 } finally {
                     if (counts && sent && !metered) onUnmetered?.(msgs, reply, entry);

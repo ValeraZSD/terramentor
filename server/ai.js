@@ -852,7 +852,7 @@ export const USAGE_WAIT = { ms: 1000 };
  *  loopback wire; nothing else writes it. */
 export const USAGE_AFTER_FINISH = new Set(['openrouter']);
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false } = {}, priorAttempts = 0) {
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false, usageRefused = false } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
@@ -862,7 +862,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // asks for the stream's usage, which OpenAI's API and those that follow it
     // send only when asked, on a chunk after the finish. Nobody else asks, so
     // a server that does not know the field never sees it in a conversation.
-    if (countsTokens) toolFields.stream_options = { include_usage: true };
+    if (countsTokens && !usageRefused) toolFields.stream_options = { include_usage: true };
     // Retried only up to here: once the first token has been yielded it is on
     // the learner's screen and in the caller's accumulated response, so a second
     // attempt would splice two different answers together.
@@ -877,9 +877,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
         // A server that does not know the usage request refuses the whole
-        // call: asked once more without it, counting whatever it sends anyway.
-        if (countsTokens && res.status === 400 && /stream_options/.test(body)) {
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens: false }, attempts);
+        // call: asked once more without it, still reading on after the
+        // finish (for the usage wait) for whatever it sends anyway.
+        if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true }, attempts);
             return;
         }
         throw tagAIError(
@@ -1240,18 +1241,23 @@ export async function transcribeImageToText(png, options = {}) {
 function pickedChain(chain, pick) {
     if (typeof pick !== 'function') return chain;
     const picked = pick(chain);
-    const kept = Array.isArray(picked) ? picked.filter((s) => chain.includes(s)) : [];
+    // In the pick's order, each entry once.
+    const kept = Array.isArray(picked) ? [...new Set(picked.filter((s) => chain.includes(s)))] : [];
     if (!kept.length) {
         throw tagAIError(new Error('The model this work must run on is not on its job\'s list of models now.'),
-            { modelChanged: true, final: true });
+            { modelChanged: true, final: true, notSent: true });
     }
-    return kept.length === chain.length ? chain : Object.defineProperty(kept, 'listsSet', { value: chain.listsSet, enumerable: false });
+    return kept.length === chain.length && kept.every((s, i) => s === chain[i]) ? chain : Object.defineProperty(kept, 'listsSet', { value: chain.listsSet, enumerable: false });
 }
 
 /** Hand an answer's token counts to the caller that asked for them, with the
- *  model that gave them. Never throws: a counter is not worth a failed call. */
+ *  model that gave them. Never throws: a counter is not worth a failed call.
+ *  A block without both counts (`{}`, no reply count, a negative one) is no
+ *  count, so it is not told and the caller estimates the call instead. */
+const isCount = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 function tellUsage(onUsage, usage, settings) {
     if (typeof onUsage !== 'function' || !usage || typeof usage !== 'object') return;
+    if (!isCount(usage.prompt_tokens) || !isCount(usage.completion_tokens)) return;
     try {
         onUsage(usage, { provider: settings.provider, model: settings.model, connectionId: settings.connectionId ?? null });
     } catch { /* the call's answer stands */ }
@@ -1837,7 +1843,8 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
                 ]);
                 content = response.message?.content?.trim() || '';
                 if (Number.isFinite(response.prompt_eval_count) || Number.isFinite(response.eval_count)) {
-                    tellUsage(options.onUsage, { prompt_tokens: response.prompt_eval_count || 0, completion_tokens: response.eval_count || 0 }, settings);
+                    // A count left out stays out (tellUsage): never a zero.
+                    tellUsage(options.onUsage, { prompt_tokens: response.prompt_eval_count, completion_tokens: response.eval_count }, settings);
                 }
                 localShape = {
                     finishReason: response.done_reason || '',
@@ -2151,8 +2158,12 @@ async function* streamResponseRaw(
 ) {
     const { signal, think = false, temperature = 0.5 } = options;
     const settings = options.settings || getAISettings();
-    if (!settings.enabled) throw learnerError('AI features are disabled');
-    requireModel(settings);
+    // Refused before anything is sent (`notSent`): a caller that estimates
+    // what an unmetered call spent has nothing to charge.
+    try {
+        if (!settings.enabled) throw learnerError('AI features are disabled');
+        requireModel(settings);
+    } catch (err) { throw tagAIError(err, { notSent: true }); }
 
     // Only request thinking if the model supports it (see modelSupportsThinking) —
     // otherwise Ollama errors mid-stream. Makes think:true safe from any caller.
@@ -2222,7 +2233,8 @@ async function* streamResponseRaw(
             if (part.done) {
                 // The last frame carries the counts; an empty reply spent them too.
                 if (Number.isFinite(part.prompt_eval_count) || Number.isFinite(part.eval_count)) {
-                    options.onUsage?.({ prompt_tokens: part.prompt_eval_count || 0, completion_tokens: part.eval_count || 0 });
+                    // A count left out stays out (tellUsage): never a zero.
+                    options.onUsage?.({ prompt_tokens: part.prompt_eval_count, completion_tokens: part.eval_count });
                 }
                 if (!said) {
                     throw emptyReplyError(settings, { finishReason: part.done_reason === 'length' ? 'length' : '' },

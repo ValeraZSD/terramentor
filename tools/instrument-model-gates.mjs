@@ -302,6 +302,27 @@ section('C. runtime: pinned calls, token counts, thinking level');
     A.plan = [{ status: 400, body: '{"error":{"message":"messages: too long"}}' }, { text: 'asked again' }];
     const refusedOther = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: () => {} }));
     check('...and any other refusal is not asked again', !!refusedOther.error && A.hits.length === 1, short({ e: refusedOther.error?.message, hits: A.hits.length }));
+    // Asked again without the request, an endpoint may still send its figures
+    // after the finish, on a chunk of their own: they are read too.
+    reset();
+    const refusesLate = (json) => (json?.stream_options
+        ? { status: 400, body: '{"error":{"message":"Unrecognized request argument supplied: stream_options"}}' }
+        : { raw: true, frames: [{ choices: [{ delta: { content: 'unasked' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }, { choices: [], usage: { prompt_tokens: 40, completion_tokens: 3 } }] });
+    A.plan = [refusesLate, refusesLate];
+    heard.length = 0;
+    const lateUnasked = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
+    check('...and figures it sends after the finish anyway, unasked, still arrive',
+        !lateUnasked.error && textOf(lateUnasked.parts) === 'unasked' && A.hits.length === 2 && heard.length === 1 && heard[0].u.completion_tokens === 3,
+        short({ e: lateUnasked.error?.message, hits: A.hits.length, heard: heard.map((h) => h.u) }));
+
+    // A usage block without both counts is no count: the caller estimates.
+    for (const [label, usage] of [['an empty usage block', {}], ['one with no reply count', { prompt_tokens: 40 }], ['one with a negative count', { prompt_tokens: 40, completion_tokens: -1 }]]) {
+        reset();
+        A.plan = [{ text: 'counted?', usage }];
+        heard.length = 0;
+        const partial = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
+        check(`${label} is not told as a count`, !partial.error && textOf(partial.parts) === 'counted?' && heard.length === 0, short({ e: partial.error?.message, heard: heard.map((h) => h.u) }));
+    }
 
     reset();
     A.plan = [{ text: 'plain', usage: { prompt_tokens: 50, completion_tokens: 3 } }];
@@ -348,6 +369,16 @@ section('C. runtime: pinned calls, token counts, thinking level');
     try { gen = await ai.generateResponse('hi', 'sys', [], { job: 'checks', operation: 'verify', pick: (chain) => chain.filter((s) => s.model === BUILDER) }); } catch (e) { gen = e; }
     check('...in a plain call too', gen === `from ${A.name}` && A.hits.length === 1 && G.hits.length === 0, String(gen?.message ?? gen));
 
+    // The list is [other, builder]: a pick that turns it round asks the builder first.
+    reset();
+    const turned = await drain(ai.streamResponse('hi', 'sys', [], { job: 'checks', operation: 'verify', pick: (chain) => [...chain].reverse() }));
+    check('a pick that puts the list in another order is asked in that order',
+        !turned.error && A.hits.length === 1 && G.hits.length === 0, `${turned.error?.message} A ${A.hits.length} G ${G.hits.length}`);
+    reset();
+    let turnedGen = null;
+    try { turnedGen = await ai.generateResponse('hi', 'sys', [], { job: 'checks', operation: 'verify', pick: (chain) => [...chain].reverse() }); } catch (e) { turnedGen = e; }
+    check('...in a plain call too', turnedGen === `from ${A.name}` && A.hits.length === 1 && G.hits.length === 0, String(turnedGen?.message ?? turnedGen));
+
     reset();
     const none = await drain(ai.streamResponse('hi', 'sys', [], { job: 'checks', operation: 'verify', pick: () => [] }));
     check('a pick the list no longer holds stops the call, names it, and sends nothing anywhere',
@@ -390,6 +421,15 @@ section('C. runtime: pinned calls, token counts, thinking level');
         check('when the Checks job no longer holds that model the check\'s call stops, on no other model',
             gone?.modelChanged === true && A.hits.length === 0 && G.hits.length === 0, gone?.message);
         jobs.setJobRoute('checks', [{ connectionId: idOther }, { connectionId: idBuilder }]);
+        // A call refused before anything was sent spent nothing to estimate.
+        reset();
+        unmetered.length = 0;
+        db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_enabled', 'false')").run();
+        let off = null;
+        try { await callers.grade(builderEntry, { criteria: [{ name: 'x', levels: ['a', 'b'] }], shown: [], skill: 's', brief: null, answer: 'a' }); } catch (e) { off = e; }
+        db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_enabled', 'true')").run();
+        check('a check\'s call refused before it was sent (AI switched off) is not charged an estimate',
+            !!off && A.hits.length === 0 && G.hits.length === 0 && unmetered.length === 0, short({ e: off?.message, hits: A.hits.length + G.hits.length, unmetered: unmetered.length }));
     }
 }
 
@@ -625,7 +665,12 @@ if (ready) {
     const dots = await runFive(FILL, FREE.fill, callersWith({ blind: () => '...' }));
     check('...nor a typed answer with no letter or digit in it (the learner\'s grader reads nothing there)', FREE.fill.passed === true && c5of(dots)?.passed === false
         && codes(c5of(dots)).includes('blind-unreadable') && c5of(dots)?.stats?.blind?.answered === 0, short({ free: FREE.fill.passed, codes: codes(c5of(dots)), blind: c5of(dots)?.stats?.blind }));
-    const word = await runFive(FILL, FREE.fill, callersWith());
+    for (const [label, said] of [['an object', {}], ['a list', ['b']]]) {
+        const shaped = await runFive(FILL, FREE.fill, callersWith({ blind: () => said }));
+        check(`...nor a typed answer that is ${label}, not text`, c5of(shaped)?.passed === false
+            && codes(c5of(shaped)).includes('blind-unreadable') && c5of(shaped)?.stats?.blind?.answered === 0, short({ codes: codes(c5of(shaped)), blind: c5of(shaped)?.stats?.blind }));
+    }
+    const word =await runFive(FILL, FREE.fill, callersWith());
     check('...while a typed word that is wrong is a guess, read as wrong', c5of(word)?.passed === true
         && c5of(word)?.stats?.blind?.answered === c5of(word)?.stats?.blind?.items && c5of(word)?.stats?.blind?.right === 0, short({ codes: codes(c5of(word)), blind: c5of(word)?.stats?.blind }));
 
@@ -686,6 +731,14 @@ if (ready) {
         const r = await runFive(EXPLAIN, FREE.explain, odd);
         check(`a brief verdict that is ${label} is no verdict: asked again, never read as clear`, c5of(r)?.passed === false && codes(c5of(r))[0] === 'verifier' && c6of(r)?.skipped === true,
             short({ codes: codes(c5of(r)), asked: odd.count('brief') }));
+        // Each brief gets the odd verdict on its first two asks and a clear one
+        // on its third: only a reader that asks again after each odd one (never
+        // reading it as a flag, never giving up) reaches the third and passes.
+        let asks = 0;
+        const thrice = callersWith({ brief: () => (++asks % 3 === 0 ? null : said) });
+        const recovered = await runFive(EXPLAIN, FREE.explain, thrice);
+        check(`...and asked until a clear verdict comes after ${label}: every brief asked three times, check 5 passes`,
+            c5of(recovered)?.passed === true && thrice.count('brief') === 3 * MODEL_CHECK.briefs, short({ codes: codes(c5of(recovered)), asked: thrice.count('brief') }));
     }
     const plainNo = await runFive(EXPLAIN, FREE.explain, callersWith({ brief: () => false }));
     check('...while false is read as clear', c5of(plainNo)?.passed === true, short(c5of(plainNo)?.findings));
@@ -787,6 +840,18 @@ if (ready) {
     const crossInvalid = await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: cb, render, make: crossUnfit, vision });
     check('...and so does a cross-anchor brief that breaks them, before any cross anchor is written',
         c6of(crossInvalid)?.passed === false && codes(c6of(crossInvalid)).includes('brief') && cb.count('cross') === 0, short(c6of(crossInvalid)?.findings));
+    // A cross anchor is held out from the grader: never one written twice,
+    // never a copy of an example the grader is shown.
+    const shownAnchor = mc.splitAnchors(EXPLAIN.manifest.rubric.anchors, FREE.explain.baseSeed).shown[0].answer;
+    for (const [label, bad] of [
+        ['the same answer twice', (e, args) => JSON.stringify({ answers: args.targets.map((_, i) => (i < 2 ? 'One answer, written twice.' : `Answer ${i}.`)) })],
+        ['a copy of an example the grader is shown', (e, args) => JSON.stringify({ answers: args.targets.map((_, i) => (i === 0 ? ` ${shownAnchor.toUpperCase()} ` : `Answer ${i}.`)) })],
+    ]) {
+        let n = 0;
+        const cc = callersWith({ grade: honest(), cross: (e, args) => (++n === 1 ? bad(e, args) : writeCross(e, args)) });
+        const r = await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: cc, render, make, vision });
+        check(`cross anchors with ${label} are asked for again, never graded`, cc.count('cross') === 2 && c6of(r)?.passed === true, short({ cross: cc.count('cross'), c6: codes(c6of(r)) }));
+    }
 
     const breadBrief = { task: 'Explain to a friend how to make bread at home, step by step.' };
     const adv = mc.adversarialAnswers(EXPLAIN.manifest, breadBrief, 100);
@@ -1068,6 +1133,61 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     const quitting = await buildInstruments({ projectId: pid, nodeId: nid, signal: lastWord.signal, emit: (e) => { if (e.round) lastWord.abort(); }, deps: deps() });
     check('a cancel that lands as a round without tools ends still ends the build cancelled, not done',
         quitting.status === 'stopped' && quitting.reason === 'cancelled' && quitting.cancelled === true, short(quitting));
+
+    // A cancel during one phase of a tool starts none of its next ones.
+    reset();
+    const stopDrawing = new AbortController();
+    const themes = [];
+    A.plan = [round([['k0', ...draft('drawn', variant(CHART, 'drawn'))], ['k1', 'render', { name: 'drawn', seed: 3 }]])];
+    const drawStop = await buildInstruments({ projectId: pid, nodeId: nid, signal: stopDrawing.signal,
+        deps: deps({ render: async (instr, reqs, opts) => { themes.push(opts?.theme); stopDrawing.abort(); return render(instr, reqs, opts); } }) });
+    check('a cancel while the light picture is drawn starts no dark one, and the build ends cancelled',
+        drawStop.reason === 'cancelled' && themes.join() === 'light', short({ r: drawStop.reason, themes }));
+    reset();
+    const stopChecking = new AbortController();
+    const unasked = callersWith({ blind: () => '50' });
+    A.plan = [round([['m0', ...draft('halted', variant(CHART, 'halted'))], ['m1', 'submit', { name: 'halted' }]])];
+    const checkStop = await buildInstruments({ projectId: pid, nodeId: nid, signal: stopChecking.signal,
+        deps: deps({ callers: unasked, check: async (i) => { const r = await runChecks(i, { baseSeed: 'model-gate-build' }); stopChecking.abort(); return r; } }) });
+    check('...and a cancel during the free checks starts no model check',
+        checkStop.reason === 'cancelled' && FREE.chart.passed === true && unasked.count() === 0, short({ r: checkStop.reason, calls: unasked.count() }));
+
+    // Submitting the older version again after the newer one records its
+    // report on the older version; the build still ends on the newer one.
+    reset();
+    const checksBefore = db.prepare('SELECT COUNT(*) AS n FROM instrument_checks WHERE instrument_id = ?').get(base.id).n;
+    A.plan = [
+        round([['b0', ...onBase('newer-again', newer)], ['b1', 'submit', { name: 'newer-again' }], ['b2', ...onBase('older-again', older)], ['b3', 'submit', { name: 'older-again' }]]),
+        round([['b4', 'finish', { summary: 'The older version checked last.' }]]),
+    ];
+    const olderLast = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() });
+    const lastEnds = olderLast.instruments.filter((i) => i.instrument === base.instrument_uuid);
+    const checksAfter = db.prepare('SELECT COUNT(*) AS n FROM instrument_checks WHERE instrument_id = ?').get(base.id).n;
+    check('an older version checked after a newer one is recorded on the older one, and the build still ends on the newer',
+        olderLast.status === 'finished' && lastEnds.length === 1 && lastEnds[0].version === newest?.version && checksAfter === checksBefore + 1,
+        short({ s: olderLast.status, ends: lastEnds, newest: newest?.version?.slice(0, 12), recorded: checksAfter - checksBefore, said: toolMsgs(A.hits[1]).map((m) => m.content.slice(0, 120)) }));
+
+    // A manifest too deep to version is listed as unsaved, with why.
+    reset();
+    const deepManifest = `${'{"a":'.repeat(20000)}1${'}'.repeat(20000)}`;
+    A.plan = [round([['d0', 'write_draft', { name: 'deep', kind: CHART.kind, manifest: deepManifest, code: CHART.code }], ['d1', 'finish', { summary: 'Deep.' }]])];
+    const deep = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() });
+    check('a draft too deep to version is listed as unsaved, saying why, not dropped',
+        deep.instruments.some((i) => i.name === 'deep' && /nests/.test(i.unsaved ?? '')), short({ s: deep.status, m: deep.message, i: deep.instruments }));
+
+    // A round that fails after it began, with no tokens reported, still spent.
+    reset();
+    A.plan = [{ raw: true, frames: [{ choices: [{ delta: { content: 'half a round' } }] }, { error: { message: 'the provider fell over', code: 500 } }] }];
+    const fell = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() });
+    const fellCharged = fell.usage?.[`openai:${BUILDER}`];
+    check('a round that fails part-way with no tokens reported is still charged its estimate',
+        fell.status === 'stopped' && fell.reason === 'error' && fellCharged?.estimated === 1 && fellCharged.completion > 0, short({ s: fell.status, r: fell.reason, u: fell.usage }));
+
+    // A checker that never started gave no verdict: not the instrument's failure.
+    let notRun = null;
+    try { notRun = await runChecks(CHART, { baseSeed: 'model-gate-build', gather: async () => { throw Object.assign(new Error('spawn node ENOENT'), { notStarted: true }); } }); } catch (e) { notRun = e; }
+    check('a checker process that could not start is a refusal to check, never a failed instrument',
+        notRun instanceof Error && notRun.notStarted === true, short(notRun?.checks?.map((c) => [c.id, c.passed]) ?? notRun?.message));
 
     reset();
     const ring3 = variant(CHART, 'ring three');
