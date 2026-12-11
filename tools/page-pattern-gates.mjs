@@ -779,6 +779,31 @@ ok('schema · size, spacing, colour and your design are client-writable and kept
         back.marks.length === 3 && back.marks.every((m, i) => ['shape', 'x', 'y', 'size', 'turn'].every((f) => m[f] === placed.marks[i][f]))
         && back.marks[0].colour === null && back.marks[1].colour === '#de7373' && storedCustomDesign(back) === row,
         row);
+    {
+        // Flips: kept after the colour as 1, 2 or 3, read back as they were;
+        // a row written before flips existed reads unflipped and is written
+        // back byte for byte; an unflipped mark draws as it did before flips.
+        const flipped = { marks: [
+            { shape: 'leaf', x: 0.1, y: 0.2, size: 0.1, turn: 30, colour: null, flipX: true },
+            { shape: 'bird', x: 0.3, y: 0.4, size: 0.1, turn: -60, colour: '#123abc', flipY: true },
+            { shape: 'cat', x: 0.5, y: 0.6, size: 0.1, turn: 0, colour: null, flipX: true, flipY: true },
+        ] };
+        const flipRow = storedCustomDesign(flipped);
+        const flipBack = clampCustomDesign(flipRow);
+        const old = JSON.stringify({ v: 1, m: [['leaf', 0.1, 0.2, 0.1, 30], ['dot', 0.9, 0.5, 0.03, 0, '#de7373']] });
+        const oldBack = clampCustomDesign(old);
+        const plainSvg = customDesignSvg({ marks: [{ shape: 'leaf', x: 0.1, y: 0.2, size: 0.1, turn: 30, colour: null }] }, '#123456', 0.3);
+        const flipSvg = customDesignSvg({ marks: [flipped.marks[2]] }, '#123456', 0.3);
+        ok('design · a flip is kept in the row, read back, drawn mirrored in the shape\'s own frame, and an older row reads and writes as before',
+            JSON.parse(flipRow).m.map((m) => m.slice(5).join(',')).join('|') === '1|#123abc,2|3'
+            && flipBack.marks.every((m, i) => !!m.flipX === !!flipped.marks[i].flipX && !!m.flipY === !!flipped.marks[i].flipY && m.turn === flipped.marks[i].turn)
+            && storedCustomDesign(flipBack) === flipRow
+            && oldBack.marks.every((m) => !m.flipX && !m.flipY) && storedCustomDesign(oldBack) === old
+            && plainSvg.includes('transform="rotate(30 12 12)"') && !plainSvg.includes('matrix(')
+            && flipSvg.includes('transform="rotate(0 12 12) matrix(-1 0 0 -1 24 24)"')
+            && accepts('page_pattern_custom', flipRow) && accepts('page_pattern_custom', old),
+            `${flipRow} / ${flipSvg.slice(0, 200)}`);
+    }
     const wild = clampCustomDesign(JSON.stringify({ v: 1, m: [
         ['leaf', -3, 9, 5, 190], ['leaf', 0.5, 0.5, 0, -900], ['no-such-shape', 0.5, 0.5, 0.1, 0], ['leaf', 'x', 0.5, 0.1, 0], 'junk',
         ['leaf', 0.5, 0.5, 0.1, 0, 'red'],
@@ -842,7 +867,7 @@ ok('schema · size, spacing, colour and your design are client-writable and kept
     const shapesOnly = offered.filter((sh) => sh !== 'dot');
     const fullest = clampCustomDesign(storedCustomDesign({ marks: Array.from({ length: MAX_CUSTOM_MARKS }, (_, i) => ({
         shape: shapesOnly[i % shapesOnly.length], x: (i % 10) / 9, y: Math.floor(i / 10) / 5, size: CUSTOM_SIZE_MAX, turn: -179 + i * 6,
-        colour: `#${(0x100000 + i * 40503).toString(16).slice(-6)}`,
+        colour: `#${(0x100000 + i * 40503).toString(16).slice(-6)}`, flipX: true, flipY: true,
     })) }));
     const fullestRow = storedCustomDesign(fullest);
     const picture = pagePatternImage('custom', 'dark', '#bbf7d0', MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, fullest) ?? '';
@@ -855,6 +880,10 @@ ok('schema · size, spacing, colour and your design are client-writable and kept
             accepts('page_pattern_custom', row) && accepts('page_pattern_custom', storedCustomDesign(EMPTY_CUSTOM_DESIGN))
             && !accepts('page_pattern_custom', JSON.stringify({ v: 2, m: [] })) && !accepts('page_pattern_custom', r([], { x: 1 }))
             && !accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.1, 0, 'red']])) && !accepts('page_pattern_custom', r([['<b>', 0.5, 0.5, 0.1, 0]]))
+            // Flips: 1 to 3, after the colour, once.
+            && accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.1, 0, 2]])) && accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.1, 0, '#aabbcc', 3]]))
+            && !accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.1, 0, 4]])) && !accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.1, 0, 0]]))
+            && !accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.1, 0, 1, '#aabbcc']])) && !accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.1, 0, '#aabbcc', 1, 1]]))
             && !accepts('page_pattern_custom', r([['leaf', 0.5, 0.5, 0.9, 0]])) && !accepts('page_pattern_custom', r([['leaf', 2, 0.5, 0.1, 0]]))
             && !accepts('page_pattern_custom', r(Array.from({ length: MAX_CUSTOM_MARKS + 1 }, () => ['leaf', 0.5, 0.5, 0.1, 0])))
             && !accepts('page_pattern_custom', '{') && !accepts('page_pattern_custom', '[]'),
@@ -1308,10 +1337,21 @@ ok('store · Higher contrast paints and caches no pattern',
 
     // The design editor's turn and pinch, worked out apart from the component.
     const gestureMod = await import(pathToFileURL(join(root, 'src/utils/designGesture.ts')).href).catch((e) => ({ failed: String(e) }));
-    const { turnFromGrab, angleAround, inPinch } = gestureMod;
+    const { turnFromGrab, angleAround, inPinch, resizeCursor, CORNER_ANGLES } = gestureMod;
     const gestureBad = [];
-    if (typeof turnFromGrab !== 'function' || typeof angleAround !== 'function' || typeof inPinch !== 'function') gestureBad.push(`module: ${gestureMod.failed ?? 'missing exports'}`);
+    if (typeof turnFromGrab !== 'function' || typeof angleAround !== 'function' || typeof inPinch !== 'function' || typeof resizeCursor !== 'function' || !CORNER_ANGLES) gestureBad.push(`module: ${gestureMod.failed ?? 'missing exports'}`);
     else {
+        // Each corner's resize arrows lie along the line it is pulled on: an
+        // upright shape's top-left and bottom-right are ↖↘, its top-right and
+        // bottom-left ↗↙ (all four once read ↖↘), and they turn with it.
+        const at = (turn) => ['topStart', 'topEnd', 'bottomEnd', 'bottomStart'].map((c) => resizeCursor(CORNER_ANGLES[c] + turn)).join(' ');
+        const corners = { 0: at(0), 45: at(45), 90: at(90), 30: at(30), '-170': at(-170) };
+        if (corners[0] !== 'nwse-resize nesw-resize nwse-resize nesw-resize') gestureBad.push(`upright corners: ${corners[0]}`);
+        if (corners[45] !== 'ns-resize ew-resize ns-resize ew-resize') gestureBad.push(`an eighth-turn: ${corners[45]}`);
+        if (corners[90] !== 'nesw-resize nwse-resize nesw-resize nwse-resize') gestureBad.push(`a quarter-turn: ${corners[90]}`);
+        // 30° on, the top-left corner points nearly straight up.
+        if (corners[30] !== 'ns-resize ew-resize ns-resize ew-resize') gestureBad.push(`30°: ${corners[30]}`);
+        if (corners['-170'] !== 'nwse-resize nesw-resize nwse-resize nesw-resize') gestureBad.push(`-170°: ${corners['-170']}`);
         // The handle below an upright shape (near the board's top edge): the
         // pointer starts straight below the centre, and a 10° move turns it 10°.
         if (turnFromGrab(0, angleAround({ x: 50, y: 50 }, { x: 50, y: 90 }), 100, false) !== 10) gestureBad.push('handle below: a small move does not give a small turn');
@@ -1355,6 +1395,16 @@ ok('store · Higher contrast paints and caches no pattern',
         // A dot's Reset goes back to a dot's own starting size.
         dotReset: /fallback=\{sizeLevel\(mark\.shape === 'dot' \? NEW_DOT_SIZE : NEW_SIZE\)\}/.test(EDITOR)
             && /size: shape === 'dot' \? NEW_DOT_SIZE : nextStyle\.current\.size/.test(EDITOR),
+        // The stage clips what the board draws and takes its presses, so a
+        // large shape's frame or square never lies over the panel and takes
+        // the shape list's presses (it once did); shapes are picked by their
+        // drawn line first, the squares only Tab's; each corner's cursor is
+        // its own, turned with the shape, and a drag holds its cursor.
+        clip: /ref=\{stageRef\}\s*className=\{cx\('[^']*\boverflow-hidden\b[^']*'/.test(EDITOR) && /onPointerDown=\{onPointerDown\}/.test(EDITOR.slice(EDITOR.indexOf('ref={stageRef}')))
+            && !/data-board=""[\s\S]{0,600}onPointerDown=/.test(EDITOR),
+        pick: /document\.elementsFromPoint\(/.test(body(EDITOR, 'const pick = ')) && /const i = pick\(p, e, /.test(EDITOR)
+            && /className="pointer-events-none absolute rounded-md outline-none/.test(EDITOR),
+        cursors: /style=\{\{ cursor: cornerCursor\(corner\) \}\}/.test(EDITOR) && !/cursor-nwse-resize/.test(EDITOR) && /\[&_\*\]:!\[cursor:inherit\]/.test(EDITOR),
         remove: /dropGesture\(\)/.test(body(EDITOR, 'const remove = ')),
         travel: /dropGesture\(\)/.test(body(EDITOR, 'const travel = ')),
         putBack: /dropGesture\(\)/.test(effectBody) && /future\.current\.push\(designRef\.current\)/.test(effectBody),
