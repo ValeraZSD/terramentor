@@ -333,15 +333,19 @@ function onNightlyChannel(r) {
 
 // --- what changed --------------------------------------------------------------
 
-/** How much of the release notes the answer keeps: the newest releases, the
- *  first lines of each. The rest is one link away, and the stored answer
- *  stays under ~25 KB at the very most (6 × 8 lines × 480 characters) for
- *  each language a release's notes come in. A nightly line runs ~60
- *  characters and an install a day behind is shown one release: ~6 KB with
- *  all twenty languages. Six stable releases of long sentences reach a few
- *  hundred KB. */
+/** How much of the release notes the answer keeps: the newest releases, and
+ *  every line of each up to a cap no nightly has reached (the longest, 32
+ *  lines, was 1.3.0-nightly.20261022.3), so the window can show them all and
+ *  fold the small ones rather than cut by merge order; and at most
+ *  `NOTES_TOTAL` lines over all of them, since the answer carries every
+ *  language and an open page asks for it every two minutes. Measured with
+ *  70-character lines in twenty languages: ~23 KB for a ten-line nightly,
+ *  ~72 KB for 32 lines, so ~130 KB at the 60-line total (it was ~540 KB at
+ *  six full releases of 40). A line cut by either cap is counted in `more`,
+ *  small ones before big; a release past the total in `omitted`. */
 export const NOTES_RELEASES = 6;
-export const NOTES_ITEMS = 8;
+export const NOTES_ITEMS = 40;
+export const NOTES_TOTAL = 60;
 /** A full release's sentence runs to ~300 characters; one cut in the middle
  *  says less than none. */
 const NOTE_ITEM_CHARS = 480;
@@ -385,8 +389,10 @@ export function plainLine(s) {
  *
  * A body may also carry its lines in every interface language (see
  * `notesI18nBlock`): then `local` holds, per language code, the headline and
- * the lines in that language, and a line the translation marked as not news
- * for a learner (a build or test change) is left out and counted in `more`.
+ * the lines in that language; a line the translation marked as not news for a
+ * learner (a build or test change) is left out and counted in `technical`;
+ * and when the block sizes its lines, `sizes` says for each listed line
+ * whether it is `big` (shown always) or `small` (folded under a count).
  */
 export function releaseNote(release, { cap = NOTES_ITEMS } = {}) {
     const { dict, ...note } = parseNote(release);
@@ -441,14 +447,20 @@ function parseNote(release) {
     };
 }
 
-/** `items` of `note` cut to `cap`, with the lines the translation dropped
- *  counted in `more` and `local` built for the lines kept. */
+/** `items` of `note` cut to `cap`: the lines the translation dropped counted
+ *  in `technical`, any past the cap in `more`, and `local` and `sizes` built
+ *  for the lines kept. `sizes` only when the block sized at least one of
+ *  them; a line it left unsized counts as big, so nothing goes unseen. */
 function capNote(note, items, dict, cap) {
     const kept = dict ? items.filter((line) => dict[line] !== null) : items;
-    const shown = kept.slice(0, cap);
-    const out = { ...note, items: shown, more: note.more + (items.length - kept.length) + Math.max(0, kept.length - cap) };
+    // Past the cap the small lines go first; the window splits by size
+    // anyway, so big-then-small changes nothing it shows.
+    const small = (line) => dict?.[line]?.size === 'small';
+    const shown = (kept.length > cap ? [...kept.filter((l) => !small(l)), ...kept.filter(small)] : kept).slice(0, cap);
+    const out = { ...note, items: shown, more: note.more + Math.max(0, kept.length - cap), technical: items.length - kept.length };
     const local = dict ? localNotes(dict, note.title, shown) : null;
     if (local) out.local = local;
+    if (dict && shown.some((line) => dict[line]?.size)) out.sizes = shown.map((line) => (dict[line]?.size === 'small' ? 'small' : 'big'));
     return out;
 }
 
@@ -459,9 +471,12 @@ function capNote(note, items, dict, cap) {
  * `tools/release-notes-i18n.mjs` while the release is built, one model call
  * per release; a release without one is shown in English, as before.
  *
- * Inside: `{"v":1,"lines":{"<line as releaseNote reads it>": {"en": "...",
- * "ru": "...", ...} or null}}`, null for a line that is not news for a
- * learner. `<` and `>` are escaped, so no line can close the comment.
+ * Inside: `{"v":1,"lines":{"<line as releaseNote reads it>": {"size": "big",
+ * "en": "...", "ru": "...", ...} or null}}`, null for a line that is not news
+ * for a learner. `size` is `big` (a change a learner would notice) or `small`
+ * (polish); a block written before sizes has none, and an app from before
+ * them reads only two- and three-letter keys, so it never takes `size` for
+ * a language. `<` and `>` are escaped, so no line can close the comment.
  */
 export const NOTES_I18N_MARK = 'terramentor-notes-i18n';
 const NOTES_I18N_LANGS = 40;
@@ -471,9 +486,10 @@ export function notesI18nBlock(lines) {
     return `<!-- ${NOTES_I18N_MARK}\n${json}\n-->\n`;
 }
 
-/** The block's lines, checked: only strings under a language code, each
- *  read as `plainLine` reads a line, so a translation can never carry more
- *  than an English line could. Anything else in it is ignored. */
+/** The block's lines, checked: `{ size, text }` per line (or null), `text`
+ *  only strings under a language code, each read as `plainLine` reads a
+ *  line, so a translation can never carry more than an English line could;
+ *  `size` only `big` or `small`, else null. Anything else is ignored. */
 export function readNotesI18n(body) {
     const open = `<!-- ${NOTES_I18N_MARK}\n`;
     // A release edited on GitHub's page comes back with CRLF line ends;
@@ -500,7 +516,7 @@ export function readNotesI18n(body) {
             const plain = plainLine(value);
             if (plain) langs[lang] = plain;
         }
-        dict[key] = langs;
+        dict[key] = { size: text.size === 'big' || text.size === 'small' ? text.size : null, text: langs };
     }
     return Object.keys(dict).length ? dict : null;
 }
@@ -510,13 +526,13 @@ export function readNotesI18n(body) {
  *  it lacks stays as written. Null when no language covers every line. */
 function localNotes(dict, title, items) {
     const langs = new Set();
-    for (const line of [title, ...items]) if (line && dict[line]) Object.keys(dict[line]).forEach((l) => langs.add(l));
+    for (const line of [title, ...items]) if (line && dict[line]) Object.keys(dict[line].text).forEach((l) => langs.add(l));
     const local = {};
     for (const lang of langs) {
-        if (!items.every((line) => dict[line]?.[lang])) continue;
+        if (!items.every((line) => dict[line]?.text[lang])) continue;
         local[lang] = {
-            title: title ? dict[title]?.[lang] || title : null,
-            items: items.map((line) => dict[line]?.[lang] || line),
+            title: title ? dict[title]?.text[lang] || title : null,
+            items: items.map((line) => dict[line]?.text[lang] || line),
         };
     }
     return Object.keys(local).length ? local : null;
@@ -538,13 +554,24 @@ export function notesSince(releases, current, { nightly = false } = {}) {
     // which is not always the one before it (1.3.0-nightly.20261022.3 repeats
     // every line of .22.2, .22.1 and .21.1). Read newest first, a line already
     // shown is not shown again, and a release left with nothing is dropped.
+    // Newest first, each release takes what is left of `NOTES_TOTAL`; one with
+    // no lines left to list (only a headline or library bumps) takes none, so
+    // it is still shown once the lines run out.
     const seen = new Set();
-    const notes = newer.map(parseNote).map(({ dict, ...n }) => {
+    const kept = [];
+    let omitted = 0;
+    let room = NOTES_TOTAL;
+    for (const { dict, ...n } of newer.map(parseNote)) {
         const fresh = n.items.filter((line) => !seen.has(line));
         fresh.forEach((line) => seen.add(line));
-        return capNote(n, fresh, dict, NOTES_ITEMS);
-    }).filter((n) => n.title || n.items.length || n.libraries);
-    return { releases: notes.slice(0, NOTES_RELEASES), omitted: Math.max(0, notes.length - NOTES_RELEASES) };
+        const note = capNote(n, fresh, dict, NOTES_ITEMS);
+        if (!(note.title || note.items.length || note.libraries)) continue;
+        if (kept.length >= NOTES_RELEASES || (room <= 0 && note.items.length)) { omitted++; continue; }
+        const fitted = note.items.length > room ? capNote(n, fresh, dict, room) : note;
+        room -= fitted.items.length;
+        kept.push(fitted);
+    }
+    return { releases: kept, omitted };
 }
 
 /**

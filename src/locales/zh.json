@@ -160,6 +160,8 @@
   "{{count}} regions unnamed_other": "{{count}} 个区域未命名",
   "{{count}} reports_other": "{{count}} 份报告",
   "{{count}} slides_other": "{{count}} 张幻灯片",
+  "{{count}} smaller change_other": "{{count}} 项较小的更改",
+  "{{count}} technical change on GitHub_other": "GitHub 上有 {{count}} 项技术性更改",
   "{{count}} terms added to your daily review_other": "已将 {{count}} 个术语加入每日复习",
   "{{count}} to revisit_other": "{{count}} 题需复习",
   "{{count}} topics did not match — see the list._other": "{{count}} 个主题未匹配 — 请查看列表。",

@@ -160,6 +160,8 @@
   "{{count}} regions unnamed_other": "{{count}} ภูมิภาคยังไม่มีชื่อ",
   "{{count}} reports_other": "{{count}} รายงาน",
   "{{count}} slides_other": "{{count}} สไลด์",
+  "{{count}} smaller change_other": "การเปลี่ยนแปลงเล็กน้อย {{count}} รายการ",
+  "{{count}} technical change on GitHub_other": "การเปลี่ยนแปลงทางเทคนิค {{count}} รายการบน GitHub",
   "{{count}} terms added to your daily review_other": "เพิ่มคำศัพท์ {{count}} คำเข้าสู่การทบทวนประจำวันแล้ว",
   "{{count}} to revisit_other": "คำตอบ {{count}} ข้อที่ต้องกลับมาทวน",
   "{{count}} topics did not match — see the list._other": "หัวข้อ {{count}} รายการจับคู่ไม่ตรง — ดูรายการ",

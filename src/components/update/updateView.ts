@@ -62,6 +62,16 @@ export function noteIn(release: ReleaseNote, language: string): { title: string 
         : { title: release.title, items: release.items };
 }
 
+/** A release's lines split by the size its build gave each: `big` always
+ *  shown, `small` folded. Without sizes for every line (an older release, or
+ *  an answer from before sizes) every line is big, so nothing is hidden; and
+ *  a release of small lines only lists them, with nothing to be smaller than. */
+export function bySize(items: string[], sizes: ReadonlyArray<'big' | 'small'> | undefined): { big: string[]; small: string[] } {
+    if (!sizes || sizes.length !== items.length) return { big: items, small: [] };
+    const big = items.filter((_, i) => sizes[i] !== 'small');
+    return big.length ? { big, small: items.filter((_, i) => sizes[i] === 'small') } : { big: items, small: [] };
+}
+
 /** A release's page on GitHub. The version comes from a release body or tag,
  *  so it is encoded rather than trusted to be URL-shaped. */
 export const releasePage = (repoUrl: string, version: string): string =>

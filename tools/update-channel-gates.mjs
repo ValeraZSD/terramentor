@@ -534,8 +534,13 @@ console.log('\n--- what changed, from the release bodies ---');
     const many = Array.from({ length: 9 }, (_, i) => rel(`v2.0.0-nightly.20261101.${i + 1}`, { body: `- Change ${i + 1}` }));
     const capped = notesSince(many, '1.0.0', { nightly: true });
     check('at most six releases are kept, and the rest are counted', [capped.releases.length, capped.omitted, capped.releases[0].version], [6, 3, '2.0.0-nightly.20261101.9']);
-    const long = releaseNote(rel('v3.0.0-nightly.20261101.1', { body: Array.from({ length: 11 }, (_, i) => `- Item ${i}`).join('\n') }));
-    check('at most eight lines a release, and the rest are counted', [long.items.length, long.more], [8, 3]);
+    // 1.3.0-nightly.20261022.3 listed 32 changes: all of them reach the window,
+    // which folds the small ones instead of cutting by merge order.
+    const big = releaseNote(rel('v3.0.0-nightly.20261101.1', { body: Array.from({ length: 32 }, (_, i) => `- Item ${i}`).join('\n') }));
+    check('every line of a 32-line nightly is kept', [big.items.length, big.more], [32, 0]);
+    const long = releaseNote(rel('v3.0.0-nightly.20261101.2', { body: Array.from({ length: 45 }, (_, i) => `- Item ${i}`).join('\n') }));
+    check('a release keeps forty lines and counts the rest as more', [long.items.length, long.more, long.items[39]], [40, 5, 'Item 39']);
+    check('…and so does the list of releases since the running version', notesSince([rel('v3.0.0-nightly.20261101.2', { body: Array.from({ length: 45 }, (_, i) => `- Item ${i}`).join('\n') })], '1.0.0', { nightly: true }).releases[0]?.items.length, 40);
 
     // The check stores them with the answer, from the same request.
     globalThis.fetch = respond(200, list);
@@ -558,12 +563,27 @@ console.log('\n--- what changed, in the learner\'s language ---');
         'Pin Node to 24': null,
     });
     const n = releaseNote(rel('v1.1.0-nightly.20261211.1', { body: `${body}\n${block}` }));
-    check('a release with translations lists its English as before, less the lines marked not news',
-        [n.items, n.libraries, n.more], [['Ask before deleting a chat'], 1, 1]);
+    check('a release with translations lists its English as before, less the lines marked not news, counted as technical',
+        [n.items, n.libraries, n.more, n.technical], [['Ask before deleting a chat'], 1, 0, 1]);
     check('…and carries each language\'s lines in the same order', [n.local?.ru?.items, n.local?.nl?.items, n.local?.en?.items],
         [['Удаление чата теперь спрашивает'], ['Een chat verwijderen vraagt eerst'], ['Deleting a chat asks you first']]);
     const plain = releaseNote(rel('v1.1.0-nightly.20261211.1', { body }));
-    check('a release without them is read exactly as before, with no local field', [plain.items.length, 'local' in plain], [2, false]);
+    check('a release without them is read exactly as before, with no local or sizes field', [plain.items.length, 'local' in plain, 'sizes' in plain], [2, false, false]);
+    check('…and a block from before sizes sizes nothing, so the window shows every line', 'sizes' in n, false);
+
+    // Sizes: one per listed line, in the same order as the lines.
+    const sizedBody = nightly(['New quiz kind', 'Fix a typo', 'Rename a field', 'Pin Node to 24', 'Unsized line']);
+    const sizedBlock = notesI18nBlock({
+        'New quiz kind': { size: 'big', ru: 'Новый вид теста' },
+        'Fix a typo': { size: 'small', ru: 'Исправлена опечатка' },
+        'Rename a field': { size: 'huge', ru: 'Поле переименовано' },
+        'Pin Node to 24': null,
+        'Unsized line': { ru: 'Без размера' },
+    });
+    const sized = releaseNote(rel('v1.1.0-nightly.20261211.5', { body: `${sizedBody}\n${sizedBlock}` }));
+    check('a sized block gives each listed line its size, and an unknown or missing size is big (shown, never folded)',
+        [sized.items, sized.sizes], [['New quiz kind', 'Fix a typo', 'Rename a field', 'Unsized line'], ['big', 'small', 'big', 'big']]);
+    check('…the size is never read as a language', [Object.keys(sized.local || {}).sort(), sized.local?.ru?.items?.[1]], [['ru'], 'Исправлена опечатка']);
     check('the block sits below the rule, so no line of it is ever listed', n.items.some((x) => /terramentor|\{/.test(x)), false);
 
     const hostile = notesI18nBlock({ 'Ask before deleting a chat': { ru: 'evil --> <script>x</script> [link](https://example.com)', 'NOT-A-LANG': 'x', de: 42 }, 'Pin Node to 24': null });
@@ -575,18 +595,29 @@ console.log('\n--- what changed, in the learner\'s language ---');
         check(`a block that is ${name} is ignored and the notes stay English`, [readNotesI18n(`${body}\n${broken}`), 'local' in releaseNote(rel('v1.1.0', { body: `${body}\n${broken}`, prerelease: true }))], [null, false]);
     }
     // A newer nightly repeats an older one's line: shown once, in the newer one's words.
-    const newer = rel('v1.1.0-nightly.20261212.1', { body: `${nightly(['New thing', 'Ask before deleting a chat'])}\n${notesI18nBlock({ 'New thing': { ru: 'Новое' }, 'Ask before deleting a chat': { ru: 'Спрашивает' } })}` });
+    const newer = rel('v1.1.0-nightly.20261212.1', { body: `${nightly(['New thing', 'Ask before deleting a chat'])}\n${notesI18nBlock({ 'New thing': { size: 'small', ru: 'Новое' }, 'Ask before deleting a chat': { size: 'big', ru: 'Спрашивает' } })}` });
     const older = rel('v1.1.0-nightly.20261211.1', { body: `${body}\n${block}` });
     const since = notesSince([older, newer], '1.0.0', { nightly: true });
-    check('across nightlies a repeated line is listed once, and each release\'s languages match its own lines',
-        since.releases.map((r) => [r.items, r.local?.ru?.items ?? null, r.more, r.libraries]),
-        [[['New thing', 'Ask before deleting a chat'], ['Новое', 'Спрашивает'], 0, 0], [[], null, 1, 1]]);
+    check('across nightlies a repeated line is listed once, and each release\'s languages and sizes match its own lines',
+        since.releases.map((r) => [r.items, r.local?.ru?.items ?? null, r.sizes ?? null, r.more, r.technical, r.libraries]),
+        [[['New thing', 'Ask before deleting a chat'], ['Новое', 'Спрашивает'], ['small', 'big'], 0, 0, 0], [[], null, null, 0, 1, 1]]);
+
+    // Sixty lines across all releases at most: the answer is stored and sent
+    // every two minutes. The release that meets the cap keeps its big lines.
+    const many = (k, n) => Array.from({ length: n }, (_, i) => `R${k} line ${i}`);
+    const sizedRel = (k, n) => rel(`v2.0.0-nightly.2026120${k}.1`, { body: `${nightly(many(k, n))}\n${notesI18nBlock(Object.fromEntries(many(k, n).map((l, i) => [l, { size: i < 10 ? 'small' : 'big', ru: l }])))}` });
+    const bumps = rel('v2.0.0-nightly.20261200.1', { body: nightly(['Bump vite from 7.0.0 to 7.1.0']) });
+    const full = notesSince([bumps, ...[1, 2, 3, 4].map((k) => sizedRel(k, 25))], '1.0.0', { nightly: true });
+    check('at most sixty lines across releases; the one that meets the cap keeps its big lines and counts the rest',
+        [full.releases.map((r) => [r.items.length, r.more, r.libraries]), full.omitted, full.releases[2].sizes.every((s) => s === 'big'), full.releases[2].local.ru.items.length],
+        [[[25, 0, 0], [25, 0, 0], [10, 15, 0], [0, 0, 1]], 1, true, 10]);
+    check('…and a release with only library bumps still shows after the lines run out', full.releases[3].version, '2.0.0-nightly.20261200.1');
     const crlf = releaseNote(rel('v1.1.0-nightly.20261211.3', { body: `${body}\n${block}`.replace(/\n/g, '\r\n') }));
     check('a release edited on GitHub (CRLF line ends) still carries its languages, read whole or by the block reader alone',
         [crlf.local?.ru?.items, Object.keys(readNotesI18n(`${body}\n${block}`.replace(/\n/g, '\r\n')) || {}).length], [['Удаление чата теперь спрашивает'], 2]);
     // A language that lacks one shown line is left out whole: a list never mixes two languages.
-    const partial = releaseNote(rel('v1.1.0-nightly.20261213.2', { body: `${nightly(['One', 'Two'])}\n${notesI18nBlock({ One: { ru: 'Один', nl: 'Een' }, Two: { nl: 'Twee' } })}` }));
-    check('a language missing one of the lines is not offered, the complete one is', Object.keys(partial.local || {}).sort(), ['nl']);
+    const partial = releaseNote(rel('v1.1.0-nightly.20261213.2', { body: `${nightly(['One', 'Two'])}\n${notesI18nBlock({ One: { size: 'big', ru: 'Один', nl: 'Een' }, Two: { size: 'small', nl: 'Twee' } })}` }));
+    check('a language missing one of the lines is not offered, the complete one is, and sizes stay', [Object.keys(partial.local || {}).sort(), partial.sizes], [['nl'], ['big', 'small']]);
     // A line whose markup reads differently when cleaned twice still finds its translation.
     const marked = nightly(['Render *`*bold*`* in notes']);
     const [markedLine] = i18n.sourceLines(marked, 'nightly');
@@ -596,20 +627,24 @@ console.log('\n--- what changed, in the learner\'s language ---');
 
     // The script's check of a model answer.
     const lines = ['Ask before deleting a chat', 'Pin Node to 24', 'Photo cards'];
-    const entry = (en, drop = false, over = {}) => ({ en, drop, ru: `ru ${en}`, nl: `nl ${en}`, ...over });
+    const entry = (en, drop = false, over = {}) => ({ en, drop, size: 'big', ru: `ru ${en}`, nl: `nl ${en}`, ...over });
     const good = { lines: [entry('Deleting a chat asks first'), { drop: true }, entry('Photo cards')] };
     const ok = i18n.checkAnswer(good, lines, ['ru', 'nl'], 'nightly');
     check('a dropped line needs no wording, and every language of the rest is kept',
-        [ok.lines['Pin Node to 24'], Object.keys(ok.lines['Photo cards']).sort(), ok.problems], [null, ['en', 'nl', 'ru'], []]);
+        [ok.lines['Pin Node to 24'], Object.keys(ok.lines['Photo cards']).filter((k) => k !== 'size').sort(), ok.problems], [null, ['en', 'nl', 'ru'], []]);
+    const sizedAnswer = i18n.checkAnswer({ lines: [entry('a', false, { size: 'small' }), { drop: true }, entry('c', false, { size: 'tiny' })] }, lines, ['ru', 'nl'], 'nightly');
+    check('each kept line carries the model\'s size; a size it got wrong is left out and said',
+        [sizedAnswer.lines['Ask before deleting a chat'].size, 'size' in sizedAnswer.lines['Photo cards'], sizedAnswer.problems.some((p) => /size: 1 line without a size, shown as big/.test(p))], ['small', false, true]);
+    check('…which the app reads back as written', releaseNote(rel('v1.1.0-nightly.20261211.6', { body: `${nightly(lines)}\n${notesI18nBlock(sizedAnswer.lines)}` })).sizes, ['small', 'big']);
     const oneBad = i18n.checkAnswer({ lines: [entry('a'), entry('b'), entry('c', false, { nl: 'two\nlines' })] }, lines, ['ru', 'nl'], 'nightly');
-    check('a language with one unusable line is left out whole, the others stay', Object.keys(oneBad.lines['Photo cards']).sort(), ['en', 'ru']);
+    check('a language with one unusable line is left out whole, the others stay', Object.keys(oneBad.lines['Photo cards']).filter((k) => k !== 'size').sort(), ['en', 'ru']);
     check('an answer with the wrong number of lines is not used', i18n.checkAnswer({ lines: [entry('a')] }, lines, ['ru'], 'nightly').lines, null);
     const stable = i18n.checkAnswer({ lines: [entry('Reworded'), entry('x', true), entry('y')] }, lines, ['ru'], 'stable');
     check('a stable release keeps its English as written and drops nothing', [stable.lines['Ask before deleting a chat'].en, stable.lines['Pin Node to 24'] !== null], ['Ask before deleting a chat', true]);
     const allGone = i18n.checkAnswer({ lines: lines.map((l) => entry(l, true)) }, lines, ['ru'], 'nightly');
     check('when every line would be dropped, none is', Object.values(allGone.lines).every(Boolean), true);
     const arrows = i18n.checkAnswer({ lines: [entry('Rename a -> b'), entry('Use `<dialog>`'), entry('c')] }, lines, ['ru'], 'nightly');
-    check('an arrow or a tag name in a line does not cost the language', Object.keys(arrows.lines['Photo cards']).sort(), ['en', 'ru']);
+    check('an arrow or a tag name in a line does not cost the language', Object.keys(arrows.lines['Photo cards']).filter((k) => k !== 'size').sort(), ['en', 'ru']);
     const longStable = i18n.checkAnswer({ lines: [entry('x'.repeat(400)), entry('y', false, { ru: 'ы'.repeat(450) }), entry('z')] }, lines, ['ru'], 'stable');
     check('a stable release\'s long sentences keep their languages, and its English is not checked', longStable.lines['Pin Node to 24']?.ru?.length, 450);
     check('an answer with no usable language is not used, so it is asked again',
@@ -637,6 +672,7 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('a good answer is written into the notes and read back by the app',
         [r.code, written.items, written.local?.ru?.items, r.text.startsWith(nightlyText)], [0, ['Ask before deleting a chat', 'Photo cards'], ['ru Deleting a chat asks first', 'ru Photo cards'], true]);
     check('…with one call that names the model and sends each language\'s own words', [calls.length, calls[0]?.model, /ru: Today = Сегодня/.test(calls[0]?.system)], [1, 'claude-sonnet-5-5', true]);
+    check('…and asks in the same call for each line\'s size', /"size": "big" for a change a learner would notice/.test(calls[0]?.system) && /"size":"big"/.test(calls[0]?.system), true);
     r = await run(fake(reply(529, { error: { message: 'Overloaded' } }), reply(200, { content: [{ type: 'text', text: JSON.stringify(answer) }], usage: {} })));
     check('a busy model is asked once more', [calls.length, !!readNotesI18n(r.text)], [2, true]);
     r = await run(fake(reply(401, { error: { message: 'invalid x-api-key' } })));

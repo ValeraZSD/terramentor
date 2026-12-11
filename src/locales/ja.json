@@ -160,6 +160,8 @@
   "{{count}} regions unnamed_other": "名前のない地域 {{count}} 個",
   "{{count}} reports_other": "{{count}}件のレポート",
   "{{count}} slides_other": "{{count}}枚のスライド",
+  "{{count}} smaller change_other": "小さな変更 {{count}}件",
+  "{{count}} technical change on GitHub_other": "GitHubに技術的な変更が{{count}}件",
   "{{count}} terms added to your daily review_other": "{{count}} 個の用語を毎日の復習に追加しました",
   "{{count}} to revisit_other": "見直し {{count}} 問",
   "{{count}} topics did not match — see the list._other": "{{count}}個のトピックが一致しませんでした — リストをご確認ください。",
