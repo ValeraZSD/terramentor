@@ -11,6 +11,7 @@ import { buildNodeContext } from './ai.js';
 import { LEAF_STATUS } from './today.js';
 import { projectColourName } from './projectFields.js';
 import { canonicalRef, isOpenMockRef, listReports, resolveTarget } from './itemReports.js';
+import { shownKey } from './checkFeedback.js';
 
 // Budgets for the parts that are not the topic's own context. It sits in front
 // of the cross-project snapshot, so it has to stay a briefing, not a dump.
@@ -83,9 +84,14 @@ function recentMisses(nodeId) {
         try { q = JSON.parse(r.content); } catch { continue; }
         const stem = String(q?.question || '').replace(/```[\s\S]*?```/g, '[diagram]').trim();
         if (!stem) continue;
+        // The key as the result screen showed it: a feed question stores it as
+        // `correct_answer` (a sequence as its steps, a number with its unit);
+        // `answer` only on a shape written before that.
+        const key = q?.correct_answer != null ? shownKey(q) : q?.answer;
+        const keyText = Array.isArray(key) ? key.join(' → ') : String(key ?? '');
         out.push(`- Asked: ${stem.slice(0, PAGE_MISS_CHARS)}`
             + (res.answer ? `\n  They answered: ${String(res.answer).slice(0, 120)}` : '')
-            + (q?.answer ? `\n  Correct: ${String(q.answer).slice(0, 120)}` : ''));
+            + (keyText.trim() ? `\n  Correct: ${keyText.slice(0, 120)}` : ''));
     }
     return out.join('\n');
 }

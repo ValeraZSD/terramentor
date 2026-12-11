@@ -31,6 +31,12 @@ import { refreshTopicDates } from './topicDates.js';
 const OPEN_TOPICS_LISTED = 25;
 const OPEN_TOPICS_NAMED = 200;
 const RECENT_TESTS = 5;
+/** Card reviews counted for the recent recall rate, and the most-forgotten cards named. */
+const CARD_STATS_DAYS = 30;
+const HARD_CARDS_LISTED = 5;
+/** Forgotten this many times after being learned: Anki's leech line is 8, a pattern shows from 3. */
+const HARD_CARD_LAPSES = 3;
+const CARD_FRONT_CHARS = 80;
 const CLOSED_TOPICS_LISTED = 10;
 const SECTIONS_LISTED = 5;
 /** A course's own sections: a long course has a few dozen. */
@@ -106,6 +112,44 @@ export function ambiguousProjectText(query, candidates) {
 }
 
 const pct = (x) => `${Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100)}%`;
+
+/**
+ * How the project's cards are going, for triage: of the reviews in the last
+ * CARD_STATS_DAYS days, how many were remembered (any rating but Again), and
+ * the cards forgotten most often after they were learned (`lapses`), which are
+ * the ones a rewrite or a split helps more than another review. Read from the
+ * review log and the cards themselves; nothing here is estimated.
+ */
+function cardStatsLines(projectId) {
+    const since = new Date(Date.now() - CARD_STATS_DAYS * 86400_000).toISOString();
+    const recent = db.prepare(`
+        SELECT COUNT(*) AS reviews, SUM(CASE WHEN rl.rating > 1 THEN 1 ELSE 0 END) AS remembered
+        FROM review_log rl
+        JOIN live_flashcards f ON f.id = rl.card_id
+        JOIN live_nodes n ON n.id = f.node_id
+        WHERE n.project_id = ? AND strftime('%Y-%m-%dT%H:%M:%SZ', rl.reviewed_at) >= ?
+    `).get(projectId, since);
+    const hard = db.prepare(`
+        SELECT f.id, f.front, f.back, f.lapses, n.id AS nodeId
+        FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+        WHERE n.project_id = ? AND f.lapses >= ${HARD_CARD_LAPSES}
+        ORDER BY f.lapses DESC, f.id LIMIT ${HARD_CARDS_LISTED}
+    `).all(projectId);
+    const out = [];
+    out.push(recent?.reviews
+        ? `Card reviews in the last ${CARD_STATS_DAYS} days: ${recent.reviews}, remembered ${pct(recent.remembered / recent.reviews)} (any rating but Again).`
+        : `No card reviews in the last ${CARD_STATS_DAYS} days.`);
+    if (hard.length) {
+        out.push(`Cards forgotten most often after being learned (cardId · front · times forgotten · topic nodeId):`);
+        for (const c of hard) {
+            const face = String(c.front || '').trim() || String(c.back || '').trim();
+            // An imported deck's side is often HTML: the words, not the markup.
+            const text = face.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+            out.push(`- ${c.id} · ${text.length > CARD_FRONT_CHARS ? `${text.slice(0, CARD_FRONT_CHARS - 1)}…` : text} · ${c.lapses} · ${c.nodeId}`);
+        }
+    }
+    return out;
+}
 
 /** SQLite's CURRENT_TIMESTAMP and JS's ISO string, both to a UTC date. */
 const dateOf = (s) => String(s || '').slice(0, 10);
@@ -186,16 +230,21 @@ export function projectStateText(projectId, { markers = true } = {}) {
         try { pace = calculatePace(p.id); } catch { /* an unreadable schedule is no pace, not a failure */ }
         if (pace?.hasSchedule) {
             // calculatePace's two progress figures are whole percents, not fractions.
-            lines.push(`Pace: ${pace.paceStatus}${pace.studyDaysBehind > 0 ? `, ${pace.studyDaysBehind} study day${pace.studyDaysBehind === 1 ? '' : 's'} behind` : ''} (the plan expects ${pct(pace.expectedProgress / 100)}, done ${pct(pace.actualProgress / 100)}).`);
+            // Days behind only for a pace that IS behind: on_track allows a
+            // small drift, and "on_track, 2 study days behind" read as a
+            // contradiction (the screens say "On track" alone).
+            const behind = (pace.paceStatus === 'falling_behind' || pace.paceStatus === 'critical') && pace.studyDaysBehind > 0;
+            lines.push(`Pace: ${pace.paceStatus}${behind ? `, ${pace.studyDaysBehind} study day${pace.studyDaysBehind === 1 ? '' : 's'} behind` : ''} (the plan expects ${pct(pace.expectedProgress / 100)}, done ${pct(pace.actualProgress / 100)}).`);
         }
     }
     const d = deadlineInfo(p, today);
     if (d) lines.push(d.passed
         ? `Deadline ${d.deadline} has PASSED.`
-        : `Deadline ${d.deadline}: ${d.daysLeft} days away, ${d.studyDaysLeft} study days left including today.`);
+        : `Deadline ${d.deadline}: ${d.daysLeft} days away, ${d.studyDaysLeft} study days left, today and the deadline day both counted.`);
     else lines.push('No deadline.');
     if (cards.length) {
         lines.push(`Cards: ${sum('total')} in all — ${sum('due')} due now, ${sum('unseen')} never seen${Number.isFinite(newPerDay) ? `; ${newPerDay} new cards a day (this project's own setting)` : ''}.`);
+        lines.push(...cardStatsLines(p.id));
     }
 
     if (open.length) {
