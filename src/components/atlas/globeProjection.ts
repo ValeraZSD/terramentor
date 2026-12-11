@@ -114,72 +114,66 @@ export function topicOffset(
 // squashed — so a country zoomed into keeps its true shape wherever it lies on
 // the planet, and only the far edges of a zoomed-out sheet are bent.
 
+/**
+ * Gall stereographic's vertical stretch: `y = GALL_Y · tan(lat / 2)`, so the
+ * poles sit at ±GALL_Y.
+ */
+const GALL_Y = 1 + Math.SQRT1_2;
 /** Half the flat sheet's width in `flatXY` units. */
-export const FLAT_HALF_W = 1 + Math.PI / 2;
-/** Half its height: the poles sit at ±π/2. */
-export const FLAT_HALF_H = Math.PI / 2;
+export const FLAT_HALF_W = Math.PI * Math.SQRT1_2;
+/** Half its height: the poles are its top and bottom edges. */
+export const FLAT_HALF_H = GALL_Y;
 /**
  * How many sheet units one radian of longitude is across the sheet's middle
- * (`∂x/∂λ` at the centre, `(2/π + 1) / 2`). A drag of so many pixels turns the
- * planet by pixels / (R · this), so the ground under the hand moves with it.
+ * (`∂x/∂λ`, `1/√2` on every row of a cylinder). A drag of so many pixels turns
+ * the planet by pixels / (R · this), so the ground under the hand moves with it.
  */
-export const FLAT_DX_DLON = (2 / Math.PI + 1) / 2;
+export const FLAT_DX_DLON = Math.SQRT1_2;
 
 /**
- * Winkel tripel: the mean of an equirectangular and an Aitoff map. Equal Earth
- * kept areas true and squashed every shape near the top and bottom to about
- * half its height (h/k 0.59 at 60°, against 1.35 at the middle); this keeps
- * shapes far closer (1.22 at the middle, 0.81 at 60°) at the price of land
- * there drawn ~1.4x larger. Longitude in [-π, π], latitude in [-π/2, π/2].
+ * Gall stereographic: a cylinder, so the sheet is a rectangle and fills a
+ * window's corners, where an oval left them empty. Its shapes are the ones the
+ * oval Winkel tripel had (h/k 1.21 in the middle, 0.80 at 60°, against
+ * Winkel's 1.22 and 0.81). What a rectangle costs is width toward the top and
+ * bottom: every row is as long as the equator, so land there is drawn
+ * `1/cos(lat)` times wider (2× at 60°, ~6× at 80°). The planet is turned so
+ * the poles fall on sea, and the sheet is unrolled around the camera, so what
+ * the reader looks at sits in the true middle. Longitude in [-π, π],
+ * latitude in [-π/2, π/2].
  */
 export function flatXY(lon: number, lat: number): [number, number] {
-    const c = Math.cos(lat);
-    const a = Math.acos(Math.max(-1, Math.min(1, c * Math.cos(lon / 2))));
-    const sinc = a > 1e-9 ? Math.sin(a) / a : 1;
-    return [
-        0.5 * (lon * (2 / Math.PI) + (2 * c * Math.sin(lon / 2)) / sinc),
-        0.5 * (lat + Math.sin(lat) / sinc),
-    ];
+    return [lon * Math.SQRT1_2, GALL_Y * Math.tan(lat / 2)];
 }
 
 /**
- * The inverse: which longitude and latitude a point on the sheet shows, or null
- * when it is off the sheet. Winkel tripel has no closed-form inverse, so this
- * is Newton's method on the forward map, started from the equirectangular
- * guess and damped so a step can never leave the sheet. A point is only
- * accepted when the forward map takes the answer back onto it — which is also
- * what says "beside the sheet": there is nothing there to converge to.
+ * The inverse: which longitude and latitude a point on the sheet shows, or
+ * null when it is off the sheet.
  */
 export function flatLonLat(x: number, y: number): [number, number] | null {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (Math.abs(x) > FLAT_HALF_W + 1e-9 || Math.abs(y) > FLAT_HALF_H + 1e-9) return null;
-    const PI2 = Math.PI / 2;
-    let lon = clamp(x / FLAT_DX_DLON, -Math.PI, Math.PI);
-    let lat = clamp(y, -PI2, PI2);
-    const h = 1e-7;
-    for (let i = 0; i < 60; i++) {
-        const [fx, fy] = flatXY(lon, lat);
-        const ex = fx - x, ey = fy - y;
-        if (Math.abs(ex) < 1e-11 && Math.abs(ey) < 1e-11) break;
-        // The Jacobian by central differences, nudged inward at the sheet's
-        // edges so the difference never reads past a pole or the seam.
-        const lo = clamp(lon, -Math.PI + h, Math.PI - h), la = clamp(lat, -PI2 + h, PI2 - h);
-        const [ax, ay] = flatXY(lo + h, la), [bx, by] = flatXY(lo - h, la);
-        const [cx2, cy2] = flatXY(lo, la + h), [dx2, dy2] = flatXY(lo, la - h);
-        const j11 = (ax - bx) / (2 * h), j21 = (ay - by) / (2 * h);
-        const j12 = (cx2 - dx2) / (2 * h), j22 = (cy2 - dy2) / (2 * h);
-        const det = j11 * j22 - j12 * j21;
-        if (Math.abs(det) < 1e-14) break;
-        let sLon = (ex * j22 - ey * j12) / det, sLat = (ey * j11 - ex * j21) / det;
-        // Damped: a step longer than a quarter turn is the iteration lost,
-        // not the iteration converging.
-        const len = Math.hypot(sLon, sLat);
-        if (len > 0.5) { sLon *= 0.5 / len; sLat *= 0.5 / len; }
-        lon = clamp(lon - sLon, -Math.PI, Math.PI);
-        lat = clamp(lat - sLat, -PI2, PI2);
-    }
-    const [fx, fy] = flatXY(lon, lat);
-    return Math.hypot(fx - x, fy - y) < 1e-6 ? [lon, lat] : null;
+    return [clamp(x / Math.SQRT1_2, -Math.PI, Math.PI), 2 * Math.atan(clamp(y / GALL_Y, -1, 1))];
+}
+
+/**
+ * The sheet's scale at a point whose latitude around the camera has cosine
+ * `c`, in sheet units per radian of arc: east-west `1/(√2·c)`, north-south
+ * `GALL_Y / (1 + c)`. `flatScale` gives both (a cap drawn there); `flatScaleMax`
+ * the larger, which is what a pixel tolerance divides by (`lineDetail.ts`).
+ * At a pole the east-west scale has no bound: `c` is floored so it stays finite.
+ */
+export function flatScale(c: number): [number, number] {
+    const cc = Math.max(1e-6, Math.min(1, c));
+    return [Math.SQRT1_2 / cc, GALL_Y / (1 + cc)];
+}
+export function flatScaleMax(c: number): number {
+    const [k, h] = flatScale(c);
+    return k > h ? k : h;
+}
+/** The cosine of the latitude a height on the sheet stands for. */
+export function flatCosLat(y: number): number {
+    const t = clamp(y / GALL_Y, -1, 1);
+    return (1 - t * t) / (1 + t * t);
 }
 
 /** The view-space direction a longitude and latitude on the sheet stand for —

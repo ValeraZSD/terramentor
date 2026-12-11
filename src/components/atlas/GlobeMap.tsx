@@ -29,12 +29,12 @@ import { GlobeKeyAction, HeldHit, globeKeyAction, pressesMap, resolveHeld, wheel
 import {
     CAP_FILL, CapEllipse, Vec3, angleBetween, capEllipse, capPoint, faceOn, project, rotate,
     tangentBasis, topicOffset, unit3, unrotate, flatXY, flatLonLat, viewOfLonLat,
-    FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON,
+    FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON, flatScale, flatCosLat,
 } from './globeProjection';
 import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuild';
 import type { City } from './globeCities';
 import { cityLines } from './cityLines';
-import { importanceOf, sheetTolerance } from './lineDetail';
+import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { landView, flatHomeYaw } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
 import { Locate, Maximize2, Minimize2, Minus, Plus, RotateCcw } from 'lucide-react';
@@ -53,7 +53,7 @@ import { motionReduced } from '../../utils/accessibility';
  * four others is drawn bordering four others.
  *
  * So both surfaces are the SAME planet. Terra is it seen from space; the Map is
- * it unrolled around the camera (Winkel tripel, `flat`), which keeps what the
+ * it unrolled around the camera onto a rectangle (Gall stereographic, `flat`), which keeps what the
  * reader faces unsquashed and still takes the whole library in at a glance.
  * The land, the cities inside each country, the course trace and the replay
  * are one set of things drawn through two projections; nothing is laid out
@@ -175,7 +175,7 @@ interface Props {
     children?: ReactNode;
     player?: ReactNode;
     /**
-     * The Map surface: the same planet unrolled onto a sheet (Winkel tripel,
+     * The Map surface: the same planet unrolled onto a rectangular sheet (Gall stereographic,
      * `globeProjection.ts`) around the camera, so what the reader faces is
      * never squashed. Everything else — the land, the cities, the trace, the
      * replay — is the planet's, drawn through the other projection.
@@ -351,13 +351,14 @@ const ramped = (v: number, edge0: number, edge1: number) => {
 
 /**
  * A region's core as drawn: on the planet the exact foreshortened ellipse
- * (`capEllipse`); on the sheet, whose middle keeps shapes, an ellipse as wide
- * as the sheet's scale across (`FLAT_DX_DLON`) and as tall as the cap,
+ * (`capEllipse`); on the sheet an ellipse stretched by the sheet's own scale
+ * on the cap's row (`flatScale`: wider toward the top and bottom edges),
  * always facing.
  */
 function capOnScreen(v: Vec3, cap: number, cx: number, cy: number, R: number, flat: boolean): CapEllipse {
     if (!flat) return capEllipse(v, cap, cx, cy, R);
-    return { x: cx + v[0] * R, y: cy - v[1] * R, rx: cap * R * FLAT_DX_DLON, ry: cap * R, rotation: 0, facing: 1 };
+    const [across, down] = flatScale(flatCosLat(v[1]));
+    return { x: cx + v[0] * R, y: cy - v[1] * R, rx: cap * R * across, ry: cap * R * down, rotation: 0, facing: 1 };
 }
 
 /** A region, everything about it that the sphere needs, worked out once. */
@@ -1230,14 +1231,21 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         };
         // Only the points that move the line by a fraction of a pixel at this
         // zoom are projected (`lineDetail.ts`): zoomed out, under half of them.
+        // The sheet stretches its rows toward the top and bottom, so the row a
+        // point is on decides how much leaving it out would show.
         const tol = flat ? sheetTolerance(R) : 0;
+        const skipped = (pts: Float64Array, i: number, importance: number) => {
+            const y1 = pts[i] * sY + pts[i + 1] * cY;
+            const vy = pts[i + 2] * cP - y1 * sP;
+            return !keptOnSheet(importance, tol, Math.sqrt(Math.max(0, 1 - vy * vy)));
+        };
         const flatLoop = (line: SphereLine) => {
             const pts = line.pts;
             const imp = importanceOf(pts);
             const lons: number[] = [], lats: number[] = [];
             let prev = 0, shift = 0, lo = Infinity, hi = -Infinity;
             for (let i = 0; i < pts.length; i += 3) {
-                if (imp[i / 3] <= tol) continue;
+                if (skipped(pts, i, imp[i / 3])) continue;
                 const [lon, lat] = lonLat(pts, i);
                 if (lons.length) {
                     if (lon + shift - prev > Math.PI) shift -= 2 * Math.PI;
@@ -1297,7 +1305,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 started = true; prevLon = lon; prevLat = lat;
             };
             for (let i = 0; i < pts.length; i += 3) {
-                if (imp[i / 3] <= tol) continue;
+                if (skipped(pts, i, imp[i / 3])) continue;
                 const [lon, lat] = lonLat(pts, i);
                 to(lon, lat);
             }

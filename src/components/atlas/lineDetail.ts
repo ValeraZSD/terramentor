@@ -5,7 +5,7 @@
  * whole map is some 33,000 points (coasts, the waterlines round them and every
  * territory's loop). Zoomed out, a dozen of those points fall inside one screen
  * pixel, and the sheet re-projects every one of them on every frame of a drag,
- * through a projection with five trig calls a point. Most of them change
+ * through a projection with trig calls a point. Most of them change
  * nothing on screen.
  *
  * So each line is ranked once, Douglas–Peucker style: a point's IMPORTANCE is
@@ -18,36 +18,39 @@
  *
  * Distances are measured on the sphere, so the ranking holds for any camera;
  * the frame turns the tolerance into an angle through the sheet's largest
- * scale. Two things besides a point's own distance keep it:
+ * scale on the point's own row. Two things besides a point's own distance keep it:
  * - a segment drawn straight between two kept points is a straight line on
  *   the screen, but the stretch of sphere it stands for projects as a curve,
  *   so a segment may not get so long that the curve's bow shows (`BEND`);
  * - a line's two ends are always kept.
  */
 
-/** The furthest a left-out point may be from the line drawn in its place,
- *  in screen pixels, where the sheet is stretched most (`SHEET_SCALE`). In the
- *  middle of the sheet, where the land is, it is about half that. */
-export const DETAIL_PX = 0.5;
+import { flatScaleMax } from './globeProjection';
 
-/**
- * The sheet's largest scale, in sheet units per radian of arc, anywhere up to
- * 72° from the camera's equator (Winkel tripel; 1.76 at 60°, 1.96 at 72°,
- * re-measured by `tools/atlas-world-gates.mjs`). Nearer the pole the east-west
- * scale grows without bound, since the pole is a line, but the planet is
- * turned so that little land lies there; a tipped sheet can still bring some
- * on screen, and the same gate holds the worst point left out there under a
- * pixel and a half.
- */
-export const SHEET_SCALE = 2;
+/** The furthest a left-out point may be from the line drawn in its place,
+ *  in screen pixels. */
+export const DETAIL_PX = 0.5;
 
 /** How short a segment must be for its bow to stay under the tolerance: a
  *  segment of `L` radians is split while `BEND · L²` is over it. */
 export const BEND = 0.5;
 
-/** The angle a kept segment may stray by on a sheet drawn `R` pixels to a unit. */
+/** The tolerance on a sheet drawn `R` pixels to a unit, in sheet units times
+ *  radians of arc: a point's importance is compared with it after being
+ *  scaled by the sheet's largest scale where the point is (`keptOnSheet`). */
 export function sheetTolerance(R: number): number {
-    return R > 0 ? DETAIL_PX / (R * SHEET_SCALE) : 0;
+    return R > 0 ? DETAIL_PX / R : 0;
+}
+
+/**
+ * Whether a point of the given importance is drawn on the sheet at this
+ * tolerance, where the cosine of its latitude around the camera is `c`. The
+ * rectangle stretches rows toward its top and bottom edges without bound
+ * (`flatScaleMax`), so the point's own row decides: the middle of the sheet
+ * keeps few points, land by an edge keeps all it needs.
+ */
+export function keptOnSheet(importance: number, tol: number, c: number): boolean {
+    return importance * flatScaleMax(c) > tol;
 }
 
 /**
