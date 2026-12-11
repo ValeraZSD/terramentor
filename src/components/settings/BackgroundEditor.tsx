@@ -818,11 +818,9 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         </div>
     );
 
-    const shell: CSSProperties = {
-        paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)',
-        paddingInlineStart: 'var(--safe-start)', paddingInlineEnd: 'var(--safe-end)',
-        ...accent,
-    };
+    // The safe-area insets are `safe-p-0` on the dialog itself (the four
+    // physical edges, so a notch on either side is kept clear in RTL too).
+    const shell: CSSProperties = { ...accent };
 
     return (
         <>
@@ -836,7 +834,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                     aria-labelledby={titleId}
                     tabIndex={-1}
                     onKeyDown={onKeyDown}
-                    className="fixed inset-0 z-50 flex flex-col bg-white outline-none dark:bg-slate-800"
+                    className="fixed inset-0 z-50 flex flex-col bg-white outline-none safe-p-0 dark:bg-slate-800"
                     style={shell}
                 >
                     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 px-4 dark:border-slate-700">
