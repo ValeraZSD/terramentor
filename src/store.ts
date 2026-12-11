@@ -19,7 +19,8 @@ import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
 import { themeVars, themeColorFor, themeRamp } from './utils/themeRamp';
-import { type A11yPrefs, A11Y_KEYS, applyA11yToDom, cachedA11yPrefs, readA11yPrefs, resolveContrast, storedA11yValue, systemPrefersDark, watchSystemPreferences } from './utils/accessibility';
+import { type A11yPrefs, A11Y_KEYS, applyA11yToDom, cachedA11yPrefs, motionReduced, readA11yPrefs, resolveContrast, storedA11yValue, systemPrefersDark, watchSystemPreferences } from './utils/accessibility';
+import { glideSettled, glideStep, type Glide } from './utils/glide';
 import i18n from './i18n';
 // A cycle, and a safe one: each side reads the other only inside functions.
 import { openCreationRunForTask } from './components/creation/creationRuns';
@@ -31,7 +32,8 @@ import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
     type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, DEFAULT_PAGE_PATTERN, clampPatternSize, clampPatternSpacing,
-    clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem,
+    clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame, patternTileCss,
+    MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING,
 } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
@@ -263,6 +265,98 @@ let pagePatternPref: { id: PagePatternId; strength: number; size: PatternSize; s
     };
 })();
 
+// ---- The page gliding to a new strength, size or spacing ----------------------
+//
+// A slider rests on 5% stops, and painting each stop as it is reached made the
+// page jump in steps. Instead the page glides: each of the three values springs
+// toward its target (`utils/glide.ts`), one frame at a time, and every frame is
+// drawn at the value reached (`patternFrame`), between stops too. During a drag
+// the target is where the thumb is, not the stop it rounds to, so the drawing
+// follows the hand; on release it settles on the stop that is saved. Only CSS
+// variables change per frame; the theme cache is written once, at rest, by
+// `applyPagePatternToDom`. Motion turned off: every change paints at once.
+
+type PatternValues = { strength: number; size: number; spacing: number };
+const g = (value: number): Glide => ({ value, velocity: 0 });
+let shown: { [K in keyof PatternValues]: Glide } = {
+    strength: g(pagePatternPref.strength), size: g(pagePatternPref.size), spacing: g(pagePatternPref.spacing),
+};
+let aim: PatternValues = { strength: pagePatternPref.strength, size: pagePatternPref.size, spacing: pagePatternPref.spacing };
+let glideFrame = 0;
+let lastFrameAt = 0;
+let lastFrameImage = '';
+let lastPaint: { theme: Theme; tint: string; choice: ThemeChoice } | null = null;
+const PATTERN_RANGE: { [K in keyof PatternValues]: [number, number] } = {
+    strength: [MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH],
+    size: [MIN_PATTERN_SIZE, MAX_PATTERN_SIZE],
+    spacing: [MIN_PATTERN_SPACING, MAX_PATTERN_SPACING],
+};
+
+/** Send one of the three values toward `to` (any value in its range: the
+ *  thumb's place during a drag, the saved stop otherwise) and keep the frames
+ *  coming until all three arrive. */
+const glidePattern = (key: keyof PatternValues, to: number, theme: Theme, tint: string, choice: ThemeChoice) => {
+    const [min, max] = PATTERN_RANGE[key];
+    aim = { ...aim, [key]: Math.min(max, Math.max(min, to)) };
+    const id = pagePatternPref.id;
+    if (motionReduced() || contrastMore || id === 'none' || typeof requestAnimationFrame !== 'function') {
+        if (glideFrame) { cancelAnimationFrame(glideFrame); glideFrame = 0; }
+        applyPagePatternToDom(theme, tint, choice);
+        return;
+    }
+    if (glideFrame) return;
+    lastFrameAt = performance.now();
+    lastFrameImage = '';
+    const frame = (now: number) => {
+        try { step(now); } catch (err) {
+            // A frame that failed must not leave the glide marked as running,
+            // or no later change would start one or paint at rest.
+            glideFrame = 0;
+            throw err;
+        }
+    };
+    const step = (now: number) => {
+        const dt = (now - lastFrameAt) / 1000;
+        lastFrameAt = now;
+        let settled = true;
+        for (const k of ['strength', 'size', 'spacing'] as const) {
+            const next = glideStep(shown[k], aim[k], dt);
+            if (glideSettled(next, aim[k])) shown[k] = g(aim[k]);
+            else { shown[k] = next; settled = false; }
+        }
+        const pref = pagePatternPref;
+        const atRest = settled
+            && aim.strength === pref.strength && aim.size === pref.size && aim.spacing === pref.spacing;
+        if (atRest || pref.id === 'none' || contrastMore) {
+            // Arrived on the saved stops (or the pattern went away): the full
+            // paint, which also writes the cache the next start draws from.
+            glideFrame = 0;
+            const at = lastPaint ?? { theme, tint, choice };
+            applyPagePatternToDom(at.theme, at.tint, at.choice);
+            return;
+        }
+        paintPatternFrame();
+        // Held still between two stops mid-drag: nothing moves until the
+        // thumb does, so no frames are asked for until then.
+        glideFrame = settled ? 0 : requestAnimationFrame(frame);
+    };
+    glideFrame = requestAnimationFrame(frame);
+};
+
+/** The page at the values the glide has reached: the four CSS variables a
+ *  frame changes, the picture only when it differs from the last frame's. */
+const paintPatternFrame = () => {
+    const { id, colour } = pagePatternPref;
+    if (id === 'none' || !lastPaint) return;
+    const root = document.documentElement;
+    const rootPx = Number.parseFloat(root.style.fontSize) || BASE_ROOT_PX;
+    const f = patternFrame(id, lastPaint.theme, lastPaint.tint, shown.strength.value, shown.spacing.value, shown.size.value, colour, rootPx);
+    if (f.image !== lastFrameImage) { root.style.setProperty('--page-pattern', f.image); lastFrameImage = f.image; }
+    root.style.setProperty('--page-pattern-size', patternTileCss(f.tileRem, rootPx, window.devicePixelRatio));
+    root.style.setProperty('--page-veil-narrow', String(f.narrow));
+    root.style.setProperty('--page-veil-lane', String(f.lane));
+};
+
 /**
  * The page pattern onto the document: `--page-pattern` for the canvases that
  * draw it (`.page-canvas` in index.css) and `data-page-pattern` to switch them
@@ -270,8 +364,18 @@ let pagePatternPref: { id: PagePatternId; strength: number; size: PatternSize; s
  * caller of `applyThemeToDom` lands here.
  */
 const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) => {
+    lastPaint = { theme, tint, choice };
     const root = document.documentElement;
     const { id, strength, size, spacing, colour } = pagePatternPref;
+    // A glide under way keeps the values it has reached (the next frame paints
+    // them over this); at rest the page now shows the setting itself.
+    // Its target too: a setting loaded from the server, or a drag that ended
+    // without a release (the page closed mid-drag), must not leave the next
+    // glide pulling toward a value that is no longer the setting.
+    if (!glideFrame) {
+        shown = { strength: g(strength), size: g(size), spacing: g(spacing) };
+        aim = { strength, size, spacing };
+    }
     // A gradient is one canvas-sized picture with the tile drawn in pixels,
     // so it is redrawn when the interface size changes the root font.
     // The size `applyUiScale` wrote, read back without a style recalculation.
@@ -290,7 +394,7 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
         root.style.setProperty('--page-pattern', image);
         root.style.setProperty('--page-veil-narrow', String(veil));
         root.style.setProperty('--page-veil-lane', String(lane));
-        root.style.setProperty('--page-pattern-size', `${tileRem}rem`);
+        root.style.setProperty('--page-pattern-size', patternTileCss(tileRem, rootPx, window.devicePixelRatio));
         if (whole) {
             root.style.setProperty('--page-pattern-box', '100% 100%');
             root.style.setProperty('--page-pattern-repeat', 'no-repeat');
@@ -1784,36 +1888,48 @@ export const useStore = create<AppState>((set, get) => ({
     setPatternStrength: async (strength) => {
         const value = clampPatternStrength(strength);
         const before = get().patternStrength;
-        const paint = (next: number) => {
+        // The stop is what is kept; the page glides to the value itself, so a
+        // drag between two stops moves the drawing with the thumb.
+        const paint = (next: number, to: number = next) => {
             set({ patternStrength: next });
             pagePatternPref = { ...pagePatternPref, strength: next };
-            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            glidePattern('strength', to, get().theme, get().themeTint, get().themeChoice);
         };
-        paint(value);
+        paint(value, Number.isFinite(strength) ? strength : value);
+        // A drag sends every pixel; only a new stop is a new setting to save.
+        if (value === before) return;
         await saveSetting(get, 'page_pattern_strength', String(value), before, value, paint);
     },
 
     setPatternSize: async (size) => {
         const value = clampPatternSize(size);
         const before = get().patternSize;
-        const paint = (next: PatternSize) => {
+        // The stop is what is kept; the page glides to the value itself, so a
+        // drag between two stops moves the drawing with the thumb.
+        const paint = (next: PatternSize, to: number = next) => {
             set({ patternSize: next });
             pagePatternPref = { ...pagePatternPref, size: next };
-            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            glidePattern('size', to, get().theme, get().themeTint, get().themeChoice);
         };
-        paint(value);
+        paint(value, Number.isFinite(size) ? size : value);
+        // A drag sends every pixel; only a new stop is a new setting to save.
+        if (value === before) return;
         await saveSetting(get, 'page_pattern_size', String(value), before, value, paint);
     },
 
     setPatternSpacing: async (spacing) => {
         const value = clampPatternSpacing(spacing);
         const before = get().patternSpacing;
-        const paint = (next: PatternSpacing) => {
+        // The stop is what is kept; the page glides to the value itself, so a
+        // drag between two stops moves the drawing with the thumb.
+        const paint = (next: PatternSpacing, to: number = next) => {
             set({ patternSpacing: next });
             pagePatternPref = { ...pagePatternPref, spacing: next };
-            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            glidePattern('spacing', to, get().theme, get().themeTint, get().themeChoice);
         };
-        paint(value);
+        paint(value, Number.isFinite(spacing) ? spacing : value);
+        // A drag sends every pixel; only a new stop is a new setting to save.
+        if (value === before) return;
         await saveSetting(get, 'page_pattern_spacing', String(value), before, value, paint);
     },
 

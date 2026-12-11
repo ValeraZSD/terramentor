@@ -20,7 +20,7 @@ import { SettingNote, SettingHelp, GROUP_CAPTION } from '../ui/SettingRow';
  */
 
 type NumberKey = 'feed_focus_total' | 'feed_focus_per_project' | 'feed_due_per_day' | 'feed_new_per_project' | 'feed_recall_per_batch' | 'feed_max_parts';
-type BoolKey = 'feed_practice' | 'feed_widgets' | 'feed_prepare_check' | 'feed_prepare_cards';
+type BoolKey = 'feed_practice' | 'feed_widgets' | 'feed_prepare_check' | 'feed_prepare_cards' | 'feed_draw_ahead';
 
 const NUMBER_DEFAULTS: Record<NumberKey, number> = {
     feed_focus_total: 6,
@@ -45,7 +45,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
     const [nums, setNums] = useState<Record<NumberKey, string>>(() =>
         Object.fromEntries(Object.entries(NUMBER_DEFAULTS).map(([k, v]) => [k, String(v)])) as Record<NumberKey, string>);
     const [bools, setBools] = useState<Record<BoolKey, boolean>>(
-        { feed_practice: true, feed_widgets: true, feed_prepare_check: true, feed_prepare_cards: true });
+        { feed_practice: true, feed_widgets: true, feed_prepare_check: true, feed_prepare_cards: true, feed_draw_ahead: true });
     const [loaded, setLoaded] = useState(false);
 
     const load = useCallback(async () => {
@@ -71,6 +71,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                 feed_widgets: !(s.feed_widgets === 'false' || s.feed_widgets === '0'),
                 feed_prepare_check: !(s.feed_prepare_check === 'false' || s.feed_prepare_check === '0'),
                 feed_prepare_cards: !(s.feed_prepare_cards === 'false' || s.feed_prepare_cards === '0'),
+                feed_draw_ahead: !(s.feed_draw_ahead === 'false' || s.feed_draw_ahead === '0'),
             });
             setLoaded(true);
         } catch { /* keep the defaults on screen */ }
@@ -105,7 +106,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
     };
     const resetAll = async () => {
         setNums(Object.fromEntries(Object.entries(NUMBER_DEFAULTS).map(([k, v]) => [k, String(v)])) as Record<NumberKey, string>);
-        setBools({ feed_practice: true, feed_widgets: true, feed_prepare_check: true, feed_prepare_cards: true });
+        setBools({ feed_practice: true, feed_widgets: true, feed_prepare_check: true, feed_prepare_cards: true, feed_draw_ahead: true });
         try {
             await Promise.all([
                 ...(Object.entries(NUMBER_DEFAULTS) as [NumberKey, number][]).map(([k, v]) => api.setSetting(k, String(v))),
@@ -113,6 +114,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                 api.setSetting('feed_widgets', 'true'),
                 api.setSetting('feed_prepare_check', 'true'),
                 api.setSetting('feed_prepare_cards', 'true'),
+                api.setSetting('feed_draw_ahead', 'true'),
             ]);
             addToast('success', tr("Saved"), tr("Feed settings reset to their defaults."));
         } catch (e: any) {
@@ -199,6 +201,10 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                     looked like a fault. */}
                 {boolRow('feed_practice', tr("Paper exercises"), tr("One exercise to work by hand and photograph for marking. Many topics get none."))}
                 <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("Ready before you get there")}</p>
+                {/* A lesson's animation drawn when the reader scrolls to it
+                    meant watching a model draw it there and then. Drawn
+                    ahead, the next lessons' first, before more are written. */}
+                {boolRow('feed_draw_ahead', tr("Draw a lesson's animations ahead of time"), tr("Animations and simulations are ready when you reach them. Off saves the model call each one costs."))}
                 {/* Named for WHEN, not what: "Interactive widgets in lessons"
                     read as the same switch as the AI section's "Interactive
                     widgets" kind, which says whether the tutor may draw one

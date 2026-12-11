@@ -50,6 +50,113 @@ const P5_INLINE = p5Source.replace(/<\/script/gi, '<\\/script');
 const PROBE_TIMEOUT_MS = 6000;
 const MAX_HEIGHT = 560;
 
+/**
+ * The sketch's clock while the host holds it still, inlined into the sketch's
+ * bootstrap, which calls hold() and resume(). Time runs on through noLoop():
+ * p5's frame clock (deltaTime) reads the requestAnimationFrame timestamp,
+ * millis() reads performance.now(), and a sketch may read performance.now()
+ * or Date.now() itself. Each of them leaves out the time held, and while held
+ * stands on the instant it was held at (one read of the real clock, never a
+ * difference of two, which could step it back), so a sketch
+ * that moves by any of them goes on from the frame shown under Play
+ * instead of leaping by the wait. A calendar read (new Date(), hour()) keeps
+ * the real time of day. Held, it stops on the frame shown: p5 1.x's noLoop()
+ * only clears its loop flag, and the frame it has already asked the browser
+ * for would still draw once, so hold() takes that request back. And a sketch
+ * held from the start is held by its first frame itself (p5's 'post' hook,
+ * registered before p5 makes the sketch), not some frames later when the
+ * bootstrap first finds its canvas. Play restarts only a loop the hold
+ * stopped: a sketch that called noLoop() itself (a still picture, drawn once)
+ * stays still. The bootstrap's own timing (the study clock's once a second)
+ * reads `realDateNow`, the real clock. tools/still-first-gates.mjs runs this
+ * text as is, in a page without p5 and in the real p5.
+ */
+export const HELD_CLOCK_JS = `
+    var heldAt = 0, heldFor = 0, heldWall = 0, wallHeldFor = 0, loopStopped = false;
+    var realNow = performance.now.bind(performance);
+    var realDateNow = Date.now.bind(Date);
+    var realFrame = window.requestAnimationFrame && window.requestAnimationFrame.bind(window);
+    function sketchTime(t) { return heldAt ? heldAt - heldFor : t - heldFor; }
+    performance.now = function () { return sketchTime(realNow()); };
+    Date.now = function () { return heldAt ? heldWall : realDateNow() - wallHeldFor; };
+    if (realFrame) window.requestAnimationFrame = function (cb) { return realFrame(function (t) { cb(sketchTime(t)); }); };
+    function hold() {
+        if (!heldAt) {
+            heldAt = realNow(); heldWall = realDateNow() - wallHeldFor;
+            loopStopped = typeof window.isLooping !== 'function' || window.isLooping();
+        }
+        window.noLoop();
+        var inst = window.p5 && window.p5.instance;
+        if (inst && inst._requestAnimId && window.cancelAnimationFrame) window.cancelAnimationFrame(inst._requestAnimId);
+    }
+    function holdAtFirstFrame(shouldHold) {
+        var P = window.p5;
+        if (!P || !P.prototype || typeof P.prototype.registerMethod !== 'function') return;
+        P.prototype.registerMethod('post', function () { if (shouldHold()) hold(); });
+    }
+    function resume() {
+        var wasHeld = !!heldAt;
+        if (heldAt) { heldFor += realNow() - heldAt; wallHeldFor = realDateNow() - heldWall; }
+        heldAt = 0;
+        if (!wasHeld || loopStopped) window.loop();
+        loopStopped = false;
+    }`;
+
+/**
+ * When a press pauses the sketch, inlined into the bootstrap beside
+ * HELD_CLOCK_JS (and after PAUSABLE; send() is the bootstrap's): a running
+ * sketch, for a host that shows it paused (VisualBlock's Play). Not one held
+ * already (hold() is a noLoop()), not one that stopped itself (a noLoop() at
+ * its end stays), never one that answers the mouse or a touch itself (the
+ * press is the sketch's then: a mousePressed() of its own, or one on its
+ * canvas, createCanvas(w, h).mousePressed(fn)), and never a press on one of
+ * its own controls (createSlider(), createButton() and the rest are pressed,
+ * not the picture, and so is an element it gave a press of its own).
+ * A key on the host's stage asks by the same rule, with no target.
+ * p5 1.x keeps an element's handlers in its _events, by DOM event name, and
+ * the sketch's canvas and elements on p5.instance. tools/still-first-gates.mjs
+ * runs this text as is, against the real p5.
+ */
+export const CLICK_PAUSE_JS = `
+    var PRESSES = ['mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'touchstart', 'touchmove', 'touchend'];
+    function answersPresses(el) {
+        var on = el && el._events;
+        if (!on) return false;
+        for (var i = 0; i < PRESSES.length; i++) if (on[PRESSES[i]]) return true;
+        return false;
+    }
+    function sketch() {
+        return window.p5 && window.p5.instance;
+    }
+    function ownsTheMouse() {
+        var own = ['mousePressed', 'mouseReleased', 'mouseClicked', 'doubleClicked', 'mouseDragged', 'mouseWheel', 'touchStarted', 'touchMoved', 'touchEnded'];
+        for (var i = 0; i < own.length; i++) if (typeof window[own[i]] === 'function') return true;
+        var s = sketch();
+        return answersPresses(s && s._renderer);
+    }
+    function onAControl(t) {
+        if (!t) return false;
+        if (t.closest && t.closest('a, button, input, select, textarea, label, summary, [contenteditable], [tabindex]')) return true;
+        var s = sketch(), els = (s && s._elements) || [];
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (el && el.elt && el.elt.contains && answersPresses(el) && el.elt.contains(t)) return true;
+        }
+        return false;
+    }
+    function pressPauses(target) {
+        return typeof window.isLooping === 'function' && window.isLooping() && !ownsTheMouse() && !onAControl(target);
+    }
+    function pauseHere(target) {
+        if (!PAUSABLE || !pressPauses(target)) return;
+        hold();
+        send('paused');
+    }
+    function showCursor(target) {
+        var c = PAUSABLE && pressPauses(target) ? 'pointer' : '';
+        if (document.documentElement.style.cursor !== c) document.documentElement.style.cursor = c;
+    }`;
+
 // Helper library injected ahead of every sketch (documented for the model in
 // VISUALS_GUIDE, server/ai.js). Arrowhead trig and label layout are exactly
 // what a small local model hallucinates (rotated-90° heads, labels positioned
@@ -79,8 +186,18 @@ function legend(entries) {
  * per-render token; on later per-frame errors it stops the loop and shows the
  * message inside the iframe. Honors prefers-reduced-motion by starting stopped
  * behind an explicit Play overlay.
+ *
+ * `still`: the host holds this sketch under its own Play button (the shell's
+ * ui/PlayOverlay, VisualBlock): it stops after its first frame and runs when the host
+ * posts `play`, and its own reduced-motion overlay is left out, since the
+ * button is that overlay. `moving`: the host says the reader already asked for
+ * it to run (`ctx.still === false`), so reduced motion does not stop it again
+ * when it is drawn anew (a resize, a theme change). `pausable`: the host
+ * shows it paused under that Play (`ctx.onPaused`), so a click in the running
+ * sketch holds it and says `paused` (CLICK_PAUSE_JS).
  */
-export function buildSketchDoc(sketch: string, token: string, validate: boolean, themeJs: string): string {
+export function buildSketchDoc(sketch: string, token: string, validate: boolean, themeJs: string, { still = false, moving = false, pausable = false }: { still?: boolean; moving?: boolean; pausable?: boolean } = {}): string {
+    const stopForMotion = !still && !moving && motionReduced();
     // Blank-canvas guard (probe only): a draw() with off-screen coordinates or
     // no real drawing runs fine but renders nothing. After the manual first
     // frame, sample the pixels — if every pixel is identical the sketch painted
@@ -163,13 +280,40 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
                 } catch (e) {}` : '';
     const geomVerdict = validate ? `
                 if (window.__geomBad) { fail(window.__geomBad); return; }` : '';
+    // The first frame, at the poll below. The probe draws one by hand, once
+    // the geometry guard has wrapped the primitives, to check it (the wrapper
+    // below reports an error). The visible frame draws only if p5 has drawn
+    // nothing yet, and through p5 (redraw counts the frame and runs the post
+    // hook, so a sketch held for Play stops on it): p5's first frame waits
+    // for the browser's first animation frame, which a frame out of sight may
+    // not get for a long while, and a held sketch must not move on by one.
+    const firstFrame = validate ? `
+                try { if (typeof window.draw === 'function') window.draw(); } catch (e) {}` : `
+                try { if (window.frameCount === 0 && typeof window.redraw === 'function') window.redraw(); } catch (e) {}`;
     const bootstrap = `
 (function () {
     var TOKEN = ${JSON.stringify(token)};
+    var STILL = ${still ? 'true' : 'false'};
+    var PAUSABLE = ${pausable ? 'true' : 'false'};
+    // The host's Play may land before the first frame does: then it never stops.
+    var playAsked = false;
     var reported = false;
+    // Held, the sketch's time stands still (HELD_CLOCK_JS).
+${HELD_CLOCK_JS}
+${CLICK_PAUSE_JS}
     function send(type, extra) {
         try { parent.postMessage(Object.assign({ __p5: TOKEN, type: type }, extra || {}), '*'); } catch (e) {}
     }
+    // A click in the running sketch pauses it under the host's Play, which
+    // runs it on from there (the same play message as the first one). A real
+    // press only: the sketch's own code clicking its controls is not one.
+    // Where a press pauses, the pointer says so.
+    if (PAUSABLE) {
+        document.addEventListener('click', function (e) { if (e.isTrusted) pauseHere(e.target); });
+        document.addEventListener('pointermove', function (e) { showCursor(e.target); });
+    }
+    // Held for the host's Play from its very first frame, unless Play came first.
+    if (STILL) holdAtFirstFrame(function () { return !playAsked; });
     function overlay(text, isError) {
         var d = document.createElement('div');
         d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;font:12px monospace;background:rgba(15,23,42,.82);color:' + (isError ? '#fca5a5' : '#e2e8f0') + ';cursor:' + (isError ? 'default' : 'pointer') + ';';
@@ -197,7 +341,7 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
     // being played with: say so, at most once a second.
     var lastActive = 0;
     function active() {
-        var n = Date.now();
+        var n = realDateNow();
         if (n - lastActive < 1000) return;
         lastActive = n;
         send('active');
@@ -205,10 +349,13 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
     ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach(function (t) {
         window.addEventListener(t, active, { capture: true, passive: true });
     });
-    // The TWO things the host may ask a running sketch to do, both of them a
-    // doorbell: react (nudge), and draw itself as switched off (mute). A sketch
-    // that defines the function gets it called; every other sketch ignores the
-    // message, nothing comes back, and nothing else is accepted.
+    // The FOUR things the host may ask a running sketch to do, each of them a
+    // doorbell: react (nudge), draw itself as switched off (mute), run (play,
+    // for a sketch held still under the host's Play button), and pause (a key
+    // on the host's stage, by the click's own rule; it answers paused as a
+    // click does). A sketch that defines the function gets it called; every
+    // other sketch ignores the first two, nothing else comes back, and nothing
+    // else is accepted.
     //
     // (No backticks in here: this whole bootstrap is a template literal, and
     // one in a comment ends the string — it cost a round.)
@@ -225,6 +372,20 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
         try {
             if (e.data.type === 'nudge' && typeof window.nudge === 'function') window.nudge();
             else if (e.data.type === 'mute' && typeof window.setMuted === 'function') window.setMuted(!!e.data.on);
+            else if (e.data.type === 'pause') pauseHere();
+            else if (e.data.type === 'play') {
+                // Heard once per load, then only to run a held sketch on: the
+                // host sends a Play again when the sketch says it is up (in
+                // case the first came before it was), and that one must not
+                // undo a noLoop() the sketch has since made itself. Marked as
+                // sent again, it is heard only if the first was not: it must
+                // not undo a pause asked since the first either.
+                if (playAsked && (e.data.again || !heldAt)) return;
+                playAsked = true;
+                var tap = document.querySelector('[data-p5-play]');
+                if (tap) tap.remove();
+                if (window.loop) { resume(); showCursor(); }
+            }
         } catch (err) { fail(err && err.message ? err.message : err); }
     });
     // p5 1.x runs setup() through a promise (async-setup support), so a throw
@@ -243,12 +404,12 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
             var c = document.querySelector('canvas');
             if (c) {
                 clearInterval(poll);
-                // The hidden probe iframe never gets a requestAnimationFrame
-                // tick, so p5 will not run draw() there — call it once manually
-                // to validate the first frame (the wrapper below reports the
-                // error; an extra frame is harmless in the visible iframe).
-${geomGuard}
-                try { if (typeof window.draw === 'function') window.draw(); } catch (e) {}${geomVerdict}${blankCheck}
+                // The first frame (firstFrame above): checked in the probe,
+                // painted in the visible frame if p5 has not yet.
+${geomGuard}${firstFrame}${geomVerdict}${blankCheck}
+                // Held for the host's Play: this frame is the still picture.
+                if (STILL && !playAsked && window.noLoop) hold();
+                showCursor();
                 // Grace window: a setup() that throws right after createCanvas()
                 // must report the error, not a premature ok.
                 setTimeout(function () {
@@ -256,10 +417,11 @@ ${geomGuard}
                     reported = true;
                     var r = c.getBoundingClientRect();
                     send('ok', { w: Math.round(r.width), h: Math.round(r.height) });
-                    if (${motionReduced() ? 'true' : 'false'} && window.noLoop) {
-                        window.noLoop();
+                    if (${stopForMotion ? 'true' : 'false'} && window.noLoop) {
+                        hold();
                         var p = overlay('▶ tap to play', false);
-                        p.addEventListener('click', function () { p.remove(); window.loop(); });
+                        p.setAttribute('data-p5-play', '1');
+                        p.addEventListener('click', function () { p.remove(); resume(); });
                     }
                 }, 250);
             } else if ((waited += 50) >= 3000) {
@@ -399,7 +561,23 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
     frame.style.height = `${Math.min(size.h, MAX_HEIGHT)}px`;
     // Display doc skips the blank-canvas probe: rAF drives it live, and probing
     // already proved the first frame renders — no need to re-judge on replay.
-    const stopShowing = showInSandbox(frame, buildSketchDoc(sketch, token, false, themeJs));
+    // Held for the shell's Play (`ctx.still`), it stops on its first frame.
+    const held = !!ctx.still;
+    const stopShowing = showInSandbox(frame, buildSketchDoc(sketch, token, false, themeJs, { still: held, moving: ctx.still === false, pausable: !!ctx.onPaused }));
+
+    // The shell's Play. Pressed before the sandbox has booted, the message
+    // finds no listener, so it is sent again when the sketch says it is up.
+    let played = false;
+    const askPlay = (again: boolean) => frame.contentWindow?.postMessage({ __p5: token, type: 'play', again }, '*');
+    const play = () => {
+        played = true;
+        frame.inert = false;
+        askPlay(false);
+    };
+    // Under the Play button a sketch's own controls (a slider, a button) are out of
+    // reach until the Play that covers them: not by Tab, and not by a screen
+    // reader's own reading either (a tabindex alone keeps only Tab out).
+    if (held) frame.inert = true;
 
     const onMessage = (e: MessageEvent<SandboxMessage>) => {
         if (!e.data || e.data.__p5 !== token || e.source !== frame.contentWindow) return;
@@ -407,14 +585,69 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
         // after the checks above, and from nowhere else.
         if (e.data.type === 'active') reportFrameActivity();
         if (e.data.type === 'ok' && e.data.h) frame.style.height = `${Math.min(e.data.h, MAX_HEIGHT)}px`;
+        // Up while the shell shows it held or paused (up again, too: moving a
+        // frame reloads it, sandboxFrame.ts): it holds as well, rather than
+        // run under the Play. Otherwise a Play that came first is sent again,
+        // marked so: a sketch that heard the first keeps a pause asked since
+        // (a key on the stage while this word was on its way).
+        if (e.data.type === 'ok') {
+            if (frame.inert) frame.contentWindow?.postMessage({ __p5: token, type: 'pause' }, '*');
+            else if (played) askPlay(true);
+        }
+        // Paused by a click in it, or a key on the stage: out of reach under
+        // the shell's Play again, which runs it on from the frame it stopped
+        // on. Once: a second word while it waits there changes nothing.
+        if (e.data.type === 'paused' && ctx.onPaused && !frame.inert) {
+            frame.inert = true;
+            ctx.onPaused(play);
+        }
     };
-    window.addEventListener('message', onMessage);
+    const stopListening = listenWhileShown(frame, onMessage);
 
     el.appendChild(frame);
+    if (held) ctx.onStill?.(play);
     return () => {
-        window.removeEventListener('message', onMessage);
+        stopListening();
         stopShowing();
     };
 };
+
+/**
+ * Listen to a shown frame's messages, and let go when it has left the page.
+ * A shell lets go of a render before the one replacing it is shown: a resize
+ * or a theme change draws the new picture off screen and swaps it in when it
+ * is ready, so for that time the old sketch is still on screen, still
+ * running, and can still be clicked. Its pause must reach the shell then (or
+ * no Play appears, and the redraw arrives running), so the returned release
+ * only marks a frame still on the page as retired; the listener goes at the
+ * first message after the frame has left it, or at the next look, once a
+ * second, after it left (a source changed to a brief nobody has drawn mounts
+ * no frame, so no message need ever come), or at once if it has already left.
+ */
+export function listenWhileShown(frame: HTMLIFrameElement, onMessage: (e: MessageEvent<SandboxMessage>) => void): () => void {
+    let retired = false;
+    let looking: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+        window.removeEventListener('message', listener);
+        if (looking) clearInterval(looking);
+        looking = null;
+    };
+    const listener = (e: MessageEvent<SandboxMessage>) => {
+        if (retired && !frame.isConnected) {
+            stop();
+            return;
+        }
+        onMessage(e);
+    };
+    window.addEventListener('message', listener);
+    return () => {
+        if (!frame.isConnected) {
+            stop();
+            return;
+        }
+        retired = true;
+        looking ??= setInterval(() => { if (!frame.isConnected) stop(); }, 1000);
+    };
+}
 
 export default renderP5;

@@ -272,7 +272,13 @@ export function findBrowser({ platform = process.platform, env = process.env, ex
  * not a tab of the person's daily browser, it opens even when that browser is
  * closed, and it cannot be hijacked by "open all my tabs from last time".
  * `--no-first-run`/`--no-default-browser-check` silence what a fresh profile
- * would otherwise ask on the first launch.
+ * would otherwise ask on the first launch. `--disable-sync`: Edge signs a new
+ * profile in to the Windows account by itself and starts syncing it, so the
+ * first window of a new install came with a "your browser data is now synced"
+ * box over it, and the extensions of the person's own browser arrived in the
+ * app's profile and opened their welcome tabs (measured with Edge on a fresh
+ * profile, Windows 10, December 2026). The app's profile holds nothing worth
+ * syncing.
  */
 export function browserArgs(url, profileDir, windowMode = DEFAULT_WINDOW_MODE) {
     const args = [
@@ -281,6 +287,7 @@ export function browserArgs(url, profileDir, windowMode = DEFAULT_WINDOW_MODE) {
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-features=TranslateUI',
+        '--disable-sync',
     ];
     // EXCLUSIVE, not additive. Chromium does not ignore `--window-size` when
     // `--start-maximized` is also given: measured in Edge with both flags and
@@ -324,6 +331,27 @@ export function browserCommand(browser, url, profileDir, windowMode = DEFAULT_WI
     const granted = String(profileDir).replace(/[\\:]/g, '\\$&');
     if (flatpak) return { cmd: 'flatpak', args: ['run', `--filesystem=${granted}`, flatpak, ...args], byExit: false };
     return { cmd: browser, args, byExit: false };
+}
+
+/** What the compiled Windows launcher answers to with the window step below. */
+export const WINDOW_READY_FLAG = '--window-ready';
+
+/**
+ * The step that follows an app window's start on Windows, or null where there
+ * is none: the compiled launcher (desktop/wrappers/Launcher.cs `WindowFront`)
+ * waits for the new window, maximises it when that is the mode and the
+ * browser left it smaller, and brings it in front with `raise`.
+ *
+ * Only the packaged copy has the compiled launcher (`launch.target` is it), so
+ * a checkout, macOS and Linux get null and the launch flags alone. `raise` is
+ * false for a start at sign-in: a window that opens while the person is
+ * already typing somewhere else stays behind, as it always did.
+ */
+export function windowReadyCommand({ platform = process.platform, launch, profileDir, windowMode = DEFAULT_WINDOW_MODE, raise = true, name = APP_NAME } = {}) {
+    if (platform !== 'win32' || !launch?.target || !profileDir) return null;
+    if (win32.basename(String(launch.target)).toLowerCase() !== `${name}.exe`.toLowerCase()) return null;
+    const mode = WINDOW_MODES.includes(windowMode) ? windowMode : DEFAULT_WINDOW_MODE;
+    return { cmd: launch.target, args: [WINDOW_READY_FLAG, profileDir, mode, ...(raise ? ['--raise'] : [])] };
 }
 
 /** The command that opens a URL in whatever the default browser is. */

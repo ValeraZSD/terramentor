@@ -7,7 +7,15 @@ import {
     finalizeAuthoredSpec,
     VISUAL_BRIEF_KINDS,
 } from './ai.js';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
+import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
+import { expandDetailsTags } from '../src/utils/details.ts';
+import { expandTimelineTags } from '../src/utils/timeline.ts';
+import { fixMarkdownMathTypography } from '../src/utils/mathText.ts';
 
 /**
  * The specialist pass, generalised from the widget compiler.
@@ -38,9 +46,11 @@ import { builtBy } from './visualBuilds.js';
  * in an old chat message still renders directly and costs nothing.
  */
 
-/** Cached spec for a brief, or null. */
+/** Cached spec for a brief, or null. Compiled once: the feed asks it about
+ *  every brief of every unread lesson on each pass (feedGen.pendingVisual). */
+let cachedVisualStmt = null;
 export function getCachedVisual(briefHash) {
-    return db.prepare('SELECT spec, kind FROM visual_builds WHERE brief_hash = ?').get(briefHash) || null;
+    return (cachedVisualStmt ??= db.prepare('SELECT spec, kind FROM visual_builds WHERE brief_hash = ?')).get(briefHash) || null;
 }
 
 /**
@@ -74,6 +84,82 @@ export function isVisualBrief(kind, code) {
     if (kind === 'p5') return !/\bfunction\s+(setup|draw)\s*\(/.test(text);
     return false;
 }
+
+/**
+ * The fence languages the page draws as an animation or a simulation, and the
+ * kind each is drawn as: src/components/visuals/registry.ts ALIASES, the two
+ * kinds this pass authors (tools/draw-ahead-gates.mjs holds them equal). A
+ * brief the page would draw from an ```anim fence must be found ahead under
+ * that name too, and hashed under the kind the page asks for.
+ */
+const BRIEF_FENCES = new Map([
+    ['animation', 'animation'], ['animate', 'animation'], ['anim', 'animation'], ['smil', 'animation'],
+    ['svg-anim', 'animation'], ['svg-animation', 'animation'],
+    ['p5', 'p5'], ['p5js', 'p5'], ['p5-js', 'p5'], ['sketch', 'p5'], ['simulation', 'p5'],
+]);
+
+/**
+ * Every scene brief in a lesson's Markdown, in reading order: `{ kind, brief }`.
+ *
+ * Read by the card's own Markdown parser, or the drawing is cached under a
+ * hash the card never asks for, or drawn for a picture the card never shows:
+ * the card's repairs first, in its order (a visual fence the model wrapped in
+ * a ```text fence is unwrapped; math typography; the <timeline> and <details>
+ * tags, which get blank lines around them so a fence right after a
+ * <summary> is a fence), then remark-parse with the card's remark-gfm and
+ * remark-math (src/components/Markdown.tsx; its remark-breaks changes only
+ * line breaks in text, never a block). Every fenced code block the parse
+ * finds counts, in a list item, a quote or a table cell alike; a fence inside
+ * an HTML block or a math block, or set in as indented code, is no code block
+ * to the card and none here. Its language is the card's: the info string's
+ * first run of letters, digits, `_` and `-`, in any case (```p5.js is p5).
+ * A lesson with no visual fence name in it is not parsed at all,
+ * and one that has is parsed once (BRIEFS_REMEMBERED): a parse costs about
+ * 7 ms for a 4,000-character lesson, and the feed asks again on every pass.
+ * The answer is frozen, since it is shared.
+ */
+export function briefsIn(markdown) {
+    const text = unwrapWrappedVisualFences(String(markdown || ''));
+    if (!MAY_HOLD_A_BRIEF.test(text)) return NO_BRIEFS;
+    const known = briefsByText.get(text);
+    if (known) return known;
+    const out = [];
+    const visit = (node) => {
+        if (node.type === 'code' && node.lang) {
+            const lang = /^[\w-]+/.exec(node.lang)?.[0]?.toLowerCase();
+            const kind = lang ? BRIEF_FENCES.get(lang) : undefined;
+            const brief = String(node.value ?? '').trim();
+            if (kind && isVisualBrief(kind, brief)) out.push(Object.freeze({ kind, brief }));
+            return;
+        }
+        for (const child of node.children ?? []) visit(child);
+    };
+    visit(parseMarkdown(expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(text)), { streaming: false })));
+    Object.freeze(out);
+    briefsByText.set(text, out);
+    if (briefsByText.size > BRIEFS_REMEMBERED) briefsByText.delete(briefsByText.keys().next().value);
+    return out;
+}
+
+const NO_BRIEFS = Object.freeze([]);
+// Lessons parsed, by their text (an edited lesson is a new key), oldest first.
+const BRIEFS_REMEMBERED = 500;
+const briefsByText = new Map();
+
+// The parser is built once: a processor parses any number of documents.
+let markdownParser = null;
+const parseMarkdown = (text) => (markdownParser ??= unified().use(remarkParse).use(remarkGfm).use(remarkMath)).parse(text);
+
+// A fence opener naming a visual kind somewhere in the text (a quote's `>` or a
+// list marker may sit before it). Most lessons have none and skip the parse.
+// A name written with a character reference or a backslash escape (```p&#53;,
+// ```svg\-anim) is one the parser decodes, so a first word holding either is
+// parsed too, and the parsed name decides. A marker is a whole run of its
+// character, never part of one: the first word may hold tildes too, and a
+// marker free to end anywhere in a long run made the match retry every split
+// of it (seconds for a line of 2,000 tildes).
+const MAY_HOLD_A_BRIEF = new RegExp(
+    `(?:(?<!\`)\`{3,}(?!\`)|(?<!~)~{3,}(?!~))[ \\t]*(?:(?:${[...BRIEF_FENCES.keys()].map(name => name.replace(/[-]/g, '\\-')).join('|')})(?![\\w-])|[^\\s\`]*[&\\\\])`, 'i');
 
 /**
  * Compile a brief into a finished spec and cache it.

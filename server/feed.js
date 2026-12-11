@@ -89,6 +89,10 @@ export const FEED_DEFAULTS = Object.freeze({
     // served. See `pendingMaterial` in feedGen.js.
     prepareCheck: true,
     prepareCards: true,
+    // Draw a written lesson's animations and simulations (its scene briefs)
+    // before the learner reaches them, rather than when the card is on screen
+    // (`pendingVisual` in feedGen.js). One model call each, like a widget.
+    drawAhead: true,
 });
 const FEED_BOUNDS = {
     focusPerProject: [1, 10],
@@ -109,15 +113,19 @@ const FEED_SETTING_KEYS = {
     widgets: 'feed_widgets',
     prepareCheck: 'feed_prepare_check',
     prepareCards: 'feed_prepare_cards',
+    drawAhead: 'feed_draw_ahead',
 };
 
-/** The feed's dials as currently set, defaults filled in, numbers clamped. */
+/** The feed's dials as currently set, defaults filled in, numbers clamped.
+ *  Read on every call (a change shows at once); the statement is made once,
+ *  since the burst asks for every topic it looks at. */
+let feedSettingsStmt = null;
 export function getFeedSettings() {
     const out = { ...FEED_DEFAULTS };
     let rows = [];
     try {
-        rows = db.prepare(`SELECT key, value FROM settings WHERE key IN (${Object.values(FEED_SETTING_KEYS).map(() => '?').join(',')})`)
-            .all(...Object.values(FEED_SETTING_KEYS));
+        feedSettingsStmt ??= db.prepare(`SELECT key, value FROM settings WHERE key IN (${Object.values(FEED_SETTING_KEYS).map(() => '?').join(',')})`);
+        rows = feedSettingsStmt.all(...Object.values(FEED_SETTING_KEYS));
     } catch { return out; }
     const byKey = new Map(rows.map(r => [r.key, r.value]));
     for (const [name, key] of Object.entries(FEED_SETTING_KEYS)) {
