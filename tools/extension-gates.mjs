@@ -139,9 +139,11 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
     const settled = (p, ms) => Promise.race([p.then(() => true, () => true), pause(ms).then(() => false)]);
     // A run resolves on the child's reply; its release comes when the child
     // has exited, a moment later. Wait for it, then a little longer for a
-    // second one that must not come.
+    // second one that must not come. Waits are ceilings on the monotonic
+    // clock (a wall-clock step cannot cut one short); no assertion reads time.
+    const now = () => performance.now();
     const releasedOnce = async (list) => {
-        for (const end = Date.now() + 10_000; !list.length && Date.now() < end;) await pause(20);
+        for (const end = now() + 10_000; !list.length && now() < end;) await pause(20);
         await pause(100);
         return list.length === 1;
     };
@@ -208,7 +210,7 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
     const longRun = runIsolated(child, { marker: marker('long'), sleepMs: 1200 }, { ...limits, slotWaitMs: 400 });
     const behind = runIsolated(child, { marker: marker('behind') }, { ...limits, slotWaitMs: 400 });
     const [longDone, behindDone] = await Promise.all([longRun, behind].map((p) => p.catch((e) => ({ error: e.message }))));
-    for (const end = Date.now() + 5000; released.length < 2 && Date.now() < end;) await pause(20);
+    for (const end = now() + 5000; released.length < 2 && now() < end;) await pause(20);
     ok('a run whose turn came only after a child ran longer than its wait still gets its slot from a hook that answers in a moment',
         longDone?.pid > 0 && behindDone?.pid > 0 && existsSync(marker('behind')) && released.length === 2, JSON.stringify({ longDone, behindDone, released }));
 
@@ -217,10 +219,10 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
     released.length = 0;
     const lates = [];
     globalThis.__slot = () => new Promise((r) => { lates.push(r); });
-    const queuedAt = Date.now();
+    const queuedAt = now();
     const queued = [1, 2, 3].map((n) => runIsolated(child, { marker: marker(`queued-${n}`) }, { ...limits, slotWaitMs: 1500 }).then(() => 'ran', (e) => e.message));
     const allGone = await settled(Promise.all(queued), 3500);
-    const took = Date.now() - queuedAt;
+    const took = Math.round(now() - queuedAt);
     const said = await Promise.race([Promise.all(queued), pause(8000).then(() => [])]);
     ok('runs queued behind a hook that stopped answering are all turned away within about one wait, not one wait each, and none starts a child',
         allGone && said.length === 3 && said.every((m) => /busy/i.test(m)) && [1, 2, 3].every((n) => !existsSync(marker(`queued-${n}`))), JSON.stringify({ took, said }));
@@ -231,7 +233,7 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
     const quickRun = await runIsolated(child, { marker: marker('quick') }, { ...limits, slotWaitMs: 1500 }).catch((e) => ({ error: e.message }));
     ok('...while it is silent, a run whose hook answers within a moment still gets its slot', quickRun?.pid > 0 && await releasedOnce(quick), JSON.stringify({ quickRun, quick }));
     for (const r of lates) r(() => released.push('late'));
-    for (const end = Date.now() + 2000; released.length < lates.length && Date.now() < end;) await pause(20);
+    for (const end = now() + 2000; released.length < lates.length && now() < end;) await pause(20);
     ok('...each of them still asked the hook, and every release it hands over late is given straight back',
         lates.length === 3 && released.length === 3, JSON.stringify({ asked: lates.length, released }));
     released.length = 0;
