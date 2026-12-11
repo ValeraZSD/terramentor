@@ -234,7 +234,7 @@ ok('and the bar rises with ui_scale rather than the row overflowing',
     // button. On its own line the two share the palette's width, split at its gap.
     ok('…and beside the palette the field and the eyedropper are its two chip rows, edge for edge',
         /className="grid min-w-0 shrink-0 basis-44 self-stretch"/.test(src)
-        && /gridTemplateRows: 'repeat\(2, minmax\(0, 1fr\)\)', rowGap: `\$\{BESIDE_GAP_REM\}rem`/.test(src)
+        && /gridTemplateRows: 'repeat\(2, minmax\(min-content, 1fr\)\)', rowGap: `\$\{BESIDE_GAP_REM\}rem`/.test(src)
         && /beside \? 'h-full min-h-0'/.test(pipetteLabel),
         'a value column as tall as its own content leaves a strip under the chips or the button');
     ok('…and on its own line they are the palette\'s two halves, split at its gap',

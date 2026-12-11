@@ -653,10 +653,13 @@ export default function ColorField({
                     // after this box with the rest of the card left empty.
                     // As tall as the palette and split into ITS two rows, at its
                     // gap: the field is the first chip row's height and the
-                    // eyedropper the second's, top and bottom edges shared.
+                    // eyedropper the second's, top and bottom edges shared. A
+                    // row grows past its chip row only when its words need
+                    // more (the widest letter and line spacing with a long
+                    // translation), so a label is never cut off.
                     <div
                         className="grid min-w-0 shrink-0 basis-44 self-stretch"
-                        style={{ gridTemplateRows: 'repeat(2, minmax(0, 1fr))', rowGap: `${BESIDE_GAP_REM}rem` }}
+                        style={{ gridTemplateRows: 'repeat(2, minmax(min-content, 1fr))', rowGap: `${BESIDE_GAP_REM}rem` }}
                     >
                         {field}
                         {pipette}
