@@ -64,8 +64,18 @@ async function slotThenChild(modulePath, input, limits) {
     // with a slot free hands it over after at most a short read of its own.
     const full = limits.slotWaitMs ?? SLOT_WAIT_MS;
     const waitMs = hookSilent ? Math.min(SILENT_WAIT_MS, full) : full;
-    const release = await slotWithin(slot, { heapMb: limits.heapMb, what: path.basename(modulePath) }, waitMs);
-    if (typeof release !== 'function') throw new Error('The extension hook childSlot gave no release function.');
+    // A refusal (or no release to hand back) means no child started: said so
+    // (`notStarted`, as runInChild says it), so no caller reads it as a run
+    // that failed. The hook's own words are kept.
+    let release;
+    try {
+        release = await slotWithin(slot, { heapMb: limits.heapMb, what: path.basename(modulePath) }, waitMs);
+        if (typeof release !== 'function') throw new Error('The extension hook childSlot gave no release function.');
+    } catch (err) {
+        const unstarted = err && typeof err === 'object' ? err : new Error(String(err));
+        try { unstarted.notStarted = true; } catch { /* a frozen error is still a refusal */ }
+        throw unstarted;
+    }
     let released = false;
     const gone = () => {
         if (released) return;

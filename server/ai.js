@@ -863,6 +863,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // send only when asked, on a chunk after the finish. Nobody else asks, so
     // a server that does not know the field never sees it in a conversation.
     if (countsTokens && !usageRefused) toolFields.stream_options = { include_usage: true };
+    // Asked again without it, none is sent, not even a deployment's own
+    // (AI_EXTRA_BODY): `undefined` outranks it in openAIBody and is dropped
+    // from the JSON.
+    if (countsTokens && usageRefused) toolFields.stream_options = undefined;
     // Retried only up to here: once the first token has been yielded it is on
     // the learner's screen and in the caller's accumulated response, so a second
     // attempt would splice two different answers together.
@@ -946,9 +950,13 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         usageTold = true;
         onUsage?.(lastUsage);
     };
+    // Past the wait nothing more is read: not a chunk already waiting, which
+    // would win the race below against a timer of 0, nor the rest of one.
+    const waitOver = () => performance.now() >= finishedAt + USAGE_WAIT.ms;
     const nextRead = () => {
+        if (!finishedAt) return reader.read();
+        if (waitOver()) return Promise.resolve({ done: true });
         const read = reader.read();
-        if (!finishedAt) return read;
         let timer;
         return Promise.race([
             read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
@@ -963,6 +971,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             const lines = buffer.split('\n');
             buffer = lines.pop() || '';
             for (const line of lines) {
+                if (finishedAt && waitOver()) break reading;
                 if (!line.startsWith('data:')) continue;
                 const data = line.slice(5).trim();
                 if (!data) continue;
@@ -1247,7 +1256,25 @@ function pickedChain(chain, pick) {
         throw tagAIError(new Error('The model this work must run on is not on its job\'s list of models now.'),
             { modelChanged: true, final: true, notSent: true });
     }
-    return kept.length === chain.length && kept.every((s, i) => s === chain[i]) ? chain : Object.defineProperty(kept, 'listsSet', { value: chain.listsSet, enumerable: false });
+    if (kept.length === chain.length && kept.every((s, i) => s === chain[i])) return chain;
+    // A fall-over names each model's place in the list the learner set
+    // (logFallback), not in the pick.
+    const places = kept.map((s) => chain.places?.[chain.indexOf(s)] ?? chain.indexOf(s));
+    for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.of ?? chain.length]]) {
+        Object.defineProperty(kept, key, { value, enumerable: false });
+    }
+    return kept;
+}
+
+/** The models one call runs on. A list that cannot be had (its only
+ *  connection removed: `jobRouteGone`; nothing left after the pick) fails
+ *  before anything is sent, and says so, so no caller charges it. */
+function callChain(chainFor, job, pick, options) {
+    try {
+        return pickedChain(chainFor(job, options), pick);
+    } catch (err) {
+        throw tagAIError(err, { notSent: true });
+    }
 }
 
 /** Hand an answer's token counts to the caller that asked for them, with the
@@ -1731,7 +1758,7 @@ export const operationTimeoutMs = (operation) => OPERATION_TIMEOUTS[operation] ?
 export async function generateResponse(prompt, system_prompt = '', context = [], options = {}) {
     const { jobOf, chainFor } = await aiJobs();
     const job = jobOf(options);
-    const chain = pickedChain(chainFor(job, { model: options.model || null }), options.pick);
+    const chain = callChain(chainFor, job, options.pick, { model: options.model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
     return withFallback(job, chain, options.signal, options.answered,
         (settings) => generateOnce(settings, prompt, system_prompt, context, options),
@@ -1972,7 +1999,7 @@ const isTransportStall = (err) => [err?.code, err?.cause?.code]
 export async function* streamResponse(prompt, systemPrompt = '', context = [], options = {}) {
     const { jobOf, chainFor, fallsOver } = await aiJobs();
     const job = jobOf({ job: options.job, operation: 'chat' });
-    const chain = pickedChain(chainFor(job), options.pick);
+    const chain = callChain(chainFor, job, options.pick);
     for (let i = 0; ; i++) {
         let yielded = false;
         const [p, s] = i ? answeringAs(prompt, systemPrompt, chain[0].model, chain[i].model) : [prompt, systemPrompt];

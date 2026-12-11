@@ -186,8 +186,10 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
         globalThis.__slot = hook;
         const at = marker(`refused-${label.length}`);
         let refused = '';
-        try { await runIsolated(child, { marker: at }, limits); } catch (e) { refused = e.message; }
+        let unstartedHere = false;
+        try { await runIsolated(child, { marker: at }, limits); } catch (e) { refused = e.message; unstartedHere = e?.notStarted === true; }
         ok(`a hook that ${label} refuses that run, and no child starts`, said.test(refused) && !existsSync(at), refused);
+        ok('...and the refusal says the child never started, keeping the hook\'s words', unstartedHere, JSON.stringify({ refused, notStarted: unstartedHere }));
     }
     released.length = 0;
     globalThis.__slot = () => () => released.push('next');
