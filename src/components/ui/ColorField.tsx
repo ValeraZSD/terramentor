@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, ReactNode } from 'react';
-import { Check, Pipette } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
 import { parseCssColor, tickInkOn } from '../../utils/color';
-import { FOCUS_RING, FIELD_BASE, FIELD_SIZE, cx } from './vocabulary';
+import { CONTROL_BASE, CONTROL_VARIANT, FOCUS_RING, FIELD_BASE, cx } from './vocabulary';
 import { useRovingGrid } from './useRovingGrid';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 
@@ -220,10 +220,10 @@ const DENSE_MIN_WIDTH = DENSE_COLUMNS * MIN_DENSE_CHIP + (DENSE_COLUMNS - 1) * D
  * whatever it is given.
  *
  * So past the width where everything fits side by side the chips stop
- * stretching: eight fixed squares by two rows, the eyedropper against them at
- * the block's full height (it IS the seventeenth swatch — the one that is any
- * colour at all), then the value and its sentence. One row instead of three,
- * and the palette reads as a palette rather than as a ruler.
+ * stretching: eight fixed squares by two rows, then the value, its sentence
+ * and the eyedropper under them (the swatch that is any colour at all, beside
+ * the value it sets). One row instead of three, and the palette reads as a
+ * palette rather than as a ruler.
  *
  * The chip is sized in REM, so `ui_scale` reaches it; the threshold is
  * therefore also rem, converted with the live root font size at measure time.
@@ -233,7 +233,10 @@ const DENSE_MIN_WIDTH = DENSE_COLUMNS * MIN_DENSE_CHIP + (DENSE_COLUMNS - 1) * D
  * for a chip size nobody is drawing.
  */
 const BESIDE_COLUMNS = 8;
-const CHIP_REM = 2;          // the FLOOR, and what the threshold below is sized against
+// The FLOOR, and what the threshold below is sized against. Beside the palette
+// each row of chips is also a row of the value group (the field, then the
+// eyedropper), so a chip is never shorter than a field: `h-10`, 2.5rem.
+const CHIP_REM = 2.5;
 const CHIP_TOUCH_REM = 2.75; // the 44px floor, as ever
 /**
  * …and the CEILING, because in the wide shape the chips take the slack.
@@ -264,12 +267,10 @@ const CHIP_MAX_REM = 3.5;
  * basis, and the slack between the two bounds is the chips'.
  */
 const groupRem = (chip: number) =>
-    BESIDE_COLUMNS * chip + (BESIDE_COLUMNS - 1) * BESIDE_GAP_REM + GROUP_GAP_REM + PIPETTE_REM;
+    BESIDE_COLUMNS * chip + (BESIDE_COLUMNS - 1) * BESIDE_GAP_REM;
 const BESIDE_GAP_REM = 0.375;
-const GROUP_GAP_REM = 0.5;   // chips → eyedropper
-const PIPETTE_REM = 2.75;    // w-11
 const ROW_GAP_REM = 1;       // palette group → value group
-const VALUE_MIN_REM = 11;    // the field (9rem) with room for a word beside it
+const VALUE_MIN_REM = 11;    // the value column (`basis-44`): the field, and the eyedropper's words
 
 const besideMinRem = (chip: number) => groupRem(chip) + ROW_GAP_REM + VALUE_MIN_REM;
 
@@ -446,39 +447,47 @@ export default function ColorField({
         return key ? inUse[key] : undefined;
     };
 
-    // THE EYEDROPPER, THE FIELD AND THE SENTENCE. One of each, wherever the
-    // measured shape puts them — the wide shape only moves them, it does not
-    // give them different behaviour, and the second copy of a control is how one
-    // of them quietly becomes the bad one.
-    //
-    // Beside the palette it takes the block's own height (`self-stretch`, the
-    // device the atlas chrome uses to make two neighbours read as one row), so
-    // it lands as the swatch after the swatches rather than as a button that
-    // happens to be nearby.
+    // THE EYEDROPPER, THE FIELD AND THE SENTENCE. One of each, in both shapes,
+    // and the eyedropper always stands with the value it sets. (It once stood at
+    // the end of the palette, a tall swatch that read as a seventeenth chip.)
+    // It is an ordinary outlined button with a small square of the colour
+    // picked, the one the editor's own colour switch draws: a whole button
+    // FILLED with the colour puts black ink on a mid blue, which reads poorly
+    // and looks like nothing else in the app.
     const pipette = (
         <label
-            className={cx('relative shrink-0 cursor-pointer', beside ? 'w-11 self-stretch' : 'h-10 w-10')}
-            title={t("Pick any colour")}
+            className={cx(
+                CONTROL_BASE, CONTROL_VARIANT.neutral,
+                'relative cursor-pointer px-3 text-sm leading-tight',
+                // Beside the palette it is the second chip row's height; on its
+                // own line it is a control's, and a long translation takes a
+                // second line there, never an ellipsis.
+                beside ? 'h-full min-h-0' : 'min-h-10 py-1 touch:min-h-11',
+                // The input inside is what takes the focus; the label shows it.
+                'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
+            )}
         >
-            <span className="sr-only">{t("Pick any colour")}</span>
             <span
-                className="flex h-full w-full items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600"
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0 rounded shadow-[inset_0_0_0_1px_rgb(0_0_0/0.35)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)]"
                 style={{ backgroundColor: swatch(swatchValue) }}
-            >
-                <Pipette className="h-4 w-4 text-white [filter:drop-shadow(0_1px_1px_rgb(0_0_0/0.55))]" aria-hidden="true" />
-            </span>
+            />
+            <span className="min-w-0 text-center">{t("Pick any colour")}</span>
             <input
                 type="color"
                 value={swatchValue}
                 onChange={e => { setTyped(e.target.value); emittedRef.current = e.target.value; onChange(e.target.value); }}
+                aria-label={t("Pick any colour")}
                 className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
             />
         </label>
     );
 
-    // The field is as wide as the values it holds and no wider — `#0369a1` is
-    // eight characters, the longest thing anyone pastes here is
-    // `hsl(192 82% 31%)`.
+    // The field and the eyedropper share their box's width: beside the palette
+    // they are its last column, one per chip row; on their own line they are
+    // two halves of the palette's width, split where its chips split. So no
+    // edge of the block stops short of another: a field of its own fixed width
+    // would leave the eyedropper hanging under the chips.
     const field = (
         <input
             type="text"
@@ -494,7 +503,11 @@ export default function ColorField({
             aria-invalid={invalid}
             placeholder="#0e7490"
             className={cx(
-                'w-36 max-w-full shrink-0 font-mono', FIELD_BASE, FIELD_SIZE.md,
+                'w-full min-w-0 font-mono', FIELD_BASE,
+                // `h-full` in a grid cell, so it is exactly as tall as the
+                // eyedropper beside it or the chip row it stands in.
+                // (FIELD_SIZE.md's padding and type, with its fixed `h-10` as a floor.)
+                beside ? 'h-full min-h-0 px-3 text-sm' : 'h-full min-h-10 px-3 text-sm touch:min-h-11',
                 // A RING, not a border colour. `border-amber-500` loses to
                 // `dark:border-slate-600` inside FIELD_BASE — Tailwind orders
                 // its stylesheet by palette, slate after amber, so the class
@@ -506,13 +519,12 @@ export default function ColorField({
         />
     );
 
-    // Beside the palette the sentence goes UNDER the field, which is what makes
-    // the value group as tall as the two rows of chips it stands next to; on its
-    // own line it sits beside the field and wraps underneath below ~26rem.
+    // The sentence is the block's last line in both shapes: under the field
+    // inside the value column it would make that column taller than the two
+    // chip rows beside it, and leave a strip under the chips.
     const sentence = (
         <p className={cx(
-            'text-sm',
-            beside ? 'mt-1.5' : 'min-w-0 flex-1 basis-48',
+            'mt-1.5 text-sm',
             invalid ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400',
         )}>
             {invalid
@@ -634,25 +646,34 @@ export default function ColorField({
                     );
                 })}
             </div>
-                {beside && pipette}
             </div>
                 {beside && (
                     // `shrink-0`, and no `grow`: the slack belongs to the
                     // chips. A value field that grows is how the row ended
                     // after this box with the rest of the card left empty.
-                    <div className="min-w-0 shrink-0 basis-44">
+                    // As tall as the palette and split into ITS two rows, at its
+                    // gap: the field is the first chip row's height and the
+                    // eyedropper the second's, top and bottom edges shared. A
+                    // row grows past its chip row only when its words need
+                    // more (the widest letter and line spacing with a long
+                    // translation), so a label is never cut off.
+                    <div
+                        className="grid min-w-0 shrink-0 basis-44 self-stretch"
+                        style={{ gridTemplateRows: 'repeat(2, minmax(min-content, 1fr))', rowGap: `${BESIDE_GAP_REM}rem` }}
+                    >
                         {field}
-                        {sentence}
+                        {pipette}
                     </div>
                 )}
             </div>
+            {beside && sentence}
 
             {/* THE LIBRARY'S OWN COLOURS, on the palette's grid. A label leading
                 the row with the chips wrapping after it would leave a seventh
                 colour in a 400px dialog alone on a line of its own under the
                 label. The label goes above and the chips take the palette's columns,
-                gap and chip shape — beside the field, the same group bounds and
-                a spacer where the eyedropper stands — so they line up with the
+                gap and chip shape — beside the field, the palette's own group
+                bounds — so they line up with the
                 swatches above them and a long library wraps into full rows. */}
             {extras.length > 0 && (
                 <div className="mt-2">
@@ -701,16 +722,19 @@ export default function ColorField({
                                 );
                             })}
                         </div>
-                        {beside && <span className="w-11 shrink-0" aria-hidden="true" />}
                     </div>
                 </div>
             )}
 
             {/* THE VALUE ROW, when the palette took the line to itself. */}
+            {/* Field and eyedropper side by side, each half the palette's width
+                and split at its gap, so both edges meet the chips' above. */}
             {!beside && anyColour && (
-                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-                    {pipette}
-                    {field}
+                <div className="mt-3">
+                    <div className="grid grid-cols-2" style={{ gap: half ? DENSE_GAP : GAP }}>
+                        {field}
+                        {pipette}
+                    </div>
                     {sentence}
                 </div>
             )}

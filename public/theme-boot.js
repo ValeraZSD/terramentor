@@ -78,11 +78,12 @@
                 root.style.setProperty('--page-veil-narrow', String(t.pageVeilNarrow));
             }
             // Size and Spacing: the tile's side in rem (store.ts `patternTileRem`).
-            if (typeof t.pagePatternTileRem === 'number' && t.pagePatternTileRem >= 10 && t.pagePatternTileRem <= 40) {
+            if (typeof t.pagePatternTileRem === 'number' && t.pagePatternTileRem >= 5 && t.pagePatternTileRem <= 400) {
                 root.style.setProperty('--page-pattern-size', t.pagePatternTileRem + 'rem');
             }
-            // A gradient is one picture the canvas's size, not a tile.
-            if (t.pagePatternColour && t.pagePatternColour.mode === 'gradient') {
+            // A gradient and your design are one picture the canvas's size, not
+            // a tile (an older cache says so only through the colour's mode).
+            if (t.pagePatternWhole === true || (t.pagePatternColour && t.pagePatternColour.mode === 'gradient')) {
                 root.style.setProperty('--page-pattern-box', '100% 100%');
                 root.style.setProperty('--page-pattern-repeat', 'no-repeat');
                 root.style.setProperty('--page-pattern-at', '0 0');

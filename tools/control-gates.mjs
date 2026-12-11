@@ -136,6 +136,10 @@ const MARKERS = [
     // strip across the sheet's top edge: dragged to resize, tapped to toggle.
     // No ui/ control is a full-width strip with a grip in it.
     { attr: 'data-sheet-handle', files: ['src/components/AtlasView.tsx'], why: 'a bottom sheet\'s grabber — the full-width top strip of the sheet, 44px tall on touch, dragged or tapped' },
+    // The background editor's board: each shape is pressed, dragged and reached
+    // with Tab where it is drawn, and the library beside it is a grid of shapes.
+    { attr: 'data-mark', files: ['src/components/settings/BackgroundEditor.tsx'], why: 'a shape on the design board — an invisible hit area over the shape where it is drawn, sized and turned with it' },
+    { attr: 'data-shape-tile', files: ['src/components/settings/BackgroundEditor.tsx'], why: 'a shape in the editor\'s library — a 44px cell of a grid, pressed to add it or dragged onto the board; the grid owns the layout' },
     { attr: 'data-attachment-link', files: ['src/components/attachments/AttachmentFigure.tsx', 'src/components/attachments/MessageAttachments.tsx'], why: 'a sent file as its picture or its card — sized by the file it shows' },
     // SegmentedControl's segments, ColorField's swatches, IconPicker's tiles: the
     // group owns the shape and the tile IS the value, so there is no label to size.

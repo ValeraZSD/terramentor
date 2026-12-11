@@ -161,6 +161,7 @@ html[data-page-pattern][data-contrast="more"] .page-canvas {
 .lucide-send:dir(rtl),
 .lucide-skip-forward:dir(rtl),
 .lucide-undo-2:dir(rtl),
+.lucide-redo-2:dir(rtl),
 .lucide-list-tree:dir(rtl) {
   scale: -1 1;
 }

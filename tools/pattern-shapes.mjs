@@ -38,6 +38,13 @@ export const SHAPE_NAMES = [
     'cat', 'dog', 'rabbit', 'paw-print',
     // shapes
     'circle', 'triangle', 'square', 'hexagon', 'diamond', 'pentagon',
+    // only in Your design (`CUSTOM_SHAPE_GROUPS` in pagePattern.ts)
+    'clover', 'tree-palm', 'tent', 'cherry', 'apple', 'turtle', 'orbit',
+    'sun', 'snowflake', 'droplet', 'rainbow', 'umbrella',
+    'squirrel', 'snail', 'bug', 'feather',
+    'heart', 'smile', 'coffee', 'cake', 'gift', 'pizza', 'headphones', 'gamepad-2', 'camera',
+    'plane', 'bike', 'crown', 'gem', 'zap', 'flame', 'ghost',
+    'plus', 'x', 'asterisk',
 ];
 
 const ATTRS = ['d', 'fill', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2', 'points'];
