@@ -3,7 +3,8 @@ import { ExternalLink } from 'lucide-react';
 import type { ReleaseNote, ReleaseNotes as Notes } from '../../types';
 import { uiLocale } from '../../utils/locale';
 import { ButtonLink } from '../ui/Button';
-import { releasePage, unbroken } from './updateView';
+import { Explain } from '../ui/Disclosure';
+import { bySize, noteIn, releasePage, unbroken } from './updateView';
 
 /**
  * What changed, in the app: one section per release, newest first, each a
@@ -11,18 +12,30 @@ import { releasePage, unbroken } from './updateView';
  * `notesSince`), so reading them asks nothing of the network; GitHub is the
  * link at the end, for the rest.
  *
+ * A release whose build sized its lines shows the big ones always and folds
+ * the small ones under one "N smaller changes" line that opens in place;
+ * one that did not shows every line. GitHub is only for what is never
+ * listed: build and library changes, and lines past the stored cap.
+ *
  * `limit` is for the header's hover card: the first lines of the newest
- * release and a count of the rest, never a scroll inside a tooltip. A
- * release with a headline (a stable one) stands there as its headline: its
- * sentences are paragraphs, too long for a card read in passing.
+ * release, big ones first, and a count of the rest, never a scroll inside a
+ * tooltip. A release with a headline (a stable one) stands there as its
+ * headline: its sentences are paragraphs, too long for a card read in
+ * passing.
  */
 export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Notes; repoUrl: string; limit?: number }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    // Each release in the interface language, where it carries one.
+    const releases = notes.releases.map((r) => ({ ...r, ...noteIn(r, i18n.language) }));
     if (limit != null) {
-        const lines = notes.releases.flatMap((r) => (r.title ? [r.title] : r.items));
+        const lines = releases.flatMap((r) => {
+            if (r.title) return [r.title];
+            const { big, small } = bySize(r.items, r.sizes);
+            return [...big, ...small];
+        });
         const shown = lines.slice(0, limit);
         const rest = lines.length - shown.length
-            + notes.releases.reduce((n, r) => n + hidden(r) + (r.title ? r.items.length : 0), 0);
+            + releases.reduce((n, r) => n + hidden(r) + (r.title ? r.items.length : 0), 0);
         return (
             <>
                 <ul className="list-disc ps-4 space-y-1">
@@ -36,7 +49,7 @@ export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Not
     }
     return (
         <div className="space-y-4">
-            {byHeading(notes.releases).map((group) => (
+            {byHeading(releases).map((group) => (
                 <Day key={group.releases[0].release.version} group={group} repoUrl={repoUrl} />
             ))}
             {notes.omitted > 0 && (
@@ -70,31 +83,57 @@ function byHeading(releases: ReleaseNote[]): Group[] {
 }
 
 function Day({ group, repoUrl }: { group: Group; repoUrl: string }) {
-    const { t } = useTranslation();
     return (
         <section>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{group.heading}</h3>
             {group.releases.map(({ release, under }, i) => (
                 <div key={release.version} className={i > 0 ? 'mt-3' : undefined}>
                     {under && <p className="text-xs text-slate-500 dark:text-slate-400">{under}</p>}
-                    {release.items.length > 0 && (
-                        <ul className="mt-2 list-disc ps-5 space-y-1.5 text-sm text-slate-700 dark:text-slate-200">
-                            {release.items.map((item, j) => <li key={j} className="break-words">{item}</li>)}
-                        </ul>
-                    )}
-                    {hidden(release) > 0 && (
-                        <NotesLink href={releasePage(repoUrl, release.version)}>{t("{{count}} more change on GitHub", { count: hidden(release) })}</NotesLink>
-                    )}
+                    <Lines release={release} repoUrl={repoUrl} />
                 </div>
             ))}
         </section>
     );
 }
 
-/** The changes a release has that its list does not show: lines past the cap,
- *  and library updates, which are counted, never listed: to a learner
- *  "libraries" are books, and the line was noise. */
-const hidden = (release: ReleaseNote) => release.more + release.libraries;
+/** One release's lines: the big ones, the small ones folded under a count,
+ *  and a link to GitHub for what the app never lists. */
+function Lines({ release, repoUrl }: { release: ReleaseNote; repoUrl: string }) {
+    const { t } = useTranslation();
+    const { big, small } = bySize(release.items, release.sizes);
+    const rest = hidden(release);
+    return (
+        <>
+            {big.length > 0 && <NoteList items={big} />}
+            {small.length > 0 && (
+                <Explain summary={t("{{count}} smaller change", { count: small.length })} className="mt-2">
+                    <NoteList items={small} />
+                </Explain>
+            )}
+            {rest > 0 && (
+                <NotesLink href={releasePage(repoUrl, release.version)}>
+                    {release.more > 0
+                        ? t("{{count}} more change on GitHub", { count: rest })
+                        : t("{{count}} technical change on GitHub", { count: rest })}
+                </NotesLink>
+            )}
+        </>
+    );
+}
+
+function NoteList({ items }: { items: string[] }) {
+    return (
+        <ul className="mt-2 list-disc ps-5 space-y-1.5 text-sm text-slate-700 dark:text-slate-200">
+            {items.map((item, j) => <li key={j} className="break-words">{item}</li>)}
+        </ul>
+    );
+}
+
+/** The changes a release has that its list does not show: build and tooling
+ *  changes the release build marked as not news, library updates (to a
+ *  learner "libraries" are books, and the line was noise), and lines past
+ *  the stored cap or a full release's paragraph (`more`). */
+const hidden = (release: ReleaseNote) => release.more + (release.technical ?? 0) + release.libraries;
 
 /** A link out to GitHub. Inside the list it is inset by its own padding, so
  *  its text lines up with the lines above it. */

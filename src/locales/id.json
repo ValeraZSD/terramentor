@@ -160,6 +160,8 @@
   "{{count}} regions unnamed_other": "{{count}} wilayah belum dinamai",
   "{{count}} reports_other": "{{count}} laporan",
   "{{count}} slides_other": "{{count}} salindia",
+  "{{count}} smaller change_other": "{{count}} perubahan kecil",
+  "{{count}} technical change on GitHub_other": "{{count}} perubahan teknis di GitHub",
   "{{count}} terms added to your daily review_other": "{{count}} istilah ditambahkan ke pengulangan harian Anda",
   "{{count}} to revisit_other": "{{count}} jawaban perlu ditinjau ulang",
   "{{count}} topics did not match — see the list._other": "{{count}} topik tidak cocok — lihat daftarnya.",

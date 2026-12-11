@@ -160,6 +160,8 @@
   "{{count}} regions unnamed_other": "{{count}} vùng chưa đặt tên",
   "{{count}} reports_other": "{{count}} báo cáo",
   "{{count}} slides_other": "{{count}} trang chiếu",
+  "{{count}} smaller change_other": "{{count}} thay đổi nhỏ",
+  "{{count}} technical change on GitHub_other": "{{count}} thay đổi kỹ thuật trên GitHub",
   "{{count}} terms added to your daily review_other": "Đã thêm {{count}} thuật ngữ vào phần ôn tập hằng ngày của bạn",
   "{{count}} to revisit_other": "{{count}} câu trả lời cần xem lại",
   "{{count}} topics did not match — see the list._other": "{{count}} chủ đề không khớp — xem danh sách.",
