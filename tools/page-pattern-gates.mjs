@@ -1340,8 +1340,9 @@ ok('store · Higher contrast paints and caches no pattern',
         putBackStep: /last\.current = \{ key: '', at: 0 \};/.test(effectBody),
         // Done waits for every write still out (a refusal is put back only when
         // the last one answers) and stays open on one that was put back.
-        doneWaits: /const close = async \(\) => \{[\s\S]*?flush\(\);\s*const mine = sent\.current;\s*await writes\.current;[\s\S]*?!== mine\) return;\s*onClose\(\);/.test(EDITOR)
-            && /writes\.current = Promise\.allSettled\(\[writes\.current, setPatternCustom\(pending\.current\)\]\);/.test(EDITOR)
+        // A change made while Done waits is written and waited for too.
+        doneWaits: /const close = async \(\) => \{[\s\S]*?for \(;;\) \{\s*flush\(\);\s*const mine = sent\.current, count = started\.current;\s*await writes\.current;\s*if \(pending\.current \|\| started\.current !== count\) continue;\s*if \(storedCustomDesign\(useStore\.getState\(\)\.patternCustom\) !== mine\) return;\s*break;\s*\}[\s\S]*?onClose\(\);/.test(EDITOR)
+            && /started\.current\+\+;\s*writes\.current = Promise\.allSettled\(\[writes\.current, setPatternCustom\(pending\.current\)\]\);/.test(EDITOR)
             && !/= setPatternCustom\(/.test(EDITOR.replace(/Promise\.allSettled\(\[writes\.current, setPatternCustom\(/g, '')),
         // A dot's Reset goes back to a dot's own starting size.
         dotReset: /fallback=\{sizeLevel\(mark\.shape === 'dot' \? NEW_DOT_SIZE : NEW_SIZE\)\}/.test(EDITOR)

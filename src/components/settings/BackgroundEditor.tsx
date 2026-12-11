@@ -162,10 +162,13 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     // so a newer write refused while an older one is still out is settled
     // only after that older one.
     const writes = useRef<Promise<unknown>>(Promise.resolve());
+    // How many it has started (`sent` also changes when a write is put back).
+    const started = useRef(0);
     const flush = useCallback(() => {
         window.clearTimeout(saveTimer.current);
         if (!pending.current) return;
         sent.current = storedCustomDesign(pending.current);
+        started.current++;
         writes.current = Promise.allSettled([writes.current, setPatternCustom(pending.current)]);
         pending.current = null;
     }, [setPatternCustom]);
@@ -528,15 +531,23 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     // Done waits for the last change's write. One the server refuses is put
     // back by the store with its notice, and the editor stays open with that
     // change one Redo away, instead of closing on a design that was not kept.
+    // A change made while Done waits is written and waited for in its turn.
     const closing = useRef(false);
     const close = async () => {
         if (closing.current) return;
         closing.current = true;
-        flush();
-        const mine = sent.current;
-        await writes.current;
-        closing.current = false;
-        if (storedCustomDesign(useStore.getState().patternCustom) !== mine) return;
+        try {
+            for (;;) {
+                flush();
+                const mine = sent.current, count = started.current;
+                await writes.current;
+                if (pending.current || started.current !== count) continue;
+                if (storedCustomDesign(useStore.getState().patternCustom) !== mine) return;
+                break;
+            }
+        } finally {
+            closing.current = false;
+        }
         onClose();
     };
     useDialogFocus(true, dialogRef, {
