@@ -581,6 +581,9 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('across nightlies a repeated line is listed once, and each release\'s languages match its own lines',
         since.releases.map((r) => [r.items, r.local?.ru?.items ?? null, r.more, r.libraries]),
         [[['New thing', 'Ask before deleting a chat'], ['Новое', 'Спрашивает'], 0, 0], [[], null, 1, 1]]);
+    const crlf = releaseNote(rel('v1.1.0-nightly.20261211.3', { body: `${body}\n${block}`.replace(/\n/g, '\r\n') }));
+    check('a release edited on GitHub (CRLF line ends) still carries its languages, read whole or by the block reader alone',
+        [crlf.local?.ru?.items, Object.keys(readNotesI18n(`${body}\n${block}`.replace(/\n/g, '\r\n')) || {}).length], [['Удаление чата теперь спрашивает'], 2]);
     // A language that lacks one shown line is left out whole: a list never mixes two languages.
     const partial = releaseNote(rel('v1.1.0-nightly.20261213.2', { body: `${nightly(['One', 'Two'])}\n${notesI18nBlock({ One: { ru: 'Один', nl: 'Een' }, Two: { nl: 'Twee' } })}` }));
     check('a language missing one of the lines is not offered, the complete one is', Object.keys(partial.local || {}).sort(), ['nl']);
