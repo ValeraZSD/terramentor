@@ -83,7 +83,8 @@ try {
             'storedPatternSize', 'storedPatternSpacing', 'storedPatternStrength', 'patternStrengthLevel', 'PATTERN_SIZE_PERCENT_RANGE', 'PATTERN_SPACING_PERCENT_RANGE',
             'EMPTY_CUSTOM_DESIGN', 'MAX_CUSTOM_MARKS', 'CUSTOM_SIZE_MIN', 'CUSTOM_SIZE_MAX', 'CUSTOM_BLEED', 'CUSTOM_SHAPE_GROUPS', 'CUSTOM_SHAPE_NAMES',
             'isCustomShape', 'clampCustomDesign', 'storedCustomDesign', 'customDesignSvg', 'customCardImage',
-            'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil', 'patternFrame', 'PATTERN_STRENGTH_STEP', 'patternTileCss'],
+            'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil', 'patternFrame', 'PATTERN_STRENGTH_STEP', 'patternTileCss',
+            'sizePercent', 'PATTERN_GLIDE_SETTLE'],
         plugins: [stubPlugin],
     });
 } finally {
@@ -98,7 +99,8 @@ const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, compute
     storedPatternSize, storedPatternSpacing, storedPatternStrength, patternStrengthLevel, PATTERN_SIZE_PERCENT_RANGE, PATTERN_SPACING_PERCENT_RANGE,
     EMPTY_CUSTOM_DESIGN, MAX_CUSTOM_MARKS, CUSTOM_SIZE_MIN, CUSTOM_SIZE_MAX, CUSTOM_BLEED, CUSTOM_SHAPE_GROUPS, CUSTOM_SHAPE_NAMES,
     isCustomShape, clampCustomDesign, storedCustomDesign, customDesignSvg, customCardImage,
-    DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil, patternFrame, PATTERN_STRENGTH_STEP, patternTileCss } = mod;
+    DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil, patternFrame, PATTERN_STRENGTH_STEP, patternTileCss,
+    sizePercent, PATTERN_GLIDE_SETTLE } = mod;
 // Size and Spacing are levels from 1 to 10: every level each can rest on,
 // listed from the slider's own ends and step.
 const stops = (min, max, step) => Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
@@ -487,7 +489,7 @@ for (const id of PATTERNS) {
         ok(`${id} · ${mode} · nothing in the URL ends the CSS string`, body != null && !/["\\\n]/.test(body), 'a quote, backslash or newline inside');
     }
 }
-ok('none · no image at all', pagePatternImage('none', 'light', '#bbf7d0', 50) === null, 'none drew something');
+ok('none · no image at all', pagePatternImage('none', 'light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH) === null, 'none drew something');
 ok('control · a # survives the trip through the data URL', (() => {
     const body = /^url\("data:image\/svg\+xml,(.*)"\)$/.exec(svgDataUrl('<svg fill="#123"/>'))?.[1] ?? '';
     return !body.includes('#') && decodeURIComponent(body) === "<svg fill='#123'/>";
@@ -864,11 +866,11 @@ ok('schema · size, spacing, colour and your design are client-writable and kept
     // drawn whole.
     const edges = { marks: [0, 1].flatMap((x) => [0, 1].map((y) => ({ shape: 'leaf', x, y, size: 0.03, turn: 0, colour: null }))) };
     let card = '';
-    try { card = decodeURIComponent(/^url\("data:image\/svg\+xml,(.*)"\)$/.exec(customCardImage('light', '#bbf7d0', 50, edges, 88) ?? '')?.[1] ?? ''); } catch { }
+    try { card = decodeURIComponent(/^url\("data:image\/svg\+xml,(.*)"\)$/.exec(customCardImage('light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, edges, 88) ?? '')?.[1] ?? ''); } catch { }
     const cardBoxes = [...card.matchAll(/<svg x='([-\d.]+)%' y='([-\d.]+)%' width='([\d.]+)%' height='([\d.]+)%'/g)].map((m) => m.slice(1).map(Number));
     ok('design · the card grows each mark and draws one on the page\'s edge whole, and draws nothing for an empty design',
         cardBoxes.length === 4 && cardBoxes.every(([x, y, w]) => w >= 10 && x >= 0 && y >= 0 && x + w <= 100 && y + w <= 100)
-        && customCardImage('light', '#bbf7d0', 50, EMPTY_CUSTOM_DESIGN, 88) === null,
+        && customCardImage('light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, EMPTY_CUSTOM_DESIGN, 88) === null,
         JSON.stringify(cardBoxes));
 
     // The veils read past every colour a design draws in: in the page's shade
@@ -892,7 +894,7 @@ ok('schema · size, spacing, colour and your design are client-writable and kept
     const frame = patternFrame('custom', 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back);
     ok('design · a glide frame at a stop is the resting picture and veils',
         frame.image === pagePatternImage('custom', 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16, back)
-        && frame.narrow === narrowVeil('dark', '#bbf7d0', 50, DEFAULT_PATTERN_COLOUR, back) && frame.lane === laneVeil('dark', '#bbf7d0', 50, DEFAULT_PATTERN_COLOUR, back),
+        && frame.narrow === narrowVeil('dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_COLOUR, back) && frame.lane === laneVeil('dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_COLOUR, back),
         'patternFrame(custom) and the page at rest disagree');
 }
 
@@ -1018,7 +1020,7 @@ const bootRun = (cache, systemDark = false) => {
         whole: [props.get('--page-pattern-box'), props.get('--page-pattern-repeat'), props.get('--page-pattern-at')] };
 };
 {
-    const light = pagePatternImage('leaves', 'light', '#bbf7d0', 50), dark = pagePatternImage('leaves', 'dark', '#bbf7d0', 50);
+    const light = pagePatternImage('leaves', 'light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH), dark = pagePatternImage('leaves', 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH);
     const base = { theme: 'light', themeChoice: 'system', themeVars: {}, otherVars: {}, pagePatternId: 'leaves', pagePattern: light, otherPagePattern: dark,
         pageVeilNarrow: 0.6, otherPageVeilNarrow: 0.4 };
     const same = bootRun(base, false);
@@ -1213,6 +1215,15 @@ ok('store · Higher contrast paints and caches no pattern',
     let one = { value: 10, velocity: 0 }, steps = 0;
     while (one.value < 100 && steps < 1000) { const next = glideStep(one, 100, 1 / 60); if (next.value < one.value) spring.push('a glide went backwards'); one = next; steps++; }
     ok('glide · the spring never passes the target and settles within 0.6 s, at any frame rate and under any wiggle', spring.length === 0, spring.slice(0, 4).join('; '));
+
+    // The sliders glide in levels, and at the largest size one level is a
+    // quarter more drawing: the step onto the stop when the glide settles
+    // moves a shape at the far edge of a wide window by under a pixel.
+    const settleJump = 1920 * (sizePercent(MAX_PATTERN_SIZE) / sizePercent(MAX_PATTERN_SIZE - PATTERN_GLIDE_SETTLE) - 1);
+    ok('glide · the last step onto a stop moves nothing by a pixel, and the page glides with that settle distance',
+        typeof PATTERN_GLIDE_SETTLE === 'number' && PATTERN_GLIDE_SETTLE > 0 && settleJump < 1
+        && /glideSettled\(next, aim\[k\], PATTERN_GLIDE_SETTLE\)/.test(STORE),
+        `settle ${PATTERN_GLIDE_SETTLE} level moves the far edge ${settleJump.toFixed(2)} px; store wired: ${/glideSettled\(next, aim\[k\], PATTERN_GLIDE_SETTLE\)/.test(STORE)}`);
 
     // Wired in: the three sliders glide, the setters glide and save only a new stop.
     const PB = read('src/components/settings/PageBackground.tsx');

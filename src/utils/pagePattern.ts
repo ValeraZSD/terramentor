@@ -107,6 +107,12 @@ export function sizePercent(level: number): number {
     return 100 * SIZE_STEP_RATIO ** (v - DEFAULT_PATTERN_SIZE);
 }
 
+/** How near its stop, in levels, a slider's glide is before it takes the stop
+ *  itself. At the largest size a level is a quarter more drawing, so this step
+ *  moves a shape at the far edge of a 1920 px window by under a pixel; the
+ *  glide's own default, meant for percents, moves it by about four. */
+export const PATTERN_GLIDE_SETTLE = 0.002;
+
 /** A spacing level as a share of the default square's side, in percent. A
  *  level between two stops is drawn by `sideAt`, never asked of this. */
 export function spacingPercent(level: number): number {

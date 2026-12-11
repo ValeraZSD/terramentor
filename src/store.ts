@@ -34,7 +34,7 @@ import {
     type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, type CustomDesign, DEFAULT_PAGE_PATTERN,
     clampSizeLevel, clampSpacingLevel, patternSizeLevel, patternSpacingLevel, patternStrengthLevel, storedPatternSize, storedPatternSpacing, storedPatternStrength,
     clampCustomDesign, storedCustomDesign, clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame, patternTileCss,
-    MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING,
+    MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_GLIDE_SETTLE,
 } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
@@ -333,7 +333,7 @@ const glidePattern = (key: keyof PatternValues, to: number, theme: Theme, tint: 
         let settled = true;
         for (const k of ['strength', 'size', 'spacing'] as const) {
             const next = glideStep(shown[k], aim[k], dt);
-            if (glideSettled(next, aim[k])) shown[k] = g(aim[k]);
+            if (glideSettled(next, aim[k], PATTERN_GLIDE_SETTLE)) shown[k] = g(aim[k]);
             else { shown[k] = next; settled = false; }
         }
         const pref = pagePatternPref;
