@@ -51,6 +51,17 @@ export function checkInstrument(instrument, { baseSeed } = {}) {
 }
 
 /**
+ * Make items or briefs without drawing them (`requests` is [{ seed, knobs }]):
+ * resolves to [{ seed, knobs, item, findings, logs }] or [{ seed, knobs,
+ * error }] per request, with an item's picture as the SVG it wrote. For the
+ * builder trying its own code and for the verifier reading briefs.
+ */
+export async function makeItems({ kind, code, manifest }, requests) {
+    const { items } = await inChild({ op: 'make', kind, code, manifest, requests }, 'Making the items', RUNNER_LIMITS.renderMs);
+    return items;
+}
+
+/**
  * Make and draw items for a learner: `requests` is [{ seed, knobs }], `theme`
  * "light" or "dark", `widthPx` the PNG's width. Resolves to [{ seed, knobs,
  * item, png }] (png is null for an item with no picture) or [{ seed, knobs,

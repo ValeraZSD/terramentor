@@ -49,6 +49,7 @@ const JOB_OF_OPERATION = {
     course_shape: 'courses',
     search_words: 'courses',
     authoring: 'courses',
+    instruments: 'courses',
     questions: 'questions',
     verify: 'checks',
     assistant_check: 'checks',

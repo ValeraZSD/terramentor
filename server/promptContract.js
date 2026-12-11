@@ -171,6 +171,16 @@ export const CONTRACT = Object.freeze({
     'atlas.region_name': row('UTILITY', 'regionNaming.js', 8192, { pieces: { language: true } }),
     'connection.probe': row('UTILITY', 'aiConnections.js', 8192),
 
+    // ---- practice instruments ------------------------------------------------------
+    // The builder writes practice for a topic: what a question writer reads.
+    'instrument.build': row('WRITE-TEST', 'instruments/builder.js', 32768, { context: 12000, thinking: true, vision: true, pieces: { profile: false } }),
+    // The checks of what it built read the item, the brief or the rubric alone.
+    'instrument.verify': row('UTILITY', 'instruments/modelChecks.js', 8192, { vision: true }),
+    'instrument.verify_blind': row('UTILITY', 'instruments/modelChecks.js', 8192),
+    'instrument.brief_check': row('UTILITY', 'instruments/modelChecks.js', 8192),
+    'instrument.cross_anchors': row('UTILITY', 'instruments/modelChecks.js', 16384),
+    'instrument.grade': row('UTILITY', 'instruments/modelChecks.js', 32768),
+
     // ---- the assistant -----------------------------------------------------------
     'assistant.answer': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.native': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),

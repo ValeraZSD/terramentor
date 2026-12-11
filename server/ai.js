@@ -100,11 +100,11 @@ export const PROVIDER_SORTS = ['price', 'throughput', 'latency'];
  * least one model ignores the level altogether), so nothing asks for less than
  * `medium` by itself. The work whose mistakes reach the learner as wrong
  * answers — the course outline, every question bank and answer key written,
- * and every check of a key or a lesson — asks for `high`. `xhigh` and `max`
- * only ever by choice. A model offering none of these levels is sent none
- * (aiWire.js).
+ * every practice instrument built, and every check of a key or a lesson —
+ * asks for `high`. `xhigh` and `max` only ever by choice. A model offering
+ * none of these levels is sent none (aiWire.js).
  */
-export const HEAVY_OPERATIONS = ['structure', 'questions', 'verify'];
+export const HEAVY_OPERATIONS = ['structure', 'questions', 'verify', 'instruments'];
 
 /** How hard the model is asked to think for one operation: the learner's choice
  *  when they made one, else `high` for the heaviest work and `medium` for the rest. */
@@ -852,12 +852,21 @@ export const USAGE_WAIT = { ms: 1000 };
  *  loopback wire; nothing else writes it. */
 export const USAGE_AFTER_FINISH = new Set(['openrouter']);
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage } = {}, priorAttempts = 0) {
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false, usageRefused = false } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
     // through is a plain add — the app's own keys cannot be overwritten.
     const toolFields = Array.isArray(tools) && tools.length ? { tools, tool_choice: 'auto' } : {};
+    // A caller that counts tokens (a build and its checks, against their cap)
+    // asks for the stream's usage, which OpenAI's API and those that follow it
+    // send only when asked, on a chunk after the finish. Nobody else asks, so
+    // a server that does not know the field never sees it in a conversation.
+    if (countsTokens && !usageRefused) toolFields.stream_options = { include_usage: true };
+    // Asked again without it, none is sent, not even a deployment's own
+    // (AI_EXTRA_BODY): `undefined` outranks it in openAIBody and is dropped
+    // from the JSON.
+    if (countsTokens && usageRefused) toolFields.stream_options = undefined;
     // Retried only up to here: once the first token has been yielded it is on
     // the learner's screen and in the caller's accumulated response, so a second
     // attempt would splice two different answers together.
@@ -871,6 +880,13 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     const attempts = priorAttempts + (res.attemptsUsed || 1);
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
+        // A server that does not know the usage request refuses the whole
+        // call: asked once more without it, still reading on after the
+        // finish (for the usage wait) for whatever it sends anyway.
+        if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true }, attempts);
+            return;
+        }
         throw tagAIError(
             new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
@@ -910,21 +926,37 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     };
     // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
     // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
-    // finish reason. There the stream is read on for it once the answer is
-    // complete, until [DONE], the end of the body or USAGE_WAIT.ms, whichever
-    // is first; elsewhere it ends at the finish. Nothing after the finish is yielded,
+    // finish reason. There, and for a caller that counts tokens, the stream is
+    // read on for it once the answer is complete, until [DONE], the end of the
+    // body or USAGE_WAIT.ms, whichever is first (the first usage block ends it
+    // there, unless the caller counts); elsewhere it ends at the finish. Nothing after the finish is yielded,
     // and a read that fails in that wait ends it quietly (the answer is
     // whole), unless the caller aborted: that still throws.
+    // Some wires (Gemini's) repeat the running usage on several chunks, before
+    // and after the finish: the blocks are snapshots, so a caller that counts
+    // tokens has the stream read to its end, and only the last block is told,
+    // once, however the stream ends (a failure or an early exit spent tokens too).
     let usageSeen = false;
+    let lastUsage = null;
+    let usageTold = false;
     let finishedAt = 0;
     const noteUsage = (json) => {
         if (!json?.usage || typeof json.usage !== 'object') return;
         usageSeen = true;
-        onUsage?.(json.usage);
+        lastUsage = json.usage;
     };
+    const tellUsageOnce = () => {
+        if (usageTold || !lastUsage) return;
+        usageTold = true;
+        onUsage?.(lastUsage);
+    };
+    // Past the wait nothing more is read: not a chunk already waiting, which
+    // would win the race below against a timer of 0, nor the rest of one.
+    const waitOver = () => performance.now() >= finishedAt + USAGE_WAIT.ms;
     const nextRead = () => {
+        if (!finishedAt) return reader.read();
+        if (waitOver()) return Promise.resolve({ done: true });
         const read = reader.read();
-        if (!finishedAt) return read;
         let timer;
         return Promise.race([
             read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
@@ -939,6 +971,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             const lines = buffer.split('\n');
             buffer = lines.pop() || '';
             for (const line of lines) {
+                if (finishedAt && waitOver()) break reading;
                 if (!line.startsWith('data:')) continue;
                 const data = line.slice(5).trim();
                 if (!data) continue;
@@ -951,7 +984,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                     // screen, and failing now would mark a whole answer failed.
                     if (json.error) break reading;
                     noteUsage(json);
-                    if (usageSeen) break reading;
+                    if (usageSeen && !countsTokens) break reading;
                     continue;
                 }
                 if (json.error) {
@@ -982,11 +1015,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 }
                 if (choice?.finish_reason) {
                     finishReason = choice.finish_reason;
-                    if (usageSeen || !USAGE_AFTER_FINISH.has(wireOf(settings))) break reading;
+                    if (!countsTokens && (usageSeen || !USAGE_AFTER_FINISH.has(wireOf(settings)))) break reading;
                     finishedAt = performance.now();
                 }
             }
         }
+        tellUsageOnce();
         signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
@@ -1000,6 +1034,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // a server fault when it is only the reader being told what it already
         // knew. Catch the rejection; keep the sync guard for a throwing cancel.
         try { reader.cancel().catch(() => { }); } catch { }
+        // A failed or abandoned stream: its error, not the count's, goes on.
+        try { tellUsageOnce(); } catch (err) { console.error(`[AI] usage report failed: ${err?.message || err}`); }
     }
 }
 
@@ -1198,6 +1234,60 @@ export async function transcribeImageToText(png, options = {}) {
         }
         return text;
     });
+}
+
+/**
+ * The part of a job's list one call may use, when the call names it: `pick`
+ * is given the list and returns some of its own entries, in its order. A
+ * check that must run on another family than the work it judges, or a build
+ * that must stay on the model it started with, picks; no other call does.
+ * Picking from the list the job would use anyway keeps every rule that list
+ * carries (the learner's routing, an extension's `modelChain`, the metered
+ * fetch). An empty pick is a refusal no other model can fix: the model the
+ * call needs is not on the list now (a spending limit switched it, the list
+ * was changed), so it is final and names that (`modelChanged`).
+ */
+function pickedChain(chain, pick) {
+    if (typeof pick !== 'function') return chain;
+    const picked = pick(chain);
+    // In the pick's order, each entry once.
+    const kept = Array.isArray(picked) ? [...new Set(picked.filter((s) => chain.includes(s)))] : [];
+    if (!kept.length) {
+        throw tagAIError(new Error('The model this work must run on is not on its job\'s list of models now.'),
+            { modelChanged: true, final: true, notSent: true });
+    }
+    if (kept.length === chain.length && kept.every((s, i) => s === chain[i])) return chain;
+    // A fall-over names each model's place in the list the learner set
+    // (logFallback), not in the pick.
+    const places = kept.map((s) => chain.places?.[chain.indexOf(s)] ?? chain.indexOf(s));
+    for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.of ?? chain.length]]) {
+        Object.defineProperty(kept, key, { value, enumerable: false });
+    }
+    return kept;
+}
+
+/** The models one call runs on. A list that cannot be had (its only
+ *  connection removed: `jobRouteGone`; nothing left after the pick) fails
+ *  before anything is sent, and says so, so no caller charges it. */
+function callChain(chainFor, job, pick, options) {
+    try {
+        return pickedChain(chainFor(job, options), pick);
+    } catch (err) {
+        throw tagAIError(err, { notSent: true });
+    }
+}
+
+/** Hand an answer's token counts to the caller that asked for them, with the
+ *  model that gave them. Never throws: a counter is not worth a failed call.
+ *  A block without both counts (`{}`, no reply count, a negative one) is no
+ *  count, so it is not told and the caller estimates the call instead. */
+const isCount = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+function tellUsage(onUsage, usage, settings) {
+    if (typeof onUsage !== 'function' || !usage || typeof usage !== 'object') return;
+    if (!isCount(usage.prompt_tokens) || !isCount(usage.completion_tokens)) return;
+    try {
+        onUsage(usage, { provider: settings.provider, model: settings.model, connectionId: settings.connectionId ?? null });
+    } catch { /* the call's answer stands */ }
 }
 
 /** The vision list narrowed to the models known to see ('yes'), for work
@@ -1661,11 +1751,14 @@ export const operationTimeoutMs = (operation) => OPERATION_TIMEOUTS[operation] ?
  * deliberately untouched — overriding it would change the running app for the
  * learner (the same argument the AI_MODEL env override makes for batch tools).
  * A job with its own list of models ignores it.
+ *
+ * `pick` narrows the job's list for this call (`pickedChain`), and `onUsage`
+ * hears each answer's token counts with the model that gave them.
  */
 export async function generateResponse(prompt, system_prompt = '', context = [], options = {}) {
     const { jobOf, chainFor } = await aiJobs();
     const job = jobOf(options);
-    const chain = chainFor(job, { model: options.model || null });
+    const chain = callChain(chainFor, job, options.pick, { model: options.model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
     return withFallback(job, chain, options.signal, options.answered,
         (settings) => generateOnce(settings, prompt, system_prompt, context, options),
@@ -1742,7 +1835,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
             // cancellation both abort the HTTP request itself.
             content = await openAIChat(settings, messages, {
                 temperature, top_p, signal: timeoutController.signal, operation,
-                onUsage: (u) => { usage = u; },
+                onUsage: (u) => { usage = u; tellUsage(options.onUsage, u, settings); },
             });
         } else {
             // A fresh client per call, so `abort()` — which cancels every
@@ -1776,6 +1869,10 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
                     ),
                 ]);
                 content = response.message?.content?.trim() || '';
+                if (Number.isFinite(response.prompt_eval_count) || Number.isFinite(response.eval_count)) {
+                    // A count left out stays out (tellUsage): never a zero.
+                    tellUsage(options.onUsage, { prompt_tokens: response.prompt_eval_count, completion_tokens: response.eval_count }, settings);
+                }
                 localShape = {
                     finishReason: response.done_reason || '',
                     reasoningTokens: 0,
@@ -1902,7 +1999,7 @@ const isTransportStall = (err) => [err?.code, err?.cause?.code]
 export async function* streamResponse(prompt, systemPrompt = '', context = [], options = {}) {
     const { jobOf, chainFor, fallsOver } = await aiJobs();
     const job = jobOf({ job: options.job, operation: 'chat' });
-    const chain = chainFor(job);
+    const chain = callChain(chainFor, job, options.pick);
     for (let i = 0; ; i++) {
         let yielded = false;
         const [p, s] = i ? answeringAs(prompt, systemPrompt, chain[0].model, chain[i].model) : [prompt, systemPrompt];
@@ -1989,7 +2086,8 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
     // The provider's usage block, when its stream sends one (tokens, a cost).
     let usage = null;
     const parts = streamResponseRaw(prompt, systemPrompt, context, {
-        ...options, settings, signal: inner.signal, onUsage: (u) => { usage = u; },
+        ...options, settings, signal: inner.signal, onUsage: (u) => { usage = u; tellUsage(options.onUsage, u, settings); },
+        countsTokens: typeof options.onUsage === 'function',
     })[Symbol.asyncIterator]();
     let finished = false;
     try {
@@ -2087,8 +2185,12 @@ async function* streamResponseRaw(
 ) {
     const { signal, think = false, temperature = 0.5 } = options;
     const settings = options.settings || getAISettings();
-    if (!settings.enabled) throw learnerError('AI features are disabled');
-    requireModel(settings);
+    // Refused before anything is sent (`notSent`): a caller that estimates
+    // what an unmetered call spent has nothing to charge.
+    try {
+        if (!settings.enabled) throw learnerError('AI features are disabled');
+        requireModel(settings);
+    } catch (err) { throw tagAIError(err, { notSent: true }); }
 
     // Only request thinking if the model supports it (see modelSupportsThinking) —
     // otherwise Ollama errors mid-stream. Makes think:true safe from any caller.
@@ -2113,7 +2215,12 @@ async function* streamResponseRaw(
     messages = toProviderMessages(messages, settings.provider);
 
     if (settings.provider === 'openai') {
-        yield* openAIChatStream(settings, messages, { temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage });
+        // The operation sets the thinking budget (`effortFor`); a caller that
+        // names none streams as a conversation, as every stream did before.
+        yield* openAIChatStream(settings, messages, {
+            temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage, countsTokens: options.countsTokens === true,
+            operation: typeof options.operation === 'string' && options.operation ? options.operation : 'chat',
+        });
         return;
     }
     // The Ollama provider keeps the text protocol — its OpenAI-compatible
@@ -2151,6 +2258,11 @@ async function* streamResponseRaw(
                 yield { type: 'content', content: part.message.content };
             }
             if (part.done) {
+                // The last frame carries the counts; an empty reply spent them too.
+                if (Number.isFinite(part.prompt_eval_count) || Number.isFinite(part.eval_count)) {
+                    // A count left out stays out (tellUsage): never a zero.
+                    options.onUsage?.({ prompt_tokens: part.prompt_eval_count, completion_tokens: part.eval_count });
+                }
                 if (!said) {
                     throw emptyReplyError(settings, { finishReason: part.done_reason === 'length' ? 'length' : '' },
                         { endpoint: settings.ollamaUrl, streamed: true });

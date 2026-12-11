@@ -228,6 +228,8 @@ const ORIGIN_DETAILS = new Set([
     'overview', 'material', 'notes', 'quiz', 'mastery_check', 'flashcards', 'answer_help',
     // the feed's cards
     'lesson', 'question', 'recall', 'practice', 'paper',
+    // practice instruments a model builds for a topic
+    'instruments',
     // a project's dashboard
     'bulk', 'placement',
     // Settings sections (the tab hashes in Settings.tsx)

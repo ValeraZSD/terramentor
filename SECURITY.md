@@ -624,6 +624,20 @@ different cases, covered with the other limits under "What is NOT protected".
   and `render.js` draws the resulting tree with canvas calls in the same child, so
   the only text a native parser reads is path data rewritten from parsed numbers. The result is
   a PNG; no SVG an instrument wrote reaches a page. Pinned by `tools/instrument-gates.mjs`.
+  A model may build instruments for a topic (`builder.js`), and other models check them
+  (`modelChecks.js`). Both use the app's own model calls on the Courses and Checks jobs, to the
+  connections already set up, so they add no outbound host. The builder's tools write drafts,
+  run and draw them through the same child process, and save them to the course; none of them
+  changes what a check does or reads a file, and the code they run has no network. Only `submit`
+  makes calls, the checking models' calls described here; it saves the instrument, then records
+  the report the checks wrote, as they wrote it. A report the database will not take leaves the
+  instrument saved without a verdict, and `submit` says the report was not recorded. A build has its own caps on
+  rounds and tokens (a call sent whose connection reports no usable token counts, including one
+  that fails part-way, is charged an estimate of what it sent and got), stays on the model it started with, and stops with its drafts saved when
+  a call would go to another one; a draft that cannot be saved (empty code, or a copy of
+  another instrument) is listed as unsaved, with why. The checking models see what a learner would (the question,
+  the options, the PNG the runner drew, a session's brief) or a rubric and answers to grade,
+  never the instrument's code. Pinned by `tools/instrument-model-gates.mjs`.
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
   multipart body is judged on its `Content-Length` before any of it is read: over the route's
   cap it is refused, and a body that declares no length at all (a chunked upload) is refused
@@ -674,8 +688,10 @@ with it, and a copy built from this repository loads none.
   module may provide.
 - **What a hook can change** is what the person running the server could change by editing the
   code: who is signed in, which settings the page may write, which model a call uses and the
-  OpenAI-shaped requests sent to it (the native Ollama client does not go through the hook). It
-  may hide the update and desktop controls; refusing their writes is its request guard's job. A
+  OpenAI-shaped requests sent to it (the native Ollama client does not go through the hook), and
+  when an isolated child process (a file reader, the instrument runner) may start: its
+  `childSlot` hook can hold a child back or refuse it, never change what the child runs or is
+  given. It may hide the update and desktop controls; refusing their writes is its request guard's job. A
   request its `authenticate` hook signs in counts as holding the password
   wherever the password's own session counts: the network settings, the connected-device list and the
   Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
