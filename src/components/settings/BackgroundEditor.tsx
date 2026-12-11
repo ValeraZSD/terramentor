@@ -447,11 +447,13 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
             const m = designRef.current.marks[i];
             setSelected(i);
             const c = centre(m);
+            // Alt-drag copies; with the design full it moves, and says so.
+            const copies = e.altKey && e.pointerType !== 'touch' && designRef.current.marks.length < MAX_CUSTOM_MARKS;
             gesture.current = {
                 kind: 'move', pointer: e.pointerId, i, grab: { x: p.x - c.x, y: p.y - c.y }, from: p, moved: false, key,
-                copy: e.altKey && e.pointerType !== 'touch',
+                copy: copies,
             };
-            setHeld(e.altKey && e.pointerType !== 'touch' ? 'copy' : 'grabbing');
+            setHeld(copies ? 'copy' : 'grabbing');
             // No text selection on the drag's way across the dialog; the focus
             // goes to the shape's own button by hand, so its keys (Delete,
             // the arrows) act on it next.
@@ -586,11 +588,14 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     // ---- Duplicate, copy and paste, flip, delete -------------------------------
     /** A copy of `m` added on top, `steps` steps down and to the right of it:
      *  a step is a little more than half its size, so the copy is seen to be a
-     *  copy and not drawn over the first. */
+     *  copy and not drawn over the first. Past the page's far edge it comes
+     *  round to the near one, so a row of pastes never piles up off the page,
+     *  where no press can pick it. */
     const addCopy = (m: CustomMark, steps: number) => {
         if (designRef.current.marks.length >= MAX_CUSTOM_MARKS) return;
         const step = Math.max(m.size * 0.7, 0.03) * steps;
-        const copy = clampCustomMark({ ...m, x: m.x + step * short / Math.max(1, bw), y: m.y + step * short / Math.max(1, bh) });
+        const round = (v: number) => (v > 1 ? v - Math.floor(v) : v);
+        const copy = clampCustomMark({ ...m, x: round(m.x + step * short / Math.max(1, bw)), y: round(m.y + step * short / Math.max(1, bh)) });
         apply({ marks: [...designRef.current.marks, copy] });
         setSelected(designRef.current.marks.length - 1);
         setPop(n => n + 1);
@@ -683,9 +688,16 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     // A shape let go of or deleted takes its panel, or its own button, with
     // it, and the focus that was there would fall to the page under the
     // dialog: it stays in the dialog, where the keys still work.
+    // A copy made from a shape's button (Ctrl+D, Ctrl+V, Alt-drag) is the one
+    // chosen, and the focus goes with it: a window coming back fires focus on
+    // the button that has it again, and that would choose the first shape.
     useEffect(() => {
         const at = document.activeElement;
-        if (!at || at === document.body) dialogRef.current?.focus({ preventScroll: true });
+        if (selected !== null && at instanceof HTMLElement && at.dataset.mark !== undefined && at.dataset.mark !== String(selected)) {
+            boardRef.current?.querySelector<HTMLElement>(`[data-mark="${selected}"]`)?.focus({ preventScroll: true });
+        }
+        const now = document.activeElement;
+        if (!now || now === document.body) dialogRef.current?.focus({ preventScroll: true });
     }, [selected, design.marks.length]);
     const { anchor, accent } = usePortalAccent(true);
     useStudyClock(null, { enabled: true, layer: 'dialog' });
