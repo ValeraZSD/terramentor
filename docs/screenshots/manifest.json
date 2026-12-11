@@ -271,6 +271,7 @@
         "Started {{date}} · middle-left",
         "Study days · bottom-left",
         "Study · top-left",
+        "Sun · bottom-right",
         "Teach me this course, starting here · middle-right",
         "This week: {{n}} of the {{m}} topics your date needs · middle-centre",
         "Today · middle-centre",
