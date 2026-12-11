@@ -1,6 +1,8 @@
 import type { VisualPalette } from './palette';
 import type { AITaskOrigin } from '../../types';
-import { k } from '../../i18n';
+// Not `../../i18n`: server/visualAuthor.js loads this file in Node, which
+// cannot load the i18next runtime. key.ts has no imports.
+import { k } from '../../i18n/key.ts';
 export type { VisualPalette };
 
 // Code-as-image visual system.
@@ -87,6 +89,33 @@ export interface VisualContext {
      * brief-backed animation was being shown three sentences of prose.
      */
     onResolved?: (spec: string) => void;
+    /**
+     * Arrive still: a drawing that moves by itself (an animation, a p5
+     * sketch) is drawn and held on one frame, and the shell covers it with a
+     * Play button. The renderer hands the shell its start through `onStill`;
+     * calling it runs the drawing from its beginning and gives the renderer's
+     * own controls back. Unset, it plays on arrival unless motion is reduced
+     * (the settings gallery). `false` says the reader asked for it to move in
+     * this block (VisualBlock: a press of Draw it, or under reduced motion a
+     * press of Play): it plays, reduced motion or not.
+     */
+    still?: boolean;
+    /**
+     * Called once a still drawing is on its frame, with the call that plays
+     * it. Playing hands focus to the drawing's own controls (the Play button
+     * that had it is going) unless `focus: false`: a redraw carrying a Play
+     * pressed on the picture before it, after the reader moved focus on.
+     */
+    onStill?: (play: (opts?: { focus?: boolean }) => void) => void;
+    /**
+     * The reader paused the running drawing (a click on the picture, or the
+     * renderer's own pause): it stands where it stopped, and the shell covers
+     * it with its Play again; calling `resume` runs it on from that frame and
+     * gives the renderer's controls back. Only a host with that Play passes
+     * this; without it a click on the picture does nothing (the settings
+     * gallery) and a renderer's own pause pauses in place.
+     */
+    onPaused?: (resume: () => void) => void;
 }
 
 /**
@@ -194,6 +223,67 @@ export function kindInSentence(label: string, lang: string | undefined): string 
 export function getVisualKind(language: string | undefined | null): string | null {
     if (!language) return null;
     return ALIASES[language.toLowerCase()] ?? null;
+}
+
+/** Fence info strings that mean "this block is just a wrapper", not real code. */
+const WRAPPER_INFO = /^(markdown|md|text|txt)?$/i;
+const BARE_FENCE = /^\s*```\s*$/;
+
+/**
+ * Unwrap a visual fence the model nested inside another fence.
+ *
+ * Small local models regularly "helpfully" wrap their answer in a code block,
+ * producing:
+ *
+ *     ```                ← bare wrapper fence, no language
+ *     ```mermaid
+ *     mindmap …
+ *     ```                ← closes the WRAPPER (the inner fence never closed)
+ *
+ * remark then sees one language-less block whose literal text is "```mermaid…",
+ * so the diagram never reaches VisualBlock — it renders as dead source. Same
+ * class of failure as a bad Mermaid label, so it gets the same treatment: fix it
+ * mechanically before parsing rather than hoping the model stops doing it.
+ *
+ * Deliberately narrow — we only unwrap when the inner fence is a VISUAL language
+ * (the case that actually breaks something), so a lesson legitimately showing
+ * fenced markdown inside a fence is left alone. The card's Markdown runs it
+ * before splitPendingVisual, so a half-streamed wrapped visual still gets the
+ * "Generating…" placeholder; the server runs it before reading a lesson's
+ * briefs (server/visualAuthor.js), so it draws ahead what the card will show.
+ */
+export function unwrapWrappedVisualFences(content: string): string {
+    if (!content.includes('```')) return content;
+    const lines = content.split('\n');
+    const drop = new Set<number>();
+
+    for (let i = 0; i < lines.length; i++) {
+        const outer = lines[i].match(/^\s*```(.*)$/);
+        if (!outer || drop.has(i)) continue;
+        const inner = (lines[i + 1] ?? '').match(/^\s*```([\w-]+)\s*$/);
+        if (!WRAPPER_INFO.test(outer[1].trim()) || !inner || !getVisualKind(inner[1].toLowerCase())) continue;
+
+        // The wrapper's opening line always goes — including mid-stream, before
+        // any closer exists: that leaves an odd fence count, which is exactly
+        // what splitPendingVisual reads as "visual still streaming" (placeholder
+        // instead of a flash of raw spec).
+        drop.add(i);
+
+        // Find the first closing fence after the inner one. It closes the visual
+        // (whether the model meant it as the inner or the outer closer). If the
+        // very next non-blank line is ANOTHER bare fence, that's the wrapper's
+        // now-orphaned closer — it would open a spurious block, so drop it too.
+        let k = i + 2;
+        while (k < lines.length && !BARE_FENCE.test(lines[k])) k++;
+        if (k >= lines.length) continue; // nothing closed yet (still streaming)
+        let n = k + 1;
+        while (n < lines.length && !lines[n].trim()) n++;
+        if (n < lines.length && BARE_FENCE.test(lines[n])) drop.add(n);
+        i = k;
+    }
+
+    if (!drop.size) return content;
+    return lines.filter((_, i) => !drop.has(i)).join('\n');
 }
 
 /** Numeric constants a model may write bare into a spec (`"stop": 2*PI`). */

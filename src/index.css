@@ -1436,6 +1436,65 @@ pre:has(> .visual-block) {
 .visual-block-stage.vb-arrive {
   animation: vb-arrive 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
+/* A still drawing's Play mark (ui/PlayOverlay) arrives WITH the stage it
+   sits on, on the same curve: shown at once, it hung over an empty card for
+   the stage's first frames. */
+.vb-play.vb-arrive {
+  animation: vb-arrive 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+/* Held under Play, the drawing waits at 70% strength: 30% of the way to the
+   stage's paper, so the mark reads first and the picture is plainly not
+   running yet, while its captions stay readable (5.4:1 on light paper, 8.5:1
+   on dark; half strength took them to 3.0:1 and 4.9:1). Toward the paper
+   rather than brightness(), which turned the white stage grey: lighter on
+   light paper, darker on dark. Opacity alone, no filter: a sketch's frame and
+   an SVG's own backdrop are painted in the paper's colour (palette.ts), and a
+   filter takes that backdrop along, a faint box on a tinted theme (the
+   settings sample's `.vk-sample.vk-muted > iframe` below). */
+.visual-block-stage.vb-held > * {
+  opacity: 0.7;
+}
+/* Paused by the reader (a click on the running drawing, or its own pause):
+   the dim eases in and the mark fades in, as long as Play's fade out and
+   easing out, so the pause answers the press rather than blinking. */
+.visual-block-stage.vb-hold-ease > * {
+  transition: opacity 160ms cubic-bezier(0, 0, 0.2, 1);
+}
+.vb-play.vb-play-enter {
+  animation: vb-play-enter 160ms cubic-bezier(0, 0, 0.2, 1) both;
+}
+@keyframes vb-play-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* Play pressed: the mark (ui/PlayOverlay `PlayLeaving`) fades out over the
+   drawing that has started while the drawing comes back to full strength,
+   shorter than they came and easing in, so the press answers at once and the
+   picture brightens rather than blinks. Only then: a drawing's own opacity
+   changes never ease. */
+.vb-play-leave {
+  animation: vb-play-leave 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+@keyframes vb-play-leave {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.visual-block-stage.vb-release > * {
+  transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+/* Higher contrast and forced colours: no dimming at all. The held drawing
+   keeps its full strength (the palette's 3:1 for every line: any fade takes a
+   line near that floor under it, 12% left a dark-theme line at 2.9:1) and the
+   mark alone says it waits, on its own disc of paper. Both outrank the dim
+   by their selectors, not by coming after it. */
+html[data-contrast="more"] .visual-block-stage.vb-held > * {
+  opacity: 1;
+}
+@media (forced-colors: active) {
+  html .visual-block-stage.vb-held > * {
+    opacity: 1;
+  }
+}
 /* Delay and duration arrive inline from arrival.ts (they win over the
    shorthand's own zero/defaults — inline longhands out-rank a stylesheet). */
 .visual-block-stage.vb-arrive [data-vb-arrive] {
@@ -1455,7 +1514,15 @@ pre:has(> .visual-block) {
     vb-edge-draw-back 560ms cubic-bezier(0.3, 0, 0.35, 1) both;
 }
 html[data-motion="reduce"] .visual-block-stage.vb-arrive,
+html[data-motion="reduce"] .vb-play.vb-arrive,
 html[data-motion="reduce"] .visual-block-stage.vb-arrive [data-vb-arrive] {
+  animation: none;
+}
+html[data-motion="reduce"] .vb-play-leave {
+  animation: none;
+  opacity: 0;
+}
+html[data-motion="reduce"] .vb-play.vb-play-enter {
   animation: none;
 }
 

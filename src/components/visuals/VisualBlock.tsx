@@ -1,9 +1,9 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, PenLine, Wrench, X } from 'lucide-react';
 import { kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason } from './resolveBrief';
-import { buildSignal } from './buildWatch';
+import { buildSignal, buildWatchChange, NOTHING_WATCHED, type BuildWatched } from './buildWatch';
 import { visualOrigin } from '../../utils/taskPlace';
 import { readVisualPalette } from './palette';
 import { stampArrivalOrder, settleArrival, ARRIVAL_STAGE_MS } from './arrival';
@@ -20,6 +20,8 @@ import { TextArea } from '../ui/Field';
 import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useElementWidth } from '../../hooks/useElementWidth';
+import { motionReduced } from '../../utils/accessibility';
+import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
 const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
@@ -27,6 +29,12 @@ const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
 // widget): `role="img"` would make every control inside it presentational,
 // so these stages are a named group instead.
 const INTERACTIVE_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'widget']);
+// Kinds that move by themselves. They arrive still, on a frame, under a Play
+// button (ui/PlayOverlay): one that started the moment it was drawn played its
+// first loop to nobody when it was further down a lesson, and met a reader
+// who scrolled to it halfway through. A graph, a diagram or a widget never
+// moves on its own, so it is never held.
+const STILL_KINDS = new Set(['animation', 'p5']);
 
 /**
  * The text twin, for a screen reader and an agent reading the page: the
@@ -432,6 +440,39 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const lookupOnlyRef = useRef(false);
     /** Whether the last render was allowed to start a build (it then follows it itself). */
     const mayBuildRef = useRef(false);
+    /**
+     * The reader asked for this drawing's motion: they pressed Draw it (the
+     * press is the ask, so it plays when it lands), asked for a new drawing,
+     * or pressed Play. Until then a kind that moves arrives still. With motion
+     * reduced a drawing arrives still whatever was pressed, unless it was Play.
+     */
+    const motionAskedRef = useRef(false);
+    const playedRef = useRef(false);
+    /** The source generation (sourceGenRef) of the picture on the stage: a Play on a picture of an older source plays that picture only. */
+    const shownGenRef = useRef(0);
+    /** The generation a drawing still in flight may carry when the source has since come back as the same drawing (the block's own fix, echoed): it lands as the current one. -1 for none. */
+    const echoOfGenRef = useRef(-1);
+    /** The revised spec this block handed its host (onRepaired), until it comes back as `code`. */
+    const ownRevisionRef = useRef<string | null>(null);
+    /** The drawing on the stage is held still, and this plays it. */
+    const [held, setHeld] = useState(false);
+    const playRef = useRef<(() => void) | null>(null);
+    /**
+     * The source generation (sourceGenRef) of the drawing the reader paused
+     * after Play (onPaused), -1 for none: a redraw of it (a new width, a
+     * theme) arrives held again. A pause on the old picture while a new
+     * source is drawn stays with that picture: the new drawing is not held by it.
+     */
+    const pausedRef = useRef(-1);
+    /** Held by the reader's pause just now: the dim eases in and the mark fades in; `focus`: the press was in the picture, so its Play takes focus. */
+    const [pausedHere, setPausedHere] = useState<{ focus: boolean } | null>(null);
+    /** Play was pressed with motion on: the mark fades out over the started drawing ('lifted': grown under a resting pointer). */
+    const [playLeaving, setPlayLeaving] = useState<'rest' | 'lifted' | null>(null);
+    const playGone = useCallback(() => setPlayLeaving(null), []);
+    // Held again (a new source), or the stage gave way to an offer, a progress
+    // line or an error, before the fade ended: that fade is over, and must not
+    // come back over a drawing that lands later.
+    useEffect(() => { if (held || status !== 'ok') setPlayLeaving(null); }, [held, status]);
 
     const debouncedCode = useDebounced(code, 350);
     // What we actually render: the AI-repaired spec if we have one, else the source.
@@ -442,7 +483,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     useEffect(() => {
         // A repair still running was asked for the OLD source: its answer,
         // or its failure, must not land on this one (see runRepair).
+        const genBefore = sourceGenRef.current;
         sourceGenRef.current += 1;
+        echoOfGenRef.current = -1;
         repairTriedRef.current = false;
         drawRequestedRef.current = false;
         setFixFailed(false);
@@ -451,11 +494,31 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         setBuildKey(null);
         seenSignalsRef.current.clear();
         lookupOnlyRef.current = false;   // a look queued for the old spec must not hold back the new one's build
+        // A new source arrives still again; the revision this block wrote
+        // itself (onRepaired, coming back as its source) is the drawing they
+        // asked for, and keeps moving.
+        const own = ownRevisionRef.current !== null && debouncedCode.trim() === ownRevisionRef.current;
+        ownRevisionRef.current = null;
+        if (!own) {
+            motionAskedRef.current = false;
+            playedRef.current = false;
+            pausedRef.current = -1;
+        } else {
+            // The picture on the stage is this source's drawing already, and
+            // so is one still being drawn for it under the generation before
+            // (the fix's render outlives its own echo: the code it draws is
+            // the same, so nothing starts it again).
+            shownGenRef.current = sourceGenRef.current;
+            echoOfGenRef.current = genBefore;
+            // A pause on it stays on it.
+            if (pausedRef.current === genBefore) pausedRef.current = sourceGenRef.current;
+        }
     }, [debouncedCode]);
 
     /** The learner asked for the one model call a brief needs. */
     const requestDraw = () => {
         drawRequestedRef.current = true;
+        motionAskedRef.current = true;
         lookupOnlyRef.current = false;
         setStatus('pending');
         setRenderNonce(n => n + 1);
@@ -484,16 +547,21 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // it only joined) looks once more: a running build is joined, a finished one
     // answers from the cache, a failed one is named in the offer. Lookups only —
     // the watch never spends a model call — and once per change of the list.
+    // The key leaving the list is a change too (buildWatchChange): the feed's
+    // task drops a drawing's key when the drawing ends and goes on.
     const watchedSignal = useStore(s => buildSignal(s.aiTasks, buildKey));
+    const watchedRef = useRef<BuildWatched>(NOTHING_WATCHED);
     useEffect(() => {
-        if (!watchedSignal || seenSignalsRef.current.has(watchedSignal) || live || repairing) return;
+        const { change, watched } = buildWatchChange(watchedRef.current, buildKey, watchedSignal);
+        watchedRef.current = watched;
+        if (!change || seenSignalsRef.current.has(change) || live || repairing) return;
         const following = status === 'pending' || status === 'ok' || (status === 'error' && mayBuildRef.current);
         if (following) return;
-        seenSignalsRef.current.add(watchedSignal);
+        seenSignalsRef.current.add(change);
         lookupOnlyRef.current = true;
         setStatus('pending');
         setRenderNonce(n => n + 1);
-    }, [watchedSignal, status, live, repairing]);
+    }, [watchedSignal, buildKey, status, live, repairing]);
 
     /**
      * Whether `spec` draws, tried off screen before a repair's answer is
@@ -572,7 +640,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 setRepairedCode(trimmed);
                 // Persist the fix against the block's original source so a
                 // reopened chat renders the corrected spec, not the broken one.
-                if (trimmed !== code.trim()) onRepaired?.(code, trimmed);
+                // Coming back as the source, it is still this drawing: it keeps
+                // whatever the reader had asked of it (Draw it, Play).
+                if (trimmed !== code.trim()) {
+                    ownRevisionRef.current = trimmed;
+                    onRepaired?.(code, trimmed);
+                }
             })
             .catch((e: unknown) => {
                 // A user-initiated cancel lands here too; leave the error card up
@@ -639,6 +712,42 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         runRevise(activeCode, text, feedbackId);
     };
 
+    /** The Play button's press: the renderer runs its drawing from the start. */
+    const playStill = (hovered: boolean) => {
+        const play = playRef.current;
+        // Pressed on the picture of an older source while a new one is drawn:
+        // it plays that picture, and the new one waits for its own Play.
+        if (shownGenRef.current === sourceGenRef.current) {
+            motionAskedRef.current = true;
+            playedRef.current = true;
+        }
+        playRef.current = null;
+        pausedRef.current = -1;
+        play?.();
+        setHeld(false);
+        setPausedHere(null);
+        setPlayLeaving(motionReduced() ? null : hovered ? 'lifted' : 'rest');
+        // The button had focus and is going: an animation hands it to its pause
+        // button; a sketch's controls are inside its frame, so the stage takes it.
+        const stage = containerRef.current;
+        if (stage && !stage.contains(document.activeElement)) stage.focus({ preventScroll: true });
+    };
+
+    /**
+     * Space or Enter on the stage pauses a running sketch, as a click in it
+     * does: after its Play focus is here, and a key here never reaches the
+     * sketch inside its frame. Asked through the doorbell renderP5 leaves on
+     * the frame (as settings/sampleReveal.ts nudges one); the sketch answers
+     * by the click's own rule, and its answer brings Play back with focus.
+     */
+    const pauseSketchByKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (e.target !== e.currentTarget || held || e.repeat || (e.key !== ' ' && e.key !== 'Enter')) return;
+        const frame = e.currentTarget.querySelector<HTMLIFrameElement>('iframe[data-p5-token]');
+        if (!frame?.contentWindow || frame.inert) return;
+        e.preventDefault();
+        frame.contentWindow.postMessage({ __p5: frame.dataset.p5Token, type: 'pause' }, '*');
+    };
+
     // The rebuild itself. Shares runRepair's progress plumbing and its
     // write-back, so a revision persists exactly like a repair does — the same
     // bug ("fixed by the AI, still broken after a reload") would otherwise
@@ -665,10 +774,24 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             .then(({ code: revised, redrawn }) => {
                 if (stale()) return;
                 const trimmed = (revised || '').trim();
+                // They asked for a new drawing and are watching for it: it
+                // plays, but with motion reduced it waits for its own Play (a
+                // press on the old drawing was not one on this). Set only when
+                // one lands, so a rebuild cancelled or brought back unchanged
+                // leaves the old drawing as it was. A pause was on the old
+                // drawing too, so it does not hold this one.
+                if ((trimmed && trimmed !== currentCode.trim()) || redrawn) {
+                    motionAskedRef.current = true;
+                    playedRef.current = false;
+                    pausedRef.current = -1;
+                }
                 if (trimmed && trimmed !== currentCode.trim()) {
                     repairTriedRef.current = false;   // a new spec deserves its own repair budget
                     setRepairedCode(trimmed);
-                    if (trimmed !== code.trim()) onRepaired?.(code, trimmed);
+                    if (trimmed !== code.trim()) {
+                        ownRevisionRef.current = trimmed;
+                        onRepaired?.(code, trimmed);
+                    }
                 } else if (redrawn) {
                     // A brief-backed visual whose WORDS did not change but whose
                     // cached drawing did (the reader's note went to the drawer).
@@ -780,6 +903,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
 
         let cancelled = false;
         let cleanup: void | (() => void);
+        const gen = sourceGenRef.current;
         // Lets a long-running renderer (widget compile) stop its network work
         // when the block unmounts or the source changes; a server-side build
         // task deliberately keeps running (a remount reattaches to it).
@@ -833,7 +957,32 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 const autoBuildNow = autoBuildRef.current && !lookupOnly;
                 const requestedNow = drawRequestedRef.current && !lookupOnly;
                 mayBuildRef.current = autoBuildNow || requestedNow;
+                // Arrives still unless the reader asked for it to move (see
+                // motionAskedRef), or paused this source's drawing since; the
+                // renderer hands back its Play.
+                const arrivesStill = () => STILL_KINDS.has(kind)
+                    && (pausedRef.current === sourceGenRef.current || !motionAskedRef.current || (motionReduced() && !playedRef.current));
+                const still = arrivesStill();
+                const heldBy: { play: ((opts?: { focus?: boolean }) => void) | null } = { play: null };
                 cleanup = await render(scratch, activeCode, {
+                    still,
+                    onStill: (play) => { heldBy.play = play; },
+                    // Paused by the reader after Play: held again where it
+                    // stopped, under the same Play, which runs it on. Only its
+                    // picture on the stage can say so, a redraw under way
+                    // included (a new width, a new source being drawn: the old
+                    // picture shows until the swap).
+                    onPaused: (resume) => {
+                        if (containerRef.current !== el) return;
+                        pausedRef.current = shownGenRef.current;
+                        playRef.current = resume;
+                        setPausedHere({ focus: el.contains(document.activeElement) });
+                        setHeld(true);
+                        // A redraw of this drawing began moving, before the
+                        // pause: it is asked for again, to arrive held. A
+                        // new source's drawing is left to arrive as it would.
+                        if (cancelled && pausedRef.current === sourceGenRef.current) setRenderNonce(n => n + 1);
+                    },
                     isDark: paletteRef.current.dark,
                     palette: paletteRef.current,
                     width,
@@ -851,7 +1000,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     onBuildKey: (key) => {
                         if (cancelled) return;
                         const now = buildSignal(useStore.getState().aiTasks, key);
-                        if (now) seenSignalsRef.current.add(now);
+                        // Named as the watch below will name it (its round too).
+                        const { change } = buildWatchChange(watchedRef.current, key, now);
+                        if (change) seenSignalsRef.current.add(change);
                         setBuildKey(key);
                     },
                     onResolved: (spec) => { if (!cancelled) setDrawnSpec(spec); },
@@ -861,7 +1012,27 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     return;
                 }
                 if (lookupOnly) lookupOnlyRef.current = false;
+                // Read before the swap takes the old picture's controls away.
+                const focusInStage = el.contains(document.activeElement);
                 el.replaceChildren(...Array.from(scratch.childNodes));
+                shownGenRef.current = gen === echoOfGenRef.current ? sourceGenRef.current : gen;
+                // Play goes on or off with the picture it holds, never
+                // before it: until the swap the old picture is still showing.
+                // Play pressed on the old picture while this one was drawn
+                // (a resize, a theme change): this one plays, and takes focus
+                // from the old one's controls, never from wherever the reader
+                // has gone since.
+                if (heldBy.play && !arrivesStill()) {
+                    heldBy.play({ focus: focusInStage });
+                    heldBy.play = null;
+                }
+                playRef.current = heldBy.play;
+                // Dimmed in the same frame as the swap (index.css `.vb-held`):
+                // the state's class comes a render later, and a held drawing
+                // shown at full strength first would flash.
+                el.classList.toggle('vb-held', heldBy.play != null);
+                setHeld(heldBy.play != null);
+                setPausedHere(null);
                 if (!hasRenderedRef.current) {
                     // First paint: let it arrive. A diagram's parts are stamped
                     // with their own timing (arrival.ts) and the class stays on
@@ -1264,15 +1435,35 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 title, described by the twin below it (labels, values, steps),
                 so a diagram's contents reach a screen reader as text. A stage
                 holding controls is a group instead. Focusable, because a wide
-                one scrolls sideways on a phone. */}
-            <div
-                ref={containerRef}
-                role={INTERACTIVE_KINDS.has(kind) ? 'group' : 'img'}
-                aria-label={twin.title ? `${label}: ${twin.title}` : label}
-                aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}
-                tabIndex={status === 'ok' ? 0 : -1}
-                className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''}`}
-            />
+                one scrolls sideways on a phone. Wrapped so a still drawing's
+                Play button can cover exactly the stage. Space or Enter on it
+                pauses a running sketch, as a click in it does. */}
+            <div className="relative">
+                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the stage is the picture; its keys pause a sketch as a click does, and Play is the control */}
+                <div
+                    ref={containerRef}
+                    role={INTERACTIVE_KINDS.has(kind) ? 'group' : 'img'}
+                    aria-label={twin.title ? `${label}: ${twin.title}` : label}
+                    aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}
+                    tabIndex={status === 'ok' ? 0 : -1}
+                    onKeyDown={pauseSketchByKey}
+                    className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''} ${held ? 'vb-held' : ''} ${held && pausedHere ? 'vb-hold-ease' : ''} ${status === 'ok' && !held && playLeaving ? 'vb-release' : ''}`}
+                />
+                {/* A drawing that moves arrives still, and this is its start
+                    (STILL_KINDS), and again when the reader pauses it. Over
+                    the stage only: the toolbar above stays usable while it
+                    is held. */}
+                {status === 'ok' && held && (
+                    <PlayOverlay
+                        label={kind === 'p5' ? tr("Play the simulation") : tr("Play the animation")}
+                        onPlay={playStill}
+                        arriving={arriving}
+                        entering={!!pausedHere}
+                        takeFocus={!!pausedHere?.focus}
+                    />
+                )}
+                {status === 'ok' && !held && playLeaving && <PlayLeaving lifted={playLeaving === 'lifted'} onDone={playGone} />}
+            </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
 
             {/* A brief (or a widget spec) that is not built. Not an error and

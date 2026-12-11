@@ -399,6 +399,96 @@ console.log('\n--- the build failed on the phone ---');
     m.unmount();
 }
 
+// A press asks for the drawing outright. A lookup first, joined to a lesson
+// drawing the feed is making ahead that then fails, would end as a miss and
+// set a second drawing going after it; the press's own request joins that
+// drawing and shows its failure instead (draw-ahead-gates holds the server
+// half). The request answers from the cache as a lookup would.
+console.log('\n--- Draw it asks for the drawing outright ---');
+{
+    globalThis.__author = { ...globalThis.__author, calls: [], lookup: { spec: '', cached: false }, build: { spec: svg, cached: false }, key: 'visual:k8' };
+    await tasksNow([]);
+    const m = globalThis.__mount(host, pc);
+    await settle();
+    check('not drawn yet: one lookup, and the offer', globalThis.__author.calls.length === 1 && !!button(/Draw it/), text());
+    await act(async () => { button(/Draw it/)?.click(); });
+    await settle();
+    const pressed = globalThis.__author.calls.slice(1);
+    check('a press sends one request, the build itself, with no lookup before it', pressed.length === 1 && !pressed[0].opts.cacheOnly && pressed[0].opts.auto === false, opts(pressed));
+    check('…and shows the drawing', drawn(), text());
+    m.unmount();
+    globalThis.__author.build = { spec: '', cached: false };
+}
+
+// The feed's task carries a lesson drawing's key only while that step runs,
+// then drops it and goes on with its next step. A block that joined the
+// drawing and lost its stream (the page stayed open) hears of the end only
+// as the key leaving the list: that is a change to look again at too.
+console.log('\n--- a drawing ahead ends after the block lost its stream ---');
+{
+    globalThis.__author = { ...globalThis.__author, calls: [], lookup: { spec: '', cached: false }, key: 'visual:k9' };
+    await tasksNow([]);
+    const m = globalThis.__mount(host, pc);
+    await settle();
+    globalThis.__author.lookup = 'join';
+    await tasksNow([task('f9', 'visual:k9', 'running', 'feed')]);
+    await settle();
+    check('the feed starts drawing it: the block joins with a lookup', globalThis.__author.calls.length === 2 && globalThis.__author.calls[1].opts.cacheOnly === true && /Drawing/.test(text()), `${opts(globalThis.__author.calls)}; ${text()}`);
+    await act(async () => { globalThis.__author.failJoin(new TypeError('Failed to fetch')); });
+    await settle();
+    check('…its stream drops, and it says so', /connection dropped/.test(text()), text());
+    globalThis.__author.lookup = { spec: svg, cached: true };
+    await tasksNow([task('f9', null, 'running', 'feed')]);
+    await settle();
+    check('the feed\'s task drops the key when the drawing is done: the block looks once more and shows it',
+        drawn() && globalThis.__author.calls.length === 3 && globalThis.__author.calls[2].opts.cacheOnly === true, `${opts(globalThis.__author.calls)}; ${text()}`);
+    await tasksNow([task('f9', null, 'done', 'feed')]);
+    await settle();
+    check('…once, with lookups only', globalThis.__author.calls.length === 3 && built(globalThis.__author.calls).length === 0, opts(globalThis.__author.calls));
+    m.unmount();
+}
+{
+    const { buildWatchChange } = await import(new URL('../src/components/visuals/buildWatch.ts', import.meta.url).href);
+    const was = { key: 'visual:a', named: 't1:running', round: 1, left: false };
+    check('a key leaving the list is a change named after what was there', buildWatchChange(was, 'visual:a', '').change === '1|t1:running>left');
+    check('…but a block now watching another key inherits nothing from the old one', buildWatchChange(was, 'visual:b', '').change === '');
+    check('…and a key never named is no change', buildWatchChange({ key: null, named: '', round: 0, left: false }, 'visual:a', '').change === '');
+    const gone = buildWatchChange(was, 'visual:a', '').watched;
+    check('the same snapshot within a round is the same change, and so is the key still gone',
+        buildWatchChange(was, 'visual:a', 't1:running').change === '1|t1:running' && buildWatchChange(gone, 'visual:a', '').change === '1|t1:running>left');
+    check('…but the key back on the list after it left is a new round, the same task and status alike',
+        buildWatchChange(gone, 'visual:a', 't1:running').change === '2|t1:running' && buildWatchChange(buildWatchChange(gone, 'visual:a', 't1:running').watched, 'visual:a', '').change === '2|t1:running>left');
+}
+
+// After a failure the endpoint caused, the feed's task can draw the same
+// brief again later in the same burst: the same task id, running again. A
+// block that answered the first round must look at the second one too, or it
+// offers Draw it beside a drawing the cache holds.
+console.log('\n--- the feed\'s task draws the same brief a second time ---');
+{
+    globalThis.__author = { ...globalThis.__author, calls: [], lookup: { spec: '', cached: false }, key: 'visual:k10' };
+    await tasksNow([]);
+    const m = globalThis.__mount(host, pc);
+    await settle();
+    globalThis.__author.lookup = 'join';
+    await tasksNow([task('f10', 'visual:k10', 'running', 'feed')]);
+    await settle();
+    check('round one: the feed starts drawing it, the block joins with a lookup', globalThis.__author.calls.length === 2 && /Drawing/.test(text()), `${opts(globalThis.__author.calls)}; ${text()}`);
+    // The drawing fails for the endpoint: a joined lookup hears a miss.
+    await act(async () => { globalThis.__author.finishJoin({ spec: '', cached: false }); });
+    globalThis.__author.lookup = { spec: '', cached: false };
+    await tasksNow([task('f10', null, 'running', 'feed')]);
+    await settle();
+    check('…the key leaves the list: one more lookup, a miss, and the offer', globalThis.__author.calls.length === 3 && !!button(/Draw it/), `${opts(globalThis.__author.calls)}; ${text()}`);
+    globalThis.__author.lookup = { spec: svg, cached: true };
+    await tasksNow([task('f10', 'visual:k10', 'running', 'feed')]);
+    await settle();
+    check('round two: the same task drawing it again sends the block to look, and the drawing shows',
+        globalThis.__author.calls.length === 4 && globalThis.__author.calls[3].opts.cacheOnly === true && drawn() && !button(/Draw it/), `${opts(globalThis.__author.calls)}; ${text()}`);
+    check('…lookups only', built(globalThis.__author.calls).length === 0, opts(globalThis.__author.calls));
+    m.unmount();
+}
+
 console.log('\n--- the PC joined the build and saw it fail; the phone tries again ---');
 {
     globalThis.__author = { ...globalThis.__author, calls: [], lookup: 'join', key: 'visual:k5' };
