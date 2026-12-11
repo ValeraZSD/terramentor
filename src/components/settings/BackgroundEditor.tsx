@@ -590,9 +590,11 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
      *  a step is a little more than half its size, so the copy is seen to be a
      *  copy and not drawn over the first. Past the page's far edge it comes
      *  round to the near one, so a row of pastes never piles up off the page,
-     *  where no press can pick it. */
+     *  where no press can pick it. A drag in hand ends: it would go on moving
+     *  the first shape while the copy is the one chosen. */
     const addCopy = (m: CustomMark, steps: number) => {
         if (designRef.current.marks.length >= MAX_CUSTOM_MARKS) return;
+        dropGesture();
         const step = Math.max(m.size * 0.7, 0.03) * steps;
         const round = (v: number) => (v > 1 ? v - Math.floor(v) : v);
         const copy = clampCustomMark({ ...m, x: round(m.x + step * short / Math.max(1, bw)), y: round(m.y + step * short / Math.max(1, bh)) });
