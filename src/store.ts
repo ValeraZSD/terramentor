@@ -740,6 +740,7 @@ const settingWrites = new Map<string, { seq: number; inFlight: number; saved: un
 
 async function saveSetting<T>(
     get: () => AppState, key: ClientSettingKey, stored: string, before: T, mine: T, restore: (value: T) => void,
+    keepalive = false,
 ): Promise<void> {
     let w = settingWrites.get(key);
     if (!w) { w = { seq: 0, inFlight: 0, saved: before, savedSeq: 0, failedSeq: 0 }; settingWrites.set(key, w); }
@@ -749,7 +750,7 @@ async function saveSetting<T>(
     const seq = ++w.seq;
     w.inFlight++;
     try {
-        await api.setSetting(key, stored);
+        await api.setSetting(key, stored, keepalive);
         if (seq > w.savedSeq) { w.saved = mine; w.savedSeq = seq; }
     } catch (e) {
         if (seq === w.seq) { w.failedSeq = seq; w.failure = messageOf(e); }
@@ -1978,7 +1979,9 @@ export const useStore = create<AppState>((set, get) => ({
             else patchThemeCache({ pagePatternCustom: storedCustomDesign(next) });
         };
         paint(value);
-        await saveSetting(get, 'page_pattern_custom', storedCustomDesign(value), before, value, paint);
+        // The editor writes its last change as the page is hidden or left (a
+        // reload, a closed tab): `keepalive` lets that write outlive the page.
+        await saveSetting(get, 'page_pattern_custom', storedCustomDesign(value), before, value, paint, true);
     },
 
     setSidebarWidth: async (width) => {

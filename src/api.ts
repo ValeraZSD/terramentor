@@ -1031,7 +1031,8 @@ export const api = {
     activityExportUrl: () => { const zone = clientTimeZone(); return `${BASE}/activity/export${zone ? `?tz=${encodeURIComponent(zone)}` : ''}`; },
 
     getSettings: () => request<Record<string, string>>('/settings'),
-    setSetting: (key: ClientSettingKey, value: string) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }) }),
+    /** `keepalive`: a write sent as the page goes away outlives the page. */
+    setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
 
     // Auth (single-user gate)
     // VISUAL FEEDBACK — the learner's own record of a drawing that came out
