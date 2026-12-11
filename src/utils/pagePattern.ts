@@ -109,9 +109,10 @@ export function sizePercent(level: number): number {
 
 /** How near its stop, in levels, a slider's glide is before it takes the stop
  *  itself. At the largest size a level is a quarter more drawing, so this step
- *  moves a shape at the far edge of a 1920 px window by under a pixel; the
- *  glide's own default, meant for percents, moves it by about four. */
-export const PATTERN_GLIDE_SETTLE = 0.002;
+ *  moves a shape at the far edge of a 1920 px window by under half a pixel,
+ *  and with the frame's rounded tile still under one; the glide's own
+ *  default, meant for percents, moves it by about four. */
+export const PATTERN_GLIDE_SETTLE = 0.001;
 
 /** A spacing level as a share of the default square's side, in percent. A
  *  level between two stops is drawn by `sideAt`, never asked of this. */
@@ -520,10 +521,16 @@ export function customCardImage(mode: ThemeMode, tint: string, strength: number,
     if (design.marks.length === 0) return null;
     const { ink, opacity } = inkAt(mode, tint, strength);
     const inset = (v: number) => CARD_INSET + v * (1 - 2 * CARD_INSET);
-    const marks = design.marks.map(m => ({
-        ...m, x: inset(m.x), y: inset(m.y),
-        size: Math.min(CARD_MOST, Math.max(CARD_LEAST, m.size * CARD_GROWTH)),
-    }));
+    const marks = design.marks.map(m => {
+        const size = Math.min(CARD_MOST, Math.max(CARD_LEAST, m.size * CARD_GROWTH));
+        // A grown shape is moved in further where the inset is not enough:
+        // its box, turned with it, stays inside the card (at most 0.42 of
+        // it either side of the centre, so there is always room).
+        const r = m.turn * Math.PI / 180;
+        const reach = m.shape === 'dot' ? size / 2 : size / 2 * (Math.abs(Math.cos(r)) + Math.abs(Math.sin(r)));
+        const fit = (v: number) => Math.min(1 - reach, Math.max(reach, inset(v)));
+        return { ...m, x: fit(m.x), y: fit(m.y), size };
+    });
     return svgDataUrl(customDesignSvg({ marks }, ink, opacity, Math.max(24, shortPx)));
 }
 
