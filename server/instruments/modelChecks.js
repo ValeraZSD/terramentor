@@ -43,7 +43,7 @@
 // the caller.
 
 import { createHash } from 'node:crypto';
-import { gradeLocally, numericWindow, parseNumber } from '../answerFormats.js';
+import { gradeLocally, normalizeTyped, numericWindow, parseNumber } from '../answerFormats.js';
 import { finding, knobCorners } from './contract.js';
 import { seededRng } from './rng.js';
 import { binomialTail, bootstrapQuantile, chiSquareQuantile, meanAndSd, quadraticKappa, tQuantile } from './stats.js';
@@ -203,6 +203,11 @@ async function askUntil(call, read) {
     return null;
 }
 
+// A verifier's flag: none (null, false, blank or left out) or a reason in
+// words. Anything else (a bare true, a number, an object) is no verdict:
+// undefined, so the reply is asked again rather than read as unflagged.
+const flagOf = (v) => (v === null || v === undefined || v === false ? null : typeof v === 'string' ? v.trim() || null : undefined);
+
 // A number the way the learner's answer is read (answerFormats.js: ".5",
 // "0,5", "75%"); failing that, the first number in the text, read whole the
 // same way ("about 0,5" is a half, never 0).
@@ -306,7 +311,10 @@ async function verifyItems(instrument, free, { verifier, callers, render, drawn:
     if (broken.length) {
         return { findings: broken.slice(0, 3).map((d) => finding('render', `The item could not be made for the verifier: ${d.error.message}`, d)), stats: { items: drawn.length } };
     }
-    const read = (v) => (v && Object.hasOwn(v, 'answer') ? { answer: v.answer, flag: typeof v.flag === 'string' && v.flag.trim() ? v.flag.trim() : null } : null);
+    const read = (v) => {
+        const flag = v && Object.hasOwn(v, 'answer') ? flagOf(v.flag) : undefined;
+        return flag === undefined ? null : { answer: v.answer, flag };
+    };
     let counted = 0;
     let asked = 0;
     let unreadable = 0;
@@ -358,7 +366,9 @@ async function verifyItems(instrument, free, { verifier, callers, render, drawn:
             const as = (key) => gradeLocally(questionOf(manifest, { ...item, key }), String(answer)) === true;
             if (kind === 'multiple_choice') return item.input.options.some(as);
             if (kind === 'true_false') return as(true) || as(false);
-            return true;
+            // A typed answer is read as the grader reads it: one with no
+            // letter or digit left ("...") gives it nothing to grade.
+            return normalizeTyped(answer) !== '';
         };
         const readBlind = (item) => (v) => (v && Object.hasOwn(v, 'answer') && v.answer !== null && String(v.answer).trim() && readable(item, v.answer) ? { answer: v.answer } : null);
         let right = 0;
@@ -402,7 +412,10 @@ async function verifyBriefs(instrument, free, { verifier, callers, make }) {
     if (broken.length) {
         return { findings: broken.slice(0, 3).map((d) => finding('brief', `The brief could not be made for the verifier: ${unfitness(d)}`, d)), stats: { briefs: made.length } };
     }
-    const read = (v) => (v && Object.hasOwn(v, 'flag') ? { flag: typeof v.flag === 'string' && v.flag.trim() ? v.flag.trim() : null } : null);
+    const read = (v) => {
+        const flag = v && Object.hasOwn(v, 'flag') ? flagOf(v.flag) : undefined;
+        return flag === undefined ? null : { flag };
+    };
     let counted = 0;
     let asked = 0;
     const notes = [];
@@ -660,11 +673,14 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
     const checkedBy = { verifier: whoIs(roles.verifier), home: whoIs(roles.home), away: whoIs(roles.away), sameFamily: sameFamilyOnly || roles.verifierSame };
     // A cached result stands for the same version checked through the same
     // connections and models (`pins`: hashed, so a report holds no address).
+    // It keeps the seed of the sample it was drawn from (`seed`; a report
+    // from before that field has its run's own): the report's `baseSeed` is
+    // this run's, and replaying it would draw another sample.
     const reuse = (id, models, pins) => {
         for (const r of cached) {
             if (r?.version !== free.version) continue;
             const c = r.checks?.find((x) => x.id === id);
-            if (c && !c.skipped && JSON.stringify(c.models) === JSON.stringify(models) && JSON.stringify(c.pins) === JSON.stringify(pins)) return { ...c, cached: true };
+            if (c && !c.skipped && JSON.stringify(c.models) === JSON.stringify(models) && JSON.stringify(c.pins) === JSON.stringify(pins)) return { ...c, seed: c.seed ?? r.baseSeed, cached: true };
         }
         return null;
     };
@@ -680,7 +696,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
             const r = kind === 'item'
                 ? await verifyItems(instrument, free, { verifier: roles.verifier, callers, render, drawn })
                 : await verifyBriefs(instrument, free, { verifier: roles.verifier, callers, make });
-            c5 = { id: 5, name: NAMES[5], passed: !r.findings.length, findings: r.findings, notes: r.notes ?? [], stats: r.stats, models: models5, pins: pins5, sameFamily: !!roles.verifierSame };
+            c5 = { id: 5, name: NAMES[5], passed: !r.findings.length, findings: r.findings, notes: r.notes ?? [], stats: r.stats, models: models5, pins: pins5, seed: free.baseSeed, sameFamily: !!roles.verifierSame };
         }
     }
     let c6;
@@ -692,7 +708,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
         c6 = reuse(6, models6, pins6);
         if (!c6) {
             const r = await calibrate(instrument, free, { home: roles.home, away: roles.away, sameFamilyOnly, callers, make });
-            c6 = { id: 6, name: NAMES[6], passed: !r.findings.length, findings: r.findings, stats: r.stats, models: models6, pins: pins6, sameFamily: sameFamilyOnly };
+            c6 = { id: 6, name: NAMES[6], passed: !r.findings.length, findings: r.findings, stats: r.stats, models: models6, pins: pins6, seed: free.baseSeed, sameFamily: sameFamilyOnly };
         }
     }
     return done(c5, c6, { checkedBy });
@@ -743,36 +759,59 @@ const briefText = (brief) => [
     ...(brief.constraints?.length ? ['Constraints:', ...brief.constraints.map((c) => `- ${c}`)] : []),
 ].join('\n');
 
-async function replyText(stream) {
-    let text = '';
-    for await (const part of stream) if (part?.type === 'content' && part.content) text += part.content;
-    return text;
-}
-
 /**
  * The model calls of checks 5 and 6, on the Checks job, each pinned to the
  * model its role was given: when the job's list no longer holds that model the
  * call throws (`modelChanged`) and the check stops. `onUsage(usage, who)`
- * hears each answer's tokens.
+ * hears each answer's tokens. A call whose connection reports none (ai.js
+ * asks once more without the usage request when an endpoint refuses it) is
+ * told to `onUnmetered(messages, reply, entry)` instead, once, finished or
+ * not, so a caller that caps tokens can charge it; a call stopped before it
+ * was sent is not.
  */
-export function modelCallers({ signal, onUsage } = {}) {
+export function modelCallers({ signal, onUsage, onUnmetered } = {}) {
     const pin = (entry) => (chain) => chain.filter((s) => entryKey(s) === entryKey(entry));
     const pngOf = (png) => [{ mime: 'image/png', base64: Buffer.from(png).toString('base64') }];
+    const counts = typeof onUsage === 'function' || typeof onUnmetered === 'function';
+    // One call's meter: `heard` goes into its options, `read` reads its reply
+    // and tells an unmetered call once, however the read ends.
+    const meter = (msgs, entry) => {
+        let metered = false;
+        let sent = true;
+        return {
+            heard: counts ? { onUsage: (u, who) => { metered = true; onUsage?.(u, who); } } : {},
+            async read(stream) {
+                let reply = '';
+                try {
+                    for await (const part of stream) if (part?.type === 'content' && part.content) reply += part.content;
+                    return reply;
+                } catch (e) {
+                    if (e?.modelChanged) sent = false;
+                    throw e;
+                } finally {
+                    if (counts && sent && !metered) onUnmetered?.(msgs, reply, entry);
+                }
+            },
+        };
+    };
     return {
         async verify(entry, { text, png }) {
             const { streamResponse } = await import('../ai.js');
             const msgs = [{ role: 'system', content: VERIFY_SYSTEM }, png ? { role: 'user', content: text, images: pngOf(png) } : { role: 'user', content: text }];
-            return replyText(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.verify', pick: pin(entry), onUsage, signal, temperature: 0 }));
+            const m = meter(msgs, entry);
+            return m.read(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.verify', pick: pin(entry), signal, temperature: 0, ...m.heard }));
         },
         async blind(entry, { text }) {
             const { streamResponse } = await import('../ai.js');
             const msgs = [{ role: 'system', content: BLIND_SYSTEM }, { role: 'user', content: text }];
-            return replyText(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.verify_blind', pick: pin(entry), onUsage, signal, temperature: 0 }));
+            const m = meter(msgs, entry);
+            return m.read(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.verify_blind', pick: pin(entry), signal, temperature: 0, ...m.heard }));
         },
         async brief(entry, { brief, skill }) {
             const { streamResponse } = await import('../ai.js');
             const msgs = [{ role: 'system', content: BRIEF_SYSTEM }, { role: 'user', content: `Skill practised: ${skill}\n\n${briefText(brief)}` }];
-            return replyText(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.brief_check', pick: pin(entry), onUsage, signal, temperature: 0 }));
+            const m = meter(msgs, entry);
+            return m.read(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.brief_check', pick: pin(entry), signal, temperature: 0, ...m.heard }));
         },
         async crossAnchors(entry, { brief, skill, criteria, targets }) {
             const { streamResponse } = await import('../ai.js');
@@ -781,7 +820,8 @@ export function modelCallers({ signal, onUsage } = {}) {
                 role: 'user',
                 content: `Skill practised: ${skill}\n\n${briefText(brief)}\n\nRubric:\n${rubricText(criteria)}\n\nWrite ${targets.length} answers at these levels:\n${lines.join('\n')}`,
             }];
-            return replyText(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.cross_anchors', pick: pin(entry), onUsage, signal, temperature: 0.7 }));
+            const m = meter(msgs, entry);
+            return m.read(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.cross_anchors', pick: pin(entry), signal, temperature: 0.7, ...m.heard }));
         },
         async grade(entry, { criteria, shown, skill, brief, answer }) {
             const { streamResponse } = await import('../ai.js');
@@ -790,7 +830,8 @@ export function modelCallers({ signal, onUsage } = {}) {
                 role: 'user',
                 content: `Skill practised: ${skill}\n${brief ? `\n${briefText(brief)}\n` : ''}\nRubric:\n${rubricText(criteria)}\n\nGraded examples:\n\n${examples}\n\nGrade this answer:\n<answer>\n${answer}\n</answer>`,
             }];
-            return replyText(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.grade', pick: pin(entry), onUsage, signal, temperature: 0 }));
+            const m = meter(msgs, entry);
+            return m.read(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.grade', pick: pin(entry), signal, temperature: 0, ...m.heard }));
         },
     };
 }

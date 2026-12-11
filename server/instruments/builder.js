@@ -153,23 +153,49 @@ export function reportText(report) {
 
 // ---- the build -----------------------------------------------------------------------------
 
-const USAGE_ZERO = () => ({ calls: 0, prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0 });
+const USAGE_ZERO = () => ({ calls: 0, prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0, estimated: 0 });
 
-/** A running count of tokens per model: `add(usage, who)` is an `onUsage`. */
+// What a call is charged when its connection reports no tokens (an endpoint
+// that refuses the usage request, ai.js): its text at three characters a
+// token and each picture at a flat, generous count, so the cap still holds,
+// erring over rather than under.
+export const UNMETERED = Object.freeze({ charsPerToken: 3, perPicture: 2000 });
+
+const textOf = (m) => [m?.content, m?.reasoning_content, ...(Array.isArray(m?.tool_calls) ? m.tool_calls : []).map((c) => `${c?.function?.name ?? ''}${c?.function?.arguments ?? ''}`)]
+    .filter((s) => typeof s === 'string').join('');
+
+/** The estimate for one unmetered call: what it sent and what came back. */
+export function estimateUsage(messages, reply) {
+    const list = Array.isArray(messages) ? messages : [];
+    const chars = list.reduce((n, m) => n + textOf(m).length, 0);
+    const pictures = list.reduce((n, m) => n + (Array.isArray(m?.images) ? m.images.length : 0), 0);
+    return {
+        prompt_tokens: Math.ceil(chars / UNMETERED.charsPerToken) + pictures * UNMETERED.perPicture,
+        completion_tokens: Math.ceil(String(reply ?? '').length / UNMETERED.charsPerToken),
+    };
+}
+
+/**
+ * A running count of tokens per model: `add(usage, who)` is an `onUsage`;
+ * `charge(messages, reply, who)` counts an unmetered call at its estimate
+ * (`estimated` says how many calls were).
+ */
 export function usageTally() {
     const byModel = new Map();
-    const add = (u, who) => {
+    const add = (u, who, estimated = false) => {
         const key = `${who?.provider ?? '?'}:${who?.model ?? '?'}`;
         const t = byModel.get(key) ?? USAGE_ZERO();
         t.calls++;
+        if (estimated === true) t.estimated++;
         t.prompt += Number(u.prompt_tokens) || 0;
         t.completion += Number(u.completion_tokens) || 0;
         t.cacheRead += Number(u.cache_read_input_tokens ?? u.prompt_tokens_details?.cached_tokens) || 0;
         t.cacheWrite += Number(u.cache_creation_input_tokens) || 0;
         byModel.set(key, t);
     };
+    const charge = (messages, reply, who) => add(estimateUsage(messages, reply), who, true);
     const total = () => [...byModel.values()].reduce((s, t) => s + t.prompt + t.completion, 0);
-    return { add, total, byModel: () => Object.fromEntries(byModel) };
+    return { add: (u, who) => add(u, who), charge, total, byModel: () => Object.fromEntries(byModel) };
 }
 
 const failure = (reason, message, extra = {}) => Object.assign(new Error(message), { buildStop: reason, ...extra });
@@ -260,7 +286,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
     // calls, and past the cap none starts (a call under way finishes). The
     // stop ends the build with its drafts saved.
     const overCap = () => failure('tokens', `The build reached its cap of ${limits.tokens} tokens.`);
-    const asked = deps.callers ?? modelCallers({ signal, onUsage: tally.add });
+    // A call that reports no tokens is charged its estimate (usageTally).
+    const asked = deps.callers ?? modelCallers({ signal, onUsage: tally.add, onUnmetered: tally.charge });
     const callers = Object.fromEntries(Object.entries(asked).map(([k, fn]) => [k, typeof fn !== 'function' ? fn : (...a) => {
         if (tally.total() >= limits.tokens) throw overCap();
         return fn(...a);
@@ -435,12 +462,17 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 // unchecked, unless that version was checked already (another
                 // draft of the same instrument submitted it): its last report says.
                 const row = saveDraft(d);
-                const last = db.prepare('SELECT passed FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1').get(row.id);
-                const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: last ? last.passed === 1 : null, submits: Math.max(d.submits, submitted.get(row.instrument_uuid) ?? 0) };
+                // Saving an older version again finds its old row
+                // (saveInstrument): the instrument still ends on its newest
+                // version, the one `read` gives, and an entry already on that
+                // one stays as it is.
+                const newest = db.prepare('SELECT * FROM instruments WHERE project_id = ? AND instrument_uuid = ? ORDER BY id DESC LIMIT 1').get(projectId, row.instrument_uuid) ?? row;
                 const entry = saved.find((s) => s.instrument === row.instrument_uuid);
+                if (entry && entry.version === newest.version) continue;
+                const last = db.prepare('SELECT passed FROM instrument_checks WHERE instrument_id = ? ORDER BY id DESC LIMIT 1').get(newest.id);
+                const info = { name: d.name, instrument: newest.instrument_uuid, version: newest.version, kind: newest.kind, passed: last ? last.passed === 1 : null, submits: Math.max(d.submits, submitted.get(row.instrument_uuid) ?? 0) };
                 // A warning about an earlier version's report is not about this one.
-                if (entry && entry.version !== info.version) delete entry.unrecorded;
-                if (entry) Object.assign(entry, info); else saved.push(info);
+                if (entry) { delete entry.unrecorded; Object.assign(entry, info); } else saved.push(info);
             } catch (e) {
                 // One entry per instrument: a submitted one keeps the version
                 // it saved and says why its draft's last text was not.
@@ -469,16 +501,21 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             let text = '';
             let thinking = '';
             let calls = null;
+            let metered = false;
             for await (const part of streamResponse(msgs, '', [], {
                 job: 'courses', operation: 'instruments', callId: 'instrument.build',
-                tools: BUILD_TOOLS, pick: pin, onUsage: tally.add, signal, think: true,
+                tools: BUILD_TOOLS, pick: pin, onUsage: (u, who) => { metered = true; tally.add(u, who); }, signal, think: true,
             })) {
                 if (part?.type === 'content' && part.content) text += part.content;
                 else if (part?.type === 'thinking' && part.content) thinking += part.content;
                 else if (part?.type === 'tool_calls' && Array.isArray(part.calls) && part.calls.length) calls = part.calls;
             }
+            // A connection that reports no tokens is charged its estimate,
+            // so the cap still holds (usageTally).
+            if (!metered) tally.charge(msgs, `${thinking}${text}${calls ? JSON.stringify(calls) : ''}`, start);
             emit({ round: rounds, tokens: tally.total() });
-            if (!calls) return stopWith(null, null);
+            // A cancel that came as the round ended still wins.
+            if (!calls) return signal?.aborted ? stopWith('cancelled', 'The build was cancelled.') : stopWith(null, null);
             calls.forEach((c, i) => { if (!c.id) c.id = `call_${rounds}_${i}`; });
             msgs.push({
                 role: 'assistant',

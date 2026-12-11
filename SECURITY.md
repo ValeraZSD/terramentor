@@ -631,8 +631,10 @@ different cases, covered with the other limits under "What is NOT protected".
   changes what a check does or reads a file, and the code they run has no network. Only `submit`
   makes calls, the checking models' calls described here, and it records the report the checks
   wrote, as they wrote it. A build has its own caps on
-  rounds and tokens, stays on the model it started with, and stops with its drafts saved when
-  a call would go to another one. The checking models see what a learner would (the question,
+  rounds and tokens (a call whose connection reports no tokens is charged an estimate of what it
+  sent and got), stays on the model it started with, and stops with its drafts saved when
+  a call would go to another one; a draft that cannot be saved (empty code, or a copy of
+  another instrument) is listed as unsaved, with why. The checking models see what a learner would (the question,
   the options, the PNG the runner drew, a session's brief) or a rubric and answers to grade,
   never the instrument's code. Pinned by `tools/instrument-model-gates.mjs`.
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
