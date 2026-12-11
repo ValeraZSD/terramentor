@@ -1338,9 +1338,11 @@ ok('store · Higher contrast paints and caches no pattern',
             && /turnFromGrab\(g\.start\.turn, g\.a0, Math\.atan2\(/.test(EDITOR),
         // A write put back ends the undo run it cut short.
         putBackStep: /last\.current = \{ key: '', at: 0 \};/.test(effectBody),
-        // Done waits for the write and stays open on one that was put back.
-        doneWaits: /const close = async \(\) => \{[\s\S]*?flush\(\);\s*const mine = sent\.current;\s*await lastSave\.current;[\s\S]*?!== mine\) return;\s*onClose\(\);/.test(EDITOR)
-            && /lastSave\.current = setPatternCustom\(pending\.current\);/.test(EDITOR),
+        // Done waits for every write still out (a refusal is put back only when
+        // the last one answers) and stays open on one that was put back.
+        doneWaits: /const close = async \(\) => \{[\s\S]*?flush\(\);\s*const mine = sent\.current;\s*await writes\.current;[\s\S]*?!== mine\) return;\s*onClose\(\);/.test(EDITOR)
+            && /writes\.current = Promise\.allSettled\(\[writes\.current, setPatternCustom\(pending\.current\)\]\);/.test(EDITOR)
+            && !/= setPatternCustom\(/.test(EDITOR.replace(/Promise\.allSettled\(\[writes\.current, setPatternCustom\(/g, '')),
         // A dot's Reset goes back to a dot's own starting size.
         dotReset: /fallback=\{sizeLevel\(mark\.shape === 'dot' \? NEW_DOT_SIZE : NEW_SIZE\)\}/.test(EDITOR)
             && /size: shape === 'dot' \? NEW_DOT_SIZE : nextStyle\.current\.size/.test(EDITOR),

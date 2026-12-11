@@ -157,13 +157,16 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     // What the editor last handed the store, to tell its own write coming
     // back from a failed one put back.
     const sent = useRef(storedCustomDesign(saved));
-    // The newest write, answered once the store has kept it or put it back.
-    const lastSave = useRef<Promise<void>>(Promise.resolve());
+    // Every write the editor has started, answered once each has: the store
+    // puts a refused write back only when the last one on the wire answers,
+    // so a newer write refused while an older one is still out is settled
+    // only after that older one.
+    const writes = useRef<Promise<unknown>>(Promise.resolve());
     const flush = useCallback(() => {
         window.clearTimeout(saveTimer.current);
         if (!pending.current) return;
         sent.current = storedCustomDesign(pending.current);
-        lastSave.current = setPatternCustom(pending.current);
+        writes.current = Promise.allSettled([writes.current, setPatternCustom(pending.current)]);
         pending.current = null;
     }, [setPatternCustom]);
     const scheduleSave = (next: CustomDesign) => {
@@ -531,7 +534,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         closing.current = true;
         flush();
         const mine = sent.current;
-        await lastSave.current;
+        await writes.current;
         closing.current = false;
         if (storedCustomDesign(useStore.getState().patternCustom) !== mine) return;
         onClose();
