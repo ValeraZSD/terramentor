@@ -128,16 +128,23 @@ export async function resolveVisualSpec(kind: string, code: string, ctx: VisualC
     const text = code.trim();
     if (!isVisualBrief(kind, text)) return text;
 
-    // The lookup JOINS a drawing already running (a reload, a second device),
-    // so it reports progress too; a miss never starts one.
-    const cached = await api.authorVisual(kind, text, { cacheOnly: true }, progressReporter(ctx.onProgress, ctx.onBuildKey), ctx.signal);
-    if (cached.spec) return cached.spec;
-
-    if (!ctx.autoBuild && !ctx.requested) {
-        throw new VisualUndrawnError(kind, cached.lastError ? 'failed' : 'consent', cached.lastError || '');
+    // A press asks for the drawing outright: that request answers from the
+    // cache and joins a drawing already running just as the lookup does, and
+    // joined to a drawing ahead that fails it shows that failure. A lookup
+    // first would end there as a miss and pay for a second drawing. Its
+    // "Drawing…" comes with the server's first word on the build, so a
+    // redraw the cache answers (a theme switch after a press) never says it.
+    if (!ctx.requested) {
+        // The lookup JOINS a drawing already running (a reload, a second
+        // device), so it reports progress too; a miss never starts one.
+        const cached = await api.authorVisual(kind, text, { cacheOnly: true }, progressReporter(ctx.onProgress, ctx.onBuildKey), ctx.signal);
+        if (cached.spec) return cached.spec;
+        if (!ctx.autoBuild) {
+            throw new VisualUndrawnError(kind, cached.lastError ? 'failed' : 'consent', cached.lastError || '');
+        }
+        ctx.onProgress?.(i18n.t("Drawing…"));
     }
 
-    ctx.onProgress?.(i18n.t("Drawing…"));
     // Unasked (`auto`), the server may decline — the kind switched off, the
     // model gate, or a drawing this model already failed. A press never is.
     const { spec, declined, lastError } = await api.authorVisual(

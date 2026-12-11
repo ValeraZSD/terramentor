@@ -11,13 +11,14 @@ import {
 import { compileWidget, getCachedBuild, specHashOf } from '../widgets.js';
 import { authorVisual, getCachedVisual, visualBriefHash, visualBriefLabel } from '../visualAuthor.js';
 import { autoBuildVerdict, buildFailure, claimUnaskedBuild, clearBuildFailure, recordBuildFailure } from '../visualBuilds.js';
+import { drawingAhead, followDrawing } from '../drawAhead.js';
 import * as tasks from '../tasks.js';
 import { appVersion } from '../version.js';
 import { firstChoice } from '../aiJobs.js';
 import { getNodeLanguage } from '../language.js';
 import { attachTaskStream, requestOrigin, startSseResponse, visualTaskOrigin } from './taskStream.js';
 import { routeTable } from './routeTable.js';
-import { apiError, errorBody, errorFields, keyed } from '../clientError.js';
+import { apiError, errorBody, errorFields, keyed, publicBody } from '../clientError.js';
 
 const app = routeTable('visuals');
 
@@ -283,7 +284,60 @@ function declineUnasked(req, res, kind, hash) {
     return true;
 }
 
-function answerBuildRequest(req, res, { kind, hash, dedupeKey, cached, cachedFrame }) {
+/**
+ * Stream a drawing ahead to a lookup that found it running: that it runs, how
+ * far it has got, then the drawing, or a miss (naming the failure when one was
+ * recorded, as a lookup after it would). The drawing itself never stops for a
+ * reader that leaves.
+ *
+ * `startBuild` (a press only): the feed's drawing was cancelled (its run was
+ * stopped), which is no answer to a reader who asked for the picture, so the
+ * press gets the build it asked for, on this same stream.
+ */
+function joinDrawingAhead(req, res, hash, entry, { lookup, startBuild = null }) {
+    const { write, end, stopKeepAlive } = startSseResponse(req, res);
+    let closed = false;
+    let stop = followDrawing(entry, write);
+    res.on('close', () => { closed = true; stopKeepAlive(); stop(); });
+    entry.outcome.then((out) => {
+        stop();
+        if (closed) return;
+        if (out.cancelled && startBuild) {
+            const unsub = tasks.subscribe(startBuild().id, (evt) => {
+                write(evt);
+                if (evt.done || evt.error || evt.cancelled) end();
+            });
+            if (unsub) { stop = unsub; return; }
+            write(keyed('Task not found — it may have already finished and expired.'));
+            return end();
+        }
+        if (out.spec) write({ done: true, spec: out.spec, briefHash: hash });
+        // A lookup that finds nothing is a miss, naming the failure on record
+        // exactly as a lookup after the drawing would; a press (or an unasked
+        // build) that joined it reads a miss as an empty drawing, so it is told
+        // the drawing stopped, in words fit to show (clientError.js: a model
+        // endpoint's refusal without its address or reply, no path).
+        else if (lookup) {
+            const failed = out.recorded ? buildFailure(hash) : null;
+            write({ miss: true, ...(failed ? { lastError: failed.reason || '' } : {}) });
+        }
+        else if (out.cancelled) write({ cancelled: true });
+        else write(publicBody(out.error ?? new Error('The drawing failed.')));
+        end();
+    }).catch((err) => {
+        // The drawing's own bookkeeping threw (its failure record, its retry
+        // test), or starting the press's build did: the reader still gets an
+        // ending, never a stream left open. The error is logged with a
+        // reference; a lookup reads it as a miss, a press as that reference.
+        const body = errorBody(err);
+        stop();
+        if (closed) return;
+        write(lookup ? { miss: true } : body);
+        end();
+    });
+}
+
+function answerBuildRequest(req, res, { kind, hash, dedupeKey, cached, cachedFrame, startBuild = null }) {
     const { error, force, cacheOnly, auto } = req.body || {};
     // Which build this answer is about, whatever comes next: the block that
     // asked watches the task list for this key, so a build started, finished
@@ -300,6 +354,16 @@ function answerBuildRequest(req, res, { kind, hash, dedupeKey, cached, cachedFra
     const running = tasks.findByDedupeKey(dedupeKey);
     if (running) {
         attachTaskStream(req, res, running.id);
+        return true;
+    }
+    // A lesson's brief the feed is drawing ahead right now (server/drawAhead.js):
+    // the lookup joins that drawing, so the card shows it coming and gets it,
+    // and a press never pays for the same picture twice: one that comes
+    // between its own lookup and the feed starting the drawing joins it too.
+    const ahead = !error ? drawingAhead(hash) : null;
+    if (ahead) {
+        const pressed = !cacheOnly && !auto;
+        joinDrawingAhead(req, res, hash, ahead, { lookup: !!cacheOnly, startBuild: pressed ? startBuild : null });
         return true;
     }
     if (cacheOnly && !error) {
@@ -395,30 +459,32 @@ app.post('/api/ai/visual/author', (req, res) => {
     const briefHash = visualBriefHash(kindText, briefText);
     const dedupeKey = `visual:${briefHash}`;
 
+    const startBuild = () => {
+        const authorFrom = visualTaskOrigin(req);
+        return tasks.createTask({
+            kind: 'visual',
+            label: visualBriefLabel(kindText, briefText),
+            origin: authorFrom.origin,
+            ...authorFrom.fields,
+            dedupeKey,
+            run: ({ emit, signal }) => trackedBuild({ hash: briefHash, kind: kindText, signal }, () => authorVisual({
+                kind: kindText,
+                brief: briefText,
+                briefHash,
+                error: error ? String(error) : '',
+                previousSpec: typeof previousSpec === 'string' ? previousSpec : '',
+                emit,
+                signal,
+            })),
+        }).task;
+    };
     const cached = (!error && !req.body?.force) ? getCachedVisual(briefHash) : null;
     if (answerBuildRequest(req, res, {
         kind: kindText, hash: briefHash, dedupeKey, cached,
         cachedFrame: cached ? { spec: cached.spec, briefHash } : null,
+        startBuild,
     })) return;
-
-    const authorFrom = visualTaskOrigin(req);
-    const { task } = tasks.createTask({
-        kind: 'visual',
-        label: visualBriefLabel(kindText, briefText),
-        origin: authorFrom.origin,
-        ...authorFrom.fields,
-        dedupeKey,
-        run: ({ emit, signal }) => trackedBuild({ hash: briefHash, kind: kindText, signal }, () => authorVisual({
-            kind: kindText,
-            brief: briefText,
-            briefHash,
-            error: error ? String(error) : '',
-            previousSpec: typeof previousSpec === 'string' ? previousSpec : '',
-            emit,
-            signal,
-        })),
-    });
-    attachTaskStream(req, res, task.id);
+    attachTaskStream(req, res, startBuild().id);
 });
 
 export const routes = app.takeRoutes();

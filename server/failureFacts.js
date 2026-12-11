@@ -15,6 +15,21 @@ const FINISH_REASONS = new Set(['stop', 'length', 'content_filter', 'tool_calls'
  */
 export const REJECTIONS = new Set(['unusableReply', 'vetoed']);
 
+/**
+ * The HTTP status a failed model call ended on, NaN when it says none: the
+ * status ai.js tags the error with (`httpStatus`; the Ollama client's
+ * `status_code`), else the one its message gives as "failed (NNN)". Addresses
+ * are cut from the message first: one holding "503" is not a status. The
+ * burst's retry test (feedGen.isTransient) and a build's refused account
+ * (visualBuilds.refusedTheAccount) both read it here.
+ */
+export function httpStatusOf(err) {
+    const tagged = Number(err?.httpStatus ?? err?.status_code);
+    if (Number.isInteger(tagged) && tagged > 0) return tagged;
+    const msg = String(err?.message || '').replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, ' ');
+    return Number(/failed \((\d{3})\)/i.exec(msg)?.[1]);
+}
+
 /** Mark a thrown error with why its answer was turned down; returns the error. */
 export function rejected(err, word) {
     if (REJECTIONS.has(word)) err.rejection = word;

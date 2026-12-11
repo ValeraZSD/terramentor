@@ -38,7 +38,7 @@
  *    the unmatched opener and its summary tags are removed until the closer lands.
  */
 
-import { withCodeProtected, dedent, collapseBlankRuns, escapeTagMentions } from './blockTags';
+import { withCodeProtected, dedent, collapseBlankRuns, escapeTagMentions } from './blockTags.ts';
 
 /** An opening or closing `<details>` / `<summary>`, however the model cased it. */
 const DETAILS_TAG = /<(\/?)(details|summary)((?:\s[^<>]*)?)\/?>/gi;

@@ -305,6 +305,9 @@ function scrub(svg: SVGSVGElement): void {
         }
     }
 
+    // An inline play state yields to the host's pause.
+    yieldInlinePlayState(svg);
+
     // <style> is allowed (CSS keyframe animations) but must not reach the
     // network, and must not reach the PAGE: an inline SVG's stylesheet is the
     // document's, so `.flex{display:none}` or its own `@keyframes spin` (the
@@ -342,7 +345,7 @@ function splitSelectors(list: string): string[] {
  *   - each selector is prefixed by the drawing's own scope attribute (a
  *     selector naming `svg` or `:root` means the drawing itself);
  *   - `@keyframes` get a per-drawing name, and every `animation-name` in the
- *     sheet and in `style` attributes follows it;
+ *     sheet and in `style` attributes (the root's too) follows it;
  *   - `@media` / `@supports` keep their condition, with their rules scoped;
  *   - everything else (`@import`, `@font-face`, `@namespace`, `@page`) is
  *     dropped — none of it draws, and two of them fetch.
@@ -424,12 +427,43 @@ function scopeStyles(svg: SVGSVGElement): void {
     sheets.forEach((style, i) => { style.textContent = stripExternalCss(emit(parsed[i])); });
 
     if (renamed.size) {
-        for (const el of Array.from(svg.querySelectorAll('[style]'))) {
-            const css = (el as SVGElement).style;
-            if (!css) continue;
+        for (const css of inlineStyles(svg)) {
             const name = css.getPropertyValue('animation-name');
             if (name) css.setProperty('animation-name', renameAnimations(name), css.getPropertyPriority('animation-name'));
         }
+    }
+}
+
+/** The `style` attribute of every element of a drawing, its root included. */
+function inlineStyles(svg: SVGSVGElement): CSSStyleDeclaration[] {
+    return [svg, ...Array.from(svg.querySelectorAll('[style]'))]
+        .filter(el => el.hasAttribute('style'))
+        .map(el => (el as SVGElement).style)
+        .filter(Boolean);
+}
+
+/**
+ * An `animation-play-state` in a `style` attribute keeps its value and loses
+ * its `!important`: the host pauses a drawing with an `!important` sheet rule
+ * (renderAnimation.ts), and an important inline declaration outranks every
+ * sheet rule, a layered one too. On every element, the root too, and in a
+ * scene with no stylesheet: an inline animation can run by a keyframes name of
+ * the page's own.
+ *
+ * `all: … !important` sets the play state as well, and Chromium reads the
+ * longhand's priority as '' under it. Nothing can take it out and leave the
+ * rest as written: `removeProperty('all')` takes the animation and fill
+ * written after it too, and a rebuild reads what Chromium reports under it (a
+ * custom property as `initial`, a longhand of a `var()` shorthand as ''). So
+ * such a drawing goes back to its author, as the repair loop does with any
+ * drawing it cannot fix.
+ */
+function yieldInlinePlayState(svg: SVGSVGElement): void {
+    for (const css of inlineStyles(svg)) {
+        if (css.getPropertyPriority('all')) {
+            throw new Error('a style attribute sets `all` with !important, which keeps the drawing moving while the reader has paused it: remove that `all` and set only the properties the element needs.');
+        }
+        if (css.getPropertyPriority('animation-play-state')) css.setProperty('animation-play-state', css.getPropertyValue('animation-play-state'));
     }
 }
 
