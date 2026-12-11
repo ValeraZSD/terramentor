@@ -39,6 +39,8 @@ import { ambiguousProjectText, findProject, projectStateText, projectListText } 
 import { listDocuments, readDocument, readTopic, readBudget } from './libraryReads.js';
 import { getUiLanguage } from './language.js';
 import { logActivity } from './activityLog.js';
+import { CALC_INPUT_MAX, calculationText } from './calculator.js';
+import { pastMistakes } from './pastMistakes.js';
 
 /** Lookups one turn may ask for in a single round. */
 const MAX_CALLS_PER_ROUND = 3;
@@ -340,6 +342,44 @@ const readTopicTool = (budget = readBudget()) => ({
 });
 
 /**
+ * Exact arithmetic (server/calculator.js). It reads nothing of the learner's
+ * and sends nothing anywhere: it is here because a model slips digits, and an
+ * answer key it "checked" in its head, or a worked example with a wrong figure
+ * in it, is something the learner copies.
+ */
+const calculateTool = {
+    name: 'calculate_exact',
+    minArg: 1,
+    // A few statements in one call: "x = 1; log2(x + 3) - log2(x)".
+    maxArg: CALC_INPUT_MAX,
+    param: 'expression',
+    arg: 'one or more statements separated by ";": a value ("7/12 + 5/18"), a name given a value and then used ("x = 1; log2(x + 3) - log2(x)"), an equation to check ("2^10 = 1024"), or an equation with ONE unknown to solve ("7^x = 150"; "x in [0, 10]" first sets where to look). log(x) is base 10, ln(x) natural, log2(x) and log(x, b) as written; sqrt, root(x, n), abs, exp, sin/cos/tan in radians ("30 deg" for degrees), floor, ceil, round(x, n), n!, binom(n, k), mod(a, b), gcd, lcm, pi, e',
+    why: 'exact arithmetic instead of arithmetic in your head: before you state a number you worked out, when you check an answer key or a step of the learner\'s working, and for the answer of a worked example or a practice question you make up. Fractions stay exact; an equation with one unknown is solved',
+    note: (q) => `Calculating “${q}”`,
+    async run(query) {
+        const { ok, text } = calculationText(query);
+        return { context: text, count: 1, label: String(query).slice(0, 120), summary: ok ? 'calculated' : 'could not calculate all of it' };
+    },
+};
+
+/**
+ * The learner's graded wrong answers across weeks and topics
+ * (server/pastMistakes.js), so a habit can be named rather than one question
+ * fixed at a time.
+ */
+const pastMistakesTool = {
+    name: 'past_mistakes',
+    minArg: 1,
+    param: 'scope',
+    arg: 'all, a project\'s id (projectId) or name, or "topic N" for one topic (and the topics under it) by its nodeId',
+    why: 'the learner\'s own wrong answers, newest first (the learning feed\'s last 30 days, and the kept reviews of checks and quizzes): the question, what they answered, the right answer, and how many per topic. Use it to find the step that keeps going wrong when they ask why they keep failing something, when a mistake on screen looks like a habit, or before you plan a review',
+    note: (q) => `Looking through past wrong answers in “${q}”`,
+    async run(query) {
+        return pastMistakes(query);
+    },
+};
+
+/**
  * The tools this turn may use.
  *
  * `web` is the per-turn allowance (the setting). `library` is the assistant's
@@ -356,7 +396,8 @@ export function chatTools({ web = false, library = false } = {}) {
     const budget = readBudget();
     if (web) tools.push(searchWebTool);
     if (library) {
-        tools.push(findInLibraryTool, projectStateTool, listDocumentsTool, readDocumentTool(budget), readTopicTool(budget));
+        tools.push(findInLibraryTool, projectStateTool, listDocumentsTool, readDocumentTool(budget), readTopicTool(budget),
+            pastMistakesTool, calculateTool);
     }
     return tools;
 }
@@ -417,7 +458,7 @@ function parseCallLine(line, byName) {
     const tool = byName.get(m[1].toLowerCase());
     if (!tool) return null;
     const arg = m[2].replace(/^["“'`]+|["”'`.]+$/g, '').trim();
-    if (arg.length < argFloor(tool) || arg.length > 200) return null;
+    if (arg.length < argFloor(tool) || arg.length > argCeiling(tool)) return null;
     return { tool: tool.name, arg };
 }
 
@@ -497,7 +538,7 @@ export function createTailGuard({ tools = [], onChunk }) {
         // count, so only what can no longer be trimmed away rules it out.
         // (parseCallLine also trims what a leading quote was holding apart.)
         const arg = m[2].replace(/^\s+/, '').replace(/^["“'`]+/, '').replace(/^\s+/, '').replace(/[\s)"”'`.]+$/, '');
-        return arg.length <= 200;
+        return arg.length <= argCeiling(byName.get(name.toLowerCase()));
     };
     const byName = new Map(tools.map(t => [t.name, t]));
 
@@ -570,6 +611,8 @@ const PLACEHOLDER_QUERIES = new Set([
 /** The shortest argument a tool accepts: two characters for a search, whose
  *  one-letter query is noise; fewer where a tool says so (an id). */
 const argFloor = (tool) => tool?.minArg ?? 2;
+/** The longest argument a tool accepts: a search query is a line, a calculation a few statements. */
+const argCeiling = (tool) => tool?.maxArg ?? 200;
 
 const placeholderForm = (arg) => String(arg ?? '').toLowerCase().replace(/^[\s"'`<[{(]+|[\s"'`>\]})]+$/g, '').replace(/[.…]+$/g, '').trim();
 
@@ -602,7 +645,7 @@ export function parseToolCalls(text, tools) {
         // Quotes around the argument are the model quoting a query, not part of
         // one; a trailing full stop is prose habit. Both would be searched for.
         const arg = m[2].replace(/^["“'`]+|["”'`.]+$/g, '').trim();
-        if (arg.length < argFloor(tool) || arg.length > 200 || isPlaceholderArg(tool, arg)) continue;
+        if (arg.length < argFloor(tool) || arg.length > argCeiling(tool) || isPlaceholderArg(tool, arg)) continue;
         if (calls.some(c => c.tool === tool.name && c.arg.toLowerCase() === arg.toLowerCase())) continue;
         calls.push({ tool: tool.name, arg });
         if (calls.length >= MAX_CALLS_PER_ROUND) break;
@@ -840,19 +883,22 @@ export function wireTools(tools = []) {
 export function parseToolArgs(raw, tool = null) {
     const s = String(raw ?? '').trim();
     if (!s) return '';
+    // One past a tool's own ceiling: the tool then refuses an over-long
+    // argument in words, rather than reading one cut mid-number.
+    const cap = Math.max(400, tool?.maxArg ? tool.maxArg + 1 : 0);
     // The tool's own field first, then the generic ones a model reaches for.
     // An id may arrive as a JSON NUMBER ({"document": 28}); it is the same id.
     const keys = [...new Set([tool?.param, 'query', 'q', 'search', 'argument', 'args', 'text', 'value'].filter(Boolean))];
     try {
         const v = JSON.parse(s);
-        if (typeof v === 'string') return v.trim().slice(0, 400);
+        if (typeof v === 'string') return v.trim().slice(0, cap);
         if (typeof v === 'number' && Number.isFinite(v) && tool?.minArg === 1) return String(v);
         if (v && typeof v === 'object' && !Array.isArray(v)) {
             // A tool with several fields composes them into the one string both
             // protocols share ("28 pages 5-8").
-            if (typeof tool?.fromArgs === 'function') return String(tool.fromArgs(v) ?? '').trim().slice(0, 400);
+            if (typeof tool?.fromArgs === 'function') return String(tool.fromArgs(v) ?? '').trim().slice(0, cap);
             for (const key of keys) {
-                if (typeof v[key] === 'string' && v[key].trim()) return v[key].trim().slice(0, 400);
+                if (typeof v[key] === 'string' && v[key].trim()) return v[key].trim().slice(0, cap);
                 if (typeof v[key] === 'number' && Number.isFinite(v[key]) && tool?.minArg === 1) return String(v[key]);
             }
             return '';
@@ -863,9 +909,9 @@ export function parseToolArgs(raw, tool = null) {
         // was cut mid-call. Recover what the model clearly meant.
         const field = keys.map(k => k.replace(/[^\w]/g, '')).join('|');
         const m = s.match(new RegExp(`"(?:${field})"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`));
-        if (m) return m[1].replace(/\\"/g, '"').trim().slice(0, 400);
+        if (m) return m[1].replace(/\\"/g, '"').trim().slice(0, cap);
         // Not JSON at all and not JSON-shaped: the model wrote the bare query.
-        if (!/^[{["']/.test(s)) return s.slice(0, 400);
+        if (!/^[{["']/.test(s)) return s.slice(0, cap);
         return '';
     }
 }

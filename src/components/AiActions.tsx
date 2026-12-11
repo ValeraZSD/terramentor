@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -35,10 +35,13 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     read_document: FileText,
     read_topic: BookOpen,
     find_in_chats: MessagesSquare,
+    // Not `History`: that clock is the drawer header's chat-list button.
+    past_mistakes: ListX,
+    calculate_exact: Calculator,
 };
 
 /** Tools whose single result is the thing named on the row, never "1 result". */
-const ONE_THING = new Set(['project_state', 'read_document', 'read_topic']);
+const ONE_THING = new Set(['project_state', 'read_document', 'read_topic', 'calculate_exact']);
 
 export default function AiActions({ actions, className = '', compact = false }: {
     actions: AiAction[] | null | undefined;
@@ -73,7 +76,9 @@ export default function AiActions({ actions, className = '', compact = false }: 
                             : a.tool === 'list_documents' ? tr("Listed the documents in")
                                 : a.tool === 'read_document' ? tr("Read the document")
                                     : a.tool === 'read_topic' ? tr("Read the topic")
-                                        : a.tool;
+                                        : a.tool === 'past_mistakes' ? tr("Looked through your past answers")
+                                            : a.tool === 'calculate_exact' ? tr("Calculated")
+                                                : a.tool;
                 // A read or a project has one answer, not "1 result": the row
                 // names the thing it read, and says so only when there was none.
                 const oneThing = ONE_THING.has(a.tool);
@@ -90,7 +95,19 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : a.count === 0 ? tr("nothing")
                         : oneThing ? partText
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
+                                : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
+                // The mark sits INSIDE the text, after its last word: a mark
+                // beside a wrapped text box lands at the panel's far edge,
+                // away from the row it belongs to, while a short row's sits
+                // right after its words.
+                const markCls = `${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} inline-block ms-1.5 align-[-0.125em] text-slate-400`;
+                const mark = running
+                    ? <Loader2 className={`${markCls} animate-spin`} aria-hidden="true" />
+                    : failed
+                        ? <X className={`${markCls} dark:text-slate-500`} aria-hidden="true" />
+                        : <Check className={`${markCls} dark:text-slate-500`} aria-hidden="true" />;
+                const quoted = a.label || a.arg;
                 return (
                     <li
                         key={`${a.tool}:${a.arg}:${i}`}
@@ -100,19 +117,22 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         <span className="min-w-0 break-words">
                             <span className="text-slate-600 dark:text-slate-300">{verb}</span>
                             {' '}
-                            <span className="text-slate-500 dark:text-slate-400">“{a.label || a.arg}”</span>
-                            {outcome && (
+                            {/* The dot and the count with its word wrap as one
+                                (never "· 7" ending a line and "wrong answers"
+                                starting the next), and the mark wraps with
+                                whatever ends the row, never alone. */}
+                            {outcome ? (
                                 <>
-                                    {' · '}
-                                    <span>{outcome}</span>
+                                    <span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>
+                                    {' '}
+                                    <span className="whitespace-nowrap">· {outcome}{mark}</span>
                                 </>
+                            ) : (
+                                <span className="text-slate-500 dark:text-slate-400">
+                                    “{quoted}<span className="whitespace-nowrap">”{mark}</span>
+                                </span>
                             )}
                         </span>
-                        {running
-                            ? <Loader2 className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} mt-1 shrink-0 animate-spin text-slate-400`} aria-hidden="true" />
-                            : failed
-                                ? <X className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} mt-1 shrink-0 text-slate-400 dark:text-slate-500`} aria-hidden="true" />
-                                : <Check className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} mt-1 shrink-0 text-slate-400 dark:text-slate-500`} aria-hidden="true" />}
                     </li>
                 );
             })}
@@ -139,6 +159,10 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("looked through your library {{count}} times", { count });
             case 'find_in_chats':
                 return tr("looked through your old chats {{count}} times", { count });
+            case 'past_mistakes':
+                return tr("looked through your past answers {{count}} times", { count });
+            case 'calculate_exact':
+                return tr("calculated {{count}} times", { count });
             case 'project_state':
                 return names.length && names.length <= 2
                     ? tr("looked up {{names}}", { names: named })
