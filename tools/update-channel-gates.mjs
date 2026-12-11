@@ -586,7 +586,7 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('…the size is never read as a language', [Object.keys(sized.local || {}).sort(), sized.local?.ru?.items?.[1]], [['ru'], 'Исправлена опечатка']);
     check('the block sits below the rule, so no line of it is ever listed', n.items.some((x) => /terramentor|\{/.test(x)), false);
 
-    const hostile = notesI18nBlock({ 'Ask before deleting a chat': { ru: 'evil --> <script>x</script> [link](https://example.com)', 'NOT-A-LANG': 'x', de: 42 } });
+    const hostile = notesI18nBlock({ 'Ask before deleting a chat': { ru: 'evil --> <script>x</script> [link](https://example.com)', 'NOT-A-LANG': 'x', de: 42 }, 'Pin Node to 24': null });
     check('a line cannot close the comment that carries it', hostile.indexOf('-->'), hostile.length - 4);
     const h = releaseNote(rel('v1.1.0-nightly.20261211.2', { body: `${body}\n${hostile}` }));
     check('…and a translation is read as an English line is (no link, no markup) and only under a language code',
@@ -612,6 +612,9 @@ console.log('\n--- what changed, in the learner\'s language ---');
         [full.releases.map((r) => [r.items.length, r.more, r.libraries]), full.omitted, full.releases[2].sizes.every((s) => s === 'big'), full.releases[2].local.ru.items.length],
         [[[25, 0, 0], [25, 0, 0], [10, 15, 0], [0, 0, 1]], 1, true, 10]);
     check('…and a release with only library bumps still shows after the lines run out', full.releases[3].version, '2.0.0-nightly.20261200.1');
+    // A language that lacks one shown line is left out whole: a list never mixes two languages.
+    const partial = releaseNote(rel('v1.1.0-nightly.20261213.2', { body: `${nightly(['One', 'Two'])}\n${notesI18nBlock({ One: { size: 'big', ru: 'Один', nl: 'Een' }, Two: { size: 'small', nl: 'Twee' } })}` }));
+    check('a language missing one of the lines is not offered, the complete one is, and sizes stay', [Object.keys(partial.local || {}).sort(), partial.sizes], [['nl'], ['big', 'small']]);
     // A line whose markup reads differently when cleaned twice still finds its translation.
     const marked = nightly(['Render *`*bold*`* in notes']);
     const [markedLine] = i18n.sourceLines(marked, 'nightly');
