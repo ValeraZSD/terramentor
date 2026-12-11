@@ -492,7 +492,9 @@ export function notesI18nBlock(lines) {
  *  `size` only `big` or `small`, else null. Anything else is ignored. */
 export function readNotesI18n(body) {
     const open = `<!-- ${NOTES_I18N_MARK}\n`;
-    const text = String(body || '');
+    // A release edited on GitHub's page comes back with CRLF line ends;
+    // `parseNote` already evens them out, a direct caller may not.
+    const text = String(body || '').replace(/\r\n?/g, '\n');
     const at = text.lastIndexOf(open);
     if (at < 0) return null;
     const start = at + open.length;

@@ -612,6 +612,9 @@ console.log('\n--- what changed, in the learner\'s language ---');
         [full.releases.map((r) => [r.items.length, r.more, r.libraries]), full.omitted, full.releases[2].sizes.every((s) => s === 'big'), full.releases[2].local.ru.items.length],
         [[[25, 0, 0], [25, 0, 0], [10, 15, 0], [0, 0, 1]], 1, true, 10]);
     check('…and a release with only library bumps still shows after the lines run out', full.releases[3].version, '2.0.0-nightly.20261200.1');
+    const crlf = releaseNote(rel('v1.1.0-nightly.20261211.3', { body: `${body}\n${block}`.replace(/\n/g, '\r\n') }));
+    check('a release edited on GitHub (CRLF line ends) still carries its languages, read whole or by the block reader alone',
+        [crlf.local?.ru?.items, Object.keys(readNotesI18n(`${body}\n${block}`.replace(/\n/g, '\r\n')) || {}).length], [['Удаление чата теперь спрашивает'], 2]);
     // A language that lacks one shown line is left out whole: a list never mixes two languages.
     const partial = releaseNote(rel('v1.1.0-nightly.20261213.2', { body: `${nightly(['One', 'Two'])}\n${notesI18nBlock({ One: { size: 'big', ru: 'Один', nl: 'Een' }, Two: { size: 'small', nl: 'Twee' } })}` }));
     check('a language missing one of the lines is not offered, the complete one is, and sizes stay', [Object.keys(partial.local || {}).sort(), partial.sizes], [['nl'], ['big', 'small']]);
