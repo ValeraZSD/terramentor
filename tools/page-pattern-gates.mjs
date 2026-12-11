@@ -872,6 +872,25 @@ ok('schema · size, spacing, colour and your design are client-writable and kept
         cardBoxes.length === 4 && cardBoxes.every(([x, y, w]) => w >= 10 && x >= 0 && y >= 0 && x + w <= 100 && y + w <= 100)
         && customCardImage('light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, EMPTY_CUSTOM_DESIGN, 88) === null,
         JSON.stringify(cardBoxes));
+    // A large shape on the page's edge, and one turned, are drawn whole on the
+    // card too: the shape's box, turned with it, stays inside the card.
+    const large = { marks: [
+        { shape: 'dot', x: 0, y: 0.5, size: 0.8, turn: 0, colour: null },
+        { shape: 'leaf', x: 1, y: 0, size: 0.3, turn: 45, colour: null },
+        { shape: 'star', x: 0.5, y: 1, size: 0.12, turn: -30, colour: null },
+    ] };
+    let bigCard = '';
+    try { bigCard = decodeURIComponent(/^url\("data:image\/svg\+xml,(.*)"\)$/.exec(customCardImage('light', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, large, 88) ?? '')?.[1] ?? ''); } catch { }
+    const bigBoxes = [...bigCard.matchAll(/<svg x='([-\d.]+)%' y='([-\d.]+)%' width='([\d.]+)%' height='([\d.]+)%'[^>]*>(?:<g transform='rotate\(([-\d.]+) 12 12\)')?/g)]
+        .map((m) => ({ x: Number(m[1]), y: Number(m[2]), w: Number(m[3]), turn: Number(m[5] ?? 0) }));
+    const cutOff = bigBoxes.filter(({ x, y, w, turn }) => {
+        const r = turn * Math.PI / 180, reach = w / 2 * (Math.abs(Math.cos(r)) + Math.abs(Math.sin(r)));
+        const cx = x + w / 2, cy = y + w / 2;
+        return cx - reach < -0.01 || cy - reach < -0.01 || cx + reach > 100.01 || cy + reach > 100.01;
+    });
+    ok('design · the card draws a large or turned shape on the page\'s edge whole, and leaves the design as it was',
+        bigBoxes.length === 3 && cutOff.length === 0 && large.marks[0].x === 0 && large.marks[1].size === 0.3,
+        `${bigBoxes.length} shapes, cut: ${JSON.stringify(cutOff)}`);
 
     // The veils read past every colour a design draws in: in the page's shade
     // it keeps the column's veil; all in one colour, that colour's veils; a mix
@@ -1224,6 +1243,66 @@ ok('store · Higher contrast paints and caches no pattern',
         typeof PATTERN_GLIDE_SETTLE === 'number' && PATTERN_GLIDE_SETTLE > 0 && settleJump < 1
         && /glideSettled\(next, aim\[k\], PATTERN_GLIDE_SETTLE\)/.test(STORE),
         `settle ${PATTERN_GLIDE_SETTLE} level moves the far edge ${settleJump.toFixed(2)} px; store wired: ${/glideSettled\(next, aim\[k\], PATTERN_GLIDE_SETTLE\)/.test(STORE)}`);
+    // And as the page paints it: the frame one settle distance short of each
+    // stop is the stop's picture, its tile under a pixel off across a 1920 px
+    // window, so a coarser rounding of a frame's tile cannot hide in that step.
+    const settleOff = [];
+    for (const id of PAGE_PATTERN_IDS.filter((p) => p !== 'none' && p !== 'custom')) {
+        for (let stop = MIN_PATTERN_SIZE + 1; stop <= MAX_PATTERN_SIZE; stop++) {
+            const before = patternFrame(id, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, stop - PATTERN_GLIDE_SETTLE, DEFAULT_PATTERN_COLOUR, 16);
+            const at = patternFrame(id, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, stop, DEFAULT_PATTERN_COLOUR, 16);
+            const px = 1920 * Math.abs(at.tileRem / before.tileRem - 1);
+            if (before.image !== at.image || !(px < 1)) settleOff.push(`${id} size ${stop}: ${before.image !== at.image ? 'another picture, ' : ''}${px.toFixed(2)} px`);
+        }
+        for (let stop = MIN_PATTERN_SPACING + 1; stop <= MAX_PATTERN_SPACING; stop++) {
+            const before = patternFrame(id, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, stop - PATTERN_GLIDE_SETTLE, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16);
+            const at = patternFrame(id, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, stop, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_COLOUR, 16);
+            const px = 1920 * Math.abs(at.tileRem / before.tileRem - 1);
+            if (before.image !== at.image || !(px < 1)) settleOff.push(`${id} spacing ${stop}: ${before.image !== at.image ? 'another picture, ' : ''}${px.toFixed(2)} px`);
+        }
+    }
+    ok('glide · the painted frame one settle distance short of a stop is the stop\'s picture, its tile under a pixel off', settleOff.length === 0, settleOff.slice(0, 6).join('; '));
+
+    // The design editor's turn and pinch, worked out apart from the component.
+    const gestureMod = await import(pathToFileURL(join(root, 'src/utils/designGesture.ts')).href).catch((e) => ({ failed: String(e) }));
+    const { turnFromGrab, angleAround, endsPinch } = gestureMod;
+    const gestureBad = [];
+    if (typeof turnFromGrab !== 'function' || typeof angleAround !== 'function' || typeof endsPinch !== 'function') gestureBad.push(`module: ${gestureMod.failed ?? 'missing exports'}`);
+    else {
+        // The handle below an upright shape (near the board's top edge): the
+        // pointer starts straight below the centre, and a 10° move turns it 10°.
+        if (turnFromGrab(0, angleAround({ x: 50, y: 50 }, { x: 50, y: 90 }), 100, false) !== 10) gestureBad.push('handle below: a small move does not give a small turn');
+        // Grabbed by its side: no jump before the pointer moves.
+        if (turnFromGrab(30, -80, -80, false) !== 30) gestureBad.push('grabbed off its axis: the shape jumps');
+        // Across the angle's seam on the left: 20° on, not a spin.
+        if (turnFromGrab(0, 170, -170, false) !== 20) gestureBad.push(`across the seam: ${turnFromGrab(0, 170, -170, false)}`);
+        // Its magnets: 45° within 5°, Shift in 15° steps.
+        if (turnFromGrab(40, 0, 3, false) !== 45 || turnFromGrab(0, -90, -68, true) !== 15) gestureBad.push('magnets');
+        // A third finger on the board is not one of the pinch's two.
+        if (endsPinch([1, 2], 3) || !endsPinch([1, 2], 2) || !endsPinch([1, 2], 1)) gestureBad.push('a third finger ends the pinch');
+    }
+    ok('editor · a turn starts from where the handle was grabbed, keeps its magnets, and only the pinch\'s own two fingers end it', gestureBad.length === 0, gestureBad.join('; '));
+
+    // Wired in: the editor turns and pinches with them; deleting a shape,
+    // undo, redo and a design put back by the store end the gesture in hand,
+    // so it never goes on to move the shape that took that place in the list;
+    // a write the store put back stays one Redo away; the design's write
+    // outlives a page that closes before it lands.
+    const EDITOR = read('src/components/settings/BackgroundEditor.tsx');
+    const API = read('src/api.ts');
+    const body = (src, start) => { const i = src.indexOf(start); return i < 0 ? '' : src.slice(i, src.indexOf('\n    };', i) + 7); };
+    const effectBody = /useEffect\(\(\) => \{\s*const row = storedCustomDesign\(saved\);[\s\S]*?\}, \[saved\]\);/.exec(EDITOR)?.[0] ?? '';
+    const wiring = {
+        turn: /turnFromGrab\(g\.start\.turn, g\.a0, angleAround\(/.test(EDITOR) && /kind: 'turn', pointer: e\.pointerId, i: selected, start: mark, a0: angleAround\(/.test(EDITOR),
+        pinch: /endsPinch\(g\.ids, e\.pointerId\)/.test(EDITOR) && /pointers\.current\.get\(g\.ids\[0\]\)/.test(EDITOR),
+        remove: /dropGesture\(\)/.test(body(EDITOR, 'const remove = ')),
+        travel: /dropGesture\(\)/.test(body(EDITOR, 'const travel = ')),
+        putBack: /dropGesture\(\)/.test(effectBody) && /future\.current\.push\(designRef\.current\)/.test(effectBody),
+        keepalive: /setSetting: \(key: ClientSettingKey, value: string, keepalive = false\) =>[^\n]*keepalive \}\)/.test(API)
+            && /await api\.setSetting\(key, stored, keepalive\)/.test(STORE)
+            && /setPatternCustom: async[\s\S]{0,1200}?saveSetting\([^;]*?, true\);/.test(STORE),
+    };
+    ok('editor · gestures, a put-back write and a closing page are wired as the gates above expect', Object.values(wiring).every(Boolean), JSON.stringify(wiring));
 
     // Wired in: the three sliders glide, the setters glide and save only a new stop.
     const PB = read('src/components/settings/PageBackground.tsx');
