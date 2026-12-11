@@ -56,8 +56,10 @@ export const unbroken = (version: string): string => version.replace(/-/g, '‑'
  *  never mixes two languages. */
 export function noteIn(release: ReleaseNote, language: string): { title: string | null; items: string[] } {
     const local = release.local;
-    const own = local?.[language.split('-')[0]] ?? local?.en;
-    return own && own.items.length === release.items.length ? own : { title: release.title, items: release.items };
+    const own = local?.[language.split('-')[0].toLowerCase()] ?? local?.en;
+    return own && own.items.length === release.items.length
+        ? { title: own.title ?? release.title, items: own.items }
+        : { title: release.title, items: release.items };
 }
 
 /** A release's page on GitHub. The version comes from a release body or tag,
