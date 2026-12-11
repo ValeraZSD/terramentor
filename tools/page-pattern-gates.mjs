@@ -44,7 +44,7 @@
 //   node tools/page-pattern-gates.mjs
 //   node tools/page-pattern-gates.mjs --json
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -84,7 +84,7 @@ try {
             'EMPTY_CUSTOM_DESIGN', 'MAX_CUSTOM_MARKS', 'CUSTOM_SIZE_MIN', 'CUSTOM_SIZE_MAX', 'CUSTOM_BLEED', 'CUSTOM_SHAPE_GROUPS', 'CUSTOM_SHAPE_NAMES',
             'isCustomShape', 'clampCustomDesign', 'storedCustomDesign', 'customDesignSvg', 'customCardImage',
             'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil', 'patternFrame', 'PATTERN_STRENGTH_STEP', 'patternTileCss',
-            'sizePercent', 'PATTERN_GLIDE_SETTLE'],
+            'sizePercent', 'PATTERN_GLIDE_SETTLE', 'frameLevels'],
         plugins: [stubPlugin],
     });
 } finally {
@@ -100,7 +100,7 @@ const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, compute
     EMPTY_CUSTOM_DESIGN, MAX_CUSTOM_MARKS, CUSTOM_SIZE_MIN, CUSTOM_SIZE_MAX, CUSTOM_BLEED, CUSTOM_SHAPE_GROUPS, CUSTOM_SHAPE_NAMES,
     isCustomShape, clampCustomDesign, storedCustomDesign, customDesignSvg, customCardImage,
     DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil, patternFrame, PATTERN_STRENGTH_STEP, patternTileCss,
-    sizePercent, PATTERN_GLIDE_SETTLE } = mod;
+    sizePercent, PATTERN_GLIDE_SETTLE, frameLevels } = mod;
 // Size and Spacing are levels from 1 to 10: every level each can rest on,
 // listed from the slider's own ends and step.
 const stops = (min, max, step) => Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
@@ -1262,12 +1262,47 @@ ok('store · Higher contrast paints and caches no pattern',
         }
     }
     ok('glide · the painted frame one settle distance short of a stop is the stop\'s picture, its tile under a pixel off', settleOff.length === 0, settleOff.slice(0, 6).join('; '));
+    // As the page paints it, in whole device pixels: every one-level glide, up
+    // and down, at three refresh rates and four pixel ratios, is already on the
+    // stop's tile and picture when it settles, so resting changes nothing.
+    // Before `frameLevels`, Size 7 to 8 at 1x held 976 px for 117 ms, then 977.
+    const landing = [];
+    const glideId = PAGE_PATTERN_IDS.find((p) => p !== 'none' && p !== 'custom');
+    for (const hz of [60, 120, 144]) for (const dpr of [1, 1.25, 1.5, 2]) for (const axis of ['size', 'spacing']) {
+        const [lo, hi] = axis === 'size' ? [MIN_PATTERN_SIZE, MAX_PATTERN_SIZE] : [MIN_PATTERN_SPACING, MAX_PATTERN_SPACING];
+        const levels = (v) => (axis === 'size' ? [DEFAULT_PATTERN_SPACING, v] : [v, DEFAULT_PATTERN_SIZE]);
+        for (let stop = lo; stop <= hi; stop++) for (const from of [stop - 1, stop + 1]) {
+            if (from < lo || from > hi) continue;
+            const [aimSpacing, aimSize] = levels(stop);
+            const painted = (v) => {
+                const [spacing, size] = levels(v);
+                const lv = frameLevels(spacing, size, aimSpacing, aimSize, 16, dpr);
+                const f = patternFrame(glideId, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, lv.spacing, lv.size, DEFAULT_PATTERN_COLOUR, 16);
+                return { tile: patternTileCss(f.tileRem, 16, dpr), image: f.image };
+            };
+            const rest = { tile: patternTileCss(patternTileRem(aimSpacing, aimSize), 16, dpr), image: pagePatternImage(glideId, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, aimSpacing, aimSize, DEFAULT_PATTERN_COLOUR, 16) };
+            let gl = { value: from, velocity: 0 }, last = null;
+            for (let i = 0; i < 400; i++) {
+                const next = glideStep(gl, stop, 1 / hz);
+                if (glideSettled(next, stop, PATTERN_GLIDE_SETTLE)) break;
+                gl = next;
+                last = painted(gl.value);
+            }
+            if (!last || last.tile !== rest.tile || last.image !== rest.image) {
+                landing.push(`${axis} ${from}→${stop} ${hz} Hz ${dpr}x: ${last ? `${last.tile} → ${rest.tile}${last.image !== rest.image ? ', another picture' : ''}` : 'no frame'}`);
+            }
+        }
+    }
+    ok('glide · as painted in device pixels, every glide is on the stop\'s tile and picture before it settles, up and down',
+        landing.length === 0 && /frameLevels\(shown\.spacing\.value, shown\.size\.value, aim\.spacing, aim\.size, rootPx, window\.devicePixelRatio\)/.test(STORE)
+        && /patternFrame\(id, lastPaint\.theme, lastPaint\.tint, shown\.strength\.value, lv\.spacing, lv\.size,/.test(STORE),
+        landing.length ? landing.slice(0, 6).join('; ') : 'paintPatternFrame does not draw through frameLevels');
 
     // The design editor's turn and pinch, worked out apart from the component.
     const gestureMod = await import(pathToFileURL(join(root, 'src/utils/designGesture.ts')).href).catch((e) => ({ failed: String(e) }));
-    const { turnFromGrab, angleAround, endsPinch } = gestureMod;
+    const { turnFromGrab, angleAround, inPinch } = gestureMod;
     const gestureBad = [];
-    if (typeof turnFromGrab !== 'function' || typeof angleAround !== 'function' || typeof endsPinch !== 'function') gestureBad.push(`module: ${gestureMod.failed ?? 'missing exports'}`);
+    if (typeof turnFromGrab !== 'function' || typeof angleAround !== 'function' || typeof inPinch !== 'function') gestureBad.push(`module: ${gestureMod.failed ?? 'missing exports'}`);
     else {
         // The handle below an upright shape (near the board's top edge): the
         // pointer starts straight below the centre, and a 10° move turns it 10°.
@@ -1278,10 +1313,13 @@ ok('store · Higher contrast paints and caches no pattern',
         if (turnFromGrab(0, 170, -170, false) !== 20) gestureBad.push(`across the seam: ${turnFromGrab(0, 170, -170, false)}`);
         // Its magnets: 45° within 5°, Shift in 15° steps.
         if (turnFromGrab(40, 0, 3, false) !== 45 || turnFromGrab(0, -90, -68, true) !== 15) gestureBad.push('magnets');
+        // A pointer that has not gone round (the handle pulled straight out, a
+        // pinch that only spreads) leaves a 43° shape at 43°, Shift or not.
+        if (turnFromGrab(43, -90, -90, false) !== 43 || turnFromGrab(43, -90, -90, true) !== 43 || turnFromGrab(43, 179, -181, false) !== 43) gestureBad.push(`an unturned pointer turns the shape: ${turnFromGrab(43, -90, -90, false)}`);
         // A third finger on the board is not one of the pinch's two.
-        if (endsPinch([1, 2], 3) || !endsPinch([1, 2], 2) || !endsPinch([1, 2], 1)) gestureBad.push('a third finger ends the pinch');
+        if (inPinch([1, 2], 3) || !inPinch([1, 2], 2) || !inPinch([1, 2], 1)) gestureBad.push('a third finger is taken for one of the pinch\'s');
     }
-    ok('editor · a turn starts from where the handle was grabbed, keeps its magnets, and only the pinch\'s own two fingers end it', gestureBad.length === 0, gestureBad.join('; '));
+    ok('editor · a turn starts from where the handle was grabbed, keeps its magnets for a turn only, and only the pinch\'s own two fingers move or end it', gestureBad.length === 0, gestureBad.join('; '));
 
     // Wired in: the editor turns and pinches with them; deleting a shape,
     // undo, redo and a design put back by the store end the gesture in hand,
@@ -1294,7 +1332,18 @@ ok('store · Higher contrast paints and caches no pattern',
     const effectBody = /useEffect\(\(\) => \{\s*const row = storedCustomDesign\(saved\);[\s\S]*?\}, \[saved\]\);/.exec(EDITOR)?.[0] ?? '';
     const wiring = {
         turn: /turnFromGrab\(g\.start\.turn, g\.a0, angleAround\(/.test(EDITOR) && /kind: 'turn', pointer: e\.pointerId, i: selected, start: mark, a0: angleAround\(/.test(EDITOR),
-        pinch: /endsPinch\(g\.ids, e\.pointerId\)/.test(EDITOR) && /pointers\.current\.get\(g\.ids\[0\]\)/.test(EDITOR),
+        // Both on a move (a third finger moves nothing) and on a lift.
+        pinch: (EDITOR.match(/inPinch\(g\.ids, e\.pointerId\)/g) ?? []).length === 2 && /pointers\.current\.get\(g\.ids\[0\]\)/.test(EDITOR)
+            && /if \(g\.kind === 'pinch'\) \{\s*if \(!inPinch\(g\.ids, e\.pointerId\)\) return;/.test(EDITOR)
+            && /turnFromGrab\(g\.start\.turn, g\.a0, Math\.atan2\(/.test(EDITOR),
+        // A write put back ends the undo run it cut short.
+        putBackStep: /last\.current = \{ key: '', at: 0 \};/.test(effectBody),
+        // Done waits for the write and stays open on one that was put back.
+        doneWaits: /const close = async \(\) => \{[\s\S]*?flush\(\);\s*const mine = sent\.current;\s*await lastSave\.current;[\s\S]*?!== mine\) return;\s*onClose\(\);/.test(EDITOR)
+            && /lastSave\.current = setPatternCustom\(pending\.current\);/.test(EDITOR),
+        // A dot's Reset goes back to a dot's own starting size.
+        dotReset: /fallback=\{sizeLevel\(mark\.shape === 'dot' \? NEW_DOT_SIZE : NEW_SIZE\)\}/.test(EDITOR)
+            && /size: shape === 'dot' \? NEW_DOT_SIZE : nextStyle\.current\.size/.test(EDITOR),
         remove: /dropGesture\(\)/.test(body(EDITOR, 'const remove = ')),
         travel: /dropGesture\(\)/.test(body(EDITOR, 'const travel = ')),
         putBack: /dropGesture\(\)/.test(effectBody) && /future\.current\.push\(designRef\.current\)/.test(effectBody),
@@ -1302,7 +1351,23 @@ ok('store · Higher contrast paints and caches no pattern',
             && /await api\.setSetting\(key, stored, keepalive\)/.test(STORE)
             && /setPatternCustom: async[\s\S]{0,1200}?saveSetting\([^;]*?, true\);/.test(STORE),
     };
-    ok('editor · gestures, a put-back write and a closing page are wired as the gates above expect', Object.values(wiring).every(Boolean), JSON.stringify(wiring));
+    ok('editor · gestures, a put-back write, Done, a dot\'s Reset and a closing page are wired as the gates above expect', Object.values(wiring).every(Boolean), JSON.stringify(wiring));
+
+    // The three reset labels lost their percent sign; in a language that puts
+    // spaces between words, the value still stands apart (Turkish once read
+    // "Desen boyutunu5 değerine sıfırla"). Japanese, Chinese and Thai write
+    // without spaces between words.
+    const resetKeys = ['Reset pattern size to {{value}}', 'Reset pattern spacing to {{value}}', 'Reset pattern strength to {{value}}'];
+    const glued = [];
+    for (const file of readdirSync(join(root, 'src/locales')).filter((f) => f.endsWith('.json') && !['ja.json', 'zh.json', 'th.json'].includes(f))) {
+        const strings = JSON.parse(read(`src/locales/${file}`));
+        for (const key of resetKeys) {
+            const text = strings[key];
+            if (typeof text !== 'string' || !text.includes('{{value}}')) glued.push(`${file}: "${key}" missing or without its value`);
+            else if (/[\p{L}\p{N}]\{\{value\}\}/u.test(text)) glued.push(`${file}: "${text}"`);
+        }
+    }
+    ok('locales · the pattern reset labels name their value with a space before it, where the language spaces words', glued.length === 0, glued.slice(0, 6).join('; '));
 
     // Wired in: the three sliders glide, the setters glide and save only a new stop.
     const PB = read('src/components/settings/PageBackground.tsx');

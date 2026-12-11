@@ -25,7 +25,7 @@ import {
     clampCustomMark, customDesignMarkup, laneVeil, narrowVeil, patternInk, storedCustomDesign,
     type CustomDesign, type CustomMark, type CustomShape,
 } from '../../utils/pagePattern';
-import { angleAround, endsPinch, snapTurn, turnFromGrab } from '../../utils/designGesture';
+import { angleAround, inPinch, turnFromGrab } from '../../utils/designGesture';
 
 /**
  * YOUR DESIGN, MADE BY HAND (Settings → Background → Your design).
@@ -76,7 +76,6 @@ const SAVE_MS = 300;
 const SIZE_SPAN = Math.log(CUSTOM_SIZE_MAX / CUSTOM_SIZE_MIN);
 const sizeLevel = (size: number) => Math.round(100 * Math.log(size / CUSTOM_SIZE_MIN) / SIZE_SPAN);
 const levelSize = (level: number) => CUSTOM_SIZE_MIN * Math.exp(SIZE_SPAN * level / 100);
-const NEW_SIZE_LEVEL = sizeLevel(NEW_SIZE);
 
 const nameOf = (shape: CustomShape) => CUSTOM_SHAPE_NAMES[shape] ?? shape;
 
@@ -158,11 +157,13 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     // What the editor last handed the store, to tell its own write coming
     // back from a failed one put back.
     const sent = useRef(storedCustomDesign(saved));
+    // The newest write, answered once the store has kept it or put it back.
+    const lastSave = useRef<Promise<void>>(Promise.resolve());
     const flush = useCallback(() => {
         window.clearTimeout(saveTimer.current);
         if (!pending.current) return;
         sent.current = storedCustomDesign(pending.current);
-        void setPatternCustom(pending.current);
+        lastSave.current = setPatternCustom(pending.current);
         pending.current = null;
     }, [setPatternCustom]);
     const scheduleSave = (next: CustomDesign) => {
@@ -191,6 +192,9 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         if (row === sent.current || pending.current) return;
         sent.current = row;
         dropGesture();
+        // The next change starts its own step of undo: merged into the run the
+        // write cut short, it would leave Redo on a design it has moved past.
+        last.current = { key: '', at: 0 };
         if (storedCustomDesign(designRef.current) !== row) {
             future.current.push(designRef.current);
             setHistoryTick(n => n + 1);
@@ -366,11 +370,12 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         const g = gesture.current;
         if (!g || bw === 0) return;
         if (g.kind === 'pinch') {
+            if (!inPinch(g.ids, e.pointerId)) return;
             const a = pointers.current.get(g.ids[0]), b = pointers.current.get(g.ids[1]);
             if (!a || !b) return;
             const d = Math.hypot(b.x - a.x, b.y - a.y);
-            const turn = g.start.turn + Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI - g.a0;
-            change(g.i, { size: g.start.size * d / g.d0, turn: snapTurn(turn, false) }, g.key);
+            const turn = turnFromGrab(g.start.turn, g.a0, Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI, false);
+            change(g.i, { size: g.start.size * d / g.d0, turn }, g.key);
             return;
         }
         if (g.pointer !== e.pointerId) return;
@@ -411,7 +416,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     const onPointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
         pointers.current.delete(e.pointerId);
         const g = gesture.current;
-        if (g && (g.kind === 'pinch' ? endsPinch(g.ids, e.pointerId) : g.pointer === e.pointerId)) {
+        if (g && (g.kind === 'pinch' ? inPinch(g.ids, e.pointerId) : g.pointer === e.pointerId)) {
             gesture.current = null;
             setGuides(NO_GUIDES);
             setTurning(null);
@@ -517,7 +522,20 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
 
     // ---- The dialog -------------------------------------------------------------
     const dialogRef = useRef<HTMLDivElement>(null);
-    const close = () => { flush(); onClose(); };
+    // Done waits for the last change's write. One the server refuses is put
+    // back by the store with its notice, and the editor stays open with that
+    // change one Redo away, instead of closing on a design that was not kept.
+    const closing = useRef(false);
+    const close = async () => {
+        if (closing.current) return;
+        closing.current = true;
+        flush();
+        const mine = sent.current;
+        await lastSave.current;
+        closing.current = false;
+        if (storedCustomDesign(useStore.getState().patternCustom) !== mine) return;
+        onClose();
+    };
     useDialogFocus(true, dialogRef, {
         // Escape lets go of the chosen shape first, then closes.
         onEscape: () => { if (selected !== null) setSelected(null); else close(); },
@@ -753,7 +771,8 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                     name={t("Size")}
                     label={t("Shape size")}
                     min={0} max={100} step={1}
-                    value={sizeLevel(mark.size)} fallback={NEW_SIZE_LEVEL}
+                    // A dot starts smaller than the other shapes, and goes back to that.
+                    value={sizeLevel(mark.size)} fallback={sizeLevel(mark.shape === 'dot' ? NEW_DOT_SIZE : NEW_SIZE)}
                     onChange={v => change(selected, { size: levelSize(v) }, `s${selected}`)}
                     resetLabel={t("Reset shape size")}
                     glide={false}

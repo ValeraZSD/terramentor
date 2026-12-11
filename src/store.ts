@@ -33,7 +33,7 @@ import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } fro
 import {
     type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, type CustomDesign, DEFAULT_PAGE_PATTERN,
     clampSizeLevel, clampSpacingLevel, patternSizeLevel, patternSpacingLevel, patternStrengthLevel, storedPatternSize, storedPatternSpacing, storedPatternStrength,
-    clampCustomDesign, storedCustomDesign, clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame, patternTileCss,
+    clampCustomDesign, storedCustomDesign, clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame, patternTileCss, frameLevels,
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_GLIDE_SETTLE,
 } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
@@ -362,7 +362,9 @@ const paintPatternFrame = () => {
     if (id === 'none' || !lastPaint) return;
     const root = document.documentElement;
     const rootPx = Number.parseFloat(root.style.fontSize) || BASE_ROOT_PX;
-    const f = patternFrame(id, lastPaint.theme, lastPaint.tint, shown.strength.value, shown.spacing.value, shown.size.value, colour, rootPx, custom);
+    // Within a device pixel of the stop it glides to, the frame draws that stop.
+    const lv = frameLevels(shown.spacing.value, shown.size.value, aim.spacing, aim.size, rootPx, window.devicePixelRatio);
+    const f = patternFrame(id, lastPaint.theme, lastPaint.tint, shown.strength.value, lv.spacing, lv.size, colour, rootPx, custom);
     if (f.image !== lastFrameImage) { root.style.setProperty('--page-pattern', f.image); lastFrameImage = f.image; }
     // Your design is sized to the canvas (`--page-pattern-box`), never as a tile.
     if (id !== 'custom') root.style.setProperty('--page-pattern-size', patternTileCss(f.tileRem, rootPx, window.devicePixelRatio));

@@ -26,11 +26,15 @@ export function turnFromGrab(startTurn: number, startAngle: number, angle: numbe
     // The short way round from the grab, so crossing the angle's seam on the
     // left is a step on, not a spin.
     const delta = (((angle - startAngle) % 360) + 540) % 360 - 180;
+    // A pointer that has not gone round (a handle pulled straight out, a pinch
+    // that only spreads) leaves the turn as it was: the magnets pull a turn,
+    // never a shape that was not turned.
+    if (Math.abs(delta) < 1e-9) return startTurn;
     return snapTurn(startTurn + delta, fine);
 }
 
-/** Whether a pointer that lifts ends a pinch: only one of the two fingers
- *  that hold it. A third finger on the board is not part of it. */
-export function endsPinch(ids: readonly [number, number], pointerId: number): boolean {
+/** Whether a pointer is one of the two fingers that hold a pinch: only they
+ *  move it or end it. A third finger on the board is not part of it. */
+export function inPinch(ids: readonly [number, number], pointerId: number): boolean {
     return ids[0] === pointerId || ids[1] === pointerId;
 }

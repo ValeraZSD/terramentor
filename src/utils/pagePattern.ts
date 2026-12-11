@@ -991,6 +991,29 @@ const FRAMES_PER_SPACING_LEVEL = 50;
 const frames = new Map<string, string>();
 const MAX_KEPT_FRAMES = 160;
 
+/** Where a frame stands between the stops, and its tile's side in rem: at a
+ *  stop the resting tile, between stops the side drawn there. */
+function frameTile(spacing: number, size: number): { at: number; z: number; tileRem: number } {
+    const at = Math.round(inRange(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING) * FRAMES_PER_SPACING_LEVEL) / FRAMES_PER_SPACING_LEVEL;
+    const z = inRange(size, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
+    const stop = at % PATTERN_SPACING_STEP === 0 && z % PATTERN_SIZE_STEP === 0;
+    return { at, z, tileRem: stop ? patternTileRem(at, z) : Math.round(tileRemOf(sideAt(at), z) * 1000) / 1000 };
+}
+
+/** The spacing and size a frame of a glide draws: the stop it glides to, once
+ *  the frame's tile is within one device pixel of that stop's. Painted in whole
+ *  device pixels, the last stretch of a glide otherwise held one tile for about
+ *  a tenth of a second and then stepped a pixel onto the resting one (18 of
+ *  432 one-level glides; Size 7 to 8 at 1x: 976 px for 117 ms, then 977).
+ *  Landing on it while the glide still moves leaves nothing to step at rest. */
+export function frameLevels(
+    spacing: number, size: number, aimSpacing: number, aimSize: number, rootPx: number, dpr: number,
+): { spacing: number; size: number } {
+    const d = dpr > 0 ? dpr : 1;
+    const gap = Math.abs(frameTile(spacing, size).tileRem - patternTileRem(aimSpacing, aimSize)) * rootPx * d;
+    return gap < 1 ? { spacing: aimSpacing, size: aimSize } : { spacing, size };
+}
+
 /** One frame of the page gliding from one setting to the next: the picture,
  *  the tile's side in rem and both veils, for any strength, spacing and size in
  *  their ranges (store.ts `glidePattern`). At a stop it draws what
@@ -1009,10 +1032,7 @@ export function patternFrame(
             lane: laneVeil(mode, tint, strength, colour, custom),
         };
     }
-    const at = Math.round(inRange(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING) * FRAMES_PER_SPACING_LEVEL) / FRAMES_PER_SPACING_LEVEL;
-    const z = inRange(size, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
-    const stop = at % PATTERN_SPACING_STEP === 0 && z % PATTERN_SIZE_STEP === 0;
-    const tileRem = stop ? patternTileRem(at, z) : Math.round(tileRemOf(sideAt(at), z) * 1000) / 1000;
+    const { at, z, tileRem } = frameTile(spacing, size);
     const { ink, opacity } = inkAt(mode, tint, strength, colour.mode === 'solid' ? colour.solid : undefined);
     // A gradient draws the tile in whole pixels inside one canvas-sized
     // picture, as the resting picture does, so a size glide makes one picture
