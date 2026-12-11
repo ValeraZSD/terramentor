@@ -566,7 +566,7 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('a release without them is read exactly as before, with no local field', [plain.items.length, 'local' in plain], [2, false]);
     check('the block sits below the rule, so no line of it is ever listed', n.items.some((x) => /terramentor|\{/.test(x)), false);
 
-    const hostile = notesI18nBlock({ 'Ask before deleting a chat': { ru: 'evil --> <script>x</script> [link](https://example.com)', 'NOT-A-LANG': 'x', de: 42 } });
+    const hostile = notesI18nBlock({ 'Ask before deleting a chat': { ru: 'evil --> <script>x</script> [link](https://example.com)', 'NOT-A-LANG': 'x', de: 42 }, 'Pin Node to 24': null });
     check('a line cannot close the comment that carries it', hostile.indexOf('-->'), hostile.length - 4);
     const h = releaseNote(rel('v1.1.0-nightly.20261211.2', { body: `${body}\n${hostile}` }));
     check('…and a translation is read as an English line is (no link, no markup) and only under a language code',
@@ -581,6 +581,9 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('across nightlies a repeated line is listed once, and each release\'s languages match its own lines',
         since.releases.map((r) => [r.items, r.local?.ru?.items ?? null, r.more, r.libraries]),
         [[['New thing', 'Ask before deleting a chat'], ['Новое', 'Спрашивает'], 0, 0], [[], null, 1, 1]]);
+    // A language that lacks one shown line is left out whole: a list never mixes two languages.
+    const partial = releaseNote(rel('v1.1.0-nightly.20261213.2', { body: `${nightly(['One', 'Two'])}\n${notesI18nBlock({ One: { ru: 'Один', nl: 'Een' }, Two: { nl: 'Twee' } })}` }));
+    check('a language missing one of the lines is not offered, the complete one is', Object.keys(partial.local || {}).sort(), ['nl']);
     // A line whose markup reads differently when cleaned twice still finds its translation.
     const marked = nightly(['Render *`*bold*`* in notes']);
     const [markedLine] = i18n.sourceLines(marked, 'nightly');

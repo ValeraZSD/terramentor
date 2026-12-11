@@ -476,13 +476,14 @@ export function notesI18nBlock(lines) {
  *  than an English line could. Anything else in it is ignored. */
 export function readNotesI18n(body) {
     const open = `<!-- ${NOTES_I18N_MARK}\n`;
-    const at = String(body || '').lastIndexOf(open);
+    const text = String(body || '');
+    const at = text.lastIndexOf(open);
     if (at < 0) return null;
     const start = at + open.length;
-    const end = body.indexOf('\n-->', start);
+    const end = text.indexOf('\n-->', start);
     if (end < 0) return null;
     let parsed;
-    try { parsed = JSON.parse(body.slice(start, end)); } catch { return null; }
+    try { parsed = JSON.parse(text.slice(start, end)); } catch { return null; }
     if (parsed?.v !== 1 || !parsed.lines || typeof parsed.lines !== 'object' || Array.isArray(parsed.lines)) return null;
     const dict = Object.create(null);
     for (const [key, text] of Object.entries(parsed.lines)) {
@@ -502,20 +503,21 @@ export function readNotesI18n(body) {
     return Object.keys(dict).length ? dict : null;
 }
 
-/** Per language, the headline and lines in it; a line it lacks stays in
- *  English. Null when no shown line has a translation. */
+/** Per language, the headline and lines in it. A language that lacks any
+ *  shown line is left out, so a list never mixes two languages; a headline
+ *  it lacks stays as written. Null when no language covers every line. */
 function localNotes(dict, title, items) {
     const langs = new Set();
     for (const line of [title, ...items]) if (line && dict[line]) Object.keys(dict[line]).forEach((l) => langs.add(l));
-    if (!langs.size) return null;
     const local = {};
     for (const lang of langs) {
+        if (!items.every((line) => dict[line]?.[lang])) continue;
         local[lang] = {
             title: title ? dict[title]?.[lang] || title : null,
             items: items.map((line) => dict[line]?.[lang] || line),
         };
     }
-    return local;
+    return Object.keys(local).length ? local : null;
 }
 
 /**
