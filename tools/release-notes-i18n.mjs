@@ -26,7 +26,7 @@
 import { readFileSync, writeFileSync, readdirSync, renameSync, appendFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseNote, notesI18nBlock, readNotesI18n, plainLine, NOTES_ITEMS } from '../server/version.js';
+import { releaseNote, notesI18nBlock, readNotesI18n, NOTES_ITEMS } from '../server/version.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MODEL = process.env.NOTES_I18N_MODEL || 'claude-sonnet-5-5';
@@ -153,7 +153,8 @@ export function checkAnswer(answer, lines, codes, channel) {
     const out = {};
     let unsized = 0;
     lines.forEach((line, i) => {
-        const key = plainLine(line);
+        // The line exactly as `releaseNote` gave it: the app looks it up by that text.
+        const key = line;
         if (dropped(i)) { out[key] = null; return; }
         const size = list[i]?.size;
         const text = size === 'big' || size === 'small' ? { size } : {};
@@ -221,6 +222,7 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
     let problems = [];
     const tokens = { input_tokens: 0, output_tokens: 0 };
     for (let attempt = 1; attempt <= 2 && !block; attempt++) {
+        const started = Date.now();
         try {
             result = await callModel(p, key, fetchImpl, deadline - Date.now());
             tokens.input_tokens += result.usage.input_tokens || 0;
@@ -230,7 +232,9 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
             problems = [e.name === 'AbortError' ? 'the call timed out' : e.message];
             if (e.name === 'AbortError' || e.final) break;
         }
-        if (deadline - Date.now() < RETRY_ROOM_MS) break;
+        // A second call takes about as long as the first: no time for that, no retry.
+        const took = Date.now() - started;
+        if (deadline - Date.now() < Math.max(RETRY_ROOM_MS, took * 1.25)) break;
     }
     const usage = `${MODEL}, ${tokens.input_tokens} tokens in, ${tokens.output_tokens} out`;
     if (!block) {
@@ -273,7 +277,8 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     main().then((code) => { process.exitCode = code; }, (e) => {
         console.error(`release-notes-i18n: ${e.message}`);
-        // Never the release's failure: the notes stay in English.
+        // Never the release's failure: the notes stay in English, and the run says so.
+        try { summary(`### Notes in every language\n\nNot added, the notes stay in English: ${e.message}`); } catch { /* no summary file */ }
         process.exitCode = 0;
     });
 }

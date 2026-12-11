@@ -612,6 +612,12 @@ console.log('\n--- what changed, in the learner\'s language ---');
         [full.releases.map((r) => [r.items.length, r.more, r.libraries]), full.omitted, full.releases[2].sizes.every((s) => s === 'big'), full.releases[2].local.ru.items.length],
         [[[25, 0, 0], [25, 0, 0], [10, 15, 0], [0, 0, 1]], 1, true, 10]);
     check('…and a release with only library bumps still shows after the lines run out', full.releases[3].version, '2.0.0-nightly.20261200.1');
+    // A line whose markup reads differently when cleaned twice still finds its translation.
+    const marked = nightly(['Render *`*bold*`* in notes']);
+    const [markedLine] = i18n.sourceLines(marked, 'nightly');
+    const markedDict = i18n.checkAnswer({ lines: [{ en: 'Bold text shows as bold', drop: false, ru: 'Жирный текст' }] }, [markedLine], ['ru'], 'nightly').lines;
+    check('a line with markup is keyed exactly as the app reads it, so its translation is found',
+        releaseNote(rel('v1.1.0-nightly.20261213.1', { body: `${marked}\n${notesI18nBlock(markedDict)}` })).local?.ru?.items, ['Жирный текст']);
 
     // The script's check of a model answer.
     const lines = ['Ask before deleting a chat', 'Pin Node to 24', 'Photo cards'];

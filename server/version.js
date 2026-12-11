@@ -501,8 +501,9 @@ export function readNotesI18n(body) {
     try { parsed = JSON.parse(body.slice(start, end)); } catch { return null; }
     if (parsed?.v !== 1 || !parsed.lines || typeof parsed.lines !== 'object' || Array.isArray(parsed.lines)) return null;
     const dict = Object.create(null);
-    for (const [line, text] of Object.entries(parsed.lines)) {
-        const key = plainLine(line);
+    for (const [key, text] of Object.entries(parsed.lines)) {
+        // A key is only looked up, never shown: it must equal the line as
+        // `releaseNote` read it, so it is taken exactly as written.
         if (!key) continue;
         if (text === null) { dict[key] = null; continue; }
         if (!text || typeof text !== 'object' || Array.isArray(text)) continue;
