@@ -1000,18 +1000,25 @@ function frameTile(spacing: number, size: number): { at: number; z: number; tile
     return { at, z, tileRem: stop ? patternTileRem(at, z) : Math.round(tileRemOf(sideAt(at), z) * 1000) / 1000 };
 }
 
-/** The spacing and size a frame of a glide draws: the stop it glides to, once
- *  the frame's tile is within one device pixel of that stop's. Painted in whole
- *  device pixels, the last stretch of a glide otherwise held one tile for about
- *  a tenth of a second and then stepped a pixel onto the resting one (18 of
- *  432 one-level glides; Size 7 to 8 at 1x: 976 px for 117 ms, then 977).
- *  Landing on it while the glide still moves leaves nothing to step at rest. */
+/** The spacing and size a frame of a glide draws: each takes the value it
+ *  glides to once that value alone moves the tile by under one device pixel.
+ *  Painted in whole device pixels, the last stretch of a glide otherwise held
+ *  one tile for about a tenth of a second and then stepped a pixel onto the
+ *  resting one (18 of 432 one-level glides; Size 7 to 8 at 1x: 976 px for
+ *  117 ms, then 977). Landing on it while the glide still moves leaves nothing
+ *  to step at rest. The target is measured as it is drawn (a drag aims between
+ *  stops), and each value on its own, since a Size and a Spacing moving
+ *  opposite ways can nearly cancel in the tile while their drawings differ. */
 export function frameLevels(
     spacing: number, size: number, aimSpacing: number, aimSize: number, rootPx: number, dpr: number,
 ): { spacing: number; size: number } {
-    const d = dpr > 0 ? dpr : 1;
-    const gap = Math.abs(frameTile(spacing, size).tileRem - patternTileRem(aimSpacing, aimSize)) * rootPx * d;
-    return gap < 1 ? { spacing: aimSpacing, size: aimSize } : { spacing, size };
+    const px = rootPx * (dpr > 0 ? dpr : 1);
+    const target = frameTile(aimSpacing, aimSize).tileRem;
+    const near = (tileRem: number) => Math.abs(tileRem - target) * px < 1;
+    return {
+        spacing: near(frameTile(spacing, aimSize).tileRem) ? aimSpacing : spacing,
+        size: near(frameTile(aimSpacing, size).tileRem) ? aimSize : size,
+    };
 }
 
 /** One frame of the page gliding from one setting to the next: the picture,

@@ -1293,6 +1293,14 @@ ok('store · Higher contrast paints and caches no pattern',
             }
         }
     }
+    // Only a value that is itself near its target takes it: a drag aims between
+    // stops (spacing 2 heading to 2.4 is not there, though both round to 2), and
+    // a Size and a Spacing moving opposite ways can sit 0.75 px apart in the tile
+    // while their drawings differ (each keeps its own value).
+    const between = frameLevels(2, 3, 2.4, 3, 16, 1);
+    const opposite = frameLevels(1.16995, 1.40976, 2, 1, 16, 1);
+    if (between.spacing !== 2 || between.size !== 3) landing.push(`a drag between stops: spacing 2 → 2.4 drawn as ${JSON.stringify(between)}`);
+    if (opposite.spacing !== 1.16995 || opposite.size !== 1.40976) landing.push(`Size and Spacing moving opposite ways: drawn as ${JSON.stringify(opposite)}`);
     ok('glide · as painted in device pixels, every glide is on the stop\'s tile and picture before it settles, up and down',
         landing.length === 0 && /frameLevels\(shown\.spacing\.value, shown\.size\.value, aim\.spacing, aim\.size, rootPx, window\.devicePixelRatio\)/.test(STORE)
         && /patternFrame\(id, lastPaint\.theme, lastPaint\.tint, shown\.strength\.value, lv\.spacing, lv\.size,/.test(STORE),
