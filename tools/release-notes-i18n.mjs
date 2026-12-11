@@ -33,7 +33,11 @@ const TIMEOUT_MS = 4 * 60 * 1000;
 /** A second call needs about this long: 20 s for five lines, 120 s for 32 (measured 11 Dec 2026). */
 const RETRY_ROOM_MS = 90 * 1000;
 const MAX_LINES = 40;
-const MAX_CHARS = 300;
+/** The app's own cap on a line (`NOTE_ITEM_CHARS` in server/version.js). */
+const MAX_CHARS = 480;
+/** GitHub refuses a release body over 125,000 characters; the block is left
+ *  out rather than let a long changelog fail the release's draft step. */
+const MAX_BODY = 110_000;
 
 /** Interface strings shown to the model beside the lines, in each language:
  *  the app's own words for its parts and its way of addressing the learner,
@@ -116,7 +120,9 @@ export function readJson(text) {
     throw new Error('the JSON object in the answer is not closed');
 }
 
-const badLine = (v) => typeof v !== 'string' || !v.trim() || v.length > MAX_CHARS || /[\r\n]|https?:|\]\(|<|>/.test(v);
+// `<` and `>` are fine ("Rename a -> b", "`<dialog>`"): the block escapes them
+// and the app shows a line as text.
+const badLine = (v) => typeof v !== 'string' || !v.trim() || v.length > MAX_CHARS || /[\r\n]|https?:|\]\(/.test(v);
 
 /**
  * The block's lines from a model answer, or null when nothing usable came
@@ -131,18 +137,19 @@ export function checkAnswer(answer, lines, codes, channel) {
     // A dropped line is not shown in any language, so it needs no wording.
     const allDropped = list.every((e) => e?.drop === true);
     const dropped = (i) => channel !== 'stable' && !allDropped && list[i]?.drop === true;
-    const good = ['en', ...codes].filter((c) => {
+    // A stable release's notes are written by hand: its English stands, unchecked.
+    const good = [...(channel === 'stable' ? [] : ['en']), ...codes].filter((c) => {
         const bad = list.findIndex((e, i) => !dropped(i) && badLine(e?.[c]));
         if (bad >= 0) problems.push(`${c}: line ${bad + 1} unusable, left out`);
         return bad < 0;
     });
+    if (!good.some((c) => c !== 'en')) return { lines: null, problems: [...problems, 'no language usable'] };
     const out = {};
     lines.forEach((line, i) => {
         const key = plainLine(line);
         if (dropped(i)) { out[key] = null; return; }
         const text = {};
         for (const c of good) text[c] = list[i][c].trim();
-        // A stable release's notes are written by hand: its English stands.
         if (channel === 'stable') text.en = key;
         out[key] = text;
     });
@@ -226,6 +233,10 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
         summary(`### Notes in every language\n\nNot added: the block did not read back (${usage}).`);
         return 0;
     }
+    if (body.length + text.length > MAX_BODY) {
+        summary(`### Notes in every language\n\nNot added: the body would run to ${body.length + text.length} characters, over ${MAX_BODY} (${usage}).`);
+        return 0;
+    }
     const kept = Object.values(block).filter(Boolean);
     const langs = kept.length ? Object.keys(kept[0]).length : 0;
     const dropped = Object.values(block).filter((v) => v === null).length;
@@ -243,7 +254,7 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
         '',
         '| line | en |',
         '|---|---|',
-        ...Object.entries(block).map(([k, v]) => `| ${k.replace(/\|/g, '/')} | ${v ? v.en || '' : '(not shown)'} |`),
+        ...Object.entries(block).map(([k, v]) => `| ${k.replace(/\|/g, '/')} | ${v ? (v.en || '').replace(/\|/g, '/') : '(not shown)'} |`),
     ].join('\n'));
     return 0;
 }

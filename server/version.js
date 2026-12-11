@@ -337,8 +337,9 @@ function onNightlyChannel(r) {
  *  first lines of each. The rest is one link away, and the stored answer
  *  stays under ~25 KB at the very most (6 × 8 lines × 480 characters) for
  *  each language a release's notes come in. A nightly line runs ~60
- *  characters, and an install a day behind is shown one release, so with all
- *  twenty languages it is ~20 KB in practice. */
+ *  characters and an install a day behind is shown one release: ~6 KB with
+ *  all twenty languages. Six stable releases of long sentences reach a few
+ *  hundred KB. */
 export const NOTES_RELEASES = 6;
 export const NOTES_ITEMS = 8;
 /** A full release's sentence runs to ~300 characters; one cut in the middle

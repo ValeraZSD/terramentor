@@ -596,6 +596,12 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('a stable release keeps its English as written and drops nothing', [stable.lines['Ask before deleting a chat'].en, stable.lines['Pin Node to 24'] !== null], ['Ask before deleting a chat', true]);
     const allGone = i18n.checkAnswer({ lines: lines.map((l) => entry(l, true)) }, lines, ['ru'], 'nightly');
     check('when every line would be dropped, none is', Object.values(allGone.lines).every(Boolean), true);
+    const arrows = i18n.checkAnswer({ lines: [entry('Rename a -> b'), entry('Use `<dialog>`'), entry('c')] }, lines, ['ru'], 'nightly');
+    check('an arrow or a tag name in a line does not cost the language', Object.keys(arrows.lines['Photo cards']).sort(), ['en', 'ru']);
+    const longStable = i18n.checkAnswer({ lines: [entry('x'.repeat(400)), entry('y', false, { ru: 'ы'.repeat(450) }), entry('z')] }, lines, ['ru'], 'stable');
+    check('a stable release\'s long sentences keep their languages, and its English is not checked', longStable.lines['Pin Node to 24']?.ru?.length, 450);
+    check('an answer with no usable language is not used, so it is asked again',
+        i18n.checkAnswer({ lines: [entry('a', false, { ru: '' }), entry('b'), entry('c')] }, lines, ['ru'], 'stable').lines, null);
     check('the answer is read past a fence and a remark after the object',
         i18n.readJson('```json\n{"lines":[{"en":"a } b"}]}\n```\nNote: done.').lines[0].en, 'a } b');
 
@@ -627,6 +633,11 @@ console.log('\n--- what changed, in the learner\'s language ---');
     check('two unusable answers leave the notes as they were', [calls.length, r.text], [2, nightlyText]);
     r = await run(fake(), {});
     check('with no key nothing is called and nothing changes', [calls.length, r.text, r.code], [0, nightlyText, 0]);
+    const huge = { lines: [entry('a', false, { ru: 'я'.repeat(470) }), { drop: true }, entry('c', false, { ru: 'ж'.repeat(470) })] };
+    writeFileSync(file, `${nightlyText}\n\n${'Install text. '.repeat(7800)}`);
+    const before = readFileSync(file, 'utf8');
+    await i18n.main(['--notes', file, '--channel', 'nightly'], { fetchImpl: fake(reply(200, { content: [{ type: 'text', text: JSON.stringify(huge) }], usage: {} })), env: { ANTHROPIC_API_KEY: 'k' }, locales });
+    check('a block that would take the body past GitHub\'s limit is left out', readFileSync(file, 'utf8') === before, true);
     rmSync(dir, { recursive: true, force: true });
 }
 
