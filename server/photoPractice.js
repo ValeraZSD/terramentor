@@ -50,7 +50,7 @@
 
 import db from './database.js';
 import { recordOnce, updateMasteryFromAttempt } from './mastery.js';
-import { photoView, topicsInOrder } from './topicPhotos.js';
+import { lastPhotoRun, photosLookedFor, photosRunning, photoView, topicsInOrder } from './topicPhotos.js';
 import { standingRefs } from './itemReports.js';
 import { statusError } from './clientError.js';
 import { answerKey, answerLabel, answerSpellings } from './photoCards.js';
@@ -98,9 +98,8 @@ export function sightTopics(projectId, { keepReported = false } = {}) {
         byNode.get(p.node_id).push(p);
     }
     if (!byNode.size) return [];
-    // Every topic of the course, not only the first the photo plan asks about.
     const out = [];
-    for (const t of topicsInOrder(projectId, { all: true })) {
+    for (const t of topicsInOrder(projectId)) {
         const photos = byNode.get(t.id);
         if (photos) out.push({ nodeId: t.id, title: t.title, photos });
     }
@@ -138,7 +137,8 @@ export function sightKinds(topics, spellings = new Map()) {
     return kinds;
 }
 
-/** What the course page needs to offer practice: `{ topics, photos, kinds, available }`. */
+/** What the course page needs to offer practice, and to offer finding photos:
+ *  `{ topics, photos, kinds, available, finding, lastRun, looked }`. */
 export function practiceState(projectId) {
     const kinds = sightKinds(sightTopics(projectId), answerSpellings(projectId));
     const nodes = new Set([...kinds.values()].flatMap(k => [...k.nodeIds]));
@@ -147,6 +147,12 @@ export function practiceState(projectId) {
         photos: [...kinds.values()].reduce((n, k) => n + k.photos.length, 0),
         kinds: kinds.size,
         available: kinds.size >= MIN_KINDS,
+        // A run for the course is going: the course page says so and asks
+        // again until it ends, then says what came of it (`lastRun`).
+        finding: photosRunning(projectId),
+        lastRun: lastPhotoRun(projectId),
+        // A whole-course run went through it: Find photos is not offered again.
+        looked: photosLookedFor(projectId),
     };
 }
 

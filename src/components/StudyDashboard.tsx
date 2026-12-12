@@ -6,7 +6,8 @@ import {
     MessageSquare, BarChart3, Play,
     Layers, FileText, LayoutGrid, Wrench, ShieldCheck, Compass, History, Timer, Images
 } from 'lucide-react';
-import { usePhotoPractice } from '../hooks/usePhotoPractice';
+import { useCoursePhotos } from '../hooks/usePhotoPractice';
+import { FindPhotosTool } from './dashboard/FindPhotosTool';
 import { useOpenMasteryCheck } from '../hooks/useOpenMasteryCheck';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -55,7 +56,10 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
 
     const project = projects.find(p => p.id === currentProjectId);
     const placement = usePlacementStatus(currentProjectId);
-    const sight = usePhotoPractice(currentProjectId);
+    // One read for both tools: Tell them apart appears when a run started
+    // from Find photos has found enough, without a reload.
+    const coursePhotos = useCoursePhotos(currentProjectId);
+    const sight = coursePhotos.state;
 
     // The course whose hub this mount has had an answer for. The first render comes
     // before the effect asks, so until the answer is in, an empty store means "coming",
@@ -302,6 +306,8 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                         onClick={() => setWorkspaceView('sight')}
                     />
                 )}
+                {/* Only while the course has no photo: one made before photos, or with them off. */}
+                <FindPhotosTool key={currentProjectId ?? 'none'} photos={coursePhotos} />
                 <ToolRow
                     icon={Layers}
                     title={tr("Generate study material")}

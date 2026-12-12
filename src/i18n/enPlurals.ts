@@ -392,6 +392,8 @@ const enPlurals: Record<string, string> = {
     "Each row is a band the schedule was equally sure about, drawn once it has {{min}} reviews behind it. The bar is what you recalled; the notch is what it predicted._other": "Each row is a band the schedule was equally sure about, drawn once it has {{min}} reviews behind it. The bar is what you recalled; the notch is what it predicted.",
     "feed questions_one": "question in the feed",
     "feed questions_other": "questions in the feed",
+    "Found {{count}} photos_one": "Found {{count}} photo",
+    "Found {{count}} photos_other": "Found {{count}} photos",
     "from {{count}} decks_one": "from {{count}} deck",
     "from {{count}} decks_other": "from {{count}} decks",
     "From {{name}} · {{count}} pages_one": "From {{name}} · {{count}} page",

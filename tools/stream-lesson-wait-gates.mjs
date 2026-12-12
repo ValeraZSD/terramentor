@@ -88,8 +88,10 @@ const { createApp } = await import(`${B}app.js`);
 const gate = getGateConfig();
 
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString().split('T')[0];
-const mkCourse = (name, position) => Number(db.prepare('INSERT INTO projects (name, position, start_date, deadline) VALUES (?, ?, ?, ?)')
-    .run(name, position, day(-10), day(300)).lastInsertRowid);
+// Every weekday is a study day, so a Saturday or Sunday run reads the same
+// page as a weekday one (the default study week is Monday to Friday).
+const mkCourse = (name, position) => Number(db.prepare('INSERT INTO projects (name, position, start_date, deadline, study_days) VALUES (?, ?, ?, ?, ?)')
+    .run(name, position, day(-10), day(300), '[1,2,3,4,5,6,7]').lastInsertRowid);
 const mkTopic = (course, title, position) => Number(db.prepare(`
     INSERT INTO nodes (project_id, parent_id, title, position, role, scheduled_start, scheduled_end, description)
     VALUES (?, NULL, ?, ?, ?, ?, ?, ?)

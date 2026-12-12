@@ -14,8 +14,8 @@
 //   1. the licence and shape filter keeps CC0, public domain, CC BY and
 //      CC BY-SA photos of a sensible size and shape, and drops non-commercial,
 //      no-derivatives, GFDL-only, non-free and restricted files, a CC BY file
-//      with no author, drawings, thin panoramas, tiny files and any address
-//      off the archive's two hosts;
+//      with no author, a drawing the archive has not rendered as a PNG, thin
+//      panoramas, tiny files and any address off the archive's two hosts;
 //   2. a course created with the setting on (its default) finds photos for
 //      the topics the model calls "by sight" and none for the rest: one
 //      request at a time, an identifying User-Agent, only the archive's two
@@ -46,7 +46,15 @@
 //  16. Look again on a topic while the course's run goes on is answered
 //      "pending" and searched by a run of its own right after;
 //  17. an imported photo naming a sound, a GIF or a file over 4 MB is not
-//      kept as a photo and carries no credit.
+//      kept as a photo and carries no credit;
+//  23. a course made without photos gets them from its page (refused with
+//      AI off, one run at a time, whatever creation's setting says), and a
+//      sign comes as its drawing: only the archive's PNG rendering is
+//      fetched, never the SVG, and it is kept laid on white;
+//  24. a course longer than one plan call is asked about in slices to its
+//      last topic, and an example one slice listed is not listed again;
+//  25. a run where no search reached the archive ends failed and is offered
+//      again; pressed again, it searches what the first run planned.
 // Along the way: a model the catalogue only LISTS as seeing images is never
 // sent a photo by an unattended run; a busy run's task reads failed; a kept
 // or imported photo's file carries the course's words as its description.
@@ -106,7 +114,8 @@ Look at the two eaves stacked one above the other and the gentle upward sweep at
 
 Compare that with a temple hall, whose roof is lower and plainer and which sits on a far smaller platform than the palace hall does.`;
 let calls = [];
-/** When set, the stub's whole answer to a photo plan (section 19). */
+/** When set, the stub's whole answer to a photo plan (section 19), or a
+ *  function of the plan's user prompt that returns it (section 24). */
 let planReply = null;
 /** Runs while the model is answering the photo plan (section 20 deletes a topic there). */
 let onPlan = null;
@@ -141,7 +150,7 @@ const stub = createServer((req, res) => {
                 topics: TOPICS.map((t, i) => ({ ...t, sections: [Math.min(i + 1, 3)] })),
             });
         } else if (kind === 'photo_plan' && planReply) {
-            content = JSON.stringify(planReply);
+            content = JSON.stringify(typeof planReply === 'function' ? planReply(user) : planReply);
         } else if (kind === 'photo_plan') {
             onPlan?.();
             content = JSON.stringify({ topics: [
@@ -235,7 +244,24 @@ const ARCHIVE = {
     ],
 };
 const jpeg = (seed) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`JFIF stub photo ${seed} `.repeat(20))]);
-const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {} };
+/** A red triangle on nothing, 960 x 823, as the archive renders a sign. */
+const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+const signPng = async () => {
+    const c = createCanvas(960, 823);
+    const g = c.getContext('2d');
+    g.fillStyle = '#d00000';
+    g.beginPath(); g.moveTo(480, 20); g.lineTo(940, 800); g.lineTo(20, 800); g.closePath(); g.fill();
+    return c.toBuffer('image/png');
+};
+/** A drawing as the archive answers for it: an SVG whose thumbnail is its PNG
+ *  rendering at the standard width (the nominal size says little: 350 x 300). */
+const drawingPage = (index, title, o = {}) => {
+    const p = page(index, title, { mime: 'image/svg+xml', lic: 'Public domain', code: 'pd', artist: '', w: o.w ?? 350, h: o.h ?? 300, ...o });
+    const ii = p.imageinfo[0];
+    if (o.thumb === undefined) ii.thumburl = `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${enc(title)}/960px-${enc(title)}.png?utm_source=commons.wikimedia.org`;
+    return p;
+};
+const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false };
 const OVERSIZE = 32 * 1024 * 1024;
 async function fakeArchive(url, init = {}) {
     const u = new URL(url);
@@ -250,7 +276,9 @@ async function fakeArchive(url, init = {}) {
             return new Response('slow down', { status: 429, headers: { 'retry-after': '1' } });
         }
         if (u.hostname === 'commons.wikimedia.org' && u.pathname === '/w/api.php') {
-            const q = (u.searchParams.get('gsrsearch') || '').replace(/ filetype:bitmap$/, '');
+            // `broken`: the archive fails every search (section 25).
+            if (archive.broken) return new Response('server error', { status: 500 });
+            const q =(u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
             // `hold` keeps a search waiting, so a run is still going while the
             // gate asks for more; `later` answers a search asked a second time.
             if (archive.hold) await archive.hold;
@@ -275,6 +303,13 @@ async function fakeArchive(url, init = {}) {
             const headers = { 'content-type': 'image/jpeg' };
             if (u.hostname === 'thumb.wikimedia.org') headers['content-length'] = String(OVERSIZE);
             return new Response(body, { status: 200, headers });
+        }
+        // A drawing's rendering: a PNG with see-through corners, as the
+        // archive renders a round or triangular sign; one named "notpng"
+        // comes back as something else.
+        if ((u.hostname === 'upload.wikimedia.org' || u.hostname === 'thumb.wikimedia.org') && /\.svg\.png$/.test(u.pathname)) {
+            if (/notpng/.test(u.pathname)) return new Response(jpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/png' } });
+            return new Response(await signPng(), { status: 200, headers: { 'content-type': 'image/png' } });
         }
         if (u.hostname === 'upload.wikimedia.org' || u.hostname === 'thumb.wikimedia.org') {
             return new Response(jpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
@@ -349,7 +384,10 @@ const dropped = [
     ['marked non-free', page(1, 'd.jpg', { nonFree: true })],
     ['restricted (personality rights)', page(1, 'e.jpg', { restrictions: 'personality' })],
     ['CC BY with no author', page(1, 'f.jpg', { lic: 'CC BY 2.0', code: 'cc-by-2.0', artist: '' })],
-    ['a drawing (SVG)', page(1, 'g.svg', { mime: 'image/svg+xml', lic: 'CC0', code: 'cc0' })],
+    ['a drawing with no rendering', drawingPage(1, 'g.svg', { thumb: '' })],
+    ['a drawing whose "rendering" is the SVG itself', (() => { const p = drawingPage(1, 'g2.svg'); p.imageinfo[0].thumburl = p.imageinfo[0].url; return p; })()],
+    ['a drawing rendered as a thin strip', drawingPage(1, 'g3.svg', { w: 100, h: 400 })],
+    ['a drawing under a non-commercial licence', drawingPage(1, 'g4.svg', { lic: 'CC BY-NC 4.0', code: 'cc-by-nc-4.0', artist: 'Ann' })],
     ['a thin panorama', page(1, 'h.jpg', { w: 6000, h: 1500 })],
     ['a tall strip', page(1, 'i.jpg', { w: 800, h: 2400 })],
     ['a tiny file', page(1, 'j.jpg', { w: 300, h: 200 })],
@@ -358,6 +396,14 @@ const dropped = [
     ['a page that is not a file', { ...HALL, title: 'Hall of Supreme Harmony' }],
 ];
 for (const [what, p] of dropped) ok(`dropped: ${what}`, !!photos && !kept(p));
+// A sign: the archive keeps it as SVG at a nominal 350 x 300 and renders it
+// as a PNG at the standard width.
+const sign = photos?.candidateOf(drawingPage(1, 'Nederlands verkeersbord B6.svg'));
+ok('kept: a drawing (a sign) through its PNG rendering, marked as a drawing', sign?.drawing === true
+    && /^https:\/\/thumb\.wikimedia\.org\/.*\/960px-Nederlands_verkeersbord_B6\.svg\.png$/.test(sign?.thumb || ''), JSON.stringify(sign));
+ok('...its size is the rendering\'s, not the nominal one', sign?.width === 960 && sign?.height === 823, sign && `${sign.width}x${sign.height}`);
+ok('kept: a tall sign (taller than a photo may be)', kept(drawingPage(1, 'tall sign.svg', { w: 240, h: 300 })));
+ok('a photo is not marked as a drawing', photos?.candidateOf(HALL)?.drawing === false);
 const credit = photos?.candidateOf(HALL);
 ok('the author is the archive\'s, as plain text', credit?.author === 'Ann Lee', JSON.stringify(credit?.author));
 ok('the source is the file\'s page on the archive', /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/.test(credit?.source || ''), credit?.source);
@@ -401,7 +447,8 @@ ok('...and once to pick, for the one topic with candidates left', calls.filter(c
 ok('no photo is sent to a model the catalogue only lists as seeing images (an unattended run)', calls.length > 0 && !calls.some(c => c.image),
     JSON.stringify(calls.filter(c => c.image).map(c => c.kind)));
 const choice = calls.find(c => c.kind === 'photo_choice');
-ok('the picker sees only the candidates that passed the filter', !!choice && choice.user.includes('Hall of Supreme Harmony 2019') && !/Taihedian (NC|plan|no author|elsewhere|GFDL|small)/.test(choice.user), choice?.user);
+ok('the picker sees only the candidates that passed the filter', !!choice && choice.user.includes('Hall of Supreme Harmony 2019') && !/Taihedian (NC|no author|elsewhere|GFDL|small)/.test(choice.user), choice?.user);
+ok('...a drawing among them marked as one, so a plan is not taken for the hall', !!choice && /Taihedian plan \(drawing\)/.test(choice.user), choice?.user);
 ok('...by number, with no address in its prompt', !!choice && !/https?:\/\//.test(choice.user));
 const plan = calls.find(c => c.kind === 'photo_plan');
 ok('the plan asks what the learner names each example by, in the same words across the course', !!plan && plan.system.includes('"answer": "..."')
@@ -423,7 +470,7 @@ ok('every request names the app and a contact address in its User-Agent',
     archive.requests.length > 0 && archive.requests.every(r => /^Terramentor\/\S+ \(https:\/\/\S+[;)]/.test(r.ua)), archive.requests[0]?.ua);
 ok('...and nothing about the learner or the course', archive.requests.length > 0 && archive.requests.every(r => !/East Asian|buildings|Chinese|Korean|@/i.test(r.ua)));
 ok('every search asks for the 960 px thumbnail, with maxlag', api.length > 0 && api.every(r => r.url.searchParams.get('iiurlwidth') === '960' && r.url.searchParams.get('maxlag') === '5'));
-ok('every search is a file search for bitmaps', api.length > 0 && api.every(r => r.url.searchParams.get('gsrnamespace') === '6' && /filetype:bitmap$/.test(r.url.searchParams.get('gsrsearch') || '')));
+ok('every search is a file search for photos and drawings', api.length > 0 && api.every(r => r.url.searchParams.get('gsrnamespace') === '6' && / filetype:bitmap\|drawing$/.test(r.url.searchParams.get('gsrsearch') || '')));
 ok('one request at a time', archive.maxInflight === 1, `max in flight ${archive.maxInflight}`);
 ok('only the archive\'s own hosts were asked, never an address a model wrote', archive.requests.length > 0 && archive.foreign.length === 0 && archive.requests.every(r => /^(commons|upload|thumb)\.wikimedia\.org$/.test(r.url.hostname)), JSON.stringify(archive.foreign));
 ok('a redirect is checked against those hosts', archive.requests.length > 0 && archive.requests.every(r => r.redirectChecked));
@@ -945,6 +992,165 @@ ok('at startup, rows a stopped process left waiting read as none', settled > 0 &
     && photoRows(busyHalls.id).every(r => r.status === 'none'), JSON.stringify({ settled, rows: busyHalls && photoRows(busyHalls.id).map(r => r.status) }));
 const indexSrc = readFileSync(SERVER_DIR ? join(SERVER_DIR, 'index.js') : new URL('../server/index.js', import.meta.url), 'utf8');
 ok('...which the server does as it starts', /settleStalePhotos\(\)/.test(indexSrc));
+
+// ---- 23. a course made without photos gets them from its page ---------------------
+section('23. a course made without photos gets them from its page; signs come as drawings on white');
+const findCourse = (id) => fetch(`${base}/api/projects/${id}/photos/find`, { method: 'POST' })
+    .then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
+const practice = (id) => fetch(`${base}/api/projects/${id}/photo-practice`).then(r => r.json()).catch(() => null);
+const SIGN_Q = 'Netherlands road sign B6';
+const STOP_Q = 'Netherlands road sign B7';
+ARCHIVE[SIGN_Q] = [drawingPage(1, 'Nederlands verkeersbord B6.svg')];
+ARCHIVE[STOP_Q] = [drawingPage(1, 'Nederlands verkeersbord B7 notpng.svg')];
+// The course from 9, made with the setting off: it has no photos at all.
+const [signTopic] = topicsOf(off.id);
+planReply = { topics: [{ topic: 1, examples: [
+    { name: 'Voorrang verlenen', search: SIGN_Q, shows: 'A triangle with a red edge, point down.', answer: 'Give way' },
+    { name: 'Stop', search: STOP_Q, shows: 'A red octagon.', answer: 'Stop' },
+] }] };
+choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }, { example: 2, candidates: [1] }] });
+setSetting.run('creation_find_photos', 'false');
+ok('an unknown course is refused', (await findCourse(999_999)).status === 404);
+setSetting.run('ai_enabled', 'false');
+const aiOff = await findCourse(off.id);
+setSetting.run('ai_enabled', 'true');
+ok('with AI off the press is refused, in words the learner reads', aiOff.status === 409 && aiOff.body?.messageKey === 'AI features are disabled', JSON.stringify(aiOff));
+const before23 = await practice(off.id);
+ok('the course says it has no photos, none is being looked for, and no run has been through it', before23?.photos === 0 && before23?.finding === false
+    && before23?.looked === false, JSON.stringify(before23));
+const madeState = await practice(made.id);
+ok('...while a course whose creation run went through says so (its page offers no second look)', madeState?.looked === true, JSON.stringify(madeState));
+calls = [];
+const asked23 = archive.requests.length;
+let free23 = () => { };
+archive.hold = new Promise(r => { free23 = r; });
+const tasks23 = tasks.listTasks().filter(x => x.kind === 'find_photos').length;
+const press = await findCourse(off.id);
+await until(() => archive.requests.length > asked23, press.body?.started ? 15_000 : 0);
+const during = await practice(off.id);
+const again23 = await findCourse(off.id);
+const task23 = photoTask();
+free23();
+archive.hold = null;
+await settle();
+const after23 = await practice(off.id);
+ok('the press starts a run for the course, with creation\'s setting off (it is the learner\'s own ask)', press.status === 200 && press.body?.started === true
+    && press.body?.finding === true, JSON.stringify(press));
+ok('...the course reads as finding while it runs, and not once it is over', during?.finding === true && after23?.finding === false, JSON.stringify({ during, after23 }));
+ok('...then says what came of it, and that a run has been through it', after23?.looked === true && after23?.lastRun?.outcome === 'done'
+    && after23?.lastRun?.topics === 1 && after23?.lastRun?.found === 1, JSON.stringify(after23));
+ok('...a second press while it runs starts nothing', again23.status === 200 && again23.body?.started === false && again23.body?.finding === true
+    && tasks.listTasks().filter(x => x.kind === 'find_photos').length === tasks23 + 1, JSON.stringify(again23));
+ok('...its task says it came from the course\'s page', task23?.origin?.surface === 'project' && task23?.origin?.projectId === off.id, JSON.stringify(task23?.origin));
+const plan23 = calls.find(c => c.kind === 'photo_plan');
+ok('the plan counts road signs as learned by sight, and searches one by its country and code', !!plan23
+    && /road signs, symbols and flags/.test(plan23.system) && /"Netherlands road sign B6"/.test(plan23.system), plan23?.system?.slice(0, 300));
+const choice23 = calls.find(c => c.kind === 'photo_choice');
+ok('the picker is told a sign\'s drawing beats a photo of it, and sees which candidates are drawings', !!choice23
+    && /candidate marked "\(drawing\)"/.test(choice23.system) && /Nederlands verkeersbord B6 \(drawing\)/.test(choice23.user), choice23?.user);
+const signRows = signTopic ? photoRows(signTopic.id) : [];
+ok('the sign is kept; the one whose rendering was not a PNG is not', signRows.length === 2 && signRows[0].status === 'found' && signRows[1].status === 'none',
+    JSON.stringify(signRows.map(r => [r.subject, r.status])));
+ok('...with the archive\'s credit and file page', signRows[0]?.licence === 'Public domain'
+    && signRows[0]?.source_url === 'https://commons.wikimedia.org/wiki/File:Nederlands_verkeersbord_B6.svg', JSON.stringify(signRows[0]));
+const svgAsked = archive.requests.slice(asked23).filter(r => /\.svg$/i.test(r.url.pathname));
+ok('the SVG itself is never fetched, only its rendering', svgAsked.length === 0
+    && archive.requests.slice(asked23).some(r => /960px-Nederlands_verkeersbord_B6\.svg\.png$/.test(r.url.pathname)), JSON.stringify(svgAsked.map(r => r.url.pathname)));
+const signMedia = signRows[0]?.hash ? db.prepare('SELECT mime FROM media_files WHERE hash = ? AND project_id = ?').get(signRows[0].hash, off.id) : null;
+const signFile = signRows[0]?.hash ? Buffer.from(await (await fetch(`${base}/api/media/${signRows[0].hash}`)).arrayBuffer()) : null;
+let corner = null, middle = null;
+if (signFile?.length) {
+    const img = await loadImage(signFile);
+    const c = createCanvas(img.width, img.height);
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    corner = [...g.getImageData(2, 2, 1, 1).data];
+    middle = [...g.getImageData(480, 600, 1, 1).data];
+}
+ok('the kept drawing is a PNG laid on white: its see-through corner is white, the sign still red', signMedia?.mime === 'image/png'
+    && corner?.join() === '255,255,255,255' && middle?.[0] > 200 && middle?.[1] < 40 && middle?.[3] === 255, JSON.stringify({ mime: signMedia?.mime, corner, middle }));
+planReply = null;
+choiceReply = undefined;
+setSetting.run('creation_find_photos', 'true');
+
+// ---- 24. a long course is asked about to its end ----------------------------------
+section('24. a course longer than one plan call is asked about to its last topic');
+const longId = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run('A long course').lastInsertRowid);
+const insLong = db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, ?)');
+for (let i = 1; i <= 70; i++) insLong.run(longId, `Long topic ${i}`, i);
+const LATE_Q = 'Netherlands road sign J1';
+ARCHIVE[LATE_Q] = [drawingPage(1, 'Nederlands verkeersbord J1.svg')];
+const EARLY_Q = 'Long course hall';
+ARCHIVE[EARLY_Q] = [HALL];
+// Topics 5 and 65 are learned by sight, under whatever number their call
+// gives them; the second call lists topic 5's example again, for topic 65.
+planReply = (user) => {
+    const listed = [...user.matchAll(/^(\d+)\. Long topic (\d+)$/gm)];
+    const at = (n) => Number(listed.find(m => m[2] === String(n))?.[1]);
+    const hall = (name) => ({ name, search: EARLY_Q, shows: 'The double roof.', answer: 'Palace hall' });
+    if (at(5)) return { topics: [{ topic: at(5), examples: [hall('The hall')] }] };
+    if (at(65)) return { topics: [{ topic: at(65), examples: [
+        { name: 'Gevaarlijke bocht', search: LATE_Q, shows: 'A triangle with a bend in it.', answer: 'Dangerous bend' },
+        hall('The hall, again'),
+    ] }] };
+    return { topics: [] };
+};
+choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }] });
+calls = [];
+const long24 = await findCourse(longId);
+await settle();
+const plans24 = calls.filter(c => c.kind === 'photo_plan');
+ok('a 70-topic course is asked about in two plan calls, the second from topic 61', plans24.length === 2
+    && /^60\. Long topic 60$/m.test(plans24[0].user) && !/Long topic 61$/m.test(plans24[0].user)
+    && /^1\. Long topic 61$/m.test(plans24[1].user) && /^10\. Long topic 70$/m.test(plans24[1].user),
+    JSON.stringify(plans24.map(c => c.user.slice(-120))));
+const lateTopic = db.prepare('SELECT id FROM nodes WHERE project_id = ? AND title = ?').get(longId, 'Long topic 65');
+const lateRows = lateTopic ? photoRows(lateTopic.id) : [];
+ok('...and topic 65 gets its drawing', long24.body?.started === true && lateRows[0]?.subject === 'Gevaarlijke bocht' && lateRows[0].status === 'found',
+    JSON.stringify({ long24: long24.body, lateRows: lateRows.map(r => [r.subject, r.status]) }));
+const earlyTopic = db.prepare('SELECT id FROM nodes WHERE project_id = ? AND title = ?').get(longId, 'Long topic 5');
+const earlyRows = earlyTopic ? photoRows(earlyTopic.id) : [];
+ok('an example the first call listed is not listed again by the second', earlyRows.length === 1 && earlyRows[0].status === 'found'
+    && lateRows.length === 1, JSON.stringify({ early: earlyRows.map(r => [r.subject, r.status]), late: lateRows.map(r => r.subject) }));
+planReply = null;
+choiceReply = undefined;
+
+// ---- 25. a run that reached no archive, then the press again ---------------------
+section('25. a run where no search reached the archive fails; pressing again searches what it planned');
+const offlineId = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run('An offline course').lastInsertRowid);
+const insOffline = db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, ?)');
+insOffline.run(offlineId, 'Offline topic 1', 1);
+insOffline.run(offlineId, 'Offline topic 2', 2);
+const OFFLINE_Q = 'Offline course hall';
+ARCHIVE[OFFLINE_Q] = [HALL];
+planReply = (user) => /^1\. Offline topic 1$/m.test(user)
+    ? { topics: [{ topic: 1, examples: [{ name: 'The offline hall', search: OFFLINE_Q, shows: 'The double roof.', answer: 'Palace hall' }] }] }
+    : { topics: [] };
+choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }] });
+archive.broken = true;
+const offline25 = await findCourse(offlineId);
+await settle();
+archive.broken = false;
+const offlineTopic = db.prepare('SELECT id FROM nodes WHERE project_id = ? AND title = ?').get(offlineId, 'Offline topic 1');
+const failed25 = await practice(offlineId);
+ok('a run where every search failed ends failed, and the course is offered the press again', offline25.body?.started === true
+    && failed25?.lastRun?.outcome === 'failed' && failed25?.looked === false && failed25?.photos === 0,
+    JSON.stringify({ offline25: offline25.body, failed25 }));
+ok('...its topic is not left waiting', !!offlineTopic && photoRows(offlineTopic.id).length === 1
+    && photoRows(offlineTopic.id).every(r => r.status === 'none'), JSON.stringify(offlineTopic && photoRows(offlineTopic.id)));
+calls = [];
+const again25 = await findCourse(offlineId);
+await settle();
+const done25 = await practice(offlineId);
+const plans25 = calls.filter(c => c.kind === 'photo_plan');
+ok('pressed again, the topic the first run planned is searched again, as planned, and keeps its photo', again25.body?.started === true
+    && done25?.lastRun?.outcome === 'done' && done25?.looked === true && !!offlineTopic
+    && photoRows(offlineTopic.id).length === 1 && photoRows(offlineTopic.id)[0].status === 'found',
+    JSON.stringify({ again25: again25.body, done25, rows: offlineTopic && photoRows(offlineTopic.id).map(r => [r.subject, r.status]) }));
+ok('...and only the topics it never planned are asked about', plans25.length === 1
+    && !/Offline topic 1$/m.test(plans25[0].user) && /Offline topic 2$/m.test(plans25[0].user), JSON.stringify(plans25.map(c => c.user.slice(-80))));
+planReply = null;
+choiceReply = undefined;
 
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));

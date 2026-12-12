@@ -347,6 +347,8 @@ export const SETTINGS = {
     onboarding_dismissed: server('ui'),
     placement_dismissed: server('learning'),
     celebrated_projects: server('ui'),
+    // Courses a whole-course photo run went through (topicPhotos.js).
+    photos_looked_for: server('learning'),
     first_lesson_read_at: server('internal'),
     // Marked the old Inbox; deleted at startup (database.js), never written.
     inbox_project_id: server('internal'),
@@ -432,7 +434,7 @@ export const SETTING_SCOPES = Object.freeze({
         'schema_code', 'schema_fingerprint', 'migration_attempt',
         // Lists of integer project ids, which name other projects in another
         // copy: device until they hold uuids.
-        'placement_dismissed', 'celebrated_projects',
+        'placement_dismissed', 'celebrated_projects', 'photos_looked_for',
         // The day the clock started in THIS copy of the library.
         'study_time_since',
         'openai_address_migration_done',
