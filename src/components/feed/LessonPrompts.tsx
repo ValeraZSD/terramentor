@@ -251,9 +251,11 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
             () => { setTurns(ts => [...ts, { question: question.text, answer: dontKnow ? null : mine }]); setReply(''); });
     };
     // Finished early: the verdict as it stands, with its reason; nothing is asked.
-    const finish = () => {
+    // From the keyboard its row goes with it: focus back to the text, as a check.
+    const finish = (e: MouseEvent) => {
         setFinished(true);
         setFailed(null);
+        setRefocus(e.detail === 0);
         if (verdict) report.current?.(verdict.verdict);
     };
 
@@ -305,15 +307,17 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
                 {question ? (
                     // A question back: the verdict's word, not its reason (the
                     // reason names the gap the question asks about), then the
-                    // question, counted.
+                    // question, counted. The word only over the first: it
+                    // judged the explanation, and over a later question it
+                    // read as a mark of the answer just given.
                     <div key={round} className="mt-4">
-                        {verdict?.verdict === 'weak' && (
+                        {verdict?.verdict === 'weak' && question.n === 1 && (
                             <p className={cx('flex items-center gap-1.5 text-sm font-semibold', look.tone)}>
                                 <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                                 {look.label}
                             </p>
                         )}
-                        <p className="mt-2 text-2xs font-semibold text-slate-600 dark:text-slate-400">
+                        <p className={cx('text-2xs font-semibold text-slate-600 dark:text-slate-400', question.n === 1 && 'mt-2')}>
                             {t("Question {{n}} of {{total}}", { n: question.n, total: question.of })}
                         </p>
                         <p className="mt-1 text-base font-medium text-slate-800 dark:text-slate-100">{question.text}</p>

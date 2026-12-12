@@ -264,6 +264,7 @@ if (ExplainBack) {
         await press(host, 'Answer');
         ok('the answer goes back with the row it answers', JSON.stringify(sent.at(-1)) === JSON.stringify([7, 'Mass does not matter.', { replyTo: 41 }]), JSON.stringify(sent.at(-1)));
         ok('the next question counts on: 2 of 3', host.textContent.includes(ASK2.question.text) && host.textContent.includes('Question 2 of 3'));
+        ok('…without "Not there yet" over it: that word judged the first explanation, not the answer', !host.textContent.includes('Not there yet'), host.textContent.slice(0, 400));
         ok('…the answered question and its answer stay above it', host.textContent.includes(ASK1.question.text) && host.textContent.includes('Mass does not matter.'));
         ok('…and the reply box is empty again', replyBox(host)?.value === '', replyBox(host)?.value);
         await setReply(host, 'The length.');
@@ -300,6 +301,15 @@ if (ExplainBack) {
         ok('…and shows the verdict as it stands, with its reason', host.textContent.includes('Not there yet') && host.textContent.includes(ASK1.reason) && !replyBox(host) && !host.textContent.includes('Question 1 of 3'));
         ok('…the weak step as usual', JSON.stringify(buttons(host)) === '["Read the part again"]', JSON.stringify(buttons(host)));
         ok('…and the part\'s button hears weak', heard.at(-1) === 'weak', JSON.stringify(heard));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    {
+        const { host, r } = await mount([ASK1]);
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        await press(host, 'Finish now', { keyboard: true });
+        ok('a keyboard "Finish now" (its row gone) puts focus back in the text', document.activeElement === host.querySelector('textarea'), document.activeElement?.tagName);
         await act(() => r.unmount());
         host.remove();
     }
