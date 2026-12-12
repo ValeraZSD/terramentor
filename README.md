@@ -37,7 +37,7 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 > "I really like to use Terramentor, because it's extremely customizable and it wraps a whole
 > course around a few given sources."
 >
-> *Wieger Jacobs, software developer, learning Korean and x86 assembly*
+> *Wieger Jacobs, software developer, learning Korean and x86 assembly with Terramentor*
 
 Terramentor aims for a [stable release](https://github.com/ValeraZSD/terramentor/releases)
 every week, with nightly builds in between and fixes for what the learners who use it report.
