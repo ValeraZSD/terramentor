@@ -14,7 +14,8 @@
 //      explanation, under ONE filled "Check again", off until typed (no
 //      "Read the part again": the part is right above);
 //   4. a pass: no box and no button, the exchange is done;
-//   5. "Not marked": the words stay in the box and "Check again" is on;
+//   5. "Not marked": the words stay in the box, and only there, and
+//      "Check again" is on;
 //   6. the parent hears each verdict, `asking` while a question is open, and
 //      `null` when the block goes away; a verdict after it is gone is dropped;
 //   7. focus goes back to the box (to the verdict when a pass took the box
@@ -27,8 +28,9 @@
 //      is "I don't know" and "Answer", both always there in the same places,
 //      "Answer" filled and off until typed;
 //  10. an answer goes back with the row it answers; the answered question,
-//      its count and the answer stay above the next, the answered question
-//      quieter than the open one; the last answer gets the verdict;
+//      its count and the answer stay above the next as one list item, the
+//      answered question quieter than the open one; the last answer gets
+//      the verdict;
 //  11. "I don't know" sends no typed words, shows as the learner's turn, and
 //      ends on the verdict and what the part says;
 //  12. the verdict word is said once in an exchange, at its end;
@@ -220,6 +222,7 @@ if (ExplainBack) {
         await setText(host, 'Something about swinging.');
         await press(host, 'Check my explanation');
         ok('"Not marked": the words stay in the box', box(host)?.value === 'Something about swinging.', box(host)?.value);
+        ok('…and only there, not above as said too', !shown(host).includes('Something about swinging.'), shown(host).slice(0, 300));
         ok('…and "Check again" is on without an edit', JSON.stringify(buttons(host)) === '["Check again*"]', JSON.stringify(buttons(host)));
         await act(() => r.unmount());
         host.remove();
@@ -291,6 +294,9 @@ if (ExplainBack) {
         ok('…the answered question and its answer stay above it', shown(host).indexOf(ASK1.question.text) < shown(host).indexOf('Mass does not matter.')
             && shown(host).indexOf('Mass does not matter.') < shown(host).indexOf(ASK2.question.text));
         ok('…and the box is empty again', box(host)?.value === '', box(host)?.value);
+        const pairs = [...host.querySelectorAll('details ol > li')];
+        ok('…the answered question and its answer are one item of a list', pairs.length === 1 && pairs[0].textContent.includes(ASK1.question.text)
+            && pairs[0].textContent.includes('Mass does not matter.'), String(pairs.length));
         const lineOf = (text) => [...host.querySelectorAll('details p')].find(p => p.textContent === text);
         ok('…the answered question steps back, the open one stands out', !/\bfont-medium\b/.test(lineOf(ASK1.question.text)?.className ?? 'font-medium')
             && /\bfont-medium\b/.test(lineOf(ASK2.question.text)?.className ?? ''), `${lineOf(ASK1.question.text)?.className} | ${lineOf(ASK2.question.text)?.className}`);

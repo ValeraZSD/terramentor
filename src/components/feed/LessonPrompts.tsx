@@ -265,12 +265,15 @@ export function ExplainBack({ feedItemId, onVerdict }: {
     };
     // "Not marked" leaves the words in the box: the same words may well be
     // marked on a second try. Any other verdict empties it.
-    const after = (v: Verdict, words: string) => setDraft(v.verdict === 'unsure' && !v.question ? words : '');
+    const unmarked = (v: Verdict) => v.verdict === 'unsure' && !v.question;
+    const after = (v: Verdict, words: string) => setDraft(unmarked(v) ? words : '');
     const check = (e: MouseEvent) => {
         const mine = draft.trim();
         if (!mine || busy) return;
         void mark(e.detail === 0, () => api.explainBack(feedItemId, mine), v => {
-            setSaid(mine); setTurns([]); after(v, mine);
+            // An explanation left unmarked stays in the box only, never also
+            // above as said: the same words twice, one under the other.
+            setSaid(unmarked(v) ? null : mine); setTurns([]); after(v, mine);
         });
     };
     const answer = (dontKnow: boolean, e: MouseEvent) => {
@@ -310,12 +313,18 @@ export function ExplainBack({ feedItemId, onVerdict }: {
             {said == null
                 ? <p>{t("Say what this part is about and why it works, as you would to a friend. Putting it in your own words is what makes it stay.")}</p>
                 : <div className="mt-2"><Said text={said} /></div>}
-            {turns.map((turn, i) => (
-                <div key={i} className="mt-4 space-y-3">
-                    <Asked text={turn.question} n={turn.n} of={turn.of} past />
-                    <Said text={turn.answer ?? t("I don't know")} dontKnow={turn.answer == null} />
-                </div>
-            ))}
+            {/* The answered questions, each with its answer: a list, so a
+                screen reader keeps each pair together. */}
+            {turns.length > 0 && (
+                <ol>
+                    {turns.map((turn, i) => (
+                        <li key={i} className="mt-4 space-y-3">
+                            <Asked text={turn.question} n={turn.n} of={turn.of} past />
+                            <Said text={turn.answer ?? t("I don't know")} dontKnow={turn.answer == null} />
+                        </li>
+                    ))}
+                </ol>
+            )}
             {/* The newest thing the marker said: mounted from the start, so it
                 is read out when it arrives. */}
             <div aria-live="polite">
