@@ -1067,11 +1067,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // move that eases the turn and assigns the zoom is two moves,
                 // one of which takes a single frame.
                 if (target.k != null) {
-                    const sk = spring(Math.log(cam.k), vel.lk, Math.log(target.k),
+                    // Aimed inside the range as it is NOW: the sheet's floor
+                    // follows the frame, and a target left under a floor that
+                    // rose would be chased forever and never arrive.
+                    const goal = clamp(target.k, surfaceRef.current.minK, surfaceRef.current.maxK);
+                    const sk = spring(Math.log(cam.k), vel.lk, Math.log(goal),
                         target.kOmega ?? omega, dt);
                     cam.k = clamp(Math.exp(sk.x), surfaceRef.current.minK, surfaceRef.current.maxK);
                     lkV = sk.v;
-                    zoomed = Math.abs(Math.log(target.k / cam.k)) < 1e-3 && Math.abs(sk.v) < 1e-3;
+                    zoomed = Math.abs(Math.log(goal / cam.k)) < 1e-3 && Math.abs(sk.v) < 1e-3;
                 }
                 camVelRef.current = { yaw: sy.v, pitch: sp.v, lk: lkV };
                 zoomed = zoomed && Math.hypot(sy.v, sp.v) < 1e-3;
@@ -1117,18 +1121,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // Zooming the sheet out straightens it: the tip a close view allowed is
         // taken back as the zoom falls (`sheetPitch`).
         if (flatRef.current) cam.pitch = pitchAt(cam.pitch, cam.k);
-        // The sheet's floor follows the frame (`flatMinK`): a phone turned on
-        // its side, or the player's strip rising, can lift it above a zoom the
-        // reader chose on a narrower frame, and a zoom left under it would draw
-        // the sheet as an island with bands on every side.
-        if (flatRef.current) {
-            const floor = surfaceRef.current.minK;
-            if (cam.k < floor - 1e-9) {
-                cam.k = floor;
-                camVelRef.current = { ...camVelRef.current, lk: 0 };
-                followLkRef.current = 0;
-            }
-        }
 
         // While a course is traced the disc rises into the box above the
         // player's strip (`framing.ts`), eased so the planet slides up as the
@@ -1139,6 +1131,19 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             liftRef.current += (liftGoal - liftRef.current) * e;
             if (Math.abs(liftGoal - liftRef.current) < 0.5) liftRef.current = liftGoal;
             else moving = true;
+        }
+        // The sheet's floor follows the frame (`flatMinK`), lift included, so
+        // it is read after the lift moved: a phone turned on its side, or the
+        // player's strip rising, can lift it above a zoom the reader chose on
+        // a narrower frame, and a zoom left under it would draw the sheet as
+        // an island with bands on every side.
+        if (flatRef.current) {
+            const floor = surfaceRef.current.minK;
+            if (cam.k < floor - 1e-9) {
+                cam.k = floor;
+                camVelRef.current = { ...camVelRef.current, lk: 0 };
+                followLkRef.current = 0;
+            }
         }
         const R = radius();
         const { cx, cy } = discView(w, h, liftRef.current);
