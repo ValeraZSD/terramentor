@@ -218,7 +218,9 @@ app.post('/api/feed/lessons/:id/explain', async (req, res) => {
         if (!ai.enabled || !ai.model) return res.status(409).json(keyed('No model is set up to mark this.'));
         const out = await markExplanation(id, text, replyTo === undefined ? null : { replyTo, text, dontKnow });
         if (out.missing) return res.status(404).json(keyed('Lesson not found'));
+        if (out.noMarking) return res.status(404).json(apiError('no such marking for this part'));
         if (out.closed) return res.status(400).json(apiError('that marking has no open question'));
+        if (out.busy) return res.status(400).json(apiError('an answer to that question is already being marked'));
         res.json(out);
     } catch (err) {
         res.status(500).json(errorBody(err));

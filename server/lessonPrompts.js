@@ -84,6 +84,9 @@ const insertExplainStmt = memo(`
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${NOW_ISO})
 `);
 const explainRowStmt = memo('SELECT node_id, part_index, explanation, question, follow_ups FROM explain_backs WHERE id = ?');
+// The later markings of a part: a question answered already has its turn in
+// one of them, and a second answer to it would re-roll past the cap.
+const laterExplainStmt = memo('SELECT explanation, follow_ups FROM explain_backs WHERE node_id = ? AND part_index = ? AND id > ? AND follow_ups IS NOT NULL');
 
 /**
  * The pre-questions for a topic whose first part is about to be served, or
@@ -228,9 +231,12 @@ export async function markExplanation(feedItemId, explanation, reply = null) {
     let followUps = [];
     if (reply) {
         const prev = explainRowStmt().get(reply.replyTo);
-        if (!prev || prev.node_id !== row.node_id || prev.part_index !== partIndex) return { missing: true };
+        if (!prev || prev.node_id !== row.node_id || prev.part_index !== partIndex) return { noMarking: true };
         const earlier = followUpsOf(prev.follow_ups);
-        if (!prev.question || earlier.length >= FOLLOW_UPS_MAX) return { closed: true };
+        const answered = () => laterExplainStmt().all(row.node_id, partIndex, reply.replyTo).some(r => r.explanation === prev.explanation
+            && JSON.stringify(followUpsOf(r.follow_ups).slice(0, earlier.length + 1).map(t => t.question))
+                === JSON.stringify([...earlier.map(t => t.question), prev.question]));
+        if (!prev.question || earlier.length >= FOLLOW_UPS_MAX || answered()) return { closed: true };
         account = prev.explanation;
         followUps = [...earlier, reply.dontKnow
             ? { question: prev.question, answer: null, dont_know: true }
@@ -238,7 +244,7 @@ export async function markExplanation(feedItemId, explanation, reply = null) {
     }
     const ask = followUps.length < FOLLOW_UPS_MAX && !followUps.at(-1)?.dont_know;
     if (reply) {
-        if (replying.has(reply.replyTo)) return { closed: true };
+        if (replying.has(reply.replyTo)) return { busy: true };
         replying.add(reply.replyTo);
     }
     try {

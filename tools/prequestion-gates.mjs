@@ -358,6 +358,11 @@ try {
     let turns2 = null; try { turns2 = JSON.parse(fr2?.follow_ups ?? 'null'); } catch { /* not JSON */ }
     check('…recorded as a new row holding the whole exchange so far', fr2?.explanation === 'A shorter string changes it.'
         && Array.isArray(turns2) && turns2.length === 1 && turns2[0].question === 'But why would a shorter string swing faster?' && turns2[0].answer === 'Less string to travel along.', JSON.stringify(fr2));
+    const rowsBeforeReroll = rowsOf().length;
+    const reroll = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q1.body?.id, text: 'Something else.' });
+    check('a question already answered takes no second answer (no re-roll past three)', reroll.status === 400 && rowsOf().length === rowsBeforeReroll, JSON.stringify({ status: reroll.status, rows: rowsOf().length }));
+    const ghost = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: 999999, text: 'The length.' });
+    check('an unknown marking is named as such, not as a missing lesson', ghost.status === 404 && !/Lesson not found/.test(JSON.stringify(ghost.body)), JSON.stringify(ghost));
     const q3 = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q2.body?.id, text: 'The length.' });
     check('a third question is 3 of 3', q3.body?.question?.n === 3, JSON.stringify(q3.body));
     const evBefore = evidenceState(t6);
@@ -385,9 +390,16 @@ try {
     check('an answer sent to another part\'s question is refused', wrongPart.status === 404, JSON.stringify(wrongPart));
     check('an answer needs words or "I don\'t know"', (await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q5.body?.id, text: ' ' })).status === 400
         && (await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { dontKnow: true })).status === 400);
+    markerReply = asking('But why would a shorter string swing faster?');
+    const q6 = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { text: 'A shorter string changes it.' });
+    const rowsBeforeTwin = rowsOf().length;
+    const twins = await Promise.all([1, 2].map(() => call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q6.body?.id, text: 'The length.' })));
+    check('two answers sent at once to one question make one turn', twins.filter(r => r.status === 200).length === 1 && twins.filter(r => r.status === 400).length === 1
+        && rowsOf().length === rowsBeforeTwin + 1, JSON.stringify(twins.map(r => r.status)));
+    const q7 = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { text: 'A shorter string changes it.' });
     const rowsBeforeFail = rowsOf().length;
     markerReply = null;
-    const failed = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q5.body?.id, text: 'The length.' });
+    const failed = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q7.body?.id, text: 'The length.' });
     check('a marker that fails stores nothing', failed.status >= 500 && rowsOf().length === rowsBeforeFail, JSON.stringify({ status: failed.status, rows: rowsOf().length }));
     markerReply = '{"verdict": "weak", "reason": "You named the title only; the part says why the period halves."}';
     setSetting.run('ai_enabled', 'false');
