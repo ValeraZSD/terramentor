@@ -670,7 +670,7 @@ console.log('--- greyed out while the computer is gone ---');
         UNCHECKED.test(q.host.textContent) && !!p.buttons(q.host, 'Check answer')[0]?.disabled, q.host.textContent.slice(0, 200));
     q.done();
 
-    const e = p.mount(p.h(p.g.M.ExplainBack, { feedItemId: 12, onReread() { } }));
+    const e = p.mount(p.h(p.g.M.ExplainBack, { feedItemId: 12 }));
     await p.wait();
     const ta = e.host.querySelector('textarea');
     if (ta) p.typeInto(ta, 'The verb moves to second place.');
