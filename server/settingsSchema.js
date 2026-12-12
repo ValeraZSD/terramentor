@@ -136,6 +136,17 @@ const isPatternColour = (v) => {
         && isHex6(o.solid) && Array.isArray(o.corners) && o.corners.length === 4 && o.corners.every(isHex6);
 };
 
+/** Your photo (src/utils/pagePattern.ts PagePhoto): { id, look }, the id the
+ *  upload returned (server/pagePhoto.js, or '' for none) and how it is drawn.
+ *  @param {unknown} v */
+const isPagePhoto = (v) => {
+    if (!isPlainObject(v)) return false;
+    const o = /** @type {Record<string, unknown>} */ (v);
+    return Object.keys(o).every((key) => key === 'id' || key === 'look')
+        && typeof o.id === 'string' && (o.id === '' || /^[a-f0-9]{64}$/.test(o.id))
+        && (o.look === 'original' || o.look === 'soft' || o.look === 'tinted' || o.look === 'lines');
+};
+
 /** What may follow a design mark's five: nothing, its hex colour, its flips
  *  (1 left to right, 2 upside down, 3 both), or the colour then the flips.
  *  @param {unknown[]} tail */
@@ -223,7 +234,7 @@ export const SETTINGS = {
     app_icon_bg: client('ui', hex),
     app_icon_radius: client('ui', int(0, 50)),
     // The drawing behind a screen's content (src/utils/pagePattern.ts PAGE_PATTERN_IDS).
-    page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots', 'custom')),
+    page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots', 'custom', 'photo')),
     // Ten times the strength level, 10 to 100 (storedPatternStrength there;
     // older libraries hold steps of 5 in the same range).
     page_pattern_strength: client('ui', int(10, 100)),
@@ -237,6 +248,8 @@ export const SETTINGS = {
     page_pattern_colour: client('ui', json(256, isPatternColour)),
     // Your design, kept while another pattern is chosen (isCustomDesign).
     page_pattern_custom: client('ui', json(4096, isCustomDesign)),
+    // Your photo and its look, kept while another pattern is chosen (isPagePhoto).
+    page_pattern_photo: client('ui', json(256, isPagePhoto)),
     ui_scale: client('ui', int(80, 160)),
     ui_language: client('ui', (value) => {
         const s = asText(value).trim();
@@ -434,7 +447,7 @@ export const SETTING_SCOPES = Object.freeze({
     ],
     device: [
         'theme', 'theme_tint', 'theme_surfaces', 'accent_color', 'app_icon_style', 'app_icon_bg', 'app_icon_radius',
-        'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour', 'page_pattern_custom',
+        'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour', 'page_pattern_custom', 'page_pattern_photo',
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',

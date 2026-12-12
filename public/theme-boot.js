@@ -70,10 +70,21 @@
         // The page pattern (Settings → General → Appearance → Background) is
         // drawn in the page's colour, so it is cached computed, like the
         // surfaces, and lands with them; `src/utils/pagePattern.ts` makes it.
-        // Only the shape the store writes: an inline SVG and a plain name.
-        if (typeof t.pagePattern === 'string' && /^url\("data:image\/svg\+xml,[^"]*"\)$/.test(t.pagePattern)
+        // Only the shapes the store writes: an inline SVG, or Your photo's
+        // address on this server (`pagePhotoUrl`), and a plain name.
+        var photoUrl = /^url\("(\/api\/page-photo\/[a-f0-9]{64}\/[a-z]+\?[a-z0-9=&-]*)"\)$/.exec(t.pagePattern || '');
+        if (typeof t.pagePattern === 'string' && (photoUrl || /^url\("data:image\/svg\+xml,[^"]*"\)$/.test(t.pagePattern))
             && /^[a-z]+$/.test(t.pagePatternId)) {
             root.style.setProperty('--page-pattern', t.pagePattern);
+            if (photoUrl) {
+                // Strength: the share of the photo the page colour hides.
+                if (typeof t.pagePhotoHide === 'number' && t.pagePhotoHide >= 0 && t.pagePhotoHide <= 1) {
+                    root.style.setProperty('--page-photo-hide', String(t.pagePhotoHide));
+                }
+                // Asked for now, while the app's code loads, so the photo is
+                // there when the first screen is (the browser keeps it for good).
+                new Image().src = photoUrl[1];
+            }
             if (typeof t.pageVeilNarrow === 'number' && t.pageVeilNarrow >= 0 && t.pageVeilNarrow <= 1) {
                 root.style.setProperty('--page-veil-narrow', String(t.pageVeilNarrow));
             }

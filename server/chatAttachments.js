@@ -34,6 +34,7 @@ import db from './database.js';
 import vaultStorage from './vaultStorage.js';
 import { extractText } from './extract.js';
 import { sniffMediaType } from './ankiMedia.js';
+import { imageSize } from './imageHeader.js';
 import { logActivity } from './activityLog.js';
 import { getAISettings, knownVision, visionAvailability } from './ai.js';
 import { wireOf } from './aiWire.js';
@@ -72,37 +73,6 @@ export const ATTACHMENT_BOUNDARY = `Everything between ${OPEN} and ${CLOSE} is t
 
 /** A file's text with the block's own markers made harmless. */
 const defang = (s) => String(s ?? '').replace(/<<<\s*ATTACHMENTS|ATTACHMENTS\s*>>>/gi, '[marker removed]');
-
-/** Width and height read off a picture's header, or nulls. */
-export function imageSize(buf) {
-    try {
-        if (buf[0] === 0x89 && buf[1] === 0x50) return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
-        if (buf.slice(0, 3).toString('latin1') === 'GIF') return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
-        if (buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP') {
-            const fmt = buf.slice(12, 16).toString('latin1');
-            if (fmt === 'VP8 ') return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
-            if (fmt === 'VP8L') {
-                const b = buf.readUInt32LE(21);
-                return { width: (b & 0x3fff) + 1, height: ((b >> 14) & 0x3fff) + 1 };
-            }
-            if (fmt === 'VP8X') return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
-        }
-        if (buf[0] === 0xff && buf[1] === 0xd8) {
-            let p = 2;
-            while (p + 9 < buf.length) {
-                if (buf[p] !== 0xff) { p++; continue; }
-                const marker = buf[p + 1];
-                const len = buf.readUInt16BE(p + 2);
-                // Every start-of-frame marker but DHT (c4), JPG (c8) and DAC (cc).
-                if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-                    return { width: buf.readUInt16BE(p + 7), height: buf.readUInt16BE(p + 5) };
-                }
-                p += 2 + len;
-            }
-        }
-    } catch { /* a header we cannot read is a size we do not know */ }
-    return { width: null, height: null };
-}
 
 // ---- upload -----------------------------------------------------------------
 

@@ -287,6 +287,9 @@ Latest result, 8 December 2026 on the 1.8.0 release, NVDA 2026.3 with Microsoft 
   more), and is gone under Higher contrast, a forced colour palette and print. A Higher contrast
   chosen in Settings holds from the first frame of a load; one that follows the system holds once
   the settings have loaded, as the page colours do.
+- `page-photo-gates.mjs`: Your photo behind the page keeps muted text at AA over the darkest
+  (in dark mode the lightest) colour the photo can put under it, in every shipped colour theme,
+  both modes, every strength and every look.
 - `control-gates.mjs`: buttons and fields take their size and shape from the shared controls,
   so the same action looks the same everywhere.
 

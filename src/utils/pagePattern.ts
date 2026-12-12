@@ -1,6 +1,6 @@
 import { k } from '../i18n';
 import { PATTERN_SHAPES, type PatternShape } from './pagePatternShapes';
-import { themeRamp, type ThemeMode } from './themeRamp';
+import { themeRamp, type Rung, type ThemeMode } from './themeRamp';
 
 /**
  * PAGE PATTERNS: a drawing in the page colour, behind a screen's content.
@@ -37,11 +37,12 @@ import { themeRamp, type ThemeMode } from './themeRamp';
  * the tile once and repeats the bitmap. No animation, no blur.
  */
 
-export const PAGE_PATTERN_IDS = ['none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots', 'custom'] as const;
+export const PAGE_PATTERN_IDS = ['none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots', 'custom', 'photo'] as const;
 export type PagePatternId = typeof PAGE_PATTERN_IDS[number];
 /** The drawings this file lays out as a repeating tile: every pattern but
- *  none and the learner's own design (`custom`, laid out by hand). */
-export type TilePatternId = Exclude<PagePatternId, 'none' | 'custom'>;
+ *  none, the learner's own design (`custom`, laid out by hand) and their own
+ *  photo (`photo`, drawn by the server: "Your photo" below). */
+export type TilePatternId = Exclude<PagePatternId, 'none' | 'custom' | 'photo'>;
 
 export const DEFAULT_PAGE_PATTERN: PagePatternId = 'none';
 
@@ -919,7 +920,7 @@ const mixRgb = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i
 export function narrowVeil(
     mode: ThemeMode, tint: string, strength: number, colour: PatternColour = DEFAULT_PATTERN_COLOUR, custom?: CustomDesign,
 ): number {
-    return veilFrom(mode, tint, strength, inksOf(mode, tint, colour, custom), NARROW_VEIL_FLOOR);
+    return veilFrom(mode, tint, inkAt(mode, tint, strength).opacity, inksOf(mode, tint, colour, custom), NARROW_VEIL_FLOOR);
 }
 
 /** The veil over a wide canvas's reading column: LANE_VEIL, or more when a
@@ -928,18 +929,21 @@ export function laneVeil(
     mode: ThemeMode, tint: string, strength: number, colour: PatternColour = DEFAULT_PATTERN_COLOUR, custom?: CustomDesign,
 ): number {
     const inks = inksOf(mode, tint, colour, custom);
-    return inks.tone ? LANE_VEIL[mode] : veilFrom(mode, tint, strength, inks, LANE_VEIL[mode]);
+    return inks.tone ? LANE_VEIL[mode] : veilFrom(mode, tint, inkAt(mode, tint, strength).opacity, inks, LANE_VEIL[mode]);
 }
 
 /** The least veil from `floor` that keeps muted text readable over the
- *  strongest stroke of every ink the choice draws with (AA, or within 3% of
- *  what it has on the plain page when that is under AA). Tone on tone stops at
- *  the column's LANE_VEIL, as it always has; a chosen colour may need more. */
-function veilFrom(mode: ThemeMode, tint: string, strength: number, inks: InkSet, floor: number): number {
+ *  strongest stroke of every ink the choice draws with, at `opacity` (AA, or
+ *  within 3% of what it has on the plain page when that is under AA). Tone on
+ *  tone stops at the column's LANE_VEIL, as it always has; a chosen colour may
+ *  need more. `mutedRung` is the muted text's shade (a photo's is darker). */
+function veilFrom(
+    mode: ThemeMode, tint: string, opacity: number, inks: InkSet, floor: number,
+    mutedRung: Rung = mode === 'dark' ? '400' : '500',
+): number {
     const ramp = themeRamp(mode, tint);
     const page = rgbOf(ramp[mode === 'dark' ? '900' : '100']);
-    const muted = rgbOf(ramp[mode === 'dark' ? '400' : '500']);
-    const { opacity } = inkAt(mode, tint, strength);
+    const muted = rgbOf(ramp[mutedRung]);
     const strokes = inks.rgb.map(ink => mixRgb(page, ink, opacity));
     const plain = contrastOf(muted, page);
     const top = Math.round((inks.tone ? LANE_VEIL[mode] : 1) * 100);
@@ -957,13 +961,14 @@ function veilFrom(mode: ThemeMode, tint: string, strength: number, inks: InkSet,
  *  asks for it (and a slider drag asks once per step), so the last few are
  *  kept: the same pattern, mode, tint, strength, spacing, size and colour is
  *  the same string. A gradient is one picture the size of the canvas
- *  (`patternGradientSvg`), so it also needs the tile's side in pixels. */
+ *  (`patternGradientSvg`), so it also needs the tile's side in pixels. Your
+ *  photo is a picture the server draws (`pagePhotoUrl`), not made here. */
 export function pagePatternImage(
     id: PagePatternId, mode: ThemeMode, tint: string, strength: number,
     spacing: PatternSpacing = DEFAULT_PATTERN_SPACING, size: PatternSize = DEFAULT_PATTERN_SIZE,
     colour: PatternColour = DEFAULT_PATTERN_COLOUR, rootPx = 16, custom: CustomDesign = EMPTY_CUSTOM_DESIGN,
 ): string | null {
-    if (id === 'none') return null;
+    if (id === 'none' || id === 'photo') return null;
     if (id === 'custom') return customImage(mode, tint, strength, custom, images, MAX_KEPT_IMAGES);
     const tilePx = colour.mode === 'gradient' ? Math.round(patternTileRem(spacing, size) * rootPx) : 0;
     const key = `${id}|${mode}|${tint}|${strength}|${spacing}|${size}|${colour.mode}|${colour.mode === 'solid' ? colour.solid : ''}|${colour.mode === 'gradient' ? `${colour.corners.join()}|${tilePx}` : ''}`;
@@ -1106,4 +1111,121 @@ const frameVeils = new Map<string, { narrow: number; lane: number }>();
 export function patternTileCss(tileRem: number, rootPx: number, dpr: number): string {
     const d = dpr > 0 ? dpr : 1;
     return `${Math.round(tileRem * rootPx * d) / d}px`;
+}
+
+// ---- Your photo ------------------------------------------------------------------
+//
+// The learner's own photo behind the page (Settings → General → Appearance →
+// Background → Your photo). The server keeps it and draws it in the look
+// picked (server/pagePhoto.js, server/pagePhotoLooks.js); this side names the
+// picture by its URL and works out the veils. Strength is the page colour laid
+// over the whole photo (`--page-photo-hide`, index.css), so moving the slider
+// never asks the server for anything.
+
+export const PHOTO_LOOKS = ['original', 'soft', 'tinted', 'lines'] as const;
+export type PhotoLook = typeof PHOTO_LOOKS[number];
+/** The looks drawn in an ink, which the Colour switch picks. */
+export const INK_LOOKS: readonly PhotoLook[] = ['tinted', 'lines'];
+export const PHOTO_LOOK_NAMES: Record<PhotoLook, string> = {
+    // Not the Original key: in Japanese and Chinese it reads as the original text.
+    original: k('Unchanged'), soft: k('Soft'), tinted: k('Tinted'), lines: k('Lines'),
+};
+
+/** The photo the setting names (`page_pattern_photo`): the id the upload
+ *  returned, '' for none, and its look. */
+export interface PagePhoto { id: string; look: PhotoLook }
+export const NO_PAGE_PHOTO: PagePhoto = { id: '', look: 'original' };
+const PHOTO_ID = /^[a-f0-9]{64}$/;
+
+export function clampPagePhoto(value: unknown): PagePhoto {
+    let v = value;
+    if (typeof v === 'string') {
+        try { v = JSON.parse(v); } catch { return NO_PAGE_PHOTO; }
+    }
+    if (!v || typeof v !== 'object') return NO_PAGE_PHOTO;
+    const o = v as Record<string, unknown>;
+    return {
+        id: typeof o.id === 'string' && PHOTO_ID.test(o.id) ? o.id : '',
+        look: (PHOTO_LOOKS as readonly unknown[]).includes(o.look) ? o.look as PhotoLook : NO_PAGE_PHOTO.look,
+    };
+}
+
+export const storedPagePhoto = (photo: PagePhoto) => JSON.stringify({ id: photo.id, look: photo.look });
+
+/** How much of the photo shows, 0 to 1, at a strength level (or between two,
+ *  in a glide): a trace at 1, nearly the photo itself at 10, in finer steps at
+ *  the faint end, where a little more of a picture shows a lot. */
+export function photoShown(strength: number): number {
+    const s = (inRange(strength, MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH) - MIN_PATTERN_STRENGTH) / (MAX_PATTERN_STRENGTH - MIN_PATTERN_STRENGTH);
+    return Math.round((0.05 + 0.85 * s ** 1.4) * 1000) / 1000;
+}
+
+/** The share of the photo the page colour hides, for `--page-photo-hide`. */
+export const photoHide = (strength: number) => Math.round((1 - photoShown(strength)) * 1000) / 1000;
+
+/** The width the page asks the photo for: 2560 only where a screen would show
+ *  those pixels (the server draws each look at most as wide as it gains from). */
+export function photoWidthFor(screenLongSide: number, dpr: number): number {
+    return screenLongSide * (dpr > 0 ? dpr : 1) > 1600 ? 2560 : 1280;
+}
+
+const bareHex = (hex: string) => hex.replace('#', '').toLowerCase();
+
+/** The inks an ink look draws with: the page's own shade, one colour, or the
+ *  gradient's four corners. */
+function photoInks(mode: ThemeMode, tint: string, colour: PatternColour): string[] {
+    if (colour.mode === 'solid') return [colour.solid];
+    if (colour.mode === 'gradient') return [...colour.corners];
+    return [patternInk(mode, tint, MIN_PATTERN_STRENGTH).ink];
+}
+
+/** The server's LOOKS_VERSION (server/pagePhoto.js): a look drawn anew gets
+ *  a new address, which no browser has kept. */
+export const PHOTO_LOOKS_VERSION = 1;
+
+/** The address of the photo drawn in its look, for a mode, a tint, a colour
+ *  and a width; null with no photo. The address names everything drawn into
+ *  the picture, so the browser keeps each one for good. */
+export function pagePhotoUrl(photo: PagePhoto, mode: ThemeMode, tint: string, colour: PatternColour, width: number): string | null {
+    if (!photo.id) return null;
+    const query = new URLSearchParams({ w: String(width), v: String(PHOTO_LOOKS_VERSION) });
+    if (INK_LOOKS.includes(photo.look)) {
+        query.set('dark', mode === 'dark' ? '1' : '0');
+        query.set('page', bareHex(themeRamp(mode, tint)[mode === 'dark' ? '900' : '100']));
+        query.set('ink', photoInks(mode, tint, colour).map(bareHex).join('-'));
+    }
+    return `/api/page-photo/${photo.id}/${photo.look}?${query}`;
+}
+
+/** Greys from black to white, for the veils over a photo, which can put any
+ *  colour under the text: contrast follows lightness, and a grey of each
+ *  lightness stands near enough for every colour of it. */
+const PHOTO_GREYS: number[][] = Array.from({ length: 18 }, (_, i) => [i * 15, i * 15, i * 15]);
+
+/** The muted text's shade on the canvas while a photo is behind it, per mode
+ *  (index.css puts light mode's on the canvas). Light mode's own muted shade
+ *  (500) has almost no room: 4.64:1 on the white tint's page, so a veil that
+ *  keeps it at AA over a black part of the photo hides all but about 1% of the
+ *  photo, at every strength. One shade darker (600, 6.89:1) has the room dark
+ *  mode's 400 has (7.02:1), so the same Strength shows the photo alike in both. */
+export const PHOTO_MUTED = { light: '600', dark: '400' } as const satisfies Record<ThemeMode, Rung>;
+
+/** The least share of the photo hidden behind a wide canvas's reading column,
+ *  the same in both modes (patterns keep LANE_VEIL, which is per mode). */
+export const PHOTO_LANE_VEIL = LANE_VEIL.dark;
+
+/** The narrow canvas's veil and the reading column's over a photo, by the
+ *  same rule as over a pattern: the least that keeps muted text readable over
+ *  the darkest (in dark mode the lightest) the photo can be where it shows. */
+export function photoVeils(
+    mode: ThemeMode, tint: string, strength: number, photo: PagePhoto, colour: PatternColour,
+): { narrow: number; lane: number } {
+    const shown = photoShown(strength);
+    const inks: InkSet = INK_LOOKS.includes(photo.look)
+        ? { rgb: inksOf(mode, tint, colour).rgb, tone: false }
+        : { rgb: PHOTO_GREYS, tone: false };
+    return {
+        narrow: veilFrom(mode, tint, shown, inks, NARROW_VEIL_FLOOR, PHOTO_MUTED[mode]),
+        lane: veilFrom(mode, tint, shown, inks, PHOTO_LANE_VEIL, PHOTO_MUTED[mode]),
+    };
 }

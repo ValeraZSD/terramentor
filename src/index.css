@@ -63,14 +63,19 @@ html.dark {
 html[data-page-pattern] .page-canvas {
   --page-veil: rgb(var(--c-slate-100) / var(--page-veil-lane, 0.95));
   --page-veil-all: rgb(var(--c-slate-100) / var(--page-veil-narrow, 0.95));
-  background-image:
+  /* The two veils as layers, and their sizes (below), named once for this
+     rule and the photo's. */
+  --page-veil-layers:
     linear-gradient(90deg,
       transparent calc(50% - var(--lane, 21rem) - 8rem),
       var(--page-veil) calc(50% - var(--lane, 21rem)),
       var(--page-veil) calc(50% + var(--lane, 21rem)),
       transparent calc(50% + var(--lane, 21rem) + 8rem)),
-    linear-gradient(var(--page-veil-all), var(--page-veil-all)),
-    var(--page-pattern);
+    linear-gradient(var(--page-veil-all), var(--page-veil-all));
+  --page-veil-sizes:
+    clamp(0px, (100% - 2 * var(--lane, 21rem) - 4rem) * 1000, 100%) 100%,
+    clamp(0px, (2 * var(--lane, 21rem) + 4.5rem - 100%) * 1000, 100%) 100%;
+  background-image: var(--page-veil-layers), var(--page-pattern);
   /* The column's veil is drawn on a canvas with at least 2rem beside the
      column on each side, the even one (store.ts `narrowVeil`, on
      `--page-veil-narrow`) on a narrower canvas such as a phone's. A layer
@@ -82,8 +87,7 @@ html[data-page-pattern] .page-canvas {
      `patternTileRem`); a gradient is one picture the canvas's size
      (`--page-pattern-box`, pagePattern.ts `patternGradientSvg`). */
   background-size:
-    clamp(0px, (100% - 2 * var(--lane, 21rem) - 4rem) * 1000, 100%) 100%,
-    clamp(0px, (2 * var(--lane, 21rem) + 4.5rem - 100%) * 1000, 100%) 100%,
+    var(--page-veil-sizes),
     var(--page-pattern-box, var(--page-pattern-size, 20rem) var(--page-pattern-size, 20rem));
   background-repeat: no-repeat, no-repeat, var(--page-pattern-repeat, repeat);
   background-position: 0 0, 0 0, var(--page-pattern-at, center top);
@@ -92,6 +96,33 @@ html[data-page-pattern] .page-canvas {
 html.dark[data-page-pattern] .page-canvas {
   --page-veil: rgb(var(--c-slate-900) / var(--page-veil-lane, 0.8));
   --page-veil-all: rgb(var(--c-slate-900) / var(--page-veil-narrow, 0.8));
+}
+
+/* Your photo (pagePattern.ts `pagePhotoUrl`) covers the canvas, centred,
+   under the same two veils and one more: the page colour over the whole
+   picture at `--page-photo-hide`, which is how Strength shows more or less of
+   it (`photoShown`) without the picture being drawn again. A photo that cannot
+   be loaded leaves the plain page. */
+html[data-page-pattern="photo"] .page-canvas {
+  --page-photo-veil: rgb(var(--c-slate-100) / var(--page-photo-hide, 0.7));
+  background-image:
+    var(--page-veil-layers),
+    linear-gradient(var(--page-photo-veil), var(--page-photo-veil)),
+    var(--page-pattern);
+  background-size: var(--page-veil-sizes), 100% 100%, cover;
+  background-repeat: no-repeat;
+  background-position: 0 0, 0 0, 0 0, center;
+}
+
+html.dark[data-page-pattern="photo"] .page-canvas {
+  --page-photo-veil: rgb(var(--c-slate-900) / var(--page-photo-hide, 0.7));
+}
+
+/* In light mode the canvas's muted text takes the next shade while a photo is
+   behind it (pagePattern.ts `PHOTO_MUTED`): the veils are worked out for that
+   shade, which has the room dark mode's muted text has. */
+html:not(.dark)[data-page-pattern="photo"] .page-canvas {
+  --c-slate-500: var(--c-slate-600);
 }
 
 /* More contrast, a forced palette and paper get the plain page. */
