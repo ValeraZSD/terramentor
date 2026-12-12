@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowRight, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Loader2, type LucideIcon } from 'lucide-react';
 
 /**
  * One section of a project's overview: the panel, its header and its padding.
@@ -50,30 +50,37 @@ export function ToolGrid({ children }: { children: ReactNode }) {
  * putting it off), so they sit below the course, never between the learner
  * and it.
  */
-export function ToolRow({ icon: Icon, title, hint, onClick }: {
+export function ToolRow({ icon: Icon, title, hint, onClick, busy = false }: {
     icon: LucideIcon;
     title: string;
     hint: string;
     onClick: () => void;
+    /** The tool's work is under way: the tile spins in place of its icon and
+     *  cannot be pressed again until it is over. */
+    busy?: boolean;
 }) {
     return (
         <button data-row="tool"
             type="button"
             onClick={onClick}
+            disabled={busy}
+            aria-busy={busy || undefined}
             // A tile with its own edge, not a divided row: in a Tools section
             // the full width of the page, divided rows left their middle
             // empty (title at the left, arrow at the far right, nothing
             // between). Tiles wrap and GROW to fill each row (see `ToolGrid`).
-            className="min-w-0 flex items-center gap-3 px-3 py-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/40 transition text-start group"
+            className="min-w-0 flex items-center gap-3 px-3 py-3 rounded-xl border border-slate-200 dark:border-slate-700 enabled:hover:bg-slate-50 dark:enabled:hover:bg-slate-700/40 disabled:cursor-default transition text-start group"
         >
             <span className="p-1.5 rounded-lg bg-accent/10 shrink-0" aria-hidden="true">
-                <Icon className="w-4 h-4 text-accent-fg" />
+                {busy
+                    ? <Loader2 className="w-4 h-4 text-accent-fg animate-spin" />
+                    : <Icon className="w-4 h-4 text-accent-fg" />}
             </span>
             <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold text-slate-900 dark:text-white">{title}</span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400 mt-0.5">{hint}</span>
             </span>
-            <ArrowRight className="w-4 h-4 text-slate-400 shrink-0 group-hover:text-accent-fg transition" aria-hidden="true" />
+            {!busy && <ArrowRight className="w-4 h-4 text-slate-400 shrink-0 group-hover:text-accent-fg transition" aria-hidden="true" />}
         </button>
     );
 }

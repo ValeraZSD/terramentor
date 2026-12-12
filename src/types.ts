@@ -1113,6 +1113,12 @@ export interface PhotoPracticeState {
     /** How many kinds of thing the photos show: practice needs two. */
     kinds: number;
     available: boolean;
+    /** A run is looking for the course's photos now. */
+    finding?: boolean;
+    /** How the course's last whole-course run ended, since the server started. */
+    lastRun?: { outcome: 'done' | 'busy' | 'failed' | 'cancelled'; topics: number; found: number } | null;
+    /** A whole-course run went through the course: it is not offered again. */
+    looked?: boolean;
 }
 
 /** One "which one is this?": the photo alone, nothing that names its answer. */
