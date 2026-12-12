@@ -330,6 +330,66 @@ try {
     check('empty or overlong text is refused', (await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { text: '  ' })).status === 400
         && (await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { text: 'x'.repeat(2001) })).status === 400);
     check('a question row is not a lesson', (await call('POST', `/api/feed/lessons/${ids6.Q1}/explain`, { text: 'Length.' })).status === 404);
+
+    section('9b. explain-it-back follow-ups: a question back on a weak account, at most three, every turn recorded');
+    const asking = (q, v = 'weak') => JSON.stringify({ verdict: v, reason: 'The part says a quarter of the length halves the period.', question: q });
+    const rowsOf = () => db.prepare('SELECT * FROM explain_backs WHERE node_id = ? ORDER BY id').all(t6);
+    const before9b = rowsOf().length;
+    markerReply = asking('But why would a shorter string swing faster?');
+    const q1 = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { text: 'A shorter string changes it.' });
+    check('a weak account comes back with one question, numbered 1 of 3', q1.status === 200 && q1.body?.verdict === 'weak'
+        && q1.body?.question?.text === 'But why would a shorter string swing faster?' && q1.body.question.n === 1 && q1.body.question.of === 3
+        && Number.isInteger(q1.body?.id), JSON.stringify(q1.body));
+    const firstSys = String(modelCalls.at(-1)?.messages?.[0]?.content ?? '');
+    check('…the marker is told to ask as a student, in the part\'s terms, never giving the answer', /"question"/.test(firstSys) && /never (state|give)/i.test(firstSys), firstSys.slice(-600));
+    const fr1 = rowsOf().at(-1);
+    check('…and the row keeps the question it asked', rowsOf().length === before9b + 1 && fr1?.question === 'But why would a shorter string swing faster?' && fr1?.verdict === 'weak', JSON.stringify(fr1));
+    markerReply = asking('But what does the mass do then?', 'good');
+    const g = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { text: 'A quarter of the length halves the period; the mass plays no part.' });
+    check('a good account gets its verdict with no question, whatever the reply holds', g.status === 200 && g.body?.verdict === 'good' && g.body?.question === null && rowsOf().at(-1)?.question === null, JSON.stringify(g.body));
+
+    markerReply = asking('But what sets how long one swing takes?');
+    const q2 = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q1.body?.id, text: 'Less string to travel along.' });
+    const sent2 = JSON.stringify(modelCalls.at(-1)?.messages ?? []);
+    check('an answer is marked with the explanation, the question and the answer together', sent2.includes('A shorter string changes it.')
+        && sent2.includes('But why would a shorter string swing faster?') && sent2.includes('Less string to travel along.'), sent2.slice(-700));
+    check('…and the next question is 2 of 3', q2.status === 200 && q2.body?.question?.n === 2 && q2.body.question.of === 3, JSON.stringify(q2.body));
+    const fr2 = rowsOf().at(-1);
+    let turns2 = null; try { turns2 = JSON.parse(fr2?.follow_ups ?? 'null'); } catch { /* not JSON */ }
+    check('…recorded as a new row holding the whole exchange so far', fr2?.explanation === 'A shorter string changes it.'
+        && Array.isArray(turns2) && turns2.length === 1 && turns2[0].question === 'But why would a shorter string swing faster?' && turns2[0].answer === 'Less string to travel along.', JSON.stringify(fr2));
+    const q3 = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q2.body?.id, text: 'The length.' });
+    check('a third question is 3 of 3', q3.body?.question?.n === 3, JSON.stringify(q3.body));
+    const evBefore = evidenceState(t6);
+    const last = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q3.body?.id, text: 'The length alone.' });
+    const lastSys = String(modelCalls.at(-1)?.messages?.[0]?.content ?? '');
+    check('the answer to the third gets a final verdict and no fourth question, whatever the reply holds',
+        last.status === 200 && last.body?.question === null && rowsOf().at(-1)?.question === null, JSON.stringify(last.body));
+    check('…and the marker was not asked for one', !/"question"/.test(lastSys), lastSys.slice(0, 300));
+    let turns4 = null; try { turns4 = JSON.parse(rowsOf().at(-1)?.follow_ups ?? 'null'); } catch { /* not JSON */ }
+    check('…its row holds all three questions and answers', Array.isArray(turns4) && turns4.length === 3 && turns4[2].answer === 'The length alone.', JSON.stringify(turns4));
+    check('…and none of it is evidence', evidenceState(t6) === evBefore && evidenceState(t6) === b6);
+    const closed = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: last.body?.id, text: 'More.' });
+    check('a row with no open question takes no answer', closed.status === 400, JSON.stringify(closed));
+
+    markerReply = asking('But why would a shorter string swing faster?');
+    const q5 = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { text: 'A shorter string changes it.' });
+    markerReply = asking('But what about the mass?');
+    const idk = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q5.body?.id, dontKnow: true });
+    const idkSent = JSON.stringify(modelCalls.at(-1)?.messages ?? []);
+    let turnsIdk = null; try { turnsIdk = JSON.parse(rowsOf().at(-1)?.follow_ups ?? 'null'); } catch { /* not JSON */ }
+    check('"I don\'t know" ends the follow-ups: a final verdict, no question', idk.status === 200 && idk.body?.question === null, JSON.stringify(idk.body));
+    check('…recorded as an honest gap, never as a typed answer', Array.isArray(turnsIdk) && turnsIdk.length === 1 && turnsIdk[0].dont_know === true && turnsIdk[0].answer === null, JSON.stringify(turnsIdk));
+    check('…and the marker is told to say what the part says about that gap', /do not know/i.test(idkSent) && /what the part says/i.test(idkSent), idkSent.slice(-500));
+    const wrongPart = await call('POST', `/api/feed/lessons/${ids6.L2}/explain`, { replyTo: q5.body?.id, text: 'Length.' });
+    check('an answer sent to another part\'s question is refused', wrongPart.status === 404, JSON.stringify(wrongPart));
+    check('an answer needs words or "I don\'t know"', (await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q5.body?.id, text: ' ' })).status === 400
+        && (await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { dontKnow: true })).status === 400);
+    const rowsBeforeFail = rowsOf().length;
+    markerReply = null;
+    const failed = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q5.body?.id, text: 'The length.' });
+    check('a marker that fails stores nothing', failed.status >= 500 && rowsOf().length === rowsBeforeFail, JSON.stringify({ status: failed.status, rows: rowsOf().length }));
+    markerReply = '{"verdict": "weak", "reason": "You named the title only; the part says why the period halves."}';
     setSetting.run('ai_enabled', 'false');
 
     section('10. only the module that writes them reads them');

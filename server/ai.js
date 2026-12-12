@@ -4494,21 +4494,42 @@ Write every sentence as if speaking to them directly.`,
     // Explain-it-back (server/lessonPrompts.js): the learner's own account of a
     // lesson part they just read, marked against that part's text. A verdict
     // on understanding, not a key: "weak" sends them back to the part.
-    explain_back: (topic, partTitle, partText, explanation, { lang = null } = {}) => ({
-        system: `You read a learner's explanation, in their own words, of a lesson part they have just read, and reply TO THEM.
-CRITICAL: Output ONLY a JSON object: {"verdict": "good" | "weak" | "unsure", "reason": "..."}
+    //
+    // `ask`: a weak or unclear account may get ONE question back, as from a
+    // classmate who did not follow one step (lessonPrompts.js FOLLOW_UPS_MAX).
+    // `followUps` are the questions already asked and the learner's answers
+    // (`answer` null: they said they did not know); the whole exchange is
+    // marked as one account.
+    explain_back: (topic, partTitle, partText, explanation, { lang = null, followUps = [], ask = false } = {}) => {
+        const shape = ask
+            ? '{"verdict": "good" | "weak" | "unsure", "reason": "...", "question": "..."}'
+            : '{"verdict": "good" | "weak" | "unsure", "reason": "..."}';
+        const gaveUp = followUps.length > 0 && followUps.at(-1).answer == null;
+        const exchange = followUps.length
+            ? `\n\nQuestions you asked back, and their answers:\n${followUps.map((t, i) => `${i + 1}. You asked: ${t.question}\n${t.answer == null
+                ? 'They said they do not know.'
+                : `They answered:\n"""\n${t.answer}\n"""`}`).join('\n')}`
+            : '';
+        const written = ask ? 'The reason and the question' : 'The reason';
+        return {
+            system: `You read a learner's explanation, in their own words, of a lesson part they have just read, and reply TO THEM.
+CRITICAL: Output ONLY a JSON object: ${shape}
 
 Marking, against the lesson part below and nothing else:
 - "good": they state the part's main idea correctly, in any words, and assert nothing the part contradicts. Short is fine; complete is not required.
 - "weak": they miss the main idea, restate only the title, or assert something the part contradicts.
 - "unsure": the text is too short or off-topic to judge either way.
-Ignore spelling, grammar and language; never mark down for them.
+Ignore spelling, grammar and language; never mark down for them.${followUps.length ? `
+You asked them questions back and they answered: mark the explanation and the answers together as ONE account. An answer that states what the explanation missed counts as if the explanation had said it; an answer that is wrong counts against it.` : ''}
 
-The reason (1-2 sentences, plain prose, addressed as "you"): for "good", name what they got right and the one piece a fuller answer would add; for "weak", name exactly what is missing or wrong and WHERE in the part to look again (its idea or step, in a few words). Never praise, never hedge, never narrate your marking. ${lang ? explanationLanguage(lang, 'The reason').trim() : 'Write it in the language the learner wrote in.'}
+The reason (1-2 sentences, plain prose, addressed as "you"): for "good", name what they got right and the one piece a fuller answer would add; for "weak", name exactly what is missing or wrong and WHERE in the part to look again (its idea or step, in a few words).${gaveUp ? ' They said they do not know the answer to your last question: in the reason, say plainly what the part says about that point, in one sentence.' : ''} Never praise, never hedge, never narrate your marking.${ask ? `
+
+The question: when the verdict is "weak" or "unsure", ask ONE question back, as a curious classmate who read the same part and did not follow one specific step of THEIR account. Aim it at the most important gap or error, in the part's own terms ("But why does ... ?", "What makes ... go that way?"). Never state the answer, never hint at it, never offer choices between answers, never repeat a question already asked; one sentence, under 25 words. When the verdict is "good", the question is "".` : ''} ${lang ? explanationLanguage(lang, written).trim() : 'Write it in the language the learner wrote in.'}
 ${GLOSS_RULE}
 ${NOTATION_RULE}`,
-        user: `Topic: ${topic}${partTitle ? `\nPart: ${partTitle}` : ''}\n\nThe lesson part:\n"""\n${partText}\n"""\n\nTheir explanation:\n"""\n${explanation}\n"""\n\nOutput ONLY JSON: {"verdict": "good" | "weak" | "unsure", "reason": "..."}`
-    }),
+            user: `Topic: ${topic}${partTitle ? `\nPart: ${partTitle}` : ''}\n\nThe lesson part:\n"""\n${partText}\n"""\n\nTheir explanation:\n"""\n${explanation}\n"""${exchange}\n\nOutput ONLY JSON: ${shape}`
+        };
+    },
     // The checker for CODE. Same contract as answer_checker (one JSON verdict,
     // written to the learner), different judgement: a program is right when it
     // BEHAVES right — a different name, a loop instead of a comprehension, an

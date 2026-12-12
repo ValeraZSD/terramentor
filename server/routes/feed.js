@@ -201,19 +201,24 @@ app.post('/api/feed/nodes/:nodeId/pre-questions', (req, res) => {
 
 // The learner's own account of a lesson part, marked against the part's
 // stored text. Not evidence. With no model set up there is nothing to mark
-// with, and the card never offers it.
+// with, and the card never offers it. `replyTo` answers the question a
+// marking asked back (`text`, or `dontKnow: true` with none).
 app.post('/api/feed/lessons/:id/explain', async (req, res) => {
     try {
         const id = Number(req.params.id);
         if (!Number.isInteger(id) || id <= 0) return res.status(400).json(apiError('id required'));
+        const replyTo = req.body?.replyTo;
+        if (replyTo !== undefined && (!Number.isInteger(replyTo) || replyTo <= 0)) return res.status(400).json(apiError('replyTo must be a marking id'));
+        const dontKnow = replyTo !== undefined && req.body?.dontKnow === true;
         const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-        if (!text || text.length > EXPLANATION_MAX) {
+        if (!dontKnow && (!text || text.length > EXPLANATION_MAX)) {
             return res.status(400).json(apiError(`text must be 1 to ${EXPLANATION_MAX} characters`));
         }
         const ai = getAISettings();
         if (!ai.enabled || !ai.model) return res.status(409).json(keyed('No model is set up to mark this.'));
-        const out = await markExplanation(id, text);
+        const out = await markExplanation(id, text, replyTo === undefined ? null : { replyTo, text, dontKnow });
         if (out.missing) return res.status(404).json(keyed('Lesson not found'));
+        if (out.closed) return res.status(400).json(apiError('that marking has no open question'));
         res.json(out);
     } catch (err) {
         res.status(500).json(errorBody(err));
