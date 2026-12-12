@@ -1036,7 +1036,7 @@ await settle();
 const after23 = await practice(off.id);
 ok('the press starts a run for the course, with creation\'s setting off (it is the learner\'s own ask)', press.status === 200 && press.body?.started === true
     && press.body?.finding === true, JSON.stringify(press));
-ok('...the course says so while it runs, and not once it is over', during?.finding === true && after23?.finding === false, JSON.stringify({ during, after23 }));
+ok('...the course reads as finding while it runs, and not once it is over', during?.finding === true && after23?.finding === false, JSON.stringify({ during, after23 }));
 ok('...then says what came of it, and that a run has been through it', after23?.looked === true && after23?.lastRun?.outcome === 'done'
     && after23?.lastRun?.topics === 1 && after23?.lastRun?.found === 1, JSON.stringify(after23));
 ok('...a second press while it runs starts nothing', again23.status === 200 && again23.body?.started === false && again23.body?.finding === true
