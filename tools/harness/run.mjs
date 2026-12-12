@@ -859,7 +859,7 @@ check('the route between two topics is a curve, not a straight line', (() => {
 const FRAME_MS = 1000 / 60;
 const { FLAT_DX_DLON, FLAT_HALF_W, FLAT_HALF_H } = globalThis.__proj;
 /** About how many pixels one unit of the sheet is at zoom 1 in this frame. */
-const SHEET_UNIT = Math.min(900 / (2 * FLAT_HALF_W), 600 / (2 * FLAT_HALF_H));
+const SHEET_UNIT = Math.max(900 / (2 * FLAT_HALF_W), 600 / (2 * FLAT_HALF_H));
 /** How far the PICTURE moves between two cameras, pan and zoom together, in
  *  screen pixels: a turn slides the sheet by the unit times the angle across
  *  (`FLAT_DX_DLON`) or down. */

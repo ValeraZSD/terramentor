@@ -115,34 +115,35 @@ export function topicOffset(
 // the planet, and only the far edges of a zoomed-out sheet are bent.
 
 /**
- * Gall stereographic's vertical stretch: `y = GALL_Y · tan(lat / 2)`, so the
- * poles sit at ±GALL_Y.
+ * The sheet's scales: `x = ACROSS · lon`, `y = UP · tan(lat / 2)`. The poles
+ * are its top and bottom edges, at ±UP.
  */
-const GALL_Y = 1 + Math.SQRT1_2;
+const ACROSS = 1;
+const UP = 2;
 /** Half the flat sheet's width in `flatXY` units. */
-export const FLAT_HALF_W = Math.PI * Math.SQRT1_2;
+export const FLAT_HALF_W = Math.PI * ACROSS;
 /** Half its height: the poles are its top and bottom edges. */
-export const FLAT_HALF_H = GALL_Y;
+export const FLAT_HALF_H = UP;
 /**
- * How many sheet units one radian of longitude is across the sheet's middle
- * (`∂x/∂λ`, `1/√2` on every row of a cylinder). A drag of so many pixels turns
- * the planet by pixels / (R · this), so the ground under the hand moves with it.
+ * How many sheet units one radian of longitude is across the sheet (`∂x/∂λ`,
+ * the same on every row of a cylinder). A drag of so many pixels turns the
+ * planet by pixels / (R · this), so the ground under the hand moves with it.
  */
-export const FLAT_DX_DLON = Math.SQRT1_2;
+export const FLAT_DX_DLON = ACROSS;
 
 /**
- * Gall stereographic: a cylinder, so the sheet is a rectangle and fills a
- * window's corners, where an oval left them empty. Its shapes are the ones the
- * oval Winkel tripel had (h/k 1.21 in the middle, 0.80 at 60°, against
- * Winkel's 1.22 and 0.81). What a rectangle costs is width toward the top and
- * bottom: every row is as long as the equator, so land there is drawn
- * `1/cos(lat)` times wider (2× at 60°, ~6× at 80°). The planet is turned so
- * the poles fall on sea, and the sheet is unrolled around the camera, so what
- * the reader looks at sits in the true middle. Longitude in [-π, π],
- * latitude in [-π/2, π/2].
+ * Braun stereographic: a cylinder, so the sheet is a rectangle, and one as
+ * wide as a desktop window's map (π : 2, 1.57), so it fills the frame where
+ * the old oval left the corners and the sides empty. Shapes are true in the
+ * middle (h/k 1, where the oval Winkel tripel drew them 1.22 tall) and 0.67
+ * at 60°. What a rectangle costs is width toward the top and bottom: every
+ * row is as long as the equator, so land there is drawn `1/cos(lat)` times
+ * wider (2× at 60°, ~6× at 80°). The planet is turned so the poles fall on
+ * sea, and the sheet is unrolled around the camera, so what the reader looks
+ * at sits in the true middle. Longitude in [-π, π], latitude in [-π/2, π/2].
  */
 export function flatXY(lon: number, lat: number): [number, number] {
-    return [lon * Math.SQRT1_2, GALL_Y * Math.tan(lat / 2)];
+    return [lon * ACROSS, UP * Math.tan(lat / 2)];
 }
 
 /**
@@ -152,19 +153,19 @@ export function flatXY(lon: number, lat: number): [number, number] {
 export function flatLonLat(x: number, y: number): [number, number] | null {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (Math.abs(x) > FLAT_HALF_W + 1e-9 || Math.abs(y) > FLAT_HALF_H + 1e-9) return null;
-    return [clamp(x / Math.SQRT1_2, -Math.PI, Math.PI), 2 * Math.atan(clamp(y / GALL_Y, -1, 1))];
+    return [clamp(x / ACROSS, -Math.PI, Math.PI), 2 * Math.atan(clamp(y / UP, -1, 1))];
 }
 
 /**
  * The sheet's scale at a point whose latitude around the camera has cosine
- * `c`, in sheet units per radian of arc: east-west `1/(√2·c)`, north-south
- * `GALL_Y / (1 + c)`. `flatScale` gives both (a cap drawn there); `flatScaleMax`
+ * `c`, in sheet units per radian of arc: east-west `ACROSS / c`, north-south
+ * `UP / (1 + c)`. `flatScale` gives both (a cap drawn there); `flatScaleMax`
  * the larger, which is what a pixel tolerance divides by (`lineDetail.ts`).
  * At a pole the east-west scale has no bound: `c` is floored so it stays finite.
  */
 export function flatScale(c: number): [number, number] {
     const cc = Math.max(1e-6, Math.min(1, c));
-    return [Math.SQRT1_2 / cc, GALL_Y / (1 + cc)];
+    return [ACROSS / cc, UP / (1 + cc)];
 }
 export function flatScaleMax(c: number): number {
     const [k, h] = flatScale(c);
@@ -172,7 +173,7 @@ export function flatScaleMax(c: number): number {
 }
 /** The cosine of the latitude a height on the sheet stands for. */
 export function flatCosLat(y: number): number {
-    const t = clamp(y / GALL_Y, -1, 1);
+    const t = clamp(y / UP, -1, 1);
     return (1 - t * t) / (1 + t * t);
 }
 

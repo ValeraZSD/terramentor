@@ -224,7 +224,7 @@ const { FLAT_DX_DLON, FLAT_HALF_W, FLAT_HALF_H } = globalThis.__proj;
  *  side times `BASE_FILL` (0.44), as GlobeMap's `radius()` sizes it. */
 const UNIT = onGlobe
     ? Math.min(VIEW.w, VIEW.h) * 0.44
-    : Math.min(VIEW.w / (2 * FLAT_HALF_W), VIEW.h / (2 * FLAT_HALF_H));
+    : Math.max(VIEW.w / (2 * FLAT_HALF_W), VIEW.h / (2 * FLAT_HALF_H));
 const ACROSS = onGlobe ? 1 : FLAT_DX_DLON;
 /** One frame's movement of the picture: a step in pixels, and the zoom's share. */
 const step2d = (a, b) => {

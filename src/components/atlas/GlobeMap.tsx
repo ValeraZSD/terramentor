@@ -53,7 +53,7 @@ import { motionReduced } from '../../utils/accessibility';
  * four others is drawn bordering four others.
  *
  * So both surfaces are the SAME planet. Terra is it seen from space; the Map is
- * it unrolled around the camera onto a rectangle (Gall stereographic, `flat`), which keeps what the
+ * it unrolled around the camera onto a rectangle (Braun stereographic, `flat`), which keeps what the
  * reader faces unsquashed and still takes the whole library in at a glance.
  * The land, the cities inside each country, the course trace and the replay
  * are one set of things drawn through two projections; nothing is laid out
@@ -175,7 +175,7 @@ interface Props {
     children?: ReactNode;
     player?: ReactNode;
     /**
-     * The Map surface: the same planet unrolled onto a rectangular sheet (Gall stereographic,
+     * The Map surface: the same planet unrolled onto a rectangular sheet (Braun stereographic,
      * `globeProjection.ts`) around the camera, so what the reader faces is
      * never squashed. Everything else — the land, the cities, the trace, the
      * replay — is the planet's, drawn through the other projection.
@@ -185,8 +185,6 @@ interface Props {
 
 /** How much of the shorter side the planet spans at rest. */
 const BASE_FILL = 0.44;
-/** How much of the frame's width (or height) the whole sheet spans at rest. */
-const SHEET_FILL = 0.94;
 
 /**
  * The camera's range and the zoom the topics arrive at, per surface.
@@ -210,7 +208,7 @@ interface Surface {
     minK: number; maxK: number; fadeStart: number; fadeFull: number; followK: number; legMinK: number;
 }
 const GLOBE: Surface = { minK: 0.85, maxK: 4.5, fadeStart: 1.15, fadeFull: 2.1, followK: 3.4, legMinK: 1 };
-const SHEET: Surface = { minK: 0.9, maxK: 16, fadeStart: 3, fadeFull: 6.5, followK: 7.5, legMinK: 1 };
+const SHEET: Surface = { minK: 1, maxK: 16, fadeStart: 3, fadeFull: 6.5, followK: 7.5, legMinK: 1 };
 /**
  * …and how far into it the topics become the layer being pointed at: past here
  * a click picks a topic before its cap, and a hover picks a topic or nothing
@@ -706,13 +704,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     }, [dark, themeTint, accent]);
 
     /** Screen pixels per unit: the planet's radius, or on the sheet the size of
-     *  one `flatXY` unit (the whole sheet fits the frame at `k` 1). */
+     *  one `flatXY` unit. At `k` 1 the sheet FILLS the frame, never sits in it
+     *  with dark bars beside or above it: where the frame is shaped unlike the
+     *  sheet, the sheet's ends are cut, and a drag sideways wraps round to
+     *  them. The sheet's minimum zoom is 1, so it never shrinks back. */
     const radius = useCallback(() => {
         const { w, h } = sizeRef.current;
         const k = camRef.current.k;
         if (flatRef.current) {
             const tall = Math.max(1, h - 2 * liftRef.current);
-            return Math.min((w * SHEET_FILL) / (2 * FLAT_HALF_W), (tall * SHEET_FILL) / (2 * FLAT_HALF_H)) * k || 1;
+            return Math.max(w / (2 * FLAT_HALF_W), tall / (2 * FLAT_HALF_H)) * k || 1;
         }
         return discView(w, h, liftRef.current).side * BASE_FILL * k || 1;
     }, []);

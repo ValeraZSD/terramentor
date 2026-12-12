@@ -90,9 +90,14 @@ if (P) {
         const k = Math.hypot(xb - x0, yb - y0) / (d * Math.cos(lat));
         return h / k;
     };
+    // The rectangle is as wide as a desktop map's frame (π : 2), which is what
+    // lets it fill the frame; the price is 0.67 at 60°, still above Equal
+    // Earth's 0.59, and the middle, where the camera puts what is read, is true.
     const s60 = Math.min(hk(0, Math.PI / 3), hk(0, -Math.PI / 3));
-    check('a country at 60° keeps its shape on the flat map (h/k ≥ 0.8)', s60 >= 0.8, `h/k ${s60.toFixed(3)}`);
-    check('…and one in the middle is not stretched tall (h/k ≤ 1.25)', hk(0, 0) <= 1.25, `h/k ${hk(0, 0).toFixed(3)}`);
+    check('a country at 60° is not squashed as flat as Equal Earth drew it (h/k ≥ 0.65)', s60 >= 0.65, `h/k ${s60.toFixed(3)}`);
+    check('…and one in the middle keeps its true shape (h/k within 1%)', Math.abs(hk(0, 0) - 1) <= 0.01, `h/k ${hk(0, 0).toFixed(3)}`);
+    check('the sheet is shaped like a desktop map\'s frame (π : 2)', Math.abs(P.FLAT_HALF_W / P.FLAT_HALF_H - Math.PI / 2) < 1e-9,
+        `${(P.FLAT_HALF_W / P.FLAT_HALF_H).toFixed(4)}`);
     const [xe] = P.flatXY(Math.PI, 0), [, yn] = P.flatXY(0, Math.PI / 2);
     check('the sheet is as wide and as tall as its constants say',
         Math.abs(xe - P.FLAT_HALF_W) < 1e-9 && Math.abs(yn - P.FLAT_HALF_H) < 1e-9, `${xe}, ${yn}`);
@@ -578,7 +583,7 @@ if (LD && P && T && libraries.length) {
     const { lay } = libraries[2];
     const terrain = T.buildTerrain(lay.dirs.map((u, i) => ({ id: i, u, cap: lay.caps[i] })));
     const lines = [...terrain.coasts.map(c => c.line), ...terrain.waterlines.map(w => w.line), ...terrain.territories.flatMap(t => t.loops)];
-    const homeR = Math.min((1280 * 0.94) / (2 * P.FLAT_HALF_W), (800 * 0.94) / (2 * P.FLAT_HALF_H));
+    const homeR = Math.max(1280 / (2 * P.FLAT_HALF_W), 800 / (2 * P.FLAT_HALF_H));
     const share = (R) => {
         const tol = LD.sheetTolerance(R);
         let kept = 0, all = 0;
