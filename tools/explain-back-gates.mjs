@@ -42,7 +42,7 @@
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -114,6 +114,15 @@ try {
     console.log(`  (could not bundle the block: ${String(e.stack).split('\n').slice(0, 4).join(' | ')})`);
 }
 ok('the block bundles', !!ExplainBack);
+{
+    // The marker's model call may take up to 120 s on the server: a client that
+    // gave up sooner would leave a stored answer it never saw.
+    const api = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/api.ts'), 'utf8');
+    const at = api.indexOf('explainBack: (');
+    const call = api.slice(at, api.indexOf('\n    // ', at + 1));
+    const ms = Number(/timeout:\s*(\d+)/.exec(call)?.[1] ?? 0);
+    ok('the marking request waits longer than the server\'s 120 s model call', ms > 120000, String(ms));
+}
 
 const React = require('react');
 const { createRoot } = require('react-dom/client');

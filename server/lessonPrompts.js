@@ -86,7 +86,7 @@ const insertExplainStmt = memo(`
 const explainRowStmt = memo('SELECT node_id, part_index, explanation, question, follow_ups FROM explain_backs WHERE id = ?');
 // The later markings of a part: a question answered already has its turn in
 // one of them, and a second answer to it would re-roll past the cap.
-const laterExplainStmt = memo('SELECT explanation, follow_ups FROM explain_backs WHERE node_id = ? AND part_index = ? AND id > ? AND follow_ups IS NOT NULL');
+const laterExplainStmt = memo('SELECT id, verdict, reason, question, explanation, follow_ups FROM explain_backs WHERE node_id = ? AND part_index = ? AND id > ? AND follow_ups IS NOT NULL ORDER BY id');
 
 /**
  * The pre-questions for a topic whose first part is about to be served, or
@@ -233,14 +233,25 @@ export async function markExplanation(feedItemId, explanation, reply = null) {
         const prev = explainRowStmt().get(reply.replyTo);
         if (!prev || prev.node_id !== row.node_id || prev.part_index !== partIndex) return { noMarking: true };
         const earlier = followUpsOf(prev.follow_ups);
-        const answered = () => laterExplainStmt().all(row.node_id, partIndex, reply.replyTo).some(r => r.explanation === prev.explanation
-            && JSON.stringify(followUpsOf(r.follow_ups).slice(0, earlier.length + 1).map(t => t.question))
-                === JSON.stringify([...earlier.map(t => t.question), prev.question]));
-        if (!prev.question || earlier.length >= FOLLOW_UPS_MAX || answered()) return { closed: true };
+        if (!prev.question || earlier.length >= FOLLOW_UPS_MAX) return { closed: true };
         account = prev.explanation;
         followUps = [...earlier, reply.dontKnow
             ? { question: prev.question, answer: null, dont_know: true }
             : { question: prev.question, answer: reply.text }];
+        // Already answered: the same answer again (a client that gave up
+        // waiting) gets the stored marking back; any other answer is refused.
+        const asked = (list) => JSON.stringify(list.map(t => t.question));
+        const turns = (list) => JSON.stringify(list.map(t => [t.question, t.dont_know ? null : t.answer]));
+        const answered = laterExplainStmt().all(row.node_id, partIndex, reply.replyTo)
+            .filter(r => r.explanation === prev.explanation && asked(followUpsOf(r.follow_ups).slice(0, followUps.length)) === asked(followUps));
+        const same = answered.find(r => turns(followUpsOf(r.follow_ups)) === turns(followUps));
+        if (same) {
+            return {
+                id: same.id, verdict: same.verdict, reason: same.reason ?? '',
+                question: same.question ? { text: same.question, n: followUps.length + 1, of: FOLLOW_UPS_MAX } : null,
+            };
+        }
+        if (answered.length) return { closed: true };
     }
     const ask = followUps.length < FOLLOW_UPS_MAX && !followUps.at(-1)?.dont_know;
     if (reply) {

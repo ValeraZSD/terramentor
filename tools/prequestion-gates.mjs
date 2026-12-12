@@ -358,6 +358,11 @@ try {
     let turns2 = null; try { turns2 = JSON.parse(fr2?.follow_ups ?? 'null'); } catch { /* not JSON */ }
     check('…recorded as a new row holding the whole exchange so far', fr2?.explanation === 'A shorter string changes it.'
         && Array.isArray(turns2) && turns2.length === 1 && turns2[0].question === 'But why would a shorter string swing faster?' && turns2[0].answer === 'Less string to travel along.', JSON.stringify(fr2));
+    const rowsBeforeReplay = rowsOf().length;
+    const replay = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q1.body?.id, text: 'Less string to travel along.' });
+    check('the same answer sent again (a client that timed out) gets the stored marking back, nothing new stored', replay.status === 200
+        && replay.body?.id === q2.body?.id && replay.body?.question?.text === q2.body?.question?.text && replay.body?.question?.n === 2
+        && rowsOf().length === rowsBeforeReplay, JSON.stringify({ status: replay.status, body: replay.body, rows: rowsOf().length }));
     const rowsBeforeReroll = rowsOf().length;
     const reroll = await call('POST', `/api/feed/lessons/${ids6.L1}/explain`, { replyTo: q1.body?.id, text: 'Something else.' });
     check('a question already answered takes no second answer (no re-roll past three)', reroll.status === 400 && rowsOf().length === rowsBeforeReroll, JSON.stringify({ status: reroll.status, rows: rowsOf().length }));

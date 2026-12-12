@@ -2496,6 +2496,9 @@ export const api = {
         request<ExplainMarking>(`/feed/lessons/${feedItemId}/explain`, {
             method: 'POST',
             body: JSON.stringify(reply?.dontKnow ? { replyTo: reply.replyTo, dontKnow: true } : { text, ...(reply ? { replyTo: reply.replyTo } : {}) }),
+            // The marker's model call may run 120 s; stopping sooner would
+            // leave an answer stored that this screen never saw.
+            timeout: 130000,
         }),
 
     // The cards the topic's lesson made, for the list at its end; `words` when
