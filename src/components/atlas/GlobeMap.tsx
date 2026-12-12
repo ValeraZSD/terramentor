@@ -29,7 +29,7 @@ import { GlobeKeyAction, HeldHit, globeKeyAction, pressesMap, resolveHeld, wheel
 import {
     CAP_FILL, CapEllipse, Vec3, angleBetween, capEllipse, capPoint, faceOn, project, rotate,
     tangentBasis, topicOffset, unit3, unrotate, flatXY, flatLonLat, viewOfLonLat,
-    FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON, flatScale, flatCosLat,
+    FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON, flatScale, flatScaleMax, flatCosLat, flatUnit, flatMinK,
 } from './globeProjection';
 import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuild';
 import type { City } from './globeCities';
@@ -202,7 +202,8 @@ const BASE_FILL = 0.44;
  * `fadeFull`, so the topics being visited are separate places with names, and
  * well short of `maxK`, where the next hop would be off the frame before it
  * started. `legMinK` is the furthest out a leg may pull it: the whole disc, or
- * the whole sheet.
+ * the whole sheet. The sheet's two floors are 1 only on a frame zoom 1 shows
+ * the world's whole width in; a narrower one goes out further (`flatMinK`).
  */
 interface Surface {
     minK: number; maxK: number; fadeStart: number; fadeFull: number; followK: number; legMinK: number;
@@ -386,7 +387,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** Which projection, read by callbacks that are built once. */
     const flatRef = useRef(flat);
     flatRef.current = flat;
-    const S = flat ? SHEET : GLOBE;
+    const sheet = useMemo<Surface>(() => {
+        const floor = () => {
+            const { w, h } = sizeRef.current;
+            return w > 0 && h > 0 ? flatMinK(w, Math.max(1, h - 2 * liftRef.current)) : SHEET.minK;
+        };
+        return { ...SHEET, get minK() { return floor(); }, get legMinK() { return floor(); } };
+    }, []);
+    const S = flat ? sheet : GLOBE;
     const surfaceRef = useRef(S);
     surfaceRef.current = S;
 
@@ -707,13 +715,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  one `flatXY` unit. At `k` 1 the sheet FILLS the frame, never sits in it
      *  with dark bars beside or above it: where the frame is shaped unlike the
      *  sheet, the sheet's ends are cut, and a drag sideways wraps round to
-     *  them. The sheet's minimum zoom is 1, so it never shrinks back. */
+     *  them (`flatUnit`). Only a frame narrower than the sheet may zoom out
+     *  past that, to the world's whole width (`flatMinK`). */
     const radius = useCallback(() => {
         const { w, h } = sizeRef.current;
         const k = camRef.current.k;
         if (flatRef.current) {
             const tall = Math.max(1, h - 2 * liftRef.current);
-            return Math.max(w / (2 * FLAT_HALF_W), tall / (2 * FLAT_HALF_H)) * k || 1;
+            return flatUnit(w, tall) * k || 1;
         }
         return discView(w, h, liftRef.current).side * BASE_FILL * k || 1;
     }, []);
@@ -1329,7 +1338,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const lon = Math.atan2(x1, vz);
                 if (Math.PI - Math.abs(lon) < line.reach + 0.05) return true;
                 const [x, y] = flatXY(lon, Math.asin(clamp(vy, -1, 1)));
-                const px = cx + x * R, py = cy - y * R, m = 2 * line.reach * R + 4;
+                // The sheet stretches a line's rows toward its top and bottom
+                // (`flatScaleMax`), so the margin grows with them.
+                const stretch = flatScaleMax(Math.sqrt(Math.max(0, 1 - vy * vy)));
+                const px = cx + x * R, py = cy - y * R, m = 2 * line.reach * R * stretch + 4;
                 return px > -m && px < w + m && py > -m && py < h + m;
             }
             const y1 = c[0] * sY + c[1] * cY;

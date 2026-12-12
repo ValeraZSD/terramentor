@@ -101,6 +101,26 @@ if (P) {
     const [xe] = P.flatXY(Math.PI, 0), [, yn] = P.flatXY(0, Math.PI / 2);
     check('the sheet is as wide and as tall as its constants say',
         Math.abs(xe - P.FLAT_HALF_W) < 1e-9 && Math.abs(yn - P.FLAT_HALF_H) < 1e-9, `${xe}, ${yn}`);
+    // At zoom 1 every frame is covered edge to edge; a frame narrower than the
+    // sheet (a phone, a 9:16 video) may zoom out until the world's whole width
+    // is in it, so a course spread round the world can still be framed, and a
+    // desktop window, which already shows it, stops at 1.
+    if (P.flatUnit && P.flatMinK) {
+        const covers = ([w, h]) => { const u = P.flatUnit(w, h); return 2 * P.FLAT_HALF_W * u >= w - 1e-9 && 2 * P.FLAT_HALF_H * u >= h - 1e-9; };
+        const frames = [[1920, 1000], [1280, 800], [1400, 1000], [2560, 1080], [390, 600], [1080, 1920], [768, 1024]];
+        check('at zoom 1 every frame is covered with no empty bands', frames.every(covers),
+            frames.filter(f => !covers(f)).map(f => f.join('x')).join(', ') || 'all covered');
+        const widthAtFloor = ([w, h]) => 2 * P.FLAT_HALF_W * P.flatUnit(w, h) * P.flatMinK(w, h) / w;
+        const tall = [[390, 600], [1080, 1920], [768, 1024], [730, 1864]];
+        const worst = Math.max(...tall.map(widthAtFloor));
+        check('…a frame much narrower than the sheet zooms out to the world\'s whole width', worst <= 1 + 1e-9,
+            `widest ${worst.toFixed(3)} frames`);
+        // 1570 × 1024 is the Map's area in a 1920 × 1080 window: 2% squarer
+        // than the sheet, which is no reason to let bars back in.
+        const wide = [[1920, 1000], [1280, 800], [2560, 1080], [1570, 1024], [1400, 1000]];
+        check('…and a desktop-shaped one stops at zoom 1', wide.every(f => P.flatMinK(...f) === 1),
+            wide.map(f => P.flatMinK(...f).toFixed(3)).join(', '));
+    } else check('globeProjection exports flatUnit and flatMinK', false, 'missing');
     // The sheet is a rectangle: the seam is a straight vertical edge and each
     // pole a straight horizontal one, so the map fills a window's corners.
     let bent = 0;

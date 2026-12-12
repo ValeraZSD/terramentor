@@ -171,6 +171,29 @@ export function flatScaleMax(c: number): number {
     const [k, h] = flatScale(c);
     return k > h ? k : h;
 }
+/**
+ * Screen pixels per sheet unit at zoom 1 for a frame `w` × `h`: the sheet
+ * covers the frame, with no empty bands, and where the frame is shaped unlike
+ * it the sheet's ends are cut (a drag sideways wraps round to them).
+ */
+export function flatUnit(w: number, h: number): number {
+    return Math.max(w / (2 * FLAT_HALF_W), h / (2 * FLAT_HALF_H));
+}
+/**
+ * How far out the sheet may zoom in a frame `w` × `h`: 1 where zoom 1 already
+ * shows the world's whole width (a desktop window), and on a frame narrower
+ * than the sheet (a phone held upright, a 9:16 video) the zoom at which it
+ * does, so a course spread round the world still fits, with bands above and
+ * below only for as long as the reader or the course asks for that view. A
+ * frame that zoom 1 shows at least `FLAT_CUT_KEPT` of the width of (a desktop
+ * window a little squarer than the sheet) keeps 1: a few per cent more world
+ * is not worth bars coming back.
+ */
+export const FLAT_CUT_KEPT = 0.8;
+export function flatMinK(w: number, h: number): number {
+    const whole = w / (2 * FLAT_HALF_W * flatUnit(w, h));
+    return whole < FLAT_CUT_KEPT ? whole : 1;
+}
 /** The cosine of the latitude a height on the sheet stands for. */
 export function flatCosLat(y: number): number {
     const t = clamp(y / UP, -1, 1);
