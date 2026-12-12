@@ -16,13 +16,16 @@ import type { TopicPhoto } from '../types';
 
 const HASH = /^[a-f0-9]{64}$/;
 
-/** "Photo: Ann Lee · CC BY-SA 4.0 · Wikimedia Commons", each part a link where it has one. */
+/** "Photo: Ann Lee · CC BY-SA 4.0 · Wikimedia Commons" ("Drawing:" for a drawing), each part a link where it has one. */
 export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licenceUrl' | 'sourceUrl'>;
 
 export function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     const { t } = useTranslation();
     const source = safeHref(photo.sourceUrl);
     const licence = safeHref(photo.licenceUrl);
+    // A drawing (a road sign, a symbol) is kept as the PNG the archive renders
+    // of its SVG; its file page still names the SVG.
+    const drawing = /\.svg$/i.test(photo.sourceUrl || '');
     // A press on a link opens the archive's page and nothing else: inside a
     // card it must not also turn the card.
     const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
@@ -35,7 +38,7 @@ export function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     parts.push(<span key="s">{link(source, 'Wikimedia Commons')}</span>);
     return (
         <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
-            {t("Photo:")}{' '}
+            {drawing ? t("Drawing:") : t("Photo:")}{' '}
             {parts.map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}
         </p>
     );

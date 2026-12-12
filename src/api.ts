@@ -2453,6 +2453,8 @@ export const api = {
     // Telling the course's topics apart by their photos (server/photoPractice.js).
     getPhotoPractice: (projectId: number) =>
         request<PhotoPracticeState>(`/projects/${projectId}/photo-practice`),
+    findCoursePhotos: (projectId: number) =>
+        request<PhotoPracticeState & { started: boolean }>(`/projects/${projectId}/photos/find`, { method: 'POST' }),
     drawPhotoRound: (projectId: number, size?: number) =>
         request<{ items: PhotoRoundItem[] }>(`/projects/${projectId}/photo-practice/round${size ? `?size=${size}` : ''}`),
     answerPhoto: (projectId: number, body: { photo: string; picked: string; attemptId: string }) =>
