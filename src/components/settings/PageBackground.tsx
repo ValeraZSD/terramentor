@@ -47,7 +47,8 @@ const STACK_REM = 28;
 const PHOTO_CARD_WIDTH = 320;
 
 /** What the file picker offers: the pictures the browser can redraw (HEIC
- *  where the system can open it; `prepareImage` says so where it cannot). */
+ *  where the system can open it; where it cannot, `prepareImage` returns
+ *  null and the pick is refused as a photo the app could not open). */
 const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif';
 
 /** How many cards stand on a line: four (twelve cards, three lines) where four
