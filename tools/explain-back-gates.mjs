@@ -305,6 +305,37 @@ if (ExplainBack) {
         host.remove();
     }
     {
+        // Words put back exactly as marked are the words the open question
+        // was asked about: the exchange comes back whole and answerable.
+        const { host, r, sent } = await mount([ASK1, ASK2, FINAL_WEAK]);
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        await setReply(host, 'The length.');
+        await press(host, 'Answer');
+        await setText(host, 'Something else entirely.');
+        ok('an edit mid-questions hides the question and the answered turns', !replyBox(host) && !host.textContent.includes(ASK1.question.text) && !host.textContent.includes(ASK2.question.text));
+        await setText(host, 'Heavier swings slower.');
+        ok('…putting the marked words back brings the same exchange back: turn 1 above, question 2 open', host.textContent.includes(ASK1.question.text)
+            && host.textContent.includes('The length.') && host.textContent.includes(ASK2.question.text) && host.textContent.includes('Question 2 of 3') && !!replyBox(host));
+        await setReply(host, 'Still the length.');
+        await press(host, 'Answer');
+        ok('…and the answer goes to the open question, not a stale one', JSON.stringify(sent.at(-1)) === JSON.stringify([7, 'Still the length.', { replyTo: 42 }]), JSON.stringify(sent.at(-1)));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    {
+        // "Finish now" stops the asking for those words, through an edit and back.
+        const { host, r } = await mount([ASK1]);
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        await press(host, 'Finish now');
+        await setText(host, 'Something else.');
+        await setText(host, 'Heavier swings slower.');
+        ok('after "Finish now", an edit and back keeps the finished verdict, no question reopens', !replyBox(host) && host.textContent.includes(ASK1.reason) && !host.textContent.includes('Question 1 of 3'));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    {
         const { host, r } = await mount([ASK1]);
         await setText(host, 'Heavier swings slower.');
         await press(host, 'Check my explanation');
