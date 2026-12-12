@@ -1,14 +1,17 @@
-import { useMemo, useRef, useState } from 'react';
-import { Check, PenLine, Plus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { Check, ImagePlus, Loader2, PenLine, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
+import { api } from '../../api';
 import {
     PAGE_PATTERN_IDS, PAGE_PATTERNS, DEFAULT_PATTERN_STRENGTH, MIN_PATTERN_STRENGTH,
     MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP, customCardImage, pagePatternImage, patternInk,
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
-    type PatternColour, type PatternColourMode, type PagePatternId,
+    PHOTO_LOOKS, PHOTO_LOOK_NAMES, INK_LOOKS, pagePhotoUrl,
+    type PatternColour, type PatternColourMode, type PagePatternId, type PhotoLook,
 } from '../../utils/pagePattern';
+import { isMovingPicture, prepareImage } from '../../utils/attachImage';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import ColorField, { PROJECT_COLORS } from '../ui/ColorField';
 import { useElementWidth } from '../../hooks/useElementWidth';
@@ -40,6 +43,24 @@ const PREVIEW_SCALE = 0.6;
 /** The container width, in rem, under which each control line puts its label above it. */
 const STACK_REM = 28;
 
+/** The width the cards ask your photo for: the smallest the server draws. */
+const PHOTO_CARD_WIDTH = 320;
+
+/** What the file picker offers: the pictures the browser can redraw (HEIC
+ *  where the system can open it; `prepareImage` says so where it cannot). */
+const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif';
+
+/** How many cards stand on a line: four (twelve cards, three lines) where four
+ *  keep their narrowest width, then three, then two. Fixed counts rather than
+ *  `auto-fill`, so twelve never leaves a line with one card on it, and the
+ *  arrows know the line length without measuring the cards. Before the width
+ *  is known, four. */
+function columnsFor(width: number, rootPx: number): number {
+    if (width <= 0) return 4;
+    const fits = (n: number) => width >= (n * CARD_MIN_REM + (n - 1) * GAP_REM) * rootPx;
+    return fits(4) ? 4 : fits(3) ? 3 : 2;
+}
+
 /**
  * Settings → General → Appearance → Background: which drawing fills the page
  * around a screen's content, how strongly, how large, how far apart, and in
@@ -61,11 +82,19 @@ const STACK_REM = 28;
  * default size and spacing, as they keep full strength: they show which
  * drawing, and the page behind shows the rest live.
  *
- * The last card is the learner's own design (`custom`): shapes placed by hand
- * in its editor (`BackgroundEditor`). Its card shows the design itself; an
+ * The eleventh card is the learner's own design (`custom`): shapes placed by
+ * hand in its editor (`BackgroundEditor`). Its card shows the design itself; an
  * empty one opens the editor when pressed, and a design kept stays kept while
  * another card is chosen. Size, Spacing and Colour belong to the tiles, so
  * under your design they give way to one button that opens the editor again.
+ *
+ * The twelfth is the learner's own photo (`photo`). Without one, pressing the
+ * card opens the file picker (arrowing onto it only offers Choose photo: a
+ * dialog that opens as the arrow passes would be in the way). The server keeps
+ * the photo and draws it in a look: as it is, soft, or redrawn in the page's
+ * colours as a tint or as lines, the last two in the colour the Colour switch
+ * picks. Strength is how much of it shows through the page colour, the same
+ * slider as a pattern's. The photo stays kept while another card is chosen.
  */
 export function PageBackground() {
     const { t: tr } = useTranslation();
@@ -82,6 +111,8 @@ export function PageBackground() {
     const colour = useStore(s => s.patternColour);
     const setPatternColour = useStore(s => s.setPatternColour);
     const custom = useStore(s => s.patternCustom);
+    const photo = useStore(s => s.patternPhoto);
+    const setPatternPhoto = useStore(s => s.setPatternPhoto);
     const [editing, setEditing] = useState(false);
     // Higher contrast draws no pattern (store.ts), so the choice is kept but
     // the strength has nothing to act on: say why instead. A contrast that
@@ -99,25 +130,125 @@ export function PageBackground() {
             : pagePatternImage(id, theme, tint, PREVIEW_STRENGTH, undefined, undefined, colour, rootPx * PREVIEW_SCALE)])),
         [theme, tint, colour, rootPx, custom],
     );
+    // A colour being dragged keeps the photo's cards in the colour the page
+    // is drawn in until it rests, as the page does (store.ts PHOTO_INK_REST_MS).
+    const photoInk = useStore(s => s.photoInkHeld) ?? colour;
+    /** Your photo in a look, as a card's picture: drawn the way the page draws it. */
+    const photoPicture = (look = photo.look): CSSProperties | undefined => {
+        const url = pagePhotoUrl({ ...photo, look }, theme, tint, photoInk, PHOTO_CARD_WIDTH);
+        return url ? { backgroundImage: `url("${url}")`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' } : undefined;
+    };
     // A gradient and your design are one picture the card's size, not a tile.
     const whole = (id: PagePatternId) => id === 'custom' || colour.mode === 'gradient';
     const cardSize = (id: PagePatternId) => (whole(id) ? '100% 100%' : `${20 * PREVIEW_SCALE}rem ${20 * PREVIEW_SCALE}rem`);
+    const cardPicture = (id: PagePatternId): CSSProperties | undefined => {
+        if (id === 'photo') return photoPicture();
+        const image = images.get(id);
+        // The drawing fills the card to its edges, at three fifths of its page
+        // size, so a card this small still holds several shapes. A gradient and
+        // your design span the whole card.
+        return image ? { backgroundImage: image, backgroundSize: cardSize(id), backgroundPosition: 'center', backgroundRepeat: whole(id) ? 'no-repeat' : 'repeat' } : undefined;
+    };
     const emptyDesign = custom.marks.length === 0;
-    const choose = (id: PagePatternId) => {
-        void setPagePattern(id);
-        // Pressing an empty design means making one: the editor opens on it.
-        if (id === 'custom' && emptyDesign) setEditing(true);
+    const noPhoto = !photo.id;
+
+    // Your photo: picked, redrawn here (no byte of the file it came from is
+    // kept), sent, and named in the setting; the one it replaces is removed
+    // once the new one is saved. The card is already chosen when the picker
+    // opens, so a pick never pulls the page back from a card chosen meanwhile;
+    // a picker closed with no file, or a pick that brings no photo (refused,
+    // unreadable, failed to send), puts back the card chosen before the press.
+    const fileRef = useRef<HTMLInputElement>(null);
+    const [uploading, setUploading] = useState(false);
+    const [photoError, setPhotoError] = useState('');
+    const chosenBeforePick = useRef<PagePatternId | null>(null);
+    const pickPhoto = (backOnCancel: PagePatternId | null = null) => {
+        chosenBeforePick.current = backOnCancel;
+        fileRef.current?.click();
+    };
+    /** Back to `back`, only while nothing else was chosen meanwhile and no photo came. */
+    const putBack = (back: PagePatternId | null) => {
+        const s = useStore.getState();
+        if (back && back !== 'photo' && s.pagePattern === 'photo' && !s.patternPhoto.id) void s.setPagePattern(back);
+    };
+    useEffect(() => {
+        const input = fileRef.current;
+        if (!input) return;
+        const onCancel = () => {
+            const back = chosenBeforePick.current;
+            chosenBeforePick.current = null;
+            putBack(back);
+        };
+        input.addEventListener('cancel', onCancel);
+        return () => input.removeEventListener('cancel', onCancel);
+        // putBack reads the store when it runs, so the first render's is as good as any.
+    }, []);
+    const takePhoto = async (file: File | undefined, back: PagePatternId | null) => {
+        if (!file) return putBack(back);
+        setPhotoError('');
+        setUploading(true);
+        try {
+            // A redraw keeps a moving picture's first frame only, a still the
+            // learner did not choose: refused here, as the server refuses one.
+            if (isMovingPicture(new Uint8Array(await file.arrayBuffer()))) {
+                setPhotoError(tr("This picture moves. Use a still photo."));
+                return putBack(back);
+            }
+            const ready = await prepareImage(file, { maxEdge: 2560, always: true });
+            if (!ready) {
+                setPhotoError(tr("The app could not open this photo. Use a JPEG, PNG or WebP photo."));
+                return putBack(back);
+            }
+            const { id } = await api.uploadPagePhoto(ready.blob, ready.name);
+            const before = useStore.getState().patternPhoto;
+            await setPatternPhoto({ id, look: before.look });
+            // A save that failed put the old photo back: keep it then.
+            if (before.id && before.id !== id && useStore.getState().patternPhoto.id === id) {
+                void api.removePagePhoto(before.id).catch(() => { /* the next upload's prune takes it */ });
+            }
+        } catch (err) {
+            setPhotoError(err instanceof Error ? err.message : String(err));
+            putBack(back);
+        } finally {
+            setUploading(false);
+        }
+    };
+    // Remove takes away the controls it stands in: the focus goes to the card
+    // now chosen, not to the top of the page.
+    const focusChosen = useRef(false);
+    useEffect(() => {
+        if (!focusChosen.current) return;
+        focusChosen.current = false;
+        gridRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
+    }, [chosen]);
+    const removePhoto = async () => {
+        const id = photo.id;
+        setPhotoError('');
+        focusChosen.current = true;
+        await setPagePattern('none');
+        await setPatternPhoto({ id: '', look: photo.look });
+        if (!useStore.getState().patternPhoto.id) void api.removePagePhoto(id).catch(() => { /* pruned with the next upload */ });
     };
 
-    // One choice of ten is a radio group, one stop on the tab path, moved
+    // An arrow only moves the choice: no editor or file picker opens as it passes.
+    const select = (id: PagePatternId) => {
+        if (id !== chosen) setPhotoError('');
+        void setPagePattern(id);
+    };
+    const choose = (id: PagePatternId) => {
+        select(id);
+        // Pressing an empty design means making one: the editor opens on it.
+        if (id === 'custom' && emptyDesign) setEditing(true);
+        // Pressing the photo card without a photo means choosing one.
+        if (id === 'photo' && noPhoto && !uploading) pickPhoto(chosen);
+    };
+
+    // One choice of twelve is a radio group, one stop on the tab path, moved
     // through with the arrows like the colour swatches above it. Up and Down
-    // move a row, so the hook needs the row length the grid actually drew:
-    // the same arithmetic as `auto-fill` on the grid's own width.
+    // move a line, so the hook gets the line length the grid draws.
     const gridRef = useRef<HTMLDivElement>(null);
     const width = useElementWidth(gridRef);
-    const columns = width > 0
-        ? Math.max(1, Math.floor((width + GAP_REM * rootPx) / ((CARD_MIN_REM + GAP_REM) * rootPx)))
-        : 1;
+    const columns = columnsFor(width, rootPx);
     // Under this width a label and its control no longer fit one line in
     // German or Russian, so each label goes above its control.
     const stacked = width > 0 && width < STACK_REM * rootPx;
@@ -125,63 +256,61 @@ export function PageBackground() {
         count: PAGE_PATTERN_IDS.length,
         index: PAGE_PATTERN_IDS.indexOf(chosen),
         columns,
-        onSelect: i => void setPagePattern(PAGE_PATTERN_IDS[i]),
+        onSelect: i => select(PAGE_PATTERN_IDS[i]),
     });
 
+    const isPhoto = chosen === 'photo';
+    const isTile = chosen !== 'custom' && !isPhoto;
+    // Colour is the drawing's: a tile's, or the ink a tinted or lined photo is drawn in.
+    const showColour = isTile || (isPhoto && INK_LOOKS.includes(photo.look));
+    const colourLabel = isPhoto ? tr("Photo colour") : tr("Pattern colour");
+
     return (
-        <div className="space-y-3">
-            {/* Cards keep a width a name fits in, and as many sit on a line as
-                the card holding them has room for (its width, not the window's). */}
+        // Relative: the hidden file input is placed inside this block, never
+        // below the end of the scrolling page (it made the window scroll).
+        <div className="relative space-y-3">
+            {/* As many cards on a line as the card holding them has room for
+                (its width, not the window's): four, three or two. */}
             <div
                 ref={gridRef}
                 role="radiogroup"
                 aria-label={tr("Background")}
                 className="grid"
-                style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_MIN_REM}rem, 1fr))`, gap: `${GAP_REM}rem` }}
+                style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: `${GAP_REM}rem` }}
             >
-                {PAGE_PATTERN_IDS.map((id, i) => {
-                    const selected = chosen === id;
-                    const image = images.get(id);
-                    return (
-                        <button
-                            key={id}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            onClick={() => choose(id)}
-                            {...itemProps(i)}
-                            className={cx(
-                                'relative flex min-h-[5.5rem] items-end p-1.5 text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900',
-                                FOCUS_RING,
-                                selected
-                                    ? 'border-accent-fg ring-2 ring-accent-fg/30'
-                                    // An empty design is a card still to be made: its edge is dashed.
-                                    : cx(id === 'custom' && emptyDesign && 'border-dashed', 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600'),
-                            )}
-                            // The drawing fills the card to its edges, at three fifths
-                            // of its page size, so a card this small still holds
-                            // several shapes. A gradient and your design span the whole card.
-                            style={image ? { backgroundImage: image, backgroundSize: cardSize(id), backgroundPosition: 'center', backgroundRepeat: whole(id) ? 'no-repeat' : 'repeat' } : undefined}
-                        >
-                            {id === 'custom' && emptyDesign && (
-                                <Plus aria-hidden="true" className="absolute inset-0 m-auto h-6 w-6 -translate-y-2 text-slate-400 dark:text-slate-500" />
-                            )}
-                            {/* The name and the tick sit on solid labels, so they
-                                read on any drawing at any strength. The tick takes
-                                the top corner, so choosing a card never squeezes
-                                its name onto two lines. */}
-                            <span className="min-w-0 rounded-md bg-white dark:bg-slate-800 px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-slate-900 dark:text-slate-50 shadow-sm">
-                                {id === 'none' ? tr("No pattern") : id === 'custom' ? tr("Your design") : tr(PAGE_PATTERNS[id].label)}
-                            </span>
-                            {selected && (
-                                <span aria-hidden="true" className="absolute top-1.5 end-1.5 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
-                                    <Check className="w-3.5 h-3.5 text-accent-fg" />
-                                </span>
-                            )}
-                        </button>
-                    );
-                })}
+                {PAGE_PATTERN_IDS.map((id, i) => (
+                    <PictureCard
+                        key={id}
+                        {...itemProps(i)}
+                        selected={chosen === id}
+                        onClick={() => choose(id)}
+                        className="min-h-[5.5rem]"
+                        picture={cardPicture(id)}
+                        name={id === 'none' ? tr("No pattern") : id === 'custom' ? tr("Your design") : id === 'photo' ? tr("Your photo") : tr(PAGE_PATTERNS[id].label)}
+                        // An empty design or photo is a card still to be made: its edge is dashed.
+                        empty={(id === 'custom' && emptyDesign) || (id === 'photo' && noPhoto)}
+                        icon={id === 'custom' && emptyDesign ? <Plus className="h-6 w-6" /> : id === 'photo' && noPhoto ? <ImagePlus className="h-6 w-6" /> : undefined}
+                        busy={id === 'photo' && uploading}
+                    />
+                ))}
             </div>
+            <input
+                ref={fileRef}
+                type="file"
+                accept={PHOTO_ACCEPT}
+                className="sr-only"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={e => {
+                    const file = e.target.files?.[0];
+                    const back = chosenBeforePick.current;
+                    chosenBeforePick.current = null;
+                    // The same file picked again is a change too.
+                    e.target.value = '';
+                    void takePhoto(file, back);
+                }}
+            />
+            {photoError && <p role="alert" className="px-0.5 text-sm text-red-700 dark:text-red-400">{photoError}</p>}
             {chosen !== 'none' && contrastMore && (
                 <SettingNote className="px-0.5">{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
             )}
@@ -190,15 +319,30 @@ export function PageBackground() {
                 // edge; on a narrow container each label sits above its control
                 // instead, which then has the whole width.
                 <div className={stacked ? 'space-y-3 px-0.5' : 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 px-0.5'}>
-                    <SliderLine
-                        stacked={stacked}
-                        name={tr("Strength")}
-                        label={tr("Pattern strength")}
-                        min={MIN_PATTERN_STRENGTH} max={MAX_PATTERN_STRENGTH} step={PATTERN_STRENGTH_STEP}
-                        value={strength} fallback={DEFAULT_PATTERN_STRENGTH}
-                        onChange={v => void setPatternStrength(v)}
-                        resetLabel={tr("Reset pattern strength to {{value}}", { value: DEFAULT_PATTERN_STRENGTH })}
-                    />
+                    {isPhoto && !noPhoto && (
+                        <div className={stacked ? 'space-y-1' : 'contents'}>
+                            <span aria-hidden="true" className={LABEL}>{tr("Look")}</span>
+                            <PhotoLooks
+                                chosen={photo.look}
+                                onChoose={look => void setPatternPhoto({ ...photo, look })}
+                                picture={photoPicture}
+                                rootPx={rootPx}
+                            />
+                        </div>
+                    )}
+                    {!(isPhoto && noPhoto) && (
+                        <SliderLine
+                            stacked={stacked}
+                            name={tr("Strength")}
+                            label={isPhoto ? tr("Photo strength") : tr("Pattern strength")}
+                            min={MIN_PATTERN_STRENGTH} max={MAX_PATTERN_STRENGTH} step={PATTERN_STRENGTH_STEP}
+                            value={strength} fallback={DEFAULT_PATTERN_STRENGTH}
+                            onChange={v => void setPatternStrength(v)}
+                            resetLabel={isPhoto
+                                ? tr("Reset photo strength to {{value}}", { value: DEFAULT_PATTERN_STRENGTH })
+                                : tr("Reset pattern strength to {{value}}", { value: DEFAULT_PATTERN_STRENGTH })}
+                        />
+                    )}
                     {chosen === 'custom' && (
                         // Your design has no size, spacing or colour of its own
                         // to set here: each shape carries them, in the editor.
@@ -211,7 +355,7 @@ export function PageBackground() {
                             </div>
                         </div>
                     )}
-                    {chosen !== 'custom' && <>
+                    {isTile && <>
                     <SliderLine
                         stacked={stacked}
                         name={tr("Size")}
@@ -230,10 +374,12 @@ export function PageBackground() {
                         onChange={v => void setPatternSpacing(v)}
                         resetLabel={tr("Reset pattern spacing to {{value}}", { value: DEFAULT_PATTERN_SPACING })}
                     />
+                    </>}
+                    {showColour && <>
                     <div className={stacked ? 'space-y-1' : 'contents'}>
                         <span aria-hidden="true" className={LABEL}>{tr("Colour")}</span>
                         <SegmentedControl<PatternColourMode>
-                            label={tr("Pattern colour")}
+                            label={colourLabel}
                             value={colour.mode}
                             onChange={mode => void setPatternColour({ ...colour, mode })}
                             options={[
@@ -247,7 +393,7 @@ export function PageBackground() {
                         />
                     </div>
                     {colour.mode === 'solid' && (
-                        <div className={stacked ? '' : 'col-span-2'} role="group" aria-label={tr("Pattern colour")}>
+                        <div className={stacked ? '' : 'col-span-2'} role="group" aria-label={colourLabel}>
                             <ColorField
                                 value={colour.solid}
                                 onChange={hex => void setPatternColour({ ...colour, solid: hex })}
@@ -261,10 +407,127 @@ export function PageBackground() {
                         </div>
                     )}
                     </>}
+                    {isPhoto && (
+                        // Without a photo, choosing one is all there is to do;
+                        // with one, another in its place or none.
+                        <div className={stacked ? 'space-y-1' : 'contents'}>
+                            <span aria-hidden="true" className={LABEL}>{tr("Photo")}</span>
+                            <div className="flex flex-wrap gap-2">
+                                <Button variant="neutral" busy={uploading} icon={<ImagePlus className="h-4 w-4" aria-hidden="true" />} onClick={() => pickPhoto()}>
+                                    {noPhoto ? tr("Choose photo") : tr("Change photo")}
+                                </Button>
+                                {!noPhoto && (
+                                    <Button variant="neutral" disabled={uploading} icon={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void removePhoto()}>
+                                        {tr("Remove photo")}
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
             {editing && <BackgroundEditor onClose={() => setEditing(false)} />}
         </div>
+    );
+}
+
+/**
+ * Your photo's looks: four cards of the photo itself, on one line where four
+ * fit, else two by two. Its own component because it appears only once there
+ * is a photo, and the width is measured from the moment it is there.
+ */
+function PhotoLooks({ chosen, onChoose, picture, rootPx }: {
+    chosen: PhotoLook;
+    onChoose: (look: PhotoLook) => void;
+    picture: (look: PhotoLook) => CSSProperties | undefined;
+    rootPx: number;
+}) {
+    const { t: tr } = useTranslation();
+    const ref = useRef<HTMLDivElement>(null);
+    const columns = columnsFor(useElementWidth(ref), rootPx) === 4 ? 4 : 2;
+    const { itemProps } = useRovingGrid({
+        count: PHOTO_LOOKS.length,
+        index: PHOTO_LOOKS.indexOf(chosen),
+        columns,
+        onSelect: i => onChoose(PHOTO_LOOKS[i]),
+    });
+    return (
+        <div
+            ref={ref}
+            role="radiogroup"
+            aria-label={tr("Photo look")}
+            className="grid"
+            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: `${GAP_REM}rem` }}
+        >
+            {PHOTO_LOOKS.map((look, i) => (
+                <PictureCard
+                    key={look}
+                    {...itemProps(i)}
+                    selected={chosen === look}
+                    onClick={() => onChoose(look)}
+                    className="min-h-[4.5rem]"
+                    picture={picture(look)}
+                    name={tr(PHOTO_LOOK_NAMES[look])}
+                />
+            ))}
+        </div>
+    );
+}
+
+/**
+ * One card of a picture to choose, as a radio: the pattern cards and your
+ * photo's looks. A piece of the page as it would look, its name on a solid
+ * label at the foot and a tick in the top corner when chosen, so both read on
+ * any drawing or photo at any strength. The tick takes the top corner, so
+ * choosing a card never squeezes its name onto two lines.
+ */
+function PictureCard({ selected, name, picture, empty = false, icon, busy = false, className, ref, ...rest }: {
+    selected: boolean;
+    name: string;
+    picture?: CSSProperties;
+    /** A card still to be made (an empty design, no photo yet): a dashed edge. */
+    empty?: boolean;
+    /** Drawn in the middle of an empty card: what pressing it makes. */
+    icon?: ReactNode;
+    /** Its picture is on its way (a photo being sent): a spinner in the middle. */
+    busy?: boolean;
+    className?: string;
+    ref?: Ref<HTMLButtonElement>;
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className' | 'style' | 'role' | 'type' | 'name'>) {
+    return (
+        <button
+            ref={ref}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            aria-busy={busy || undefined}
+            {...rest}
+            className={cx(
+                'relative flex items-end p-1.5 text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900',
+                FOCUS_RING,
+                selected
+                    ? 'border-accent-fg ring-2 ring-accent-fg/30'
+                    : cx(empty && 'border-dashed', 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600'),
+                className,
+            )}
+            style={picture}
+        >
+            {busy ? (
+                <span aria-hidden="true" className="absolute inset-0 m-auto h-fit w-fit -translate-y-2 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
+                    <Loader2 className="h-5 w-5 animate-spin text-slate-500 dark:text-slate-300" />
+                </span>
+            ) : icon && (
+                <span aria-hidden="true" className="absolute inset-0 m-auto h-6 w-6 -translate-y-2 text-slate-400 dark:text-slate-500">{icon}</span>
+            )}
+            <span className="min-w-0 rounded-md bg-white dark:bg-slate-800 px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-slate-900 dark:text-slate-50 shadow-sm">
+                {name}
+            </span>
+            {selected && (
+                <span aria-hidden="true" className="absolute top-1.5 end-1.5 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
+                    <Check className="w-3.5 h-3.5 text-accent-fg" />
+                </span>
+            )}
+        </button>
     );
 }
 

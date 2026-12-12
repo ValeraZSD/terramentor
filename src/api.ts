@@ -1034,6 +1034,22 @@ export const api = {
     /** `keepalive`: a write sent as the page goes away outlives the page. */
     setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
 
+    /** Your photo behind the page (Settings → Appearance → Background), sent
+     *  already redrawn (`prepareImage`). Resolves with the id the setting
+     *  names it by; rejects with the server's reason in the interface language. */
+    uploadPagePhoto: async (photo: Blob, name: string): Promise<{ id: string; width: number; height: number }> => {
+        const form = new FormData();
+        form.append('photo', photo, name);
+        const res = await apiFetch(`${BASE}/page-photo`, { method: 'POST', body: form });
+        if (!res.ok) {
+            let msg = `Upload failed: ${res.status}`;
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
+            throw new Error(msg);
+        }
+        return res.json();
+    },
+    removePagePhoto: (id: string) => request<{ removed: boolean }>(`/page-photo/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
     // Auth (single-user gate)
     // VISUAL FEEDBACK — the learner's own record of a drawing that came out
     // wrong. Written to a local JSONL file and never sent anywhere; the point
