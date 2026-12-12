@@ -103,7 +103,8 @@ Every two weeks or so a course offers a look back: ten questions from across it,
 miss comes back as a question the next day you study. In the weeks before an exam whose date cannot
 move, or one you have described, the offer is a full mock exam: the course's own questions on
 screen, or a past paper you add, with an exam clock if you want one.
-Anki decks come in with their media and review history and go back out as `.apkg`.
+Anki decks come in with their media and review history and go back out as `.apkg`, with the
+interval and due date each card has earned.
 
 ![A flashcard review: the seven base SI units, with four rating buttons and the next interval on each.](docs/screenshots/remember.webp)
 
@@ -197,6 +198,9 @@ says how that is tested, gives the status of each criterion, and how to report a
 it for your account instead (no administrator) and opens course files by double-click. The launcher
 is unsigned, so Windows asks once (*More info → Run anyway*). On a Mac, drag `Terramentor.app` into Applications first; if macOS
 blocks it the first time, open *System Settings*, then *Privacy & Security*, and press *Open Anyway*.
+Every release lists the SHA-256 hash of each file in `SHA256SUMS`, so you can check a download
+before you open it: `certutil -hashfile <file> SHA256` on Windows, `shasum -a 256 <file>` on a Mac,
+`sha256sum <file>` on Linux.
 
 **Docker:**
 
