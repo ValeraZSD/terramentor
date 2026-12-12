@@ -21,7 +21,19 @@
 //   7. a verdict that lands after the block is gone is dropped;
 //   8. focus moves back to the text only after a KEYBOARD check whose button
 //      went away, never after a tap (a phone would raise its keyboard);
-//   9. a failed check keeps the words; a whitespace edit is not a rewrite.
+//   9. a failed check keeps the words; a whitespace edit is not a rewrite;
+//  10. weak with a question back: the question under "Question 1 of 3" over a
+//      reply box; the row is a quiet "Finish now" and ONE more button, "I
+//      don't know" while the reply is empty, "Answer" (filled) once it is not
+//      (the placement test's pair); no verdict reason yet, which would give
+//      the gap away; the part's own button hears "asking" and stays quiet;
+//  11. an answer goes back with the row it answers; the next question counts
+//      on, the answered one stays above it; the last answer gets the verdict;
+//  12. "I don't know" sends no typed words and ends the questions on the
+//      verdict and what the part says; "Finish now" asks nothing and shows
+//      the verdict as it stands; a failed answer keeps its words;
+//  13. rewriting the explanation mid-questions folds the exchange away and
+//      offers "Check again", as any rewrite does.
 //
 // Mounted under StrictMode, as the app runs. Check 5 and the failure checks pass
 // on the component before this design too: they guard against overcorrecting.
@@ -136,17 +148,32 @@ const press = async (host, label, { keyboard = false } = {}) => {
 async function mount(answers, marker) {
     const heard = [];
     const queue = [...answers];
-    globalThis.__api = { explainBack: marker ?? (() => Promise.resolve(queue.shift())) };
+    const sent = [];
+    globalThis.__api = { explainBack: (...args) => { sent.push(args); return (marker ?? (() => Promise.resolve(queue.shift())))(...args); } };
     const host = document.createElement('div');
     document.body.appendChild(host);
     const r = createRoot(host);
     await act(() => r.render(h(React.StrictMode, null, h(ExplainBack, { feedItemId: 7, onReread() { }, onVerdict: v => heard.push(v) }))));
     host.querySelector('details').open = true;
-    return { host, r, heard };
+    return { host, r, heard, sent };
 }
 const WEAK = { verdict: 'weak', reason: 'Mass does not set the period.' };
 const GOOD = { verdict: 'good', reason: 'Length sets it.' };
 const UNSURE = { verdict: 'unsure', reason: '' };
+const ASK = (id, n, text) => ({ id, verdict: 'weak', reason: 'The part says the length sets it.', question: { text, n, of: 3 } });
+const ASK1 = ASK(41, 1, 'But why would a heavier bob not swing slower?');
+const ASK2 = ASK(42, 2, 'But what does set how long one swing takes?');
+const ASK3 = ASK(43, 3, 'But what happens to the swing if the string is shorter?');
+const FINAL_GOOD = { id: 44, verdict: 'good', reason: 'You have it now: the length sets the period.', question: null };
+const FINAL_WEAK = { id: 45, verdict: 'weak', reason: 'The part says the mass plays no part: only the length sets the period.', question: null };
+/** The reply box under a question, when there is one. */
+const replyBox = (host) => host.querySelectorAll('textarea')[1] ?? null;
+const setReply = async (host, value) => {
+    const box = replyBox(host);
+    if (!box) return;
+    const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    await act(async () => { set.call(box, value); box.dispatchEvent(new window.Event('input', { bubbles: true })); });
+};
 
 if (ExplainBack) {
     {
@@ -220,6 +247,82 @@ if (ExplainBack) {
         await act(async () => { resolveLate(WEAK); });
         await settle();
         ok('a verdict after the block is gone is dropped', JSON.stringify(heard) === '[null,null]', JSON.stringify(heard));
+        host.remove();
+    }
+    {
+        const { host, r, heard, sent } = await mount([ASK1, ASK2, ASK3, FINAL_GOOD]);
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        ok('weak with a question: the question shows, counted 1 of 3', host.textContent.includes(ASK1.question.text) && host.textContent.includes('Question 1 of 3'), host.textContent.slice(0, 300));
+        ok('…over a reply box of its own', !!replyBox(host) && !replyBox(host).disabled);
+        ok('…the row is a quiet "Finish now" and "I don\'t know", nothing filled', JSON.stringify(buttons(host)) === '["Finish now","I don\'t know"]', JSON.stringify(buttons(host)));
+        ok('…no reason yet (it would give the gap away), no rewrite line', !host.textContent.includes(ASK1.reason) && !host.textContent.includes('Change your words'));
+        ok('…the question is in the live region, so it is read out', !![...host.querySelectorAll('[aria-live] p')].find(p => p.textContent === ASK1.question.text));
+        ok('…and the part\'s own button hears "asking"', heard.at(-1) === 'asking', JSON.stringify(heard));
+        await setReply(host, 'Mass does not matter.');
+        ok('a typed reply: "Answer" filled takes the place of "I don\'t know"', JSON.stringify(buttons(host)) === '["Finish now","Answer*"]', JSON.stringify(buttons(host)));
+        await press(host, 'Answer');
+        ok('the answer goes back with the row it answers', JSON.stringify(sent.at(-1)) === JSON.stringify([7, 'Mass does not matter.', { replyTo: 41 }]), JSON.stringify(sent.at(-1)));
+        ok('the next question counts on: 2 of 3', host.textContent.includes(ASK2.question.text) && host.textContent.includes('Question 2 of 3'));
+        ok('…the answered question and its answer stay above it', host.textContent.includes(ASK1.question.text) && host.textContent.includes('Mass does not matter.'));
+        ok('…and the reply box is empty again', replyBox(host)?.value === '', replyBox(host)?.value);
+        await setReply(host, 'The length.');
+        await press(host, 'Answer', { keyboard: true });
+        ok('a keyboard answer puts focus in the next reply box', document.activeElement === replyBox(host), document.activeElement?.tagName);
+        ok('the third question is 3 of 3', host.textContent.includes('Question 3 of 3'));
+        await setReply(host, 'It swings faster.');
+        await press(host, 'Answer');
+        ok('the last answer gets the verdict on the whole exchange, no question, no box', host.textContent.includes('You have the main idea') && host.textContent.includes(FINAL_GOOD.reason) && !replyBox(host), host.textContent.slice(-300));
+        ok('…and no button: a pass on unchanged words', buttons(host).length === 0, JSON.stringify(buttons(host)));
+        ok('the parent heard asking each turn, then good', JSON.stringify(heard.slice(1)) === '["asking","asking","asking","good"]', JSON.stringify(heard));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    {
+        const { host, r, sent } = await mount([ASK1, FINAL_WEAK]);
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        await press(host, "I don't know");
+        ok('"I don\'t know" sends no typed words', JSON.stringify(sent.at(-1)) === JSON.stringify([7, '', { replyTo: 41, dontKnow: true }]), JSON.stringify(sent.at(-1)));
+        ok('…and ends the questions on the verdict and what the part says', host.textContent.includes('Not there yet') && host.textContent.includes(FINAL_WEAK.reason) && !replyBox(host));
+        ok('…the gap stays in the exchange as "I don\'t know"', host.textContent.includes(ASK1.question.text) && [...host.querySelectorAll('li p')].some(p => p.textContent === "I don't know"));
+        ok('…with "Read the part again" as the way back', JSON.stringify(buttons(host)) === '["Read the part again"]', JSON.stringify(buttons(host)));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    {
+        const { host, r, sent, heard } = await mount([ASK1]);
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        const calls = sent.length;
+        await press(host, 'Finish now');
+        ok('"Finish now" asks the marker nothing', sent.length === calls, String(sent.length));
+        ok('…and shows the verdict as it stands, with its reason', host.textContent.includes('Not there yet') && host.textContent.includes(ASK1.reason) && !replyBox(host) && !host.textContent.includes('Question 1 of 3'));
+        ok('…the weak step as usual', JSON.stringify(buttons(host)) === '["Read the part again"]', JSON.stringify(buttons(host)));
+        ok('…and the part\'s button hears weak', heard.at(-1) === 'weak', JSON.stringify(heard));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    {
+        let n = 0;
+        const { host, r } = await mount([], () => (++n === 1 ? Promise.resolve(ASK1) : Promise.reject(new Error('offline'))));
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        await setReply(host, 'Mass does not matter.');
+        await press(host, 'Answer');
+        ok('a failed answer keeps its words and the question, and says so', replyBox(host)?.value === 'Mass does not matter.' && host.textContent.includes(ASK1.question.text) && /Your text is kept/.test(host.textContent));
+        ok('…with "Answer" still there to try again', JSON.stringify(buttons(host)) === '["Finish now","Answer*"]', JSON.stringify(buttons(host)));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    {
+        const { host, r } = await mount([ASK1]);
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        await setText(host, 'The length sets the period.');
+        ok('rewriting mid-questions folds the exchange away', !replyBox(host) && !host.textContent.includes(ASK1.question.text) && host.textContent.includes('Before your edit: Not there yet'), host.textContent.slice(0, 300));
+        ok('…and offers "Check again", filled', JSON.stringify(buttons(host)) === '["Check again*"]', JSON.stringify(buttons(host)));
+        await act(() => r.unmount());
         host.remove();
     }
 }

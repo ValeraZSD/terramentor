@@ -1142,6 +1142,16 @@ export interface PhotoVerdict {
     duplicate?: boolean;
 }
 
+/** One marking of an explain-back (`markExplanation`, server/lessonPrompts.js):
+ *  the verdict, why, and on a weak or unclear account maybe ONE question back,
+ *  the `n`th of at most `of`. `id` is the marking an answer replies to. */
+export interface ExplainMarking {
+    id: number;
+    verdict: 'good' | 'weak' | 'unsure';
+    reason: string;
+    question: { text: string; n: number; of: number } | null;
+}
+
 /** A lesson part already read (`readLessonParts`, server/feed.js); the text
  *  comes only from `/feed/nodes/:id/read-parts`. */
 export interface FeedReadPart {
