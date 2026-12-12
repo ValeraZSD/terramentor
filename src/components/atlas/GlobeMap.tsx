@@ -1117,6 +1117,18 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // Zooming the sheet out straightens it: the tip a close view allowed is
         // taken back as the zoom falls (`sheetPitch`).
         if (flatRef.current) cam.pitch = pitchAt(cam.pitch, cam.k);
+        // The sheet's floor follows the frame (`flatMinK`): a phone turned on
+        // its side, or the player's strip rising, can lift it above a zoom the
+        // reader chose on a narrower frame, and a zoom left under it would draw
+        // the sheet as an island with bands on every side.
+        if (flatRef.current) {
+            const floor = surfaceRef.current.minK;
+            if (cam.k < floor - 1e-9) {
+                cam.k = floor;
+                camVelRef.current = { ...camVelRef.current, lk: 0 };
+                followLkRef.current = 0;
+            }
+        }
 
         // While a course is traced the disc rises into the box above the
         // player's strip (`framing.ts`), eased so the planet slides up as the

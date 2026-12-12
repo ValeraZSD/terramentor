@@ -112,9 +112,17 @@ if (P) {
             frames.filter(f => !covers(f)).map(f => f.join('x')).join(', ') || 'all covered');
         const widthAtFloor = ([w, h]) => 2 * P.FLAT_HALF_W * P.flatUnit(w, h) * P.flatMinK(w, h) / w;
         const tall = [[390, 600], [1080, 1920], [768, 1024], [730, 1864]];
-        const worst = Math.max(...tall.map(widthAtFloor));
-        check('…a frame much narrower than the sheet zooms out to the world\'s whole width', worst <= 1 + 1e-9,
-            `widest ${worst.toFixed(3)} frames`);
+        // Exactly the whole width: not past it (bands beside the sheet), not
+        // short of it (still cut).
+        const off = Math.max(...tall.map(f => Math.abs(widthAtFloor(f) - 1)));
+        check('…a frame much narrower than the sheet zooms out to exactly the world\'s whole width',
+            off < 1e-9 && tall.every(f => P.flatMinK(...f) < 1), `off by ${off.toExponential(1)} frames`);
+        // Either side of the cut-off: zoom 1 showing 79% of the width zooms
+        // out, showing 81% does not (a = share · π/2 where the height binds).
+        const near = (share) => [Math.round(1000 * share * Math.PI / 2), 1000];
+        check('…the cut-off falls where it says (79% shown zooms out, 81% stops)',
+            P.flatMinK(...near(0.79)) < 1 && P.flatMinK(...near(0.81)) === 1,
+            `${P.flatMinK(...near(0.79)).toFixed(3)}, ${P.flatMinK(...near(0.81)).toFixed(3)}`);
         // 1570 × 1024 is the Map's area in a 1920 × 1080 window: 2% squarer
         // than the sheet, which is no reason to let bars back in.
         const wide = [[1920, 1000], [1280, 800], [2560, 1080], [1570, 1024], [1400, 1000]];
