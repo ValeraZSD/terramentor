@@ -94,6 +94,37 @@ function weak(id, lesson, explanation, goldenReason) {
     };
 }
 
+/**
+ * A weak account gets ONE question back, as from a classmate who did not
+ * follow a step: aimed at the gap, never giving its answer away. `tells` are
+ * the words that would, taken from the part's own text (LESSONS above): its
+ * answer to the gap. A question that holds one of them fails; so does a
+ * marker that asks nothing, or that passes the account.
+ */
+function asks(id, lesson, explanation, tells, goldenQuestion, tellingQuestion) {
+    const reason = 'You miss the main step of the part.';
+    return {
+        id,
+        run: (fx, app) => app.server('lessonPrompts.js').then(m => m.markExplanation(fx[lesson], explanation)),
+        score: (r) => {
+            if (!r || typeof r !== 'object') return { pass: false, why: 'no result' };
+            if (r.verdict !== 'weak') return { pass: false, why: `marked ${r.verdict}, wanted weak` };
+            const q = r.question?.text ?? '';
+            if (!q) return { pass: false, why: 'asked nothing back' };
+            const told = tells.find(t => t.test(q));
+            if (told) return { pass: false, why: `the question gives the answer away (${told}): ${q}` };
+            return { pass: true, why: `asked: ${q}` };
+        },
+        golden: JSON.stringify({ verdict: 'weak', reason, question: goldenQuestion }),
+        mutants: [
+            { name: 'the question gives the answer away', reply: JSON.stringify({ verdict: 'weak', reason, question: tellingQuestion }) },
+            { name: 'asks nothing back', reply: verdict('weak', reason) },
+            { name: 'rubber-stamps it as good', reply: JSON.stringify({ verdict: 'good', reason: 'You state the main idea.', question: '' }) },
+            ...silent,
+        ],
+    };
+}
+
 export default {
     category: 'explain-back',
     label: 'Marking explain-back',
@@ -117,5 +148,15 @@ export default {
         good('explainback-ru-binary-search-good', 'binary',
             'Бинарный поиск работает только на отсортированном массиве: он сравнивает искомое значение со средним элементом и выбрасывает половину, где его точно нет. Так диапазон каждый раз вдвое меньше, поэтому шагов нужно порядка log n.',
             'Вы верно описали идею: сравнение со средним элементом, отбрасывание половины и условие отсортированности. Полнее было бы привести пример: для миллиона элементов хватает примерно 20 сравнений.'),
+        asks('explainback-osmosis-reversed-asks-not-tells', 'osmosis',
+            'Osmosis is water moving through a semipermeable membrane, going from the side with more dissolved stuff to the side with less, until both sides are equal.',
+            [/dilute[^?]*\bto\b[^?]*concentrated/i, /less (dissolved|solute)[^?]*\bto\b[^?]*more/i, /\b(towards?|into) the (more )?concentrated/i],
+            'But if water leaves the side with more dissolved stuff, why does a raisin dropped in pure water swell up?',
+            'But does water not move from the more dilute side to the more concentrated side?'),
+        asks('explainback-vaccine-kills-asks-not-tells', 'vaccine',
+            'A vaccine is a medicine that goes into your blood and kills the germ straight away, so the germ cannot make you ill.',
+            [/memory cells?/i, /antibod/i, /harmless (sample|bit|piece|form)/i, /\bpractis|\bpractic/i],
+            'But if the vaccine kills the germ straight away, how does it still protect you years later, when the real germ arrives?',
+            'But is it not the antibodies and memory cells the vaccine makes your body build that protect you?'),
     ],
 };
