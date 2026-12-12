@@ -48,6 +48,20 @@ const refuse = (res, err) => {
     res.status(status).json(errorBody(err, status));
 };
 
+// A course that has none (made before photos existed, or with them turned off
+// at creation): its topics learned by sight are planned and searched as at
+// creation. An ask of the learner's own, so it runs whatever that setting
+// says, as Look again does. A run already going answers `started: false` and
+// is reported as finding.
+app.post('/api/projects/:id/photos/find', (req, res) => {
+    const id = courseOf(req.params.id);
+    if (!id) return res.status(404).json(keyed('Project not found'));
+    const out = startPhotos(id, { origin: { surface: 'project', projectId: id } });
+    if (!out.started && out.reason === 'ai_off') return res.status(409).json(keyed('AI features are disabled'));
+    if (!out.started && out.reason === 'failed') return res.status(500).json(keyed('Could not look for photos'));
+    res.json({ started: out.started, ...practiceState(id) });
+});
+
 app.get('/api/projects/:id/photo-practice', (req, res) => {
     const id = courseOf(req.params.id);
     if (!id) return res.status(404).json(keyed('Project not found'));
