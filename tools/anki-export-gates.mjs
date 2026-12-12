@@ -162,6 +162,20 @@ const crtMs = crtSec * 1000;
     eq(s.due, 0, 'an overdue card clamps to due-now, never a negative day');
 }
 {
+    // The app stores a due TIME (review time + interval); Anki counts days. The
+    // local calendar date decides, never the hour: a card reviewed in the
+    // afternoon must not land a day later in Anki.
+    const at = (m, d, h, min = 0) => iso(new Date(2026, m - 1, d, h, min).getTime());
+    const due = (next_review, opts = { crtSec }) => schedulingForCard({
+        last_reviewed: iso(crtMs - 5 * DAY), next_review, last_interval: 5, ease_factor: 2.5,
+    }, opts).due;
+    eq(due(at(9, 1, 15)), 0, 'a card due at 15:00 on the export day is due that day, not the next');
+    eq(due(at(9, 11, 23, 30)), 10, 'a card due late in the evening keeps its date');
+    eq(due(at(9, 11, 0, 30)), 10, 'a card due just after midnight keeps its date');
+    const marchCrt = collectionCreationSec(new Date(2026, 2, 1, 9, 0));
+    eq(due(at(4, 1, 0, 30), { crtSec: marchCrt }), 31, 'a clock change between export and due day moves no card');
+}
+{
     const s = schedulingForCard({
         last_reviewed: iso(crtMs), next_review: iso(crtMs + DAY),
         last_interval: 3, ease_factor: 1.1,
