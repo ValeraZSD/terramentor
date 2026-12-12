@@ -224,6 +224,7 @@ if (ExplainBack) {
         await press(host, 'Check my explanation');
         ok('"Not marked": the words stay in the box', box(host)?.value === 'Something about swinging.', box(host)?.value);
         ok('…and only there, not above as said too', !shown(host).includes('Something about swinging.'), shown(host).slice(0, 300));
+        ok('…and, nothing being marked yet, the line on what to write stays', shown(host).includes('Say what this part is about'));
         ok('…and "Check again" is on without an edit', JSON.stringify(buttons(host)) === '["Check again*"]', JSON.stringify(buttons(host)));
         await act(() => r.unmount());
         host.remove();

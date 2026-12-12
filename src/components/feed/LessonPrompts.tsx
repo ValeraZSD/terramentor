@@ -269,8 +269,9 @@ export function ExplainBack({ feedItemId, onVerdict }: {
         void mark(e.detail === 0, () => api.explainBack(feedItemId, mine), v => {
             // An explanation left "Not marked" stays in the box, and only
             // there (never also above as said: the same words twice), since
-            // the same words may well be marked on a second try. Any other
-            // verdict moves it above and empties the box.
+            // the same words may well be marked on a second try; nothing is
+            // marked yet, so the line on what to write comes back too. Any
+            // other verdict moves it above and empties the box.
             const unmarked = v.verdict === 'unsure' && !v.question;
             setSaid(unmarked ? null : mine); setTurns([]); setDraft(unmarked ? mine : '');
         });
@@ -283,7 +284,7 @@ export function ExplainBack({ feedItemId, onVerdict }: {
             () => api.explainBack(feedItemId, dontKnow ? '' : mine, dontKnow ? { replyTo: at, dontKnow: true } : { replyTo: at }),
             // The answer joins the exchange above and the box empties, whatever
             // the marking: the explanation already stands above as said.
-            v => { setTurns(ts => [...ts, { question: question.text, n: question.n, of: question.of, answer: dontKnow ? null : mine }]); setDraft(''); });
+            () => { setTurns(ts => [...ts, { question: question.text, n: question.n, of: question.of, answer: dontKnow ? null : mine }]); setDraft(''); });
     };
     // After each marking the end of the block (the box and its buttons, or the
     // verdict) comes back into view if the question landing above pushed it
