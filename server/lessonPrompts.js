@@ -20,6 +20,14 @@
 // has no vetted key (a question no verifier confirmed is practice, never
 // proof), and only the learners who feel sure would answer an optional box.
 // The record is `explain_backs`.
+//
+// A weak or unclear account is questioned back before it is marked for good:
+// the marker asks ONE question, as a classmate who did not follow one step,
+// the learner answers (or says they do not know), and the whole exchange is
+// marked again, up to FOLLOW_UPS_MAX questions. Teaching helps most when the
+// one taught asks back (Kobayashi, 2019). Each marking is its own row and is
+// never rewritten: `follow_ups` holds the questions and answers before it,
+// `question` the one it asked.
 import db, { NOW_ISO } from './database.js';
 import { ANSWER_FORMATS, hasUsableKey } from './answerFormats.js';
 import { drawFromNode } from './questionLog.js';
@@ -36,6 +44,10 @@ export const PRE_QUESTIONS_MAX = 1;
 const TAP_FORMATS = new Set(['multiple_choice', 'true_false']);
 export const PRE_OUTCOMES = new Set(['answered', 'skipped']);
 export const EXPLANATION_MAX = 2000;
+// Questions back on one explanation, at most: past three the learner is
+// being examined, not listened to.
+export const FOLLOW_UPS_MAX = 3;
+const QUESTION_MAX = 300;
 // The part's text the marker reads, visuals left out: they are specs, not
 // prose, and a long animation would push the explanation out of a small model.
 // A code listing stays: on a programming course it IS what the part teaches.
@@ -68,9 +80,13 @@ const explainedStmt = memo('SELECT 1 FROM explain_backs WHERE node_id = ? LIMIT 
 export const hasExplainBack = (nodeId) => !!explainedStmt().get(nodeId);
 
 const insertExplainStmt = memo(`
-    INSERT INTO explain_backs (node_id, part_index, explanation, verdict, reason, generated_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ${NOW_ISO})
+    INSERT INTO explain_backs (node_id, part_index, explanation, verdict, reason, generated_by, question, follow_ups, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${NOW_ISO})
 `);
+const explainRowStmt = memo('SELECT node_id, part_index, explanation, question, follow_ups FROM explain_backs WHERE id = ?');
+// The later markings of a part: a question answered already has its turn in
+// one of them, and a second answer to it would re-roll past the cap.
+const laterExplainStmt = memo('SELECT id, verdict, reason, question, explanation, follow_ups FROM explain_backs WHERE node_id = ? AND part_index = ? AND id > ? AND follow_ups IS NOT NULL ORDER BY id');
 
 /**
  * The pre-questions for a topic whose first part is about to be served, or
@@ -166,34 +182,101 @@ export function partProse(markdown) {
     return `${text.slice(0, PART_TEXT_MAX - tail)}\n\n[…]\n\n${text.slice(-tail)}`;
 }
 
-/** The marker's reply, or null when it holds no usable verdict. */
-export function parseExplainVerdict(text) {
+/**
+ * The marker's reply, or null when it holds no usable verdict. `ask`: the
+ * marker was allowed a question back; a "good" account never gets one, and
+ * one the marker was not allowed is dropped, whatever the reply holds.
+ */
+export function parseExplainVerdict(text, { ask = false } = {}) {
     let r;
     try { r = readReplyObject(text, undefined, (o) => 'verdict' in o); } catch { return null; }
     const verdict = typeof r?.verdict === 'string' ? r.verdict.trim().toLowerCase() : '';
     if (!['good', 'weak', 'unsure'].includes(verdict)) return null;
     const reason = typeof r.reason === 'string' ? r.reason.trim().slice(0, 600) : '';
-    return { verdict, reason };
+    const asked = ask && verdict !== 'good' && typeof r.question === 'string' ? r.question.replace(/\s+/g, ' ').trim() : '';
+    return { verdict, reason, question: asked ? asked.slice(0, QUESTION_MAX) : null };
 }
+
+/** The questions and answers stored on a marking, or none. */
+function followUpsOf(stored) {
+    let list = [];
+    try { list = JSON.parse(stored || '[]'); } catch { /* none */ }
+    return Array.isArray(list) ? list.filter(t => t && typeof t.question === 'string') : [];
+}
+
+// A reply already on its way to the marker: a second press is not a second turn.
+const replying = new Set();
 
 /**
  * Mark an explanation of one lesson part against that part's text, as the
  * server stores it (never text the client sends). Stores the record and
- * returns `{ verdict, reason }`; a reply with no verdict is `unsure`, said so,
- * and stored as such. Throws when the model cannot be reached: nothing stored.
+ * returns `{ id, verdict, reason, question }`; a reply with no verdict is
+ * `unsure`, said so, and stored as such. Throws when the model cannot be
+ * reached: nothing stored.
+ *
+ * `reply`: an answer to the question a stored marking asked, `{ replyTo, text }`
+ * or `{ replyTo, dontKnow: true }`. The explanation and the earlier turns are
+ * read from that row, never from the client; the whole exchange is marked
+ * again. `question` is `{ text, n, of }` when the marker asks one back, else
+ * null: never on a good account, never past FOLLOW_UPS_MAX, never after "I
+ * don't know" (that gap gets what the part says instead).
  */
-export async function markExplanation(feedItemId, explanation) {
+export async function markExplanation(feedItemId, explanation, reply = null) {
     const row = lessonRowStmt().get(feedItemId);
     if (!row) return { missing: true };
     let meta = {};
     try { meta = JSON.parse(row.meta || '{}') || {}; } catch { /* no meta */ }
-    // The reason is read by the learner: in the language of the topic's course.
-    const { system, user } = AI_PROMPTS.explain_back(row.title, meta.partTitle || '', partProse(row.content), explanation, { lang: getNodeLanguage(row.node_id) });
-    // Low temperature, as every verdict call: "Check again" on the same text
-    // must not flip between good and weak.
-    const reply = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1, callId: 'feed.explain_back' });
-    // No reason with no verdict: the screen says so in the learner's language.
-    const parsed = parseExplainVerdict(reply) ?? { verdict: 'unsure', reason: '' };
-    insertExplainStmt().run(row.node_id, Number.isInteger(meta.partIndex) ? meta.partIndex : 1, explanation, parsed.verdict, parsed.reason, aiProvenance({ job: 'checks' }));
-    return parsed;
+    const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : 1;
+    let account = explanation;
+    let followUps = [];
+    if (reply) {
+        const prev = explainRowStmt().get(reply.replyTo);
+        if (!prev || prev.node_id !== row.node_id || prev.part_index !== partIndex) return { noMarking: true };
+        const earlier = followUpsOf(prev.follow_ups);
+        if (!prev.question || earlier.length >= FOLLOW_UPS_MAX) return { closed: true };
+        account = prev.explanation;
+        followUps = [...earlier, reply.dontKnow
+            ? { question: prev.question, answer: null, dont_know: true }
+            : { question: prev.question, answer: reply.text }];
+        // Already answered: the same answer again (a client that gave up
+        // waiting) gets the stored marking back; any other answer is refused.
+        const asked = (list) => JSON.stringify(list.map(t => t.question));
+        const turns = (list) => JSON.stringify(list.map(t => [t.question, t.dont_know ? null : t.answer]));
+        const answered = laterExplainStmt().all(row.node_id, partIndex, reply.replyTo)
+            .filter(r => r.explanation === prev.explanation && asked(followUpsOf(r.follow_ups).slice(0, followUps.length)) === asked(followUps));
+        const same = answered.find(r => turns(followUpsOf(r.follow_ups)) === turns(followUps));
+        if (same) {
+            return {
+                id: same.id, verdict: same.verdict, reason: same.reason ?? '',
+                question: same.question ? { text: same.question, n: followUps.length + 1, of: FOLLOW_UPS_MAX } : null,
+            };
+        }
+        if (answered.length) return { closed: true };
+    }
+    const ask = followUps.length < FOLLOW_UPS_MAX && !followUps.at(-1)?.dont_know;
+    if (reply) {
+        if (replying.has(reply.replyTo)) return { busy: true };
+        replying.add(reply.replyTo);
+    }
+    try {
+        // The reason and the question are read by the learner: in the language
+        // of the topic's course.
+        const { system, user } = AI_PROMPTS.explain_back(row.title, meta.partTitle || '', partProse(row.content), account,
+            { lang: getNodeLanguage(row.node_id), followUps, ask });
+        // Low temperature, as every verdict call: "Check again" on the same text
+        // must not flip between good and weak.
+        const answer = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1, callId: 'feed.explain_back' });
+        // No reason with no verdict: the screen says so in the learner's language.
+        const parsed = parseExplainVerdict(answer, { ask }) ?? { verdict: 'unsure', reason: '', question: null };
+        const id = Number(insertExplainStmt().run(row.node_id, partIndex, account, parsed.verdict, parsed.reason, aiProvenance({ job: 'checks' }),
+            parsed.question, followUps.length ? JSON.stringify(followUps) : null).lastInsertRowid);
+        return {
+            id,
+            verdict: parsed.verdict,
+            reason: parsed.reason,
+            question: parsed.question ? { text: parsed.question, n: followUps.length + 1, of: FOLLOW_UPS_MAX } : null,
+        };
+    } finally {
+        if (reply) replying.delete(reply.replyTo);
+    }
 }

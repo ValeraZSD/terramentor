@@ -11,7 +11,7 @@ import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, LessonSummary, LessonWrite, LookBackOffer, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
@@ -2489,9 +2489,17 @@ export const api = {
     recordPreQuestions: (nodeId: number, body: { outcome: 'answered' | 'skipped'; items: { ref: string; correct: boolean | null }[] }) =>
         request<{ ok: true; duplicate?: true }>(`/feed/nodes/${nodeId}/pre-questions`, { method: 'POST', body: JSON.stringify(body) }),
 
-    // The learner's own account of a lesson part, marked against the part.
-    explainBack: (feedItemId: number, text: string) =>
-        request<{ verdict: 'good' | 'weak' | 'unsure'; reason: string }>(`/feed/lessons/${feedItemId}/explain`, { method: 'POST', body: JSON.stringify({ text }) }),
+    // The learner's own account of a lesson part, marked against the part; with
+    // `reply`, an answer to the question a marking asked back (`dontKnow`:
+    // the learner said they do not know, and `text` is empty).
+    explainBack: (feedItemId: number, text: string, reply?: { replyTo: number; dontKnow?: true }) =>
+        request<ExplainMarking>(`/feed/lessons/${feedItemId}/explain`, {
+            method: 'POST',
+            body: JSON.stringify(reply?.dontKnow ? { replyTo: reply.replyTo, dontKnow: true } : { text, ...(reply ? { replyTo: reply.replyTo } : {}) }),
+            // The marker's model call may run 120 s; stopping sooner would
+            // leave an answer stored that this screen never saw.
+            timeout: 130000,
+        }),
 
     // The cards the topic's lesson made, for the list at its end; `words` when
     // the course teaches a language (glossed words, not terms).

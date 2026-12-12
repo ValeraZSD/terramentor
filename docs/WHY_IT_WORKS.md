@@ -80,7 +80,12 @@ me" or "Just track" in Settings, a topic can be marked done without a pass.
 
 Two techniques with evidence of similar size sit around a lesson. With a model set up, after a
 part you can put it in your own words and the model marks your explanation against the part's text
-(prompts to explain a step in your own words: g = 0.55, Bisra et al., 2018). When the app already
+(prompts to explain a step in your own words: g = 0.55, Bisra et al., 2018). When the explanation
+is weak or unclear, the model first asks you up to three questions back, as a classmate who did
+not follow one step would, and marks your answers with the explanation as one account; "I don't
+know" ends the questions and shows what the part says about that point. Teaching helps the one
+who teaches more when it is interactive, when the learner is questioned rather than only
+explaining (Kobayashi, 2019, a meta-analysis of 28 studies). When the app already
 holds a head start on a topic, from placement questions for example, the topic's first part opens
 once with one quick question before anything is taught (questions asked before a lesson: g = 0.54 on the questions
 asked, 0.04 on the rest of the lesson, St Hilaire, Chan & Ahn, 2023). Neither counts as proof
@@ -270,6 +275,8 @@ Cited in the text only:
   <https://doi.org/10.1111/j.1467-9280.2008.02209.x>
 - Khanna, M. M. (2015). Ungraded pop quizzes: test-enhanced learning without all the anxiety.
   *Teaching of Psychology* 42(2). <https://doi.org/10.1177/0098628315573144>
+- Kobayashi, K. (2019). Learning by preparing-to-teach and teaching: a meta-analysis.
+  *Japanese Psychological Research* 61(3), 192-203. <https://doi.org/10.1111/jpr.12221>
 - Kulik, J. A. & Fletcher, J. D. (2016). Effectiveness of intelligent tutoring systems: a
   meta-analytic review. *Review of Educational Research* 86(1).
   <https://doi.org/10.3102/0034654315581420>

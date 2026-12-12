@@ -2732,6 +2732,13 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_explain_backs_node ON explain_backs(node_id);
 `);
+// A weak or unclear explanation is questioned back: each marking is a row of
+// its own, never rewritten. `question`: the one question this marking asked
+// back (NULL: none); `follow_ups`: the turns before it, JSON
+// `[{ question, answer, dont_know? }]` (`answer` NULL when the learner said
+// they did not know), NULL on a first marking.
+addColumnIfMissing('explain_backs', 'question', 'TEXT');
+addColumnIfMissing('explain_backs', 'follow_ups', 'TEXT');
 // A short course (server/shortCourses.js): where it was made from, as JSON
 // `{ kind: page|pdf|video|file|topic, url?, host?, file?, title?, minutes? }`;
 // NULL for every other course. Never the source's text, which is a document.
