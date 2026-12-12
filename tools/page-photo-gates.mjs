@@ -247,6 +247,11 @@ const gifOf = (frames) => {
     // The decoder skips a stuffed FF 00; read as a length, it jumped on to a
     // decoy frame planted in a comment while the decoder read the real one.
     ok('header · a JPEG with a stuffed FF 00 before its segments is read at its own frame', sizeOf(jpegWith([0xff, 0x00])) === '320x200', sizeOf(jpegWith([0xff, 0x00])));
+    // A segment length under 2 is no length: the decoder skips nothing past
+    // the two length bytes (libjpeg skip_variable), and the walk steps over
+    // those bytes (00 00, 00 01) one by one to the same place.
+    const shortSegs = [[0xff, 0xe1, 0, 0], [0xff, 0xe1, 0, 1]].map((s) => sizeOf(jpegWith(s)));
+    ok('header · a JPEG segment of length 0 or 1 is read on from where the decoder reads on', shortSegs.every((s) => s === '320x200'), shortSegs.join(', '));
     const thumbFrame = Buffer.from([0xff, 0xc0, 0, 17, 8, 0, 8, 0, 8, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]);
     const withThumb = jpegWithSegment(0xe1, Buffer.concat([Buffer.from('Exif', 'latin1'), Buffer.from([0, 0]), thumbFrame]));
     ok('header · a frame inside an EXIF thumbnail is not the picture\'s', sizeOf(withThumb) === '320x200', sizeOf(withThumb));
@@ -596,6 +601,14 @@ try {
     await (await fetch(`${base}/api/page-photo/${id}/tinted?w=320&dark=1&page=0f172a&ink=336699`)).arrayBuffer();
     await (await fetch(`${base}/api/page-photo/${id}/tinted?w=320&dark=0&page=f1f5f9&ink=993366`)).arrayBuffer();
     ok('render · each mode and each colour is a drawing of its own', renders().length === SERVER_LOOKS.length + 2, `${renders().length} renders`);
+    const nameIt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    nameIt.run('page_pattern_photo', JSON.stringify({ id, look: 'original' }));
+    const delNamed = await fetch(`${base}/api/page-photo/${id}`, { method: 'DELETE' });
+    const delNamedBody = await delNamed.json();
+    ok('remove · the photo the setting still names is not removed through the route',
+        delNamed.status === 200 && delNamedBody.removed === false && existsSync(join(photoDir, `${id}.webp`)) && renders().length > 0,
+        `${delNamed.status} ${JSON.stringify(delNamedBody)}, ${renders().length} renders`);
+    nameIt.run('page_pattern_photo', JSON.stringify({ id: '', look: 'original' }));
     const del = await fetch(`${base}/api/page-photo/${id}`, { method: 'DELETE' });
     ok('remove · the photo and every render of it leave the disk', del.status === 200 && !existsSync(join(photoDir, `${id}.webp`)) && renders().length === 0,
         `${del.status}, ${renders().length} renders left`);
@@ -611,6 +624,16 @@ try {
     const [drawnFile, removed] = await Promise.all([renderFile(renderRequest({ id: a.id, look: 'lines', ...ink })), removePhoto(a.id)]);
     ok('queue · Remove waits for a look being drawn, then deletes that drawing too',
         typeof drawnFile === 'string' && removed === true && !existsSync(drawnFile), `drawn ${drawnFile}, removed ${removed}`);
+    // The route keeps the photo the setting names: a Remove sent while the
+    // setting still names it (a save that failed, or has not landed) left the
+    // setting naming a photo that was gone, and every look a 404.
+    const named = await storePhoto(PNG);
+    const namedLook = await renderFile(renderRequest({ id: named.id, look: 'original', w: '320' }));
+    const namedRemoved = await removePhoto(named.id, [named.id]);
+    ok('remove · the photo the setting still names is kept, with its drawings',
+        namedRemoved === false && existsSync(join(photoDir, `${named.id}.webp`)) && !!namedLook && existsSync(namedLook),
+        `removed ${namedRemoved}, photo ${existsSync(join(photoDir, `${named.id}.webp`))}, drawing ${!!namedLook && existsSync(namedLook)}`);
+    await removePhoto(named.id);
     const b = await storePhoto(WEBP);
     const rb = renderRequest({ id: b.id, look: 'original', w: '320' });
     const fileB = await renderFile(rb);

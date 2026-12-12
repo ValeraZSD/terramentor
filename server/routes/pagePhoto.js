@@ -78,12 +78,14 @@ app.get('/api/page-photo/:id/:look', wrap(async (req, res) => {
 }));
 
 // Remove: the photo and its renders leave the disk. The setting that named it
-// is the client's to write (it goes back to no pattern, or to another one).
+// is the client's to write first (it goes back to no pattern, or to another
+// one); a photo the setting still names stays, and `removed` is false.
 app.delete('/api/page-photo/:id', wrap(async (req, res) => {
     if (!PHOTO_ID_RE.test(req.params.id)) return res.status(400).json(keyed('No such photo'));
     // Anything else not in use goes with it (an upload the setting never named).
-    await removePhoto(req.params.id, [namedPhoto()]);
-    res.json({ removed: true });
+    const named = namedPhoto();
+    await removePhoto(req.params.id, [named]);
+    res.json({ removed: named !== req.params.id });
 }));
 
 export const routes = app.takeRoutes();

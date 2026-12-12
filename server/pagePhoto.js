@@ -160,15 +160,19 @@ export function prunePhotos(keep, now = Date.now()) {
 
 /**
  * Delete one photo and its renders (the learner's Remove), then any other
- * photo not in `keep`. Queued with the renders: a look already being drawn
- * finishes first and is deleted with the rest, where run beside it, the
- * drawing would be written after the photo had gone and served from then on.
+ * photo not in `keep`. A photo in `keep` (the one the setting names) stays:
+ * the client writes the setting first, so a Remove that comes while the
+ * setting still names it came after a save that failed. Queued with the
+ * renders: a look already being drawn finishes first and is deleted with the
+ * rest, where run beside it, the drawing would be written after the photo had
+ * gone and served from then on.
  * @param {string} id
  * @param {string[]} [keep]
  */
 export function removePhoto(id, keep = []) {
     return oneAtATime(async () => {
         if (!PHOTO_ID_RE.test(id)) return false;
+        if (keep.includes(id)) { prunePhotos(keep); return false; }
         let gone = false;
         try { fs.unlinkSync(photoPath(id)); gone = true; } catch { /* not there */ }
         let renders = [];
