@@ -362,6 +362,10 @@ export interface CustomMark {
     turn: number;
     /** A colour of its own (`#rrggbb`), or null for the page's shade. */
     colour: string | null;
+    /** Mirrored left to right, and upside down, in the shape's own frame:
+     *  before its turn, so a flip never changes the turn. */
+    flipX?: boolean;
+    flipY?: boolean;
 }
 
 export interface CustomDesign { marks: CustomMark[] }
@@ -431,7 +435,20 @@ export function clampCustomMark(m: CustomMark): CustomMark {
         size: r4(within(m.size, CUSTOM_SIZE_MIN, CUSTOM_SIZE_MAX)),
         turn: turn === -180 ? 180 : turn,
         colour: m.colour && HEX.test(m.colour) ? m.colour.toLowerCase() : null,
+        ...(m.flipX === true ? { flipX: true } : {}),
+        ...(m.flipY === true ? { flipY: true } : {}),
     };
+}
+
+/** A mark's flips as its row keeps them: 1 mirrored left to right, 2 upside
+ *  down, 3 both; 0 for neither, which the row leaves out. */
+const flipBits = (m: CustomMark) => (m.flipX ? 1 : 0) + (m.flipY ? 2 : 0);
+
+/** How a mark's 24-unit drawing is turned, and first flipped, about its own
+ *  middle: the page, its card and the editor's hit test draw it the same. */
+export function customMarkTransform(m: CustomMark): string {
+    const flips = m.flipX || m.flipY ? ` matrix(${m.flipX ? -1 : 1} 0 0 ${m.flipY ? -1 : 1} ${m.flipX ? 24 : 0} ${m.flipY ? 24 : 0})` : '';
+    return `rotate(${m.turn} 12 12)${flips}`;
 }
 
 /** A design from its setting row (`storedCustomDesign`); a mark it cannot read
@@ -445,24 +462,31 @@ export function clampCustomDesign(value: unknown): CustomDesign {
     for (const row of rows) {
         if (marks.length >= MAX_CUSTOM_MARKS) break;
         if (!Array.isArray(row)) continue;
-        const [shape, x, y, size, turn, colour] = row as unknown[];
+        // After the five numbers: the colour when it has one, then its flips
+        // when it has any (`storedCustomDesign`).
+        const [shape, x, y, size, turn, ...tail] = row as unknown[];
         if (!isCustomShape(shape)) continue;
         if (![x, y, size, turn].every(n => typeof n === 'number' && Number.isFinite(n))) continue;
+        const flips = tail.find((v): v is number => typeof v === 'number');
+        const bits = flips === 1 || flips === 2 || flips === 3 ? flips : 0;
         marks.push(clampCustomMark({
             shape, x: x as number, y: y as number, size: size as number, turn: turn as number,
-            colour: typeof colour === 'string' ? colour : null,
+            colour: typeof tail[0] === 'string' ? tail[0] : null,
+            flipX: (bits & 1) === 1, flipY: (bits & 2) === 2,
         }));
     }
     return { marks };
 }
 
 /** The row a design is kept in: each mark a short list, `[shape, x, y, size,
- *  turn]` and its colour when it has one, so sixty marks stay under 3 KB. */
+ *  turn]`, its colour when it has one and its flips when it has any (1 left to
+ *  right, 2 upside down, 3 both), so sixty marks stay under 4 KB. A row
+ *  written before flips existed reads the same. */
 export function storedCustomDesign(design: CustomDesign): string {
     return JSON.stringify({
         v: 1,
         m: design.marks.slice(0, MAX_CUSTOM_MARKS).map(clampCustomMark)
-            .map(m => [m.shape, m.x, m.y, m.size, m.turn, ...(m.colour ? [m.colour] : [])]),
+            .map(m => [m.shape, m.x, m.y, m.size, m.turn, ...(m.colour ? [m.colour] : []), ...(flipBits(m) ? [flipBits(m)] : [])]),
     });
 }
 
@@ -490,7 +514,7 @@ export function customDesignMarkup(design: CustomDesign, ink: string, opacity: n
         const box = `x="${round((m.x - m.size / 2) * 100)}%" y="${round((m.y - m.size / 2) * 100)}%" width="${round(m.size * 100)}%" height="${round(m.size * 100)}%"`;
         const body = m.shape === 'dot'
             ? `<circle cx="12" cy="12" r="12" fill="${colour}" stroke="none"/>`
-            : `<g transform="rotate(${m.turn} 12 12)" stroke="${colour}" color="${colour}" stroke-width="${customStroke(m.size, shortPx)}"><use href="#${idPrefix}${used.indexOf(m.shape)}"/></g>`;
+            : `<g transform="${customMarkTransform(m)}" stroke="${colour}" color="${colour}" stroke-width="${customStroke(m.size, shortPx)}"><use href="#${idPrefix}${used.indexOf(m.shape)}"/></g>`;
         return `<svg ${box} viewBox="0 0 24 24" overflow="visible">${body}</svg>`;
     });
     // One group opacity, as the tile has: two shapes that cross do not draw
