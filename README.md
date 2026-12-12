@@ -39,6 +39,9 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 >
 > *Wieger Jacobs, software developer, learning Korean and x86 assembly with it*
 
+Terramentor ships a [stable release](https://github.com/ValeraZSD/terramentor/releases) every
+week and nightly builds in between, with fixes for what the learners who use it report.
+
 ## How it works, and why
 
 A chatbot explains anything you ask, and the AI companies' study modes add quizzes and
