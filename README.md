@@ -114,7 +114,7 @@ miss comes back as a question the next day you study. In the weeks before an exa
 move, or one you have described, the offer is a full mock exam: the course's own questions on
 screen, or a past paper you add, with an exam clock if you want one.
 Anki decks come in with their media and review history. They go back out as `.apkg` with the
-interval and due date each card has earned.
+interval and due date each card has earned; a card already overdue is due on the day you export.
 
 ![A flashcard review: the seven base SI units, with four rating buttons and the next interval on each.](docs/screenshots/remember.webp)
 
