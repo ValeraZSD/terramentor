@@ -29,12 +29,12 @@ import { GlobeKeyAction, HeldHit, globeKeyAction, pressesMap, resolveHeld, wheel
 import {
     CAP_FILL, CapEllipse, Vec3, angleBetween, capEllipse, capPoint, faceOn, project, rotate,
     tangentBasis, topicOffset, unit3, unrotate, flatXY, flatLonLat, viewOfLonLat,
-    FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON,
+    FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON, flatScale, flatScaleMax, flatCosLat, flatUnit, flatMinK,
 } from './globeProjection';
 import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuild';
 import type { City } from './globeCities';
 import { cityLines } from './cityLines';
-import { importanceOf, sheetTolerance } from './lineDetail';
+import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { landView, flatHomeYaw } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
 import { Locate, Maximize2, Minimize2, Minus, Plus, RotateCcw } from 'lucide-react';
@@ -53,7 +53,7 @@ import { motionReduced } from '../../utils/accessibility';
  * four others is drawn bordering four others.
  *
  * So both surfaces are the SAME planet. Terra is it seen from space; the Map is
- * it unrolled around the camera (Winkel tripel, `flat`), which keeps what the
+ * it unrolled around the camera onto a rectangle (Braun stereographic, `flat`), which keeps what the
  * reader faces unsquashed and still takes the whole library in at a glance.
  * The land, the cities inside each country, the course trace and the replay
  * are one set of things drawn through two projections; nothing is laid out
@@ -175,7 +175,7 @@ interface Props {
     children?: ReactNode;
     player?: ReactNode;
     /**
-     * The Map surface: the same planet unrolled onto a sheet (Winkel tripel,
+     * The Map surface: the same planet unrolled onto a rectangular sheet (Braun stereographic,
      * `globeProjection.ts`) around the camera, so what the reader faces is
      * never squashed. Everything else — the land, the cities, the trace, the
      * replay — is the planet's, drawn through the other projection.
@@ -185,8 +185,6 @@ interface Props {
 
 /** How much of the shorter side the planet spans at rest. */
 const BASE_FILL = 0.44;
-/** How much of the frame's width (or height) the whole sheet spans at rest. */
-const SHEET_FILL = 0.94;
 
 /**
  * The camera's range and the zoom the topics arrive at, per surface.
@@ -204,13 +202,14 @@ const SHEET_FILL = 0.94;
  * `fadeFull`, so the topics being visited are separate places with names, and
  * well short of `maxK`, where the next hop would be off the frame before it
  * started. `legMinK` is the furthest out a leg may pull it: the whole disc, or
- * the whole sheet.
+ * the whole sheet. The sheet's two floors are 1 only on a frame zoom 1 shows
+ * the world's whole width in; a narrower one goes out further (`flatMinK`).
  */
 interface Surface {
     minK: number; maxK: number; fadeStart: number; fadeFull: number; followK: number; legMinK: number;
 }
 const GLOBE: Surface = { minK: 0.85, maxK: 4.5, fadeStart: 1.15, fadeFull: 2.1, followK: 3.4, legMinK: 1 };
-const SHEET: Surface = { minK: 0.9, maxK: 16, fadeStart: 3, fadeFull: 6.5, followK: 7.5, legMinK: 1 };
+const SHEET: Surface = { minK: 1, maxK: 16, fadeStart: 3, fadeFull: 6.5, followK: 7.5, legMinK: 1 };
 /**
  * …and how far into it the topics become the layer being pointed at: past here
  * a click picks a topic before its cap, and a hover picks a topic or nothing
@@ -351,13 +350,14 @@ const ramped = (v: number, edge0: number, edge1: number) => {
 
 /**
  * A region's core as drawn: on the planet the exact foreshortened ellipse
- * (`capEllipse`); on the sheet, whose middle keeps shapes, an ellipse as wide
- * as the sheet's scale across (`FLAT_DX_DLON`) and as tall as the cap,
+ * (`capEllipse`); on the sheet an ellipse stretched by the sheet's own scale
+ * on the cap's row (`flatScale`: wider toward the top and bottom edges),
  * always facing.
  */
 function capOnScreen(v: Vec3, cap: number, cx: number, cy: number, R: number, flat: boolean): CapEllipse {
     if (!flat) return capEllipse(v, cap, cx, cy, R);
-    return { x: cx + v[0] * R, y: cy - v[1] * R, rx: cap * R * FLAT_DX_DLON, ry: cap * R, rotation: 0, facing: 1 };
+    const [across, down] = flatScale(flatCosLat(v[1]));
+    return { x: cx + v[0] * R, y: cy - v[1] * R, rx: cap * R * across, ry: cap * R * down, rotation: 0, facing: 1 };
 }
 
 /** A region, everything about it that the sphere needs, worked out once. */
@@ -387,7 +387,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** Which projection, read by callbacks that are built once. */
     const flatRef = useRef(flat);
     flatRef.current = flat;
-    const S = flat ? SHEET : GLOBE;
+    const sheet = useMemo<Surface>(() => {
+        const floor = () => {
+            const { w, h } = sizeRef.current;
+            return w > 0 && h > 0 ? flatMinK(w, Math.max(1, h - 2 * liftRef.current)) : SHEET.minK;
+        };
+        return { ...SHEET, get minK() { return floor(); }, get legMinK() { return floor(); } };
+    }, []);
+    const S = flat ? sheet : GLOBE;
     const surfaceRef = useRef(S);
     surfaceRef.current = S;
 
@@ -705,13 +712,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     }, [dark, themeTint, accent]);
 
     /** Screen pixels per unit: the planet's radius, or on the sheet the size of
-     *  one `flatXY` unit (the whole sheet fits the frame at `k` 1). */
+     *  one `flatXY` unit. At `k` 1 the sheet FILLS the frame, never sits in it
+     *  with dark bars beside or above it: where the frame is shaped unlike the
+     *  sheet, the sheet's ends are cut, and a drag sideways wraps round to
+     *  them (`flatUnit`). Only a frame narrower than the sheet may zoom out
+     *  past that, to the world's whole width (`flatMinK`). */
     const radius = useCallback(() => {
         const { w, h } = sizeRef.current;
         const k = camRef.current.k;
         if (flatRef.current) {
             const tall = Math.max(1, h - 2 * liftRef.current);
-            return Math.min((w * SHEET_FILL) / (2 * FLAT_HALF_W), (tall * SHEET_FILL) / (2 * FLAT_HALF_H)) * k || 1;
+            return flatUnit(w, tall) * k || 1;
         }
         return discView(w, h, liftRef.current).side * BASE_FILL * k || 1;
     }, []);
@@ -1056,11 +1067,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // move that eases the turn and assigns the zoom is two moves,
                 // one of which takes a single frame.
                 if (target.k != null) {
-                    const sk = spring(Math.log(cam.k), vel.lk, Math.log(target.k),
+                    // Aimed inside the range as it is NOW: the sheet's floor
+                    // follows the frame, and a target left under a floor that
+                    // rose would be chased forever and never arrive.
+                    const goal = clamp(target.k, surfaceRef.current.minK, surfaceRef.current.maxK);
+                    const sk = spring(Math.log(cam.k), vel.lk, Math.log(goal),
                         target.kOmega ?? omega, dt);
                     cam.k = clamp(Math.exp(sk.x), surfaceRef.current.minK, surfaceRef.current.maxK);
                     lkV = sk.v;
-                    zoomed = Math.abs(Math.log(target.k / cam.k)) < 1e-3 && Math.abs(sk.v) < 1e-3;
+                    zoomed = Math.abs(Math.log(goal / cam.k)) < 1e-3 && Math.abs(sk.v) < 1e-3;
                 }
                 camVelRef.current = { yaw: sy.v, pitch: sp.v, lk: lkV };
                 zoomed = zoomed && Math.hypot(sy.v, sp.v) < 1e-3;
@@ -1116,6 +1131,19 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             liftRef.current += (liftGoal - liftRef.current) * e;
             if (Math.abs(liftGoal - liftRef.current) < 0.5) liftRef.current = liftGoal;
             else moving = true;
+        }
+        // The sheet's floor follows the frame (`flatMinK`), lift included, so
+        // it is read after the lift moved: a phone turned on its side, or the
+        // player's strip rising, can lift it above a zoom the reader chose on
+        // a narrower frame, and a zoom left under it would draw the sheet as
+        // an island with bands on every side.
+        if (flatRef.current) {
+            const floor = surfaceRef.current.minK;
+            if (cam.k < floor - 1e-9) {
+                cam.k = floor;
+                camVelRef.current = { ...camVelRef.current, lk: 0 };
+                followLkRef.current = 0;
+            }
         }
         const R = radius();
         const { cx, cy } = discView(w, h, liftRef.current);
@@ -1230,14 +1258,21 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         };
         // Only the points that move the line by a fraction of a pixel at this
         // zoom are projected (`lineDetail.ts`): zoomed out, under half of them.
+        // The sheet stretches its rows toward the top and bottom, so the row a
+        // point is on decides how much leaving it out would show.
         const tol = flat ? sheetTolerance(R) : 0;
+        const skipped = (pts: Float64Array, i: number, importance: number) => {
+            const y1 = pts[i] * sY + pts[i + 1] * cY;
+            const vy = pts[i + 2] * cP - y1 * sP;
+            return !keptOnSheet(importance, tol, Math.sqrt(Math.max(0, 1 - vy * vy)));
+        };
         const flatLoop = (line: SphereLine) => {
             const pts = line.pts;
             const imp = importanceOf(pts);
             const lons: number[] = [], lats: number[] = [];
             let prev = 0, shift = 0, lo = Infinity, hi = -Infinity;
             for (let i = 0; i < pts.length; i += 3) {
-                if (imp[i / 3] <= tol) continue;
+                if (skipped(pts, i, imp[i / 3])) continue;
                 const [lon, lat] = lonLat(pts, i);
                 if (lons.length) {
                     if (lon + shift - prev > Math.PI) shift -= 2 * Math.PI;
@@ -1297,7 +1332,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 started = true; prevLon = lon; prevLat = lat;
             };
             for (let i = 0; i < pts.length; i += 3) {
-                if (imp[i / 3] <= tol) continue;
+                if (skipped(pts, i, imp[i / 3])) continue;
                 const [lon, lat] = lonLat(pts, i);
                 to(lon, lat);
             }
@@ -1320,7 +1355,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const lon = Math.atan2(x1, vz);
                 if (Math.PI - Math.abs(lon) < line.reach + 0.05) return true;
                 const [x, y] = flatXY(lon, Math.asin(clamp(vy, -1, 1)));
-                const px = cx + x * R, py = cy - y * R, m = 2 * line.reach * R + 4;
+                // The sheet stretches a line's rows toward its top and bottom
+                // (`flatScaleMax`), so the margin grows with them.
+                const stretch = flatScaleMax(Math.sqrt(Math.max(0, 1 - vy * vy)));
+                const px = cx + x * R, py = cy - y * R, m = 2 * line.reach * R * stretch + 4;
                 return px > -m && px < w + m && py > -m && py < h + m;
             }
             const y1 = c[0] * sY + c[1] * cY;

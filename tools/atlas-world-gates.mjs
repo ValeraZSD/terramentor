@@ -71,7 +71,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const angle = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
 
 const P = await load('src/components/atlas/globeProjection.ts',
-    ['flatXY', 'flatLonLat', 'viewOfLonLat', 'rotate', 'unrotate', 'FLAT_HALF_W', 'FLAT_HALF_H', 'FLAT_DX_DLON']);
+    ['flatXY', 'flatLonLat', 'viewOfLonLat', 'rotate', 'unrotate', 'FLAT_HALF_W', 'FLAT_HALF_H', 'FLAT_DX_DLON', 'flatScale', 'flatScaleMax', 'flatCosLat']);
 
 // ---- the flat map keeps its shape --------------------------------------------
 console.log('\n--- the flat map');
@@ -90,12 +90,55 @@ if (P) {
         const k = Math.hypot(xb - x0, yb - y0) / (d * Math.cos(lat));
         return h / k;
     };
+    // The rectangle is as wide as a desktop map's frame (π : 2), which is what
+    // lets it fill the frame; the price is 0.67 at 60°, still above Equal
+    // Earth's 0.59, and the middle, where the camera puts what is read, is true.
     const s60 = Math.min(hk(0, Math.PI / 3), hk(0, -Math.PI / 3));
-    check('a country at 60° keeps its shape on the flat map (h/k ≥ 0.8)', s60 >= 0.8, `h/k ${s60.toFixed(3)}`);
-    check('…and one in the middle is not stretched tall (h/k ≤ 1.25)', hk(0, 0) <= 1.25, `h/k ${hk(0, 0).toFixed(3)}`);
+    check('a country at 60° is not squashed as flat as Equal Earth drew it (h/k ≥ 0.65)', s60 >= 0.65, `h/k ${s60.toFixed(3)}`);
+    check('…and one in the middle keeps its true shape (h/k within 1%)', Math.abs(hk(0, 0) - 1) <= 0.01, `h/k ${hk(0, 0).toFixed(3)}`);
+    check('the sheet is shaped like a desktop map\'s frame (π : 2)', Math.abs(P.FLAT_HALF_W / P.FLAT_HALF_H - Math.PI / 2) < 1e-9,
+        `${(P.FLAT_HALF_W / P.FLAT_HALF_H).toFixed(4)}`);
     const [xe] = P.flatXY(Math.PI, 0), [, yn] = P.flatXY(0, Math.PI / 2);
     check('the sheet is as wide and as tall as its constants say',
         Math.abs(xe - P.FLAT_HALF_W) < 1e-9 && Math.abs(yn - P.FLAT_HALF_H) < 1e-9, `${xe}, ${yn}`);
+    // At zoom 1 every frame is covered edge to edge; a frame narrower than the
+    // sheet (a phone, a 9:16 video) may zoom out until the world's whole width
+    // is in it, so a course spread round the world can still be framed, and a
+    // desktop window, which already shows it, stops at 1.
+    if (P.flatUnit && P.flatMinK) {
+        const covers = ([w, h]) => { const u = P.flatUnit(w, h); return 2 * P.FLAT_HALF_W * u >= w - 1e-9 && 2 * P.FLAT_HALF_H * u >= h - 1e-9; };
+        const frames = [[1920, 1000], [1280, 800], [1400, 1000], [2560, 1080], [390, 600], [1080, 1920], [768, 1024]];
+        check('at zoom 1 every frame is covered with no empty bands', frames.every(covers),
+            frames.filter(f => !covers(f)).map(f => f.join('x')).join(', ') || 'all covered');
+        const widthAtFloor = ([w, h]) => 2 * P.FLAT_HALF_W * P.flatUnit(w, h) * P.flatMinK(w, h) / w;
+        const tall = [[390, 600], [1080, 1920], [768, 1024], [730, 1864]];
+        // Exactly the whole width: not past it (bands beside the sheet), not
+        // short of it (still cut).
+        const off = Math.max(...tall.map(f => Math.abs(widthAtFloor(f) - 1)));
+        check('…a frame much narrower than the sheet zooms out to exactly the world\'s whole width',
+            off < 1e-9 && tall.every(f => P.flatMinK(...f) < 1), `off by ${off.toExponential(1)} frames`);
+        // Either side of the cut-off: zoom 1 showing 79% of the width zooms
+        // out, showing 81% does not (a = share · π/2 where the height binds).
+        const near = (share) => [Math.round(1000 * share * Math.PI / 2), 1000];
+        check('…the cut-off falls where it says (79% shown zooms out, 81% stops)',
+            P.flatMinK(...near(0.79)) < 1 && P.flatMinK(...near(0.81)) === 1,
+            `${P.flatMinK(...near(0.79)).toFixed(3)}, ${P.flatMinK(...near(0.81)).toFixed(3)}`);
+        // 1570 × 1024 is the Map's area in a 1920 × 1080 window: 2% squarer
+        // than the sheet, which is no reason to let bars back in.
+        const wide = [[1920, 1000], [1280, 800], [2560, 1080], [1570, 1024], [1400, 1000]];
+        check('…and a desktop-shaped one stops at zoom 1', wide.every(f => P.flatMinK(...f) === 1),
+            wide.map(f => P.flatMinK(...f).toFixed(3)).join(', '));
+    } else check('globeProjection exports flatUnit and flatMinK', false, 'missing');
+    // The sheet is a rectangle: the seam is a straight vertical edge and each
+    // pole a straight horizontal one, so the map fills a window's corners.
+    let bent = 0;
+    for (let i = 0; i <= 60; i++) {
+        const lat = -Math.PI / 2 + (Math.PI * i) / 60, lon = -Math.PI + (2 * Math.PI * i) / 60;
+        bent = Math.max(bent,
+            Math.abs(P.flatXY(Math.PI, lat)[0] - P.FLAT_HALF_W), Math.abs(P.flatXY(-Math.PI, lat)[0] + P.FLAT_HALF_W),
+            Math.abs(P.flatXY(lon, Math.PI / 2)[1] - P.FLAT_HALF_H), Math.abs(P.flatXY(lon, -Math.PI / 2)[1] + P.FLAT_HALF_H));
+    }
+    check('the flat map is a rectangle (its edges are the seam and the two poles, straight)', bent < 1e-9, `off by ${bent.toExponential(2)}`);
     const [xs] = P.flatXY(1e-4, 0);
     check('the drag gain is the sheet\'s own east-west scale at the centre',
         Math.abs(xs / 1e-4 - P.FLAT_DX_DLON) < 1e-6, `${(xs / 1e-4).toFixed(6)} vs ${P.FLAT_DX_DLON}`);
@@ -115,7 +158,7 @@ if (P) {
     }
     check('every point of the flat map picks the place drawn there (within 1e-6 rad)',
         missed === 0 && worst < 1e-6, `${missed} of ${n} not found, worst ${worst.toExponential(2)}`);
-    const off = [[P.FLAT_HALF_W * 1.05, 0], [0, P.FLAT_HALF_H * 1.05], [P.FLAT_HALF_W * 0.95, P.FLAT_HALF_H * 0.95], [-P.FLAT_HALF_W * 0.97, -P.FLAT_HALF_H * 0.9]];
+    const off = [[P.FLAT_HALF_W * 1.05, 0], [0, P.FLAT_HALF_H * 1.05], [-P.FLAT_HALF_W * 1.02, -P.FLAT_HALF_H * 0.5], [P.FLAT_HALF_W * 0.5, -P.FLAT_HALF_H * 1.02]];
     check('a pick off the sheet picks nothing', off.every(([x, y]) => P.flatLonLat(x, y) === null),
         JSON.stringify(off.map(([x, y]) => P.flatLonLat(x, y))));
 
@@ -539,30 +582,46 @@ if (LL) {
 // bubble map's. Asserted on the real outlines of a 120-region planet, at the
 // home zoom of a 1280×800 window.
 console.log('\n--- a drag redraws only what shows');
-const LD = await load('src/components/atlas/lineDetail.ts', ['lineImportance', 'importanceOf', 'sheetTolerance', 'SHEET_SCALE', 'DETAIL_PX']);
+const LD = await load('src/components/atlas/lineDetail.ts', ['lineImportance', 'importanceOf', 'sheetTolerance', 'keptOnSheet', 'DETAIL_PX']);
 if (LD && P && T && libraries.length) {
-    // The scale the tolerance divides by is the sheet's largest up to 72°.
-    let most = 0;
+    // The scale a point's importance is multiplied by is the sheet's largest
+    // on that point's row, measured here from the projection itself, to 89°.
+    let under = 0, over = 0;
     const d = 1e-6;
-    for (let i = 0; i <= 200; i++) for (let j = 0; j <= 100; j++) {
-        const lon = -Math.PI + 0.001 + (i / 200) * (2 * Math.PI - 0.002);
-        const lat = (-72 + (j / 100) * 144) * Math.PI / 180;
-        const [x0, y0] = P.flatXY(lon, lat), [xa, ya] = P.flatXY(lon, lat + d), [xb, yb] = P.flatXY(lon + d / Math.cos(lat), lat);
-        const a = [(xa - x0) / d, (ya - y0) / d], b = [(xb - x0) / d, (yb - y0) / d];
-        const E = a[0] ** 2 + a[1] ** 2, F = a[0] * b[0] + a[1] * b[1], Gs = b[0] ** 2 + b[1] ** 2;
-        most = Math.max(most, Math.sqrt((E + Gs + Math.sqrt((E - Gs) ** 2 + 4 * F * F)) / 2));
+    for (let j = 0; j <= 178; j++) {
+        const lat = (-89 + j) * Math.PI / 180;
+        let most = 0;
+        for (let i = 0; i <= 40; i++) {
+            const lon = -Math.PI + 0.001 + (i / 40) * (2 * Math.PI - 0.002);
+            const [x0, y0] = P.flatXY(lon, lat), [xa, ya] = P.flatXY(lon, lat + d), [xb, yb] = P.flatXY(lon + d / Math.cos(lat), lat);
+            const a = [(xa - x0) / d, (ya - y0) / d], b = [(xb - x0) / d, (yb - y0) / d];
+            const E = a[0] ** 2 + a[1] ** 2, F = a[0] * b[0] + a[1] * b[1], Gs = b[0] ** 2 + b[1] ** 2;
+            most = Math.max(most, Math.sqrt((E + Gs + Math.sqrt((E - Gs) ** 2 + 4 * F * F)) / 2));
+        }
+        const said = P.flatScaleMax(Math.cos(lat));
+        under = Math.max(under, most / said - 1);
+        over = Math.max(over, said / most - 1);
     }
-    check('the tolerance allows for the sheet\'s largest stretch up to 72°', LD.SHEET_SCALE >= most - 1e-6,
-        `SHEET_SCALE ${LD.SHEET_SCALE}, measured ${most.toFixed(3)}`);
+    check('the tolerance uses the sheet\'s largest stretch on each row, to 89° (within 0.1%)', under < 1e-3 && over < 1e-3,
+        `under by ${(100 * under).toFixed(3)}%, over by ${(100 * over).toFixed(3)}%`);
+    const across = P.flatScale(P.flatCosLat(P.flatXY(0, Math.PI / 3)[1]));
+    check('a cap at 60° is drawn twice as wide as one in the middle (the rectangle\'s cost, said out loud)',
+        Math.abs(across[0] / P.flatScale(1)[0] - 2) < 1e-6, `${(across[0] / P.flatScale(1)[0]).toFixed(4)}×`);
 
     const { lay } = libraries[2];
     const terrain = T.buildTerrain(lay.dirs.map((u, i) => ({ id: i, u, cap: lay.caps[i] })));
     const lines = [...terrain.coasts.map(c => c.line), ...terrain.waterlines.map(w => w.line), ...terrain.territories.flatMap(t => t.loops)];
-    const homeR = Math.min((1280 * 0.94) / (2 * P.FLAT_HALF_W), (800 * 0.94) / (2 * P.FLAT_HALF_H));
+    const homeR = Math.max(1280 / (2 * P.FLAT_HALF_W), 800 / (2 * P.FLAT_HALF_H));
     const share = (R) => {
         const tol = LD.sheetTolerance(R);
         let kept = 0, all = 0;
-        for (const l of lines) { const imp = LD.importanceOf(l.pts); all += imp.length; for (const v of imp) if (v > tol) kept++; }
+        for (const l of lines) {
+            const imp = LD.importanceOf(l.pts); all += imp.length;
+            for (let j = 0; j < imp.length; j++) {
+                const z = l.pts[j * 3 + 2];
+                if (LD.keptOnSheet(imp[j], tol, Math.sqrt(Math.max(0, 1 - z * z)))) kept++;
+            }
+        }
         return kept / all;
     };
     const home = share(homeR), close = share(homeR * 16);
@@ -595,7 +654,7 @@ if (LD && P && T && libraries.length) {
                 }
                 let prev = 0;
                 for (let j = 1; j < n; j++) {
-                    if (!(imp[j] > tol)) continue;
+                    if (!LD.keptOnSheet(imp[j], tol, Math.cos(sheet[j][3]))) continue;
                     if (Math.abs(sheet[prev][2] - sheet[j][2]) < Math.PI) {
                         for (let m = prev + 1; m < j; m++) {
                             if (Math.PI - Math.abs(sheet[m][2]) < 0.15 || Math.abs(sheet[m][3]) > 72 * Math.PI / 180) continue;
@@ -635,7 +694,7 @@ if (LD && P && T && libraries.length) {
                 }
                 let prev = 0;
                 for (let j = 1; j < n; j++) {
-                    if (!(imp[j] > tol)) continue;
+                    if (!LD.keptOnSheet(imp[j], tol, Math.cos(sheet[j][3]))) continue;
                     if (Math.abs(sheet[prev][2] - sheet[j][2]) < Math.PI) {
                         for (let m = prev + 1; m < j; m++) {
                             const [x, y, lon, lat] = sheet[m];

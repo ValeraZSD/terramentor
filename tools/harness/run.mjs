@@ -167,14 +167,23 @@ const ctx = new Proxy({
 window.HTMLCanvasElement.prototype.getContext = () => ctx;
 window.devicePixelRatio = 1;
 // jsdom reports every element as 0×0; the map sizes itself from the wrapper.
+// The frame is 900 × 600 unless a check resizes it (`resizeTo`).
+const frameBox = { w: 900, h: 600 };
 window.Element.prototype.getBoundingClientRect = function () {
-    const w = this.tagName === 'CANVAS' || this.id === 'root' || this.dataset?.wrap !== undefined ? 900 : 900;
-    return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: 600, width: w, height: 600, toJSON() { } };
+    const { w, h } = frameBox;
+    return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: h, width: w, height: h, toJSON() { } };
 };
+const observers = new Set();
 window.ResizeObserver = class {
     constructor(cb) { this.cb = cb; }
-    observe() { this.cb([]); }
-    disconnect() { }
+    observe() { observers.add(this); this.cb([]); }
+    disconnect() { observers.delete(this); }
+};
+/** Give every mounted map a frame of `w` × `h`, as a window resize would. */
+const resizeTo = (w, h) => {
+    frameBox.w = w; frameBox.h = h;
+    const run = () => { for (const o of observers) o.cb([]); };
+    if (globalThis.__act) globalThis.__act(run); else run();
 };
 let rafQueue = [];
 /** How far this harness has pushed the clock past the real one. */
@@ -859,7 +868,7 @@ check('the route between two topics is a curve, not a straight line', (() => {
 const FRAME_MS = 1000 / 60;
 const { FLAT_DX_DLON, FLAT_HALF_W, FLAT_HALF_H } = globalThis.__proj;
 /** About how many pixels one unit of the sheet is at zoom 1 in this frame. */
-const SHEET_UNIT = Math.min(900 / (2 * FLAT_HALF_W), 600 / (2 * FLAT_HALF_H));
+const SHEET_UNIT = Math.max(900 / (2 * FLAT_HALF_W), 600 / (2 * FLAT_HALF_H));
 /** How far the PICTURE moves between two cameras, pan and zoom together, in
  *  screen pixels: a turn slides the sheet by the unit times the angle across
  *  (`FLAT_DX_DLON`) or down. */
@@ -1408,6 +1417,45 @@ check('a pinch never counts as a tap', selections.length === tapsBefore,
     }
     check('a third finger on a country during a pinch is no tap', !!name && selections.length === before,
         name ? JSON.stringify(selections.slice(before)) : 'no region name drawn');
+}
+
+// ---- the sheet's floor follows the frame ---------------------------------
+// A frame much narrower than the sheet may zoom out to the world's whole width
+// (`flatMinK`); a wider one may not. When the frame widens under a camera that
+// was out there, the camera comes back to the new floor, and a move that was
+// aimed under it still arrives instead of chasing a zoom it can never reach.
+console.log('\n--- the sheet\'s floor follows the frame ---');
+{
+    resizeTo(390, 600);
+    home();
+    wheelTo(0.05, 195, 300);
+    flush(30);
+    const narrowK = cam().k;
+    check('a phone-shaped frame zooms the sheet out past 1, toward the whole world', narrowK < 0.6,
+        `k ${narrowK.toFixed(3)}`);
+    resizeTo(900, 600);
+    flush(30);
+    check('…widening the frame brings the zoom back up to the floor', cam().k >= 1 - 1e-9,
+        `k ${cam().k.toFixed(3)}`);
+
+    // A course spread over every country is framed at the narrow frame's
+    // floor; the frame widens while the camera is still on its way.
+    const anyPoint = trace.points.values().next().value;
+    const everywhere = {
+        ...trace, journey: [],
+        points: new Map(atlas.regions.flatMap(r => r.topics.map(t => [t.id, anyPoint]))),
+    };
+    resizeTo(390, 600);
+    home();
+    renderWith({ trace: everywhere, journeyStep: null });
+    globalThis.__act(() => handle.ref.current.frameOnCourse(everywhere));
+    flush(3);
+    resizeTo(900, 600);
+    flush(600);
+    check('…and a move aimed under a floor that rose still arrives', handle.ref.current.settled() && cam().k >= 1 - 1e-9,
+        `settled ${handle.ref.current.settled()}, k ${cam().k.toFixed(3)}`);
+    renderWith({ trace: null, journeyStep: null });
+    home();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

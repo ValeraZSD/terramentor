@@ -947,7 +947,8 @@ and the land faces the opening camera (`faceTheReader`). It costs four numbers
 per region on the wire (the direction `u` and the cap's radius `cap`); each topic's flat offset is walked onto its cap by the
 client. ONE renderer draws both surfaces (`src/components/atlas/GlobeMap.tsx`,
 `globeProjection.ts`): *Terra* is the globe, the *Map* is the same planet
-unrolled (`flat`, a Winkel tripel sheet centred on the camera). Regions are
+unrolled (`flat`, a Braun stereographic rectangle centred on the camera that
+covers a landscape frame, `flatUnit`). Regions are
 countries with borders and sea (`globeTerritories.ts`); each country is cut
 into equal-area cities, one per topic (`globeCities.ts`, a capacity-constrained
 power diagram), built for the whole library in a worker (`cityBuild.ts`,
