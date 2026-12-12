@@ -21,12 +21,16 @@ export function imageSize(buf) {
             while (p + 9 < buf.length) {
                 if (buf[p] !== 0xff) { p++; continue; }
                 const marker = buf[p + 1];
-                // A marker may be padded with any number of 0xFF fill bytes, and
-                // TEM (01), RSTn (d0-d7), SOI and EOI carry no length. Read as a
-                // length, either one jumps into a segment's payload, where an
-                // embedded thumbnail's frame would be taken for the picture's.
+                // Walked as the decoder walks it (libjpeg's next_marker): a
+                // marker may be padded with any number of 0xFF fill bytes, a
+                // stuffed FF 00 is skipped, and TEM (01), RSTn (d0-d7), SOI and
+                // EOI carry no length. Read as a length, any of them jumps into a
+                // segment's payload, where an embedded thumbnail's frame would be
+                // taken for the picture's.
                 if (marker === 0xff) { p++; continue; }
-                if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) { p += 2; continue; }
+                if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) { p += 2; continue; }
+                // The scan starts at SOS: a frame not met before it is no frame.
+                if (marker === 0xda) break;
                 const len = buf.readUInt16BE(p + 2);
                 // Every start-of-frame marker but DHT (c4), JPG (c8) and DAC (cc).
                 if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {

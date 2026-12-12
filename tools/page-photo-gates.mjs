@@ -208,13 +208,14 @@ const animatedWebp = () => {
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200"/></svg>');
 /** The JPEG with `extra` bytes between its start marker and its first segment. */
 const jpegWith = (extra) => Buffer.concat([JPEG.subarray(0, 2), Buffer.from(extra), JPEG.subarray(2)]);
-/** The JPEG carrying an EXIF segment (APP1) with `text` in it, as a camera's photo does. */
-const jpegWithExif = (text) => {
-    const payload = Buffer.from(`Exif\0\0${text}`, 'latin1');
-    const seg = Buffer.from([0xff, 0xe1, 0, 0]);
+/** The JPEG with one more segment, `marker` and its payload, first after its start marker. */
+const jpegWithSegment = (marker, payload) => {
+    const seg = Buffer.from([0xff, marker, 0, 0]);
     seg.writeUInt16BE(payload.length + 2, 2);
     return Buffer.concat([JPEG.subarray(0, 2), seg, payload, JPEG.subarray(2)]);
 };
+/** The JPEG carrying an EXIF segment (APP1) with `text` in it, as a camera's photo does. */
+const jpegWithExif = (text) => jpegWithSegment(0xe1, Buffer.concat([Buffer.from('Exif', 'latin1'), Buffer.from([0, 0]), Buffer.from(text, 'latin1')]));
 /** A GIF of `frames` frames of one pixel, each after the timing block an animation gives it. */
 const gifOf = (frames) => {
     const parts = [Buffer.from('GIF89a', 'latin1'), Buffer.from([1, 0, 1, 0, 0x80, 0, 0]), Buffer.from([0, 0, 0, 255, 255, 255])];
@@ -242,6 +243,15 @@ const gifOf = (frames) => {
     const sizeOf = (bytes) => { const h = stillPhotoHeader(bytes); return h ? `${h.width}x${h.height}` : 'none'; };
     ok('header · a JPEG with fill bytes before a marker is read at its own frame', sizeOf(jpegWith([0xff, 0xff])) === '320x200', sizeOf(jpegWith([0xff, 0xff])));
     ok('header · a JPEG with a marker that has no length is read at its own frame', sizeOf(jpegWith([0xff, 0x01, 0xff, 0xd0])) === '320x200', sizeOf(jpegWith([0xff, 0x01, 0xff, 0xd0])));
+    // The decoder skips a stuffed FF 00; read as a length, it jumped on to a
+    // decoy frame planted in a comment while the decoder read the real one.
+    ok('header · a JPEG with a stuffed FF 00 before its segments is read at its own frame', sizeOf(jpegWith([0xff, 0x00])) === '320x200', sizeOf(jpegWith([0xff, 0x00])));
+    const thumbFrame = Buffer.from([0xff, 0xc0, 0, 17, 8, 0, 8, 0, 8, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]);
+    const withThumb = jpegWithSegment(0xe1, Buffer.concat([Buffer.from('Exif', 'latin1'), Buffer.from([0, 0]), thumbFrame]));
+    ok('header · a frame inside an EXIF thumbnail is not the picture\'s', sizeOf(withThumb) === '320x200', sizeOf(withThumb));
+    // The scan starts at SOS; a frame after it is bytes the decoder never reads as one.
+    const scanFirst = jpegWithSegment(0xda, Buffer.from([1, 1, 0, 0, 63, 0]));
+    ok('header · a JPEG whose scan starts before any frame has no size', sizeOf(scanFirst) === 'nullxnull', sizeOf(scanFirst));
     // The client redraws every photo before it is sent (prepareImage
     // `always`), which keeps a moving picture's first frame: it has to know
     // one first, or the server never sees it move.
@@ -617,8 +627,11 @@ console.log('\n7. the settings card');
         'a cancelled picker leaves Your photo chosen with no photo');
     const takeBody = /const takePhoto = async \(file: File \| undefined, back: PagePatternId \| null\) => \{([\s\S]*?)\n    \};\n/.exec(PB)?.[1] ?? '';
     // A refused or failed pick left Your photo ticked with nothing in it, as a closed picker once did.
-    ok('card · a pick that brings no photo puts back the card chosen before: none, moving, unreadable, failed',
-        (takeBody.match(/putBack\(back\)/g) ?? []).length === 4 && /if \(!file\) return putBack\(back\);/.test(takeBody)
+    // A save that failed after the upload rolled the photo back to none and
+    // threw nothing, so the catch never ran.
+    ok('card · a pick that brings no photo puts back the card chosen before: none, moving, unreadable, failed to send or to save',
+        (takeBody.match(/putBack\(back\)/g) ?? []).length === 5 && /if \(!file\) return putBack\(back\);/.test(takeBody)
+        && /await setPatternPhoto\(\{ id, look: before\.look \}\);[\s\S]{0,200}?if \(useStore\.getState\(\)\.patternPhoto\.id !== id\) return putBack\(back\);/.test(takeBody)
         && /catch \(err\) \{[^}]*putBack\(back\);/.test(takeBody) && /void takePhoto\(file, back\)/.test(PB),
         'a failed pick leaves Your photo chosen with no photo');
     ok('card · a moving picture is refused before it is redrawn to its first frame',
@@ -639,7 +652,8 @@ console.log('\n7. the settings card');
         && /useStore\(s => s\.photoInkHeld\) \?\? colour/.test(PB) && /pagePhotoUrl\(\{ \.\.\.photo, look \}, theme, tint, photoInk, PHOTO_CARD_WIDTH\)/.test(PB),
         'the photo is drawn in each colour a drag passes');
     ok('card · a photo is redrawn before it is sent, and the one it replaces removed only once the new one is saved',
-        /prepareImage\(file, \{ maxEdge: 2560, always: true \}\)/.test(PB) && /useStore\.getState\(\)\.patternPhoto\.id === id\) \{\s*void api\.removePagePhoto\(before\.id\)/.test(PB),
+        /prepareImage\(file, \{ maxEdge: 2560, always: true \}\)/.test(PB)
+        && /if \(useStore\.getState\(\)\.patternPhoto\.id !== id\) return putBack\(back\);\s*if \(before\.id && before\.id !== id\) \{\s*void api\.removePagePhoto\(before\.id\)/.test(PB),
         'the upload order changed');
     ok('card · Strength is the one slider a photo shares; size and spacing are a tile\'s', (PB.match(/<SliderLine\b/g) ?? []).length === 3
         && /\{isTile && <>\s*<SliderLine[\s\S]*?name=\{tr\("Size"\)\}/.test(PB), 'Size or Spacing shows for a photo');

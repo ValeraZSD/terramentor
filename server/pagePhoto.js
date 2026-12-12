@@ -238,8 +238,9 @@ export async function renderFile(r, { wanted = () => true } = {}) {
         return file;
     }
     return oneAtATime(async () => {
+        if (!hasPhoto(r.id)) return null;
         if (fs.existsSync(file)) return file;
-        if (!hasPhoto(r.id) || !wanted()) return null;
+        if (!wanted()) return null;
         const img = await loadImage(photoPath(r.id));
         const bytes = await drawLook(img, r);
         makePrivateDir(rendersDir());

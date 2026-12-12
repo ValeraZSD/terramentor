@@ -203,8 +203,10 @@ export function PageBackground() {
             const { id } = await api.uploadPagePhoto(ready.blob, ready.name);
             const before = useStore.getState().patternPhoto;
             await setPatternPhoto({ id, look: before.look });
-            // A save that failed put the old photo back: keep it then.
-            if (before.id && before.id !== id && useStore.getState().patternPhoto.id === id) {
+            // A save that failed put the old photo back (none, for a first
+            // photo): keep it then, and the card chosen before a first pick.
+            if (useStore.getState().patternPhoto.id !== id) return putBack(back);
+            if (before.id && before.id !== id) {
                 void api.removePagePhoto(before.id).catch(() => { /* the next upload's prune takes it */ });
             }
         } catch (err) {
