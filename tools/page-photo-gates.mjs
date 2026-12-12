@@ -60,7 +60,8 @@ import vm from 'node:vm';
 import { bundleTs } from './lib/bundleTs.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (rel) => readFileSync(join(root, rel), 'utf8');
+// Line ends as LF, so the source checks read the same on a CRLF checkout.
+const read = (rel) => readFileSync(join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
 // A scratch library, set in this process before any server module reads it.
 const scratch = mkdtempSync(join(tmpdir(), 'page-photo-gates-'));
@@ -310,7 +311,7 @@ try {
     client = await bundleTs('src/utils/pagePattern.ts', bundleDir, {
         what: 'page photo',
         needs: ['PHOTO_LOOKS', 'INK_LOOKS', 'PHOTO_LOOK_NAMES', 'NO_PAGE_PHOTO', 'clampPagePhoto', 'storedPagePhoto', 'photoShown', 'photoHide',
-            'photoWidthFor', 'pagePhotoUrl', 'photoVeils', 'PHOTO_LOOKS_VERSION', 'DEFAULT_PATTERN_COLOUR', 'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'PATTERN_STRENGTH_STEP'],
+            'photoWidthFor', 'pagePhotoUrl', 'photoVeils', 'PHOTO_MUTED', 'PHOTO_LOOKS_VERSION', 'DEFAULT_PATTERN_COLOUR', 'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'PATTERN_STRENGTH_STEP'],
         plugins: [{
             name: 'stubs',
             setup(b) {
@@ -429,12 +430,17 @@ if (client) {
     const photoAt = CSS.search(/html\[data-page-pattern="photo"\] \.page-canvas/);
     const plainAt = CSS.search(/html\[data-page-pattern\]\[data-contrast="more"\] \.page-canvas/);
     ok('css · more contrast still clears the photo (its rule comes after)', photoAt >= 0 && plainAt > photoAt, `photo at ${photoAt}, contrast at ${plainAt}`);
+    // Light mode's muted text over a photo is the shade its veils are worked
+    // out for; dark mode keeps its own.
+    const muted = /html:not\(\.dark\)\[data-page-pattern="photo"\] \.page-canvas\s*\{\s*--c-slate-500:\s*var\(--c-slate-(\d+)\);\s*\}/.exec(CSS)?.[1];
+    ok('css · light mode\'s muted text over the photo is the shade its veils are worked out for, dark mode keeps its own',
+        Boolean(client) && muted === client.PHOTO_MUTED.light && client.PHOTO_MUTED.dark === '400', `css ${muted}, veils ${client?.PHOTO_MUTED?.light}/${client?.PHOTO_MUTED?.dark}`);
 }
 
 // ---- 5. text stays readable ------------------------------------------------------
 console.log('\n5. text stays readable over the photo');
 if (client) {
-    const { PHOTO_LOOKS, INK_LOOKS, photoShown, photoVeils, pagePhotoUrl, MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP } = client;
+    const { PHOTO_LOOKS, INK_LOOKS, PHOTO_MUTED, photoShown, photoVeils, pagePhotoUrl, MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP } = client;
     const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const lum = (rgb) => {
         const [r, g, b] = rgb.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
@@ -449,7 +455,8 @@ if (client) {
     for (const mode of ['light', 'dark']) for (const tint of TINTS) {
         const ramp = themeRamp(mode, tint);
         const page = hexToRgb(ramp[mode === 'dark' ? '900' : '100']);
-        const muted = hexToRgb(ramp[mode === 'dark' ? '400' : '500']);
+        // The canvas's muted text while a photo is behind it (index.css, checked in 4).
+        const muted = hexToRgb(ramp[PHOTO_MUTED[mode]]);
         const plain = ratio(muted, page);
         const need = plain >= 4.5 ? 4.5 : plain * 0.97;
         for (const look of PHOTO_LOOKS) for (const colour of (INK_LOOKS.includes(look) ? COLOURS : COLOURS.slice(0, 1))) {
@@ -473,6 +480,21 @@ if (client) {
         }
     }
     ok('contrast · muted text over the photo clears AA wherever the plain page does', short.length === 0, `${short.length} short: ${short.slice(0, 4).join('; ')}`);
+    // The same Strength shows the photo alike in both modes: the share of it
+    // that reaches the eye (shown, less the veil over it) in light mode is at
+    // least three quarters of dark mode's, on a phone and in the column.
+    const unlike = [];
+    for (const tint of TINTS) for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH + 1e-9; s += PATTERN_STRENGTH_STEP) {
+        const seen = (mode) => {
+            const veils = photoVeils(mode, tint, s, { id: ID, look: 'original' }, COLOURS[0]);
+            return { phone: photoShown(s) * (1 - veils.narrow), column: photoShown(s) * (1 - veils.lane) };
+        };
+        const light = seen('light'), dark = seen('dark');
+        for (const where of ['phone', 'column']) {
+            if (light[where] < dark[where] * 0.75) unlike.push(`${tint} strength ${s} ${where}: ${(light[where] * 100).toFixed(1)}% vs ${(dark[where] * 100).toFixed(1)}%`);
+        }
+    }
+    ok('contrast · the same Strength shows the photo alike in light and dark mode', unlike.length === 0, `${unlike.length} unlike: ${unlike.slice(0, 4).join('; ')}`);
 }
 
 // ---- 6. the real routes ------------------------------------------------------------
@@ -537,6 +559,25 @@ try {
     ok('render · the lines card draws the lines, not a blank page', cardInk > 0.005, `${(cardInk * 100).toFixed(2)}% of the card inked`);
     const noPage = await fetch(`${base}/api/page-photo/${id}/lines?w=320&dark=0&ink=336699`);
     ok('render · an ink look without its page is refused', noPage.status === 400, `${noPage.status}`);
+    // A photo a pixel tall or wide is still a photo: kept, and every look drawn.
+    const thinBad = [];
+    for (const [w, h] of [[3000, 1], [1, 3000]]) {
+        const thin = createCanvas(w, h);
+        const tctx = thin.getContext('2d');
+        tctx.fillStyle = '#336699';
+        tctx.fillRect(0, 0, w, h);
+        tctx.fillStyle = '#f1f5f9';
+        tctx.fillRect(0, 0, Math.ceil(w / 2), Math.ceil(h / 2));
+        const t = await upload(await thin.encode('png'), 'thin.png');
+        if (t.status !== 200) { thinBad.push(`${w}x${h} upload ${t.status} ${JSON.stringify(t.body)}`); continue; }
+        for (const look of SERVER_LOOKS) {
+            const q = SERVER_INK_LOOKS.includes(look) ? '&dark=0&page=f1f5f9&ink=336699' : '';
+            const res = await fetch(`${base}/api/page-photo/${t.body.id}/${look}?w=1280${q}`);
+            const bytes = Buffer.from(await res.arrayBuffer());
+            if (res.status !== 200 || bytes.subarray(8, 12).toString('latin1') !== 'WEBP') thinBad.push(`${w}x${h} ${look} ${res.status}`);
+        }
+    }
+    ok('upload · a photo a pixel tall or wide is kept and every look is drawn', thinBad.length === 0, thinBad.join('; '));
     const missing = await fetch(`${base}/api/page-photo/${'b'.repeat(64)}/original?w=320`);
     ok('render · a photo not kept is a 404 with words', missing.status === 404 && (await missing.json()).messageKey === 'No such photo', `${missing.status}`);
 
@@ -642,6 +683,10 @@ console.log('\n7. the settings card');
         /focusChosen\.current = true;\s*await setPagePattern\('none'\);/.test(PB)
         && /querySelector<HTMLElement>\('\[role="radio"\]\[aria-checked="true"\]'\)\?\.focus\(\);\s*\}, \[chosen\]\);/.test(PB),
         'the focus is not moved after Remove');
+    // No pattern refused: the photo card is back, so its photo stays named and kept.
+    ok('card · Remove keeps the photo when No pattern could not be saved',
+        /await setPagePattern\('none'\);\s*(\/\/[^\n]*\n\s*)*if \(useStore\.getState\(\)\.pagePattern !== 'none'\) \{ focusChosen\.current = false; return; \}\s*await setPatternPhoto\(\{ id: '', look: photo\.look \}\);/.test(PB),
+        'the photo is cleared and deleted with the photo card still chosen');
     // Each step of a colour dragged through the picker asked the server for
     // three drawings of a fifth of a second each, queued one behind another.
     const STORE = read('src/store.ts');

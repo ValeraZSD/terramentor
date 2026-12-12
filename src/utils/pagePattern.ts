@@ -1,6 +1,6 @@
 import { k } from '../i18n';
 import { PATTERN_SHAPES, type PatternShape } from './pagePatternShapes';
-import { themeRamp, type ThemeMode } from './themeRamp';
+import { themeRamp, type Rung, type ThemeMode } from './themeRamp';
 
 /**
  * PAGE PATTERNS: a drawing in the page colour, behind a screen's content.
@@ -936,11 +936,14 @@ export function laneVeil(
  *  strongest stroke of every ink the choice draws with, at `opacity` (AA, or
  *  within 3% of what it has on the plain page when that is under AA). Tone on
  *  tone stops at the column's LANE_VEIL, as it always has; a chosen colour may
- *  need more. */
-function veilFrom(mode: ThemeMode, tint: string, opacity: number, inks: InkSet, floor: number): number {
+ *  need more. `mutedRung` is the muted text's shade (a photo's is darker). */
+function veilFrom(
+    mode: ThemeMode, tint: string, opacity: number, inks: InkSet, floor: number,
+    mutedRung: Rung = mode === 'dark' ? '400' : '500',
+): number {
     const ramp = themeRamp(mode, tint);
     const page = rgbOf(ramp[mode === 'dark' ? '900' : '100']);
-    const muted = rgbOf(ramp[mode === 'dark' ? '400' : '500']);
+    const muted = rgbOf(ramp[mutedRung]);
     const strokes = inks.rgb.map(ink => mixRgb(page, ink, opacity));
     const plain = contrastOf(muted, page);
     const top = Math.round((inks.tone ? LANE_VEIL[mode] : 1) * 100);
@@ -1199,6 +1202,18 @@ export function pagePhotoUrl(photo: PagePhoto, mode: ThemeMode, tint: string, co
  *  lightness stands near enough for every colour of it. */
 const PHOTO_GREYS: number[][] = Array.from({ length: 18 }, (_, i) => [i * 15, i * 15, i * 15]);
 
+/** The muted text's shade on the canvas while a photo is behind it, per mode
+ *  (index.css puts light mode's on the canvas). Light mode's own muted shade
+ *  (500) has almost no room: 4.64:1 on the white tint's page, so a veil that
+ *  keeps it at AA over a black part of the photo hides all but about 1% of the
+ *  photo, at every strength. One shade darker (600, 6.89:1) has the room dark
+ *  mode's 400 has (7.02:1), so the same Strength shows the photo alike in both. */
+export const PHOTO_MUTED = { light: '600', dark: '400' } as const satisfies Record<ThemeMode, Rung>;
+
+/** The least share of the photo hidden behind a wide canvas's reading column,
+ *  the same in both modes (patterns keep LANE_VEIL, which is per mode). */
+export const PHOTO_LANE_VEIL = LANE_VEIL.dark;
+
 /** The narrow canvas's veil and the reading column's over a photo, by the
  *  same rule as over a pattern: the least that keeps muted text readable over
  *  the darkest (in dark mode the lightest) the photo can be where it shows. */
@@ -1210,7 +1225,7 @@ export function photoVeils(
         ? { rgb: inksOf(mode, tint, colour).rgb, tone: false }
         : { rgb: PHOTO_GREYS, tone: false };
     return {
-        narrow: veilFrom(mode, tint, shown, inks, NARROW_VEIL_FLOOR),
-        lane: veilFrom(mode, tint, shown, inks, LANE_VEIL[mode]),
+        narrow: veilFrom(mode, tint, shown, inks, NARROW_VEIL_FLOOR, PHOTO_MUTED[mode]),
+        lane: veilFrom(mode, tint, shown, inks, PHOTO_LANE_VEIL, PHOTO_MUTED[mode]),
     };
 }

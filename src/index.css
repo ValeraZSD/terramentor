@@ -118,6 +118,13 @@ html.dark[data-page-pattern="photo"] .page-canvas {
   --page-photo-veil: rgb(var(--c-slate-900) / var(--page-photo-hide, 0.7));
 }
 
+/* In light mode the canvas's muted text takes the next shade while a photo is
+   behind it (pagePattern.ts `PHOTO_MUTED`): the veils are worked out for that
+   shade, which has the room dark mode's muted text has. */
+html:not(.dark)[data-page-pattern="photo"] .page-canvas {
+  --c-slate-500: var(--c-slate-600);
+}
+
 /* More contrast, a forced palette and paper get the plain page. */
 html[data-page-pattern][data-contrast="more"] .page-canvas {
   background-image: none;

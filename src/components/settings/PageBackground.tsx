@@ -229,6 +229,8 @@ export function PageBackground() {
         setPhotoError('');
         focusChosen.current = true;
         await setPagePattern('none');
+        // A save that failed put the photo card back: its photo stays then.
+        if (useStore.getState().pagePattern !== 'none') { focusChosen.current = false; return; }
         await setPatternPhoto({ id: '', look: photo.look });
         if (!useStore.getState().patternPhoto.id) void api.removePagePhoto(id).catch(() => { /* pruned with the next upload */ });
     };
