@@ -29,6 +29,16 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 
 ![From an empty library to a marked answer: a short course on standing waves is drafted, the assistant draws an animated standing wave, a lesson opens, and a question is answered.](docs/screenshots/hero.webp)
 
+> "Terramentor is what I had hoped NotebookLM would be. It feels like the right way to learn
+> things through AI."
+>
+> *Floris Vrij, HBO-ICT student (translated from Dutch)*
+
+> "I really like to use Terramentor, because it's extremely customizable and it wraps a whole
+> course around a few given sources."
+>
+> *Wieger Jacobs, software developer, learning Korean and x86 assembly with it*
+
 ## How it works, and why
 
 A chatbot explains anything you ask, and the AI companies' study modes add quizzes and
