@@ -147,10 +147,20 @@ const isPagePhoto = (v) => {
         && (o.look === 'original' || o.look === 'soft' || o.look === 'tinted' || o.look === 'lines');
 };
 
+/** What may follow a design mark's five: nothing, its hex colour, its flips
+ *  (1 left to right, 2 upside down, 3 both), or the colour then the flips.
+ *  @param {unknown[]} tail */
+const customMarkTail = (tail) => {
+    const flips = (/** @type {unknown} */ n) => n === 1 || n === 2 || n === 3;
+    if (tail.length === 0) return true;
+    if (tail.length === 1) return isHex6(tail[0]) || flips(tail[0]);
+    return tail.length === 2 && isHex6(tail[0]) && flips(tail[1]);
+};
+
 /** Your design (src/utils/pagePattern.ts storedCustomDesign): { v: 1, m: [...] },
- *  at most 60 marks, each [shape, x, y, size, turn] and an optional hex colour,
- *  inside the ranges clampCustomMark keeps. The shape is a name the client
- *  checks against its own list; here only its form.
+ *  at most 60 marks, each [shape, x, y, size, turn], an optional hex colour
+ *  and optional flips, inside the ranges clampCustomMark keeps. The shape is a
+ *  name the client checks against its own list; here only its form.
  *  @param {unknown} v */
 const isCustomDesign = (v) => {
     if (!isPlainObject(v)) return false;
@@ -159,7 +169,10 @@ const isCustomDesign = (v) => {
     const num = (n, min, max) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
     return Object.keys(o).every((key) => key === 'v' || key === 'm') && o.v === 1
         && Array.isArray(o.m) && o.m.length <= 60
-        && o.m.every((mark) => Array.isArray(mark) && (mark.length === 5 || (mark.length === 6 && isHex6(mark[5])))
+        // After the five: the mark's own colour when it has one, then its
+        // flips when it has any (1, 2 or 3; storedCustomDesign).
+        && o.m.every((mark) => Array.isArray(mark) && mark.length >= 5 && mark.length <= 7
+            && customMarkTail(mark.slice(5))
             && typeof mark[0] === 'string' && /^[a-z0-9-]{1,32}$/.test(mark[0])
             && num(mark[1], -0.1, 1.1) && num(mark[2], -0.1, 1.1) && num(mark[3], 0.02, 0.8) && num(mark[4], -180, 180));
 };

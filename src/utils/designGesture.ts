@@ -33,6 +33,19 @@ export function turnFromGrab(startTurn: number, startAngle: number, angle: numbe
     return snapTurn(startTurn + delta, fine);
 }
 
+/** The frame's four corners, each as the angle it points out from the shape's
+ *  middle before the shape turns (0 right, 90 down, as `angleAround`). */
+export const CORNER_ANGLES = { topStart: -135, topEnd: -45, bottomStart: 135, bottomEnd: 45 } as const;
+
+/** The resize cursor for a corner handle that points out from the middle at
+ *  `deg` on screen: its arrows lie along the line the handle is pulled on, so
+ *  they turn with the shape (an upright shape's top-right corner is ↗↙, the
+ *  same corner a quarter-turn on is ↘↖). Pulled along a line, either way. */
+export function resizeCursor(deg: number): 'ew-resize' | 'nwse-resize' | 'ns-resize' | 'nesw-resize' {
+    const along = ((deg % 180) + 180) % 180;
+    return (['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'] as const)[Math.round(along / 45) % 4];
+}
+
 /** Whether a pointer is one of the two fingers that hold a pinch: only they
  *  move it or end it. A third finger on the board is not part of it. */
 export function inPinch(ids: readonly [number, number], pointerId: number): boolean {

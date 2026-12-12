@@ -4,7 +4,10 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { Copy, Redo2, RotateCw, Trash2, Undo2 } from 'lucide-react';
+// The flips by what they draw: carets meeting at a vertical axis mirror left
+// to right, at a horizontal one upside down (lucide's older FlipHorizontal2
+// and FlipVertical2 names point the other way round).
+import { CaretsToAxisDashedHorizontal, CaretsToAxisDashedVertical, Copy, Redo2, RotateCw, Trash2, Undo2 } from 'lucide-react';
 import { useStore } from '../../store';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { usePortalAccent } from '../../hooks/usePortalAccent';
@@ -22,10 +25,10 @@ import { PATTERN_SHAPES } from '../../utils/pagePatternShapes';
 import {
     CUSTOM_SHAPE_GROUPS, CUSTOM_SHAPE_NAMES, CUSTOM_SIZE_MAX, CUSTOM_SIZE_MIN, MAX_CUSTOM_MARKS,
     DEFAULT_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP,
-    clampCustomMark, customDesignMarkup, laneVeil, narrowVeil, patternInk, storedCustomDesign,
+    clampCustomMark, customDesignMarkup, customMarkTransform, laneVeil, narrowVeil, patternInk, storedCustomDesign,
     type CustomDesign, type CustomMark, type CustomShape,
 } from '../../utils/pagePattern';
-import { angleAround, inPinch, turnFromGrab } from '../../utils/designGesture';
+import { CORNER_ANGLES, angleAround, inPinch, resizeCursor, turnFromGrab } from '../../utils/designGesture';
 
 /**
  * YOUR DESIGN, MADE BY HAND (Settings → Background → Your design).
@@ -38,18 +41,30 @@ import { angleAround, inPinch, turnFromGrab } from '../../utils/designGesture';
  *
  * - Add: press a shape and it lands in the emptiest spot of a margin, chosen;
  *   with a mouse it can also be dragged straight to where it should go.
+ * - Pick: a press takes the shape whose drawn line is under it (the topmost),
+ *   else the chosen shape if it is inside its frame, else the smallest shape
+ *   whose square holds it; so a small shape inside a large one's square is
+ *   still reached, and nothing past the page's edge is picked.
  * - Move: drag it. It clicks onto the page's middle, onto the line of another
  *   shape and onto another shape's mirror image across the middle (a design
  *   in both margins is usually symmetric), with a guide line while it holds.
- *   Alt drags freely.
+ *   Ctrl drags freely; Alt drags a copy off it, as Figma's and Illustrator's.
  * - Size and turn: the corner handles scale it from its centre, the round
  *   handle above turns it (it clicks onto every 45°, Shift moves in 15°
  *   steps), two fingers pinch and twist it, and the panel has a slider each.
+ *   Each corner's resize cursor points the way that corner is pulled, turned
+ *   with the shape, and the cursor a drag starts with stays until it ends.
+ * - Flip: left to right (Shift+H) or upside down (Shift+V), in the shape's own
+ *   frame, so its turn stays as it was.
  * - Colour: the page's own shade (tone on tone, like the patterns) or any
  *   colour; the next shape added takes the size and colour last given, so a
  *   palette is set once.
- * - Undo and redo (Ctrl+Z, Ctrl+Shift+Z), Duplicate (Ctrl+D), Delete; the
- *   arrows nudge, [ and ] turn, + and - size.
+ * - Undo and redo (Ctrl+Z, Ctrl+Shift+Z), Duplicate (Ctrl+D), Copy and Paste
+ *   (Ctrl+C, Ctrl+V: each paste a step further on), Delete; the arrows nudge,
+ *   [ and ] turn, + and - size.
+ * - The board's stage clips what it draws: a large shape's frame, handles and
+ *   hover outline never reach over the panel or the header, where they once
+ *   covered the shape list and took its presses.
  *
  * Every change is the setting (`setPatternCustom`, a moment after the hand
  * stops), so there is no Save and nothing to lose: Done only closes.
@@ -122,8 +137,43 @@ function ShapeIcon({ shape, className }: { shape: CustomShape; className?: strin
     );
 }
 
+/** How far, in board pixels, a press may land from a shape's drawn line and
+ *  still take it: a mouse's, a finger's. */
+const LINE_REACH = 6;
+const LINE_REACH_FINGER = 12;
+/** The least square a shape is pressed by, past its line (`pick`'s last
+ *  resort): a mouse's, a finger's. */
+const SQUARE_LEAST = 28;
+const SQUARE_LEAST_FINGER = 44;
+
+/** The design as the pointer finds it: each shape's own lines widened by
+ *  `reach` board pixels either side, drawn invisibly where the shape is, on
+ *  top the later it was added, as the page stacks them. `pick` reads it with
+ *  `elementsFromPoint`; the layer is clipped to the page, so what the page
+ *  does not draw is not pressed either. */
+function hitMarkup(marks: CustomMark[], short: number, reach: number): string {
+    const r4 = (n: number) => Math.round(n * 10000) / 10000;
+    return marks.map((m, i) => {
+        const width = r4(2 * reach * 24 / Math.max(1, m.size * short));
+        const box = `x="${r4((m.x - m.size / 2) * 100)}%" y="${r4((m.y - m.size / 2) * 100)}%" width="${r4(m.size * 100)}%" height="${r4(m.size * 100)}%"`;
+        const body = m.shape === 'dot' ? '<circle cx="12" cy="12" r="12" fill="transparent"/>' : PATTERN_SHAPES[m.shape];
+        // `painted`: a line by its stroke, a filled part (a dot, a paw's pads)
+        // by its fill too; transparent paints, so it is hit and never seen.
+        return `<svg ${box} viewBox="0 0 24 24" overflow="visible"><g data-hit-mark="${i}" transform="${customMarkTransform(m)}" fill="none" color="transparent" stroke="transparent" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" pointer-events="painted">${body}</g></svg>`;
+    }).join('');
+}
+
+/** Whether board point `p` is inside a shape's square of side `side`, turned
+ *  with it. */
+function inSquare(m: CustomMark, centre: { x: number; y: number }, side: number, p: { x: number; y: number }): boolean {
+    const r = -m.turn * Math.PI / 180;
+    const dx = p.x - centre.x, dy = p.y - centre.y;
+    const u = dx * Math.cos(r) - dy * Math.sin(r), v = dx * Math.sin(r) + dy * Math.cos(r);
+    return Math.abs(u) <= side / 2 && Math.abs(v) <= side / 2;
+}
+
 type Gesture =
-    | { kind: 'move'; pointer: number; i: number; grab: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; key: string }
+    | { kind: 'move'; pointer: number; i: number; grab: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; key: string; copy: boolean }
     | { kind: 'scale'; pointer: number; i: number; start: CustomMark; d0: number; key: string }
     | { kind: 'turn'; pointer: number; i: number; start: CustomMark; a0: number; key: string }
     | { kind: 'pinch'; ids: [number, number]; i: number; start: CustomMark; d0: number; a0: number; key: string };
@@ -307,6 +357,10 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     const gestureRun = useRef(0);
     const [guides, setGuides] = useState<Guides>(NO_GUIDES);
     const [turning, setTurning] = useState<number | null>(null);
+    // The shape a mouse is over (its outline shows what a press would take),
+    // and the cursor a drag holds until it ends, wherever the pointer goes.
+    const [hover, setHover] = useState<number | null>(null);
+    const [held, setHeld] = useState<string | null>(null);
     /** The gesture in hand ends where it is: the list it held a place in has
      *  changed (a delete, undo, redo, a write put back), and the shape now at
      *  that place is another one. Fingers still down start nothing new. */
@@ -314,6 +368,8 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         gesture.current = null;
         setGuides(NO_GUIDES);
         setTurning(null);
+        setHeld(null);
+        setHover(null);
     };
 
     const local = (e: { clientX: number; clientY: number }) => {
@@ -321,6 +377,34 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
     const centre = (m: CustomMark) => ({ x: m.x * bw, y: m.y * bh });
+    const squareOf = (m: CustomMark, touch: boolean) => Math.max(m.size * short, touch ? SQUARE_LEAST_FINGER : SQUARE_LEAST);
+
+    /** The shape a press at board point `p` takes: the topmost whose drawn line
+     *  is within reach (the hit layer), else the chosen one when `p` is inside
+     *  its frame (a drag inside the frame moves it, as in any design tool),
+     *  else the smallest whose square holds `p`. Off the page, none. */
+    const pick = (p: { x: number; y: number }, client: { clientX: number; clientY: number }, touch: boolean): number | null => {
+        if (p.x < 0 || p.y < 0 || p.x > bw || p.y > bh) return null;
+        const marks = designRef.current.marks;
+        for (const el of document.elementsFromPoint(client.clientX, client.clientY)) {
+            const at = el.closest('[data-hit-mark]')?.getAttribute('data-hit-mark');
+            if (at != null && marks[Number(at)]) return Number(at);
+        }
+        if (selected !== null && marks[selected] && inSquare(marks[selected], centre(marks[selected]), squareOf(marks[selected], touch), p)) return selected;
+        let best: number | null = null, bestSide = Infinity;
+        marks.forEach((m, i) => {
+            const side = squareOf(m, touch);
+            // The later of two the same size is drawn on top: it wins the tie.
+            if (side <= bestSide && inSquare(m, centre(m), side, p)) { best = i; bestSide = side; }
+        });
+        return best;
+    };
+    const hitLayer = useMemo(
+        () => (short > 0 ? hitMarkup(design.marks, short, finger ? LINE_REACH_FINGER : LINE_REACH) : ''),
+        [design.marks, short, finger],
+    );
+    /** Each corner handle's resize cursor, turned with the chosen shape. */
+    const cornerCursor = (corner: keyof typeof CORNER_ANGLES) => resizeCursor(CORNER_ANGLES[corner] + (mark?.turn ?? 0));
 
     const startPinch = () => {
         const i = selected;
@@ -339,30 +423,42 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         const p = local(e);
         pointers.current.set(e.pointerId, p);
-        boardRef.current?.setPointerCapture(e.pointerId);
-        if (pointers.current.size === 2) { startPinch(); return; }
+        e.currentTarget.setPointerCapture(e.pointerId);
+        if (pointers.current.size === 2) { setHeld(null); startPinch(); return; }
         if (pointers.current.size > 2) return;
-        const target = e.target as HTMLElement;
-        const handle = target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
-        const hit = target.closest<HTMLElement>('[data-mark]');
+        const target = e.target as Element;
+        const handle = target.closest<HTMLElement>('[data-handle]');
         const key = `g${++gestureRun.current}`;
         if (handle && selected !== null && mark) {
             const c = centre(mark);
-            if (handle === 'scale') {
+            if (handle.dataset.handle === 'scale') {
                 gesture.current = { kind: 'scale', pointer: e.pointerId, i: selected, start: mark, d0: Math.max(4, Math.hypot(p.x - c.x, p.y - c.y)), key };
+                setHeld(handle.style.cursor || null);
             } else {
                 gesture.current = { kind: 'turn', pointer: e.pointerId, i: selected, start: mark, a0: angleAround(c, p), key };
                 setTurning(mark.turn);
+                setHeld('grabbing');
             }
             e.preventDefault();
             return;
         }
-        if (hit) {
-            const i = Number(hit.dataset.mark);
+        const i = pick(p, e, e.pointerType === 'touch');
+        if (i !== null) {
             const m = designRef.current.marks[i];
             setSelected(i);
             const c = centre(m);
-            gesture.current = { kind: 'move', pointer: e.pointerId, i, grab: { x: p.x - c.x, y: p.y - c.y }, from: p, moved: false, key };
+            // Alt-drag copies; with the design full it moves, and says so.
+            const copies = e.altKey && e.pointerType !== 'touch' && designRef.current.marks.length < MAX_CUSTOM_MARKS;
+            gesture.current = {
+                kind: 'move', pointer: e.pointerId, i, grab: { x: p.x - c.x, y: p.y - c.y }, from: p, moved: false, key,
+                copy: copies,
+            };
+            setHeld(copies ? 'copy' : 'grabbing');
+            // No text selection on the drag's way across the dialog; the focus
+            // goes to the shape's own button by hand, so its keys (Delete,
+            // the arrows) act on it next.
+            e.preventDefault();
+            boardRef.current?.querySelector<HTMLElement>(`[data-mark="${i}"]`)?.focus({ preventScroll: true });
             return;
         }
         setSelected(null);
@@ -370,7 +466,11 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     };
 
     const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-        if (!pointers.current.has(e.pointerId)) return;
+        if (!pointers.current.has(e.pointerId)) {
+            // A mouse or pen with no button down: show which shape a press takes.
+            if (e.pointerType !== 'touch' && boardRef.current) setHover(pick(local(e), e, false));
+            return;
+        }
         const p = local(e);
         pointers.current.set(e.pointerId, p);
         const g = gesture.current;
@@ -389,10 +489,17 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         if (!m) return;
         if (g.kind === 'move') {
             if (!g.moved && Math.hypot(p.x - g.from.x, p.y - g.from.y) < 3) return;
+            if (!g.moved && g.copy && designRef.current.marks.length < MAX_CUSTOM_MARKS) {
+                // Alt-drag: the copy is made where the shape is, on top, and
+                // it is the copy that moves; with the move, one step of undo.
+                apply({ marks: [...designRef.current.marks, { ...m }] }, g.key);
+                g.i = designRef.current.marks.length - 1;
+                setSelected(g.i);
+            }
             g.moved = true;
             let x = (p.x - g.grab.x) / bw, y = (p.y - g.grab.y) / bh;
             let next = NO_GUIDES;
-            if (!e.altKey) {
+            if (!(e.ctrlKey || e.metaKey)) {
                 // The page's middle, another shape's line, another shape's
                 // mirror image across the middle: the nearest within reach.
                 const others = designRef.current.marks.filter((_, j) => j !== g.i);
@@ -426,6 +533,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
             gesture.current = null;
             setGuides(NO_GUIDES);
             setTurning(null);
+            setHeld(null);
         }
     };
 
@@ -477,18 +585,40 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         }
     };
 
-    // ---- Duplicate, delete ----------------------------------------------------
-    const duplicate = () => {
-        const m = mark;
-        if (!m || full) return;
-        // Down and to the right by a little more than its own size, so the copy
-        // is seen to be a copy and not drawn over the first.
-        const step = Math.max(m.size * 0.7, 0.03);
-        const copy = clampCustomMark({ ...m, x: m.x + step * short / Math.max(1, bw), y: m.y + step * short / Math.max(1, bh) });
+    // ---- Duplicate, copy and paste, flip, delete -------------------------------
+    /** A copy of `m` added on top, `steps` steps down and to the right of it:
+     *  a step is a little more than half its size, so the copy is seen to be a
+     *  copy and not drawn over the first. One whose centre would leave the
+     *  page on any side (a shape may sit past the near edge too) goes where a
+     *  new shape goes, the free spot farthest from every shape, so a row of
+     *  pastes never piles up off the page, where no press can pick it, or on
+     *  itself. A drag in hand ends: it would go on moving the first shape
+     *  while the copy is the one chosen. */
+    const addCopy = (m: CustomMark, steps: number) => {
+        if (designRef.current.marks.length >= MAX_CUSTOM_MARKS) return;
+        dropGesture();
+        const step = Math.max(m.size * 0.7, 0.03) * steps;
+        let x = m.x + step * short / Math.max(1, bw), y = m.y + step * short / Math.max(1, bh);
+        if (x < 0 || x > 1 || y < 0 || y > 1) ({ x, y } = freeSpot(designRef.current.marks, page, marginPage));
+        const copy = clampCustomMark({ ...m, x, y });
         apply({ marks: [...designRef.current.marks, copy] });
         setSelected(designRef.current.marks.length - 1);
         setPop(n => n + 1);
     };
+    const duplicate = () => { if (mark) addCopy(mark, 1); };
+    // What Ctrl+C took, and how many times it has been pasted since: each
+    // paste lands a step further on, so a row of copies fans out.
+    const clipboard = useRef<{ mark: CustomMark; pasted: number } | null>(null);
+    const copyMark = () => { if (mark) clipboard.current = { mark, pasted: 0 }; };
+    const paste = () => {
+        const copied = clipboard.current;
+        if (!copied || full) return;
+        copied.pasted++;
+        addCopy(copied.mark, copied.pasted);
+    };
+    // In the shape's own frame, before its turn: the turn stays as it was.
+    const flipX = () => { if (mark && selected !== null) change(selected, { flipX: !mark.flipX }, ''); };
+    const flipY = () => { if (mark && selected !== null) change(selected, { flipY: !mark.flipY }, ''); };
     const remove = () => {
         if (selected === null) return;
         dropGesture();
@@ -504,8 +634,13 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
         const k = e.key.toLowerCase();
         if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
         if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+        if (mod && k === 'v' && clipboard.current) { e.preventDefault(); paste(); return; }
         if (selected === null || !mark) return;
         if (mod && k === 'd') { e.preventDefault(); duplicate(); return; }
+        if (mod && k === 'c') { e.preventDefault(); copyMark(); return; }
+        // Figma's keys for the two flips.
+        if (!mod && !e.altKey && e.shiftKey && k === 'h') { e.preventDefault(); flipX(); return; }
+        if (!mod && !e.altKey && e.shiftKey && k === 'v') { e.preventDefault(); flipY(); return; }
         if (e.key === 'Delete' || e.key === 'Backspace') {
             // Only on the board or the dialog itself: on Done, Undo or a tile
             // it would delete a shape the person is not looking at.
@@ -558,9 +693,16 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     // A shape let go of or deleted takes its panel, or its own button, with
     // it, and the focus that was there would fall to the page under the
     // dialog: it stays in the dialog, where the keys still work.
+    // A copy made from a shape's button (Ctrl+D, Ctrl+V, Alt-drag) is the one
+    // chosen, and the focus goes with it: a window coming back fires focus on
+    // the button that has it again, and that would choose the first shape.
     useEffect(() => {
         const at = document.activeElement;
-        if (!at || at === document.body) dialogRef.current?.focus({ preventScroll: true });
+        if (selected !== null && at instanceof HTMLElement && at.dataset.mark !== undefined && at.dataset.mark !== String(selected)) {
+            boardRef.current?.querySelector<HTMLElement>(`[data-mark="${selected}"]`)?.focus({ preventScroll: true });
+        }
+        const now = document.activeElement;
+        if (!now || now === document.body) dialogRef.current?.focus({ preventScroll: true });
     }, [selected, design.marks.length]);
     const { anchor, accent } = usePortalAccent(true);
     useStudyClock(null, { enabled: true, layer: 'dialog' });
@@ -624,12 +766,8 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
             dir="ltr"
             role="group"
             aria-label={t("Page preview")}
-            className="relative rounded-lg bg-slate-100 dark:bg-slate-900 shadow-[0_1px_3px_rgb(0_0_0/0.12),0_8px_24px_rgb(0_0_0/0.12)] ring-1 ring-black/10 dark:ring-white/10 select-none [touch-action:none]"
+            className="relative rounded-lg bg-slate-100 dark:bg-slate-900 shadow-[0_1px_3px_rgb(0_0_0/0.12),0_8px_24px_rgb(0_0_0/0.12)] ring-1 ring-black/10 dark:ring-white/10 select-none"
             style={{ width: bw, height: bh }}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerEnd}
-            onPointerCancel={onPointerEnd}
         >
             {/* The page, clipped to its corners; the frame and its handles
                 below are not, so a shape at an edge keeps all of them. */}
@@ -669,10 +807,13 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
             {guides.mirror !== null && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-px border-s border-dashed border-accent" style={{ left: guides.mirror * bw }} />}
             {guides.y !== null && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 h-px bg-accent" style={{ top: guides.y * bh }} />}
 
-            {/* One button per shape, over where it is drawn: what is pressed,
-                dragged and reached with Tab. */}
+            {/* One button per shape, over where it is drawn: what Tab and a
+                screen reader reach. The pointer picks shapes by their drawn
+                line (`pick`, the hit layer below), not by these squares: a
+                large shape's square would take presses meant for a small
+                shape inside it. */}
             {design.marks.map((m, i) => {
-                const hit = Math.max(m.size * short, finger ? 44 : 28);
+                const hit = squareOf(m, finger);
                 return (
                     <button
                         key={i}
@@ -683,15 +824,26 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                         onFocus={() => setSelected(i)}
                         // A screen reader's Enter presses without moving focus.
                         onClick={() => setSelected(i)}
-                        className={cx(
-                            'absolute rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                            selected !== i && 'can-hover:hover:outline can-hover:hover:outline-1 can-hover:hover:outline-dashed can-hover:hover:outline-slate-400',
-                            'cursor-grab active:cursor-grabbing',
-                        )}
+                        className="pointer-events-none absolute rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         style={{ left: m.x * bw - hit / 2, top: m.y * bh - hit / 2, width: hit, height: hit, transform: `rotate(${m.turn}deg)` }}
                     />
                 );
             })}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg">
+                <svg className="absolute inset-0 h-full w-full" dangerouslySetInnerHTML={{ __html: hitLayer }} />
+            </div>
+            {/* What a press would take, under a mouse. */}
+            {hover !== null && hover !== selected && held === null && design.marks[hover] && (() => {
+                const m = design.marks[hover];
+                const side = squareOf(m, false);
+                return (
+                    <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute rounded-md outline-dashed outline-1 outline-slate-400 dark:outline-slate-500"
+                        style={{ left: m.x * bw - side / 2, top: m.y * bh - side / 2, width: side, height: side, transform: `rotate(${m.turn}deg)` }}
+                    />
+                );
+            })()}
 
             {mark && (
                 <div
@@ -704,17 +856,24 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                     }}
                 >
                     <span className="absolute inset-0 rounded-sm border-[1.5px] border-accent" />
-                    {(['-top-1.5 -start-1.5', '-top-1.5 -end-1.5', '-bottom-1.5 -start-1.5', '-bottom-1.5 -end-1.5'] as const).map(at => (
+                    {([
+                        ['topStart', '-top-1.5 -start-1.5'], ['topEnd', '-top-1.5 -end-1.5'],
+                        ['bottomStart', '-bottom-1.5 -start-1.5'], ['bottomEnd', '-bottom-1.5 -end-1.5'],
+                    ] as const).map(([corner, at]) => (
                         <span
-                            key={at}
+                            key={corner}
                             data-handle="scale"
                             title={t("Drag to resize")}
                             className={cx(
-                                'pointer-events-auto absolute h-3 w-3 touch:h-4 touch:w-4 rounded-sm border-2 border-accent bg-white cursor-nwse-resize',
+                                'pointer-events-auto absolute h-3 w-3 touch:h-4 touch:w-4 rounded-sm border-2 border-accent bg-white',
                                 // A target larger than the square it draws.
                                 "before:absolute before:-inset-2 before:content-['']",
                                 at,
                             )}
+                            // Its arrows along the line this corner is pulled
+                            // on, turned with the shape (the board is always
+                            // left to right, so start is left).
+                            style={{ cursor: cornerCursor(corner) }}
                         />
                     ))}
                     <span className={cx('absolute left-1/2 h-6 w-px -translate-x-1/2 bg-accent', knobBelow ? '-bottom-6' : '-top-6')} />
@@ -756,7 +915,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                     <ShapeIcon shape={mark.shape} className="h-6 w-6" />
                 </span>
                 <h3 className="min-w-0 flex-1 truncate text-base font-semibold text-slate-900 dark:text-white">{t(nameOf(mark.shape))}</h3>
-                <IconButton variant="neutral" label={t("Duplicate")} icon={<Copy className="h-4 w-4" aria-hidden="true" />} onClick={duplicate} disabled={full} />
+                <IconButton variant="neutral" label={t("Duplicate")} icon={<Copy className="h-4 w-4" aria-hidden="true" />} onClick={duplicate} disabled={full} aria-keyshortcuts="Control+D" />
                 <IconButton variant="danger" label={t("Delete")} icon={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={remove} />
             </div>
             <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3">
@@ -803,6 +962,17 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                     resetLabel={t("Straighten")}
                     glide={false}
                 />
+                <span aria-hidden="true" className={LABEL}>{t("Flip")}</span>
+                <div className="flex gap-2">
+                    <IconButton
+                        variant="neutral" label={t("Flip left to right")} onClick={flipX} aria-keyshortcuts="Shift+H"
+                        icon={<CaretsToAxisDashedVertical className="h-4 w-4" aria-hidden="true" />}
+                    />
+                    <IconButton
+                        variant="neutral" label={t("Flip upside down")} onClick={flipY} aria-keyshortcuts="Shift+V"
+                        icon={<CaretsToAxisDashedHorizontal className="h-4 w-4" aria-hidden="true" />}
+                    />
+                </div>
             </div>
         </section>
     );
@@ -876,8 +1046,14 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                     aria-labelledby={titleId}
                     tabIndex={-1}
                     onKeyDown={onKeyDown}
-                    className="fixed inset-0 z-50 flex flex-col bg-white outline-none safe-p-0 dark:bg-slate-800"
-                    style={shell}
+                    className={cx(
+                        'fixed inset-0 z-50 flex flex-col bg-white outline-none safe-p-0 dark:bg-slate-800',
+                        // A drag's cursor (a corner's resize arrows, a grabbing
+                        // hand, a copy) wherever the pointer goes until it ends,
+                        // not each thing's own as it passes over them.
+                        held !== null && '[&_*]:![cursor:inherit]',
+                    )}
+                    style={held !== null ? { ...shell, cursor: held } : shell}
                 >
                     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 px-4 dark:border-slate-700">
                         <h2 id={titleId} className="min-w-0 flex-1 truncate text-lg font-semibold text-slate-900 dark:text-white">{t("Your design")}</h2>
@@ -886,7 +1062,21 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                         <Button variant="primary" onClick={close} className="ms-1">{t("Done")}</Button>
                     </header>
                     <div ref={shellRef} className={cx('flex min-h-0 flex-1', side ? 'flex-row' : 'flex-col')}>
-                        <div ref={stageRef} className={cx('relative grid min-h-0 min-w-0 flex-1 place-items-center bg-slate-200/70 dark:bg-black/80', !side && 'basis-[56%]')}>
+                        {/* The stage takes the board's presses, so one around the
+                            page lets go of the chosen shape, and clips what the
+                            board draws past the page (a large shape's frame,
+                            its handles, a hover outline): none of it ever lies
+                            over the panel or the header, or takes their presses. */}
+                        <div
+                            ref={stageRef}
+                            className={cx('relative grid min-h-0 min-w-0 flex-1 place-items-center overflow-hidden bg-slate-200/70 dark:bg-black/80 [touch-action:none]', !side && 'basis-[56%]')}
+                            style={{ cursor: hover !== null ? 'grab' : undefined }}
+                            onPointerDown={onPointerDown}
+                            onPointerMove={onPointerMove}
+                            onPointerUp={onPointerEnd}
+                            onPointerCancel={onPointerEnd}
+                            onPointerLeave={() => setHover(null)}
+                        >
                             {scale > 0 && board}
                         </div>
                         <div
