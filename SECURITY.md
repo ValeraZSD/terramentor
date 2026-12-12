@@ -128,8 +128,9 @@ different cases, covered with the other limits under "What is NOT protected".
   - **(e) Web search for an ANSWER**, described under "Web search for answers", which is also
     **off by default**.
   - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
-    created with the "Photos" job on (**on by default**) and when you press **Look again** on
-    such a topic, described under "Photos for topics learned by sight".
+    created with the "Photos" job on (**on by default**), when you press **Find photos** on a
+    course that has none, and when you press **Look again** on such a topic, described under
+    "Photos for topics learned by sight".
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -1133,25 +1134,32 @@ and is described here in the same detail as the update check.
 ## Photos for topics learned by sight
 
 A course about telling things apart by how they look (buildings, plants and animals,
-artworks) is taught with real photos of named examples, found in Wikimedia Commons
-(`server/topicPhotos.js`).
+artworks, road signs) is taught with real photos of named examples, or for a sign or symbol
+its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
 
 - **A switch, on by default, and only for creation.** Settings → AI & Models → Model jobs →
   "Photos" sits beside "Resource hunting". With it on, a course you create with AI looks for photos once
   its outline is written, as a task in the task list that you can stop. With it off, creating a
-  course opens no connection for photos. On a topic that has examples, **Look again** runs the
-  same search for that topic only, when you press it, with the switch on or off (like **Find
-  resources**: a press is the request). No connection for photos starts when the app
+  course opens no connection for photos. A course that has no photo and has never been through
+  a whole-course search (one made before photos existed, or with the switch off) offers **Find
+  photos** among its tools: pressed, it runs the same search creation would, for that course.
+  On a topic that has examples, **Look again** runs the same search for that topic only. Both
+  run when you press them, with the switch on or off (like **Find resources**: a press is the
+  request). No connection for photos starts when the app
   starts: at start it only makes, from photos already kept, the cards that have none yet.
 - **Where it connects.** `commons.wikimedia.org` (the archive's search) and the archive's file
   hosts `thumb.wikimedia.org` and `upload.wikimedia.org` (the chosen photo, at the 960 px width
-  the archive keeps rendered; the archive's `utm_` tags are taken off the address first).
+  the archive keeps rendered; the archive's `utm_` tags are taken off the address first). A
+  drawing is fetched only as the PNG the archive renders of it at that width, never as the SVG
+  file itself; a drawing with no such rendering is not kept, and the PNG is laid on white
+  before it is stored, so the library holds no SVG.
   Nothing else: the app downloads only the addresses the archive's own search answered with,
   never an address a model wrote, and a redirect to any other host is refused. Both go
   through `server/netSafety.js` like every other fetch.
 - **What it sends.** Search words for each example (written by the course's model from the
   course name, its description and the topic titles, or carried by a course file you imported;
-  your notes and documents are not in front of it), with a filter for bitmap files; a
+  your notes and documents are not in front of it), with a filter for bitmap and drawing
+  files; a
   User-Agent naming the app, its version, its project page (or the update repository the
   server was started with, `UPDATE_REPO_URL`) and the Node.js version it runs on, because Wikimedia refuses anonymous clients, and your IP, as a browser
   would. No key, no account.
@@ -1339,8 +1347,9 @@ about ten minutes:
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
    With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
-   and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Look again**
-   on one topic reaches them for that topic only, with the job on or off, like **Find resources**.
+   and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
+   on a course that has none reaches them for that course, and **Look again** on one topic for that
+   topic only, with the job on or off, like **Find resources**.
    Reading a link added as course material reaches that link's host (and `www.youtube.com` for
    a video, up to six requests), once per link pasted, dropped or added in the New course
    window, or per press of Create on the assistant's card. Any of

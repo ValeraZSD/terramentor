@@ -70,6 +70,9 @@ export const PHOTO_WIDTH = 960;
 /** At most this many topics of one course get photos, and this many examples
  *  each: the bound on requests to the archive and on calls to the model. */
 export const MAX_SIGHT_TOPICS = 12;
+/** Topics one plan call reads, and the most plan calls one course run makes. */
+const PLAN_SLICE = 60;
+const MAX_PLAN_CALLS = 4;
 export const MAX_EXAMPLES = 4;
 const SEARCH_RESULTS = 8;
 const CANDIDATES_SHOWN = 6;
@@ -90,6 +93,13 @@ const MIN_HEIGHT = 400;
 const MIN_RATIO = 0.6;
 const MAX_RATIO = 2.0;
 export const PHOTO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+/** Drawings (road signs, symbols, flags): the archive keeps them as SVG and
+ *  serves a PNG rendering at the thumbnail width. Only that PNG is fetched,
+ *  never the SVG itself, and it is laid on white before it is kept. */
+const DRAWING_MIMES = new Set(['image/svg+xml']);
+/** The largest drawing the app lays on white: the archive renders at the
+ *  thumbnail width, so anything bigger is not its rendering. */
+const DRAWING_MAX_SIDE = 2000;
 
 // ---------------------------------------------------------------------------
 // Licences and credit
@@ -189,17 +199,23 @@ export function candidateOf(page) {
     const ii = page?.imageinfo?.[0];
     const title = String(page?.title || '');
     if (!ii || !title.startsWith('File:')) return null;
-    if (!PHOTO_MIMES.has(ii.mime)) return null;
-    const w = Number(ii.width), h = Number(ii.height);
-    if (!(w >= MIN_WIDTH && h >= MIN_HEIGHT)) return null;
+    const drawing = DRAWING_MIMES.has(ii.mime);
+    if (!drawing && !PHOTO_MIMES.has(ii.mime)) return null;
+    // A drawing has no size of its own: its rendering's is the one shown. One
+    // the archive did not render is not kept, since the SVG is never fetched.
+    if (drawing && (!ii.thumburl || ii.thumburl === ii.url)) return null;
+    const w = Number(drawing ? ii.thumbwidth : ii.width), h = Number(drawing ? ii.thumbheight : ii.height);
+    // A sign is often taller than wide or square: a drawing is judged by its
+    // longer side, and its shape only against the strips no lesson can show.
+    if (drawing ? !(Math.max(w, h) >= MIN_WIDTH && Math.min(w, h) >= MIN_HEIGHT / 2) : !(w >= MIN_WIDTH && h >= MIN_HEIGHT)) return null;
     const ratio = w / h;
-    if (ratio < MIN_RATIO || ratio > MAX_RATIO) return null;
+    if (ratio < (drawing ? 1 / MAX_RATIO : MIN_RATIO) || ratio > MAX_RATIO) return null;
     const meta = ii.extmetadata || {};
     const licence = licenceOf(meta);
     if (!licence) return null;
     const author = authorOf(meta);
     if (!author && (licence.kind === 'by' || licence.kind === 'by-sa')) return null;
-    const thumb = httpsOn(ii.thumburl || ii.url, FILE_HOSTS);
+    const thumb = httpsOn(drawing ? ii.thumburl : (ii.thumburl || ii.url), FILE_HOSTS);
     if (!thumb) return null;
     const source = httpsOn(ii.descriptionurl, API_HOST)
         || httpsOn(`https://${API_HOST}/wiki/${encodeURIComponent(title.replace(/ /g, '_')).replace(/^File%3A/i, 'File:')}`, API_HOST);
@@ -218,13 +234,14 @@ export function candidateOf(page) {
         description: metaValue(meta, 'ImageDescription').slice(0, 160),
         categories: metaValue(meta, 'Categories').split('|').map(s => s.trim()).filter(Boolean).slice(0, 6),
         order: Number(page.index) || 0,
+        drawing,
     };
 }
 
 /** How a candidate is shown to the model that picks: words only. */
 const candidateLabel = (c) => {
     const name = c.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' ');
-    const bits = [name];
+    const bits = [c.drawing ? `${name} (drawing)` : name];
     if (c.description) bits.push(`description: ${c.description}`);
     if (c.categories.length) bits.push(`categories: ${c.categories.join('; ')}`);
     bits.push(`${c.width}x${c.height}`);
@@ -322,7 +339,7 @@ export async function searchCommons(search, { signal, stats }) {
     const url = new URL(COMMONS_API);
     const params = {
         action: 'query', format: 'json', formatversion: '2', maxlag: '5',
-        generator: 'search', gsrsearch: `${search} filetype:bitmap`, gsrnamespace: '6', gsrlimit: String(SEARCH_RESULTS),
+        generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(SEARCH_RESULTS),
         prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: String(PHOTO_WIDTH),
         iiextmetadatafilter: 'LicenseShortName|License|LicenseUrl|Artist|Attribution|NonFree|Restrictions|ImageDescription|Categories',
         iiextmetadatalanguage: 'en',
@@ -333,10 +350,36 @@ export async function searchCommons(search, { signal, stats }) {
     return pages.map(candidateOf).filter(Boolean).sort((a, b) => a.order - b.order).slice(0, CANDIDATES_SHOWN);
 }
 
+/**
+ * A drawing's rendering laid on white, as a PNG. Its corners are see-through
+ * (a round sign), and on a dark theme a black symbol on nothing would vanish.
+ * The size is read off the header before anything is decoded.
+ */
+async function onWhite(buf) {
+    const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20);
+    if (!(width > 0 && height > 0 && width <= DRAWING_MAX_SIDE && height <= DRAWING_MAX_SIDE)) {
+        throw new Error('the drawing is larger than the app keeps');
+    }
+    const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+    const img = await loadImage(buf);
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toBuffer('image/png');
+}
+
 async function downloadPhoto(candidate, { signal, stats }) {
-    const { buf } = await archiveRequest(candidate.thumb, { signal, read: 'bytes', stats });
-    const type = sniffMediaType(buf);
+    let { buf } = await archiveRequest(candidate.thumb, { signal, read: 'bytes', stats });
+    let type = sniffMediaType(buf);
     if (!type || !PHOTO_MIMES.has(type.mime)) throw new Error('the archive sent something that is not a photo');
+    if (candidate.drawing) {
+        // The archive renders a drawing as PNG; anything else is not that.
+        if (type.mime !== 'image/png') throw new Error('the archive sent something that is not a drawing\'s rendering');
+        buf = await onWhite(buf);
+        type = sniffMediaType(buf);
+    }
     return { buf, type };
 }
 
@@ -354,8 +397,10 @@ const modelLine = (s, n) => cleanLine(String(s ?? '').replace(/\b(?:https?|ftp|d
  * Returns `[{ nodeId, examples: [{ name, search, shows, answer }] }]`, only for
  * the topics given, at most MAX_SIGHT_TOPICS of them. `known`: the answers the
  * course's photos already carry; the model is shown them and their spelling wins.
+ * `taken`: the searches the course already lists, lower case; an example
+ * searched the same is dropped, and the ones this call keeps are added to it.
  */
-export async function planPhotos(project, topics, { signal, answered, known = [] } = {}) {
+export async function planPhotos(project, topics, { signal, answered, known = [], taken = new Set() } = {}) {
     if (!topics.length) return [];
     const prompt = AI_PROMPTS.photo_plan(project.name, project.description || '', topics,
         { lang: getProjectLanguage(project.id), known });
@@ -377,8 +422,9 @@ export async function planPhotos(project, topics, { signal, answered, known = []
         if (!spelling.has(key)) spelling.set(key, a);
         return spelling.get(key);
     };
-    // An example is listed under one topic only: the first that names it.
-    const names = new Set();
+    // An example is listed under one topic only: the first that names it,
+    // in this call or an earlier one for the same course.
+    const names = taken;
     for (const t of list) {
         const idx = Number(t?.topic);
         if (!Number.isInteger(idx) || idx < 1 || idx > topics.length || seen.has(idx)) continue;
@@ -440,13 +486,22 @@ async function visionReady() {
 
 /** Does the photo show the example? `{ ok, by }`; a failed look is `ok: null`
  *  (unchecked, kept as the archive and the picker chose it). */
-async function lookAtPhoto(buf, mime, row, { signal }) {
+async function lookAtPhoto(buf, mime, row, { signal, drawing = false }) {
     const answered = {};
     try {
-        const prompt = `Is this a photograph of ${cleanLine(row.subject, 160)}${row.shows ? `, showing ${cleanLine(row.shows, 240)}` : ''}? `
-            + 'Answer "no" for a drawing, map, plan, model, postcard, a different building or thing, or a photo where it is too small or hidden to learn its look from; '
-            + 'when the subject is itself a drawing, painting or other artwork, a clear picture of that work is a "yes". '
-            + 'Output ONLY a JSON object: {"ok": true} or {"ok": false}.';
+        const what = `${cleanLine(row.subject, 160)}${row.shows ? `, showing ${cleanLine(row.shows, 240)}` : ''}`;
+        // A drawing is kept only for a flat design (a sign, a symbol, a flag),
+        // which a clean drawing shows better than a photo of it in the street.
+        const prompt = drawing
+            ? `Is this a clear drawing of ${what}? `
+                + 'Answer "yes" only when the subject is itself a flat design (a sign, symbol, flag, logo or emblem) and this is that exact design, whole and readable; '
+                + 'answer "no" for a different design, a similar one from another country or set, or a drawing standing in for a real building, animal, plant or other thing. '
+                + 'Output ONLY a JSON object: {"ok": true} or {"ok": false}.'
+            : `Is this a photograph of ${what}? `
+                + 'Answer "no" for a drawing, map, plan, model, postcard, a different building or thing, or a photo where it is too small or hidden to learn its look from; '
+                + 'when the subject is itself a drawing, painting or other artwork, a clear picture of that work is a "yes"; '
+                + 'when it is a sign or symbol, a clear photo where it can be read is a "yes". '
+                + 'Output ONLY a JSON object: {"ok": true} or {"ok": false}.';
         const text = await transcribeImageToText(buf, { prompt, mime, timeout: 60_000, signal, answered, seenOnly: true, callId: 'photos.look' });
         const m = String(text || '').match(/"ok"\s*:\s*(true|false)/i);
         if (!m) return { ok: null, by: null };
@@ -495,14 +550,35 @@ const running = new Map();
 let chain = Promise.resolve();
 
 export const photosRunning = (projectId) => running.has(Number(projectId));
+/** How each course's last whole-course run ended, since the server started:
+ *  `{ outcome, topics, found }`. The course page tells the learner who pressed
+ *  Find photos what came of it. */
+const lastRuns = new Map();
+export const lastPhotoRun = (projectId) => lastRuns.get(Number(projectId)) ?? null;
+
+/** Courses a whole-course run went through to the end: ONE settings row
+ *  holding their ids (as `placement_dismissed`). Their page stops offering
+ *  Find photos, so a course with no topic learned by sight is not offered it
+ *  again; a topic's own Look again still works. */
+const LOOKED_KEY = 'photos_looked_for';
+function lookedIds() {
+    try {
+        const list = JSON.parse(stmt('SELECT value FROM settings WHERE key = ?').get(LOOKED_KEY)?.value || '[]');
+        return Array.isArray(list) ? list.filter(Number.isInteger) : [];
+    } catch { return []; }
+}
+export const photosLookedFor = (projectId) => lookedIds().includes(Number(projectId));
+function markLookedFor(projectId) {
+    const ids = new Set(lookedIds());
+    if (ids.has(projectId)) return;
+    ids.add(projectId);
+    stmt('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run(LOOKED_KEY, JSON.stringify([...ids]));
+}
 const nodeRunning = (nodeId, projectId) => !!running.get(Number(projectId))?.nodes.has(Number(nodeId));
 
-/**
- * The course's topics, in the order it is studied: the first 60, the most
- * a plan asks a model about; `{ all: true }` for every one (practice reads
- * the photos a course already has, wherever they sit).
- */
-export function topicsInOrder(projectId, { all = false } = {}) {
+/** The course's topics, in the order it is studied. */
+export function topicsInOrder(projectId) {
     return stmt(`
         WITH RECURSIVE ordered AS (
             SELECT id, printf('%08d-%010d', COALESCE(position, 0), id) AS path
@@ -515,8 +591,7 @@ export function topicsInOrder(projectId, { all = false } = {}) {
         FROM ordered o JOIN live_nodes n ON n.id = o.id
         WHERE ${WORK_LEAF}
         ORDER BY o.path
-        LIMIT ?
-    `).all(projectId, all ? -1 : 60);
+    `).all(projectId);
 }
 
 /** Search, pick, look and keep, for one topic's pending examples. */
@@ -524,12 +599,23 @@ async function findForTopic(projectId, node, run) {
     const rows = rowsOf(node.id).filter(r => r.status === 'pending');
     if (!rows.length) return;
     const examples = [];
+    let searchesFailed = 0;
+    let searchError = null;
     for (const r of rows) {
         let candidates = [];
         try { candidates = await searchCommons(r.search || r.subject, run); }
-        catch (err) { if (err instanceof ArchiveBusy || err?.name === 'AbortError') throw err; run.stats.failed++; }
+        catch (err) {
+            if (err instanceof ArchiveBusy || err?.name === 'AbortError') throw err;
+            searchesFailed++;
+            searchError = err;
+        }
         examples.push({ row: r, subject: r.subject, shows: r.shows, candidates });
     }
+    // Not one search reached the archive (offline, the archive failing): the
+    // topic failed, which the run counts, so a run where every topic did ends
+    // failed instead of saying no photo fit.
+    if (searchesFailed === rows.length) throw searchError;
+    run.stats.failed += searchesFailed;
     const withCandidates = examples.filter(e => e.candidates.length);
     let picks = examples.map(() => []);
     if (withCandidates.length) {
@@ -555,7 +641,7 @@ async function findForTopic(projectId, node, run) {
             let checkedBy = null;
             if (run.vision && run.stats.looked < MAX_VISION_CHECKS) {
                 run.stats.looked++;
-                const look = await lookAtPhoto(photo.buf, photo.type.mime, row, { signal: run.signal });
+                const look = await lookAtPhoto(photo.buf, photo.type.mime, row, { signal: run.signal, drawing: candidate.drawing });
                 if (look.ok === false) { run.stats.refusedByLook++; continue; }
                 if (look.ok === true) checkedBy = look.by;
             }
@@ -605,12 +691,46 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
         } else {
             // Topics that already have examples keep them (a course continued
             // after a stop); the rest are asked about.
-            const all = topicsInOrder(projectId)
-                .filter(n => !stmt('SELECT 1 FROM node_photos WHERE node_id = ? LIMIT 1').get(n.id));
+            const ordered = topicsInOrder(projectId);
+            const hasExamples = stmt('SELECT 1 FROM node_photos WHERE node_id = ? LIMIT 1');
+            const all = ordered.filter(n => !hasExamples.get(n.id));
+            // A course whose earlier run stopped before it kept a single photo
+            // (stopped, or the archive asked for a pause): the topics that run
+            // planned are searched again, as planned, so pressing Find photos
+            // again finishes its work instead of skipping them.
+            const kept = stmt(`SELECT 1 FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
+                WHERE n.project_id = ? AND p.status = 'found' LIMIT 1`).get(projectId);
+            const again = new Set(kept ? [] : ordered.filter(n => hasExamples.get(n.id)).map(n => n.id));
+            const reopen = stmt(`UPDATE node_photos SET status = 'pending' WHERE node_id = ? AND status = 'none'`);
+            for (const id of again) reopen.run(id);
             const answered = {};
             const known = stmt(`SELECT MIN(p.id) AS first, p.answer FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
                 WHERE n.project_id = ? AND p.answer IS NOT NULL GROUP BY lower(p.answer) ORDER BY first`).all(projectId).map(r => r.answer);
-            const plan = all.length ? await planPhotos(project, all, { signal: run.signal, answered, known }) : [];
+            // One plan call reads PLAN_SLICE topics; a longer course is asked in
+            // slices, in study order, so its later chapters are asked about too.
+            // An answer planned in one slice keeps its spelling in the next, and
+            // an example one slice listed is not listed again by the next.
+            const taken = new Set(stmt(`SELECT DISTINCT p.search FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
+                WHERE n.project_id = ? AND p.search IS NOT NULL`).all(projectId).map(r => r.search.toLowerCase()));
+            const plan = [];
+            const room = MAX_SIGHT_TOPICS - again.size;
+            for (let at = 0, asked = 0; at < all.length && asked < MAX_PLAN_CALLS && plan.length < room; at += PLAN_SLICE, asked++) {
+                let part;
+                try {
+                    part = await planPhotos(project, all.slice(at, at + PLAN_SLICE), { signal: run.signal, answered, known, taken });
+                } catch (err) {
+                    // A later slice that fails keeps what the earlier ones
+                    // planned, and topics searched again go on without a plan.
+                    if ((!plan.length && !again.size) || err?.name === 'AbortError' || run.signal.aborted) throw err;
+                    break;
+                }
+                for (const p of part.slice(0, room - plan.length)) {
+                    plan.push(p);
+                    for (const e of p.examples) {
+                        if (e.answer && !known.some(a => a.toLowerCase() === e.answer.toLowerCase())) known.push(e.answer);
+                    }
+                }
+            }
             const by = aiProvenance({ job: 'courses', answered });
             const insert = stmt(`INSERT INTO node_photos (node_id, position, subject, search, shows, answer, status, generated_by)
                 VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`);
@@ -627,7 +747,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
                 }
             })();
             if (state) state.planned = true;
-            nodes = all.filter(n => planned.has(n.id));
+            nodes = ordered.filter(n => again.has(n.id) || planned.has(n.id));
         }
         topics = nodes.length;
         for (const n of nodes) state?.nodes.add(n.id);
@@ -737,6 +857,10 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
     }
     const p = chain.then(() => runPhotos(projectId, { nodeIds, controller, handle }))
         .then((result) => {
+            if (!nodeIds && result) {
+                lastRuns.set(projectId, { outcome: result.outcome, topics: result.topics, found: result.found });
+                if (result.outcome === 'done') { try { markLookedFor(projectId); } catch { /* offered again: harmless */ } }
+            }
             // A run the archive stopped, or one that failed, says so in the
             // task list instead of reading as finished.
             if (result?.outcome === 'cancelled') { try { handle.cancelled?.(); } catch { } }

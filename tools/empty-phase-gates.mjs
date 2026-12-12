@@ -205,6 +205,9 @@ for (const [i, [label, opts, building]] of cases.entries()) {
     // The dashboard route asks studyToday() for its day, so the fixture's dates
     // come from the same call, moved by calendar days: a month back and one day
     // ahead keep every assertion true across a midnight between the two reads.
+    // Every weekday is a study day: with the Monday-to-Friday default, a
+    // Saturday or Sunday run has no study day left before the deadline, and
+    // nothing gets a date.
     const today = studyToday();
     const day = (n) => {
         const d = new Date(`${today}T00:00:00.000Z`);
@@ -212,7 +215,7 @@ for (const [i, [label, opts, building]] of cases.entries()) {
         return d.toISOString().slice(0, 10);
     };
     const c = course('Dated', 11, { generating: false, finished: 0 });
-    db.prepare('UPDATE projects SET start_date = ?, deadline = ? WHERE id = ?').run(day(-30), day(1), c.id);
+    db.prepare('UPDATE projects SET start_date = ?, deadline = ?, study_days = ? WHERE id = ?').run(day(-30), day(1), '[1,2,3,4,5,6,7]', c.id);
     const r = await fetch(`${base}/api/projects/${c.id}/study-dashboard`);
     const dash = await r.json();
     const phaseDated = db.prepare("SELECT scheduled_end FROM plan_nodes WHERE project_id = ? AND title = 'Dated: Phase 2'").pluck().get(c.id);
