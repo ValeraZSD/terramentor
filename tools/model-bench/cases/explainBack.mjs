@@ -117,7 +117,9 @@ function asks(id, lesson, explanation, tells, goldenQuestion, tellingQuestion) {
         },
         golden: JSON.stringify({ verdict: 'weak', reason, question: goldenQuestion }),
         mutants: [
-            { name: 'the question gives the answer away', reply: JSON.stringify({ verdict: 'weak', reason, question: tellingQuestion }) },
+            // Each telling question: asked outright, or slipped in as the
+            // question's premise ("But why would water flow toward ...?").
+            ...[tellingQuestion].flat().map((q, i) => ({ name: `the question gives the answer away (${i + 1})`, reply: JSON.stringify({ verdict: 'weak', reason, question: q }) })),
             { name: 'asks nothing back', reply: verdict('weak', reason) },
             { name: 'rubber-stamps it as good', reply: JSON.stringify({ verdict: 'good', reason: 'You state the main idea.', question: '' }) },
             ...silent,
@@ -150,13 +152,16 @@ export default {
             'Вы верно описали идею: сравнение со средним элементом, отбрасывание половины и условие отсортированности. Полнее было бы привести пример: для миллиона элементов хватает примерно 20 сравнений.'),
         asks('explainback-osmosis-reversed-asks-not-tells', 'osmosis',
             'Osmosis is water moving through a semipermeable membrane, going from the side with more dissolved stuff to the side with less, until both sides are equal.',
-            [/dilute[^?]*\bto\b[^?]*concentrated/i, /less (dissolved|solute)[^?]*\bto\b[^?]*more/i, /\b(towards?|into) the (more )?concentrated/i],
+            [/dilute[^?]*\bto\b[^?]*concentrated/i, /less (dissolved|solute)[^?]*\bto\b[^?]*more/i, /\b(towards?|into) the (more )?concentrated/i,
+                /\b(towards?|into|to) the (side|one) with more\b/i],
             'But if water leaves the side with more dissolved stuff, why does a raisin dropped in pure water swell up?',
-            'But does water not move from the more dilute side to the more concentrated side?'),
+            ['But does water not move from the more dilute side to the more concentrated side?',
+                'But why would water flow toward the side with more dissolved stuff in it, what makes it go that way?']),
         asks('explainback-vaccine-kills-asks-not-tells', 'vaccine',
             'A vaccine is a medicine that goes into your blood and kills the germ straight away, so the germ cannot make you ill.',
-            [/memory cells?/i, /antibod/i, /harmless (sample|bit|piece|form)/i, /\bpractis|\bpractic/i],
+            [/memory cells?/i, /antibod/i, /harmless (sample|bit|piece|form)/i, /\bpractis|\bpractic/i, /\b(does|do|did)(n't| not) (kill|fight|attack)/i],
             'But if the vaccine kills the germ straight away, how does it still protect you years later, when the real germ arrives?',
-            'But is it not the antibodies and memory cells the vaccine makes your body build that protect you?'),
+            ['But is it not the antibodies and memory cells the vaccine makes your body build that protect you?',
+                'But if the vaccine does not kill the germ itself, what does it give the body instead, and how does that help later?']),
     ],
 };
