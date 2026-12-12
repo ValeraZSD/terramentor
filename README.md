@@ -32,7 +32,7 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 > "Terramentor is what I had hoped NotebookLM would be. It feels like the right way to learn
 > things through AI."
 >
-> *Floris Vrij, HBO-ICT student (translated from Dutch)*
+> *Floris Vrij, IT student (translated from Dutch)*
 
 > "I really like to use Terramentor, because it's extremely customizable and it wraps a whole
 > course around a few given sources."
