@@ -588,16 +588,18 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
     // ---- Duplicate, copy and paste, flip, delete -------------------------------
     /** A copy of `m` added on top, `steps` steps down and to the right of it:
      *  a step is a little more than half its size, so the copy is seen to be a
-     *  copy and not drawn over the first. Past the page's far edge it comes
-     *  round to the near one, so a row of pastes never piles up off the page,
-     *  where no press can pick it. A drag in hand ends: it would go on moving
+     *  copy and not drawn over the first. One that would pass the page's far
+     *  edge goes where a new shape goes, the free spot farthest from every
+     *  shape, so a row of pastes never piles up off the page, where no press
+     *  can pick it, or on itself. A drag in hand ends: it would go on moving
      *  the first shape while the copy is the one chosen. */
     const addCopy = (m: CustomMark, steps: number) => {
         if (designRef.current.marks.length >= MAX_CUSTOM_MARKS) return;
         dropGesture();
         const step = Math.max(m.size * 0.7, 0.03) * steps;
-        const round = (v: number) => (v > 1 ? v - Math.floor(v) : v);
-        const copy = clampCustomMark({ ...m, x: round(m.x + step * short / Math.max(1, bw)), y: round(m.y + step * short / Math.max(1, bh)) });
+        let x = m.x + step * short / Math.max(1, bw), y = m.y + step * short / Math.max(1, bh);
+        if (x > 1 || y > 1) ({ x, y } = freeSpot(designRef.current.marks, page, marginPage));
+        const copy = clampCustomMark({ ...m, x, y });
         apply({ marks: [...designRef.current.marks, copy] });
         setSelected(designRef.current.marks.length - 1);
         setPop(n => n + 1);

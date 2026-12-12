@@ -1405,13 +1405,16 @@ ok('store · Higher contrast paints and caches no pattern',
         pick: /document\.elementsFromPoint\(/.test(body(EDITOR, 'const pick = ')) && /const i = pick\(p, e, /.test(EDITOR)
             && /className="pointer-events-none absolute rounded-md outline-none/.test(EDITOR),
         cursors: /style=\{\{ cursor: cornerCursor\(corner\) \}\}/.test(EDITOR) && !/cursor-nwse-resize/.test(EDITOR) && /\[&_\*\]:!\[cursor:inherit\]/.test(EDITOR),
-        // A copy past the page's far edge comes round to the near one, never
-        // piled up off the page where no press picks it; an Alt-drag at the
+        // A copy that would pass the page's far edge goes where a new shape
+        // goes, the free spot farthest from every shape: never piled up off
+        // the page where no press picks it, nor on an earlier paste (a wrap
+        // round the page cycled onto earlier spots); an Alt-drag at the
         // cap moves and says so; the focus goes with the copy just chosen,
         // so a window coming back does not choose the first shape again; a
         // paste or Duplicate mid-drag ends the drag, which would move the
         // first shape while the copy is the one chosen.
-        copies: /Math\.floor\(/.test(body(EDITOR, 'const addCopy = ')) && /dropGesture\(\)/.test(body(EDITOR, 'const addCopy = '))
+        copies: /freeSpot\(designRef\.current\.marks, page, marginPage\)/.test(body(EDITOR, 'const addCopy = ')) && !/Math\.floor\(/.test(body(EDITOR, 'const addCopy = '))
+            && /dropGesture\(\)/.test(body(EDITOR, 'const addCopy = '))
             && /const copies = e\.altKey && e\.pointerType !== 'touch' && designRef\.current\.marks\.length < MAX_CUSTOM_MARKS;/.test(EDITOR)
             && /copy: copies,/.test(EDITOR) && /setHeld\(copies \? 'copy' : 'grabbing'\)/.test(EDITOR)
             && /\[data-mark="\$\{selected\}"\][^\n]*\.focus\(/.test(EDITOR),
