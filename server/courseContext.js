@@ -2,6 +2,7 @@ import db from './database.js';
 import { lessonReading } from './savedLessons.js';
 import { WORK_LEAF } from './today.js';
 import { specFencesForReading } from './specFences.js';
+import { parseStamp } from './stamp.js';
 
 /**
  * Where a topic sits in its course, for the feed's lesson writer.
@@ -50,18 +51,9 @@ const TITLE_CHARS = 120;
 const TRAIL_CHARS = 120;
 const DAY_MS = 86_400_000;
 
-/**
- * A timestamp as milliseconds, from either shape this database writes: the ISO
- * form JS writes (`2026-09-27T19:26:38.584Z`) and SQLite's CURRENT_TIMESTAMP
- * (`2026-09-27 19:26:38`, which is UTC and must not be read as local time).
- */
-export function parseStamp(value) {
-    if (!value) return null;
-    const s = String(value).trim();
-    const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s) ? `${s.replace(' ', 'T')}Z` : s;
-    const ms = Date.parse(iso);
-    return Number.isFinite(ms) ? ms : null;
-}
+// Both stored timestamp shapes, read as UTC (`stamp.js`); kept exported here
+// for the callers and gates that import it from this module.
+export { parseStamp };
 
 /**
  * How long ago, in the coarse words a person uses — never a date, which would

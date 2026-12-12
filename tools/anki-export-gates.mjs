@@ -163,17 +163,31 @@ const crtMs = crtSec * 1000;
 }
 {
     // The app stores a due TIME (review time + interval); Anki counts days. The
-    // local calendar date decides, never the hour: a card reviewed in the
-    // afternoon must not land a day later in Anki.
-    const at = (m, d, h, min = 0) => iso(new Date(2026, m - 1, d, h, min).getTime());
-    const due = (next_review, opts = { crtSec }) => schedulingForCard({
-        last_reviewed: iso(crtMs - 5 * DAY), next_review, last_interval: 5, ease_factor: 2.5,
-    }, opts).due;
-    eq(due(at(9, 1, 15)), 0, 'a card due at 15:00 on the export day is due that day, not the next');
-    eq(due(at(9, 11, 23, 30)), 10, 'a card due late in the evening keeps its date');
-    eq(due(at(9, 11, 0, 30)), 10, 'a card due just after midnight keeps its date');
-    const marchCrt = collectionCreationSec(new Date(2026, 2, 1, 9, 0));
-    eq(due(at(4, 1, 0, 30), { crtSec: marchCrt }), 31, 'a clock change between export and due day moves no card');
+    // local calendar date decides, never the hour. Each zone is pinned here, so
+    // the result does not depend on the zone the gates run in: two that spring
+    // forward between 1 March and 1 April and fall back before 2 November, one
+    // a day ahead of UTC, and one with a :45 offset.
+    const runnerZone = process.env.TZ;
+    const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    for (const zone of ['America/New_York', 'Europe/Amsterdam', 'Pacific/Auckland', 'Asia/Kathmandu']) {
+        process.env.TZ = zone;
+        const local = (m, d, h = 0, min = 0) => new Date(2026, m - 1, d, h, min).getTime();
+        const z = (ms) => new Date(ms).toISOString();        // ISO with Z, as the scheduler writes
+        const due = (next_review, crt = local(9, 1, 12), nowMs) => schedulingForCard({
+            last_reviewed: '2026-01-01T00:00:00.000Z', next_review, last_interval: 5, ease_factor: 2.5,
+        }, { crtSec: collectionCreationSec(new Date(crt)), nowMs }).due;
+        eq(due(z(local(9, 1, 15))), 0, `${zone}: a card due at 15:00 on the export day is due that day, not the next`);
+        eq(due(z(local(9, 11, 23, 30))), 10, `${zone}: a card due at 23:30 keeps its date`);
+        eq(due(z(local(9, 11, 0, 30))), 10, `${zone}: a card due at 00:30 keeps its date`);
+        // SQLite's shape is UTC: read as local time it moves a card across
+        // midnight in one direction or the other, depending on the zone.
+        eq(due(iso(local(9, 11, 0, 30))), 10, `${zone}: a SQLite-shaped stamp just after midnight is read as UTC`);
+        eq(due(iso(local(9, 11, 23, 30))), 10, `${zone}: a SQLite-shaped stamp just before midnight is read as UTC`);
+        eq(due(z(local(4, 1, 0, 30)), local(3, 1, 9)), 31, `${zone}: a spring clock change in between moves no card`);
+        eq(due(z(local(11, 2, 0, 30)), local(10, 1, 9)), 32, `${zone}: an autumn clock change in between moves no card`);
+        eq(due('not a date', local(9, 1, 9), local(9, 3, 18)), 2, `${zone}: an unreadable due date falls back to the day it is now`);
+    }
+    process.env.TZ = runnerZone ?? systemZone;
 }
 {
     const s = schedulingForCard({

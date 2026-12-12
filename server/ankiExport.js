@@ -39,6 +39,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { aiWrittenTag } from './ankiAiTag.js';
+import { parseStamp } from './stamp.js';
 
 // --------------------------------------------------------------------------
 // Anki constants. Named rather than inlined because several of them are magic
@@ -295,17 +296,6 @@ export function noteFieldsForCard(card, { mediaName = ankiMediaName } = {}) {
     };
 }
 
-/**
- * A stored timestamp as milliseconds, from either shape the database holds: ISO
- * with `Z`, or SQLite's `2026-09-27 19:26:38`, which is UTC and must not be read
- * as local time. The rule of `parseStamp` in courseContext.js, which this pure
- * module cannot import (it opens the database at load).
- */
-function stampMs(value) {
-    const s = String(value ?? '').trim();
-    return Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s) ? `${s.replace(' ', 'T')}Z` : s);
-}
-
 /** The local calendar date of an instant, as a whole day count (any clock change ignored). */
 function localDayNumber(ms) {
     const d = new Date(ms);
@@ -346,7 +336,7 @@ export function schedulingForCard(card, { crtSec, nowMs = Date.now(), newPos = 1
         };
     }
 
-    const dueMs = stampMs(card.next_review);
+    const dueMs = parseStamp(card.next_review);
     // Anki counts whole days from the collection's creation day. `next_review`
     // is a time of day too, so count calendar dates, not hours: rounding hours
     // put a card due in the afternoon on the next day, and a clock change in
