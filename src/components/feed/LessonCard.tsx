@@ -385,7 +385,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             )}
 
             {card.explainBack && !card.saved && card.feedItemId != null && !reported && (
-                <ExplainBack feedItemId={card.feedItemId} onReread={reread} onVerdict={v => setWeakExplain(v === 'weak' || v === 'asking')} />
+                <ExplainBack feedItemId={card.feedItemId} onVerdict={v => setWeakExplain(v === 'weak' || v === 'asking')} />
             )}
 
             {reported ? (

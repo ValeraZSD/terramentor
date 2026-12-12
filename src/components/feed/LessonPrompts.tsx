@@ -1,4 +1,4 @@
-import { type MouseEvent, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../../api';
 import QuestionStem from '../QuestionStem';
 import AnswerInput from '../answer/AnswerInput';
@@ -12,11 +12,14 @@ import { gradeLocally } from '../../utils/grading';
 import { explainRegion } from '../../utils/lessonSelection';
 import { gotNoAnswer } from '../../utils/serverReach';
 import { useServerDown } from '../../hooks/useServerDown';
+import { useAutoGrow } from '../../hooks/useAutoGrow';
+import { scrollIntoViewWithin } from '../../utils/scrollWithin';
+import { motionReduced } from '../../utils/accessibility';
 import { UncheckedNote } from '../ConnectionLine';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useItemReports, useReportOn } from '../../utils/itemReportStore';
 import { ExplainMarking, FeedLessonCard, QuizQuestion } from '../../types';
-import { ArrowDown, ArrowUp, Check, CircleDashed, History, HelpCircle, Info } from 'lucide-react';
+import { ArrowDown, Check, CircleDashed, HelpCircle, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 type PreQuestion = NonNullable<FeedLessonCard['preQuestions']>[number];
@@ -130,80 +133,109 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
 // A marking as the block holds it: older servers sent no id and no question.
 type Verdict = Pick<ExplainMarking, 'verdict' | 'reason'> & Partial<Pick<ExplainMarking, 'id' | 'question'>>;
 /** A question back that was answered: `answer` null when the learner said they did not know. */
-type Turn = { question: string; answer: string | null };
+type Turn = { question: string; n?: number; of?: number; answer: string | null };
+
+// The exchange as a chat: what the learner said sits in a grey bubble on the
+// right, what the marker asked or said stays on the left as plain text.
+// Defined out here, not inside the block: a component made per render is a
+// new type each keystroke, and the live region would read its words again.
+function Said({ text, dontKnow = false }: { text: string; dontKnow?: boolean }) {
+    return (
+        <p className={cx('ms-auto w-fit max-w-[85%] px-3 py-2 rounded-2xl rounded-ee-sm whitespace-pre-wrap break-words bg-slate-100 dark:bg-slate-700/70',
+            dontKnow ? 'italic text-slate-600 dark:text-slate-300' : 'text-slate-900 dark:text-slate-100')}>
+            {text}
+        </p>
+    );
+}
+
+/** A question back under its count. The count is the most there can be: the
+ *  marker stops sooner once an answer shows the idea. An answered one (`past`)
+ *  steps back, so the open question is the one that stands out. */
+function Asked({ text, n, of, id, past = false }: { text: string; n?: number; of?: number; id?: string; past?: boolean }) {
+    const { t } = useTranslation();
+    return (
+        <div className="space-y-1">
+            {n != null && of != null && (
+                <p className="text-sm text-slate-600 dark:text-slate-400">{t("Question {{n}} of {{total}}", { n, total: of })}</p>
+            )}
+            <p id={id} className={past ? 'text-slate-600 dark:text-slate-400' : 'font-medium text-slate-900 dark:text-white'}>{text}</p>
+        </div>
+    );
+}
+
+function VerdictLabel({ v }: { v: Verdict['verdict'] }) {
+    const { t } = useTranslation();
+    const l = v === 'good'
+        ? { icon: Check, label: t("You have the main idea"), tone: 'text-emerald-700 dark:text-emerald-300' }
+        : v === 'weak'
+            ? { icon: CircleDashed, label: t("Not there yet"), tone: 'text-amber-700 dark:text-amber-300' }
+            : { icon: Info, label: t("Not marked"), tone: 'text-slate-700 dark:text-slate-200' };
+    const Icon = l.icon;
+    return (
+        <p className={cx('flex items-center gap-1.5 text-sm font-semibold', l.tone)}>
+            <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {l.label}
+        </p>
+    );
+}
 
 /**
  * After a part, the learner may put it in their own words; the model marks
- * that against the part's text and says why. A weak one points back to the
- * part. Never evidence: written with the part a scroll away, against no
- * vetted key, by whoever chose to open it. Rendered only when a model is set
- * up (`card.explainBack`); with none there is nothing to mark with.
+ * that against the part's text and says why. Never evidence: written with the
+ * part a scroll away, against no vetted key, by whoever chose to open it.
+ * Rendered only when a model is set up (`card.explainBack`).
  *
- * A weak or unclear account may come back with ONE question, as from a
- * classmate who did not follow a step, instead of the reason (which would
- * give the gap away): the learner answers it below, says "I don't know"
- * (the placement test's pair: that button until a word is typed, "Answer"
- * after), or finishes there and sees the verdict as it stands. Each answer is
- * marked with the explanation as one account, up to the server's limit.
+ * One exchange, one text box. The explanation, once marked, is kept as said;
+ * a weak or unclear one may come back with a question, which the learner
+ * answers in the same box or answers "I don't know" (the server asks no more
+ * after that); the last marking is the verdict, with its reason. A verdict
+ * short of good offers the box again for a new explanation, which starts a
+ * new exchange.
  */
-export function ExplainBack({ feedItemId, onReread, onVerdict }: {
+export function ExplainBack({ feedItemId, onVerdict }: {
     feedItemId: number;
-    onReread: () => void;
     /** The part's own "continue" stops shouting while the verdict is weak or
      *  a question back is open (`asking`). `null` whenever this block
      *  unmounts: its verdict goes with it. */
     onVerdict?: (verdict: Verdict['verdict'] | 'asking' | null) => void;
 }) {
     const { t } = useTranslation();
-    const [text, setText] = useState('');
-    // The exchange on the explanation last marked: the questions answered,
-    // the answer being typed, and whether the learner finished early.
+    // The one box: the explanation, then each answer, then a new explanation.
+    const [draft, setDraft] = useState('');
+    // The explanation as it was marked, the verdict that marking got, and the
+    // questions answered since.
+    const [said, setSaid] = useState<string | null>(null);
     const [turns, setTurns] = useState<Turn[]>([]);
-    const [reply, setReply] = useState('');
-    const [finished, setFinished] = useState(false);
-    const replyRef = useRef<HTMLTextAreaElement>(null);
+    const [verdict, setVerdict] = useState<Verdict | null>(null);
     const [busy, setBusy] = useState(false);
     // 'model': no model is set up any more, so trying again cannot help.
     // 'lost': the computer gave no answer; the note says so, not "try again".
     const [failed, setFailed] = useState<null | 'retry' | 'model' | 'lost'>(null);
-    // The marker runs on the computer: greyed out, under the reason, while it
-    // cannot be reached; a lost check's note goes when it answers again.
     const down = useServerDown();
     useEffect(() => { if (!down) setFailed(f => (f === 'lost' ? null : f)); }, [down]);
-    const [verdict, setVerdict] = useState<Verdict | null>(null);
-    // The text the verdict is about. Once marked, the check button shows only
-    // when the text changes: "Check again" on the same words offered the same
-    // verdict twice. "Not marked" is the exception, where the same words may
-    // well be marked on a second try.
-    const [checked, setChecked] = useState('');
-    const edited = text.trim() !== checked;
-    // A question back is open: the reply box and its two buttons stand in for
-    // the verdict's next step. A rewrite of the explanation drops it, as it
-    // folds any verdict.
-    const question = !finished && !edited ? verdict?.question ?? null : null;
+    const question = verdict?.question ?? null;
     const asking = !!question;
-    const canCheck = !asking && (!verdict || verdict.verdict === 'unsure' || edited);
-    const weak = verdict?.verdict === 'weak' && !asking;
-    // Each verdict is a new node in the live region below, so the same words
-    // marked the same way twice are still read out.
+    const passed = verdict?.verdict === 'good' && !asking;
+    // Each marking is a new node in the live region, so the same words marked
+    // the same way twice are still read out.
     const [round, setRound] = useState(0);
-    // A check pressed from the KEYBOARD (a click with `detail` 0) leaves that
-    // keyboard on nothing: the button is disabled while it marks and gone
-    // after most verdicts. Focus then goes back to the text, once the box is
-    // enabled again, and only if it is still lost: a learner who moved on
-    // while it marked keeps their place. A tap never moves it, or a phone
-    // would raise its keyboard over the verdict.
-    const textRef = useRef<HTMLTextAreaElement>(null);
+    const boxRef = useAutoGrow(draft, { rem: 20 });
+    // A press from the KEYBOARD (a click with `detail` 0) leaves that keyboard
+    // on a button that may be gone: focus goes back to the box once it is
+    // enabled again, or to the verdict when a pass took the box away, only if
+    // it is still lost. A tap never moves it, or a phone would raise its
+    // keyboard over the verdict.
     const [refocus, setRefocus] = useState(false);
-    // With a question back open, the box it goes to is the reply.
+    const verdictRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (busy || !refocus) return;
         setRefocus(false);
         const at = document.activeElement as HTMLButtonElement | null;
-        if (!at || at === document.body || !at.isConnected || at.disabled) (asking ? replyRef : textRef).current?.focus({ preventScroll: true });
-    }, [busy, refocus, asking]);
-    // A verdict that lands after this block is gone (the part reported) is
-    // dropped, and going reports `null`: its verdict went with it.
+        if (!at || at === document.body || !at.isConnected || at.disabled) (boxRef.current ?? verdictRef.current)?.focus({ preventScroll: true });
+    }, [busy, refocus, boxRef]);
+    // The answer box names the question it answers, for a screen reader that
+    // heard the question once, before the box took focus.
+    const askedId = useId();
     const alive = useRef(true);
     const report = useRef(onVerdict);
     useEffect(() => { report.current = onVerdict; });
@@ -213,8 +245,6 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
     }, []);
 
     const heardOf = (v: Verdict) => (v.question ? 'asking' : v.verdict);
-    /** One call to the marker; `then` takes its marking. A failure keeps
-     *  every word typed and says why. */
     const mark = async (fromKeyboard: boolean, call: () => Promise<Verdict>, then: (v: Verdict) => void) => {
         setBusy(true);
         setFailed(null);
@@ -223,7 +253,6 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
             if (!alive.current) return;
             then(v);
             setVerdict(v);
-            setFinished(false);
             setRound(r => r + 1);
             report.current?.(heardOf(v));
         } catch (err) {
@@ -234,218 +263,123 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
             if (alive.current) { setBusy(false); setRefocus(fromKeyboard); }
         }
     };
-    const submit = (fromKeyboard: boolean) => {
-        const mine = text.trim();
+    const check = (e: MouseEvent) => {
+        const mine = draft.trim();
         if (!mine || busy) return;
-        // A new explanation is a new exchange.
-        void mark(fromKeyboard, () => api.explainBack(feedItemId, mine), () => { setChecked(mine); setTurns([]); setReply(''); });
+        void mark(e.detail === 0, () => api.explainBack(feedItemId, mine), v => {
+            // An explanation left "Not marked" stays in the box, and only
+            // there (never also above as said: the same words twice), since
+            // the same words may well be marked on a second try; nothing is
+            // marked yet, so the line on what to write comes back too. Any
+            // other verdict moves it above and empties the box.
+            const unmarked = v.verdict === 'unsure' && !v.question;
+            setSaid(unmarked ? null : mine); setTurns([]); setDraft(unmarked ? mine : '');
+        });
     };
-    const check = (e: MouseEvent) => submit(e.detail === 0);
-    /** An answer to the open question, or (`dontKnow`) the honest "I don't know". */
     const answer = (dontKnow: boolean, e: MouseEvent) => {
-        const mine = reply.trim();
+        const mine = draft.trim();
         const at = verdict?.id;
         if (!question || at == null || busy || (!dontKnow && !mine)) return;
         void mark(e.detail === 0,
             () => api.explainBack(feedItemId, dontKnow ? '' : mine, dontKnow ? { replyTo: at, dontKnow: true } : { replyTo: at }),
-            () => { setTurns(ts => [...ts, { question: question.text, answer: dontKnow ? null : mine }]); setReply(''); });
+            // The answer joins the exchange above and the box empties, whatever
+            // the marking: the explanation already stands above as said.
+            () => { setTurns(ts => [...ts, { question: question.text, n: question.n, of: question.of, answer: dontKnow ? null : mine }]); setDraft(''); });
     };
-    // Finished early: the verdict as it stands, with its reason; nothing is asked.
-    // From the keyboard its row goes with it: focus back to the text, as a check.
-    const finish = (e: MouseEvent) => {
-        setFinished(true);
-        setFailed(null);
-        setRefocus(e.detail === 0);
-        if (verdict) report.current?.(verdict.verdict);
-    };
+    // After each marking the end of the block (the box and its buttons, or the
+    // verdict) comes back into view if the question landing above pushed it
+    // below the screen; nothing moves while it shows, or once the learner
+    // folded the block away while it was marked (it has no place to show).
+    const endRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const el = endRef.current;
+        if (round === 0 || !el || el.closest('details:not([open])') || scrollIntoViewWithin(el, { boundary: document.body, block: 'nearest', behavior: 'smooth', padding: 16 })) return;
+        const over = el.getBoundingClientRect().bottom + 16 - window.innerHeight;
+        if (over > 0) window.scrollBy({ top: over, behavior: motionReduced() ? 'auto' : 'smooth' });
+    }, [round]);
 
-    const look = verdict?.verdict === 'good'
-        ? { icon: Check, label: t("You have the main idea"), tone: 'text-emerald-700 dark:text-emerald-300' }
-        : verdict?.verdict === 'weak'
-            ? { icon: CircleDashed, label: t("Not there yet"), tone: 'text-amber-700 dark:text-amber-300' }
-            : { icon: Info, label: t("Not marked"), tone: 'text-slate-700 dark:text-slate-200' };
-    const Icon = look.icon;
+    const phase = !verdict ? 'write' : asking ? 'ask' : passed ? 'done' : 'again';
+    const failure = (down || failed) && (
+        down || failed === 'lost' ? <UncheckedNote why={down ? 'down' : 'lost'} className="mt-3" /> : (
+            <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">
+                {failed === 'model'
+                    ? t("No model is set up to mark this. Your text is kept.")
+                    : t("It could not be marked just now. Your text is kept; try again.")}
+            </p>
+        )
+    );
 
     return (
         <Explain className="mt-4" summary={t("Explain it back in your own words")}>
-            <p className="mb-2">{t("Say what this part is about and why it works, as you would to a friend. Putting it in your own words is what makes it stay.")}</p>
-            <TextArea
-                ref={textRef}
-                rows={3}
-                value={text}
-                maxLength={2000}
-                onChange={e => { setText(e.target.value); setFailed(null); }}
-                aria-label={t("Your explanation")}
-                // The empty box says what to do; the check button waits for
-                // the first word rather than standing there switched off.
-                placeholder={t("Type your explanation, then check it")}
-                disabled={busy}
-            />
-            {/* The questions already answered, each over its answer, so the
-                next question and the final verdict read as one exchange.
-                Outside the live region: they were read out when asked. */}
-            {verdict && !edited && turns.length > 0 && (
-                <ol className="mt-4 space-y-3 text-sm">
+            {/* What to do, until it is done: then the explanation stands in its place. */}
+            {said == null
+                ? <p>{t("Say what this part is about and why it works, as you would to a friend. Putting it in your own words is what makes it stay.")}</p>
+                : <div className="mt-2"><Said text={said} /></div>}
+            {/* The answered questions, each with its answer: a list, so a
+                screen reader keeps each pair together. */}
+            {turns.length > 0 && (
+                <ol>
                     {turns.map((turn, i) => (
-                        <li key={i}>
-                            <p className="text-slate-600 dark:text-slate-400">{turn.question}</p>
-                            <p className={cx('mt-1 ps-3 border-s-2 border-slate-300 dark:border-slate-600', turn.answer == null
-                                ? 'text-slate-600 dark:text-slate-400'
-                                : 'text-slate-800 dark:text-slate-100')}>
-                                {turn.answer ?? t("I don't know")}
-                            </p>
+                        <li key={i} className="mt-4 space-y-3">
+                            <Asked text={turn.question} n={turn.n} of={turn.of} past />
+                            <Said text={turn.answer ?? t("I don't know")} dontKnow={turn.answer == null} />
                         </li>
                     ))}
                 </ol>
             )}
-            {/* The verdict sits straight under the words it judges, and every
-                button below it shares ONE row on the right, the side the
-                part's own "continue" is on. Mounted from the start: a live
-                region that arrives already holding its text is not reliably
-                announced. */}
+            {/* The newest thing the marker said: mounted from the start, so it
+                is read out when it arrives. */}
             <div aria-live="polite">
                 {question ? (
-                    // A question back: the verdict's word, not its reason (the
-                    // reason names the gap the question asks about), then the
-                    // question, counted. The word only over the first: it
-                    // judged the explanation, and over a later question it
-                    // read as a mark of the answer just given.
                     <div key={round} className="mt-4">
-                        {verdict?.verdict === 'weak' && question.n === 1 && (
-                            <p className={cx('flex items-center gap-1.5 text-sm font-semibold', look.tone)}>
-                                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                {look.label}
-                            </p>
-                        )}
-                        <p className={cx('text-2xs font-semibold text-slate-600 dark:text-slate-400', question.n === 1 && 'mt-2')}>
-                            {t("Question {{n}} of {{total}}", { n: question.n, total: question.of })}
-                        </p>
-                        <p className="mt-1 text-base font-medium text-slate-800 dark:text-slate-100">{question.text}</p>
+                        <Asked text={question.text} n={question.n} of={question.of} id={askedId} />
                     </div>
-                ) : verdict && !edited && (
-                    <div key={round} className="mt-4">
-                        <p className={cx('flex items-center gap-1.5 text-sm font-semibold', look.tone)}>
-                            <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            {look.label}
-                        </p>
+                ) : verdict && (
+                    <div key={round} ref={verdictRef} tabIndex={-1} className="mt-4 space-y-1 outline-none">
+                        <VerdictLabel v={verdict.verdict} />
                         {verdict.reason
-                            ? <p className="mt-1">{verdict.reason}</p>
-                            : verdict.verdict === 'unsure' && (
-                                <p className="mt-1">{t("The marker gave no clear verdict on this one. Compare it with the part yourself.")}</p>
-                            )}
+                            ? <p>{verdict.reason}</p>
+                            : verdict.verdict === 'unsure' && <p>{t("The marker gave no clear verdict on this one. Compare it with the part yourself.")}</p>}
                     </div>
                 )}
             </div>
-            {/* Rewritten, the verdict is about words no longer in the box: it
-                folds to one grey line that says so. A reason left in full
-                under new words read as the mark of THEM, greyed or not (and
-                greyed, it was hard to read). The folded line sits OUTSIDE the
-                live region, so the first keystroke of a rewrite is not read
-                out, and is not aria-hidden, so a screen reader can still find
-                what the earlier words were marked. Its clock-back mark: the
-                dashed circle read as something still being marked. */}
-            {verdict && edited && (
-                <p className="mt-4 flex items-center gap-1.5 text-sm font-semibold text-slate-500 dark:text-slate-400">
-                    <History className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    {t("Before your edit: {{verdict}}", { verdict: look.label })}
-                </p>
-            )}
-            {/* Weak, the next step is to rewrite: "Check again" appears,
-                filled, only once the words change. Before the first check
-                the button shows, off, from the start: hidden, the box
-                promised a check with no control in sight, and the part's
-                filled "Got it, continue" was the only thing to press. */}
-            {/* Weak on unchanged words, what to do next is the instruction,
-                on its own line, not a caption beside a button. Regular
-                weight: bold, it outweighed the verdict and its reason. */}
-            {question && (<>
+            {phase !== 'done' && (<>
                 <TextArea
-                    ref={replyRef}
-                    className="mt-3"
-                    rows={2}
-                    value={reply}
+                    ref={boxRef}
+                    className="mt-4 resize-none"
+                    rows={phase === 'ask' ? 2 : 3}
+                    value={draft}
                     maxLength={2000}
-                    onChange={e => { setReply(e.target.value); setFailed(null); }}
-                    aria-label={t("Your answer")}
-                    placeholder={t("Answer in your own words")}
+                    onChange={e => { setDraft(e.target.value); setFailed(null); }}
+                    aria-label={phase === 'ask' ? t("Your answer") : t("Your explanation")}
+                    aria-describedby={phase === 'ask' ? askedId : undefined}
+                    placeholder={phase === 'ask' ? t("Answer in your own words")
+                        : phase === 'again' ? t("Explain it again in your own words")
+                            : t("Type your explanation, then check it")}
                     disabled={busy}
                 />
-                {(down || failed) && (
-                    down || failed === 'lost' ? <UncheckedNote why={down ? 'down' : 'lost'} className="mt-3" /> : (
-                        <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">
-                            {failed === 'model'
-                                ? t("No model is set up to mark this. Your text is kept.")
-                                : t("It could not be marked just now. Your text is kept; try again.")}
-                        </p>
-                    )
-                )}
-                {/* Two buttons: finishing early on the left, quiet, and ONE
-                    on the right, "I don't know" until a word is typed and
-                    "Answer" after, as the placement test pairs them. Keyed,
-                    so a keyboard press keeps its own node. */}
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Button key="finish" size="md" variant="quiet" className="me-auto" disabled={busy} onClick={finish}>
-                        {t("Finish now")}
-                    </Button>
-                    {reply.trim() ? (
-                        <Button key="answer" size="md" variant="primary" busy={busy} disabled={down} onClick={e => answer(false, e)}>
+                {failure}
+                <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                    {phase === 'ask' ? (<>
+                        <Button key="idk" size="md" disabled={busy || down} onClick={e => answer(true, e)}>
+                            {t("I don't know")}
+                        </Button>
+                        <Button key="answer" size="md" variant="primary" busy={busy} disabled={!draft.trim() || down} onClick={e => answer(false, e)}>
                             {t("Answer")}
                         </Button>
-                    ) : (
-                        <Button key="idk" size="md" busy={busy} disabled={down} onClick={e => answer(true, e)}>
-                            {t("I don't know")}
+                    </>) : (
+                        <Button key="check" size="md" variant={phase === 'again' ? 'primary' : 'neutral'} busy={busy} disabled={!draft.trim() || down} onClick={check}>
+                            {phase === 'again' ? t("Check again") : t("Check my explanation")}
                         </Button>
                     )}
                 </div>
             </>)}
-            {weak && (!canCheck || !text.trim()) && (
-                <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">{t("Change your words to check them again.")}</p>
-            )}
-            {!asking && (weak || (canCheck && (!!text.trim() || !verdict))) && (
-                // "Read the part again" sits left, under the line it belongs
-                // to: on the right it stacked on the part's own outlined
-                // "Continue anyway", two equal buttons for opposite moves.
-                <div className={cx('flex flex-wrap items-center gap-2', weak && (!canCheck || !text.trim()) ? 'mt-3 justify-start' : 'mt-4 justify-end')}>
-                    {down || failed === 'lost' ? (
-                        <UncheckedNote why={down ? 'down' : 'lost'} className="me-auto" />
-                    ) : failed && (
-                        <p role="alert" className="me-auto text-sm text-red-700 dark:text-red-300">
-                            {failed === 'model'
-                                ? t("No model is set up to mark this. Your text is kept.")
-                                : t("It could not be marked just now. Your text is kept; try again.")}
-                        </p>
-                    )}
-                    {/* Keyed, so each button keeps its own DOM node as the
-                        row changes: unkeyed, a keyboard "Check again" whose
-                        verdict came back weak left focus on the node React
-                        reused for "Read the part again". */}
-                    {weak && (!canCheck || !text.trim()) ? (
-                        // The step is the rewrite (the line above says so); a
-                        // filled "Read the part again" pulled the thumb to a
-                        // scroll instead. It stays, outlined, as the way back.
-                        <Button key="reread" size="md" onClick={onReread} icon={<ArrowUp className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Read the part again")}
-                        </Button>
-                    ) : weak ? (
-                        // Rewritten, checking is the one step left: "Read the
-                        // part again" beside it, over "Continue anyway", made
-                        // a stack of three. The part is still one scroll up.
-                        <Button key="check" size="md" variant="primary" busy={busy} disabled={down} onClick={check}>
-                            {t("Check again")}
-                        </Button>
-                    ) : (
-                        <Button size="md" busy={busy} disabled={!text.trim() || down} onClick={check}>
-                            {verdict ? t("Check again") : t("Check my explanation")}
-                        </Button>
-                    )}
-                </div>
-            )}
-            {/* Marked weak, the part itself may be what is wrong. Last, under
-                the buttons: a rare side road, never between the reason and
-                the next step. */}
-            {/* Not under a folded verdict: it would report a mark no longer
-                shown. The item's own flag stays at its top-right. */}
-            {weak && !edited && <ReportLink className="mt-3" />}
+            {/* Marked weak on what the learner wrote, the part itself may be
+                what is wrong: a rare side road, last. Not after "I don't know",
+                where the learner said so first. The item's own flag stays at
+                its top-right. */}
+            {phase === 'again' && verdict?.verdict === 'weak' && turns[turns.length - 1]?.answer !== null && <ReportLink className="mt-3" />}
+            <div ref={endRef} />
         </Explain>
     );
 }
