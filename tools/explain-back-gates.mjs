@@ -15,7 +15,8 @@
 //      "Read the part again": the part is right above);
 //   4. a pass: no box and no button, the exchange is done;
 //   5. "Not marked": the words stay in the box, and only there, and
-//      "Check again" is on;
+//      "Check again" is on; after an answer the box empties (the
+//      explanation already stands above);
 //   6. the parent hears each verdict, `asking` while a question is open, and
 //      `null` when the block goes away; a verdict after it is gone is dropped;
 //   7. focus goes back to the box (to the verdict when a pass took the box
@@ -224,6 +225,17 @@ if (ExplainBack) {
         ok('"Not marked": the words stay in the box', box(host)?.value === 'Something about swinging.', box(host)?.value);
         ok('…and only there, not above as said too', !shown(host).includes('Something about swinging.'), shown(host).slice(0, 300));
         ok('…and "Check again" is on without an edit', JSON.stringify(buttons(host)) === '["Check again*"]', JSON.stringify(buttons(host)));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    {
+        const { host, r } = await mount([ASK1, { ...UNSURE, id: 46, question: null }]);
+        await setText(host, 'Heavier swings slower.');
+        await press(host, 'Check my explanation');
+        await setText(host, 'Mass does not matter.');
+        await press(host, 'Answer');
+        ok('an answer left "Not marked": the exchange stays above', shown(host).includes('Heavier swings slower.') && shown(host).includes('Mass does not matter.') && shown(host).includes('Not marked'), shown(host).slice(0, 300));
+        ok('…and the box is empty, not the explanation again under it', box(host)?.value === '' && JSON.stringify(buttons(host)) === '["Check again*(off)"]', `${box(host)?.value} ${JSON.stringify(buttons(host))}`);
         await act(() => r.unmount());
         host.remove();
     }

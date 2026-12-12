@@ -263,17 +263,16 @@ export function ExplainBack({ feedItemId, onVerdict }: {
             if (alive.current) { setBusy(false); setRefocus(fromKeyboard); }
         }
     };
-    // "Not marked" leaves the words in the box: the same words may well be
-    // marked on a second try. Any other verdict empties it.
-    const unmarked = (v: Verdict) => v.verdict === 'unsure' && !v.question;
-    const after = (v: Verdict, words: string) => setDraft(unmarked(v) ? words : '');
     const check = (e: MouseEvent) => {
         const mine = draft.trim();
         if (!mine || busy) return;
         void mark(e.detail === 0, () => api.explainBack(feedItemId, mine), v => {
-            // An explanation left unmarked stays in the box only, never also
-            // above as said: the same words twice, one under the other.
-            setSaid(unmarked(v) ? null : mine); setTurns([]); after(v, mine);
+            // An explanation left "Not marked" stays in the box, and only
+            // there (never also above as said: the same words twice), since
+            // the same words may well be marked on a second try. Any other
+            // verdict moves it above and empties the box.
+            const unmarked = v.verdict === 'unsure' && !v.question;
+            setSaid(unmarked ? null : mine); setTurns([]); setDraft(unmarked ? mine : '');
         });
     };
     const answer = (dontKnow: boolean, e: MouseEvent) => {
@@ -282,7 +281,9 @@ export function ExplainBack({ feedItemId, onVerdict }: {
         if (!question || at == null || busy || (!dontKnow && !mine)) return;
         void mark(e.detail === 0,
             () => api.explainBack(feedItemId, dontKnow ? '' : mine, dontKnow ? { replyTo: at, dontKnow: true } : { replyTo: at }),
-            v => { setTurns(ts => [...ts, { question: question.text, n: question.n, of: question.of, answer: dontKnow ? null : mine }]); after(v, said ?? ''); });
+            // The answer joins the exchange above and the box empties, whatever
+            // the marking: the explanation already stands above as said.
+            v => { setTurns(ts => [...ts, { question: question.text, n: question.n, of: question.of, answer: dontKnow ? null : mine }]); setDraft(''); });
     };
     // After each marking the end of the block (the box and its buttons, or the
     // verdict) comes back into view if the question landing above pushed it
