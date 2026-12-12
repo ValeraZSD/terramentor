@@ -124,8 +124,10 @@ const { themeRamp } = await import(pathToFileURL(join(root, 'src/utils/themeRamp
 const { PATTERN_SHAPES } = await import(pathToFileURL(join(root, 'src/utils/pagePatternShapes.ts')).href);
 const OUTLINE_SHAPE = new Map(Object.entries(PATTERN_SHAPES).map(([shape, outline]) => [outline.replace(/"/g, "'").replace(/\s+/g, ' '), shape]));
 
-// The tiled patterns; your design is one picture with no tile (section 8).
-const PATTERNS = PAGE_PATTERN_IDS.filter((id) => id !== 'none' && id !== 'custom');
+// The tiled patterns; your design is one picture with no tile (section 8), and
+// your photo a picture the server draws (tools/page-photo-gates.mjs).
+const UNTILED = new Set(['none', 'custom', 'photo']);
+const PATTERNS = PAGE_PATTERN_IDS.filter((id) => !UNTILED.has(id));
 const ICON_PATTERNS = PATTERNS.filter((id) => PAGE_PATTERNS[id].kind === 'icons');
 
 // ---------------------------------------------------------------------------
@@ -957,7 +959,11 @@ ok('css · the veil\'s four stops all follow --lane', laneStops === 4, `${laneSt
 // has none. Each switch passes through a part-width layer within a few pixels
 // of its turn, so the even veil must turn off a little after the column's
 // turns on: at every width one of the two covers the whole canvas.
-const sizeValue = (/background-size:([^;]*);/.exec(canvasBody)?.[1] ?? '').replace(/\s+/g, ' ').trim();
+// The veils' sizes are named once (`--page-veil-sizes`) for this rule and the
+// photo's, and read here in place.
+const flat = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
+const veilSizes = flat(/--page-veil-sizes:([^;]*);/.exec(canvasBody)?.[1]);
+const sizeValue = flat(/background-size:([^;]*);/.exec(canvasBody)?.[1]).replace('var(--page-veil-sizes)', veilSizes);
 const [, wideLane, wideOff, narrowLane, narrowOff] =
     /^clamp\(0px, \(100% - (2 \* var\(--lane, [\d.]+rem\)) - ([\d.]+)rem\) \* 1000, 100%\) 100%, clamp\(0px, \((2 \* var\(--lane, [\d.]+rem\)) \+ ([\d.]+)rem - 100%\) \* 1000, 100%\) 100%, /
         .exec(sizeValue) ?? [];
@@ -1086,26 +1092,31 @@ const bootRun = (cache, systemDark = false) => {
         `painted ${none.id}`);
     ok('boot · an empty cache paints nothing', bootRun(null).image === undefined, 'painted with no cache');
     const foreign = bootRun({ ...base, pagePattern: 'url("https://example.com/x.svg")' }, false);
-    ok('boot · only an inline SVG is replayed from the cache', foreign.image === undefined, 'a remote URL was set as the page pattern');
+    // Your photo's own address is replayed too (page-photo-gates.mjs section 4 holds it).
+    ok('boot · no other address is replayed from the cache', foreign.image === undefined, 'a remote URL was set as the page pattern');
 }
 ok('store · Higher contrast paints and caches no pattern',
-    /contrastMore \? null : pagePatternImage\(/.test(STORE) && /otherPagePattern: choice === 'system' \? imageFor\(other\)/.test(STORE),
+    /const imageFor = \(mode: Theme\) => \{\s*if \(contrastMore\) return null;/.test(STORE) && /otherPagePattern: choice === 'system' \? imageFor\(other\)/.test(STORE),
     'applyPagePatternToDom no longer drops the image under more contrast (the boot script would paint it)');
 {
     // The cache the store writes in applyPagePatternToDom, field by field.
     const cacheBody = /const applyPagePatternToDom[\s\S]*?patchThemeCache\(\{([\s\S]*?)\}\);/.exec(STORE)?.[1] ?? '';
     const writes = {
         pagePattern: /\bpagePattern: image,/, otherPagePattern: /\botherPagePattern: choice === 'system' \? imageFor\(other\)/,
-        pageVeilNarrow: /\bpageVeilNarrow: veil,/, otherPageVeilNarrow: /\botherPageVeilNarrow: [^\n]*narrowVeil\(other, /,
+        pageVeilNarrow: /\bpageVeilNarrow: veil,/, otherPageVeilNarrow: /\botherPageVeilNarrow: otherVeils\?\.narrow,/,
         pagePatternTileRem: /\bpagePatternTileRem: tileRem,/, pagePatternId: /\bpagePatternId: id,/,
         pagePatternSize: /\bpagePatternSize: storedPatternSize\(size\),/, pagePatternSpacing: /\bpagePatternSpacing: storedPatternSpacing\(spacing\),/,
         pagePatternCustom: /\bpagePatternCustom: storedCustomDesign\(custom\),/, pagePatternWhole: /\bpagePatternWhole: whole,/,
-        pageVeilLane: /\bpageVeilLane: lane,/, otherPageVeilLane: /\botherPageVeilLane: [^\n]*laneVeil\(other, /,
+        pageVeilLane: /\bpageVeilLane: lane,/, otherPageVeilLane: /\botherPageVeilLane: otherVeils\?\.lane,/,
         pagePatternColour: /\bpagePatternColour: colour,/,
     };
     const missing = Object.keys(writes).filter((k) => !writes[k].test(cacheBody));
     ok('boot · the store caches the pattern under the names the boot script reads', missing.length === 0,
         `store.ts applyPagePatternToDom no longer writes ${missing.join(' / ')}`);
+    ok('boot · the other theme\'s veils are worked out for the other theme',
+        /const otherVeils = choice === 'system' \? veilsFor\(other\)/.test(STORE)
+        && /const veilsFor = \(mode: Theme\) => [\s\S]{0,200}?narrowVeil\(mode, [\s\S]{0,120}?laneVeil\(mode, /.test(STORE),
+        'otherPageVeilNarrow / otherPageVeilLane are no longer the other theme\'s');
     const reads = ['t.pagePattern', 't.otherPagePattern', 't.pageVeilNarrow', 't.otherPageVeilNarrow', 't.pagePatternTileRem', 't.pagePatternId',
         't.pageVeilLane', 't.otherPageVeilLane', 't.pagePatternColour', 't.pagePatternWhole'];
     const unread = reads.filter((r) => !BOOT.includes(r));
@@ -1247,7 +1258,7 @@ ok('store · Higher contrast paints and caches no pattern',
     // stop is the stop's picture, its tile under a pixel off across a 1920 px
     // window, so a coarser rounding of a frame's tile cannot hide in that step.
     const settleOff = [];
-    for (const id of PAGE_PATTERN_IDS.filter((p) => p !== 'none' && p !== 'custom')) {
+    for (const id of PATTERNS) {
         for (let stop = MIN_PATTERN_SIZE + 1; stop <= MAX_PATTERN_SIZE; stop++) {
             const before = patternFrame(id, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, stop - PATTERN_GLIDE_SETTLE, DEFAULT_PATTERN_COLOUR, 16);
             const at = patternFrame(id, 'dark', '#bbf7d0', DEFAULT_PATTERN_STRENGTH, DEFAULT_PATTERN_SPACING, stop, DEFAULT_PATTERN_COLOUR, 16);
@@ -1267,7 +1278,7 @@ ok('store · Higher contrast paints and caches no pattern',
     // stop's tile and picture when it settles, so resting changes nothing.
     // Before `frameLevels`, Size 7 to 8 at 1x held 976 px for 117 ms, then 977.
     const landing = [];
-    const glideId = PAGE_PATTERN_IDS.find((p) => p !== 'none' && p !== 'custom');
+    const glideId = PATTERNS[0];
     for (const hz of [60, 120, 144]) for (const dpr of [1, 1.25, 1.5, 2]) for (const axis of ['size', 'spacing']) {
         const [lo, hi] = axis === 'size' ? [MIN_PATTERN_SIZE, MAX_PATTERN_SIZE] : [MIN_PATTERN_SPACING, MAX_PATTERN_SPACING];
         const levels = (v) => (axis === 'size' ? [DEFAULT_PATTERN_SPACING, v] : [v, DEFAULT_PATTERN_SIZE]);
