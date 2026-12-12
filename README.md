@@ -29,6 +29,19 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 
 ![From an empty library to a marked answer: a short course on standing waves is drafted, the assistant draws an animated standing wave, a lesson opens, and a question is answered.](docs/screenshots/hero.webp)
 
+> "Terramentor is what I had hoped NotebookLM would be. It feels like the right way to learn
+> things through AI."
+>
+> *Floris Vrij, IT student*
+
+> "I really like to use Terramentor, because it's extremely customizable and it wraps a whole
+> course around a few given sources."
+>
+> *Wieger Jacobs, software developer, learning Korean and x86 assembly with Terramentor*
+
+Terramentor aims for a [stable release](https://github.com/ValeraZSD/terramentor/releases)
+every week, with nightly builds in between and fixes for what the learners who use it report.
+
 ## How it works, and why
 
 A chatbot explains anything you ask, and the AI companies' study modes add quizzes and
@@ -103,7 +116,9 @@ Every two weeks or so a course offers a look back: ten questions from across it,
 miss comes back as a question the next day you study. In the weeks before an exam whose date cannot
 move, or one you have described, the offer is a full mock exam: the course's own questions on
 screen, or a past paper you add, with an exam clock if you want one.
-Anki decks come in with their media and review history and go back out as `.apkg`.
+Anki decks come in with their media and review history. They go back out as `.apkg` with the
+interval and due date each card has earned: a card already overdue is due on the day you export,
+and a card not yet scheduled a day or more ahead goes as new.
 
 ![A flashcard review: the seven base SI units, with four rating buttons and the next interval on each.](docs/screenshots/remember.webp)
 
@@ -197,6 +212,9 @@ says how that is tested, gives the status of each criterion, and how to report a
 it for your account instead (no administrator) and opens course files by double-click. The launcher
 is unsigned, so Windows asks once (*More info → Run anyway*). On a Mac, drag `Terramentor.app` into Applications first; if macOS
 blocks it the first time, open *System Settings*, then *Privacy & Security*, and press *Open Anyway*.
+Every release has a `SHA256SUMS` file with the SHA-256 hash of each download, so you can check
+one before you open it: `certutil -hashfile <file> SHA256` on Windows, `shasum -a 256 <file>` on a Mac,
+`sha256sum <file>` on Linux.
 
 **Docker:**
 

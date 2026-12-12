@@ -39,6 +39,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { aiWrittenTag } from './ankiAiTag.js';
+import { parseStamp } from './stamp.js';
 
 // --------------------------------------------------------------------------
 // Anki constants. Named rather than inlined because several of them are magic
@@ -295,6 +296,12 @@ export function noteFieldsForCard(card, { mediaName = ankiMediaName } = {}) {
     };
 }
 
+/** The local calendar date of an instant, as a whole day count (any clock change ignored). */
+function localDayNumber(ms) {
+    const d = new Date(ms);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS;
+}
+
 /**
  * Scheduling state, ours to Anki's.
  *
@@ -329,12 +336,12 @@ export function schedulingForCard(card, { crtSec, nowMs = Date.now(), newPos = 1
         };
     }
 
-    const dueMs = Date.parse(card.next_review);
-    const crtMs = crtSec * 1000;
-    // Anki counts whole days from the collection's creation day.
-    const dueDay = Number.isFinite(dueMs)
-        ? Math.round((dueMs - crtMs) / DAY_MS)
-        : Math.round((nowMs - crtMs) / DAY_MS);
+    const dueMs = parseStamp(card.next_review);
+    // Anki counts whole days from the collection's creation day. `next_review`
+    // is a time of day too, so count calendar dates, not hours: rounding hours
+    // put a card due in the afternoon on the next day, and a clock change in
+    // between would shift a plain floor by one.
+    const dueDay = localDayNumber(Number.isFinite(dueMs) ? dueMs : nowMs) - localDayNumber(crtSec * 1000);
 
     const easeRaw = Number(card?.ease_factor);
     const factor = Number.isFinite(easeRaw) && easeRaw > 0
