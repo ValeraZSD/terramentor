@@ -41,8 +41,10 @@ Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser
 >
 > *Wieger Jacobs, software developer, learning Korean and x86 assembly with Terramentor*
 
-Terramentor has been in development since March 2026 and open source since September 2026. The
-goal is the best possible affordable study experience, staying open source and built with the
+Terramentor has been in development since March 2026 and open source since September 2026. It
+is a whole learning system built around today's AI models, on methods with strong research
+records: testing yourself, feedback on every answer and reviews spaced out over time. The goal is
+the best possible affordable way to study and learn, staying open source and built with the
 security and privacy of your data in mind. It aims for a
 [stable release](https://github.com/ValeraZSD/terramentor/releases) every week, with nightly
 builds in between and fixes for what the learners who use it report.
