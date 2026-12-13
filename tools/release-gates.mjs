@@ -59,7 +59,7 @@ const {
     stampedPackage, releasePlan, releaseBody, draftProblems, NIGHTLY_GAP_MS, gatesPassed, lookUpGates, GATES_CHECKS,
     releaseBranch, namedNightly, workflowScripts, installerAsset,
 } = await import('./lib/releaseChannel.mjs');
-const { reviewCheck, areaOf, hotSpots, dependencyChanges } = await import('./lib/releaseReview.mjs');
+const { reviewCheck, areaOf, hotSpots, dependencyChanges, previousStableFor } = await import('./lib/releaseReview.mjs');
 
 // ---------------------------------------------------------------------------
 // 1. Which version a nightly gets
@@ -224,7 +224,12 @@ throwsWith('no record at all: refused, naming the file and how to make one',
     () => reviewCheck({ ...reviewOk, text: null }), /no release review \(\.github\/release-reviews\/1\.2\.0\.md\).*release-review\.mjs pack/s);
 throwsWith('a record for another version: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ version: '1.1.0' }) }), /not 1\.2\.0/);
 throwsWith('a review that started after the last stable left a gap: refused',
-    () => reviewCheck({ ...reviewOk, text: reviewText({ from: 'v1.0.0' }) }), /started at "v1\.0\.0".*last stable release before abc1234 is v1\.1\.0/);
+    () => reviewCheck({ ...reviewOk, text: reviewText({ from: 'v1.0.0' }) }), /started at "v1\.0\.0".*stable release before 1\.2\.0 is v1\.1\.0/);
+check('a review starts from the stable release below it by version, so a release cut on its own branch still counts',
+    [previousStableFor(['v1.8.0', 'v1.9.0', 'v1.10.0-nightly.20261214.1', 'v1.3.0'], '1.10.0'),
+        previousStableFor(['v1.2.0', 'v1.3.0'], '1.2.1'), previousStableFor(['v1.10.0'], '1.10.0'), previousStableFor([], '1.0.0')],
+    ['1.9.0', '1.2.0', null, null]);
+check('a record saved with a byte-order mark still reads', reviewCheck({ ...reviewOk, text: String.fromCharCode(0xfeff) + reviewText() }).from, 'v1.1.0');
 check('the first stable release is reviewed from the first commit ("from: none")',
     reviewCheck({ ...reviewOk, previousStable: null, text: reviewText({ from: 'none' }) }).from, 'none');
 throwsWith('a short or missing swept commit: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ swept: 'abc1234' }) }), /40 hex/);
@@ -239,8 +244,8 @@ throwsWith('the skeleton\'s unanswered open line: refused', () => reviewCheck({ 
 console.log('\n--- the review pack: areas, the lines to read first, dependencies ---');
 check('files land in the area they are read in, most sensitive first',
     ['server/routes/agent.js', 'server/netSafety.js', 'desktop/updater.js', 'server/database.js', '.github/workflows/release.yml',
-        'package-lock.json', 'server/answerLog.js', 'src/App.tsx', 'src/locales/nl.json', 'tools/x-gates.mjs'].map((f) => areaOf(f).split(/[,:]/)[0]),
-    ['Boundaries', 'Boundaries', 'Updater', 'The library', 'Release pipeline and CI', 'Dependencies', 'Server', 'Screens', 'Tests', 'Tests']);
+        'package-lock.json', 'server/answerLog.js', 'mcp/app.js', 'src/App.tsx', 'src/locales/nl.json', 'tools/x-gates.mjs'].map((f) => areaOf(f).split(/[,:]/)[0]),
+    ['Boundaries', 'Boundaries', 'Updater', 'The library', 'Release pipeline and CI', 'Dependencies', 'Server', 'Server', 'Screens', 'Tests', 'Tests']);
 // The canary: a diff holding each kind of line the pack exists to surface. A
 // pattern that silently stops matching would leave a pack that looks clean.
 const canaryDiff = [
@@ -263,7 +268,9 @@ check('every kind of lead in the canary is found, on its own line number, and a 
     spotKinds, ['10 starts a process', '11 runs text as code', '12 puts HTML into the page', '13 calls out over the network',
         '14 adds an API route', '15 builds SQL from a template', '16 deletes files', '17 joins a path from a request',
         '18 reads a secret from the environment']);
-check('a database call named exec is not a process', hotSpots('+++ b/server/d.js\n@@ -1,0 +1 @@\n+db.exec(\'CREATE TABLE t (x)\');'), []);
+check('a database call named exec is not a process, and an added line starting "++ " is not a file header',
+    hotSpots('diff --git a/server/d.js b/server/d.js\n--- a/server/d.js\n+++ b/server/d.js\n@@ -1,0 +1,3 @@\n+db.exec(\'CREATE TABLE t (x)\');\n+++ tools/fixtures/x.js\n+eval(x);')
+        .map((s) => `${s.file}:${s.line} ${s.kind}`), ['server/d.js:3 runs text as code']);
 check('dependency changes: runtime, development and what the installed tree gained',
     dependencyChanges({
         fromPkg: { dependencies: { a: '1.0.0', b: '2.0.0' }, devDependencies: { t: '1' } },
@@ -274,7 +281,7 @@ check('dependency changes: runtime, development and what the installed tree gain
     {
         runtime: [{ name: 'a', change: 'changed', from: '1.0.0', to: '1.1.0' }, { name: 'b', change: 'removed', from: '2.0.0' }, { name: 'c', change: 'added', to: '3.0.0' }],
         dev: [],
-        lockAdded: [{ name: 'c', change: 'added', to: '3.0.0' }, { name: 'd', change: 'added', to: '0.1.0' }],
+        lockAdded: [{ name: 'c', change: 'added', to: '3.0.0' }, { name: 'c > d', change: 'added', to: '0.1.0' }],
         lockChanged: [{ name: 'a', change: 'changed', from: '1.0.0', to: '1.1.0' }],
         lockRemoved: [{ name: 'b', change: 'removed', from: '2.0.0' }],
     });

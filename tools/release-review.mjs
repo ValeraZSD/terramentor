@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { highestStable } from './lib/releaseChannel.mjs';
 import {
-    REVIEW_AREAS, areaOf, dependencyChanges, gatherReview, hotSpots, reviewCheck, reviewPath,
+    REVIEW_AREAS, areaOf, dependencyChanges, gatherReview, hotSpots, previousStableFor, reviewCheck, reviewPath,
 } from './lib/releaseReview.mjs';
 
 const [command, ...rest] = process.argv.slice(2);
@@ -49,17 +49,23 @@ const gitTry = (...gitArgs) => { try { return git(...gitArgs); } catch { return 
 const tagsHere = () => git('tag', '-l').split('\n').map((t) => t.trim()).filter(Boolean);
 const json = (ref, file) => { try { return JSON.parse(gitTry('show', `${ref}:${file}`) || 'null'); } catch { return null; } };
 
-/** The newest stable tag in `ref`'s history, other than `except`. */
-function lastStable(ref, except = '') {
-    const earlier = tagsHere().filter((t) => /^v\d+\.\d+\.\d+$/.test(t) && t !== except
-        && gitOk('merge-base', '--is-ancestor', `${t}^{commit}`, ref));
-    const v = highestStable(earlier);
+/** The stable release a review of `version` starts from (previousStableFor);
+ *  with no plain version, the newest stable tag of all. */
+function lastStable(version) {
+    const v = /^\d+\.\d+\.\d+$/.test(version || '') ? previousStableFor(tagsHere(), version) : highestStable(tagsHere());
     return v ? `v${v}` : null;
 }
+// Written from the repository's top, wherever it is run from.
+const top = () => git('rev-parse', '--show-toplevel');
+// Tests and scratch scripts start processes and delete folders by design.
+const TEST_FILE = /(^|\/)(temp|fixtures?|__fixtures__)\/|-gates\.mjs$|\.test\.[cm]?[jt]sx?$|(^|\/)tools\/[^/]*harness\//;
 
 function pack() {
     const to = git('rev-parse', `${args.to || 'HEAD'}^{commit}`);
-    const from = args.from || lastStable(to);
+    // Before the release pull request bumps package.json, it still names the
+    // release already out, and that release is where the review starts.
+    const pkgVersion = json(to, 'package.json')?.version;
+    const from = args.from || (tagsHere().includes(`v${pkgVersion}`) ? `v${pkgVersion}` : lastStable(pkgVersion));
     if (!from) throw new Error('No stable tag in this history; name where the review starts with --from.');
     const fromSha = git('rev-parse', `${from}^{commit}`);
     const commits = git('log', '--first-parent', '--format=%H%x09%cs%x09%s', `${fromSha}..${to}`)
@@ -70,14 +76,14 @@ function pack() {
         return { file, added: add === '-' ? null : Number(add), deleted: del === '-' ? null : Number(del), area: areaOf(file) };
     });
     // Lockfiles and the translations are counted, not read line by line here.
-    const spots = hotSpots(git('diff', '-U0', '--no-renames', fromSha, to, '--', '.',
-        ':(exclude)package-lock.json', ':(exclude)src/locales/**', ':(exclude)**/*.min.js'));
+    const spots = hotSpots(git('diff', '-U0', '--no-renames', '--no-ext-diff', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', fromSha, to, '--', '.',
+        ':(exclude)package-lock.json', ':(exclude)src/locales/**', ':(exclude)**/*.min.js')).filter((s) => !TEST_FILE.test(s.file));
     const deps = dependencyChanges({
         fromPkg: json(fromSha, 'package.json'), toPkg: json(to, 'package.json'),
         fromLock: json(fromSha, 'package-lock.json'), toLock: json(to, 'package-lock.json'),
     });
 
-    const out = args.out || join('temp', 'release-review', to.slice(0, 7));
+    const out = args.out || join(top(), 'temp', 'release-review', to.slice(0, 7));
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, 'pack.json'), `${JSON.stringify({ from, fromSha, to, commits, files, spots, deps }, null, 2)}\n`);
 
@@ -96,8 +102,7 @@ function pack() {
         for (const f of shown) lines.push(`- \`${f.file}\` +${f.added ?? 'bin'} -${f.deleted ?? 'bin'}`);
         if (shown.length < inArea.length) lines.push(`- ... and ${inArea.length - shown.length} more (pack.json lists them all)`);
         const here = spots.filter((s) => areaOf(s.file) === area);
-        // Tests and scripts that never ship start processes and delete scratch folders by design.
-        if (here.length && !area.startsWith('Tests, docs')) {
+        if (here.length) {
             lines.push('', 'Read first:', '');
             for (const s of here) lines.push(`- \`${s.file}:${s.line}\` ${s.kind}: \`${s.text.replaceAll('`', "'")}\``);
         }
@@ -121,8 +126,8 @@ function record() {
     const version = String(args.version || '');
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('--version X.Y.Z: the stable release this review is for.');
     const to = git('rev-parse', `${args.to || 'HEAD'}^{commit}`);
-    const from = lastStable(to, `v${version}`) || 'none';
-    const path = reviewPath(version);
+    const from = lastStable(version) || 'none';
+    const path = join(top(), reviewPath(version));
     if (existsSync(path) && !args.force) throw new Error(`${path} exists; edit it, or pass --force to start it again.`);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, [

@@ -24,17 +24,33 @@
 // `reviewCheck` decides; `gatherReview` collects its inputs from git and takes
 // the git helpers as arguments, so the release script, the review tool and the
 // gates (tools/release-gates.mjs) all run the same code.
+import { compareVersions } from '../../server/version.js';
 import { highestStable } from './releaseChannel.mjs';
 
 export const REVIEW_DIR = '.github/release-reviews';
 export const reviewPath = (version) => `${REVIEW_DIR}/${version}.md`;
 const SHA40 = /^[0-9a-f]{40}$/;
 const STABLE_TAG = /^v\d+\.\d+\.\d+$/;
+const BOM = String.fromCharCode(0xfeff);
+
+/**
+ * The stable release a review of `version` starts from: the newest stable tag
+ * below it, by version, not by history. A release is cut on its own branch
+ * (release/X.Y, where its review record lands), so its tag is not in main's
+ * history, and the next release still starts from it: `git diff vPREV built`
+ * is what an update from it brings. A patch on an older line (1.2.1 after
+ * 1.3.0) starts from its own line's last release, 1.2.0.
+ */
+export function previousStableFor(tags, version) {
+    return highestStable(tags.filter((t) => STABLE_TAG.test(t) && compareVersions(t.slice(1), version) < 0));
+}
 
 /** The four lines the pipeline reads; the first of each wins. */
 export function parseReview(text) {
     const fields = {};
-    for (const line of String(text ?? '').split(/\r?\n/)) {
+    let body = String(text ?? '');
+    if (body.startsWith(BOM)) body = body.slice(1);
+    for (const line of body.split(/\r?\n/)) {
         const m = /^(version|from|swept|open):\s*(.*?)\s*$/.exec(line);
         if (m && !(m[1] in fields)) fields[m[1]] = m[2];
     }
@@ -47,8 +63,8 @@ export function parseReview(text) {
  * `{ from, swept }` when it does.
  *
  * `text` is the record at the built commit (null: no such file).
- * `previousStable` is the newest stable version whose tag is in the built
- * commit's history ("1.9.0"), or null. `sweptIsCommit` and `sweptContained`
+ * `previousStable` is the newest stable version below `version`
+ * (`previousStableFor`: "1.9.0"), or null for the first. `sweptIsCommit` and `sweptContained`
  * say whether the record's `swept` names a commit here, and one the built
  * commit contains. `unswept` is every commit after `swept` up to the built one
  * that does not edit the record: `[{ sha, subject }]`.
@@ -67,7 +83,7 @@ export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, 
         throw new Error(`${path} says "version: ${f.version ?? ''}", not ${version}.`);
     }
     if (f.from !== from) {
-        throw new Error(`${path} says the review started at "${f.from ?? ''}", but the last stable release before ${at} is ${from}. `
+        throw new Error(`${path} says the review started at "${f.from ?? ''}", but the stable release before ${version} is ${from}. `
             + `Review everything ${since} and write "from: ${from}".`);
     }
     if (!SHA40.test(f.swept || '')) {
@@ -99,9 +115,7 @@ export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, 
  */
 export function gatherReview({ git, gitOk, gitTry, built, version, tags }) {
     const text = gitTry('show', `${built}:${reviewPath(version)}`);
-    const earlier = tags.filter((t) => STABLE_TAG.test(t) && t !== `v${version}`
-        && gitOk('merge-base', '--is-ancestor', `${t}^{commit}`, built));
-    const previousStable = highestStable(earlier);
+    const previousStable = previousStableFor(tags, version);
     const { swept } = parseReview(text);
     const sweptIsCommit = SHA40.test(swept || '') && gitOk('cat-file', '-e', `${swept}^{commit}`);
     const sweptContained = sweptIsCommit && gitOk('merge-base', '--is-ancestor', swept, built);
@@ -130,7 +144,7 @@ export const REVIEW_AREAS = Object.freeze([
     ['The library: schema, migrations, files on disk', [/^server\/(database|db[A-Za-z]*|paths|vault[A-Za-z]*|backup[A-Za-z]*)\.js$/, /^server\/migrations\//]],
     ['Release pipeline and CI', [/^\.github\//, /^tools\/(release|build-|sign|npm-audit)/, /^tools\/lib\/release/, /^Dockerfile$/, /^docker-compose/]],
     ['Dependencies', [/^package(-lock)?\.json$/]],
-    ['Server, other', [/^server\//]],
+    ['Server, other', [/^server\//, /^mcp\//]],
     ['Screens', [/^src\/(?!locales\/)/, /^public\//, /^index\.html$/]],
     ['Tests, docs, translations and the rest', [/./]],
 ]);
@@ -162,11 +176,15 @@ export const HOT_SPOTS = Object.freeze([
  */
 export function hotSpots(diffText) {
     const found = [];
-    let file = null, line = 0;
+    // A file's header runs from its `diff --git` line to its first hunk; only
+    // there is a `+++ ` line the file's name (an added line may start "++ ").
+    let file = null, line = 0, header = false;
     for (const raw of String(diffText || '').split('\n')) {
-        if (raw.startsWith('+++ ')) { file = raw.slice(4).replace(/^b\//, ''); continue; }
+        if (raw.startsWith('diff --git ')) { header = true; file = null; continue; }
+        if (header && raw.startsWith('+++ ')) { file = raw.slice(4).replace(/^b\//, '').replace(/\t$/, ''); continue; }
         const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-        if (hunk) { line = Number(hunk[1]); continue; }
+        if (hunk) { header = false; line = Number(hunk[1]); continue; }
+        if (header) continue;
         if (!file || file === '/dev/null' || /(^|\/)(fixtures?|__fixtures__)\//.test(file)) continue;
         if (raw.startsWith('+')) {
             const text = raw.slice(1);
@@ -194,9 +212,11 @@ export function dependencyChanges({ fromPkg, toPkg, fromLock, toLock }) {
     };
     const installed = (lock) => {
         const map = {};
+        // Keyed by where it is installed: a second, nested copy of a name
+        // already in the tree is a new package to read, not a version change.
         for (const [path, info] of Object.entries(lock?.packages || {})) {
             if (!path || !info?.version) continue;
-            map[path.replace(/^.*node_modules\//, '')] = info.version;
+            map[path.replace(/^node_modules\//, '').replaceAll('/node_modules/', ' > ')] = info.version;
         }
         return map;
     };

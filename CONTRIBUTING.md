@@ -360,7 +360,9 @@ To cut a stable release:
    models, check every finding against the code, and fix what is real on `main` first, as in
    step 5. Then `node tools/release-review.mjs record --version X.Y.Z --to <that commit>`
    starts `.github/release-reviews/X.Y.Z.md`: say what was read, how, and what was fixed, and
-   set `open: none`. The record is **the release's last pull request**: against
+   set `open: none`. The review starts at the stable release just below this one by version,
+   even when that release was cut on its own branch. The record is **the release's last pull
+   request**, squash-merged, holding the record and the fixes it names and nothing else: against
    `release/X.Y` (start it at the nightly from step 4 if there is none yet) with the
    cherry-picked fixes in it, or, when nothing needs fixing and `main` has not moved since the
    reviewed commit, inside the release pull request of steps 2 and 3. A problem left unfixed
