@@ -32,7 +32,7 @@
 // A tool call answers within `waitMs`: a check that takes longer answers
 // "still running", and calling the same tool again waits on the same run.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chainFor, jobReady } from './aiJobs.js';
 import { topicFor, noTopicText } from './agentReads.js';
 import { findByDedupeKey } from './tasks.js';
@@ -50,13 +50,16 @@ export const AGENT_BUILD_LIMITS = Object.freeze({
     calls: 400,
     modelChars: 100,
     clientChars: 80,
+    // One call's arguments: a draft's code and manifest are 256 KB each at
+    // most (instruments/contract.js LIMITS), with room for the rest.
+    argsBytes: 600 * 1024,
 });
 
 /** The MCP tool for each builder tool, as the guide names them. */
 const NAMES = Object.freeze({ write: 'build_write', edit: 'build_edit', run: 'build_run', render: 'build_render', check: 'build_check', submit: 'build_submit', finish: 'build_finish' });
 /** What each tool here runs in the builder's session. */
 const TOOLS = Object.freeze({ write: 'write_draft', edit: 'edit_draft', run: 'run', render: 'render', check: 'check', submit: 'submit', list: 'list', read: 'read' });
-const RUNNING = Object.freeze({ run: 'The run', render: 'The drawing', check: 'Checks 1-4', submit: 'The checks' });
+const RUNNING = Object.freeze({ run: 'The run', render: 'The drawing', check: 'The check', submit: 'The submit' });
 
 /** A refusal written for the agent: the route sends its message with its status. */
 export class AgentBuildError extends Error {
@@ -67,6 +70,11 @@ export class AgentBuildError extends Error {
 }
 
 const builds = new Map();
+// The last answer of a build its own run ended (a cap reached during a
+// submit): the agent calling again for that run reads it once, not "no
+// build". Bounded; the topic and the build's slot are free already.
+const endings = new Map();
+const ENDINGS_KEPT = 32;
 
 const ago = (ms) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
 const printable = (v, max) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, '').trim().slice(0, max) : '');
@@ -101,15 +109,20 @@ export function agentBuildOpenOn(nodeId) {
     return [...builds.values()].some((b) => b.nodeId === Number(nodeId));
 }
 
+/** The models checks 5 and 6 can run on: none when the Checks job is off, or its list is empty or names a connection that is gone. */
+function checkersOf(ready, chain) {
+    if (!ready()) return [];
+    try { return (chain ?? chainFor('checks')).filter((s) => s?.model); } catch { return []; }
+}
+
 /** What checks 5 and 6 will run on, for a builder of `model`, worded for the agent. */
 function checkersText(model, ready, chain) {
     const needs = 'Checks 5 and 6 need a model this app can call: the learner connects one in Terramentor → Settings → AI & Models (Continue with ChatGPT, a local model or an API key) and picks it under Which model does each job → Checking answers; one of another family than yours, or each report says "checked by the same family".';
-    if (!ready()) return { ready: false, needs, text: `No model is connected to this app for checks 5 and 6, so build_submit stops after checks 1-4 and does not count. ${needs}` };
-    let list = [];
-    try { list = (chain ?? chainFor('checks')).filter((s) => s?.model); } catch (e) { return { ready: false, needs, text: `Checks 5 and 6 cannot run: ${e.message} ${needs}` }; }
+    const list = checkersOf(ready, chain);
+    if (!list.length) return { ready: false, needs, text: `No model is connected to this app for checks 5 and 6, so build_submit stops after checks 1-4 and does not count. ${needs}` };
     const other = list.filter((s) => !sameFamily(s.model, model));
     if (other.length) return { ready: true, text: `Checks 5 and 6 run on this app's own connection, on ${other[0].model} (another family than yours).` };
-    return { ready: true, text: `Checks 5 and 6 run on this app's own connection, on ${list[0]?.model ?? 'its Checks job\'s model'}, which the app cannot tell apart from your family, so each report says "checked by the same family".` };
+    return { ready: true, text: `Checks 5 and 6 run on this app's own connection, on ${list[0].model}, which the app cannot tell apart from your family, so each report says "checked by the same family".` };
 }
 
 /**
@@ -172,6 +185,11 @@ function buildOf(token) {
     expireIdleBuilds();
     const b = typeof token === 'string' ? builds.get(token) : null;
     if (!b) {
+        const last = typeof token === 'string' ? endings.get(token) : null;
+        if (last) {
+            endings.delete(token);
+            throw Object.assign(new AgentBuildError(410, last.text), { ending: last });
+        }
         throw new AgentBuildError(404, `No build is open with this token: it was finished, it ended after ${Math.round(AGENT_BUILD_LIMITS.idleMs / 60_000)} minutes without a call, or the app restarted. Open one with build_start; what was saved stays in the course (build_list shows it).`);
     }
     b.touched = Date.now();
@@ -183,7 +201,7 @@ async function runTool(b, tool, args) {
     const images = [];
     let text;
     try {
-        if (tool === 'submit' && !b.ready()) {
+        if (tool === 'submit' && !checkersOf(b.ready, b.chain).length) {
             // Checks 1-4 only: nothing saved, nothing counted.
             const { result } = await b.session.call('check', args, images);
             text = `${result}\n\nThis submit stopped after checks 1-4 and does not count against the instrument: no model is connected for checks 5 and 6. ${checkersText(b.model, b.ready, b.chain).needs} Then submit again.`;
@@ -195,7 +213,10 @@ async function runTool(b, tool, args) {
         if (b.result) return { text: 'The build has ended.', ended: true, result: b.result };
         if (e?.buildStop) {
             const result = end(b, e.buildStop, e.message);
-            return { text: `${e.message} The build has ended.`, ended: true, result };
+            const ending = { text: `${e.message} The build has ended.`, ended: true, result };
+            endings.set(b.token, ending);
+            while (endings.size > ENDINGS_KEPT) endings.delete(endings.keys().next().value);
+            return ending;
         }
         throw e;
     }
@@ -209,11 +230,21 @@ async function runTool(b, tool, args) {
  * still running, and the same call again waits on it.
  */
 export async function agentBuildTool(token, tool, args = {}, { waitMs = AGENT_BUILD_LIMITS.waitMs } = {}) {
-    const b = buildOf(token);
+    let b;
+    try { b = buildOf(token); } catch (e) {
+        if (e.ending) return e.ending;
+        throw e;
+    }
     if (!Object.hasOwn(TOOLS, tool)) throw new AgentBuildError(400, `No build tool "${String(tool).slice(0, 40)}".`);
     const input = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
     let key;
-    try { key = `${tool}:${canonicalJson(input)}`; } catch { key = `${tool}:${Math.random()}`; }
+    try {
+        const json = canonicalJson(input);
+        if (Buffer.byteLength(json, 'utf8') > AGENT_BUILD_LIMITS.argsBytes) {
+            return { text: `That call's arguments are over ${AGENT_BUILD_LIMITS.argsBytes / 1024} KB; a draft's code and its manifest are 256 KB each at most. Nothing was run.` };
+        }
+        key = `${tool}:${createHash('sha256').update(json).digest('hex')}`;
+    } catch { key = `${tool}:${randomBytes(8).toString('hex')}`; }
     if (b.pending && b.pending.key !== key) {
         if (!b.pending.settled) {
             return {
@@ -225,14 +256,16 @@ export async function agentBuildTool(token, tool, args = {}, { waitMs = AGENT_BU
         b.pending = null;
     }
     if (!b.pending) {
-        if (b.session.round() > AGENT_BUILD_LIMITS.calls) {
+        if (b.session.rounds >= AGENT_BUILD_LIMITS.calls) {
             const result = end(b, 'rounds', `The build reached its cap of ${AGENT_BUILD_LIMITS.calls} tool calls.`);
             return { text: `${result.message} Its drafts are saved; open a new build to go on.`, ended: true, result };
         }
+        b.session.round();
         const p = { key, tool, started: Date.now(), settled: false };
+        // A run that ends is a call too: the idle clock starts from its end.
         p.promise = runTool(b, tool, input).then(
-            (value) => { p.settled = true; p.value = value; return value; },
-            (err) => { p.settled = true; p.error = err; throw err; },
+            (value) => { p.settled = true; p.value = value; b.touched = Date.now(); return value; },
+            (err) => { p.settled = true; p.error = err; b.touched = Date.now(); throw err; },
         );
         // Settled without a caller waiting: never an unhandled rejection.
         p.promise.catch(() => {});
@@ -264,6 +297,10 @@ export async function agentBuildTool(token, tool, args = {}, { waitMs = AGENT_BU
 /** Finish a build: its summary kept, its drafts saved. Resolves to { text, result }. */
 export async function finishAgentBuild(token, summary) {
     const b = buildOf(token);
+    // A run under way would still save and record after the build ended.
+    if (b.pending && !b.pending.settled) {
+        throw new AgentBuildError(409, `${RUNNING[b.pending.tool] ?? 'A call'} started ${ago(Date.now() - b.pending.started)} ago is still running. Call build_${b.pending.tool} again with the same arguments to wait for its result, then build_finish.`);
+    }
     await b.session.tools.finish({ summary: typeof summary === 'string' ? summary : '' });
     const result = end(b, null, null);
     const lines = result.instruments.map((i) => `- ${i.name}: ${i.instrument ? `instrument ${i.instrument}` : 'not saved'}, ${i.passed === true ? 'passed all checks' : i.passed === false ? 'did not pass' : 'never fully checked'}${i.submits ? `, ${i.submits} submit${i.submits === 1 ? '' : 's'}` : ''}${i.unsaved ? ` (${i.unsaved})` : ''}`);

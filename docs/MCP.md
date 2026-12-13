@@ -9,8 +9,9 @@ The other app can be Claude Code, Claude Desktop, VS Code or Cursor. It can see:
 - a topic's lesson text;
 - how well you know a topic.
 
-The agent itself can write one thing back: a **claim** that you answered one of its questions
-right or wrong.
+The agent itself can write two things back: a **claim** that you answered one of its questions
+right or wrong, and practice it builds for a topic, which Terramentor checks before it counts
+([Building practice with your own agent](#building-practice-with-your-own-agent)).
 
 A claim is never proof. A right claim may lift a topic's estimate a little, never past 60%,
 and cannot pass the mastery gate; only questions Terramentor graded itself do that (its mastery

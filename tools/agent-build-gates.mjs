@@ -34,6 +34,11 @@
 //      told to wait.
 //   I. Finish saves the drafts and ends the build; a build left idle ends the
 //      same way.
+//   J. The edges: a note is not a topic; at most 8 builds are open at once; a
+//      Checks job whose list is empty counts as no model; finish waits for a
+//      run under way; a build its own run ended answers the call that comes
+//      back for that run with why, not "no build"; an edit cannot make the
+//      manifest anything but an object; arguments over the size cap run nothing.
 
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -80,6 +85,9 @@ const topicA = addTopic('Reading progress charts');
 const topicB = addTopic('Reading gauges');
 const topicC = addTopic('Reading bars');
 const topicD = addTopic('Reading rings');
+const topicE = addTopic('Reading dials');
+const noteF = Number(db.prepare("INSERT INTO nodes (project_id, parent_id, title, is_note, position) VALUES (?, ?, 'A note on dials', 1, 0)").run(pid, topicE).lastInsertRowid);
+const spare = Array.from({ length: 9 }, (_, i) => addTopic(`Spare topic ${i + 1}`));
 
 const server = createApp().listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
@@ -232,6 +240,8 @@ ok('…says checks 5 and 6 need a model and where to connect one', /5/.test(subT
 ok('…and that the submit does not count', /not count/i.test(subText), subText.slice(0, 400));
 const verdicts = db.prepare('SELECT COUNT(*) AS n FROM instrument_checks').get().n;
 ok('no verdict is recorded without checks 5 and 6', verdicts === 0, `${verdicts} rows`);
+const savedEarly = db.prepare('SELECT COUNT(*) AS n FROM instruments WHERE node_id = ?').get(topicA).n;
+ok('…and no instrument is saved by it', savedEarly === 0, `${savedEarly} rows`);
 const again = await call('build_submit', { token, name: 'ring' });
 const third = await call('build_submit', { token, name: 'ring' });
 const fourth = await call('build_submit', { token, name: 'ring' });
@@ -266,7 +276,9 @@ const callers = {
     async blind(e) { asked.push(e.model); return JSON.stringify({ answer: '-50' }); },
 };
 const OTHER = { provider: 'openai', model: 'gpt-5.2', connectionId: 'gate', baseUrl: 'http://127.0.0.1:9', enabled: true };
-const deps = { checkersReady: () => true, chain: [OTHER], callers, render, vision: async () => 'yes' };
+// The agent's own family first on the list: the checks must pass it over.
+const SAME = { provider: 'anthropic', model: 'claude-sonnet-5-5', connectionId: 'gate', baseUrl: 'http://127.0.0.1:9', enabled: true };
+const deps = { checkersReady: () => true, chain: [SAME, OTHER], callers, render, vision: async () => 'yes' };
 const g = await agentBuilds.startAgentBuild({ topic: String(topicC), model: 'claude-opus-5-5', client: 'gate-agent', deps });
 ok('a build opens with checks 5 and 6 named as runnable', !!g.token && /gpt-5\.2/.test(g.text), g.text?.slice(0, 300));
 await agentBuilds.agentBuildTool(g.token, 'write', { name: 'ring', kind: 'item', manifest: CHART.manifest, code: CHART.code });
@@ -291,6 +303,9 @@ const first = await agentBuilds.agentBuildTool(h.token, 'check', { name: 'ring' 
 ok('a check still running answers "still running", to call again', first.pending === true && /still|again/i.test(first.text), JSON.stringify(first).slice(0, 200));
 const other = await agentBuilds.agentBuildTool(h.token, 'list', {}, { waitMs: 50 });
 ok('…another tool meanwhile is told to wait for it, by name', /still running/i.test(other.text) && /build_check/.test(other.text) && other.pending === true, other.text?.slice(0, 200));
+let early = null;
+try { await agentBuilds.finishAgentBuild(h.token, 'too soon'); } catch (e) { early = e; }
+ok('…and finish waits for it: the build stays open', early instanceof agentBuilds.AgentBuildError && /still running/i.test(early.message) && agentBuilds.agentBuildOpenOn(topicD) === true, early?.message);
 letGo();
 const joined = await agentBuilds.agentBuildTool(h.token, 'check', { name: 'ring' }, { waitMs: 600_000 });
 ok('…calling again waits on the same run and gets its report', /PASSED/.test(joined.text) && !joined.pending, joined.text?.slice(0, 200));
@@ -305,5 +320,49 @@ ok('…with its drafts saved', db.prepare('SELECT COUNT(*) AS n FROM instruments
 let gone = null;
 try { await agentBuilds.agentBuildTool(h.token, 'list', {}); } catch (e) { gone = e; }
 ok('…and its token reaches nothing', gone instanceof agentBuilds.AgentBuildError, gone?.message);
+
+// ---------------------------------------------------------------------------
+section('J. the edges');
+let refused = null;
+try { await agentBuilds.startAgentBuild({ topic: String(noteF), model: 'claude-opus-5-5' }); } catch (e) { refused = e; }
+ok('a note is not a topic to build for', refused instanceof agentBuilds.AgentBuildError && refused.status === 400, refused?.message);
+
+const spareTokens = [];
+let capped = null;
+for (const t of spare) {
+    try { spareTokens.push((await agentBuilds.startAgentBuild({ topic: String(t), model: 'claude-opus-5-5' })).token); } catch (e) { capped = e; break; }
+}
+ok(`at most ${agentBuilds.AGENT_BUILD_LIMITS.builds} builds are open at once`, spareTokens.length === agentBuilds.AGENT_BUILD_LIMITS.builds && capped?.status === 429, `${spareTokens.length} opened; ${capped?.message}`);
+for (const t of spareTokens) await agentBuilds.finishAgentBuild(t, '');
+
+const emptyJob = await agentBuilds.startAgentBuild({ topic: String(topicE), model: 'claude-opus-5-5', deps: { checkersReady: () => true, chain: [] } });
+ok('a Checks job with no model on its list counts as no model', emptyJob.checks.ready === false && /No model/.test(emptyJob.text), emptyJob.text.slice(0, 200));
+await agentBuilds.agentBuildTool(emptyJob.token, 'write', { name: 'ring', kind: 'item', manifest: CHART.manifest, code: CHART.code });
+const emptySub = await agentBuilds.agentBuildTool(emptyJob.token, 'submit', { name: 'ring' }, { waitMs: 600_000 });
+ok('…so a submit stops after checks 1-4 and does not count', /stopped after checks 1-4 and does not count/.test(emptySub.text) && !/could not run/.test(emptySub.text) && !/Saved as instrument/.test(emptySub.text), emptySub.text.slice(-300));
+const toArray = await agentBuilds.agentBuildTool(emptyJob.token, 'edit', { name: 'ring', part: 'manifest', find: JSON.stringify(CHART.manifest, null, 2), replace: '[]' });
+ok('an edit cannot turn the manifest into anything but an object', /no longer be a JSON object/.test(toArray.text) && !/Draft ring edited/.test(toArray.text), toArray.text);
+const bad = await agentBuilds.agentBuildTool(emptyJob.token, 'edit', { name: 'ring', part: 'other', find: 'x', replace: 'y' });
+ok('…and names only the code or the manifest', /"code" or "manifest"/.test(bad.text), bad.text);
+const huge = await agentBuilds.agentBuildTool(emptyJob.token, 'write', { name: 'huge', kind: 'item', manifest: CHART.manifest, code: 'x'.repeat(agentBuilds.AGENT_BUILD_LIMITS.argsBytes + 1) });
+ok('arguments over the size cap run nothing', /over/.test(huge.text) && !/written/.test(huge.text), huge.text);
+await agentBuilds.finishAgentBuild(emptyJob.token, '');
+
+// A build its own run ends (the checks failing to run, the cap on that):
+// the agent comes back for the run and reads why.
+let letDown;
+const down = new Promise((r) => { letDown = r; });
+const broken = { ...deps, check: async () => { await down; throw new Error('the runner is down'); } };
+const k = await agentBuilds.startAgentBuild({ topic: String(topicE), model: 'claude-opus-5-5', deps: broken });
+await agentBuilds.agentBuildTool(k.token, 'write', { name: 'ring', kind: 'item', manifest: CHART.manifest, code: CHART.code });
+letDown();
+const firstDown = await agentBuilds.agentBuildTool(k.token, 'submit', { name: 'ring' }, { waitMs: 600_000 });
+ok('a submit whose checks could not run does not count', /could not run/.test(firstDown.text) && !firstDown.ended, firstDown.text);
+const pend = await agentBuilds.agentBuildTool(k.token, 'submit', { name: 'ring' }, { waitMs: 0 });
+const settledAt = await new Promise((r) => setTimeout(r, 200, true));
+let back = null;
+try { back = await agentBuilds.agentBuildTool(k.token, 'submit', { name: 'ring' }); } catch (e) { back = { error: e.message }; }
+ok('…the second time ends the build, and the call coming back for that run reads why', settledAt && back?.ended === true && /could not run 2 times/.test(back.text), `${pend.pending} / ${JSON.stringify(back).slice(0, 300)}`);
+ok('…and the topic is free again', agentBuilds.agentBuildOpenOn(topicE) === false);
 
 done();

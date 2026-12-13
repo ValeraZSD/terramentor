@@ -331,13 +331,17 @@ export function buildSession({ projectId, nodeId, builder: start, builtBy = star
         },
         async edit_draft({ name, part, find, replace }) {
             const d = draftOf(name);
+            if (part !== 'manifest' && part !== 'code') return 'The part to edit is "code" or "manifest".';
             const text = part === 'manifest' ? JSON.stringify(d.manifest, null, 2) : d.code;
             const at = text.indexOf(String(find));
             if (!find || at < 0) return `That text is not in the ${part}.`;
             if (text.indexOf(String(find), at + 1) >= 0) return `That text occurs more than once in the ${part}; include more around it.`;
             const next = text.slice(0, at) + String(replace ?? '') + text.slice(at + String(find).length);
             if (part === 'manifest') {
-                try { d.manifest = JSON.parse(next); } catch (e) { return `The manifest would no longer be JSON: ${e.message}`; }
+                let m;
+                try { m = JSON.parse(next); } catch (e) { return `The manifest would no longer be JSON: ${e.message}`; }
+                if (!m || typeof m !== 'object' || Array.isArray(m)) return 'The manifest would no longer be a JSON object; nothing was edited.';
+                d.manifest = m;
             } else d.code = next;
             d.passed = undefined;
             return `Draft ${d.name} edited.`;
@@ -667,7 +671,7 @@ export async function startInstrumentBuild({ projectId, nodeId, origin, caps }) 
         kind: 'instruments',
         label: info.title,
         projectId, nodeId, projectName: info.projectName, projectColor: info.projectColor,
-        dedupeKey: `instruments:${nodeId}`,
+        dedupeKey: `instruments:${Number(nodeId)}`,
         origin,
         run: ({ emit, signal }) => buildInstruments({ projectId, nodeId, signal, emit, caps }),
     });
