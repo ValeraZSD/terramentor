@@ -242,6 +242,24 @@ try {
         eq('a bare repository has no main checkout', setup.mainCheckoutOf(wb), null);
         eq('…a normal worktree finds its own', resolve(setup.mainCheckoutOf(w2)), resolve(main));
 
+        // Install scripts run only for packages the lockfile marks as having
+        // one (better-sqlite3 13 is not: npm 10's implicit node-gyp rebuild for
+        // it fails without Visual Studio), for this platform only.
+        const lock = { packages: {
+            '': { name: 'terramentor', hasInstallScript: true },
+            'node_modules/esbuild': { hasInstallScript: true },
+            'node_modules/better-sqlite3': { version: '13.2.0' },
+            'node_modules/fsevents': { hasInstallScript: true, optional: true, os: ['darwin'] },
+            'node_modules/a/node_modules/@scope/b': { hasInstallScript: true },
+            'node_modules/not-windows': { hasInstallScript: true, os: ['!win32'] },
+            'node_modules/bad;name': { hasInstallScript: true },
+        } };
+        eq('scripted packages on Windows: own scripts only, by name, no root, no macOS-only, no shell metacharacters',
+            setup.scriptedPackages(lock, 'win32').join(','), '@scope/b,esbuild');
+        eq('…and on macOS fsevents and the not-Windows one join', setup.scriptedPackages(lock, 'darwin').join(','), '@scope/b,esbuild,fsevents,not-windows');
+        const real = setup.scriptedPackages(JSON.parse(readFileSync('package-lock.json', 'utf8')), 'win32');
+        check('the real lockfile never rebuilds better-sqlite3', !real.includes('better-sqlite3') && real.includes('esbuild'), real.join(','));
+
         // npm ci empties node_modules first; through a junction that is another
         // checkout's packages. The link points at a scratch folder with a
         // sentinel, so even a broken guard deletes nothing that matters.

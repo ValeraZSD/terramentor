@@ -24,7 +24,8 @@
 //
 // It also registers the locale files' merge driver (`tools/locale-merge.mjs`)
 // in the repository's config, which every worktree shares; a second run finds
-// it set and leaves it. Then `npm ci`, at idle CPU priority, timed. A `.env` someone wrote by hand is
+// it set and leaves it. Then `npm ci --ignore-scripts` and `npm rebuild` of the
+// packages the lockfile says have an install script, at idle CPU priority, timed. A `.env` someone wrote by hand is
 // never touched; one this script wrote says so on its first line and keeps its
 // ports on a re-run (a running dev server holds them). --refresh picks new
 // ports, keeping any line added below the generated ones, and copies the listed
@@ -190,9 +191,32 @@ function portsIn(text) {
     return { api: Number(env.PORT) || null, web: Number(env.VITE_PORT) || null, dataDir: env.DATA_DIR || null };
 }
 
+const runsOn = (os, platform) => {
+    if (!Array.isArray(os) || os.length === 0) return true;
+    if (os.includes(`!${platform}`)) return false;
+    const allowed = os.filter((o) => !o.startsWith('!'));
+    return allowed.length === 0 || allowed.includes(platform);
+};
+
+/** The packages the lockfile marks as having their own install script, for
+ *  this platform, by name. better-sqlite3 13 is not among them: it ships its
+ *  binaries in `prebuilds/` and declares `"gypfile": false`, yet npm 10 still
+ *  runs an implicit `node-gyp rebuild` for it, which fails on a machine
+ *  without Visual Studio after npm ci has already emptied node_modules. */
+export function scriptedPackages(lock, platform = process.platform) {
+    const names = new Set();
+    for (const [path, pkg] of Object.entries(lock?.packages ?? {})) {
+        if (!path || !pkg?.hasInstallScript || !runsOn(pkg.os, platform)) continue;
+        const name = path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
+        if (/^(@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/i.test(name)) names.add(name);
+    }
+    return [...names].sort();
+}
+
 /** `npm ci` at idle priority, timed. Never over a node_modules that is a link:
  *  npm ci empties node_modules first, and through a junction that is ANOTHER
- *  checkout's packages. */
+ *  checkout's packages. Install scripts run only for the packages the lockfile
+ *  says have one (`scriptedPackages`), through `npm rebuild`. */
 export function install(root) {
     const nm = join(root, 'node_modules');
     if (existsSync(nm) && lstatSync(nm).isSymbolicLink()) {
@@ -200,10 +224,18 @@ export function install(root) {
     }
     try { setPriority(osConstants.priority.PRIORITY_LOW); } catch { /* not permitted: run at normal priority */ }
     const started = Date.now();
+    const seconds = () => Math.round((Date.now() - started) / 1000);
     // One command string: npm is a .cmd on Windows, which only a shell starts,
     // and a shell given an argument list just concatenates it (DEP0190).
-    const r = spawnSync('npm ci --prefer-offline --no-audit --no-fund', { cwd: root, stdio: 'inherit', shell: true });
-    return { ran: true, ok: r.status === 0, seconds: Math.round((Date.now() - started) / 1000) };
+    const ci = spawnSync('npm ci --prefer-offline --no-audit --no-fund --ignore-scripts', { cwd: root, stdio: 'inherit', shell: true });
+    if (ci.status !== 0) return { ran: true, ok: false, seconds: seconds() };
+    let scripted = [];
+    try { scripted = scriptedPackages(JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'))); } catch { /* no lockfile: npm ci above already failed */ }
+    if (scripted.length > 0) {
+        const rb = spawnSync(`npm rebuild ${scripted.join(' ')}`, { cwd: root, stdio: 'inherit', shell: true });
+        if (rb.status !== 0) return { ran: true, ok: false, seconds: seconds(), rebuilt: scripted };
+    }
+    return { ran: true, ok: true, seconds: seconds(), rebuilt: scripted };
 }
 
 export async function setupWorktree({ root, refresh = false, installDeps = true, isFree, platform } = {}) {
