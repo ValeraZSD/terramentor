@@ -257,7 +257,8 @@ export function install(root, { run: runCommand } = {}) {
     }
     // One at a time, so one optional package that cannot build drops only itself.
     const optionalFailed = scripted.optional.filter((name) => !run(`npm rebuild -- ${name}`));
-    return { ran: true, ok: true, seconds: seconds(), rebuilt: [...scripted.required, ...scripted.optional], optionalFailed };
+    const rebuilt = [...scripted.required, ...scripted.optional.filter((name) => !optionalFailed.includes(name))];
+    return { ran: true, ok: true, seconds: seconds(), rebuilt, optionalFailed };
 }
 
 export async function setupWorktree({ root, refresh = false, installDeps = true, isFree, platform } = {}) {

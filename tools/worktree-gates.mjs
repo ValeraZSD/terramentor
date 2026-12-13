@@ -300,6 +300,7 @@ try {
         t = runWith(['npm rebuild -- o1']);
         check('an optional package that cannot build is dropped, the install still succeeds',
             t.result.ok === true && t.result.optionalFailed.join(',') === 'o1' && t.ran.length === 4, JSON.stringify(t.result));
+        check('…and is not reported as built', t.result.rebuilt.join(',') === 'a,b,o2', JSON.stringify(t.result));
         t = runWith(['npm rebuild -- a b']);
         check('a required rebuild that fails fails the install and builds no optional one',
             t.result.ok === false && t.result.failed === 'npm rebuild a b' && t.ran.length === 2, JSON.stringify(t));
