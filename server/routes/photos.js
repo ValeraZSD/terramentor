@@ -92,7 +92,7 @@ app.post('/api/projects/:id/photo-practice/answer', (req, res) => {
     const raw = req.body?.picked;
     const picked = typeof raw === 'string' && raw.length <= 300 ? raw : null;
     try {
-        res.json(answerPhoto(id, { photo: req.body?.photo, picked, attemptId }));
+        res.json(answerPhoto(id, { photo: req.body?.photo, picked, attemptId, timing: req.body?.timing ?? null }));
     } catch (err) {
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         refuse(res, err);

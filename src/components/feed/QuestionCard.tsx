@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useStore } from '../../store';
 import { newAttemptId } from '../../api';
 import FeedCardShell from './FeedCardShell';
@@ -12,6 +12,8 @@ import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useReportOn } from '../../utils/itemReportStore';
 import { useKeptFeedAnswer } from '../../utils/keptAnswers';
 import { KeptNote } from '../ConnectionLine';
+import { useAnswerClock } from '../../hooks/useAnswerClock';
+import type { AnswerTiming } from '../../utils/answerClock';
 
 interface Props {
     card: FeedQuestionCard | FeedRecallCard;
@@ -61,21 +63,36 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     // One answer on this card is one attempt: a retry of its save sends the
     // same id, so an answer that was stored and only lost its reply counts once.
     const [attemptId] = useState(() => kept?.id ?? newAttemptId());
+    // How long the question was on screen and how long the answer took, read
+    // when it was given; a resend carries the same reading.
+    const clock = useAnswerClock(card.key);
+    const timing = useRef<AnswerTiming | null>(null);
 
     const isRecall = card.kind === 'recall';
+
+    // Half right and not marked are kept as such on the answer's row; the
+    // evidence still reads `correct` alone.
+    const sent = (result: GradedAnswer) => ({
+        correct: result.correct, answer: result.answer, gradedBy: result.gradedBy,
+        ...(result.helped ? { helped: true } : {}),
+        ...(result.partial ? { partial: true } : {}),
+        ...(result.unsure ? { unsure: true } : {}),
+    });
 
     const save = (result: GradedAnswer) => consumeFeedCard(card.key, {
         kind: card.kind,
         feedItemId: card.kind === 'question' ? card.feedItemId : null,
         nodeId: card.nodeId,
-        result: { correct: result.correct, answer: result.answer, gradedBy: result.gradedBy, ...(result.helped ? { helped: true } : {}) },
+        result: sent(result),
         attemptId,
         // A bank question is named by its uuid, not only by its key's
         // position: a sibling reported from this page moves the positions.
         ...(typeof card.question?.uuid === 'string' ? { uuid: card.question.uuid } : {}),
+        ...(timing.current ? { timing: timing.current } : {}),
     }, result);
 
     const handleGraded = (result: GradedAnswer) => {
+        timing.current = clock.read();
         setGraded(result);
         void save(result);
     };
@@ -132,7 +149,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                     </p>
                 )}
                 <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
-                    surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key}
+                    surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
                     onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
                 {continueButton}
             </div>
@@ -160,7 +177,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             onOpenNode={() => openProjectNode(card.projectId, card.nodeId)}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
-                surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key}
+                surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
                 onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
             {continueButton}
         </FeedCardShell>

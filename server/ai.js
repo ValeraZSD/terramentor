@@ -3369,6 +3369,7 @@ HARD CONSTRAINTS (a build that breaks any of these is rejected):
 - Controls: implement EXACTLY the Inputs from the spec — each <input type="range"> has a <label> and a visible live value that updates as it moves; each <button> gets addEventListener. Initial values come from the spec's Data line. No placeholder or dead controls — everything works.
 - SLIDERS LOOK ALIKE AND LINE UP. Every range input is the browser's own slider coloured with accent-color: var(--w-accent); never restyle one (appearance: none, a custom track or thumb) and leave another native. Put all slider rows in ONE grid with three columns, label | slider | value (grid-template-columns: max-content 1fr max-content), so every track starts and ends at the same x whatever its label says; each value starts right after its track (left-aligned, never pushed to the far edge) with font-variant-numeric: tabular-nums so the track does not move as the number changes. Where 360px is too narrow for that, the label goes on its own line above its slider, never a different track width per row.
 - PHONES. Most learners use this on a phone about 360px wide, with a finger and no mouse. Handle every drag with Pointer Events (pointerdown, pointermove, pointerup, and setPointerCapture on pointerdown), never mousedown/mousemove alone: a finger sends no mouse events while it moves. Put touch-action: none on the ONE element being dragged (the canvas or the handle) and on nothing else, so a thumb anywhere else still scrolls the page. Under @media (pointer: coarse) every button, select and range input is at least 44px tall to the finger; a slider gets that height from padding or min-height, never a taller track. Everything fits 360px wide with no horizontal scroll: a row of controls wraps (flex-wrap). Nothing works on hover alone: whatever a hover reveals, a tap reveals too.
+- ANSWERS. Where the learner commits an answer inside the widget (a prediction made before running it, a value they set and then check, a step they choose), report it once per committed answer, never on every slider move: if (window.reportAttempt) window.reportAttempt({ response: <what they answered, plain JSON>, measures: { <plain numbers, e.g. error: predicted - actual> } }). A widget with nothing to answer never calls it.
 - Correct, boring JavaScript: declare every variable with const/let, no TypeScript syntax, guard divisions by zero, only touch elements that exist. The <script> sits at the end of <body>, so the DOM is already parsed — no DOMContentLoaded wrapper needed.
 - Keep it compact: aim for under 250 lines total.`;
 
@@ -3777,8 +3778,8 @@ whether you can look something up, that switch is the answer, not a flat "I have
 internet"; what it is set to right now is stated below. The
 loop it implements is Discover -> Plan -> Study -> Prove -> Remember -> Repeat: it plans a
 curriculum against a deadline, writes and teaches the material, will not close a topic
-until the learner has proved they know it (a "mastery check"), and brings back what they
-are forgetting through spaced repetition. If asked something specific about how a feature
+until the learner has proved they know it (a "mastery check"), and makes sure they
+remember what they learned through spaced repetition. If asked something specific about how a feature
 works that you do not know, say so and point them at the app's documentation,
 https://github.com/ValeraZSD/terramentor#readme, rather than guessing.
 

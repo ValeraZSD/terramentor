@@ -63,7 +63,7 @@ function mediaNames(media) {
 /** Tables whose rows on a topic are the learner's: anything there means the
  *  topic is not the author's to delete. */
 const STATE_TABLES = ['mastery_evidence', 'node_mastery', 'study_time', 'chat_conversations', 'chat_messages', 'paper_attempts',
-    'mastery_claims', 'question_log', 'documents', 'node_sources', 'item_reports'];
+    'mastery_claims', 'question_log', 'documents', 'node_sources', 'item_reports', 'answer_log'];
 let stateQueries = null;
 export const topicsWithState = (projectId) => {
     stateQueries ??= STATE_TABLES.filter(t => db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'node_id'`).get())

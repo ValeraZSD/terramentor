@@ -39,6 +39,12 @@ const handlePaperImage = (req, res, next) =>
 let liveTopicStmt = null;
 const isLiveTopic = (nodeId) => !!(liveTopicStmt ??= db.prepare('SELECT 1 FROM live_nodes WHERE id = ?')).get(nodeId);
 
+/** The answer clock sent as a form field beside the photo (JSON text), or null. */
+function readTimingField(raw) {
+    if (typeof raw !== 'string' || raw.length > 200) return null;
+    try { return JSON.parse(raw); } catch { return null; }
+}
+
 /** Load a practice feed_item and its authored exercise, or null. Only one of a live topic. */
 function loadPracticeItem(feedItemId) {
     const row = db.prepare(`SELECT f.* FROM feed_items f JOIN live_nodes n ON n.id = f.node_id
@@ -142,6 +148,8 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
             feedItemId,
             exercise: item.exercise,
             imageBuffer: req.file.buffer,
+            // A form field beside the photo: the clock as JSON text.
+            timing: readTimingField(req.body?.timing),
             // Its topic deleted while the model had the photo: nothing is written.
             claim: (grade) => isLiveTopic(item.row.node_id) && !consumeFeedItem({
                 key: `fi-${feedItemId}`, kind: 'practice', feedItemId,
@@ -187,6 +195,7 @@ app.post('/api/paper/:feedItemId/self-grade', (req, res) => {
                 feedItemId,
                 exercise: item.exercise,
                 metCount,
+                timing: req.body?.timing ?? null,
             });
             consumeFeedItem({
                 key: `fi-${feedItemId}`, kind: 'practice', feedItemId,

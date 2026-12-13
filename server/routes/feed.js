@@ -174,6 +174,8 @@ app.post('/api/feed/consume', (req, res) => {
             // A bank question's uuid, so its answer is not stamped on the
             // question that moved into its place (`feedBankQuestion`).
             uuid: typeof uuid === 'string' && uuid.length <= 100 ? uuid : null,
+            // How long the answer took, read by the answer log (server/answerLog.js).
+            timing: req.body?.timing ?? null,
         });
         // Fresh counters so the client header ticks without a full refetch.
         res.json({ ok: true, ...(outcome?.duplicate ? { duplicate: true } : {}), stats: buildFeedHeader({ plan: false }).stats });

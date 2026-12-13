@@ -42,7 +42,7 @@ Terramentor shows its explanation once you have answered, not before.
 **Reviews spread over days.** The same number of tests helps more when spread out than when
 crammed into one session: g = 0.74 across 11 studies, after a correction for unpublished null
 results (Latimier, Peyre & Ramus, 2021). Flashcards in Terramentor are scheduled with FSRS, an
-open model of when you are likely to forget a card, and a proven topic that has gone unpractised
+open model of how likely you are to remember each card on a given day, and a proven topic that has gone unpractised
 for a while comes back as recall questions in the stream.
 
 **A look back every two weeks or so.** The best gap before a review grows with how long you mean
@@ -201,7 +201,7 @@ flashcards, scored quizzes, and matching and fill-in-the-blank exercises.
 | Asks you questions instead of answering | Yes, in study mode | Yes, in Guided Learning | Yes, in learning mode (university plans) | The lessons and checks ask the questions; the assistant explains directly unless you ask it to test you |
 | Quizzes | Yes, in the chat | Yes, including a diagnostic quiz and timed practice tests | When you ask in the chat | A question after each part of a lesson, and a mastery check per topic |
 | Flashcards kept between sessions | Yes, marked known or to practise again | Yes, in Gemini Notebook | Not described | Yes |
-| Reviews timed to when you are about to forget | Not described; you can ask ChatGPT to set a scheduled task | Not described | Not described | Cards scheduled with FSRS; recall questions for proven topics |
+| Reviews timed so you remember what you learned | Not described; you can ask ChatGPT to set a scheduled task | Not described | Not described | Cards scheduled with FSRS; recall questions for proven topics |
 | A record of what you know | Chat memory | The study-notebook dashboard, from quiz results | Not described | Per topic, from answers, checks and card ratings |
 | A pass mark before a topic counts | Not described | Not described | Not described | By default, a passed mastery check or quiz; a skipped topic is marked as skipped, not known |
 | A plan with dates | In the chat, when you ask | A lesson plan in study notebooks; exam and due dates from a syllabus to Google Calendar, announced on 19 August 2026 for the following weeks | Not described | Start date, deadline and study days, planned again when they change |

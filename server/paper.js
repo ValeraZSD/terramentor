@@ -53,6 +53,7 @@ import { firstChoice } from './aiJobs.js';
 import { parseObjectResponse, LATEX_NR_COMMANDS } from './agentic.js';
 import { keyed, publicMessage } from './clientError.js';
 import { updateMasteryFromAttempt } from './mastery.js';
+import { logAnswers, readTiming, verdictOf } from './answerLog.js';
 import { getNodeLanguage } from './language.js';
 import { verifyQuestion } from './feedQuality.js';
 import { isUnverified, markUnverified, feedRowIsProof } from './questionTrust.js';
@@ -485,7 +486,20 @@ export async function gradeTranscription(exercise, transcription, { signal, lang
  *                  would poison the mastery estimate over a lighting problem.
  *   'no_vision'  — no trustworthy vision model; the card self-marks instead.
  */
-export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, imageBuffer, signal, claim = null }) {
+/** A mark's verdict: right with every point met, partly with some, wrong with none. */
+const paperVerdict = (score, total) => verdictOf({ correct: total > 0 && score >= total ? true : score > 0 ? null : false, partial: score > 0 && score < total });
+
+/** The paper's answer row, in the transaction that writes its attempt and evidence. */
+function logPaperAnswer({ attemptRowId, nodeId, feedItemId, response, score, total, partsRight, parts, timing, evidenceId, selfGraded }) {
+    const uuid = db.prepare('SELECT uuid FROM paper_attempts WHERE id = ?').get(attemptRowId)?.uuid;
+    logAnswers('paper', `paper:${uuid ?? attemptRowId}`, [{
+        nodeId, itemRef: feedItemId ? `fi:${feedItemId}` : null, format: 'paper', response,
+        verdict: paperVerdict(score, total), measures: { partsRight, parts, score, total },
+        ...readTiming(timing), evidenceId: evidenceId ?? null, ...(selfGraded ? { facets: { selfGraded: true } } : {}),
+    }]);
+}
+
+export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, imageBuffer, signal, claim = null, timing = null }) {
     const mode = exercise.mode === 'photo' ? 'photo' : 'document';
 
     const { use, model } = await decidePaperVision();
@@ -591,12 +605,18 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
         // more than a 4-weight one — and clears MIN_GATE_QUESTIONS the same way a
         // real quiz does. Marked against a reference solution nobody confirmed,
         // the attempt is kept as history and writes no evidence.
-        if (!exerciseIsProof(exercise, feedItemId)) return { attempt, mastery: null, unproven: true };
+        const answer = (evidenceId) => logPaperAnswer({
+            attemptRowId: attempt.lastInsertRowid, nodeId, feedItemId,
+            response: { transcription, imageHash: hash }, score: grade.score, total: grade.total,
+            partsRight: grade.results.filter(r => r.met).length, parts: grade.results.length, timing, evidenceId,
+        });
+        if (!exerciseIsProof(exercise, feedItemId)) { answer(null); return { attempt, mastery: null, unproven: true }; }
         const mastery = updateMasteryFromAttempt(nodeId, grade.score, grade.total, 'paper', {
             source: 'paper',
             mode,
             attemptId: attempt.lastInsertRowid,
         });
+        answer(mastery?.evidence_id);
         return { attempt, mastery };
     })();
     if (!written) return { status: 'duplicate' };
@@ -624,7 +644,7 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
  * the learner marked against an unchecked answer, so the attempt is kept and
  * writes no evidence, like a vision mark on the same exercise.
  */
-export function recordSelfGrade({ nodeId, feedItemId = null, exercise, metCount }) {
+export function recordSelfGrade({ nodeId, feedItemId = null, exercise, metCount, timing = null }) {
     const rubric = exercise.rubric || [];
     const total = rubric.reduce((sum, r) => sum + (r.weight || 1), 0);
     const clamped = Math.max(0, Math.min(rubric.length, Math.round(Number(metCount) || 0)));
@@ -632,19 +652,27 @@ export function recordSelfGrade({ nodeId, feedItemId = null, exercise, metCount 
     // weighted total so self-grades and machine grades live on one scale.
     const score = rubric.length === 0 ? 0 : Math.round((clamped / rubric.length) * total);
 
-    const attempt = db.prepare(`
-        INSERT INTO paper_attempts (node_id, feed_item_id, mode, score, total, graded_by)
-        VALUES (?, ?, ?, ?, ?, 'self')
-    `).run(nodeId, feedItemId, exercise.mode === 'photo' ? 'photo' : 'document', score, total);
+    // The attempt, its evidence and its answer row commit together.
+    return db.transaction(() => {
+        const attempt = db.prepare(`
+            INSERT INTO paper_attempts (node_id, feed_item_id, mode, score, total, graded_by)
+            VALUES (?, ?, ?, ?, ?, 'self')
+        `).run(nodeId, feedItemId, exercise.mode === 'photo' ? 'photo' : 'document', score, total);
+        const answer = (evidenceId) => logPaperAnswer({
+            attemptRowId: attempt.lastInsertRowid, nodeId, feedItemId, response: { met: clamped },
+            score, total, partsRight: clamped, parts: rubric.length, timing, evidenceId, selfGraded: true,
+        });
 
-    if (!exerciseIsProof(exercise, feedItemId)) {
-        return { status: 'graded', attemptId: attempt.lastInsertRowid, score, total, mastery: null, selfGraded: true, unproven: true };
-    }
-    const mastery = updateMasteryFromAttempt(nodeId, score, total, 'paper', {
-        source: 'paper',
-        selfGraded: true,
-        attemptId: attempt.lastInsertRowid,
-    });
-
-    return { status: 'graded', attemptId: attempt.lastInsertRowid, score, total, mastery, selfGraded: true };
+        if (!exerciseIsProof(exercise, feedItemId)) {
+            answer(null);
+            return { status: 'graded', attemptId: attempt.lastInsertRowid, score, total, mastery: null, selfGraded: true, unproven: true };
+        }
+        const mastery = updateMasteryFromAttempt(nodeId, score, total, 'paper', {
+            source: 'paper',
+            selfGraded: true,
+            attemptId: attempt.lastInsertRowid,
+        });
+        answer(mastery?.evidence_id);
+        return { status: 'graded', attemptId: attempt.lastInsertRowid, score, total, mastery, selfGraded: true };
+    })();
 }

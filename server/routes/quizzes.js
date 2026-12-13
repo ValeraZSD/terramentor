@@ -14,7 +14,9 @@ import {
     ATTEMPT_ID_ERROR, AttemptReusedError, MIN_GATE_QUESTIONS, readAttemptId, recordOnce, updateMasteryFromAttempt,
 } from '../mastery.js';
 import { masteryCheckTarget } from '../today.js';
-import { normalizeCodeTests } from '../answerFormats.js';
+import { normalizeCodeTests, gradeLocally } from '../answerFormats.js';
+import { logAnswers, verdictOf, questionRefOf } from '../answerLog.js';
+import { measureAnswer } from '../answerMeasures.js';
 import {
     drawForCheck, drawFromQuiz, logAsked, MAX_CHECK_SIZE, PRACTICE_SESSION_SIZE,
 } from '../questionLog.js';
@@ -291,6 +293,8 @@ function writeQuizAttempt(req, score, total) {
         }
     }
 
+    logQuizAnswers(req, masteryResult?.evidence_id ?? null, proven);
+
     // The pass mark rides back with the result, the way the mastery check's own
     // submission already returns `pass_threshold`. Without it the results screen
     // had no way to know what "good" is and used a hardcoded 80%, so a learner
@@ -300,6 +304,50 @@ function writeQuizAttempt(req, score, total) {
         id: result.lastInsertRowid, score, total, mastery: masteryResult,
         passThreshold: getGateConfig().checkPass,
     };
+}
+
+/**
+ * One row per answer of the sitting (server/answerLog.js), in its write: the
+ * questions it names (`asked`, in the order asked) or, for a whole-row
+ * sitting, every answered index. Format, key and measures come from the
+ * stored bank; a verdict the sitting did not send is the local grader's. The
+ * evidence row only for a question it counted (`proven.items`), or for every
+ * answer of a whole-row sitting it counted whole.
+ */
+function logQuizAnswers(req, evidenceId, proven) {
+    const { answers, asked } = req.body || {};
+    const quizId = Number(req.params.quizId);
+    const row = db.prepare('SELECT node_id, questions FROM live_quizzes quizzes WHERE id = ?').get(quizId);
+    if (!row) return;
+    let bank = [];
+    try { bank = JSON.parse(row.questions); } catch { /* no format to read */ }
+    if (!Array.isArray(bank)) bank = [];
+    const given = answers && typeof answers === 'object' ? answers : {};
+    const counted = new Set((proven?.items || []).map(e => e?.u).filter(Boolean));
+    const entries = Array.isArray(asked)
+        ? asked.filter(a => a && typeof a === 'object')
+        : Object.keys(given).map(k => ({ index: Number(k) }));
+    logAnswers('quiz', readAttemptId(req.body?.attemptId) || null, entries.map((a, i) => {
+        // A named question no longer in the bank is not the one now at its
+        // position (a veto moves positions): it is left unnamed.
+        const q = typeof a.uuid === 'string'
+            ? bank.find(b => b?.uuid === a.uuid) || null
+            : (Number.isInteger(a.index) ? bank[a.index] : null) || null;
+        const response = Number.isInteger(a.index) && typeof given[a.index] === 'string' ? given[a.index] : null;
+        const correct = typeof a.correct === 'boolean' ? a.correct : q && response != null ? gradeLocally(q, response) : null;
+        return {
+            index: i,
+            nodeId: row.node_id,
+            itemRef: questionRefOf(q),
+            format: typeof q?.type === 'string' ? q.type : null,
+            response,
+            verdict: verdictOf({ correct: typeof correct === 'boolean' ? correct : null }),
+            measures: q && response != null ? measureAnswer(q, response) : null,
+            evidenceId: evidenceId == null ? null
+                : Array.isArray(asked) ? (q && counted.has(q.uuid) ? evidenceId : null)
+                : evidenceId,
+        };
+    }));
 }
 
 app.post('/api/ai/quizzes/:quizId/attempt', (req, res) => {

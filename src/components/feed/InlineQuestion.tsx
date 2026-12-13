@@ -65,6 +65,8 @@ interface Props {
     reportedNote?: ReactNode;
     /** Who this question is on screen (its feed card's key): an Explain press on a question with no uuid is kept by it. */
     helpKey?: string;
+    /** The learner changed the answer (the answer clock's `input`). */
+    onDraft?: () => void;
 }
 
 /**
@@ -75,7 +77,7 @@ interface Props {
  * Both go through `gradeAnswer`, which knows which formats grade locally and
  * which through the checker, so this component knows no format by name.
  */
-export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, reportedNote, helpKey }: Props) {
+export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, reportedNote, helpKey, onDraft }: Props) {
     const { t } = useTranslation();
     const [draft, setDraft] = useState('');
     const [checking, setChecking] = useState(false);
@@ -236,7 +238,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         key={open ? 'again' : 'first'}
                         question={question}
                         value={draft}
-                        onChange={setDraft}
+                        onChange={(v) => { setDraft(v); onDraft?.(); }}
                         onCommit={format.commitsOnSelect ? grade : undefined}
                         onSubmit={() => { if (blocked) return; if (open) void checkAgain(); else if (submittable) void submit(); }}
                         disabled={checking}
