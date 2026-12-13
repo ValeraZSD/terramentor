@@ -12,7 +12,8 @@
  * and `tools/fixtures/`.
  *
  * When the net is more than NOTE_LINES, or the change adds a gate file (new
- * under the gate paths, or renamed into them from elsewhere), it prints a
+ * under the gate paths, or renamed into them from elsewhere; a new fixture
+ * counts its lines but is no new gate file), it prints a
  * GitHub notice and a note that names the files and points at the keep bar in
  * CONTRIBUTING.md; otherwise one line with what it counted. The text goes to
  * stdout and, with --summary, is appended to that file (the job summary).
@@ -29,7 +30,12 @@ const MAX_ROWS = 20;
 /** Is this repo-relative path part of the gate suites? */
 function isGatePath(path) {
     if (/^tools\/[^/]+-gates\.mjs$/.test(path)) return path !== 'tools/run-gates.mjs';
-    return /^tools\/[^/]*harness\//.test(path) || path.startsWith('tools/fixtures/');
+    return /^tools\/[^/]*harness\//.test(path) || isFixture(path);
+}
+
+/** A fixture's lines count toward the suites, but it is no gate file of its own. */
+function isFixture(path) {
+    return path.startsWith('tools/fixtures/');
 }
 
 function args(argv) {
@@ -72,7 +78,8 @@ function gateChanges(base, head) {
     const rows = [];
     const parts = raw.split('\0');
     for (let i = 0; i < parts.length - 1;) {
-        const [a, r, p] = parts[i++].split('\t');
+        // Split at the first two tabs only: a path may hold a tab itself.
+        const [, a, r, p] = /^([^\t]*)\t([^\t]*)\t([\s\S]*)$/.exec(parts[i++]);
         let from = null, to = p;
         if (p === '') { from = parts[i++]; to = parts[i++]; }
         const binary = a === '-';
@@ -82,18 +89,26 @@ function gateChanges(base, head) {
         const st = status.get(to) || { code: 'M' };
         if (from && toGate && !fromGate) {
             // Renamed in from elsewhere: every line of it is new to the suites.
-            rows.push({ path: to, from, added: binary ? 0 : linesAt(head, to), removed: 0, isNew: true, isGone: false });
+            rows.push({ path: to, from, added: binary ? 0 : linesAt(head, to), removed: 0, isNew: !isFixture(to), isGone: false });
         } else if (from && fromGate && !toGate) {
-            rows.push({ path: from, to, added: 0, removed: binary ? 0 : linesAt(mergeBase, from), isNew: false, isGone: true });
+            rows.push({ path: from, to, added: 0, removed: binary ? 0 : linesAt(mergeBase, from), isNew: false, isGone: !isFixture(from) });
         } else {
-            rows.push({ path: to, from, added, removed, isNew: st.code === 'A', isGone: st.code === 'D' });
+            rows.push({ path: to, from, added, removed, isNew: st.code === 'A' && !isFixture(to), isGone: st.code === 'D' && !isFixture(to) });
         }
     }
     return rows;
 }
 
 const signed = (n) => (n > 0 ? `+${n}` : String(n));
-const code = (p) => `\`${p}\``;
+/**
+ * A path as inline code in the summary. Control characters show as escapes (a
+ * newline would start a line of its own, and a stdout line that starts with
+ * `::` is a workflow command); `|` is escaped for the table.
+ */
+const code = (p) => {
+    const s = p.replace(/[\u0000-\u001f\u007f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`).replace(/\|/g, '\\|');
+    return s.includes('`') ? `\`\` ${s} \`\`` : `\`${s}\``;
+};
 /** A GitHub workflow command's message: these three characters would end or break it. */
 const escapeCommand = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 
@@ -127,8 +142,8 @@ function render(rows, keepBarUrl) {
     lines.push(
         '',
         `A fix's proof belongs in the pull request. A new suite or check stays in CI only when it clears the [keep bar](${keepBarUrl}): `
-        + 'it catches a realistic regression that the types and the other suites miss, and it guards an area where a bug costs a learner '
-        + 'their data, their grades or their safety. "Tests kept: none" is a normal answer.',
+        + 'it catches a realistic regression that the types and the other suites miss, in an area where a bug costs the learner '
+        + '(the keep bar lists them). "Tests kept: none" is a normal answer.',
     );
     const names = fresh.slice(0, 5).map((r) => r.path).join(', ') + (fresh.length > 5 ? `, and ${fresh.length - 5} more` : '');
     const note = `This pull request changes the gate suites by ${signed(net)} lines${newFiles}${fresh.length ? ` (${names})` : ''}. `

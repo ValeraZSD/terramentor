@@ -283,8 +283,8 @@ jobs:
         with:
           node-version: '24'
 
+      # The checkout is the pull request's merge commit; its first parent is
+      # the base it was merged onto, so the range holds this change alone.
       - name: Gate lines this pull request adds
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: node tools/test-growth.mjs --base "$BASE" --summary "$GITHUB_STEP_SUMMARY" || echo "::warning title=Test growth::the gate lines could not be counted"
+        run: node tools/test-growth.mjs --base HEAD^1 --summary "$GITHUB_STEP_SUMMARY" || echo "::warning title=Test growth::the gate lines could not be counted"
 
