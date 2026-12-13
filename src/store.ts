@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -1172,7 +1172,7 @@ interface AppState {
         kind: 'lesson' | 'question' | 'recall';
         feedItemId?: number | null;
         nodeId?: number;
-        result?: { correct?: boolean; answer?: string; gradedBy?: 'local' | 'ai' | 'fallback' | 'run'; read?: boolean };
+        result?: FeedConsumeResult;
         attemptId?: string;
         uuid?: string;
         timing?: AnswerTiming;

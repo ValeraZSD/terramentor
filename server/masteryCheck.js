@@ -8,7 +8,7 @@ import { MIN_GATE_QUESTIONS, recordOnce, updateMasteryFromAttempt } from './mast
 import { logAsked } from './questionLog.js';
 import { provenSitting } from './questionTrust.js';
 import { getGateConfig } from './settingsStore.js';
-import { saveSittingReview } from './sittingReview.js';
+import { MAX_REVIEW_ITEMS, saveSittingReview } from './sittingReview.js';
 import { WORK_LEAF } from './today.js';
 import { checkNodeIds } from './comparisonTopics.js';
 import { logAnswers, verdictOf, readTiming, questionRefOf, HELP } from './answerLog.js';
@@ -37,8 +37,8 @@ function storedQuestion(nodeIds, uuid) {
 function logCheckAnswers({ nodeId, attemptId, review, unscored, evidenceId, counted }) {
     const nodeIds = checkNodeIds(nodeId);
     const items = [
-        ...(Array.isArray(review) ? review : []).map(r => ({ r, reason: null })),
-        ...(Array.isArray(unscored) ? unscored : []).map(r => ({ r, reason: r?.reason === 'helped' ? 'helped' : 'unmarked' })),
+        ...(Array.isArray(review) ? review.slice(0, MAX_REVIEW_ITEMS) : []).map(r => ({ r, reason: null })),
+        ...(Array.isArray(unscored) ? unscored.slice(0, MAX_REVIEW_ITEMS) : []).map(r => ({ r, reason: r?.reason === 'helped' ? 'helped' : 'unmarked' })),
     ].filter(({ r }) => r && typeof r === 'object');
     logAnswers('mastery_check', attemptId, items.map(({ r, reason }, i) => {
         const shown = r.question && typeof r.question === 'object' ? r.question : null;

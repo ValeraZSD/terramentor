@@ -445,9 +445,15 @@ export function recordProbeAnswer(probeId, { questionIndex, correct, helped = fa
         // VALID_EVIDENCE_TYPES): one question per topic is not an assessment.
         // Not for a question no verifier confirmed (a probe stored before such
         // questions stopped being asked): that answer is nobody's evidence.
-        const evidenceId = probeQuestionIsProof(question) && !helped
-            ? recordPlacementEvidence(question.node_id, !!correct, question.type, probeId, questionIndex)
-            : null;
+        // A failed evidence write does not lose the answer: the probe goes on.
+        let evidenceId = null;
+        if (probeQuestionIsProof(question) && !helped) {
+            try {
+                evidenceId = recordPlacementEvidence(question.node_id, !!correct, question.type, probeId, questionIndex);
+            } catch (err) {
+                console.error('[Placement] failed to record evidence:', err.message);
+            }
+        }
         // A question answered again (the answer replaces the earlier one)
         // is a further row of the same attempt.
         const ref = `probe:${probeId}:${questionIndex}`;

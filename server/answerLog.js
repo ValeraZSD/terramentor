@@ -134,6 +134,7 @@ export class AnswerLogError extends Error {
 }
 
 let insert = null;
+let nodeExists = null;
 
 /**
  * Write the answers of one attempt. Call it inside the transaction that
@@ -155,6 +156,7 @@ export const logAnswers = db.transaction((surface, attemptId, rows) => {
         VALUES (@surface, @attempt, @index, @nodeId, @itemRef, @knobs, @format, @response, @truncated,
             @verdict, @measures, @latencyMs, @shownMs, @confidence, @help, @instrumentId, @facets, @evidenceId, @day, ${NOW_ISO})
     `);
+    nodeExists ??= db.prepare('SELECT 1 FROM nodes WHERE id = ?');
     const day = studyToday();
     let written = 0;
     (rows || []).forEach((r, i) => {
@@ -166,7 +168,9 @@ export const logAnswers = db.transaction((surface, attemptId, rows) => {
             surface,
             attempt,
             index: Number.isInteger(r.index) ? r.index : i,
-            nodeId: Number.isInteger(r.nodeId) ? r.nodeId : null,
+            // A topic deleted while its question was on screen: the answer
+            // is kept without it rather than failing the write it rides in.
+            nodeId: Number.isInteger(r.nodeId) && nodeExists.get(r.nodeId) ? r.nodeId : null,
             itemRef: typeof r.itemRef === 'string' && r.itemRef ? r.itemRef.slice(0, 200) : null,
             knobs: detailJson(r.knobs, 'knobs'),
             format: typeof r.format === 'string' && r.format ? r.format.slice(0, 40) : null,

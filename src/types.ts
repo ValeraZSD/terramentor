@@ -1999,6 +1999,12 @@ export interface FeedConsumeResult {
     answer?: string;
     gradedBy?: 'local' | 'ai' | 'fallback' | 'run';
     read?: boolean;
+    /** Explain was pressed before the answer. */
+    helped?: boolean;
+    /** Half right; only beside `correct` false. */
+    partial?: boolean;
+    /** The checker declined to judge. */
+    unsure?: boolean;
 }
 
 /** Due card from any active project (GET /api/flashcards/due). */

@@ -113,8 +113,8 @@ section('1. the table');
         !db.prepare('PRAGMA foreign_key_list(answer_log)').all().some(f => ['evidence_id', 'instrument_id'].includes(f.from)));
     const { SYNC_TABLES } = await import(B + 'syncTables.js');
     const spec = SYNC_TABLES?.get?.('answer_log') ?? (Array.isArray(SYNC_TABLES) ? null : SYNC_TABLES?.answer_log);
-    check('answer_log is history, synced by uuid, named from its topic', spec?.class === 'history' && spec?.uuid === true
-        && JSON.stringify(spec?.derive?.parents) === JSON.stringify([['node_id', 'nodes']]), JSON.stringify(spec));
+    check('answer_log is history, synced by uuid, named from its topic and its evidence row', spec?.class === 'history' && spec?.uuid === true
+        && JSON.stringify(spec?.derive?.parents) === JSON.stringify([['node_id', 'nodes'], ['evidence_id', 'mastery_evidence']]), JSON.stringify(spec));
     const n = Number(db.prepare("INSERT INTO projects (name) VALUES ('Uuid probe')").run().lastInsertRowid);
     const t = Number(db.prepare('INSERT INTO nodes (project_id, title) VALUES (?, ?)').run(n, 'Uuid probe').lastInsertRowid);
     log.logAnswers('claim', 'uuid-probe', [{ nodeId: t, verdict: 'right' }]);
@@ -238,6 +238,34 @@ let feedTopic, feedItem, feedQ;
     check('an answer no checker judged: a row marked not_marked, no evidence', u?.verdict === 'not_marked' && u?.evidence_id == null, JSON.stringify(u));
     consumeFeedItem({ key: 'lesson-1', kind: 'lesson', nodeId: feedTopic, attemptId: 'feed-4' });
     check('reading a lesson writes no answer row', rowsOf('feed', 'feed-4').length === 0);
+
+    // The body as the card sends it (QuestionCard): half right and not marked
+    // reach the row, and the evidence still reads `correct` alone.
+    const half = feedRow(feedTopic, { ...mcQ(6), type: 'short_answer', correct_answer: 'oxygen and carbon dioxide' });
+    consumeFeedItem({ key: `fi-${half}`, kind: 'question', feedItemId: half, nodeId: feedTopic,
+        result: { correct: false, answer: 'oxygen', gradedBy: 'ai', partial: true }, attemptId: 'feed-5' });
+    check('a half-right feed answer is a row marked partly', rowsOf('feed', 'feed-5')[0]?.verdict === 'partly', JSON.stringify(rowsOf('feed', 'feed-5')[0]));
+    const unsure = feedRow(feedTopic, { ...mcQ(7), type: 'short_answer', correct_answer: 'gas' });
+    consumeFeedItem({ key: `fi-${unsure}`, kind: 'question', feedItemId: unsure, nodeId: feedTopic,
+        result: { correct: false, answer: 'vapour', gradedBy: 'ai', unsure: true }, attemptId: 'feed-6' });
+    check('a feed answer the checker would not judge is a row marked unsure', rowsOf('feed', 'feed-6')[0]?.verdict === 'unsure', JSON.stringify(rowsOf('feed', 'feed-6')[0]));
+    const card = readFileSync(join(root, 'src/components/feed/QuestionCard.tsx'), 'utf8');
+    const sentAt = card.indexOf('const sent = (result: GradedAnswer)');
+    const sent = sentAt < 0 ? '' : card.slice(sentAt, sentAt + 400);
+    check('the feed card sends partial and unsure in its result', /partial: true/.test(sent) && /unsure: true/.test(sent)
+        && /result: sent\(result\)/.test(card), sent.slice(0, 300));
+
+    // A topic deleted while its question was on screen: the answer is kept
+    // without it, and the write it rides in does not fail.
+    const gone = 9_000_000;
+    let goneErr = null;
+    try {
+        consumeFeedItem({ key: `savedq-${gone}-0`, kind: 'question', nodeId: gone,
+            result: { correct: true, answer: 'de', gradedBy: 'local', helped: true }, attemptId: 'feed-7' });
+    } catch (e) { goneErr = e; }
+    const g = rowsOf('feed', 'feed-7')[0];
+    check('an answer on a deleted topic does not fail its write', goneErr == null, goneErr?.message);
+    check('…and its row is kept with no topic', g && g.node_id == null, JSON.stringify(g));
     driven.add('feed.js#applyConsume');
 }
 
@@ -260,6 +288,16 @@ section('3b. practice quiz sitting');
     check('…and both point at the sitting\'s evidence row', rows.every(r => r.evidence_id === lastEvidence(n)), JSON.stringify(rows.map(r => r.evidence_id)));
     await call('POST', `/api/ai/quizzes/${bank.id}/attempt`, body);
     check('the same sitting again writes nothing more', rowsOf('quiz', 'quiz-1').length === 2);
+
+    // A question named by a uuid the bank no longer holds is not the one now
+    // at its position, and was not counted: no ref, no evidence.
+    await call('POST', `/api/ai/quizzes/${bank.id}/attempt`, {
+        answers: { 1: 'de', 3: 'de' }, score: 2, total: 2, attemptId: 'quiz-2',
+        asked: [{ index: 1, uuid: bank.qs[1].uuid, correct: true }, { index: 3, uuid: randomUUID(), correct: true }],
+    });
+    const q2 = rowsOf('quiz', 'quiz-2');
+    check('a question gone from the bank is not named after its position\'s question', q2[1] && q2[1].item_ref == null && q2[1].evidence_id == null, JSON.stringify(q2[1]));
+    check('…while the counted one keeps its ref and evidence', q2[0]?.item_ref === `q:${bank.qs[1].uuid}` && q2[0]?.evidence_id === lastEvidence(n), JSON.stringify(q2[0]));
     driven.add('routes/quizzes.js#writeQuizAttempt');
 }
 

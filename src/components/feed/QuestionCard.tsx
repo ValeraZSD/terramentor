@@ -70,11 +70,20 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     const isRecall = card.kind === 'recall';
 
+    // Half right and not marked are kept as such on the answer's row; the
+    // evidence still reads `correct` alone.
+    const sent = (result: GradedAnswer) => ({
+        correct: result.correct, answer: result.answer, gradedBy: result.gradedBy,
+        ...(result.helped ? { helped: true } : {}),
+        ...(result.partial ? { partial: true } : {}),
+        ...(result.unsure ? { unsure: true } : {}),
+    });
+
     const save = (result: GradedAnswer) => consumeFeedCard(card.key, {
         kind: card.kind,
         feedItemId: card.kind === 'question' ? card.feedItemId : null,
         nodeId: card.nodeId,
-        result: { correct: result.correct, answer: result.answer, gradedBy: result.gradedBy, ...(result.helped ? { helped: true } : {}) },
+        result: sent(result),
         attemptId,
         // A bank question is named by its uuid, not only by its key's
         // position: a sibling reported from this page moves the positions.

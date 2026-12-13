@@ -83,7 +83,7 @@ const TABLE_LIST = [
     ['mastery_claims', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['source']) }],
     ['answer_attempts', { class: 'history', uuid: true, derive: D([], 'created_at', ['surface', 'attempt_id']) }],
     // Every answer as given (server/answerLog.js).
-    ['answer_log', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['surface', 'attempt_id', 'answer_index']) }],
+    ['answer_log', { class: 'history', uuid: true, derive: D([['node_id', 'nodes'], ['evidence_id', 'mastery_evidence']], 'created_at', ['surface', 'attempt_id', 'answer_index']) }],
     // Answers that are not evidence (server/lessonPrompts.js).
     ['pre_questions', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at') }],
     ['explain_backs', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['part_index']) }],
