@@ -59,7 +59,7 @@ const {
     stampedPackage, releasePlan, releaseBody, draftProblems, NIGHTLY_GAP_MS, gatesPassed, lookUpGates, GATES_CHECKS,
     releaseBranch, namedNightly, workflowScripts, installerAsset,
 } = await import('./lib/releaseChannel.mjs');
-const { reviewCheck, areaOf, hotSpots, dependencyChanges, previousStableFor } = await import('./lib/releaseReview.mjs');
+const { reviewCheck, namedFixes, areaOf, hotSpots, dependencyChanges, previousStableFor } = await import('./lib/releaseReview.mjs');
 
 // ---------------------------------------------------------------------------
 // 1. Which version a nightly gets
@@ -217,7 +217,7 @@ const SWEPT = 'a'.repeat(40);
 const reviewText = (over = {}) => Object.entries({ version: '1.2.0', from: 'v1.1.0', swept: SWEPT, open: 'none', ...over })
     .map(([k, v]) => `${k}: ${v}`).join('\n');
 const reviewOk = { version: '1.2.0', at: 'abc1234', text: reviewText(), previousStable: '1.1.0', sweptIsCommit: true, sweptContained: true, unswept: [] };
-check('a review of everything since the last stable, with nothing after it, passes', reviewCheck(reviewOk), { from: 'v1.1.0', swept: SWEPT });
+check('a review of everything since the last stable, with nothing after it, passes', reviewCheck(reviewOk), { from: 'v1.1.0', swept: SWEPT, late: [] });
 check('the record reads with Windows line ends and a heading around it',
     reviewCheck({ ...reviewOk, text: `# Release review\r\n\r\n${reviewText().replace(/\n/g, '\r\n')}\r\n\r\n## What was read\r\n` }).from, 'v1.1.0');
 throwsWith('no record at all: refused, naming the file and how to make one',
@@ -241,6 +241,9 @@ throwsWith('commits after the review that do not edit its record: refused, each 
 throwsWith('an open finding: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ open: '2 (see below)' }) }), /open: 2 \(see below\)/);
 throwsWith('a file changed after the review that the record does not name: refused, by name',
     () => reviewCheck({ ...reviewOk, unnamed: ['server/x.js'] }), /1 file changed after the reviewed aaaaaaa is not named.*server\/x\.js/);
+check('a fix counts as named only under "## Found and fixed": a file the record merely mentions elsewhere does not',
+    [...namedFixes(`${reviewText()}\n\n## What was read\n\n\`server/app.js\`, from the pack\n\n## Found and fixed\n\n- \`server/a.js\` and \`src/b.ts\`: fixed\n\n## Notes\n\n\`server/c.js\`\n`)],
+    ['server/a.js', 'src/b.ts']);
 check('only the lines above the first "## " section count: an example in the prose never does',
     reviewCheck({ ...reviewOk, text: `${reviewText()}\n\n## What was read\n\nversion: 9.9.9\nopen: 3\n` }).from, 'v1.1.0');
 throwsWith('the skeleton\'s unanswered open line: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ open: '(write "none" once every finding is fixed or answered)' }) }), /no finding left open/);
@@ -863,6 +866,8 @@ ok('with release/1.2, promote builds the branch\'s head, not the nightly\'s comm
     r.status === 0 && r.stdout.includes(`ref=${fixSha}`) && /version=1\.2\.0\n/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
 ok('…and the run\'s summary lists what the branch adds after the nightly',
     readFileSync(summaryFile, 'utf8').includes(`\`${fixSha.slice(0, 7)}\` Fix what 1.2.0 broke`), readFileSync(summaryFile, 'utf8'));
+ok('…and, for the approver, every file that landed after the review, named as a fix in the record',
+    /after it only the record and the \d+ files it names as fixed: .*`fix\.txt`/.test(readFileSync(summaryFile, 'utf8')), readFileSync(summaryFile, 'utf8'));
 
 mkdirSync(join(repo, 'tools'), { recursive: true });
 commit('pipeline change', { 'tools/release.mjs': '// a newer CLI\n' });

@@ -59,6 +59,19 @@ export function parseReview(text) {
     return fields;
 }
 
+/** The files the record names as fixed: each backticked name under its
+ *  `## Found and fixed` section, and only there, so a file the record merely
+ *  mentions (what was read, an example) never lets a late change through. */
+export function namedFixes(text) {
+    const named = new Set();
+    let fixes = false;
+    for (const line of String(text ?? '').split(/\r?\n/)) {
+        if (line.startsWith('## ')) fixes = /^## Found and fixed\s*$/i.test(line);
+        else if (fixes) for (const m of line.matchAll(/`([^`\s]+)`/g)) named.add(m[1]);
+    }
+    return named;
+}
+
 /**
  * Whether the stable release `version`, built from `at`, has its review.
  * Throws with a message for the person who pressed the button; returns
@@ -71,10 +84,11 @@ export function parseReview(text) {
  * commit contains. `unswept` is every commit after `swept` up to the built one
  * that does not edit the record: `[{ sha, subject }]`. `unnamed` is every file
  * those commits change, other than the record, that the record does not name
- * in backticks: what lands after the review is the record and the fixes it
- * names, nothing else.
+ * under "Found and fixed" (`namedFixes`): what lands after the review is the
+ * record and the fixes it names, nothing else. `late` is every file changed
+ * after `swept` other than the record; it is returned so the approver sees it.
  */
-export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, sweptContained, unswept = [], unnamed = [] }) {
+export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, sweptContained, unswept = [], unnamed = [], late = [] }) {
     const path = reviewPath(version);
     const from = previousStable ? `v${previousStable}` : 'none';
     const since = previousStable ? `since v${previousStable}` : 'in it';
@@ -116,7 +130,7 @@ export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, 
         throw new Error(`${path} says "open: ${f.open ?? ''}". A stable release ships with no finding left open: fix it, `
             + 'or, if it is not a real problem, say why in the record; then write "open: none".');
     }
-    return { from, swept: f.swept };
+    return { from, swept: f.swept, late };
 }
 
 /**
@@ -130,17 +144,18 @@ export function gatherReview({ git, gitOk, gitTry, built, version, tags }) {
     const { swept } = parseReview(text);
     const sweptIsCommit = SHA40.test(swept || '') && gitOk('cat-file', '-e', `${swept}^{commit}`);
     const sweptContained = sweptIsCommit && gitOk('merge-base', '--is-ancestor', swept, built);
-    let unswept = [], unnamed = [];
+    let unswept = [], unnamed = [], late = [];
     if (sweptContained) {
         const lines = (args) => (git(...args) || '').split('\n').filter(Boolean);
         const touching = new Set(lines(['rev-list', `${swept}..${built}`, '--', reviewPath(version)]));
         unswept = lines(['log', '--format=%H%x09%s', `${swept}..${built}`])
             .map((l) => { const [sha, ...s] = l.split('\t'); return { sha, subject: s.join('\t') }; })
             .filter((c) => !touching.has(c.sha));
-        unnamed = lines(['diff', '--name-only', '--no-renames', swept, built])
-            .filter((f) => f !== reviewPath(version) && !String(text).includes(`\`${f}\``));
+        const fixes = namedFixes(text);
+        late = lines(['diff', '--name-only', '--no-renames', swept, built]).filter((f) => f !== reviewPath(version));
+        unnamed = late.filter((f) => !fixes.has(f));
     }
-    return { version, at: built.slice(0, 7), text, previousStable, sweptIsCommit, sweptContained, unswept, unnamed };
+    return { version, at: built.slice(0, 7), text, previousStable, sweptIsCommit, sweptContained, unswept, unnamed, late };
 }
 
 // ---------------------------------------------------------------------------

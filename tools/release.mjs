@@ -234,8 +234,12 @@ async function promote() {
     // stable release was read as a whole, and nothing landed after that but
     // the review's own pull request.
     const review = reviewCheck(gatherReview({ git, gitOk, gitTry, built: p.sha, version: p.version, tags }));
+    const late = review.late.length
+        ? `after it only the record and the ${review.late.length} file${review.late.length === 1 ? '' : 's'} it names as fixed: `
+            + `${review.late.slice(0, 20).map((f) => `\`${f}\``).join(', ')}${review.late.length > 20 ? ', ...' : ''}`
+        : 'nothing after it but the record';
     const reviewed = `\n\nReviewed: everything from ${review.from === 'none' ? 'the first commit' : review.from} to `
-        + `\`${review.swept.slice(0, 7)}\` (\`${reviewPath(p.version)}\`), and nothing after it but the review's own changes.\n`;
+        + `\`${review.swept.slice(0, 7)}\` (\`${reviewPath(p.version)}\`), ${late}.\n`;
     const from = p.line ? `${p.from} through ${p.line}` : p.from;
     const fixes = p.fixes.length
         ? `\n\n${p.line} adds ${p.fixes.length} commit${p.fixes.length === 1 ? '' : 's'} after ${p.from}:\n\n${p.fixes.map((c) => `- \`${c.sha.slice(0, 7)}\` ${c.subject}`).join('\n')}\n`

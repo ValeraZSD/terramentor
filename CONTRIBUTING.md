@@ -363,12 +363,13 @@ To cut a stable release:
    set `open: none`. The review starts at the stable release just below this one by version,
    even when that release was cut on its own branch. The record is **the release's last pull
    request**, squash-merged against `release/X.Y` (start it at the nightly from step 4 if there
-   is none yet), holding the record and the cherry-picked fixes it names in backticks, and
-   nothing else. A problem left unfixed
+   is none yet), holding the record and the cherry-picked fixes, each fixed file named in
+   backticks under the record's `## Found and fixed`, and nothing else. A problem left unfixed
    goes to a private security advisory, never into the record, which is public. The stable
    run refuses a release with no record, a record that starts anywhere but the last stable
    release, one with a finding still open, any commit after the reviewed one that does not
-   edit the record, and any file changed after it that the record does not name;
+   edit the record, and any file changed after it that `## Found and fixed` does not name;
+   its summary lists every file that landed after the review, for the approver.
    `node tools/release-review.mjs check --version X.Y.Z --at <commit>`
    gives the same answer before you start it.
 7. Run **Nightly** by hand with **stable**, and the tag from step 4 in **nightly**. It
