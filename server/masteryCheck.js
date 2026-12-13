@@ -11,6 +11,54 @@ import { getGateConfig } from './settingsStore.js';
 import { saveSittingReview } from './sittingReview.js';
 import { WORK_LEAF } from './today.js';
 import { checkNodeIds } from './comparisonTopics.js';
+import { logAnswers, verdictOf, readTiming, questionRefOf, HELP } from './answerLog.js';
+import { measureAnswer } from './answerMeasures.js';
+
+/** The stored copy of a question the check asked, by uuid, from the banks it draws on. */
+function storedQuestion(nodeIds, uuid) {
+    if (typeof uuid !== 'string' || !uuid) return null;
+    const rows = db.prepare('SELECT questions FROM live_quizzes quizzes WHERE node_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(nodeIds));
+    for (const r of rows) {
+        let qs = null;
+        try { qs = JSON.parse(r.questions); } catch { continue; }
+        const q = Array.isArray(qs) ? qs.find(x => x && x.uuid === uuid) : null;
+        if (q) return q;
+    }
+    return null;
+}
+
+/**
+ * The check's answers on their rows (server/answerLog.js): `review`, the
+ * answers it was judged on, then `unscored`, the ones it left out (given after
+ * Explain: `reason: 'helped'`; never marked: `reason: 'unmarked'`). Format and
+ * measures from the stored question; the evidence row only for an answer it
+ * counted.
+ */
+function logCheckAnswers({ nodeId, attemptId, review, unscored, evidenceId, counted }) {
+    const nodeIds = checkNodeIds(nodeId);
+    const items = [
+        ...(Array.isArray(review) ? review : []).map(r => ({ r, reason: null })),
+        ...(Array.isArray(unscored) ? unscored : []).map(r => ({ r, reason: r?.reason === 'helped' ? 'helped' : 'unmarked' })),
+    ].filter(({ r }) => r && typeof r === 'object');
+    logAnswers('mastery_check', attemptId, items.map(({ r, reason }, i) => {
+        const shown = r.question && typeof r.question === 'object' ? r.question : null;
+        const q = storedQuestion(nodeIds, shown?.uuid) ?? null;
+        const response = typeof r.answer === 'string' ? r.answer : null;
+        const ref = questionRefOf(q);
+        return {
+            index: i,
+            nodeId: Number(nodeId),
+            itemRef: ref,
+            format: typeof q?.type === 'string' ? q.type : null,
+            response,
+            verdict: verdictOf({ correct: typeof r.correct === 'boolean' ? r.correct : null, partial: r.partial === true, notMarked: reason === 'unmarked' }),
+            measures: q && response != null ? measureAnswer(q, response) : null,
+            ...readTiming(r.timing),
+            help: reason === 'helped' ? HELP.explain : HELP.none,
+            evidenceId: reason == null && evidenceId != null && ref && counted.has(q.uuid) ? evidenceId : null,
+        };
+    }));
+}
 
 // A pass finishes its topic: an open (or skipped) topic becomes completed, a
 // completed one keeps its date. Only a topic, never a section or a note.
@@ -33,7 +81,7 @@ const topicStatus = (nodeId) => (statusStmt ??= db.prepare('SELECT status FROM l
  * estimate). Returns `{ duplicate, outcome }`: the same attemptId again gets
  * the first outcome back and writes nothing.
  */
-export function recordMasteryCheck({ nodeId, score, total, questions, asked, attemptId, review, via = null }) {
+export function recordMasteryCheck({ nodeId, score, total, questions, asked, attemptId, review, unscored = null, via = null }) {
     // One check, one record: its writes are one transaction, and the same
     // attemptId sent again (a retry after a lost response) gets the first
     // result back rather than a second piece of evidence.
@@ -63,6 +111,7 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         });
         const { checkPass } = getGateConfig();
         if (proven.total < MIN_GATE_QUESTIONS) {
+            logCheckAnswers({ nodeId, attemptId, review, unscored, evidenceId: null, counted: new Set() });
             return {
                 passed: false, unproven: true, proven_total: proven.total, min_questions: MIN_GATE_QUESTIONS,
                 raw_score_pct: null, pass_threshold: checkPass,
@@ -81,6 +130,7 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         // dropped, and its failure never costs the check.
         try { saveSittingReview(result.evidence_id, review); }
         catch (e) { console.error('[mastery-check] failed to keep the review:', e.message); }
+        logCheckAnswers({ nodeId, attemptId, review, unscored, evidenceId: result.evidence_id, counted: new Set((proven.items || []).map(e => e.u)) });
 
         // Also record the mastery check as a quiz attempt so the node's quiz no
         // longer shows "Not taken" after the learner proves mastery. Attach it

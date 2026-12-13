@@ -143,7 +143,7 @@ app.post('/api/placement/probe/:probeId/answer', async (req, res) => {
     try {
         // `helped`: Explain was pressed on the question before this answer
         // (src/hooks/useExplainHelp.ts). It can only take a seed away.
-        const result = await answerProbeQuestion(probeId, Number(questionIndex), answer, { helped: req.body?.helped === true });
+        const result = await answerProbeQuestion(probeId, Number(questionIndex), answer, { helped: req.body?.helped === true, timing: req.body?.timing ?? null });
         const probe = getProbeById(probeId);
         res.json({ ...result, probe: publicProbe(probe) });
     } catch (error) {

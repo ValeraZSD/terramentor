@@ -27,6 +27,8 @@ import { IN_DAY, studyDay, studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
 import { drawFromNode, parseSavedKey, logAsked, bankPartLookup } from './questionLog.js';
 import { feedAnswerIsProof, feedBankQuestion, bankRefOfFeedKey } from './questionTrust.js';
+import { HELP, logAnswers, readTiming, verdictOfResult } from './answerLog.js';
+import { measureAnswer } from './answerMeasures.js';
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
@@ -1918,16 +1920,16 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
  * `attemptId` (see `recordOnce`) is what makes a replayed bank
  * question — which has no row to guard it — count once.
  */
-export function consumeFeedItem({ key, kind, feedItemId = null, nodeId = null, result = null, attemptId = null, uuid = null }) {
+export function consumeFeedItem({ key, kind, feedItemId = null, nodeId = null, result = null, attemptId = null, uuid = null, timing = null }) {
     // The card the id answered: a retry names the same one, a reused id another.
     // Only what a card keeps for its life: a refreshed stream can give the
     // same card a cache row id or a uuid it did not have at the first press.
     const subject = [kind, key, nodeId].map(v => v ?? '').join('|');
-    const { duplicate, outcome } = recordOnce('feed', attemptId, () => applyConsume({ key, kind, feedItemId, nodeId, result, uuid }), subject);
+    const { duplicate, outcome } = recordOnce('feed', attemptId, () => applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId, timing }), subject);
     return duplicate ? { ...(outcome || { ok: true }), duplicate: true } : outcome;
 }
 
-function applyConsume({ key, kind, feedItemId, nodeId, result, uuid }) {
+function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId = null, timing = null }) {
     // A saved question served by the feed is remembered as asked, so the
     // stream moves through the bank instead of re-serving its head. By the
     // uuid its card carried when there is one (`feedBankQuestion`).
@@ -1942,7 +1944,7 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid }) {
     };
     let row = null;
     if (feedItemId != null) {
-        row = db.prepare(`SELECT node_id, kind, meta FROM feed_items WHERE id = ?`).get(feedItemId) || null;
+        row = db.prepare(`SELECT node_id, kind, meta, content FROM feed_items WHERE id = ?`).get(feedItemId) || null;
         // `NOW_ISO`, not `datetime('now')`: this is the only writer of
         // `consumed_at` and two readers sort on the raw column
         // (`server/routes/today.js` recentMisses, `server/today.js` buildTodayActivity).
@@ -1989,22 +1991,45 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid }) {
             } catch { /* meta is advisory; a missing type just uses the default */ }
         }
         const correct = !!(result && result.correct);
+        // The answer as given, on its own row (server/answerLog.js), in this
+        // transaction, whether or not it is evidence. The question is the
+        // stored one (the row's, or the bank's), never the client's copy.
+        const unmarked = result?.gradedBy === 'fallback' && !correct;
+        const answer = (evidenceId = null) => {
+            let question = null;
+            if (row) { try { question = JSON.parse(row.content || 'null'); } catch { /* measured as no format */ } }
+            else question = feedBankQuestion(key, bankUuid);
+            const response = typeof result?.answer === 'string' ? result.answer : null;
+            logAnswers('feed', attemptId, [{
+                nodeId: row?.node_id ?? nodeId,
+                // The ref this card's flag sends (QuestionCard): its row, else its bank question.
+                itemRef: feedItemId != null ? `fi:${feedItemId}` : typeof asked === 'string' ? `q:${asked}` : null,
+                format: typeof question?.type === 'string' ? question.type : metadata.questionType ?? null,
+                response,
+                verdict: verdictOfResult(result, { correct, notMarked: unmarked }),
+                measures: response == null ? null : measureAnswer(question, response),
+                ...readTiming(timing),
+                help: result?.helped === true ? HELP.explain : HELP.none,
+                evidenceId,
+            }]);
+        };
         // An open answer the grader never judged (checkAnswerWithAI's fallback
         // says "trust yourself") is not evidence of a wrong answer. A correct
         // fallback verdict is an exact string match and is fine to credit.
-        if (result?.gradedBy === 'fallback' && !correct) { logSaved(null); return { ok: true, ungraded: true }; }
+        if (unmarked) { logSaved(null); answer(); return { ok: true, ungraded: true }; }
         // A question no verifier confirmed is practice, never proof (server/
         // questionTrust.js): like the grader's "unsure", its answer writes no
         // evidence. Read from the stored row or bank, never from the client.
-        if (!feedAnswerIsProof({ key, feedItemId, uuid: bankUuid })) { logSaved(); return { ok: true, unproven: true }; }
+        if (!feedAnswerIsProof({ key, feedItemId, uuid: bankUuid })) { logSaved(); answer(); return { ok: true, unproven: true }; }
         // Explain was pressed on the question before this answer
         // (src/hooks/useExplainHelp.ts): the answer is marked and shown as
         // usual and writes no evidence, as one nobody marked. Asked, not
         // judged, in the log too: the recall order must not read it as a
         // proof or a miss. A client's word is enough here: it can only take
         // evidence away, never add any.
-        if (result?.helped === true) { logSaved(null); return { ok: true, helped: true }; }
-        updateMasteryFromAttempt(row?.node_id ?? nodeId, correct ? 1 : 0, 1, 'quiz', metadata);
+        if (result?.helped === true) { logSaved(null); answer(); return { ok: true, helped: true }; }
+        const written = updateMasteryFromAttempt(row?.node_id ?? nodeId, correct ? 1 : 0, 1, 'quiz', metadata);
+        answer(written.evidence_id);
     }
     logSaved();
     return { ok: true };
