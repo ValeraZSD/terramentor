@@ -372,6 +372,9 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         canvas.addEventListener('pointermove', move);
         canvas.addEventListener('pointerup', end);
         canvas.addEventListener('pointercancel', end);
+        // Capture lost with no pointerup after it: the line ends there, or
+        // the board would wait for it and ignore every pen and button.
+        canvas.addEventListener('lostpointercapture', end);
         canvas.addEventListener('pointerleave', leave);
         canvas.addEventListener('contextmenu', noMenu);
         return () => {
@@ -379,6 +382,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
             canvas.removeEventListener('pointermove', move);
             canvas.removeEventListener('pointerup', end);
             canvas.removeEventListener('pointercancel', end);
+            canvas.removeEventListener('lostpointercapture', end);
             canvas.removeEventListener('pointerleave', leave);
             canvas.removeEventListener('contextmenu', noMenu);
         };

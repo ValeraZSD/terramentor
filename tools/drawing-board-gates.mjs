@@ -364,6 +364,22 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
         await click(button('Undo'));
     }
 
+    // A line whose pointer capture is lost, with no pointerup after it.
+    {
+        const c = ink();
+        await act(async () => {
+            c.dispatchEvent(pointer('pointerdown', { pointerType: 'pen', pointerId: 9, clientX: 300, clientY: 300 }));
+            c.dispatchEvent(pointer('pointermove', { pointerType: 'pen', pointerId: 9, clientX: 340, clientY: 330 }));
+            c.dispatchEvent(pointer('lostpointercapture', { pointerType: 'pen', pointerId: 9, clientX: 340, clientY: 330, buttons: 0 }));
+        });
+        await settle();
+        const n1 = strokes().length;
+        await line([[300, 400], [340, 430], [380, 460]], { pointerType: 'pen', pointerId: 10 });
+        ok('a line whose pointer capture is lost ends there, and the next line still draws', strokes().length > n1, `${n1} -> ${strokes().length}`);
+        await click(button('Undo'));
+        await click(button('Undo'));
+    }
+
     // The eraser.
     const readsBeforeEraser = pixels.reads.length;
     const eraserRadio = [...dialog().querySelectorAll('[role="radio"]')].find(r => r.textContent.includes('Eraser'));
