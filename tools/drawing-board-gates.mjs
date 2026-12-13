@@ -417,14 +417,15 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     await click(button('Undo'));
     ok('and Undo brings the drawing back', strokes().length > 0 && !button('Add to message').disabled);
 
-    // The paper menu.
+    // The paper menu. A redraw of the ink would empty its record and fill it with new entries.
+    const inkHead = ink().__log[0];
     await click(button('Paper: Blank'));
     const papers = menuItems();
     ok('the paper button opens a menu of blank, lined and grid paper', ['Blank', 'Lined', 'Grid'].every(p => papers.includes(p)), papers.join(' | '));
     await click([...document.querySelectorAll('[role="menuitem"]')].find(b => b.textContent.trim() === 'Grid'));
     const paperFills = (dialog().querySelector('canvas[aria-hidden="true"]').__log ?? []).filter(e => e.name === 'fillRect');
     ok('grid paper draws its rows and columns under the ink', paperFills.length > 20 && !!button('Paper: Grid'), String(paperFills.length));
-    ok('and the ink is not redrawn for it', strokes().length > 0);
+    ok('and the ink is not redrawn for it', !!inkHead && ink().__log[0] === inkHead && strokes().length > 0);
 
     // A file dropped on the board.
     {
