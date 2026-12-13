@@ -26,15 +26,15 @@
 //      the file it tries to write is not written.
 //   F. With no model for checks 5 and 6, submit runs checks 1-4, says what it
 //      needs, saves no verdict and does not count against the instrument.
-//   G. With a model for checks, submit runs all of them on a model of
+//   G. Finish over the wire saves the drafts, ends the build and frees the topic.
+//   H. With a model for checks, submit runs all of them on a model of
 //      another family than the one the agent named, saves the instrument with
 //      that model marked as self-reported, and records the report.
-//   H. A check that outlasts one call answers "still running"; calling again
+//   I. A check that outlasts one call answers "still running"; calling again
 //      waits on the same run, never a second one; another tool meanwhile is
-//      told to wait.
-//   I. Finish saves the drafts and ends the build; a build left idle ends the
-//      same way.
-//   J. The edges: a note is not a topic; at most 8 builds are open at once; a
+//      told to wait; a result nobody came back for opens the next answer.
+//   J. A build left idle ends with its drafts saved.
+//   K. The edges: a note is not a topic; at most 8 builds are open at once; a
 //      Checks job whose list is empty counts as no model; finish waits for a
 //      run under way; a build its own run ended answers the call that comes
 //      back for that run with why, not "no build"; an edit cannot make the
@@ -248,7 +248,7 @@ const fourth = await call('build_submit', { token, name: 'ring' });
 ok('…and four such submits are not "the most allowed"', ![again, third, fourth].some((m) => /most allowed/.test(textOf(m))), textOf(fourth).slice(0, 200));
 
 // ---------------------------------------------------------------------------
-section('I. finish (over the wire)');
+section('G. finish (over the wire)');
 const finished = await call('build_finish', { token, summary: 'One chart reader.' });
 ok('build_finish ends the build and lists what it saved', !isErr(finished) && /ring|instrument/i.test(textOf(finished)), textOf(finished).slice(0, 300));
 const saved = db.prepare('SELECT built_by FROM instruments WHERE node_id = ?').all(topicA);
@@ -261,7 +261,7 @@ ok('…and a new build opens on it', !!tokenIn(textOf(reopened)), textOf(reopene
 await call('build_finish', { token: tokenIn(textOf(reopened)), summary: 'nothing' });
 
 // ---------------------------------------------------------------------------
-section('G. with a model for checks');
+section('H. with a model for checks');
 // The verifier reads each picture as a model would: by the drawing the
 // harness made, so the right answer is the item's own key.
 const byPicture = new Map();
@@ -292,7 +292,7 @@ const gEnd = await agentBuilds.finishAgentBuild(g.token, 'Built one.');
 ok('finish names the builder as self-reported', gEnd.result?.model?.model === 'claude-opus-5-5' && gEnd.result?.model?.selfReported === true, JSON.stringify(gEnd.result?.model));
 
 // ---------------------------------------------------------------------------
-section('H. a check that outlasts one call');
+section('I. a check that outlasts one call');
 let freeRuns = 0;
 let letGo;
 const gate = new Promise((r) => { letGo = r; });
@@ -310,9 +310,18 @@ letGo();
 const joined = await agentBuilds.agentBuildTool(h.token, 'check', { name: 'ring' }, { waitMs: 600_000 });
 ok('…calling again waits on the same run and gets its report', /PASSED/.test(joined.text) && !joined.pending, joined.text?.slice(0, 200));
 ok('…which ran once', freeRuns === 1, `${freeRuns} runs`);
+const lateRun = await agentBuilds.agentBuildTool(h.token, 'run', { name: 'ring', seed: 3 }, { waitMs: 0 });
+// Another tool is told to wait until the run ends, never shown its result.
+let lateOther;
+for (let i = 0; i < 600; i++) {
+    lateOther = await agentBuilds.agentBuildTool(h.token, 'list', {}, { waitMs: 600_000 });
+    if (!lateOther.pending) break;
+    await new Promise((r) => setTimeout(r, 100));
+}
+ok('a result nobody came back for opens the next call\'s answer', (lateRun.pending ? /earlier build_run finished/.test(lateOther.text) && /"prompt"/.test(lateOther.text) : /"prompt"/.test(lateRun.text)) && /This build's drafts/.test(lateOther.text), `${lateRun.pending} / ${lateOther.text.slice(0, 200)}`);
 
 // ---------------------------------------------------------------------------
-section('I. a build left idle');
+section('J. a build left idle');
 await agentBuilds.agentBuildTool(h.token, 'write', { name: 'bars', kind: 'item', manifest: CHART.manifest, code: CHART.code.replace('ring', 'ring ') });
 const ended = agentBuilds.expireIdleBuilds(Date.now() + agentBuilds.AGENT_BUILD_LIMITS.idleMs + 1000);
 ok('an idle build ends', ended >= 1 && agentBuilds.agentBuildOpenOn(topicD) === false, `${ended} ended`);
@@ -322,7 +331,7 @@ try { await agentBuilds.agentBuildTool(h.token, 'list', {}); } catch (e) { gone 
 ok('…and its token reaches nothing', gone instanceof agentBuilds.AgentBuildError, gone?.message);
 
 // ---------------------------------------------------------------------------
-section('J. the edges');
+section('K. the edges');
 let refused = null;
 try { await agentBuilds.startAgentBuild({ topic: String(noteF), model: 'claude-opus-5-5' }); } catch (e) { refused = e; }
 ok('a note is not a topic to build for', refused instanceof agentBuilds.AgentBuildError && refused.status === 400, refused?.message);
@@ -358,11 +367,11 @@ await agentBuilds.agentBuildTool(k.token, 'write', { name: 'ring', kind: 'item',
 letDown();
 const firstDown = await agentBuilds.agentBuildTool(k.token, 'submit', { name: 'ring' }, { waitMs: 600_000 });
 ok('a submit whose checks could not run does not count', /could not run/.test(firstDown.text) && !firstDown.ended, firstDown.text);
-const pend = await agentBuilds.agentBuildTool(k.token, 'submit', { name: 'ring' }, { waitMs: 0 });
-const settledAt = await new Promise((r) => setTimeout(r, 200, true));
+const endedNow = await agentBuilds.agentBuildTool(k.token, 'submit', { name: 'ring' }, { waitMs: 600_000 });
+ok('…the second time ends the build', endedNow.ended === true && /could not run 2 times/.test(endedNow.text), endedNow.text);
 let back = null;
 try { back = await agentBuilds.agentBuildTool(k.token, 'submit', { name: 'ring' }); } catch (e) { back = { error: e.message }; }
-ok('…the second time ends the build, and the call coming back for that run reads why', settledAt && back?.ended === true && /could not run 2 times/.test(back.text), `${pend.pending} / ${JSON.stringify(back).slice(0, 300)}`);
+ok('…and a call coming back for that run after it ended reads why, not "no build"', back?.ended === true && /could not run 2 times/.test(back.text), JSON.stringify(back).slice(0, 300));
 ok('…and the topic is free again', agentBuilds.agentBuildOpenOn(topicE) === false);
 
 done();

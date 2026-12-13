@@ -245,6 +245,8 @@ export async function agentBuildTool(token, tool, args = {}, { waitMs = AGENT_BU
         }
         key = `${tool}:${createHash('sha256').update(json).digest('hex')}`;
     } catch { key = `${tool}:${randomBytes(8).toString('hex')}`; }
+    let missed = '';
+    const say = (r) => (missed ? { ...r, text: `${missed}${r.text}` } : r);
     if (b.pending && b.pending.key !== key) {
         if (!b.pending.settled) {
             return {
@@ -252,13 +254,17 @@ export async function agentBuildTool(token, tool, args = {}, { waitMs = AGENT_BU
                 text: `${RUNNING[b.pending.tool] ?? 'A call'} started ${ago(Date.now() - b.pending.started)} ago is still running; nothing else runs in this build until it ends. Call build_${b.pending.tool} again with the same arguments to wait for its result.`,
             };
         }
-        // A result nobody came back for: what it did (a save) stands.
+        // A result nobody came back for: what it did (a save) stands, and
+        // this call's answer opens with it.
+        const was = b.pending;
         b.pending = null;
+        const said = was.error ? `That did not work: ${was.error?.message || was.error}` : String(was.value?.text ?? '');
+        missed = `Your earlier build_${was.tool} finished before this call; its answer, which you had not read:\n${said}\n\n---\n\n`;
     }
     if (!b.pending) {
         if (b.session.rounds >= AGENT_BUILD_LIMITS.calls) {
             const result = end(b, 'rounds', `The build reached its cap of ${AGENT_BUILD_LIMITS.calls} tool calls.`);
-            return { text: `${result.message} Its drafts are saved; open a new build to go on.`, ended: true, result };
+            return say({ text: `${result.message} Its drafts are saved; open a new build to go on.`, ended: true, result });
         }
         b.session.round();
         const p = { key, tool, started: Date.now(), settled: false };
@@ -280,18 +286,18 @@ export async function agentBuildTool(token, tool, args = {}, { waitMs = AGENT_BU
     clearTimeout(timer);
     b.touched = Date.now();
     if (!waited) {
-        return {
+        return say({
             pending: true,
             text: `${RUNNING[tool] ?? 'The call'} is still running (${ago(Date.now() - p.started)} so far). Call build_${tool} again with the same arguments to wait for its result; it runs once.`,
-        };
+        });
     }
     if (b.pending === p) b.pending = null;
     if (p.error) {
         const e = p.error;
         if (e instanceof AgentBuildError) throw e;
-        return { text: `That did not work: ${e?.message || e}` };
+        return say({ text: `That did not work: ${e?.message || e}` });
     }
-    return p.value;
+    return say(p.value);
 }
 
 /** Finish a build: its summary kept, its drafts saved. Resolves to { text, result }. */
