@@ -217,9 +217,11 @@ export function scriptedPackages(lock, platform = process.platform) {
     const optional = new Set();
     for (const [path, pkg] of Object.entries(lock?.packages ?? {})) {
         if (!pkg?.hasInstallScript || !runsOn(pkg.os, platform)) continue;
-        const at = path.lastIndexOf('node_modules/');
-        if (at !== 0 && !path.includes('/node_modules/')) continue;
-        const name = path.slice(at + 'node_modules/'.length);
+        // Split only at a whole `node_modules/` path segment, so a scope or
+        // name that merely contains the text (`@x-node_modules/y`) stays whole.
+        const parts = path.split(/(?:^|\/)node_modules\//);
+        if (parts.length < 2) continue;
+        const name = parts[parts.length - 1];
         if (!SAFE_NAME.test(name)) continue;
         (pkg.optional ? optional : required).add(name);
     }
@@ -230,8 +232,9 @@ export function scriptedPackages(lock, platform = process.platform) {
 /** `npm ci` at idle priority, timed. Never over a node_modules that is a link:
  *  npm ci empties node_modules first, and through a junction that is ANOTHER
  *  checkout's packages. Install scripts run only for the packages the lockfile
- *  says have one (`scriptedPackages`), through `npm rebuild`. */
-export function install(root) {
+ *  says have one (`scriptedPackages`), through `npm rebuild`. `run` is for the
+ *  gates: it takes a command string and returns true when it exited 0. */
+export function install(root, { run: runCommand } = {}) {
     const nm = join(root, 'node_modules');
     if (existsSync(nm) && lstatSync(nm).isSymbolicLink()) {
         return { ran: false, reason: 'node_modules is a link to another checkout; not touched' };
@@ -241,11 +244,11 @@ export function install(root) {
     const seconds = () => Math.round((Date.now() - started) / 1000);
     // One command string: npm is a .cmd on Windows, which only a shell starts,
     // and a shell given an argument list just concatenates it (DEP0190).
-    const run = (cmd) => spawnSync(cmd, { cwd: root, stdio: 'inherit', shell: true }).status === 0;
+    const run = runCommand ?? ((cmd) => spawnSync(cmd, { cwd: root, stdio: 'inherit', shell: true }).status === 0);
     if (!run('npm ci --prefer-offline --no-audit --no-fund --ignore-scripts')) return { ran: true, ok: false, seconds: seconds(), failed: 'npm ci' };
     let scripted;
     try {
-        scripted = scriptedPackages(JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8').replace(/^﻿/, '')));
+        scripted = scriptedPackages(JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8').replace(/^\uFEFF/, '')));
     } catch (err) {
         return { ran: true, ok: false, seconds: seconds(), failed: `reading package-lock.json: ${err.message}` };
     }

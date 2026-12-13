@@ -271,6 +271,43 @@ try {
         const real = setup.scriptedPackages(JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')), 'win32');
         const realAll = [...real.required, ...real.optional];
         check('the real lockfile never rebuilds better-sqlite3', !realAll.includes('better-sqlite3') && real.required.includes('esbuild'), realAll.join(','));
+        eq('…a scope that merely contains "node_modules" stays whole',
+            setup.scriptedPackages({ packages: { 'node_modules/@x-node_modules/y': { hasInstallScript: true } } }, 'win32'), { required: ['@x-node_modules/y'], optional: [] });
+
+        // The install steps in order, with npm replaced by a recorder: the
+        // lockfile (BOM first, as npm ci accepts it) names two required and two
+        // optional packages.
+        const fake = join(scratch, 'fake-install');
+        mkdirSync(fake);
+        writeFileSync(join(fake, 'package-lock.json'), String.fromCharCode(0xFEFF) + JSON.stringify({ packages: {
+            '': { name: 'x' },
+            'node_modules/a': { hasInstallScript: true },
+            'node_modules/b': { hasInstallScript: true },
+            'node_modules/o1': { hasInstallScript: true, optional: true },
+            'node_modules/o2': { hasInstallScript: true, optional: true },
+        } }));
+        const runWith = (fails) => {
+            const ran = [];
+            const result = setup.install(fake, { run: (cmd) => { ran.push(cmd); return !fails.some((f) => cmd.startsWith(f)); } });
+            return { ran, result };
+        };
+        const CI = 'npm ci --prefer-offline --no-audit --no-fund --ignore-scripts';
+        let t = runWith([]);
+        eq('install: npm ci without scripts, then the required in one rebuild, then each optional alone', t.ran,
+            [CI, 'npm rebuild -- a b', 'npm rebuild -- o1', 'npm rebuild -- o2']);
+        check('…and reports what it built', t.result.ok === true && t.result.rebuilt.join(',') === 'a,b,o1,o2' && t.result.optionalFailed.length === 0, JSON.stringify(t.result));
+        t = runWith(['npm rebuild -- o1']);
+        check('an optional package that cannot build is dropped, the install still succeeds',
+            t.result.ok === true && t.result.optionalFailed.join(',') === 'o1' && t.ran.length === 4, JSON.stringify(t.result));
+        t = runWith(['npm rebuild -- a']);
+        check('a required rebuild that fails fails the install and builds no optional one',
+            t.result.ok === false && /^npm rebuild a b/.test(t.result.failed) && t.ran.length === 2, JSON.stringify(t));
+        t = runWith(['npm ci']);
+        check('a failed npm ci stops there', t.result.ok === false && t.result.failed === 'npm ci' && t.ran.length === 1, JSON.stringify(t));
+        writeFileSync(join(fake, 'package-lock.json'), '{ not json');
+        t = runWith([]);
+        check('a lockfile that cannot be read fails the install with the reason',
+            t.result.ok === false && /^reading package-lock\.json/.test(t.result.failed) && t.ran.length === 1, JSON.stringify(t.result));
 
         // npm ci empties node_modules first; through a junction that is another
         // checkout's packages. The link points at a scratch folder with a
