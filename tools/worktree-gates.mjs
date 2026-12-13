@@ -288,7 +288,8 @@ try {
         } }));
         const runWith = (fails) => {
             const ran = [];
-            const result = setup.install(fake, { run: (cmd) => { ran.push(cmd); return !fails.some((f) => cmd.startsWith(f)); } });
+            // A command fails only when it is listed whole, so `-- a` never matches `-- a2`.
+            const result = setup.install(fake, { run: (cmd) => { ran.push(cmd); return !fails.includes(cmd); } });
             return { ran, result };
         };
         const CI = 'npm ci --prefer-offline --no-audit --no-fund --ignore-scripts';
@@ -299,10 +300,10 @@ try {
         t = runWith(['npm rebuild -- o1']);
         check('an optional package that cannot build is dropped, the install still succeeds',
             t.result.ok === true && t.result.optionalFailed.join(',') === 'o1' && t.ran.length === 4, JSON.stringify(t.result));
-        t = runWith(['npm rebuild -- a']);
+        t = runWith(['npm rebuild -- a b']);
         check('a required rebuild that fails fails the install and builds no optional one',
-            t.result.ok === false && /^npm rebuild a b/.test(t.result.failed) && t.ran.length === 2, JSON.stringify(t));
-        t = runWith(['npm ci']);
+            t.result.ok === false && t.result.failed === 'npm rebuild a b' && t.ran.length === 2, JSON.stringify(t));
+        t = runWith([CI]);
         check('a failed npm ci stops there', t.result.ok === false && t.result.failed === 'npm ci' && t.ran.length === 1, JSON.stringify(t));
         writeFileSync(join(fake, 'package-lock.json'), '{ not json');
         t = runWith([]);
