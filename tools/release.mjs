@@ -172,7 +172,11 @@ async function plan() {
     }
     const failedOnHead = args.force ? null : await failedRunOn(headSha);
     const decision = nightlyDecision({ last, headSha, lastIsAncestor, now, force: !!args.force, failedOnHead });
-    const version = nightlyVersion({ base: nightlyBase({ packageVersion, tags }), date: utcDate(now), tags });
+    // The release branches on the remote (origin/release/X.Y): a cut one moves
+    // main's nightlies on to the next minor (nightlyBase).
+    const lines = (gitTry('for-each-ref', '--format=%(refname)', 'refs/remotes/origin/release/') || '')
+        .split('\n').filter(Boolean).map((r) => r.replace(/^refs\/remotes\/origin\//, ''));
+    const version = nightlyVersion({ base: nightlyBase({ packageVersion, tags, lines }), date: utcDate(now), tags });
     const stable = highestStable(tags);
     const previous = last?.tag || (stable ? `v${stable}` : '');
     answer(
@@ -189,7 +193,7 @@ async function promote() {
     const tags = tagsHere();
     const requested = typeof args.nightly === 'string' ? args.nightly.trim() : '';
     const found = requested ? await nightlyRelease(requested) : null;
-    const nightly = found ? { tag: found.tag, sha: commitOf(found.tag) } : null;
+    const nightly = found ? { tag: found.tag, sha: commitOf(found.tag), publishedAt: found.publishedAt } : null;
     const main = mainRef();
     const onMain = !!nightly && gitOk('merge-base', '--is-ancestor', nightly.sha, main);
     const show = (sha, file) => gitTry('show', `${sha}:${file}`);
@@ -229,6 +233,7 @@ async function promote() {
         tags,
         changelog: (built && show(built, 'CHANGELOG.md')) || '',
         pipelineChanged: changed.split('\n').filter(Boolean),
+        now: args.now ? Date.parse(args.now) : Date.now(),
     });
     // The release review (tools/lib/releaseReview.mjs): the code since the last
     // stable release was read as a whole, and nothing changed after that but
