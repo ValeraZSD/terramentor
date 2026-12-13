@@ -23,8 +23,8 @@
 
 Tell Terramentor what you want to learn and by when. The model you connect drafts the course
 and writes every lesson, diagram and question. Terramentor plans the course against your
-deadline, asks you to prove each topic rather than tick it off, and brings back what you are
-starting to forget. The app is free and has no account. The model is paid per use under your
+deadline, asks you to prove each topic rather than tick it off, and makes sure you keep what you
+learn. The app is free and has no account. The model is paid per use under your
 own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
 [pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.
@@ -52,7 +52,7 @@ builds in between and fixes for what the learners who use it report.
 ## How it works, and why
 
 A chatbot explains anything you ask, and the AI companies' study modes add quizzes and
-flashcards, but their own pages describe no reviews timed to when you are about to forget and no
+flashcards, but their own pages describe no reviews timed to keep what you have learned and no
 check you must pass before a topic counts. Anki times the reviews, once you have written the
 cards or found a deck. Terramentor runs the whole loop. Each step below says what it does and,
 where there is research behind it, what that research found. The pictures come from one physics
@@ -82,7 +82,7 @@ the date.
 ### Study
 
 The home page is a stream, one course at a time: lessons in short parts, a question after each
-part, flashcards, and questions from earlier topics you are starting to forget. Diagrams, charts and animations are
+part, flashcards, and questions that keep earlier topics fresh. Diagrams, charts and animations are
 written by the model as code and checked before you see them. The assistant, open beside any
 screen, teaches the topic in front of you, answers from your own files, looks at a photo or a
 document you attach, and can change a course for you, its outline included: it shows the change
@@ -115,8 +115,8 @@ that a topic counts only once you have answered for it.
 
 ### Remember
 
-The words and terms a lesson teaches become flashcards (the app writes up to 12 a topic on its own), and they come back just before you would
-forget them (scheduled with FSRS-7, the newest FSRS, and fitted to your own reviews once there
+The words and terms a lesson teaches become flashcards (the app writes up to 12 a topic on its own), and they come back on the day a review does
+the most to keep them (scheduled with FSRS-7, the newest FSRS, and fitted to your own reviews once there
 are enough of them). Reviews spread over days beat the
 same reviews crammed together, by a wide margin in the studies below.
 Every two weeks or so a course offers a look back: ten questions from across it, and a topic you

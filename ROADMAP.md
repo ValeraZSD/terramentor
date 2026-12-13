@@ -2,7 +2,7 @@
 
 Terramentor is a free study app that runs on your own computer. An AI model you connect writes
 the course, its lessons and questions; the app plans the course against your deadline, tests
-whether you know each topic, and brings back what you are starting to forget. All of that works
+whether you know each topic, and makes sure you keep what you learn. All of that works
 today. Below is what comes next.
 
 ## Where it is going
@@ -19,7 +19,7 @@ fails is rewritten, and if every rewrite fails, the last one is shown with the f
 against it. Anything the check could not read is marked unchecked, and an unchecked question
 never counts as proof that you know a topic. Anything wrong that gets through can be flagged
 where it appears, and each kind of mistake that gets through can become a new check.
-Recall questions will get better at finding what you have started to forget. A tutor you can
+Recall questions will get better at picking the topics that most need a refresh. A tutor you can
 talk to is planned too, one that follows your accent and pronunciation and hears how you are
 doing from your voice.
 

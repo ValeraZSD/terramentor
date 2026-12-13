@@ -66,7 +66,7 @@ Cards come in a few kinds:
 - **Question**: a check right after the lesson. Answer it; being wrong is useful information, not
   a penalty.
 - **Flashcard**: a spaced-repetition review of something you learned earlier.
-- **Recall**: a question from a topic you did well on earlier, resurfaced before you forget it.
+- **Recall**: a question from a topic you did well on earlier, brought back so it stays with you.
 - **Paper practice**: near the end of a topic, an exercise to work by hand. Photograph the page and
   it is marked against a rubric, or mark it yourself. It can be switched off in Settings →
   Learning.
@@ -259,7 +259,7 @@ The words the app and these documents use, each in one place.
 - **Proven, done, skipped**: proven means passed a mastery check (or the evidence reached the
   same bar); done means closed; skipped means closed without proof, and stays visibly different.
 - **Recall question** (a *Recall* card in the feed): a question from a topic you did well on and
-  have not practised for a while, brought back before you forget it. The code and the
+  have not practised for a while, brought back so it stays with you. The code and the
   technical documents call them *ghost questions*.
 - **Flashcard**: a card reviewed on the FSRS-7 schedule; "Again" brings it back in minutes.
 - **Head start**: a topic the placement check or another project suggests you already know. It

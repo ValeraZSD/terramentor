@@ -147,6 +147,19 @@ const rules = [
         why: 'Say what the project does and keep the fact: "filed under number X" stands without "not yet a registration", and support terms stand without describing who maintains it.',
     },
     {
+        name: 'a promise framed as the learner forgetting',
+        // What the app promises is that a learner keeps what they learn
+        // ("makes sure you keep what you learn"), never that it rescues what
+        // they are losing. The science of forgetting curves stays: the match
+        // is a sentence telling the reader THEY will forget. The welcome
+        // screen holds the same line in welcome-copy-gates.mjs.
+        re: /\b(?:start(?:ing|ed)|beginning|about|likely) to forget\b|\bbefore (?:you|they) (?:would )?forget\b|\b(?:you|they) (?:are|'re) forgetting\b|\bwhat (?:you|they) (?:have |'ve )?forgot/i,
+        files: /\.(md|ya?ml)$|^src\/locales\/en\.json$|^server\/ai\.js$/,
+        // Release notes are history and quote what a release said.
+        allow: [/^CHANGELOG\.md$/],
+        why: 'Say what the learner keeps: "makes sure you keep what you learn", "keeps earlier topics fresh".',
+    },
+    {
         name: 'unfinished work left marked in the source',
         re: /\b(?:TODO|FIXME|HACK)\b(?!\.md)/,
         allow: [/^\.github\//],
