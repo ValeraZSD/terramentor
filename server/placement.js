@@ -457,7 +457,7 @@ export function recordProbeAnswer(probeId, { questionIndex, correct, helped = fa
         // A question answered again (the answer replaces the earlier one)
         // is a further row of the same attempt.
         const ref = `probe:${probeId}:${questionIndex}`;
-        const index = db.prepare("SELECT COUNT(*) AS n FROM answer_log WHERE surface = 'placement' AND attempt_id = ?").get(ref).n;
+        const index = db.prepare("SELECT COALESCE(MAX(answer_index) + 1, 0) AS n FROM answer_log WHERE surface = 'placement' AND attempt_id = ?").get(ref).n;
         logAnswers('placement', ref, [{
             index, nodeId: question.node_id, itemRef: ref, format: question.type ?? null,
             response: response === undefined ? null : response, verdict: verdictOf({ correct: !!correct }),
