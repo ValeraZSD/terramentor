@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { Camera, Images, Paperclip, Plus } from 'lucide-react';
+import { Camera, Images, Paperclip, PenLine, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '../ui/Button';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { modShortcut, usePhysicalKeyboard } from '../../utils/platform';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { ATTACH_MAX_BYTES, ATTACH_MAX_FILES } from '../../utils/attachments';
+import DrawingBoard from '../drawing/DrawingBoard';
 
 /** Everything the composer offers to the file picker (the server decides by the bytes). */
 const FILE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.html,.xml,.tex,.py,.js,.ts,.java,.c,.cpp,.sql,text/*';
@@ -23,9 +24,14 @@ const FILE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/
  * clipboard is a paste into the field, not a menu row.
  * The limits are written in the menu, so a file over them is never uploaded to
  * find out.
+ *
+ * Draw, on both: a board to work something out by hand (components/drawing/
+ * DrawingBoard.tsx), whose picture joins the message like a photo would.
  */
-export default function AttachMenu({ onFiles, disabled = false, full = false }: {
+export default function AttachMenu({ onFiles, onDrawn, disabled = false, full = false }: {
     onFiles: (files: File[]) => void;
+    /** A drawing was just added: where the learner goes next (the message field). */
+    onDrawn?: () => void;
     disabled?: boolean;
     /** The composer already holds the most files a message may carry. */
     full?: boolean;
@@ -34,6 +40,7 @@ export default function AttachMenu({ onFiles, disabled = false, full = false }: 
     const num = useNumberFormat();
     const mouse = usePhysicalKeyboard();
     const [open, setOpen] = useState(false);
+    const [drawing, setDrawing] = useState(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
     const cameraRef = useRef<HTMLInputElement>(null);
     const photosRef = useRef<HTMLInputElement>(null);
@@ -80,6 +87,7 @@ export default function AttachMenu({ onFiles, disabled = false, full = false }: 
                         <MenuItem icon={<Paperclip className="w-4 h-4" />} onSelect={() => pick(filesRef.current)}>{t("Files")}</MenuItem>
                     </>
                 )}
+                <MenuItem icon={<PenLine className="w-4 h-4" />} onSelect={() => { setOpen(false); setDrawing(true); }}>{t("Draw")}</MenuItem>
                 <div className="mt-1 border-t border-slate-200 dark:border-slate-600 px-3 pt-2 pb-1.5 max-w-[17rem] space-y-1 text-xs leading-5 text-slate-500 dark:text-slate-300">
                     <p>{t("Up to {{count}} files, {{size}} MB each: photos, PDF, Word, Excel, PowerPoint, text.", { count: ATTACH_MAX_FILES, size: num(ATTACH_MAX_BYTES / 1024 / 1024) })}</p>
                     {mouse && <p>{t("Or drop files on the chat, or paste with {{keys}}.", { keys: modShortcut('V') })}</p>}
@@ -92,6 +100,25 @@ export default function AttachMenu({ onFiles, disabled = false, full = false }: 
             <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={take} />
             <input ref={photosRef} type="file" accept="image/*" multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={take} />
             <input ref={filesRef} type="file" accept={FILE_ACCEPT} multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={take} />
+            {/* Focus is placed BEFORE the board closes: the board was opened
+                from a menu row that is gone by then, so it has nowhere of its
+                own to hand focus back to. The "+" takes it, or the message
+                field when the caller moves it there. */}
+            <DrawingBoard
+                open={drawing}
+                onClose={() => {
+                    buttonRef.current?.focus({ preventScroll: true });
+                    setDrawing(false);
+                }}
+                onDone={file => {
+                    onFiles([file]);
+                    buttonRef.current?.focus({ preventScroll: true });
+                    onDrawn?.();
+                    setDrawing(false);
+                }}
+                draftKey="assistant"
+                doneLabel={t("Add to message")}
+            />
         </>
     );
 }

@@ -1369,6 +1369,19 @@ body.assistant-overlay-open {
   height: min(90dvh, 42rem, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2rem));
 }
 
+/*
+ * The drawing board (components/drawing/DrawingBoard.tsx): the whole screen on
+ * a phone, and from `sm` up a card as tall as the window allows, up to 56rem.
+ * A fixed height, never the content's: the content is a canvas, which has no
+ * height of its own.
+ */
+@media (min-width: 640px) {
+  .board-frame {
+    height: min(92vh, 56rem);
+    height: min(92dvh, 56rem, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2rem));
+  }
+}
+
 /* A collapsible step (src/utils/details.ts, rendered by Markdown.tsx).
  *
  * The body is a run of ordinary markdown blocks — the element has no inner
