@@ -198,12 +198,16 @@ export const questionRefOf = (q) => (q && typeof q.uuid === 'string' && q.uuid ?
  * Void the standing rows of these items; returns their ids, which the report
  * keeps in its undo. Only inside the report's transaction (server/itemReports.js).
  */
+let standingStmt = null;
+let voidStmt = null;
+let unvoidStmt = null;
 export function voidAnswers(refs) {
     const list = [...new Set((refs || []).filter(r => typeof r === 'string' && r))];
     if (!list.length) return [];
-    const ids = db.prepare('SELECT id FROM answer_log WHERE item_ref IN (SELECT value FROM json_each(?)) AND voided_at IS NULL ORDER BY id')
-        .all(JSON.stringify(list)).map(r => r.id);
-    if (ids.length) db.prepare(`UPDATE answer_log SET voided_at = ${NOW_ISO} WHERE id IN (SELECT value FROM json_each(?))`).run(JSON.stringify(ids));
+    standingStmt ??= db.prepare('SELECT id FROM answer_log WHERE item_ref IN (SELECT value FROM json_each(?)) AND voided_at IS NULL ORDER BY id');
+    const ids = standingStmt.all(JSON.stringify(list)).map(r => r.id);
+    voidStmt ??= db.prepare(`UPDATE answer_log SET voided_at = ${NOW_ISO} WHERE id IN (SELECT value FROM json_each(?))`);
+    if (ids.length) voidStmt.run(JSON.stringify(ids));
     return ids;
 }
 
@@ -211,5 +215,6 @@ export function voidAnswers(refs) {
 export function unvoidAnswers(ids) {
     const list = (ids || []).filter(Number.isInteger);
     if (!list.length) return;
-    db.prepare('UPDATE answer_log SET voided_at = NULL WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify(list));
+    unvoidStmt ??= db.prepare('UPDATE answer_log SET voided_at = NULL WHERE id IN (SELECT value FROM json_each(?))');
+    unvoidStmt.run(JSON.stringify(list));
 }

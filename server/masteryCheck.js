@@ -14,17 +14,18 @@ import { checkNodeIds } from './comparisonTopics.js';
 import { logAnswers, verdictOf, readTiming, questionRefOf, HELP } from './answerLog.js';
 import { measureAnswer } from './answerMeasures.js';
 
-/** The stored copy of a question the check asked, by uuid, from the banks it draws on. */
-function storedQuestion(nodeIds, uuid) {
-    if (typeof uuid !== 'string' || !uuid) return null;
-    const rows = db.prepare('SELECT questions FROM live_quizzes quizzes WHERE node_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(nodeIds));
-    for (const r of rows) {
+let banksStmt = null;
+/** The stored questions of the banks the check draws on, by uuid; read once per check. */
+function storedQuestions(nodeIds) {
+    banksStmt ??= db.prepare('SELECT questions FROM live_quizzes quizzes WHERE node_id IN (SELECT value FROM json_each(?))');
+    const byUuid = new Map();
+    for (const r of banksStmt.all(JSON.stringify(nodeIds))) {
         let qs = null;
         try { qs = JSON.parse(r.questions); } catch { continue; }
-        const q = Array.isArray(qs) ? qs.find(x => x && x.uuid === uuid) : null;
-        if (q) return q;
+        if (!Array.isArray(qs)) continue;
+        for (const x of qs) if (x && typeof x.uuid === 'string' && x.uuid && !byUuid.has(x.uuid)) byUuid.set(x.uuid, x);
     }
-    return null;
+    return byUuid;
 }
 
 /**
@@ -40,9 +41,10 @@ function logCheckAnswers({ nodeId, attemptId, review, unscored, evidenceId, coun
         ...(Array.isArray(review) ? review.slice(0, MAX_REVIEW_ITEMS) : []).map(r => ({ r, reason: null })),
         ...(Array.isArray(unscored) ? unscored.slice(0, MAX_REVIEW_ITEMS) : []).map(r => ({ r, reason: r?.reason === 'helped' ? 'helped' : 'unmarked' })),
     ].filter(({ r }) => r && typeof r === 'object');
+    const stored = items.length ? storedQuestions(nodeIds) : new Map();
     logAnswers('mastery_check', attemptId, items.map(({ r, reason }, i) => {
         const shown = r.question && typeof r.question === 'object' ? r.question : null;
-        const q = storedQuestion(nodeIds, shown?.uuid) ?? null;
+        const q = (typeof shown?.uuid === 'string' && stored.get(shown.uuid)) || null;
         const response = typeof r.answer === 'string' ? r.answer : null;
         const ref = questionRefOf(q);
         return {
