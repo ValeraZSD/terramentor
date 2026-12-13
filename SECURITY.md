@@ -639,6 +639,15 @@ different cases, covered with the other limits under "What is NOT protected".
   another instrument) is listed as unsaved, with why. The checking models see what a learner would (the question,
   the options, the PNG the runner drew, a session's brief) or a rubric and answers to grade,
   never the instrument's code. Pinned by `tools/instrument-model-gates.mjs`.
+  An outside agent may build instruments too, through the MCP server's build tools
+  (`server/agentBuilds.js`, `/api/agent/build/*`, behind the same password check as every
+  `/api/agent` route). It drives the builder's own tools (`buildSession`): what it sends is code
+  and a manifest, run only in the same child process and sandbox, never evaluated by the route
+  or the MCP server; checks 5 and 6 run on the app's own Checks job under the same caps, so
+  there is no new outbound host. The model it names is self-reported and stored as such. One
+  build per topic holds against the app's own builder both ways; a build is named by a random
+  token, ends after 30 minutes idle, and at most 8 are open at once. Pinned by
+  `tools/agent-build-gates.mjs`.
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
   multipart body is judged on its `Content-Length` before any of it is read: over the route's
   cap it is refused, and a body that declares no length at all (a chunked upload) is refused
