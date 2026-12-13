@@ -41,6 +41,7 @@ import { taskPlace, placeRoute } from './utils/taskPlace';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
 import { loadedRunner } from './runner/load';
+import type { AnswerTiming } from './utils/answerClock';
 import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
@@ -1174,6 +1175,7 @@ interface AppState {
         result?: { correct?: boolean; answer?: string; gradedBy?: 'local' | 'ai' | 'fallback' | 'run'; read?: boolean };
         attemptId?: string;
         uuid?: string;
+        timing?: AnswerTiming;
     }, shown?: unknown) => Promise<boolean>;
     /** Send the answers kept on this device while the computer was gone, oldest first. */
     sendKeptAnswers: () => Promise<void>;
@@ -2848,7 +2850,7 @@ export const useStore = create<AppState>((set, get) => ({
                 let res: Awaited<ReturnType<typeof api.consumeFeedCard>> | undefined;
                 try {
                     if (kept.kind === 'feed') res = await api.consumeFeedCard(kept.payload);
-                    else await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id);
+                    else await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id, { responses: kept.responses, timings: kept.timings });
                 } catch (e: unknown) {
                     // Gone again, or no reply: kept, and this pass stops; the
                     // next one starts when the computer answers.

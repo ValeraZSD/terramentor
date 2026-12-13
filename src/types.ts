@@ -2240,6 +2240,9 @@ export interface DrillRoundResult {
     seconds: number;
     /** Each scored item by its key (`drillItemKey`) and whether it was right, so a report can take one out later. */
     items?: { k: string; c: boolean }[];
+    /** Beside `items`, in their order: what was answered, and its answer clock (`utils/answerClock.ts`). */
+    responses?: string[];
+    timings?: ({ latencyMs: number; shownMs: number } | null)[];
 }
 
 export interface Document {

@@ -18,6 +18,7 @@ import { feedRowRef } from '../../utils/itemReports';
 import UncheckedKeyNote from '../UncheckedKeyNote';
 import { explainRegion } from '../../utils/lessonSelection';
 import { serverText } from '../../utils/serverText';
+import { useAnswerClock } from '../../hooks/useAnswerClock';
 
 interface Props {
     card: FeedPracticeCard;
@@ -54,6 +55,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const repairFeedVisual = useStore(s => s.repairFeedVisual);
+    // The exercise's time on screen, and its time to answer: up to the photo
+    // of the work, or to opening the solution to mark it (`utils/answerClock.ts`).
+    const clock = useAnswerClock(card.key);
 
     const [phase, setPhase] = useState<Phase>('brief');
     const [visionAvailable, setVisionAvailable] = useState<boolean | null>(null);
@@ -101,6 +105,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         setProblem(null);
         try {
             const image = await fileToImageData(file);
+            clock.input();
             setSource(image);
             const ix = image.width * DEFAULT_INSET;
             const iy = image.height * DEFAULT_INSET;
@@ -197,7 +202,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             // warps to garbage without erroring. Sorting by angle turns a
             // bowtie back into the page outline they clearly meant.
             const blob = await scanToBlob(source, orderCorners(quad), card.mode);
-            const result = await api.gradePaperAttempt(card.feedItemId, blob);
+            const result = await api.gradePaperAttempt(card.feedItemId, blob, clock.read());
 
             if (result.status === 'graded') {
                 setGrade(result.grade);
@@ -227,6 +232,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         setBusy(true);
         setProblem(null);
         try {
+            if (!source) clock.input();
             const { referenceSolution } = await api.getPaperSolution(card.feedItemId);
             setSolution(referenceSolution);
             setPhase('selfmark');
@@ -241,7 +247,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         if (busy) return;
         setBusy(true);
         try {
-            const result = await api.selfGradePaperAttempt(card.feedItemId, selfMarked.size);
+            const result = await api.selfGradePaperAttempt(card.feedItemId, selfMarked.size, clock.read());
             // The exercise went (or was marked elsewhere) while this one was
             // open: nothing was recorded, so the card must not say it was.
             if (result.status === 'error') {
