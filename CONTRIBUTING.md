@@ -348,15 +348,37 @@ To cut a stable release:
    refuses a branch that holds `main`'s own commits after the nightly, since they were never
    tried. **Gates** runs on every push to `release/X.Y` as it does on `main`. A
    `CHANGELOG.md` change goes to `main` and is cherry-picked the same way.
-6. Run **Nightly** by hand with **stable**, and the tag from step 4 in **nightly**. It
+6. Review the release as a whole. Every pull request was reviewed on its own; this step reads
+   everything the release adds since the last stable release together, because two changes
+   that are each safe can open a door together, and a change merged just before the cut has
+   spent no time in a nightly. `node tools/release-review.mjs pack --to <the commit to
+   release>` lays it out: the commits, every changed file under the area it is read in (who
+   may call what and what may leave the machine, the updater and install, the library, the
+   release pipeline, dependencies, the rest), the added lines to read first (a process
+   started, HTML put into the page, a new route, an outbound call, SQL built from a template,
+   a secret read) and the dependency changes. Give each area its own reviewer, people or
+   models, check every finding against the code, and fix what is real on `main` first, as in
+   step 5. Then `node tools/release-review.mjs record --version X.Y.Z --to <that commit>`
+   starts `.github/release-reviews/X.Y.Z.md`: say what was read, how, and what was fixed, and
+   set `open: none`. The record is **the release's last pull request**: against
+   `release/X.Y` (start it at the nightly from step 4 if there is none yet) with the
+   cherry-picked fixes in it, or, when nothing needs fixing and `main` has not moved since the
+   reviewed commit, inside the release pull request of steps 2 and 3. A problem left unfixed
+   goes to a private security advisory, never into the record, which is public. The stable
+   run refuses a release with no record, a record that starts anywhere but the last stable
+   release, one with a finding still open, and any commit after the reviewed one that does
+   not edit the record; `node tools/release-review.mjs check --version X.Y.Z --at <commit>`
+   gives the same answer before you start it.
+7. Run **Nightly** by hand with **stable**, and the tag from step 4 in **nightly**. It
    releases that nightly's commit, or the head of `release/X.Y` when that branch exists (the
    branch has to contain the nightly), never `main`'s head and never whichever nightly is
    newest. It rebuilds that commit, because the version is part of the build, and the run's
    summary lists every commit the branch adds after the nightly. When `package.json` there is
-   not newer than the latest stable tag, or `CHANGELOG.md` there has no section for it, it
-   refuses and names the step that is missing. It also refuses when the release pipeline
-   itself (`.github/workflows/release.yml`, `tools/release.mjs`,
-   `tools/lib/releaseChannel.mjs`) changed on `main` after the commit it would build, because
+   not newer than the latest stable tag, or `CHANGELOG.md` there has no section for it, or the
+   release review of step 6 does not cover it, it refuses and names the step that is missing.
+   It also refuses when the release pipeline itself (`.github/workflows/release.yml`,
+   `tools/release.mjs`, `tools/lib/releaseChannel.mjs`, `tools/lib/releaseReview.mjs`)
+   changed on `main` after the commit it would build, because
    the workflow from `main` would run the older script: cherry-pick that change onto
    `release/X.Y` (start the branch at the nightly if there is none), then run it again. The
    other scripts the workflow runs (the smoke tests, the desktop build) come from the commit
@@ -365,7 +387,7 @@ To cut a stable release:
    the branch carries fixes, the build waiting for your Approve has not been tried yet: take
    the Windows zip from that run's artifacts and try it with
    `tools/windows-sandbox-check.ps1 -Zip <the zip>` before you press Approve.
-7. The docs follow the tag; they do not hold the cut. Once the release is out, re-shoot the
+8. The docs follow the tag; they do not hold the cut. Once the release is out, re-shoot the
    stills from current `main` (`node tools/docs-shots.mjs --library <dir>`, about two minutes)
    and the README clip, and read `README.md` and `docs/` against the app this release ships.
    The checks have kept the labels and the pictured screens honest on every pull request; the
