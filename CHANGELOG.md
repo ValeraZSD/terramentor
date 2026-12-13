@@ -8,16 +8,16 @@ Versions are [semantic](https://semver.org/). Git tags start at 1.0.0; the entri
 
 **Photos for topics you learn by looking, a Windows installer, and smaller updates.**
 
-- Topics learned by looking get real photos with their credit, photo questions and photo cards; Find photos adds them to an older course.
+- Topics learned by looking get real photos from Wikimedia Commons with author and licence, plus photo questions and photo cards.
 - On Windows the app installs with a setup file, and a course file opens in Terramentor by double-click.
-- An update downloads only what changed, restarts faster, and shows what is new in your own language at every step.
-- When you explain a part back, it reads like a chat, and a weak explanation gets a question back before its verdict.
-- The assistant works out exact numbers, sees your mistakes across weeks, and plans to the time you really study.
-- Lesson animations are drawn ahead of time and wait under Play instead of starting where you cannot see them.
+- A desktop update downloads only the files that changed, restarts faster, and lists what is new in your own language.
+- "Explain it back" reads like a chat, and an unclear explanation gets a question back before its verdict.
+- The assistant calculates exact numbers, looks back at your past mistakes, and plans to the time you really study.
+- Lesson animations are drawn ahead of time and wait under Play, so none starts where you cannot see it.
 - Six new interface languages: Korean, Hindi, Indonesian, Vietnamese, Persian and Thai.
 - Design your own page background from shapes, or use a photo of your own.
 
-Explain works on selected text in questions, cards and notes; scrolling past a course's last written lesson shows where the lessons end, and a lesson written meanwhile lands just below; Add card waits for that card's own check; with no model to write a course, Today offers a sample course, each getting-started step has its own button, and the model step is skipped when the server sets the model; the Atlas map fills the screen; the update window shows every big change and folds the small ones; the desktop window opens maximised and in front and recovers when its page never starts; deleting a chat asks in its own row, Settings reads in a narrower column, and an Anki export keeps each card's due day; the server can run practice code a model writes in an isolated sandbox and check it with a model of another family; and dependencies are updated. **Database:** the app copies your library before the update changes it, faster than before, and your courses, cards, notes and progress are kept. New tables hold a topic's photos and practice code; new columns record the questions asked back on an explanation and the photo a card was made from. Nothing existing is changed or removed, and 1.8.0 still opens the library after the update.
+Find photos adds photos to a course made before photos existed; Explain works on text you select in questions, cards and notes; scrolling past a course's last written lesson shows where the lessons end, and a lesson written meanwhile appears just below; Add card waits for that card's own check; when no AI model can write a course, Today offers a sample course; each getting-started step has its own button, and the welcome skips choosing a model when the server has chosen one; the Atlas map fills the screen; the update window lists every big change and folds the small ones; the desktop window opens maximised and in front, and reloads by itself if it stays blank; deleting a chat asks in its own row, Settings reads in a narrower column, and an Anki export keeps each card's due day; the app gains an isolated, checked runner for practice code an AI model writes, which nothing in this release switches on; and dependencies are updated. **Database:** before the update, the app saves a copy of your library, and your courses, cards, notes and progress stay as they are. The update only adds: new tables for a topic's photos and practice code, and new columns for the questions asked back on an explanation and the photo a card was made from. 1.8.0 still opens the library after the update.
 
 ## [1.8.0] - 2026-12-08
 
