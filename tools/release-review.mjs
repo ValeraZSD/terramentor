@@ -30,13 +30,18 @@ import {
 } from './lib/releaseReview.mjs';
 
 const [command, ...rest] = process.argv.slice(2);
+const FLAGS = new Set(['force']);
 const args = {};
 for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (!a.startsWith('--')) continue;
+    const name = a.slice(2);
     const next = rest[i + 1];
-    if (next === undefined || next.startsWith('--')) args[a.slice(2)] = true;
-    else { args[a.slice(2)] = next; i++; }
+    if (FLAGS.has(name)) args[name] = true;
+    else if (next === undefined || next.startsWith('--')) {
+        console.error(`${a} needs a value.`);
+        process.exit(2);
+    } else { args[name] = next; i++; }
 }
 
 function git(...gitArgs) {
