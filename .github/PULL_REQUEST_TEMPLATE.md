@@ -17,7 +17,8 @@ npm run check
 ```
 
 Tests kept: <!-- the checks this adds to `npm test` and the regression each catches, or
-"none": a fix's proof can stay in this description (CONTRIBUTING.md, "Which tests stay") -->
+"none": a fix's proof can stay in this description. For a check this removes, the suite that
+still catches its bug, or "dropped for good" (CONTRIBUTING.md, "Which tests stay") -->
 
 ## Checklist
 

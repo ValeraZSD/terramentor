@@ -220,15 +220,26 @@ a second question, and it stays only when both hold:
 1. It catches a realistic regression that the types, `node --check` and the existing suites miss.
 2. It guards an area where a bug costs the learner: their library (data loss, backups, imports,
    migrations), their grades (what proves a topic, how an answer is recorded and graded), their
-   schedule (FSRS, the review queue, the learner's day), their safety (origin and outbound
-   checks, secrets, the settings writer, CSP, the code runner) or their updates. Or it breaks a
-   screen most learners use every day, or what a push to this repository publishes.
+   schedule (FSRS, the review queue, the learner's day), their safety (for example origin and
+   outbound checks, sign-in, secrets, file paths, the settings writer, CSP, the code runner),
+   their access (a keyboard or screen-reader user can no longer do a task) or their updates. Or
+   the bug would break a screen most learners use every day, or change what a push to this
+   repository publishes.
 
-Leave out wording, class names and layout pinned as source text, what a type already
-guarantees, a guard for a one-off bug that cannot come back, a second check of what a suite
-already covers, and a browser for logic that needs none (test the module itself). Add to an
-existing suite before starting a file. "Tests kept: none" is a normal answer. The **Test growth**
-job in CI says when a pull request adds more than 150 gate lines or a new gate file.
+A rule checked across every file (no server file reads a response without a size limit, every
+dialog keeps its buttons outside the scroll) is one check: one assertion per rule that names
+the files breaking it.
+
+Leave out the wording, class names and layout of one component pinned as source text, what a
+type already guarantees, a guard for a bug that can only come back if someone deletes the fix,
+a second check of what a suite already covers, and a browser for logic that needs none (test
+the module itself). Add to an existing suite before starting a file.
+
+"Tests kept: none" is a normal answer. A fix in one of the areas above that keeps no check
+names the suite that already fails when its bug comes back. A pull request that removes a check
+names the suite that still fails when that bug comes back, or says the check is dropped for
+good. The **Test growth** job in CI says when a pull request adds more than 150 gate lines or a
+new gate file.
 
 ### Type-checked server modules
 
