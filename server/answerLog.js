@@ -156,7 +156,8 @@ export const logAnswers = db.transaction((surface, attemptId, rows) => {
         VALUES (@surface, @attempt, @index, @nodeId, @itemRef, @knobs, @format, @response, @truncated,
             @verdict, @measures, @latencyMs, @shownMs, @confidence, @help, @instrumentId, @facets, @evidenceId, @day, ${NOW_ISO})
     `);
-    nodeExists ??= db.prepare('SELECT 1 FROM nodes WHERE id = ?');
+    // Any row the foreign key accepts: a topic in the bin keeps its answers for a restore.
+    nodeExists ??= db.prepare('SELECT 1 FROM nodes WHERE id = ? /* with deleted */');
     const day = studyToday();
     let written = 0;
     (rows || []).forEach((r, i) => {
