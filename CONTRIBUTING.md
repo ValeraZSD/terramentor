@@ -235,11 +235,10 @@ type already guarantees, a guard for a bug that can only come back if someone de
 a second check of what a suite already covers, and a browser for logic that needs none (test
 the module itself). Add to an existing suite before starting a file.
 
-"Tests kept: none" is a normal answer. A fix in one of the areas above that keeps no check
-names the suite that already fails when its bug comes back. A pull request that removes a check
-names the suite that still fails when that bug comes back, or says the check is dropped for
-good. The **Test growth** job in CI says when a pull request adds more than 150 gate lines or a
-new gate file.
+"Tests kept: none" is a normal answer. A fix in one of the areas above keeps its check, in an
+existing suite where one fits. A pull request that removes a check names the suite that still
+fails when that bug comes back, or says the check is dropped for good. The **Test growth** job
+in CI says when a pull request adds more than 150 gate lines or a new gate file.
 
 ### Type-checked server modules
 
