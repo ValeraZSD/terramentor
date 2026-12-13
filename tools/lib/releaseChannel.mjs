@@ -20,6 +20,17 @@ import { BUNDLE_ROOT, safeRelPath } from '../../desktop/updateCore.js';
 /** The schedule never publishes twice inside this window. */
 export const NIGHTLY_GAP_MS = 6 * 60 * 60 * 1000;
 
+/**
+ * How long a stable release waits after the nightly it is cut from, so the
+ * people on the Nightly channel meet that build first. Nothing else waits:
+ * main keeps merging and publishing nightlies (numbered for the next minor
+ * once the cut's release branch exists, see nightlyBase), and the release's
+ * review and its fixes on release/X.Y happen inside these days. A patch
+ * release (X.Y.Z, Z above 0) does not wait: it carries fixes, and a security
+ * fix must reach stable installs at once.
+ */
+export const STABLE_WAIT_MS = 3 * 24 * 60 * 60 * 1000;
+
 /** How long a release's manifest stays installable with one click, by
  *  channel, counted from when the manifest is written. A nightly is replaced
  *  whenever main moves, so a month is generous; a stable release has to
@@ -74,11 +85,18 @@ export function nextMinor(core) {
  * 1.4.0 previews nightly installs already run, or they would be "ahead" of
  * every nightly that follows.
  */
-export function nightlyBase({ packageVersion, tags }) {
+export function nightlyBase({ packageVersion, tags, lines = [] }) {
     const pkg = versionCore(packageVersion);
     if (!pkg) throw new Error(`package.json version "${packageVersion}" is not X.Y.Z`);
     const stable = highestStable(tags);
-    return stable ? maxVersion(pkg, nextMinor(stable)) : pkg;
+    const base = stable ? maxVersion(pkg, nextMinor(stable)) : pkg;
+    // The cut: package.json's release has its own branch (`lines`, the
+    // release/X.Y branches that exist) and no tag yet. That release now ships
+    // from its branch, days later, and main has moved past it; a nightly still
+    // numbered X.Y.Z-nightly would sort below the stable X.Y.Z, so a Nightly
+    // install would be offered it: an older build, across any migration since.
+    if (lines.includes(releaseBranch(pkg)) && !tags.includes(`v${pkg}`)) return maxVersion(base, nextMinor(pkg));
+    return base;
 }
 
 /** `<base>-nightly.<YYYYMMDD>.<N>`, N counting that day's nightlies whatever
@@ -167,7 +185,7 @@ export function nightlyDecision({ last, headSha, lastIsAncestor, now, force = fa
  * log by the person who pressed the button.
  */
 export function promotion({
-    requested, nightly, onMain, nightlyVersion, line = null, packageVersion, tags, changelog, pipelineChanged = [],
+    requested, nightly, onMain, nightlyVersion, line = null, packageVersion, tags, changelog, pipelineChanged = [], now,
 }) {
     if (!requested) {
         throw new Error('Name the nightly to release (the "nightly" input, its tag, e.g. v1.2.0-nightly.20261008.1): '
@@ -223,6 +241,19 @@ export function promotion({
     // stable at least v, so the refusal above has already fired.
     if (!String(changelog || '').includes(`## [${v}]`)) {
         throw new Error(`CHANGELOG.md at ${at} has no "## [${v}]" section; the release notes are that section.`);
+    }
+    // The wait (STABLE_WAIT_MS), for a minor or major release only.
+    if (v.split('.')[2] === '0') {
+        const published = Date.parse(nightly.publishedAt || '');
+        if (!Number.isFinite(published)) throw new Error(`${nightly.tag} has no publish time to count the wait from.`);
+        if (!Number.isFinite(now)) throw new Error('No current time to count the wait to (is --now a date?).');
+        if (now - published < STABLE_WAIT_MS) {
+            const hours = Math.floor((now - published) / 3_600_000);
+            const from = new Date(published + STABLE_WAIT_MS).toISOString().slice(0, 16).replace('T', ' ');
+            throw new Error(`${nightly.tag} came out ${hours} hour${hours === 1 ? '' : 's'} ago. A stable release goes out at least `
+                + `${STABLE_WAIT_MS / 86_400_000} days after the nightly it is cut from, so the people on Nightly meet that build first; `
+                + `main does not wait meanwhile. It can be released from ${from} UTC. A patch release (X.Y.Z with Z above 0) does not wait.`);
+        }
     }
     return {
         version: v, tag: `v${v}`, sha: line ? line.sha : nightly.sha, from: nightly.tag,

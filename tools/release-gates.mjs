@@ -84,6 +84,11 @@ check('a major bump in package.json is not pulled back to the next minor',
 // drop below what nightly installs already run.
 check('a patch release commit keeps nightlies on the next minor',
     nightlyBase({ packageVersion: '1.3.1', tags: ['v1.3.0'] }), '1.4.0');
+check('once its release branch is cut, nightlies move on to the next minor, so the stable cannot look newer than them',
+    nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0'], lines: ['release/1.9', 'release/1.10'] }), '1.11.0');
+check('…before the cut, and after the tag, the branch changes nothing',
+    [nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0'], lines: ['release/1.9'] }),
+        nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0', 'v1.10.0'], lines: ['release/1.10'] })], ['1.10.0', '1.11.0']);
 check('no stable tag yet: package.json is the base',
     nightlyBase({ packageVersion: '0.4.0', tags: [] }), '0.4.0');
 check('a prerelease package.json contributes its numbers only',
@@ -155,9 +160,11 @@ check('none published', latestNightly([releases[0], releases[2]]), null);
 // ---------------------------------------------------------------------------
 console.log('\n--- stable from nightly ---');
 
-const nightly = { tag: 'v1.2.0-nightly.20261008.1', sha: 'c'.repeat(40) };
+const nightly = { tag: 'v1.2.0-nightly.20261008.1', sha: 'c'.repeat(40), publishedAt: '2026-10-08T06:00:00Z' };
+const DAY = 24 * 60 * 60 * 1000;
 const changelog = '# Changelog\n\n## [1.2.0] - 2026-10-08\n\n**Poster.** It fits.\n\n## [1.0.0] - 2026-10-02\n';
-const good = { requested: nightly.tag, nightly, onMain: true, nightlyVersion: '1.2.0', packageVersion: '1.2.0', tags: ['v1.0.0', 'v1.1.0', nightly.tag], changelog };
+const good = { requested: nightly.tag, nightly, onMain: true, nightlyVersion: '1.2.0', packageVersion: '1.2.0', tags: ['v1.0.0', 'v1.1.0', nightly.tag], changelog,
+    now: Date.parse(nightly.publishedAt) + 4 * DAY };
 
 check('the named nightly promotes to its package.json version, from its own commit',
     promotion(good), { version: '1.2.0', tag: 'v1.2.0', sha: nightly.sha, from: nightly.tag, line: '', fixes: [] });
@@ -207,6 +214,15 @@ throwsWith('a changelog without the section: refuse',
     () => promotion({ ...good, changelog: '## [1.0.0]\n' }), /CHANGELOG\.md.*1\.2\.0/);
 throwsWith('the stable tag already exists: refused as not newer than itself',
     () => promotion({ ...good, tags: [...good.tags, 'v1.2.0'] }), /not newer than the latest stable 1\.2\.0/);
+throwsWith('a nightly out for under three days: refused, saying when it can go',
+    () => promotion({ ...good, now: Date.parse(nightly.publishedAt) + 2 * DAY + 5 * 3_600_000 }),
+    /came out 53 hours ago.*at least 3 days.*released from 2026-10-11 06:00 UTC.*patch release/s);
+check('…and goes ahead three days after it came out', promotion({ ...good, now: Date.parse(nightly.publishedAt) + 3 * DAY }).tag, 'v1.2.0');
+check('a patch release does not wait: a fix, a security fix above all, reaches stable at once',
+    promotion({ ...good, tags: [...good.tags, 'v1.2.0'], packageVersion: '1.2.1', changelog: '## [1.2.1]\n\nfix\n',
+        now: Date.parse(nightly.publishedAt) + 3_600_000 }).tag, 'v1.2.1');
+throwsWith('a nightly with no publish time: refused, never waved through',
+    () => promotion({ ...good, nightly: { ...nightly, publishedAt: undefined } }), /no publish time/);
 throwsWith('the release pipeline changed on main since that nightly: refuse (main\'s workflow would run the older script)',
     () => promotion({ ...good, pipelineChanged: ['tools/release.mjs'] }), /pipeline changed.*tools\/release\.mjs/);
 
@@ -842,6 +858,9 @@ r = promote(['--nightly', NIGHTLY_TAG]);
 check('promote exits 0 for a release commit\'s nightly', r.status, 0);
 ok('promote names the nightly\'s commit, not main\'s head', r.stdout.includes(`ref=${releaseSha}`), r.stdout.trim().replace(/\n/g, ' · '));
 ok('promote answers the version from that commit, not main\'s 1.3.0', /version=1\.2\.0\n/.test(r.stdout));
+r = promote(['--nightly', NIGHTLY_TAG, '--now', '2026-10-09T18:00:00Z']);
+ok('promote of a nightly out for a day and a half refuses, saying when it can go',
+    r.status !== 0 && /came out 36 hours ago.*released from 2026-10-11 06:00 UTC/s.test(r.stderr), (r.stderr || '').trim());
 r = promote(['--nightly', '']);
 ok('promote with no nightly named refuses (the stable input left empty)', r.status !== 0 && /Name the nightly/.test(r.stderr), (r.stderr || '').trim());
 r = promote(['--nightly', 'v1.2.0-nightly.20261009.1']);
@@ -972,6 +991,11 @@ r = plan();
 check('plan exits 0', r.status, 0);
 ok('plan publishes when there is no nightly yet', /publish=true/.test(r.stdout), r.stdout.trim().replace(/\n/g, ' · '));
 ok('plan versions it from package.json and the tags', /version=1\.3\.0-nightly\.20261008\.2\b/.test(r.stdout));
+git(repo, 'update-ref', 'refs/remotes/origin/release/1.3', 'main');
+r = plan();
+ok('once release/1.3 is cut, main\'s nightlies are numbered for 1.4.0, above the stable 1.3.0 still to come',
+    /version=1\.4\.0-nightly\.20261008\.2\b/.test(r.stdout), r.stdout.trim().replace(/\n/g, ' · '));
+git(repo, 'update-ref', '-d', 'refs/remotes/origin/release/1.3');
 const run = (event, conclusion, id) => ({ event, conclusion, html_url: `https://github.com/o/r/actions/runs/${id}`, created_at: '2026-10-08T17:23:00Z' });
 writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [run('schedule', 'failure', 7)] }));
 r = plan();
