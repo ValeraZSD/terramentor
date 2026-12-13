@@ -2762,6 +2762,9 @@ addColumnIfMissing('mock_part_scores', 'answer', 'TEXT');
 addColumnIfMissing('mock_part_scores', 'in_time_answer', 'TEXT');
 addColumnIfMissing('mock_part_scores', 'in_time_points', 'REAL');
 addColumnIfMissing('mock_part_scores', 'later', 'INTEGER NOT NULL DEFAULT 0');
+// How long the answer took, as the last save of it said (JSON `{ latencyMs, shownMs }`,
+// server/answerLog.js reads it at the finish).
+addColumnIfMissing('mock_part_scores', 'timing', 'TEXT');
 // The real exam, described once per course: taken on screen (1) or on paper
 // (0), NULL when not described; for an on-screen exam its length, minutes and
 // the right answers it takes to pass. The date stays the course's deadline.
@@ -2977,6 +2980,47 @@ db.exec(`
     report TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_instrument_checks_instrument ON instrument_checks(instrument_id, id);
+`);
+
+// Every answer as the learner gave it (server/answerLog.js): one row per
+// answer, written in the transaction of the evidence it explains, on every
+// surface that writes evidence. History, synced by uuid (the loop below gives
+// it its trigger). (surface, attempt_id, answer_index) names an answer, so a
+// replayed submit writes nothing. `evidence_id` and `instrument_id` are plain
+// columns: a report deletes an evidence row it empties and its Undo puts it
+// back under the same id, and instruments are their own table. `voided_at` is
+// set and cleared only by a report and its Undo. `help`: 0 none, 1 Explain
+// first. `day` is the learner's day (studyToday). Surfaces and verdicts are
+// checked by the writer, not by a CHECK, so a new surface needs no rebuild.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS answer_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT,
+    surface TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    answer_index INTEGER NOT NULL DEFAULT 0,
+    node_id INTEGER REFERENCES nodes(id) ON DELETE CASCADE,
+    item_ref TEXT,
+    knobs TEXT,
+    format TEXT,
+    response TEXT,
+    truncated INTEGER NOT NULL DEFAULT 0,
+    verdict TEXT NOT NULL,
+    measures TEXT,
+    latency_ms INTEGER,
+    shown_ms INTEGER,
+    confidence REAL,
+    help INTEGER NOT NULL DEFAULT 0,
+    instrument_id INTEGER,
+    facets TEXT,
+    evidence_id INTEGER,
+    voided_at TEXT,
+    day TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (${NOW_ISO}),
+    UNIQUE (surface, attempt_id, answer_index)
+  );
+  CREATE INDEX IF NOT EXISTS idx_answer_log_node ON answer_log(node_id, id);
+  CREATE INDEX IF NOT EXISTS idx_answer_log_item ON answer_log(item_ref);
 `);
 
 // A portable uuid on every synced table (server/syncTables.js), after the
