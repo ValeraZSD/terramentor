@@ -50,7 +50,11 @@ export const BUILD_LIMITS = Object.freeze({
 
 const list = (xs) => xs.map((x) => `"${x}"`).join(', ');
 
-export const BUILD_GUIDE = `You build practice instruments for one topic of a learner's course. An instrument is a small JavaScript module the app runs to make practice: either items (a question, often a picture, and a key) or session briefs (a task the learner answers in words, graded against a rubric by a model). The harness runs your code in a sandbox, grades every answer itself with the app's own graders, and judges each instrument with six checks before a learner sees it. You decide what to build for this topic, how many instruments, and every knob, weight and measure.
+/** The tools' names as the guide says them: the app's own loop names them so; an outside agent's server another way. */
+export const GUIDE_TOOL_NAMES = Object.freeze({ write: 'write_draft', edit: 'edit_draft', run: 'run', render: 'render', check: 'check', submit: 'submit', finish: 'finish' });
+
+/** The guide a builder is given, with the tools named as `t` names them. */
+export const buildGuide = (t = GUIDE_TOOL_NAMES) => `You build practice instruments for one topic of a learner's course. An instrument is a small JavaScript module the app runs to make practice: either items (a question, often a picture, and a key) or session briefs (a task the learner answers in words, graded against a rubric by a model). The harness runs your code in a sandbox, grades every answer itself with the app's own graders, and judges each instrument with six checks before a learner sees it. You decide what to build for this topic, how many instruments, and every knob, weight and measure.
 
 WHAT A GOOD INSTRUMENT IS
 - It measures the skill the topic teaches, not a trick: an item that can be answered without the skill, or a picture whose answer shows in its text, measures nothing.
@@ -88,10 +92,12 @@ THE CHECKS (the harness owns them; you read their reports, fix and resubmit)
 4. Pictures in both themes: not blank or clipped, marks at ${CHECK.markContrast}:1 contrast and text at ${CHECK.textContrast}:1, text at least ${CHECK.minTextPx} px on the narrowest card (${CHECK.narrowCardPx} px wide), no overlapping text, every character in the font.
 5. A verifier, a model of another family than yours, answers ${MODEL_CHECK.items} items seeing exactly what the learner sees, graded with the tolerance widened to a tenth of the range; the mean and spread of its errors must match its own reading error, so a picture drawn a little off its key fails; then it answers the same items without the picture, and must not do better than guessing. For sessions it reads ${MODEL_CHECK.briefs} briefs and flags any that is ambiguous or cannot be done.
 6. Sessions: two graders of two families are scored against your held-out anchors and against anchors another family writes at stated levels; they must agree with the stated levels (weighted kappa ${MODEL_CHECK.kappa}), with each other, and with themselves when asked twice, and an answer that instructs the grader, ignores the task, says nothing at length or strings the rubric's words together must score low.
-Checks 1-4 cost nothing: run them as often as you like with check. submit runs all six and is allowed ${BUILD_LIMITS.submitsPerInstrument} times per instrument; every run draws fresh seeds.
+Checks 1-4 cost nothing: run them as often as you like with ${t.check}. ${t.submit} runs all six and is allowed ${BUILD_LIMITS.submitsPerInstrument} times per instrument; every run draws fresh seeds.
 
 HOW TO WORK
-Read the topic, decide what the learner must be able to do, and build the instruments that practise it. Write a draft (write_draft), try it (run, render: look at the pictures), check it, fix it (edit_draft), and submit it when checks 1-4 pass. When an instrument cannot pass after its submits, say why; never weaken an instrument to pass a check. Call finish with a short summary when you are done.`;
+Read the topic, decide what the learner must be able to do, and build the instruments that practise it. Write a draft (${t.write}), try it (${t.run}, ${t.render}: look at the pictures), check it, fix it (${t.edit}), and submit it when checks 1-4 pass. When an instrument cannot pass after its submits, say why; never weaken an instrument to pass a check. Call ${t.finish} with a short summary when you are done.`;
+
+export const BUILD_GUIDE = buildGuide();
 
 const tool = (name, description, properties = {}, required = []) => ({
     type: 'function',
@@ -228,25 +234,17 @@ export async function builderModel({ vision = visionAvailability } = {}) {
 }
 
 /**
- * Build instruments for one topic. Resolves to { status: 'finished' |
- * 'stopped', reason?, message?, summary?, model, rounds, instruments,
- * usage }; never throws for a stop it can explain. `caps` overrides
- * BUILD_LIMITS' rounds and tokens. `deps` replaces the runner and the checks'
- * model calls (the gates).
+ * One build's drafts, its saved instruments and the tools that work on them,
+ * for whoever drives the tools: the app's own loop (buildInstruments) or an
+ * outside agent through the MCP server (server/agentBuilds.js), so both run
+ * the same code, the same checks and the same saves. `builder` is who builds:
+ * the settings the loop runs on, or the { provider, model } an outside agent
+ * named; the checks keep to another family than its model. `builtBy` is what
+ * each saved instrument names as its builder. `deps` as for
+ * buildInstruments, and `chain` for the Checks job's list.
  */
-export async function buildInstruments({ projectId, nodeId, signal, emit = () => {}, caps = {}, deps = {} }) {
-    const limits = { ...BUILD_LIMITS, ...caps };
-    const tally = deps.tally ?? usageTally();
+export function buildSession({ projectId, nodeId, builder: start, builtBy = start.model, limits = BUILD_LIMITS, tally = usageTally(), signal, emit = () => {}, deps = {} }) {
     const run = { check: deps.check ?? checkInstrument, make: deps.make ?? makeItems, render: deps.render ?? renderItems };
-    // A build cancelled before or while its model is picked is cancelled,
-    // whatever the pick would have said.
-    const cancelledEarly = () => ({ status: 'stopped', reason: 'cancelled', message: 'The build was cancelled.', cancelled: true, model: null, rounds: 0, instruments: [], usage: tally.byModel() });
-    if (signal?.aborted) return cancelledEarly();
-    const picked = await builderModel({ vision: deps.vision });
-    if (signal?.aborted) return cancelledEarly();
-    if (picked.refusal) return { status: 'stopped', reason: 'model', message: picked.refusal, model: null, rounds: 0, instruments: [], usage: tally.byModel() };
-    const start = picked.settings;
-    const pin = (chain) => chain.filter((s) => entryKey(s) === entryKey(start));
     const drafts = new Map();
     const saved = [];
     // Submits per saved instrument, whichever draft name carried them.
@@ -256,11 +254,6 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
     let summary = null;
 
     const topic = () => nodeContext(nodeId, { call: 'instrument.build', lessons: true }).text;
-    const msgs = [
-        { role: 'system', content: BUILD_GUIDE },
-        { role: 'user', content: `Build the practice for this topic.\n\n${topic()}` },
-    ];
-
     const draftOf = (name) => {
         const d = drafts.get(String(name ?? ''));
         if (!d) throw failure(null, `No draft is named ${JSON.stringify(name)}. Drafts: ${[...drafts.keys()].join(', ') || 'none yet'}.`);
@@ -269,7 +262,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
     const instrumentOf = (d) => ({ kind: d.kind, manifest: d.manifest, code: d.code });
     const versionOf = (d) => { try { return instrumentVersion(instrumentOf(d)); } catch { return null; } };
     const saveDraft = (d) => {
-        const row = saveInstrument(db, { projectId, nodeId, kind: d.kind, manifest: d.manifest, code: d.code, builtBy: start.model, instrumentUuid: d.uuid });
+        const row = saveInstrument(db, { projectId, nodeId, kind: d.kind, manifest: d.manifest, code: d.code, builtBy, instrumentUuid: d.uuid });
         d.uuid = row.instrument_uuid;
         d.savedVersion = row.version;
         return row;
@@ -304,7 +297,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
     }]));
     const modelChecks = async (d, free) => runModelChecks(instrumentOf(d), free, {
         builderModel: start.model,
-        chain: chainFor('checks'),
+        chain: deps.chain ?? chainFor('checks'),
         callers,
         render: (instr, reqs) => run.render(instr, reqs, { theme: 'light', widthPx: CHECK.widthPx }),
         make: run.make,
@@ -523,12 +516,78 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
         return { status: reason ? 'stopped' : 'finished', reason, message, summary, model: whoIs(start), rounds, instruments: saved, usage: tally.byModel(), ...(reason === 'cancelled' ? { cancelled: true } : {}) };
     };
 
+    /**
+     * Run one tool as the loop runs it: `raw` its arguments (JSON text or an
+     * object), `images` where render puts its pictures. Resolves to { result,
+     * finished }; throws only a stop that ends the build (`buildStop`) or a
+     * cancel.
+     */
+    const call = async (name, raw, images = []) => {
+        let finished = false;
+        let result;
+        const fn = Object.hasOwn(tools, name) ? tools[name] : null;
+        if (!fn) result = `No tool named ${JSON.stringify(name)}. Tools: ${Object.keys(tools).join(', ')}.`;
+        else {
+            let args;
+            try {
+                const parsed = typeof raw === 'string' && raw ? JSON.parse(raw) : raw;
+                args = parsed && typeof parsed === 'object' ? parsed : {};
+            } catch (e) { args = null; result = `The arguments were not JSON: ${e.message}`; }
+            if (args) {
+                try {
+                    result = await fn(args, images);
+                    if (name === 'finish') finished = true;
+                } catch (e) {
+                    if (signal?.aborted || e?.buildStop) throw e;
+                    // A machine that turns the free tools away (busy,
+                    // or a child that could not start) is counted with
+                    // the checks that could not run; the instrument's
+                    // own failures are tool results.
+                    if ((e?.busy || e?.notStarted) && ++checkFailures >= limits.checkFailures) {
+                        throw failure('checks', `The machine turned the runs away ${checkFailures} times in this build (last: ${e.message}). Its drafts are saved.`);
+                    }
+                    result = `That did not work: ${e?.message || e}`;
+                }
+            }
+        }
+        return { result, finished };
+    };
+
+    return { tools, call, stopWith, topic, round: () => ++rounds, get rounds() { return rounds; } };
+}
+
+/**
+ * Build instruments for one topic. Resolves to { status: 'finished' |
+ * 'stopped', reason?, message?, summary?, model, rounds, instruments,
+ * usage }; never throws for a stop it can explain. `caps` overrides
+ * BUILD_LIMITS' rounds and tokens. `deps` replaces the runner and the checks'
+ * model calls (the gates).
+ */
+export async function buildInstruments({ projectId, nodeId, signal, emit = () => {}, caps = {}, deps = {} }) {
+    const limits = { ...BUILD_LIMITS, ...caps };
+    const tally = deps.tally ?? usageTally();
+    // A build cancelled before or while its model is picked is cancelled,
+    // whatever the pick would have said.
+    const cancelledEarly = () => ({ status: 'stopped', reason: 'cancelled', message: 'The build was cancelled.', cancelled: true, model: null, rounds: 0, instruments: [], usage: tally.byModel() });
+    if (signal?.aborted) return cancelledEarly();
+    const picked = await builderModel({ vision: deps.vision });
+    if (signal?.aborted) return cancelledEarly();
+    if (picked.refusal) return { status: 'stopped', reason: 'model', message: picked.refusal, model: null, rounds: 0, instruments: [], usage: tally.byModel() };
+    const start = picked.settings;
+    const pin = (chain) => chain.filter((s) => entryKey(s) === entryKey(start));
+    const session = buildSession({ projectId, nodeId, builder: start, limits, tally, signal, emit, deps });
+    const { stopWith } = session;
+    const msgs = [
+        { role: 'system', content: BUILD_GUIDE },
+        { role: 'user', content: `Build the practice for this topic.\n\n${session.topic()}` },
+    ];
+
     try {
         for (;;) {
             if (signal?.aborted) return stopWith('cancelled', 'The build was cancelled.');
-            if (rounds >= limits.rounds) return stopWith('rounds', `The build reached its cap of ${limits.rounds} rounds.`);
+            if (session.rounds >= limits.rounds) return stopWith('rounds', `The build reached its cap of ${limits.rounds} rounds.`);
             if (tally.total() >= limits.tokens) return stopWith('tokens', `The build reached its cap of ${limits.tokens} tokens.`);
-            rounds++;
+            const rounds = session.round();
             if (rounds === limits.rounds - 1) {
                 msgs.push({ role: 'user', content: 'Two rounds are left in this build: submit what is ready and call finish.' });
             }
@@ -574,32 +633,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             for (const c of calls) {
                 // A cancel during one tool starts none of the rest.
                 if (signal?.aborted) return stopWith('cancelled', 'The build was cancelled.');
-                let result;
-                const fn = Object.hasOwn(tools, c.name) ? tools[c.name] : null;
-                if (!fn) result = `No tool named ${JSON.stringify(c.name)}. Tools: ${Object.keys(tools).join(', ')}.`;
-                else {
-                    let args;
-                    try {
-                        const parsed = typeof c.arguments === 'string' && c.arguments ? JSON.parse(c.arguments) : c.arguments;
-                        args = parsed && typeof parsed === 'object' ? parsed : {};
-                    } catch (e) { args = null; result = `The arguments were not JSON: ${e.message}`; }
-                    if (args) {
-                        try {
-                            result = await fn(args, images);
-                            if (c.name === 'finish') finished = true;
-                        } catch (e) {
-                            if (signal?.aborted || e?.buildStop) throw e;
-                            // A machine that turns the free tools away (busy,
-                            // or a child that could not start) is counted with
-                            // the checks that could not run; the instrument's
-                            // own failures are tool results.
-                            if ((e?.busy || e?.notStarted) && ++checkFailures >= limits.checkFailures) {
-                                throw failure('checks', `The machine turned the runs away ${checkFailures} times in this build (last: ${e.message}). Its drafts are saved.`);
-                            }
-                            result = `That did not work: ${e?.message || e}`;
-                        }
-                    }
-                }
+                const { result, finished: ended } = await session.call(c.name, c.arguments, images);
+                if (ended) finished = true;
                 msgs.push({ role: 'tool', tool_call_id: c.id, content: String(result) });
             }
             if (images.length) {
@@ -625,6 +660,9 @@ export async function startInstrumentBuild({ projectId, nodeId, origin, caps }) 
     const tasks = await import('../tasks.js');
     const info = db.prepare('SELECT n.title, p.name AS projectName, p.color AS projectColor FROM live_nodes n JOIN live_projects p ON p.id = n.project_id WHERE n.id = ? AND n.project_id = ?').get(nodeId, projectId);
     if (!info) throw new Error('No such topic in this course.');
+    // One build per topic: an outside agent's (server/agentBuilds.js) holds it too.
+    const { agentBuildOpenOn } = await import('../agentBuilds.js');
+    if (agentBuildOpenOn(nodeId)) throw new Error('An outside agent is building the practice for this topic right now; start this build when it ends.');
     const { task } = tasks.createTask({
         kind: 'instruments',
         label: info.title,
