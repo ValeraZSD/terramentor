@@ -56,7 +56,7 @@ process.once('exit', () => rmSync(scratch, { recursive: true, force: true }));
 console.log('1. the model: operations, widths, pieces, the picture\'s frame, who may draw');
 const modelFile = await bundleTs('src/utils/drawing.ts', scratch, {
     what: 'drawing model',
-    needs: ['commit', 'undo', 'redo', 'isBlank', 'shownStrokes', 'widthAt', 'smoothPressure', 'strokeSegments', 'inkBounds', 'exportRect', 'exportScale', 'paperLines', 'mayDraw', 'isEraserEnd', 'drawingFileName'],
+    needs: ['commit', 'undo', 'redo', 'isBlank', 'anyInk', 'shownStrokes', 'widthAt', 'smoothPressure', 'strokeSegments', 'inkBounds', 'exportRect', 'exportScale', 'paperLines', 'mayDraw', 'isEraserEnd', 'drawingFileName'],
 });
 if (!modelFile) process.exit(0);
 const M = typeof modelFile === 'string' ? await import(pathToFileURL(modelFile).href) : modelFile;
@@ -83,6 +83,8 @@ const eraser = points => ({ kind: 'stroke', stroke: { tool: 'eraser', ink: 'ink'
     ok('an eraser stroke over a line is added', rubbed.done.length === 3 && rubbed.done[2].stroke.tool === 'eraser');
     ok('a stroke with no points is not added', M.commit(h, pen([])) === h);
     ok('an eraser stroke alone leaves the board blank (nothing to send)', M.isBlank([eraser(pts([1, 1], [2, 2]))]) && !M.isBlank(h.done));
+    ok('pixels hold ink when one is clearly drawn; a faint fringe a rubbed-out line leaves is not ink',
+        M.anyInk(new Uint8Array([0, 0, 0, 0, 30, 41, 59, 200])) && !M.anyInk(new Uint8Array([0, 0, 0, 0, 30, 41, 59, 20])) && !M.anyInk(new Uint8Array(0)));
     ok('undo and redo of nothing change nothing', M.undo(M.EMPTY_HISTORY) === M.EMPTY_HISTORY && M.redo(h) === h);
 }
 
@@ -190,6 +192,7 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     // A canvas that records what is drawn on it. `log` is every call, in order,
     // with the state it was made in.
     const canvases = [];
+    const pixels = { ink: true, reads: [] };
     window.HTMLCanvasElement.prototype.getContext = function getContext(kind) {
         if (kind !== '2d') return null;
         if (this.__ctx) return this.__ctx;
@@ -201,6 +204,13 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
         const ctx = { canvas };
         for (const k of Object.keys(state)) Object.defineProperty(ctx, k, { get: () => state[k], set: v => { state[k] = v; } });
         for (const m of ['setTransform', 'fillRect', 'beginPath', 'moveTo', 'lineTo', 'quadraticCurveTo', 'arc', 'fill', 'stroke', 'drawImage', 'clearRect']) ctx[m] = record(m);
+        // No pixels here: a read answers as `pixels.ink` says (one opaque pixel, or none).
+        ctx.getImageData = (x, y, w, h) => {
+            pixels.reads.push({ canvas, x, y, w, h });
+            const data = new Uint8ClampedArray(w * h * 4);
+            if (pixels.ink && data.length) data[3] = 255;
+            return { data, width: w, height: h };
+        };
         canvas.__log = log;
         this.__ctx = ctx;
         return ctx;
@@ -355,6 +365,7 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     }
 
     // The eraser.
+    const readsBeforeEraser = pixels.reads.length;
     const eraserRadio = [...dialog().querySelectorAll('[role="radio"]')].find(r => r.textContent.includes('Eraser'));
     await click(eraserRadio);
     ok('the eraser is chosen from the same row as the pens', eraserRadio?.getAttribute('aria-checked') === 'true');
@@ -364,6 +375,20 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     const erased = strokes().slice(preErase).filter(e => e.name === 'stroke');
     ok('the eraser rubs out ink (destination-out), 24 wide', erased.length > 0 && erased.every(e => e.globalCompositeOperation === 'destination-out' && e.lineWidth === 24), JSON.stringify(erased[0]));
     ok('it draws on the ink canvas only: the paper\'s lines are never rubbed out', (dialog().querySelector('canvas[aria-hidden="true"]').__log ?? []).every(e => e.globalCompositeOperation === 'source-over'));
+    // Rubbed out to nothing: the pixels decide, since every pen line is still in the history.
+    const inkReads = pixels.reads.slice(readsBeforeEraser);
+    ok('after the eraser the board reads its ink pixels, inside the pen lines\' box, once',
+        inkReads.length === 1 && inkReads[0].canvas === ink() && inkReads[0].w > 0 && inkReads[0].w < ink().width, JSON.stringify(inkReads.map(r => [r.x, r.y, r.w, r.h])));
+    ok('with ink left after the eraser, the hand-on button stays on', !button('Add to message').disabled);
+    pixels.ink = false;
+    await click(button('Undo'));
+    ok('a board with no eraser stroke on it reads no pixels', pixels.reads.length === readsBeforeEraser + 1);
+    await click(button('Redo'));
+    ok('every pen line rubbed out: nothing to send, the hand-on button is off', button('Add to message').disabled && button('Add to message').title === 'Draw something first', button('Add to message').title);
+    pixels.ink = true;
+    await click(button('Undo'));
+    await click(button('Redo'));
+    ok('ink back on the canvas turns it on again', !button('Add to message').disabled);
     await click([...dialog().querySelectorAll('[role="radio"]')].find(r => r.textContent.includes('Blue pen')));
 
     // Undo and redo, by button and by key.
@@ -379,6 +404,11 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     await key('z', { ctrlKey: true });
     await key('z', { ctrlKey: true, shiftKey: true });
     ok('Ctrl+Shift+Z redoes too', button('Redo').disabled);
+    // On a Russian layout the key printed Z types я and Y types н: the physical key decides.
+    await key('я', { ctrlKey: true, code: 'KeyZ' });
+    ok('Ctrl+Z undoes on a layout with no Latin letters', !button('Redo').disabled);
+    await key('н', { ctrlKey: true, code: 'KeyY' });
+    ok('Ctrl+Y redoes there too', button('Redo').disabled);
     ok('the keys name themselves on the buttons for a mouse user', /\(Ctrl\+?\s?Z\)|\(⌘Z\)/.test(button('Undo').getAttribute('aria-label')), button('Undo').getAttribute('aria-label'));
 
     // Clear, then undo it.

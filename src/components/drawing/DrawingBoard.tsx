@@ -11,8 +11,9 @@ import { useTapGuard } from '../../hooks/useTapGuard';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { isAppleOS, modShortcut, usePhysicalKeyboard } from '../../utils/platform';
+import { shortcutLetter } from '../../utils/escapeKey';
 import {
-    EMPTY_HISTORY, ERASER_WIDTH, INKS, PAPERS, commit, drawingFileName, exportRect, exportScale, inkBounds,
+    EMPTY_HISTORY, ERASER_WIDTH, INKS, PAPERS, anyInk, commit, drawingFileName, exportRect, exportScale, inkBounds,
     isBlank, isEraserEnd, mayDraw, paperLines, redo, shownStrokes, smoothPressure, strokeSegments, undo,
     type BoardHistory, type BoardOp, type Box, type Ink, type Paper, type Stroke,
 } from '../../utils/drawing';
@@ -121,6 +122,25 @@ function paintInk(ctx: CanvasRenderingContext2D, done: readonly BoardOp[], colou
  * The ink is drawn on a layer of its own first, so the eraser takes out ink
  * and never the paper's lines.
  */
+/** Whether the ink canvas still shows a pen line after an eraser went over the
+ *  board: its pixels read inside the pen lines' box. A canvas that cannot be
+ *  read counts as inked, so the hand-on is never turned off by mistake. */
+function inkLeft(canvas: HTMLCanvasElement, done: readonly BoardOp[], cssWidth: number): boolean {
+    const box = inkBounds(done);
+    if (!box) return false;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || typeof ctx.getImageData !== 'function' || !cssWidth) return true;
+    const s = canvas.width / cssWidth;
+    const x0 = Math.max(0, Math.floor(box.x0 * s)), y0 = Math.max(0, Math.floor(box.y0 * s));
+    const x1 = Math.min(canvas.width, Math.ceil(box.x1 * s)), y1 = Math.min(canvas.height, Math.ceil(box.y1 * s));
+    if (x1 <= x0 || y1 <= y0) return false;
+    try {
+        return anyInk(ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data);
+    } catch {
+        return true;
+    }
+}
+
 async function pictureOf(done: readonly BoardOp[], paper: Paper, board: { w: number; h: number }): Promise<Blob | null> {
     const bounds = inkBounds(done);
     if (!bounds) return null;
@@ -262,6 +282,16 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         if (l) l.drawn = paintStroke(ctx, l.stroke, colours, false);
     }, [size, history, colours, themeKey]);
 
+    // Every pen line can be rubbed out, and then there is nothing to send. The
+    // pixels are read only when an eraser stroke is on the board, after the
+    // ink above has been drawn (or was already on the canvas, drawn live).
+    const [wiped, setWiped] = useState(false);
+    useEffect(() => {
+        const canvas = inkRef.current;
+        const erased = shownStrokes(history.done).some(s => s.tool === 'eraser');
+        setWiped(!!canvas && erased && !inkLeft(canvas, history.done, size.w));
+    }, [history, size]);
+
     // Drawing. Native listeners on the canvas: the samples a fast stylus sends
     // between two frames (`getCoalescedEvents`), and `preventDefault` on a
     // touch so the page neither scrolls nor zooms under the pen.
@@ -354,7 +384,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         };
     }, [apply]);
 
-    const blank = isBlank(history.done);
+    const blank = isBlank(history.done) || wiped;
     const empty = shownStrokes(history.done).length === 0;
     const doUndo = useCallback(() => { if (!live.current) apply(undo(historyRef.current)); }, [apply]);
     const doRedo = useCallback(() => { if (!live.current) apply(redo(historyRef.current)); }, [apply]);
@@ -368,7 +398,8 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
             const active = document.activeElement;
             // A menu or another dialog over the board keeps its own keys.
             if (!dialog || (active && active !== document.body && !dialog.contains(active))) return;
-            const key = e.key.toLowerCase();
+            // The physical key on a layout with no Latin letters: Ctrl+Z types я on a Russian one.
+            const key = shortcutLetter(e);
             if (key === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); }
             else if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); doRedo(); }
         };

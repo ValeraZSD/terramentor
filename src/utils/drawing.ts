@@ -61,6 +61,14 @@ export function isBlank(done: readonly BoardOp[]): boolean {
     return !shownStrokes(done).some(s => s.tool === 'pen');
 }
 
+/** Whether pixels (RGBA) still hold ink once an eraser has been over them: an
+ *  alpha above `floor` anywhere. A line rubbed out leaves at most a faint
+ *  anti-aliased fringe, which is not ink. */
+export function anyInk(rgba: ArrayLike<number>, floor = 24): boolean {
+    for (let i = 3; i < rgba.length; i += 4) if (rgba[i] > floor) return true;
+    return false;
+}
+
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 
 /** The box a stroke covers, its line's half-width included. */
