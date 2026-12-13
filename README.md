@@ -26,6 +26,8 @@ and writes every lesson, diagram and question. Terramentor plans the course agai
 deadline, asks you to prove each topic rather than tick it off, and brings back what you are
 starting to forget. The app is free and has no account. The model is paid per use under your
 own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
+Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
+[pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.
 
 ![From an empty library to a marked answer: a short course on standing waves is drafted, the assistant draws an animated standing wave, a lesson opens, and a question is answered.](docs/screenshots/hero.webp)
 
@@ -39,8 +41,13 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 >
 > *Wieger Jacobs, software developer, learning Korean and x86 assembly with Terramentor*
 
-Terramentor aims for a [stable release](https://github.com/ValeraZSD/terramentor/releases)
-every week, with nightly builds in between and fixes for what the learners who use it report.
+Terramentor has been in development since March 2026 and open source since September 2026. It
+is a whole learning system built around today's AI models, on methods with strong research
+records: testing yourself, feedback on every answer and reviews spaced out over time. The goal is
+the best possible affordable way to study and learn, staying open source and built with the
+security and privacy of your data in mind. It aims for a
+[stable release](https://github.com/ValeraZSD/terramentor/releases) every week, with nightly
+builds in between and fixes for what the learners who use it report.
 
 ## How it works, and why
 
