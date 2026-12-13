@@ -77,7 +77,7 @@ try {
     // for a host that draws views).
     const tools = (await rpc('tools/list')).tools || [];
     const names = tools.map((t) => t.name);
-    const missing = ['project_state', 'get_due', 'record_claim', 'mastery_check', 'review_cards', 'check_submit', 'review_rate']
+    const missing = ['project_state', 'get_due', 'record_claim', 'mastery_check', 'review_cards', 'check_submit', 'review_rate', 'build_start', 'build_submit']
         .filter((n) => !names.includes(n));
     if (missing.length) throw new Error(`tools/list lacks ${missing.join(', ')}`);
     const viewUri = tools.find((t) => t.name === 'mastery_check')?._meta?.ui?.resourceUri;

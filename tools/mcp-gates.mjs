@@ -269,6 +269,9 @@ const READ_TOOLS = ['project_state', 'find_in_library', 'get_due', 'topic_materi
 const PROPOSE_TOOLS = ['record_claim'];
 // Open a check or a review the learner takes in the host's window; plain text where a host draws no views.
 const VIEW_TOOLS = ['mastery_check', 'review_cards'];
+// Build practice instruments the app runs, checks and saves (tools/agent-build-gates.mjs drives them); the first five change nothing.
+const BUILD_LOOK_TOOLS = ['build_run', 'build_render', 'build_check', 'build_list', 'build_read'];
+const BUILD_TOOLS = [...BUILD_LOOK_TOOLS, 'build_start', 'build_write', 'build_edit', 'build_submit', 'build_finish'];
 // What the views call: listed only to a host that draws views, and to the view alone.
 const APP_TOOLS = ['check_questions', 'check_submit', 'check_complete', 'review_next', 'review_reveal', 'review_rate', 'review_undo'];
 
@@ -287,9 +290,9 @@ try {
     done();
 }
 const names = tools.map(t => t.name).sort();
-ok('the tools are exactly the v1 set and the two view tools', JSON.stringify(names) === JSON.stringify([...READ_TOOLS, ...PROPOSE_TOOLS, ...VIEW_TOOLS].sort()), names.join(', '));
+ok('the tools are exactly the v1 set, the two view tools and the build tools', JSON.stringify(names) === JSON.stringify([...READ_TOOLS, ...PROPOSE_TOOLS, ...VIEW_TOOLS, ...BUILD_TOOLS].sort()), names.join(', '));
 for (const t of tools) {
-    const readOnly = READ_TOOLS.includes(t.name);
+    const readOnly = READ_TOOLS.includes(t.name) || BUILD_LOOK_TOOLS.includes(t.name);
     ok(`${t.name} is marked ${readOnly ? 'read-only' : 'as a write'}`, t.annotations?.readOnlyHint === readOnly);
     ok(`${t.name} says what it is for and takes an object`, String(t.description || '').length > 40 && t.inputSchema?.type === 'object');
 }
