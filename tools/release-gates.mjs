@@ -969,6 +969,15 @@ ok('…but not as another line\'s version', r.status !== 0 && /not on main or on
 r = resolveAs('1.3.0', git(repo, 'rev-parse', 'main').stdout.trim());
 ok('resolve refuses a stable release with no release review, naming the file and the range',
     r.status !== 0 && /no release review \(\.github\/release-reviews\/1\.3\.0\.md\).*since v1\.1\.0/s.test(r.stderr), (r.stderr || '').trim());
+const resolvePushed = (tag, sha) => cli(['resolve'], repo, { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: tag, GITHUB_SHA: sha });
+r = resolvePushed('v1.2.0', pickedSha);
+ok('a stable tag pushed by hand on its release branch passes when the branch carries its review',
+    r.status === 0 && /publish=true/.test(r.stdout) && /channel=stable/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
+r = resolvePushed('v1.3.0', git(repo, 'rev-parse', 'main').stdout.trim());
+ok('…and one pushed on main with no review is refused like any other stable release',
+    r.status !== 0 && /no release review \(\.github\/release-reviews\/1\.3\.0\.md\)/.test(r.stderr), (r.stderr || '').trim());
+r = resolvePushed('v1.3.0-rc.1', git(repo, 'rev-parse', 'main').stdout.trim());
+ok('…while a prerelease tag needs none', r.status === 0 && /prerelease=true/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
 
 writeFileSync(fakeApi, JSON.stringify([]));
 r = promote(['--nightly', NIGHTLY_TAG]);
