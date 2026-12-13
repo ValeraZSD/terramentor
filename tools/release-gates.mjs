@@ -59,7 +59,7 @@ const {
     stampedPackage, releasePlan, releaseBody, draftProblems, NIGHTLY_GAP_MS, gatesPassed, lookUpGates, GATES_CHECKS,
     releaseBranch, namedNightly, workflowScripts, installerAsset,
 } = await import('./lib/releaseChannel.mjs');
-const { reviewCheck, namedFixes, areaOf, hotSpots, dependencyChanges, previousStableFor } = await import('./lib/releaseReview.mjs');
+const { reviewCheck, areaOf, hotSpots, dependencyChanges, previousStableFor } = await import('./lib/releaseReview.mjs');
 
 // ---------------------------------------------------------------------------
 // 1. Which version a nightly gets
@@ -217,7 +217,7 @@ const SWEPT = 'a'.repeat(40);
 const reviewText = (over = {}) => Object.entries({ version: '1.2.0', from: 'v1.1.0', swept: SWEPT, open: 'none', ...over })
     .map(([k, v]) => `${k}: ${v}`).join('\n');
 const reviewOk = { version: '1.2.0', at: 'abc1234', text: reviewText(), previousStable: '1.1.0', sweptIsCommit: true, sweptContained: true, unswept: [] };
-check('a review of everything since the last stable, with nothing after it, passes', reviewCheck(reviewOk), { from: 'v1.1.0', swept: SWEPT, late: [] });
+check('a review of everything since the last stable, with nothing after it, passes', reviewCheck(reviewOk), { from: 'v1.1.0', swept: SWEPT });
 check('the record reads with Windows line ends and a heading around it',
     reviewCheck({ ...reviewOk, text: `# Release review\r\n\r\n${reviewText().replace(/\n/g, '\r\n')}\r\n\r\n## What was read\r\n` }).from, 'v1.1.0');
 throwsWith('no record at all: refused, naming the file and how to make one',
@@ -235,15 +235,10 @@ check('the first stable release is reviewed from the first commit ("from: none")
 throwsWith('a short or missing swept commit: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ swept: 'abc1234' }) }), /40 hex/);
 throwsWith('a swept commit that is not in the repository: refused', () => reviewCheck({ ...reviewOk, sweptIsCommit: false }), /not a commit in this repository/);
 throwsWith('a swept commit the release does not contain: refused', () => reviewCheck({ ...reviewOk, sweptContained: false }), /does not contain it/);
-throwsWith('commits after the review that do not edit its record: refused, each named',
-    () => reviewCheck({ ...reviewOk, unswept: [{ sha: 'b'.repeat(40), subject: 'Late feature' }, { sha: 'c'.repeat(40), subject: 'Late fix' }] }),
-    /2 commits after the reviewed aaaaaaa were never reviewed: bbbbbbb Late feature; ccccccc Late fix/);
+throwsWith('commits after the review that change more than its record: refused, each named with its files',
+    () => reviewCheck({ ...reviewOk, unswept: [{ sha: 'b'.repeat(40), subject: 'Late feature', files: ['server/x.js'] }, { sha: 'c'.repeat(40), subject: 'Late fix', files: ['a', 'b', 'c', 'd'] }] }),
+    /2 commits after the reviewed aaaaaaa were never reviewed: bbbbbbb Late feature \(server\/x\.js\); ccccccc Late fix \(a, b, c, \.\.\.\).*only \.github\/release-reviews\/1\.2\.0\.md itself may change/s);
 throwsWith('an open finding: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ open: '2 (see below)' }) }), /open: 2 \(see below\)/);
-throwsWith('a file changed after the review that the record does not name: refused, by name',
-    () => reviewCheck({ ...reviewOk, unnamed: ['server/x.js'] }), /1 file changed after the reviewed aaaaaaa is not named.*server\/x\.js/);
-check('a fix counts as named only under "## Found and fixed": a file the record merely mentions elsewhere does not',
-    [...namedFixes(`${reviewText()}\n\n## What was read\n\n\`server/app.js\`, from the pack\n\n## Found and fixed\n\n- \`server/a.js\` and \`src/b.ts\`: fixed\n\n## Notes\n\n\`server/c.js\`\n`)],
-    ['server/a.js', 'src/b.ts']);
 check('only the lines above the first "## " section count: an example in the prose never does',
     reviewCheck({ ...reviewOk, text: `${reviewText()}\n\n## What was read\n\nversion: 9.9.9\nopen: 3\n` }).from, 'v1.1.0');
 throwsWith('the skeleton\'s unanswered open line: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ open: '(write "none" once every finding is fixed or answered)' }) }), /no finding left open/);
@@ -815,22 +810,19 @@ const commit = (msg, files2) => {
 };
 const oneSha = commit('one', { 'package.json': '{"version":"1.1.0"}\n', 'CHANGELOG.md': '## [1.1.0]\n\nx\n' });
 git(repo, 'tag', 'v1.1.0');
-// The release review (tools/lib/releaseReview.mjs) rides in the release
-// commit here: it read everything after v1.1.0, and every later commit on the
-// release branch edits it (the review's own pull request), so the promotions
-// below are judged on what they test, not refused for a missing review.
+// The release review (tools/lib/releaseReview.mjs): each commit the
+// promotions below build is the record's own commit, the record alone, having
+// read everything after v1.1.0 up to the commit before it. So they are judged
+// on what they test, not refused for a missing review.
 const REVIEW_FILE = '.github/release-reviews/1.2.0.md';
 mkdirSync(join(repo, '.github', 'release-reviews'), { recursive: true });
 let reviewEdits = 0;
-// Every file these commits change after the reviewed one is named in it.
-const NAMED = ['package.json', 'CHANGELOG.md', 'fix.txt', 'tools/release.mjs', '.github/workflows/release.yml', 'tools/smoke.sh']
-    .map((f) => `\`${f}\``).join(', ');
-const reviewed = (swept = oneSha, open = 'none') => ({
-    [REVIEW_FILE]: `# Release review, 1.2.0\n\nversion: 1.2.0\nfrom: v1.1.0\nswept: ${swept}\nopen: ${open}\n\n## Found and fixed\n\n${NAMED}\n\nedit ${++reviewEdits}\n`,
+const reviewed = (swept, open = 'none') => ({
+    [REVIEW_FILE]: `# Release review, 1.2.0\n\nversion: 1.2.0\nfrom: v1.1.0\nswept: ${swept}\nopen: ${open}\n\n## Found and fixed\n\nedit ${++reviewEdits}\n`,
 });
-const releaseSha = commit('release', {
-    'package.json': '{"version":"1.2.0"}\n', 'CHANGELOG.md': '## [1.2.0]\n\ny\n\n## [1.1.0]\n\nx\n', ...reviewed(),
-});
+const review = (subject = 'Release review') => commit(subject, reviewed(git(repo, 'rev-parse', 'HEAD').stdout.trim()));
+commit('release', { 'package.json': '{"version":"1.2.0"}\n', 'CHANGELOG.md': '## [1.2.0]\n\ny\n\n## [1.1.0]\n\nx\n' });
+const releaseSha = review();
 git(repo, 'tag', 'v1.2.0-nightly.20261008.1');
 // main has moved on to the NEXT release since: promoting must not read this.
 commit('next release', { 'package.json': '{"version":"1.3.0"}\n', 'CHANGELOG.md': '## [1.3.0]\n\nw\n\n## [1.2.0]\n\ny\n\n## [1.1.0]\n\nx\n' });
@@ -857,17 +849,16 @@ ok('promote fails closed when origin/main is not in the clone (never falls back 
 // nightly's commit, the fix on it. main has moved on meanwhile.
 git(repo, 'branch', 'release/1.2', releaseSha);
 git(repo, 'checkout', '-q', 'release/1.2');
-const fixSha = commit('Fix what 1.2.0 broke', { 'fix.txt': 'fixed\n', ...reviewed() });
+const fixSha = commit('Fix what 1.2.0 broke', { 'fix.txt': 'fixed\n' });
+const fixHead = review('Review the fix');
 git(repo, 'checkout', '-q', 'main');
 const summaryFile = join(scratch, 'summary.md');
 writeFileSync(summaryFile, '');
 r = promote(['--nightly', NIGHTLY_TAG], { GITHUB_STEP_SUMMARY: summaryFile });
 ok('with release/1.2, promote builds the branch\'s head, not the nightly\'s commit nor main\'s',
-    r.status === 0 && r.stdout.includes(`ref=${fixSha}`) && /version=1\.2\.0\n/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
+    r.status === 0 && r.stdout.includes(`ref=${fixHead}`) && /version=1\.2\.0\n/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
 ok('…and the run\'s summary lists what the branch adds after the nightly',
     readFileSync(summaryFile, 'utf8').includes(`\`${fixSha.slice(0, 7)}\` Fix what 1.2.0 broke`), readFileSync(summaryFile, 'utf8'));
-ok('…and, for the approver, every file that landed after the review, named as a fix in the record',
-    /after it only the record and the \d+ files it names as fixed: .*`fix\.txt`/.test(readFileSync(summaryFile, 'utf8')), readFileSync(summaryFile, 'utf8'));
 
 mkdirSync(join(repo, 'tools'), { recursive: true });
 commit('pipeline change', { 'tools/release.mjs': '// a newer CLI\n' });
@@ -876,7 +867,8 @@ ok('promote refuses when the release pipeline changed on main since the release 
     r.status !== 0 && /pipeline changed.*tools\/release\.mjs.*Cherry-pick that change onto release\/1\.2/s.test(r.stderr), (r.stderr || '').trim());
 git(repo, 'checkout', '-q', 'release/1.2');
 mkdirSync(join(repo, 'tools'), { recursive: true });
-const pickedSha = commit('pipeline change', { 'tools/release.mjs': '// a newer CLI\n', ...reviewed() });
+commit('pipeline change', { 'tools/release.mjs': '// a newer CLI\n' });
+const pickedSha = review();
 git(repo, 'checkout', '-q', 'main');
 r = promote(['--nightly', NIGHTLY_TAG]);
 ok('…and promotes once the branch carries it', r.status === 0 && r.stdout.includes(`ref=${pickedSha}`), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
@@ -887,7 +879,8 @@ const workflow = { '.github/workflows/release.yml': 'steps:\n  - run: bash tools
 commit('workflow', { ...workflow, 'tools/smoke.sh': 'echo new\n' });
 git(repo, 'checkout', '-q', 'release/1.2');
 mkdirSync(join(repo, '.github', 'workflows'), { recursive: true });
-const workflowPicked = commit('workflow', { ...workflow, 'tools/smoke.sh': 'echo old\n', ...reviewed() });
+commit('workflow', { ...workflow, 'tools/smoke.sh': 'echo old\n' });
+const workflowPicked = review();
 git(repo, 'checkout', '-q', 'main');
 writeFileSync(summaryFile, '');
 r = promote(['--nightly', NIGHTLY_TAG], { GITHUB_STEP_SUMMARY: summaryFile });
@@ -913,8 +906,8 @@ git(repo, 'checkout', '-q', 'release/1.2');
 const lateSha = commit('A late fix nobody reviewed', { 'late.txt': 'late\n' });
 git(repo, 'checkout', '-q', 'main');
 r = promote(['--nightly', NIGHTLY_TAG]);
-ok('a commit after the review that does not edit its record is refused, by name',
-    r.status !== 0 && /1 commit after the reviewed [0-9a-f]{7} was never reviewed: [0-9a-f]{7} A late fix nobody reviewed/.test(r.stderr), (r.stderr || '').trim());
+ok('a commit after the review that changes code is refused, by name and file',
+    r.status !== 0 && /1 commit after the reviewed [0-9a-f]{7} was never reviewed: [0-9a-f]{7} A late fix nobody reviewed \(late\.txt\)/.test(r.stderr), (r.stderr || '').trim());
 git(repo, 'checkout', '-q', 'release/1.2');
 const resweptSha = commit('Review the late fix', reviewed(lateSha));
 git(repo, 'checkout', '-q', 'main');
@@ -925,8 +918,22 @@ git(repo, 'checkout', '-q', 'release/1.2');
 commit('Review and a little more', { ...reviewed(lateSha), 'sneak.js': 'more\n' });
 git(repo, 'checkout', '-q', 'main');
 r = promote(['--nightly', NIGHTLY_TAG]);
-ok('a file changed after the review that the record does not name is refused, even in a commit that edits the record',
-    r.status !== 0 && /1 file changed after the reviewed [0-9a-f]{7} is not named in \.github\/release-reviews\/1\.2\.0\.md: sneak\.js/.test(r.stderr), (r.stderr || '').trim());
+ok('a commit that edits the record and changes anything else is refused too: the review\'s own pull request is the record alone',
+    r.status !== 0 && /1 commit after the reviewed [0-9a-f]{7} was never reviewed: [0-9a-f]{7} Review and a little more \(sneak\.js\)/.test(r.stderr), (r.stderr || '').trim());
+// A merge after the review brings in what it merges: refused, though it
+// changes no file of its own (a branch that only edits the record, merged).
+git(repo, 'branch', '-q', '-f', 'release/1.2', resweptSha);
+git(repo, 'checkout', '-q', '-b', 'side', resweptSha);
+commit('Side work', { 'side.txt': 'side\n' });
+git(repo, 'checkout', '-q', 'release/1.2');
+commit('Record edit', reviewed(lateSha));
+const mergedSide = git(repo, 'merge', '-q', '--no-ff', '--no-edit', 'side');
+git(repo, 'checkout', '-q', 'main');
+git(repo, 'branch', '-q', '-D', 'side');
+r = promote(['--nightly', NIGHTLY_TAG]);
+ok('a merge after the review is refused with what it brought in',
+    mergedSide.status === 0 && r.status !== 0 && /Side work \(side\.txt\)/.test(r.stderr) && /Merge branch 'side' into release\/1\.2 \(side\.txt\)/.test(r.stderr),
+    `${mergedSide.stderr}${r.stderr}`.trim());
 git(repo, 'branch', '-q', '-f', 'release/1.2', resweptSha);
 git(repo, 'checkout', '-q', 'release/1.2');
 commit('A finding still open', reviewed(lateSha, '1 finding'));

@@ -357,21 +357,20 @@ To cut a stable release:
    release pipeline, dependencies, the rest), the added lines to read first (a process
    started, HTML put into the page, a new route, an outbound call, SQL built from a template,
    a secret read) and the dependency changes. Give each area its own reviewer, people or
-   models, check every finding against the code, and fix what is real on `main` first, as in
-   step 5. Then `node tools/release-review.mjs record --version X.Y.Z --to <that commit>`
-   starts `.github/release-reviews/X.Y.Z.md`: say what was read, how, and what was fixed, and
-   set `open: none`. The review starts at the stable release just below this one by version,
-   even when that release was cut on its own branch. The record is **the release's last pull
-   request**, squash-merged against `release/X.Y` (start it at the nightly from step 4 if there
-   is none yet), holding the record and the cherry-picked fixes, each fixed file named in
-   backticks under the record's `## Found and fixed`, and nothing else. A problem left unfixed
-   goes to a private security advisory, never into the record, which is public. The stable
-   run refuses a release with no record, a record that starts anywhere but the last stable
-   release, one with a finding still open, any commit after the reviewed one that does not
-   edit the record, and any file changed after it that `## Found and fixed` does not name;
-   its summary lists every file that landed after the review, for the approver.
-   `node tools/release-review.mjs check --version X.Y.Z --at <commit>`
-   gives the same answer before you start it.
+   models, check every finding against the code, and fix what is real on `main` first, then
+   bring each fix to `release/X.Y` in its own pull request, as in step 5 (start the branch at
+   the nightly from step 4 if there is none yet). Read the fixes too, then
+   `node tools/release-review.mjs record --version X.Y.Z --to <the branch's head>` starts
+   `.github/release-reviews/X.Y.Z.md`: say what was read, how, and what was fixed, and set
+   `open: none`. The review starts at the stable release just below this one by version, even
+   when that release was cut on its own branch. The record is **the release's last pull
+   request**, squash-merged against `release/X.Y`, and it changes the record alone. A problem
+   left unfixed goes to a private security advisory, never into the record, which is public.
+   The stable run refuses a release with no record, a record that starts anywhere but the last
+   stable release, one with a finding still open, and any commit after the reviewed one that
+   changes anything but the record, a merge included; it names each such commit and its
+   files. `node tools/release-review.mjs check --version X.Y.Z --at <commit>` gives the same
+   answer before you start it.
 7. Run **Nightly** by hand with **stable**, and the tag from step 4 in **nightly**. It
    releases that nightly's commit, or the head of `release/X.Y` when that branch exists (the
    branch has to contain the nightly), never `main`'s head and never whichever nightly is
