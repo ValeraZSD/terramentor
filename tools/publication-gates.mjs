@@ -155,6 +155,8 @@ const rules = [
         // screen holds the same line in welcome-copy-gates.mjs.
         re: /\b(?:start(?:ing|ed)|beginning|about|likely) to forget\b|\bbefore (?:you|they) (?:would )?forget\b|\b(?:you|they)(?: are|['’]re) forgetting\b|\bwhat (?:you|they)(?: have|['’]ve)? forgot/i,
         files: /\.(md|ya?ml)$|^src\/locales\/en\.json$|^server\/ai\.js$/,
+        // Prose is hard-wrapped, so "starting\nto forget" must match too.
+        acrossLines: true,
         // Release notes are history and quote what a release said.
         allow: [/^CHANGELOG\.md$/],
         why: 'Say it plainly and positively: "makes sure you remember what you learn". No memory metaphor either ("keeps", "sticks").',
@@ -221,6 +223,12 @@ for (const file of tracked) {
         if (file === 'tools/publication-gates.mjs') continue;
         lines.forEach((line, i) => {
             if (rule.re.test(line)) findings.push({ file, line: i + 1, rule, text: line.trim() });
+            // A phrase wrapped onto the next line: the pair is read as one,
+            // unless the next line holds the whole match itself (it is reported there).
+            else if (rule.acrossLines && i + 1 < lines.length && !rule.re.test(lines[i + 1])
+                && rule.re.test(`${line} ${lines[i + 1].trim()}`)) {
+                findings.push({ file, line: i + 1, rule, text: `${line.trim()} ${lines[i + 1].trim()}` });
+            }
         });
     }
 }
