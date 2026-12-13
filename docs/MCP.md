@@ -141,7 +141,9 @@ them. Ask the agent to "build practice for" a topic.
 - **Checks 5 and 6 run on Terramentor's own connection**, the model chosen under Settings → AI
   & Models → Which model does each job → Checking answers: a ChatGPT sign-in, a local model or
   an API key, under the app's own token caps. They take a model of another family than the one
-  the agent says it is: a Claude agent is checked by GPT or Gemini, say. With no model
+  the agent says it is: a Claude agent is checked by GPT or Gemini, say. When the only model
+  there is of the agent's own family, the checks run on it and each report says "checked by the
+  same family". With no model
   connected, `build_submit` runs checks 1-4, says what it needs, and does not count.
 - **Each instrument names the model that built it**, as the agent named itself, marked as
   self-reported.

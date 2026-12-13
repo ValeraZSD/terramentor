@@ -305,6 +305,17 @@ export function buildSession({ projectId, nodeId, builder: start, builtBy = star
         cached: d.reports,
     });
 
+    // A draft is never larger than an instrument may be (contract LIMITS):
+    // the build saves its drafts as it ends.
+    const sizeRefusal = (manifest, code) => {
+        if (Buffer.byteLength(String(code ?? ''), 'utf8') > LIMITS.codeBytes) return `The code would be over ${LIMITS.codeBytes / 1024} KB; nothing was written.`;
+        let json = '';
+        // Too deep to measure: the save refuses it and says why (stopWith).
+        try { json = JSON.stringify(manifest) ?? ''; } catch { return null; }
+        if (Buffer.byteLength(json, 'utf8') > LIMITS.manifestBytes) return `The manifest would be over ${LIMITS.manifestBytes / 1024} KB; nothing was written.`;
+        return null;
+    };
+
     const tools = {
         async write_draft({ name, kind, manifest, code, instrument }) {
             const key = String(name ?? '').trim();
@@ -314,6 +325,8 @@ export function buildSession({ projectId, nodeId, builder: start, builtBy = star
             if (typeof m === 'string') {
                 try { m = JSON.parse(m); } catch (e) { return `The manifest is not JSON (${e.message}); nothing was written.`; }
             }
+            const tooBig = sizeRefusal(m, code);
+            if (tooBig && m && typeof m === 'object' && !Array.isArray(m)) return tooBig;
             if (!m || typeof m !== 'object' || Array.isArray(m)) {
                 return `The manifest is a JSON object; this one is ${m === null || m === undefined ? 'missing' : Array.isArray(m) ? 'a list' : `a ${typeof m}`}, so nothing was written.`;
             }
@@ -341,8 +354,14 @@ export function buildSession({ projectId, nodeId, builder: start, builtBy = star
                 let m;
                 try { m = JSON.parse(next); } catch (e) { return `The manifest would no longer be JSON: ${e.message}`; }
                 if (!m || typeof m !== 'object' || Array.isArray(m)) return 'The manifest would no longer be a JSON object; nothing was edited.';
+                const tooBig = sizeRefusal(m, d.code);
+                if (tooBig) return tooBig.replace('written', 'edited');
                 d.manifest = m;
-            } else d.code = next;
+            } else {
+                const tooBig = sizeRefusal(d.manifest, next);
+                if (tooBig) return tooBig.replace('written', 'edited');
+                d.code = next;
+            }
             d.passed = undefined;
             return `Draft ${d.name} edited.`;
         },

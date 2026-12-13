@@ -115,9 +115,11 @@ function checkersOf(ready, chain) {
     try { return (chain ?? chainFor('checks')).filter((s) => s?.model); } catch { return []; }
 }
 
+const NEEDS = 'Checks 5 and 6 need a model this app can call: the learner connects one in Terramentor → Settings → AI & Models (Continue with ChatGPT, a local model or an API key) and picks it under Which model does each job → Checking answers; one of another family than yours, or each report says "checked by the same family".';
+
 /** What checks 5 and 6 will run on, for a builder of `model`, worded for the agent. */
 function checkersText(model, ready, chain) {
-    const needs = 'Checks 5 and 6 need a model this app can call: the learner connects one in Terramentor → Settings → AI & Models (Continue with ChatGPT, a local model or an API key) and picks it under Which model does each job → Checking answers; one of another family than yours, or each report says "checked by the same family".';
+    const needs = NEEDS;
     const list = checkersOf(ready, chain);
     if (!list.length) return { ready: false, needs, text: `No model is connected to this app for checks 5 and 6, so build_submit stops after checks 1-4 and does not count. ${needs}` };
     const other = list.filter((s) => !sameFamily(s.model, model));
@@ -165,7 +167,8 @@ export async function startAgentBuild({ topic, model, client = null, deps = {} }
     const ready = deps.checkersReady ?? (() => jobReady('checks'));
     const checks = checkersText(who, ready, deps.chain);
     const token = randomBytes(24).toString('base64url');
-    builds.set(token, { token, nodeId: node.id, projectId: node.project_id, title: node.title, client: agent, model: who, session, controller, ready, chain: deps.chain, touched: Date.now(), pending: null, result: null });
+    // The build holds its topic only once its brief is made: a topic that
+    // cannot be read opens nothing.
     const text = [
         `A build is open on "${node.title}" (nodeId ${node.id}, course "${node.project_name}"). Your token: ${token}`,
         'Pass the token to every build_ tool. This app runs, draws and checks what you write, in its sandbox; you never run it yourself.',
@@ -178,6 +181,7 @@ export async function startAgentBuild({ topic, model, client = null, deps = {} }
         'THE TOPIC',
         session.topic(),
     ].join('\n');
+    builds.set(token, { token, nodeId: node.id, projectId: node.project_id, title: node.title, client: agent, model: who, session, controller, ready, chain: deps.chain, touched: Date.now(), pending: null, result: null });
     return { text, token, nodeId: node.id, projectId: node.project_id, title: node.title, checks: { ready: checks.ready } };
 }
 
@@ -190,7 +194,7 @@ function buildOf(token) {
             endings.delete(token);
             throw Object.assign(new AgentBuildError(410, last.text), { ending: last });
         }
-        throw new AgentBuildError(404, `No build is open with this token: it was finished, it ended after ${Math.round(AGENT_BUILD_LIMITS.idleMs / 60_000)} minutes without a call, or the app restarted. Open one with build_start; what was saved stays in the course (build_list shows it).`);
+        throw new AgentBuildError(404, `No build is open with this token: it was finished, it ended after ${Math.round(AGENT_BUILD_LIMITS.idleMs / 60_000)} minutes without a call, or the app restarted. Open one with build_start; what was saved stays in the course, and build_list in the new build shows it.`);
     }
     b.touched = Date.now();
     return b;
@@ -204,7 +208,7 @@ async function runTool(b, tool, args) {
         if (tool === 'submit' && !checkersOf(b.ready, b.chain).length) {
             // Checks 1-4 only: nothing saved, nothing counted.
             const { result } = await b.session.call('check', args, images);
-            text = `${result}\n\nThis submit stopped after checks 1-4 and does not count against the instrument: no model is connected for checks 5 and 6. ${checkersText(b.model, b.ready, b.chain).needs} Then submit again.`;
+            text = `${result}\n\nThis submit stopped after checks 1-4 and does not count against the instrument: no model was connected for checks 5 and 6 when it began. ${NEEDS} Then submit again.`;
         } else {
             const name = tool === 'read' && !args.name && !args.instrument ? 'read_topic' : TOOLS[tool];
             text = String((await b.session.call(name, args, images)).result);
@@ -244,9 +248,16 @@ export async function agentBuildTool(token, tool, args = {}, { waitMs = AGENT_BU
             return { text: `That call's arguments are over ${AGENT_BUILD_LIMITS.argsBytes / 1024} KB; a draft's code and its manifest are 256 KB each at most. Nothing was run.` };
         }
         key = `${tool}:${createHash('sha256').update(json).digest('hex')}`;
-    } catch { key = `${tool}:${randomBytes(8).toString('hex')}`; }
+    } catch (e) {
+        return { text: `That call's arguments could not be read (${String(e?.message || e).slice(0, 120)}). Nothing was run.` };
+    }
     let missed = '';
-    const say = (r) => (missed ? { ...r, text: `${missed}${r.text}` } : r);
+    let missedImages = [];
+    const say = (r) => {
+        if (!missed) return r;
+        const images = [...missedImages, ...(r.images ?? [])];
+        return { ...r, text: `${missed}${r.text}`, ...(images.length ? { images } : {}) };
+    };
     if (b.pending && b.pending.key !== key) {
         if (!b.pending.settled) {
             return {
@@ -260,11 +271,13 @@ export async function agentBuildTool(token, tool, args = {}, { waitMs = AGENT_BU
         b.pending = null;
         const said = was.error ? `That did not work: ${was.error?.message || was.error}` : String(was.value?.text ?? '');
         missed = `Your earlier build_${was.tool} finished before this call; its answer, which you had not read:\n${said}\n\n---\n\n`;
+        missedImages = was.value?.images ?? [];
     }
     if (!b.pending) {
+        // Past the cap nothing more runs; finish saves the drafts (or the
+        // idle sweep does). A look never ends the build, so it never writes.
         if (b.session.rounds >= AGENT_BUILD_LIMITS.calls) {
-            const result = end(b, 'rounds', `The build reached its cap of ${AGENT_BUILD_LIMITS.calls} tool calls.`);
-            return say({ text: `${result.message} Its drafts are saved; open a new build to go on.`, ended: true, result });
+            return say({ text: `The build reached its cap of ${AGENT_BUILD_LIMITS.calls} tool calls; nothing more runs in it. Call build_finish to save its drafts, then open a new build to go on.` });
         }
         b.session.round();
         const p = { key, tool, started: Date.now(), settled: false };

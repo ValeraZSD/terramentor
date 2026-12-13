@@ -200,7 +200,8 @@ const drawn = await call('build_render', { token, name: 'ring', seed: 7 });
 const pngs = imagesOf(drawn);
 ok('build_render sends the light and the dark picture as PNGs', !isErr(drawn) && pngs.length === 2 && pngs.every((p) => p.mimeType === 'image/png' && Buffer.from(p.data, 'base64').subarray(1, 4).toString() === 'PNG'), `${pngs.length} images; ${textOf(drawn).slice(0, 200)}`);
 const checked = await call('build_check', { token, name: 'ring' });
-ok('build_check runs checks 1-4 and reports each', !isErr(checked) && /PASSED/.test(textOf(checked)) && /1\. /.test(textOf(checked)) && /4\. /.test(textOf(checked)), textOf(checked).slice(0, 400));
+const fourChecks = (t) => [1, 2, 3, 4].every((n) => new RegExp(`(^|\\n)${n}\\. `).test(t));
+ok('build_check runs checks 1-4 and reports each', !isErr(checked) && /: PASSED/.test(textOf(checked)) && !/NOT PASSED/.test(textOf(checked)) && fourChecks(textOf(checked)), textOf(checked).slice(0, 400));
 const listedDrafts = await call('build_list', { token });
 ok('build_list shows the draft', /draft ring item/.test(textOf(listedDrafts)), textOf(listedDrafts).slice(0, 300));
 const read = await call('build_read', { token, name: 'ring' });
@@ -235,7 +236,7 @@ ok('server/agentBuilds.js evaluates nothing itself: no vm, eval, Function or chi
 section('F. no model for checks 5 and 6');
 const submitted = await call('build_submit', { token, name: 'ring' });
 const subText = textOf(submitted);
-ok('submit runs checks 1-4 and shows their report', /1\. /.test(subText) && /4\. /.test(subText), subText.slice(0, 400));
+ok('submit runs checks 1-4 and shows their report', fourChecks(subText), subText.slice(0, 400));
 ok('…says checks 5 and 6 need a model and where to connect one', /5/.test(subText) && /Settings/.test(subText) && /model/i.test(subText), subText.slice(0, 400));
 ok('…and that the submit does not count', /not count/i.test(subText), subText.slice(0, 400));
 const verdicts = db.prepare('SELECT COUNT(*) AS n FROM instrument_checks').get().n;
@@ -355,6 +356,12 @@ const bad = await agentBuilds.agentBuildTool(emptyJob.token, 'edit', { name: 'ri
 ok('…and names only the code or the manifest', /"code" or "manifest"/.test(bad.text), bad.text);
 const huge = await agentBuilds.agentBuildTool(emptyJob.token, 'write', { name: 'huge', kind: 'item', manifest: CHART.manifest, code: 'x'.repeat(agentBuilds.AGENT_BUILD_LIMITS.argsBytes + 1) });
 ok('arguments over the size cap run nothing', /over/.test(huge.text) && !/written/.test(huge.text), huge.text);
+const big = await agentBuilds.agentBuildTool(emptyJob.token, 'write', { name: 'big', kind: 'item', manifest: CHART.manifest, code: 'x'.repeat(300 * 1024) });
+ok('a draft is never larger than an instrument may be', /over 256 KB/.test(big.text) && !/Draft big written/.test(big.text), big.text);
+let deep = {};
+for (let i = 0; i < 20_000; i++) deep = { a: deep };
+const nested = await agentBuilds.agentBuildTool(emptyJob.token, 'run', { name: 'ring', knobs: deep });
+ok('arguments too deep to read run nothing', /could not be read/.test(nested.text), nested.text.slice(0, 200));
 await agentBuilds.finishAgentBuild(emptyJob.token, '');
 
 // A build its own run ends (the checks failing to run, the cap on that):
