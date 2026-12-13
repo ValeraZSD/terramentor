@@ -573,7 +573,7 @@ section('4d. a placement answer the server does not save');
     await send();
     check('an answer that is not saved says why', m.host.textContent.includes('The server dropped the answer'), m.host.textContent.slice(0, 300));
     await send();
-    check('...and the message goes once the next try is saved', calls === 2 && !m.host.textContent.includes('The server dropped the answer'), m.host.textContent.slice(0, 300));
+    check('...and it is gone after the next try', calls === 2 && !m.host.textContent.includes('The server dropped the answer'), m.host.textContent.slice(0, 300));
     m.done();
 }
 
