@@ -185,8 +185,9 @@ export async function startAgentBuild({ topic, model, client = null, deps = {} }
     return { text, token, nodeId: node.id, projectId: node.project_id, title: node.title, checks: { ready: checks.ready } };
 }
 
+// No sweep here: the sweep saves idle builds' drafts, and a look (build_list,
+// build_read) never writes. The timer, a start and the app's lock check sweep.
 function buildOf(token) {
-    expireIdleBuilds();
     const b = typeof token === 'string' ? builds.get(token) : null;
     if (!b) {
         const last = typeof token === 'string' ? endings.get(token) : null;
