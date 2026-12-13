@@ -59,19 +59,6 @@ export function parseReview(text) {
     return fields;
 }
 
-/** The files the record names as fixed: each backticked name under its
- *  `## Found and fixed` section, and only there, so a file the record merely
- *  mentions (what was read, an example) never lets a late change through. */
-export function namedFixes(text) {
-    const named = new Set();
-    let fixes = false;
-    for (const line of String(text ?? '').split(/\r?\n/)) {
-        if (line.startsWith('## ')) fixes = /^## Found and fixed\s*$/i.test(line);
-        else if (fixes) for (const m of line.matchAll(/`([^`\s]+)`/g)) named.add(m[1]);
-    }
-    return named;
-}
-
 /**
  * Whether the stable release `version`, built from `at`, has its review.
  * Throws with a message for the person who pressed the button; returns
@@ -82,20 +69,18 @@ export function namedFixes(text) {
  * (`previousStableFor`: "1.9.0"), or null for the first. `sweptIsCommit` and `sweptContained`
  * say whether the record's `swept` names a commit here, and one the built
  * commit contains. `unswept` is every commit after `swept` up to the built one
- * that does not edit the record: `[{ sha, subject }]`. `unnamed` is every file
- * those commits change, other than the record, that the record does not name
- * under "Found and fixed" (`namedFixes`): what lands after the review is the
- * record and the fixes it names, nothing else. `late` is every file changed
- * after `swept` other than the record; it is returned so the approver sees it.
+ * that changes anything but the record: `[{ sha, subject, files }]`. After the
+ * review only the record itself may change: its fixes land first, in their own
+ * pull requests, and the review reads them too before `swept` moves past them.
  */
-export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, sweptContained, unswept = [], unnamed = [], late = [] }) {
+export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, sweptContained, unswept = [] }) {
     const path = reviewPath(version);
     const from = previousStable ? `v${previousStable}` : 'none';
     const since = previousStable ? `since v${previousStable}` : 'in it';
     if (text == null) {
         throw new Error(`${at} has no release review (${path}). A stable release waits until the code it adds ${since} `
             + 'has been read for security problems as a whole: run `node tools/release-review.mjs pack`, review what it lists, '
-            + 'and merge the record with its fixes as the release\'s last pull request. Then run this again.');
+            + 'land its fixes, and merge the record alone as the release\'s last pull request. Then run this again.');
     }
     const f = parseReview(text);
     if (f.version !== version) {
@@ -115,22 +100,17 @@ export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, 
     }
     if (unswept.length) {
         const n = unswept.length;
-        const list = unswept.slice(0, 3).map((c) => `${c.sha.slice(0, 7)} ${c.subject}`).join('; ');
+        const files = (c) => (c.files?.length ? ` (${c.files.slice(0, 3).join(', ')}${c.files.length > 3 ? ', ...' : ''})` : '');
+        const list = unswept.slice(0, 3).map((c) => `${c.sha.slice(0, 7)} ${c.subject}${files(c)}`).join('; ');
         throw new Error(`${n} commit${n === 1 ? '' : 's'} after the reviewed ${short} ${n === 1 ? 'was' : 'were'} never reviewed: `
-            + `${list}${n > 3 ? '; ...' : ''}. After the review, only its own pull request (the one that edits ${path}) may land. `
-            + 'Review these too, move "swept:" to the newest of them, then run this again.');
-    }
-    if (unnamed.length) {
-        const n = unnamed.length;
-        throw new Error(`${n} file${n === 1 ? '' : 's'} changed after the reviewed ${short} ${n === 1 ? 'is' : 'are'} not named in ${path}: `
-            + `${unnamed.slice(0, 5).join(', ')}${n > 5 ? ', ...' : ''}. After the review, only the record and the fixes it names may land: `
-            + 'name each fixed file in backticks under "Found and fixed", or review the change and move "swept:" past it.');
+            + `${list}${n > 3 ? '; ...' : ''}. After the review only ${path} itself may change, even in the review's own pull request: `
+            + 'land fixes first, review them too, move "swept:" to the newest of them, then run this again.');
     }
     if (String(f.open).toLowerCase() !== 'none') {
         throw new Error(`${path} says "open: ${f.open ?? ''}". A stable release ships with no finding left open: fix it, `
             + 'or, if it is not a real problem, say why in the record; then write "open: none".');
     }
-    return { from, swept: f.swept, late };
+    return { from, swept: f.swept };
 }
 
 /**
@@ -144,18 +124,24 @@ export function gatherReview({ git, gitOk, gitTry, built, version, tags }) {
     const { swept } = parseReview(text);
     const sweptIsCommit = SHA40.test(swept || '') && gitOk('cat-file', '-e', `${swept}^{commit}`);
     const sweptContained = sweptIsCommit && gitOk('merge-base', '--is-ancestor', swept, built);
-    let unswept = [], unnamed = [], late = [];
+    let unswept = [];
     if (sweptContained) {
-        const lines = (args) => (git(...args) || '').split('\n').filter(Boolean);
-        const touching = new Set(lines(['rev-list', `${swept}..${built}`, '--', reviewPath(version)]));
-        unswept = lines(['log', '--format=%H%x09%s', `${swept}..${built}`])
-            .map((l) => { const [sha, ...s] = l.split('\t'); return { sha, subject: s.join('\t') }; })
-            .filter((c) => !touching.has(c.sha));
-        const fixes = namedFixes(text);
-        late = lines(['diff', '--name-only', '--no-renames', swept, built]).filter((f) => f !== reviewPath(version));
-        unnamed = late.filter((f) => !fixes.has(f));
+        // Every commit after the reviewed one, with every path it changes: a
+        // merge against each of its parents (-m), a rename as both its paths.
+        // No history simplification: no pathspec, so no commit is left out.
+        const SEP = String.fromCharCode(1);
+        const out = git('log', '-m', '--no-renames', '--name-only', `--format=${SEP}%H%x09%s`, `${swept}..${built}`) || '';
+        const commits = new Map();
+        for (const block of out.split(SEP).filter((b) => b.trim())) {
+            const [head, ...paths] = block.split('\n');
+            const [sha, ...subject] = head.split('\t');
+            const c = commits.get(sha) || { sha, subject: subject.join('\t'), files: new Set() };
+            for (const p of paths) if (p.trim() && p.trim() !== reviewPath(version)) c.files.add(p.trim());
+            commits.set(sha, c);
+        }
+        unswept = [...commits.values()].filter((c) => c.files.size).map((c) => ({ ...c, files: [...c.files] }));
     }
-    return { version, at: built.slice(0, 7), text, previousStable, sweptIsCommit, sweptContained, unswept, unnamed, late };
+    return { version, at: built.slice(0, 7), text, previousStable, sweptIsCommit, sweptContained, unswept };
 }
 
 // ---------------------------------------------------------------------------

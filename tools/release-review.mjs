@@ -7,7 +7,7 @@
  *       the commits, every changed file under the area it is read in (most
  *       sensitive first), the added lines worth reading first, and the
  *       dependency changes. Writes DIR/pack.md and DIR/pack.json
- *       (default temp/release-review/<REF>). Reads git only.
+ *       (default temp/release-review/<REF's first 7 hex digits>). Reads git only.
  *
  *   node tools/release-review.mjs record --version X.Y.Z [--to REF]
  *       Writes the record's skeleton, .github/release-reviews/X.Y.Z.md, with
