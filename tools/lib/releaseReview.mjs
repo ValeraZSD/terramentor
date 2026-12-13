@@ -45,12 +45,14 @@ export function previousStableFor(tags, version) {
     return highestStable(tags.filter((t) => STABLE_TAG.test(t) && compareVersions(t.slice(1), version) < 0));
 }
 
-/** The four lines the pipeline reads; the first of each wins. */
+/** The four lines the pipeline reads, the first of each, above the first
+ *  `## ` section: an example in the prose below never counts. */
 export function parseReview(text) {
     const fields = {};
     let body = String(text ?? '');
     if (body.startsWith(BOM)) body = body.slice(1);
     for (const line of body.split(/\r?\n/)) {
+        if (line.startsWith('## ')) break;
         const m = /^(version|from|swept|open):\s*(.*?)\s*$/.exec(line);
         if (m && !(m[1] in fields)) fields[m[1]] = m[2];
     }
@@ -67,9 +69,12 @@ export function parseReview(text) {
  * (`previousStableFor`: "1.9.0"), or null for the first. `sweptIsCommit` and `sweptContained`
  * say whether the record's `swept` names a commit here, and one the built
  * commit contains. `unswept` is every commit after `swept` up to the built one
- * that does not edit the record: `[{ sha, subject }]`.
+ * that does not edit the record: `[{ sha, subject }]`. `unnamed` is every file
+ * those commits change, other than the record, that the record does not name
+ * in backticks: what lands after the review is the record and the fixes it
+ * names, nothing else.
  */
-export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, sweptContained, unswept = [] }) {
+export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, sweptContained, unswept = [], unnamed = [] }) {
     const path = reviewPath(version);
     const from = previousStable ? `v${previousStable}` : 'none';
     const since = previousStable ? `since v${previousStable}` : 'in it';
@@ -101,6 +106,12 @@ export function reviewCheck({ version, at, text, previousStable, sweptIsCommit, 
             + `${list}${n > 3 ? '; ...' : ''}. After the review, only its own pull request (the one that edits ${path}) may land. `
             + 'Review these too, move "swept:" to the newest of them, then run this again.');
     }
+    if (unnamed.length) {
+        const n = unnamed.length;
+        throw new Error(`${n} file${n === 1 ? '' : 's'} changed after the reviewed ${short} ${n === 1 ? 'is' : 'are'} not named in ${path}: `
+            + `${unnamed.slice(0, 5).join(', ')}${n > 5 ? ', ...' : ''}. After the review, only the record and the fixes it names may land: `
+            + 'name each fixed file in backticks under "Found and fixed", or review the change and move "swept:" past it.');
+    }
     if (String(f.open).toLowerCase() !== 'none') {
         throw new Error(`${path} says "open: ${f.open ?? ''}". A stable release ships with no finding left open: fix it, `
             + 'or, if it is not a real problem, say why in the record; then write "open: none".');
@@ -119,15 +130,17 @@ export function gatherReview({ git, gitOk, gitTry, built, version, tags }) {
     const { swept } = parseReview(text);
     const sweptIsCommit = SHA40.test(swept || '') && gitOk('cat-file', '-e', `${swept}^{commit}`);
     const sweptContained = sweptIsCommit && gitOk('merge-base', '--is-ancestor', swept, built);
-    let unswept = [];
+    let unswept = [], unnamed = [];
     if (sweptContained) {
         const lines = (args) => (git(...args) || '').split('\n').filter(Boolean);
         const touching = new Set(lines(['rev-list', `${swept}..${built}`, '--', reviewPath(version)]));
         unswept = lines(['log', '--format=%H%x09%s', `${swept}..${built}`])
             .map((l) => { const [sha, ...s] = l.split('\t'); return { sha, subject: s.join('\t') }; })
             .filter((c) => !touching.has(c.sha));
+        unnamed = lines(['diff', '--name-only', '--no-renames', swept, built])
+            .filter((f) => f !== reviewPath(version) && !String(text).includes(`\`${f}\``));
     }
-    return { version, at: built.slice(0, 7), text, previousStable, sweptIsCommit, sweptContained, unswept };
+    return { version, at: built.slice(0, 7), text, previousStable, sweptIsCommit, sweptContained, unswept, unnamed };
 }
 
 // ---------------------------------------------------------------------------
@@ -214,13 +227,22 @@ export function dependencyChanges({ fromPkg, toPkg, fromLock, toLock }) {
         const map = {};
         // Keyed by where it is installed: a second, nested copy of a name
         // already in the tree is a new package to read, not a version change.
+        // The same version from another tarball (its integrity changed) is a
+        // change too, shown as the version with "(other source)".
         for (const [path, info] of Object.entries(lock?.packages || {})) {
             if (!path || !info?.version) continue;
-            map[path.replace(/^node_modules\//, '').replaceAll('/node_modules/', ' > ')] = info.version;
+            map[path.replace(/^node_modules\//, '').replaceAll('/node_modules/', ' > ')] = `${info.version}\u0000${info.integrity || info.resolved || ''}`;
         }
         return map;
     };
-    const locked = diff(installed(fromLock), installed(toLock));
+    const shown = (v) => v?.split('\u0000')[0];
+    const locked = diff(installed(fromLock), installed(toLock)).map((c) => {
+        const out = { ...c };
+        if ('from' in c) out.from = shown(c.from);
+        if ('to' in c) out.to = shown(c.to);
+        if (c.change === 'changed' && out.from === out.to) out.to = `${out.to} (other source)`;
+        return out;
+    });
     return {
         runtime: diff(deps(fromPkg), deps(toPkg)),
         dev: diff(devDeps(fromPkg), devDeps(toPkg)),

@@ -160,6 +160,9 @@ function check() {
     console.log(`${version} at ${built.slice(0, 7)}: reviewed from ${r.from} to ${r.swept.slice(0, 7)}, nothing after it unreviewed.`);
 }
 
+// Paths, pathspecs and the record are read from the repository's top, wherever
+// this is run from.
+process.chdir(top());
 const commands = { pack, record, check };
 if (!commands[command]) {
     console.error('Usage: node tools/release-review.mjs pack|record|check [options] (see the top of this file)');

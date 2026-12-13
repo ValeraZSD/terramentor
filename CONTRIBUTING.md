@@ -362,14 +362,14 @@ To cut a stable release:
    starts `.github/release-reviews/X.Y.Z.md`: say what was read, how, and what was fixed, and
    set `open: none`. The review starts at the stable release just below this one by version,
    even when that release was cut on its own branch. The record is **the release's last pull
-   request**, squash-merged, holding the record and the fixes it names and nothing else: against
-   `release/X.Y` (start it at the nightly from step 4 if there is none yet) with the
-   cherry-picked fixes in it, or, when nothing needs fixing and `main` has not moved since the
-   reviewed commit, inside the release pull request of steps 2 and 3. A problem left unfixed
+   request**, squash-merged against `release/X.Y` (start it at the nightly from step 4 if there
+   is none yet), holding the record and the cherry-picked fixes it names in backticks, and
+   nothing else. A problem left unfixed
    goes to a private security advisory, never into the record, which is public. The stable
    run refuses a release with no record, a record that starts anywhere but the last stable
-   release, one with a finding still open, and any commit after the reviewed one that does
-   not edit the record; `node tools/release-review.mjs check --version X.Y.Z --at <commit>`
+   release, one with a finding still open, any commit after the reviewed one that does not
+   edit the record, and any file changed after it that the record does not name;
+   `node tools/release-review.mjs check --version X.Y.Z --at <commit>`
    gives the same answer before you start it.
 7. Run **Nightly** by hand with **stable**, and the tag from step 4 in **nightly**. It
    releases that nightly's commit, or the head of `release/X.Y` when that branch exists (the

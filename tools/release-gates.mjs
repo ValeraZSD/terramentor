@@ -239,6 +239,10 @@ throwsWith('commits after the review that do not edit its record: refused, each 
     () => reviewCheck({ ...reviewOk, unswept: [{ sha: 'b'.repeat(40), subject: 'Late feature' }, { sha: 'c'.repeat(40), subject: 'Late fix' }] }),
     /2 commits after the reviewed aaaaaaa were never reviewed: bbbbbbb Late feature; ccccccc Late fix/);
 throwsWith('an open finding: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ open: '2 (see below)' }) }), /open: 2 \(see below\)/);
+throwsWith('a file changed after the review that the record does not name: refused, by name',
+    () => reviewCheck({ ...reviewOk, unnamed: ['server/x.js'] }), /1 file changed after the reviewed aaaaaaa is not named.*server\/x\.js/);
+check('only the lines above the first "## " section count: an example in the prose never does',
+    reviewCheck({ ...reviewOk, text: `${reviewText()}\n\n## What was read\n\nversion: 9.9.9\nopen: 3\n` }).from, 'v1.1.0');
 throwsWith('the skeleton\'s unanswered open line: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ open: '(write "none" once every finding is fixed or answered)' }) }), /no finding left open/);
 
 console.log('\n--- the review pack: areas, the lines to read first, dependencies ---');
@@ -285,6 +289,11 @@ check('dependency changes: runtime, development and what the installed tree gain
         lockChanged: [{ name: 'a', change: 'changed', from: '1.0.0', to: '1.1.0' }],
         lockRemoved: [{ name: 'b', change: 'removed', from: '2.0.0' }],
     });
+check('the same version from another tarball is a change in the installed tree',
+    dependencyChanges({
+        fromLock: { packages: { 'node_modules/a': { version: '1.0.0', integrity: 'sha512-one' } } },
+        toLock: { packages: { 'node_modules/a': { version: '1.0.0', integrity: 'sha512-two' } } },
+    }).lockChanged, [{ name: 'a', change: 'changed', from: '1.0.0', to: '1.0.0 (other source)' }]);
 
 console.log('\n--- what release.yml builds, from how it started ---');
 
@@ -810,8 +819,11 @@ git(repo, 'tag', 'v1.1.0');
 const REVIEW_FILE = '.github/release-reviews/1.2.0.md';
 mkdirSync(join(repo, '.github', 'release-reviews'), { recursive: true });
 let reviewEdits = 0;
+// Every file these commits change after the reviewed one is named in it.
+const NAMED = ['package.json', 'CHANGELOG.md', 'fix.txt', 'tools/release.mjs', '.github/workflows/release.yml', 'tools/smoke.sh']
+    .map((f) => `\`${f}\``).join(', ');
 const reviewed = (swept = oneSha, open = 'none') => ({
-    [REVIEW_FILE]: `# Release review, 1.2.0\n\nversion: 1.2.0\nfrom: v1.1.0\nswept: ${swept}\nopen: ${open}\n\nedit ${++reviewEdits}\n`,
+    [REVIEW_FILE]: `# Release review, 1.2.0\n\nversion: 1.2.0\nfrom: v1.1.0\nswept: ${swept}\nopen: ${open}\n\n## Found and fixed\n\n${NAMED}\n\nedit ${++reviewEdits}\n`,
 });
 const releaseSha = commit('release', {
     'package.json': '{"version":"1.2.0"}\n', 'CHANGELOG.md': '## [1.2.0]\n\ny\n\n## [1.1.0]\n\nx\n', ...reviewed(),
@@ -904,6 +916,13 @@ git(repo, 'checkout', '-q', 'main');
 r = promote(['--nightly', NIGHTLY_TAG]);
 ok('…and goes ahead once the review read it too ("swept" moved forward)', r.status === 0 && r.stdout.includes(`ref=${resweptSha}`),
     (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
+git(repo, 'checkout', '-q', 'release/1.2');
+commit('Review and a little more', { ...reviewed(lateSha), 'sneak.js': 'more\n' });
+git(repo, 'checkout', '-q', 'main');
+r = promote(['--nightly', NIGHTLY_TAG]);
+ok('a file changed after the review that the record does not name is refused, even in a commit that edits the record',
+    r.status !== 0 && /1 file changed after the reviewed [0-9a-f]{7} is not named in \.github\/release-reviews\/1\.2\.0\.md: sneak\.js/.test(r.stderr), (r.stderr || '').trim());
+git(repo, 'branch', '-q', '-f', 'release/1.2', resweptSha);
 git(repo, 'checkout', '-q', 'release/1.2');
 commit('A finding still open', reviewed(lateSha, '1 finding'));
 git(repo, 'checkout', '-q', 'main');
