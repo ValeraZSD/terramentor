@@ -253,12 +253,24 @@ try {
             'node_modules/a/node_modules/@scope/b': { hasInstallScript: true },
             'node_modules/not-windows': { hasInstallScript: true, os: ['!win32'] },
             'node_modules/bad;name': { hasInstallScript: true },
+            'node_modules/--ignore-scripts': { hasInstallScript: true },
+            'node_modules/~home': { hasInstallScript: true },
+            'node_modules/_tag': { hasInstallScript: true },
+            'node_modules/anywhere': { hasInstallScript: true, os: ['any'] },
+            'node_modules/opt-native': { hasInstallScript: true, optional: true },
+            'packages/my-native-addon': { hasInstallScript: true },
+            'packages/my-native-addon/node_modules/inner': { hasInstallScript: true },
         } };
-        eq('scripted packages on Windows: own scripts only, by name, no root, no macOS-only, no shell metacharacters',
-            setup.scriptedPackages(lock, 'win32').join(','), '@scope/b,esbuild');
-        eq('…and on macOS fsevents and the not-Windows one join', setup.scriptedPackages(lock, 'darwin').join(','), '@scope/b,esbuild,fsevents,not-windows');
-        const real = setup.scriptedPackages(JSON.parse(readFileSync('package-lock.json', 'utf8')), 'win32');
-        check('the real lockfile never rebuilds better-sqlite3', !real.includes('better-sqlite3') && real.includes('esbuild'), real.join(','));
+        eq('scripted packages on Windows: own scripts only, by name; no root, workspace folder, macOS-only or unsafe name',
+            setup.scriptedPackages(lock, 'win32'), { required: ['@scope/b', 'anywhere', 'esbuild', 'inner'], optional: ['opt-native'] });
+        eq('…and on macOS fsevents (optional) and the not-Windows one join', setup.scriptedPackages(lock, 'darwin'),
+            { required: ['@scope/b', 'anywhere', 'esbuild', 'inner', 'not-windows'], optional: ['fsevents', 'opt-native'] });
+        eq('…a name required on one path and optional on another counts as required',
+            setup.scriptedPackages({ packages: { 'node_modules/x': { hasInstallScript: true, optional: true }, 'node_modules/y/node_modules/x': { hasInstallScript: true } } }, 'win32'),
+            { required: ['x'], optional: [] });
+        const real = setup.scriptedPackages(JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')), 'win32');
+        const realAll = [...real.required, ...real.optional];
+        check('the real lockfile never rebuilds better-sqlite3', !realAll.includes('better-sqlite3') && real.required.includes('esbuild'), realAll.join(','));
 
         // npm ci empties node_modules first; through a junction that is another
         // checkout's packages. The link points at a scratch folder with a
