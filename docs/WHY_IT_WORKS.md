@@ -42,7 +42,7 @@ Terramentor shows its explanation once you have answered, not before.
 **Reviews spread over days.** The same number of tests helps more when spread out than when
 crammed into one session: g = 0.74 across 11 studies, after a correction for unpublished null
 results (Latimier, Peyre & Ramus, 2021). Flashcards in Terramentor are scheduled with FSRS, an
-open model of how long you will remember each card, and a proven topic that has gone unpractised
+open model of how likely you are to remember each card on a given day, and a proven topic that has gone unpractised
 for a while comes back as recall questions in the stream.
 
 **A look back every two weeks or so.** The best gap before a review grows with how long you mean

@@ -153,7 +153,7 @@ const rules = [
         // they are losing. The science of forgetting curves stays: the match
         // is a sentence telling the reader THEY will forget. The welcome
         // screen holds the same line in welcome-copy-gates.mjs.
-        re: /\b(?:start(?:ing|ed)|beginning|about|likely) to forget\b|\bbefore (?:you|they) (?:would )?forget\b|\b(?:you|they) (?:are|'re) forgetting\b|\bwhat (?:you|they) (?:have |'ve )?forgot/i,
+        re: /\b(?:start(?:ing|ed)|beginning|about|likely) to forget\b|\bbefore (?:you|they) (?:would )?forget\b|\b(?:you|they)(?: are|'re) forgetting\b|\bwhat (?:you|they) (?:have |'ve )?forgot/i,
         files: /\.(md|ya?ml)$|^src\/locales\/en\.json$|^server\/ai\.js$/,
         // Release notes are history and quote what a release said.
         allow: [/^CHANGELOG\.md$/],

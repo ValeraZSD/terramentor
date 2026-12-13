@@ -115,8 +115,8 @@ that a topic counts only once you have answered for it.
 
 ### Remember
 
-The words and terms a lesson teaches become flashcards (the app writes up to 12 a topic on its own), and they come back on the day a review helps
-you remember them longest (scheduled with FSRS-7, the newest FSRS, and fitted to your own reviews once there
+The words and terms a lesson teaches become flashcards (the app writes up to 12 a topic on its own), and they come back while you still remember
+them (scheduled with FSRS-7, the newest FSRS, and fitted to your own reviews once there
 are enough of them). Reviews spread over days beat the
 same reviews crammed together, by a wide margin in the studies below.
 Every two weeks or so a course offers a look back: ten questions from across it, and a topic you
