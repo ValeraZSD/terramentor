@@ -148,8 +148,8 @@ const rules = [
     },
     {
         name: 'a promise framed as the learner forgetting',
-        // What the app promises is that a learner keeps what they learn
-        // ("makes sure you keep what you learn"), never that it rescues what
+        // What the app promises is that a learner remembers what they learn
+        // ("makes sure you remember what you learn"), never that it rescues what
         // they are losing. The science of forgetting curves stays: the match
         // is a sentence telling the reader THEY will forget. The welcome
         // screen holds the same line in welcome-copy-gates.mjs.
@@ -157,7 +157,7 @@ const rules = [
         files: /\.(md|ya?ml)$|^src\/locales\/en\.json$|^server\/ai\.js$/,
         // Release notes are history and quote what a release said.
         allow: [/^CHANGELOG\.md$/],
-        why: 'Say what the learner keeps: "makes sure you keep what you learn", "keeps earlier topics fresh".',
+        why: 'Say it plainly and positively: "makes sure you remember what you learn". No memory metaphor either ("keeps", "sticks").',
     },
     {
         name: 'unfinished work left marked in the source',

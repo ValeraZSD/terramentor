@@ -1,7 +1,7 @@
 # Core Idea
 
 Terramentor plans a course in a subject you choose, teaches it, checks that you know it, and
-makes sure you keep it. An AI model you connect does the teaching; the app plans,
+makes sure you remember it. An AI model you connect does the teaching; the app plans,
 checks and keeps the record. It is open source, and your library stays on your own machine: what
 a lesson or an answer needs goes to the model you connect, and every other connection the app can
 make is listed in `SECURITY.md`.
