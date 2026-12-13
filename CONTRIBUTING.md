@@ -342,11 +342,15 @@ To cut a stable release:
    so an install on Nightly is never offered this older build as an update. `main` keeps
    merging from here on; nothing waits for the cut. The stable release goes out **at least
    three days after this nightly was published**: the people on Nightly meet the build first,
-   and what they report is fixed before stable installs get it. Steps 5 and 6 happen inside
-   those days, so the wait costs nothing when the release needs its review anyway, and a
-   nightly that is already three days old when you name it does not wait at all. A patch
-   release (X.Y.1) does not wait: it holds fixes only, and a security fix reaches stable
-   installs at once.
+   and what they report is fixed before stable installs get it. A fix lands on `main` first
+   (step 5), so the people on Nightly run it too before the stable release ships it, and the
+   build the stable run makes is tried before its Approve (step 7). Steps 5 and 6 happen
+   inside those days, so the wait costs nothing when the release needs its review anyway, and
+   a nightly that is already three days old when you name it does not wait at all. A patch
+   release built from `release/X.Y` after X.Y.0 (X.Y.1 and on) does not wait: that branch
+   holds the tried build and cherry-picked fixes only, and a security fix reaches stable
+   installs at once. A "patch" built from `main` waits like any other release, since it would
+   carry everything `main` gained since.
 5. If trying it, or anyone on Nightly, finds a bug **this release brought in** (something the
    last stable did not have), fix it on `main` first, in an ordinary pull request. Then bring
    the fix to the release's branch in a pull request against it:
@@ -447,7 +451,9 @@ later release. An install that never took a release listing the new key cannot t
 by it with one click.
 
 Pushing a tag by hand (`git tag v1.2.0 && git push origin v1.2.0`) still releases exactly that
-commit, for the day the commit to ship is not a nightly's. Every release path refuses a commit
+commit, for the day the commit to ship is not a nightly's. It names no nightly, so it skips the
+three-day wait of step 4 (the release review of step 6 still applies): keep it for the day the
+Nightly workflow itself cannot run. Every release path refuses a commit
 that is not on `main` or, for a stable release, on that version's own `release/X.Y`; a nightly
 comes from `main` only. A hotfix tagged on an older line (1.2.1 after 1.3.0, on `release/1.2`)
 is published but does not become Latest or move the `latest` image. A pull request that changes the release

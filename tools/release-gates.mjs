@@ -86,7 +86,7 @@ check('a patch release commit keeps nightlies on the next minor',
     nightlyBase({ packageVersion: '1.3.1', tags: ['v1.3.0'] }), '1.4.0');
 check('once its release branch is cut, nightlies move on to the next minor, so the stable cannot look newer than them',
     nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0'], lines: ['release/1.9', 'release/1.10'] }), '1.11.0');
-check('…before the cut, and after the tag, the branch changes nothing',
+check('…before the cut the branch of another line changes nothing; after the tag the stable rule gives the same next minor',
     [nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0'], lines: ['release/1.9'] }),
         nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0', 'v1.10.0'], lines: ['release/1.10'] })], ['1.10.0', '1.11.0']);
 check('no stable tag yet: package.json is the base',
@@ -218,9 +218,21 @@ throwsWith('a nightly out for under three days: refused, saying when it can go',
     () => promotion({ ...good, now: Date.parse(nightly.publishedAt) + 2 * DAY + 5 * 3_600_000 }),
     /came out 53 hours ago.*at least 3 days.*released from 2026-10-11 06:00 UTC.*patch release/s);
 check('…and goes ahead three days after it came out', promotion({ ...good, now: Date.parse(nightly.publishedAt) + 3 * DAY }).tag, 'v1.2.0');
-check('a patch release does not wait: a fix, a security fix above all, reaches stable at once',
-    promotion({ ...good, tags: [...good.tags, 'v1.2.0'], packageVersion: '1.2.1', changelog: '## [1.2.1]\n\nfix\n',
-        now: Date.parse(nightly.publishedAt) + 3_600_000 }).tag, 'v1.2.1');
+{
+    const patch = { ...good, tags: [...good.tags, 'v1.2.0'], packageVersion: '1.2.1', changelog: '## [1.2.1]\n\nfix\n',
+        now: Date.parse(nightly.publishedAt) + 3_600_000,
+        line: { name: 'release/1.2', sha: 'd'.repeat(40), containsNightly: true, commits: [{ sha: 'd'.repeat(40), subject: 'Fix' }] } };
+    check('a patch built from its release branch after X.Y.0 does not wait: a fix, a security fix above all, reaches stable at once',
+        promotion(patch).tag, 'v1.2.1');
+    throwsWith('…but a "patch" built from main waits: it would carry everything main gained since, untried',
+        () => promotion({ ...patch, line: null }), /came out 1 hour ago.*release\/1\.2 branch after v1\.2\.0 does not wait/s);
+    throwsWith('…and so does one whose line has no X.Y.0 yet',
+        () => promotion({ ...patch, tags: good.tags }), /came out 1 hour ago/);
+    throwsWith('a clock behind the publish time never prints a negative age',
+        () => promotion({ ...good, now: Date.parse(nightly.publishedAt) - 60_000 }), /came out 0 hours ago/);
+    check('"can be released from" is rounded up to the minute, never shown before it is true',
+        /released from 2026-10-11 06:01 UTC/.test(String((() => { try { promotion({ ...good, nightly: { ...nightly, publishedAt: '2026-10-08T06:00:30Z' }, now: Date.parse('2026-10-09T00:00:00Z') }); } catch (e) { return e.message; } })())), true);
+}
 throwsWith('a nightly with no publish time: refused, never waved through',
     () => promotion({ ...good, nightly: { ...nightly, publishedAt: undefined } }), /no publish time/);
 throwsWith('the release pipeline changed on main since that nightly: refuse (main\'s workflow would run the older script)',
