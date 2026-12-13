@@ -16,6 +16,9 @@ npm test
 npm run check
 ```
 
+Tests kept: <!-- the checks this adds to `npm test` and the regression each catches, or
+"none": a fix's proof can stay in this description (CONTRIBUTING.md, "Which tests stay") -->
+
 ## Checklist
 
 - [ ] I have signed the CLA through the CLA Assistant bot's one-click link

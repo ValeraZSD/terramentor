@@ -208,8 +208,27 @@ still passes locally, showing `skip` instead of a count on the `tools/axe-gates.
 has an allowlist that may only go down. What NVDA itself says is recorded by the **Screen
 reader** workflow on a Windows runner ([docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)).
 
-The `tools/*-gates.mjs` scripts are the safety net; if you add a subtle invariant, add a check
-to one of them. A new `*-gates.mjs` file is picked up by `npm test` automatically.
+The `tools/*-gates.mjs` scripts are the safety net. A new `*-gates.mjs` file is picked up by
+`npm test` automatically, so what goes into one is a choice, below.
+
+### Which tests stay
+
+A fix starts with a check that fails on the code before it. That check is the fix's proof:
+the command and what it printed go in the pull request. Whether it also stays in `npm test` is
+a second question, and it stays only when both hold:
+
+1. It catches a realistic regression that the types, `node --check` and the existing suites miss.
+2. It guards an area where a bug costs the learner: their library (data loss, backups, imports,
+   migrations), their grades (what proves a topic, how an answer is recorded and graded), their
+   schedule (FSRS, the review queue, the learner's day), their safety (origin and outbound
+   checks, secrets, the settings writer, CSP, the code runner) or their updates. Or it breaks a
+   screen most learners use every day, or what a push to this repository publishes.
+
+Leave out wording, class names and layout pinned as source text, what a type already
+guarantees, a guard for a one-off bug that cannot come back, a second check of what a suite
+already covers, and a browser for logic that needs none (test the module itself). Add to an
+existing suite before starting a file. "Tests kept: none" is a normal answer. The **Test growth**
+job in CI says when a pull request adds more than 150 gate lines or a new gate file.
 
 ### Type-checked server modules
 
