@@ -32,6 +32,8 @@ import { usePhysicalKeyboard } from '../../utils/platform';
 import { isTextEntry } from '../../utils/escapeKey';
 import { ClockToggle, ComeBackToggle, EXAM_BAR_TINY, ExamFrame, GridButton, QuestionGrid, QuestionStrip } from './ExamFrame';
 import type { CourseMockDetail, CourseReadiness, RealExam, ReviewGroup } from './mockExamTypes';
+import { useAnswerClocks } from '../../hooks/useAnswerClock';
+import type { AnswerTiming } from '../../utils/answerClock';
 
 /**
  * A mock exam drawn from the course's own questions and answered on screen
@@ -230,7 +232,7 @@ function RealExamDialog({ projectId, exam, onClose, onSaved }: {
 
 // ---- answering -----------------------------------------------------------------------
 
-interface PendingSave { answer?: string; later?: boolean; attemptId: string }
+interface PendingSave { answer?: string; later?: boolean; attemptId: string; timing?: AnswerTiming }
 
 /** The question a mock was left on, for this tab only: storage that refuses is no loss. */
 function readPlace(key: string): string | null {
@@ -331,7 +333,7 @@ function useAnswerSaver(sittingId: number, onSaved: (progress: { answered: numbe
         return trip;
     }, [sittingId, mirror]);
 
-    const queue = useCallback((partId: number, patch: { answer?: string; later?: boolean }, delay = 0) => {
+    const queue = useCallback((partId: number, patch: { answer?: string; later?: boolean; timing?: AnswerTiming }, delay = 0) => {
         const prev = pending.current.get(partId);
         pending.current.set(partId, { ...prev, ...patch, attemptId: newAttemptId() });
         setUnsaved(pending.current.size);
@@ -421,6 +423,9 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
     const finishId = useRef<string | null>(null);
     const { queue, flush, saving } = useAnswerSaver(sitting.id, setProgress,
         message => addToast('error', message || t("That answer could not be saved.")));
+    // Each question's time on screen and to answer, over every visit
+    // (`utils/answerClock.ts`), saved with its answer.
+    const clocks = useAnswerClocks<number>(questions[Math.min(index, questions.length - 1)]?.partId ?? null, sitting.id);
 
     // Measured on the frame's root, the one element every state shares, so a
     // mock opened paused lays out right once it is resumed.
@@ -494,7 +499,8 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
 
     const change = (partId: number, value: string, now = false) => {
         setAnswers(a => ({ ...a, [partId]: value }));
-        queue(partId, { answer: value }, now ? 0 : 700);
+        clocks.input();
+        queue(partId, { answer: value, timing: clocks.read(partId) }, now ? 0 : 700);
     };
     const toggleLater = () => {
         const next = !later[q.partId];

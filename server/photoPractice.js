@@ -50,6 +50,7 @@
 
 import db from './database.js';
 import { recordOnce, updateMasteryFromAttempt } from './mastery.js';
+import { logAnswers, readTiming, verdictOf } from './answerLog.js';
 import { lastPhotoRun, photosLookedFor, photosRunning, photoView, topicsInOrder } from './topicPhotos.js';
 import { standingRefs } from './itemReports.js';
 import { statusError } from './clientError.js';
@@ -274,7 +275,7 @@ function comparisonPhoto(pickedKind, shownRow, shownKind) {
  * kind picked, each with its example, what to look at, its credit and, as
  * `topic`, the kind it is named by. Evidence goes on the photo's topic.
  */
-export function answerPhoto(projectId, { photo, picked, attemptId }) {
+export function answerPhoto(projectId, { photo, picked, attemptId, timing = null }) {
     const row = typeof photo === 'string' ? stmt(`
         SELECT p.*, n.project_id, n.title AS topic_title FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
         WHERE p.uuid = ? AND p.status = 'found' AND p.hash IS NOT NULL
@@ -318,10 +319,15 @@ export function answerPhoto(projectId, { photo, picked, attemptId }) {
             AND json_extract(metadata, '$.source') = 'sight' AND json_extract(metadata, '$.photo') = ? LIMIT 1`).get(own.nodeId, row.uuid);
         // A lucky pick is one in as many kinds as were offered (optionsFor).
         const offered = Math.min(MAX_OPTIONS, kinds.size);
-        updateMasteryFromAttempt(own.nodeId, correct ? 1 : 0, 1, row.checked_by && !metBefore ? 'quiz' : 'drill', {
+        const written = updateMasteryFromAttempt(own.nodeId, correct ? 1 : 0, 1, row.checked_by && !metBefore ? 'quiz' : 'drill', {
             source: 'sight', photo: row.uuid, picked: pickedKind.key, questionType: 'multiple_choice',
             guess: 1 / Math.max(2, offered),
         });
+        logAnswers('sight', attemptId, [{
+            nodeId: own.nodeId, itemRef: `photo:${row.uuid}`, format: 'multiple_choice',
+            response: pickedKind.key, verdict: verdictOf({ correct }),
+            measures: { offered, metBefore }, ...readTiming(timing), evidenceId: written?.evidence_id ?? null,
+        }]);
         return { correct, picked: pickedKind.key };
     }, row.uuid);
     // A retry answers with what was recorded, not with what it sent now.

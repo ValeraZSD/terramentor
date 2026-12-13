@@ -22,6 +22,7 @@ import { useReportOn } from '../utils/itemReportStore';
 import OwnLine from './ui/OwnLine';
 import { explainRegion } from '../utils/lessonSelection';
 import { useExplainHelp } from '../hooks/useExplainHelp';
+import { useAnswerClock } from '../hooks/useAnswerClock';
 
 interface Props {
     isOpen: boolean;
@@ -202,6 +203,8 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
         phase === 'asking' && question ? { nodeId: question.nodeId, activity: 'checks' } : null,
         { enabled: isOpen, layer: 'session' },
     );
+    // The question's time on screen and to answer (`utils/answerClock.ts`), sent with the answer.
+    const clock = useAnswerClock(phase === 'asking' && probe && question ? `${probe.id}:${question.index}` : null);
 
     // ---- answering -----------------------------------------------------------
     // The question Explain was pressed on before its answer (`useExplainHelp`):
@@ -221,7 +224,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
         setError(null);
         setBusy(true);
         try {
-            const res = await api.answerPlacement(probe.id, question.index, answer, !!helpedPlacement.get(probe.id)?.has(question.index));
+            const res = await api.answerPlacement(probe.id, question.index, answer, !!helpedPlacement.get(probe.id)?.has(question.index), clock.read());
             setProbe(res.probe);
             setUnmarked(!!res.ungraded);
             if (!res.ungraded) setVerdict({ correct: res.correct, explanation: res.explanation, correctAnswer: res.correctAnswer });
@@ -432,7 +435,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                                         explanation: '',
                                     }}
                                     value={picked}
-                                    onChange={setPicked}
+                                    onChange={v => { clock.input(); setPicked(v); }}
                                     onCommit={opt => void submit(opt)}
                                     disabled={locked}
                                     // Only the key is marked: a miss here is "we'll cover
@@ -443,7 +446,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                                 <div className="space-y-2">
                                     <TextArea
                                         value={draft}
-                                        onChange={e => setDraft(e.target.value)}
+                                        onChange={e => { clock.input(); setDraft(e.target.value); }}
                                         disabled={locked}
                                         rows={3}
                                         aria-label={t("Your answer")}

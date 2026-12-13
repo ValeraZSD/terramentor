@@ -4,6 +4,7 @@ import {
     ATTEMPT_ID_ERROR, AttemptReusedError, getNodeMasteryDetail, getProjectMasteryStats, readAttemptId, recordOnce, updateMasteryFromAttempt,
 } from '../mastery.js';
 import { recordMasteryCheck } from '../masteryCheck.js';
+import { AnswerLogError, logAnswers, readTiming, verdictOf } from '../answerLog.js';
 import { getEvidenceTrail } from '../evidenceTrail.js';
 import { masteryCheckTarget } from '../today.js';
 import { generateDailyPlan, getGhostQuestions } from '../dailyPlan.js';
@@ -49,18 +50,6 @@ app.get('/api/projects/:projectId/mastery', (req, res) => {
     try {
         const stats = getProjectMasteryStats(req.params.projectId);
         res.json(stats);
-    } catch (err) {
-        res.status(500).json(errorBody(err));
-    }
-});
-
-app.post('/api/nodes/:nodeId/mastery/quiz', (req, res) => {
-    const attempt = readAttempt(req.body);
-    if (!attempt) return res.status(400).json(apiError('score and total are required'));
-    const { score, total } = attempt;
-    try {
-        const result = updateMasteryFromAttempt(req.params.nodeId, score, total, 'quiz');
-        res.json(result);
     } catch (err) {
         res.status(500).json(errorBody(err));
     }
@@ -116,14 +105,64 @@ app.post('/api/nodes/:nodeId/mastery/drill', (req, res) => {
             // it would retry. Checked inside the write, so a round already
             // recorded before the topic went still answers with its outcome.
             if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(req.params.nodeId)) throw new NodeGoneError();
-            return updateMasteryFromAttempt(req.params.nodeId, score, total, 'drill', {
+            const result = updateMasteryFromAttempt(req.params.nodeId, score, total, 'drill', {
                 source: 'drill', ...(drillKey ? { drillKey } : {}), ...(items ? { items } : {}),
             });
+            // Each item's answer on its own row (server/answerLog.js), named by
+            // the ref its flag sends. A round that does not say which items it
+            // played (an older client) says nothing per answer to record.
+            if (items) {
+                const responses = Array.isArray(req.body?.responses) ? req.body.responses : [];
+                const timings = Array.isArray(req.body?.timings) ? req.body.timings : [];
+                logAnswers('drill', attemptId, items.map((e, i) => ({
+                    index: i,
+                    nodeId: Number(req.params.nodeId),
+                    itemRef: `drill:${Number(req.params.nodeId)}:${drillKey}:${e.k}`,
+                    response: typeof responses[i] === 'string' ? responses[i] : null,
+                    verdict: verdictOf({ correct: e.c === 1 }),
+                    ...readTiming(timings[i]),
+                    evidenceId: result.evidence_id,
+                })));
+            }
+            return result;
         }, req.params.nodeId);
         res.json(outcome);
     } catch (err) {
         if (err instanceof NodeGoneError) return res.status(404).json(keyed('Node not found'));
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
+        res.status(500).json(errorBody(err));
+    }
+});
+
+/**
+ * A widget's own attempt (renderWidget.ts: the build calls `attempt(response,
+ * measures)` and the host sends it here). Practice the harness did not mark:
+ * a row with verdict `not_marked`, the widget's own measures, and never
+ * evidence. Written once per `attemptId`, which the host issues per message.
+ */
+const WIDGET_BUILD = /^[0-9a-f]{8,64}$/;
+app.post('/api/answer-log/widget', (req, res) => {
+    const nodeId = Number(req.body?.nodeId);
+    if (!Number.isInteger(nodeId) || nodeId < 1) return res.status(400).json(apiError('nodeId is required'));
+    const attemptId = readAttemptId(req.body?.attemptId);
+    if (!attemptId) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
+    if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+    const measures = req.body?.measures;
+    if (measures != null && (typeof measures !== 'object' || Array.isArray(measures))) return res.status(400).json(apiError('measures must be an object'));
+    const build = typeof req.body?.build === 'string' && WIDGET_BUILD.test(req.body.build) ? req.body.build : null;
+    try {
+        const written = logAnswers('widget', attemptId, [{
+            nodeId,
+            format: 'widget',
+            response: req.body?.response ?? null,
+            verdict: verdictOf({ notMarked: true }),
+            measures: measures ?? null,
+            ...(build ? { knobs: { build } } : {}),
+            ...readTiming(req.body?.timing),
+        }]);
+        res.json({ ok: true, ...(written ? {} : { duplicate: true }) });
+    } catch (err) {
+        if (err instanceof AnswerLogError) return res.status(400).json(apiError(err.message));
         res.status(500).json(errorBody(err));
     }
 });
@@ -170,7 +209,7 @@ app.post('/api/projects/:projectId/mastery/mastery-check', (req, res) => {
         // The write itself is server/masteryCheck.js, shared with the check an
         // agent host draws in its own window.
         const { duplicate, outcome } = recordMasteryCheck({
-            nodeId, score, total, questions, asked, attemptId, review: req.body.review,
+            nodeId, score, total, questions, asked, attemptId, review: req.body.review, unscored: req.body.unscored,
         });
         res.json(duplicate ? { ...outcome, duplicate: true } : outcome);
     } catch (err) {
