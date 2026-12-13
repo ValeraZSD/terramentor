@@ -211,6 +211,10 @@ export function inkBounds(done: readonly BoardOp[]): Box | null {
  * a fraction of the size the same picture cut to the working had.
  */
 export function exportRect(bounds: Box, board: { w: number; h: number }, margin = 24, min = 240): Box {
+    // Ink past the board's right or bottom edge is still the drawing: a phone
+    // turned sideways or a window made smaller leaves earlier work there.
+    const w = bounds.x1 > board.w ? Math.ceil(bounds.x1 + margin) : board.w;
+    const h = bounds.y1 > board.h ? Math.ceil(bounds.y1 + margin) : board.h;
     const grow = (a: number, b: number, size: number): [number, number] => {
         let lo = a - margin, hi = b + margin;
         const want = Math.min(size, Math.max(min, hi - lo));
@@ -220,8 +224,8 @@ export function exportRect(bounds: Box, board: { w: number; h: number }, margin 
         if (hi > size) { lo -= hi - size; hi = size; }
         return [Math.max(0, Math.floor(lo)), Math.min(size, Math.ceil(hi))];
     };
-    const [x0, x1] = grow(bounds.x0, bounds.x1, board.w);
-    const [y0, y1] = grow(bounds.y0, bounds.y1, board.h);
+    const [x0, x1] = grow(bounds.x0, bounds.x1, w);
+    const [y0, y1] = grow(bounds.y0, bounds.y1, h);
     return { x0, y0, x1, y1 };
 }
 

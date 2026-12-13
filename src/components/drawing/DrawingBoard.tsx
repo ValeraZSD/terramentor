@@ -116,21 +116,18 @@ function paintInk(ctx: CanvasRenderingContext2D, done: readonly BoardOp[], colou
     for (const s of shownStrokes(done)) paintStroke(ctx, s, colours, true);
 }
 
-/**
- * The drawing as a PNG: cut to the drawing with its margin (`exportRect`), at
- * twice the board's resolution unless that passes 2048 pixels, ink on white.
- * The ink is drawn on a layer of its own first, so the eraser takes out ink
- * and never the paper's lines.
- */
 /** Whether the ink canvas still shows a pen line after an eraser went over the
  *  board: its pixels read inside the pen lines' box. A canvas that cannot be
- *  read counts as inked, so the hand-on is never turned off by mistake. */
+ *  read counts as inked, so the hand-on is never turned off by mistake, and so
+ *  does ink past the canvas's edge (the board got smaller after it was drawn),
+ *  which the picture still takes in. */
 function inkLeft(canvas: HTMLCanvasElement, done: readonly BoardOp[], cssWidth: number): boolean {
     const box = inkBounds(done);
     if (!box) return false;
     const ctx = canvas.getContext('2d');
     if (!ctx || typeof ctx.getImageData !== 'function' || !cssWidth) return true;
     const s = canvas.width / cssWidth;
+    if (box.x1 * s > canvas.width || box.y1 * s > canvas.height) return true;
     const x0 = Math.max(0, Math.floor(box.x0 * s)), y0 = Math.max(0, Math.floor(box.y0 * s));
     const x1 = Math.min(canvas.width, Math.ceil(box.x1 * s)), y1 = Math.min(canvas.height, Math.ceil(box.y1 * s));
     if (x1 <= x0 || y1 <= y0) return false;
@@ -141,6 +138,12 @@ function inkLeft(canvas: HTMLCanvasElement, done: readonly BoardOp[], cssWidth: 
     }
 }
 
+/**
+ * The drawing as a PNG: cut to the drawing with its margin (`exportRect`), at
+ * twice the board's resolution unless that passes 2048 pixels, ink on white.
+ * The ink is drawn on a layer of its own first, so the eraser takes out ink
+ * and never the paper's lines.
+ */
 async function pictureOf(done: readonly BoardOp[], paper: Paper, board: { w: number; h: number }): Promise<Blob | null> {
     const bounds = inkBounds(done);
     if (!bounds) return null;

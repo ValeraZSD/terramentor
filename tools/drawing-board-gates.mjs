@@ -130,6 +130,13 @@ const eraser = points => ({ kind: 'stroke', stroke: { tool: 'eraser', ink: 'ink'
     ok('a drawing in a corner is framed inside the board, not past its edge', corner.x0 === 0 && corner.y0 === 0 && corner.x1 === 240 && corner.y1 === 240, JSON.stringify(corner));
     const tiny = M.exportRect({ x0: 10, y0: 10, x1: 30, y1: 30 }, { w: 200, h: 150 });
     ok('a board smaller than the least frame gives all of itself', tiny.x0 === 0 && tiny.y0 === 0 && tiny.x1 === 200 && tiny.y1 === 150, JSON.stringify(tiny));
+    // Written on a phone held upright, then turned sideways: the board is now
+    // 228 tall and the working sits below that. It is still the drawing.
+    const turned = M.exportRect({ x0: 100, y0: 300, x1: 300, y1: 700 }, { w: 800, h: 228 });
+    ok('ink past the board\'s edge (the board got smaller) is in the picture with its margin',
+        turned.x0 === 76 && turned.x1 === 324 && turned.y0 === 276 && turned.y1 === 724, JSON.stringify(turned));
+    const partly = M.exportRect({ x0: 100, y0: 100, x1: 300, y1: 400 }, { w: 800, h: 228 });
+    ok('and ink partly past it is all in the picture', partly.y0 === 76 && partly.y1 === 424, JSON.stringify(partly));
     ok('the picture is twice the board\'s resolution when that fits', M.exportScale({ x0: 0, y0: 0, x1: 600, y1: 400 }) === 2);
     const huge = { x0: 0, y0: 0, x1: 1900, y1: 900 };
     ok('and at most 2048 pixels on its long edge', Math.round(1900 * M.exportScale(huge)) <= 2048 && M.exportScale(huge) < 2);
@@ -178,10 +185,19 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
         matches: /pointer:\s*fine/.test(q) ? device.fine : /hover:\s*hover/.test(q) ? device.fine : false,
         media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
     });
-    window.ResizeObserver = globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    // jsdom lays nothing out: every box is a board of 800 by 500.
-    Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return 800; } });
-    Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return 500; } });
+    // A resize is told to every observer by `resized()`, after `layout` changes.
+    const observers = new Set();
+    window.ResizeObserver = globalThis.ResizeObserver = class {
+        constructor(cb) { this.cb = cb; }
+        observe() { observers.add(this); }
+        unobserve() {}
+        disconnect() { observers.delete(this); }
+    };
+    const resized = () => { for (const o of observers) o.cb([]); };
+    // jsdom lays nothing out: every box is a board of 800 by 500, unless a check changes it.
+    const layout = { w: 800, h: 500 };
+    Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return layout.w; } });
+    Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return layout.h; } });
     window.HTMLElement.prototype.scrollIntoView = () => {};
 
     // Every request the page makes. The board makes none.
@@ -405,6 +421,18 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     await click(button('Undo'));
     await click(button('Redo'));
     ok('ink back on the canvas turns it on again', !button('Add to message').disabled);
+    // The board gets smaller (a phone turned sideways): the pen lines now reach
+    // past its edge, where the canvas cannot show them and the picture still
+    // takes them in.
+    pixels.ink = false;
+    layout.h = 100;
+    await act(async () => resized());
+    await settle();
+    ok('ink past the edge of a board that got smaller keeps the hand-on button on', !button('Add to message').disabled, button('Add to message').title);
+    layout.h = 500;
+    await act(async () => resized());
+    await settle();
+    pixels.ink = true;
     await click([...dialog().querySelectorAll('[role="radio"]')].find(r => r.textContent.includes('Blue pen')));
 
     // Undo and redo, by button and by key.
