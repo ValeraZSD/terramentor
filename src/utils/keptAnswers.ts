@@ -16,6 +16,7 @@
 // done on the computer meanwhile.
 import { useSyncExternalStore } from 'react';
 import type { FeedConsumeResult } from '../types';
+import type { AnswerTiming } from './answerClock';
 
 /** A feed card's save (`api.consumeFeedCard`), as it was sent. */
 export interface KeptFeedAnswer {
@@ -31,6 +32,8 @@ export interface KeptFeedAnswer {
         result?: FeedConsumeResult;
         attemptId: string;
         uuid?: string;
+        /** The answer clock, read when the answer was given (`utils/answerClock.ts`). */
+        timing?: AnswerTiming;
     };
     /** What the card showed after the answer, so a remount shows it again. */
     shown?: unknown;
@@ -47,6 +50,8 @@ export interface KeptDrillRound {
     total: number;
     drillKey?: string;
     items?: { k: string; c: boolean }[];
+    responses?: string[];
+    timings?: (AnswerTiming | null)[];
     tries?: number;
 }
 

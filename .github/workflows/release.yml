@@ -62,6 +62,7 @@ on:
       - .github/workflows/nightly.yml
       - tools/release.mjs
       - tools/lib/releaseChannel.mjs
+      - tools/lib/releaseReview.mjs
       - tools/build-desktop.mjs
       - tools/build-installer.mjs
       - tools/installer-check.mjs

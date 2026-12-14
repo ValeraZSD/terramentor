@@ -29,6 +29,7 @@ import { BY_APP, logScheduleEvent, restore, softDelete } from './softDelete.js';
 import { KeyedError } from './clientError.js';
 import { syncPhotoCards } from './photoCards.js';
 import { comparingTopics } from './comparisonTopics.js';
+import { unvoidAnswers, voidAnswers } from './answerLog.js';
 
 export const REPORT_REASONS = ['wrong', 'unclear', 'off_topic', 'other'];
 export const REPORT_NOTE_MAX = 1000;
@@ -566,6 +567,7 @@ function reportBankQuestion(undo, target) {
         // The bank's stamp goes with it: a bank deleted later would take its writer along.
         undo.banks.push({ quizId, stamp: row.generated_by ?? null, taken: taken.reverse() });
     }
+    return [...uuids].map(u => `q:${u}`);
 }
 
 function reportFeedRow(undo, target) {
@@ -597,6 +599,9 @@ function reportFeedRow(undo, target) {
 }
 
 /** A card's ratings inside the card-evidence rows that folded them in, and in the card drill. */
+/** The ref a card's answers in a drill of the topic's cards were logged under (server/routes/mastery.js). */
+const cardDrillRef = (card) => `drill:${card.node_id}:cards:c${card.id}`;
+
 function voidCardEvidence(undo, card) {
     const ratings = stmt(`SELECT id, rating FROM review_log WHERE card_id = ? AND source = 'app' ORDER BY id`).all(card.id);
     undo.reviewsThrough = ratings.at(-1)?.id ?? 0;
@@ -634,6 +639,7 @@ function reportCard(undo, target) {
         stmt('UPDATE flashcards SET next_review = ? WHERE id = ?').run(PARKED_UNTIL, card.id);
         logScheduleEvent(card.id, 'park', { schedule: { next_review: PARKED_UNTIL } });
     }
+    return [target.ref, cardDrillRef(card)];
 }
 
 function reportDrillItem(undo, target) {
@@ -659,6 +665,7 @@ function reportPhoto(undo, target) {
         undo.card = card;
         softDelete('flashcards', card.id, { by: BY_APP });
     }
+    return card ? [target.ref, cardDrillRef(card)] : [target.ref];
 }
 
 function reportProbeQuestion(undo, target) {
@@ -785,12 +792,17 @@ const reportTx = db.transaction(({ ref, reason, note, surface }) => {
     // topic is where every row lives — snapshot it before anything moves.
     const nodesBefore = new Map([...touched].map(n => [n, masteryNow(n)]));
 
-    if (target.parsed.type === 'q') reportBankQuestion(undo, target);
+    // Each handler returns the refs its item's answers were logged under
+    // (server/answerLog.js): its own, and any copy it reported with it.
+    let answerRefs = [target.ref];
+    if (target.parsed.type === 'q') answerRefs = reportBankQuestion(undo, target);
     else if (target.parsed.type === 'fi') reportFeedRow(undo, target);
-    else if (target.parsed.type === 'card') reportCard(undo, target);
+    else if (target.parsed.type === 'card') answerRefs = reportCard(undo, target);
     else if (target.parsed.type === 'drill') reportDrillItem(undo, target);
     else if (target.parsed.type === 'probe') reportProbeQuestion(undo, target);
-    else if (target.parsed.type === 'photo') reportPhoto(undo, target);
+    else if (target.parsed.type === 'photo') answerRefs = reportPhoto(undo, target);
+    // Their answers stop counting with the item; the undo gives back exactly these.
+    undo.answers = voidAnswers(answerRefs);
 
     if (target.parsed.type === 'probe') {
         const probe = getProbeById(target.parsed.probeId);
@@ -1010,6 +1022,9 @@ const undoTx = db.transaction((id) => {
             rescoreNode(nodeId, { score: moved.score, total: moved.total });
         }
     }
+
+    // The answers the report voided count again; rows voided by another report stay voided.
+    unvoidAnswers(undo.answers);
 
     stmt(`UPDATE item_reports SET undone_at = ${NOW_ISO} WHERE id = ?`).run(id);
     return { report: publicReport(reportById(id)), undid: true };

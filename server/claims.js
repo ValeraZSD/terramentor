@@ -46,6 +46,7 @@
 
 import db, { NOW_ISO } from './database.js';
 import { bktUpdate, getNodeMastery, GUESS_BY_QUESTION_TYPE, practiceCeiling, readAttemptId, recordOnce, ATTEMPT_ID_ERROR } from './mastery.js';
+import { logAnswers, verdictOf } from './answerLog.js';
 import { getGateConfig } from './settingsStore.js';
 import { WORK_LEAF } from './today.js';
 
@@ -156,6 +157,11 @@ export function recordClaim({ nodeId, correct, questionType = null, attemptId = 
             INSERT INTO mastery_claims (node_id, source, correct, question_type, client, mastery_before, mastery_after, evidence_mark, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${NOW_ISO})
         `).run(nodeId, source, correct ? 1 : 0, questionType, who, before, after, mark);
+        // The claim as an answer (server/answerLog.js): no item and no response,
+        // only its kind and verdict. Its record is the claim row, not evidence.
+        logAnswers('claim', attempt, [{
+            nodeId, format: questionType, verdict: verdictOf({ correct }), facets: { source, claimId: Number(info.lastInsertRowid) },
+        }]);
         return {
             claimId: Number(info.lastInsertRowid),
             nodeId,

@@ -15,6 +15,7 @@ import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, inputResponse }
 import { AppError, AppTimeout } from './app.js';
 import { formAnswers, formMessage, formSchema, takesForm } from './checkForm.js';
 import { VIEWS, VIEW_MIME, viewHtml } from './views.js';
+import { registerBuildTools } from './buildTools.js';
 
 export const SERVER_NAME = 'terramentor';
 
@@ -30,6 +31,8 @@ const INSTRUCTIONS = [
     'Terramentor\'s own check right here. Its questions are not shown to you while it is open; once it is graded you get the',
     'score and each question the learner missed, with their answer and the right one, to teach from. Never answer it or quiz',
     'them on it in its place. review_cards opens their due cards the same way.',
+    'To build practice for a topic (small programs that make practice questions), call build_start: you write the instruments,',
+    'and Terramentor runs, checks and saves them.',
 ].join(' ');
 
 /** The MCP Apps extension (spec 2026-01-26): a host that draws views says so in its capabilities. */
@@ -274,6 +277,7 @@ export function buildServer({ version, appFor }) {
     }));
 
     registerViews(server, appFor);
+    registerBuildTools(server, appFor);
     return server;
 }
 

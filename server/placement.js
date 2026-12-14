@@ -60,6 +60,8 @@
 
 import db from './database.js';
 import { applySeededPrior, forgetSeed, GUESS_BY_QUESTION_TYPE } from './mastery.js';
+import { HELP, logAnswers, readTiming, verdictOf } from './answerLog.js';
+import { measureAnswer } from './answerMeasures.js';
 import { layTopicDates } from './scheduling.js';
 import { AI_PROMPTS, aiProvenanceFields, questionSource, generateResponse, checkAnswerWithAI, graderUnreached } from './ai.js';
 import { nodeContext } from './promptContext.js';
@@ -422,7 +424,7 @@ export function failProbe(probeId, message) {
  * Not incremental: a later wrong answer can withdraw what an earlier correct one
  * vouched for. Cheap — arithmetic over a few thousand leaves.
  */
-export function recordProbeAnswer(probeId, { questionIndex, correct, helped = false }) {
+export function recordProbeAnswer(probeId, { questionIndex, correct, helped = false, response = undefined, timing = null }) {
     const probe = hydrateProbe(probeRow.get(probeId));
     if (!probe) throw new KeyedError('Probe not found');
     if (probe.state === 'done') throw new KeyedError('This probe is already finished');
@@ -434,20 +436,35 @@ export function recordProbeAnswer(probeId, { questionIndex, correct, helped = fa
     // `helped`: given after Explain on the question. Answered, shown and
     // counted in the summary, and neither evidence nor a seed.
     answers.push({ questionIndex, correct: !!correct, at: new Date().toISOString(), ...(helped ? { helped: true } : {}) });
-    db.prepare('UPDATE placement_probes SET answers = ? WHERE id = ?')
-        .run(JSON.stringify(answers), probeId);
+    // The answer, its evidence and its answer row commit together.
+    db.transaction(() => {
+        db.prepare('UPDATE placement_probes SET answers = ? WHERE id = ?')
+            .run(JSON.stringify(answers), probeId);
 
-    // Recorded as evidence, but outside the gate's raw-score clause (see
-    // VALID_EVIDENCE_TYPES): one question per topic is not an assessment.
-    // Not for a question no verifier confirmed (a probe stored before such
-    // questions stopped being asked): that answer is nobody's evidence.
-    if (probeQuestionIsProof(question) && !helped) {
-        try {
-            recordPlacementEvidence(question.node_id, !!correct, question.type, probeId, questionIndex);
-        } catch (err) {
-            console.error('[Placement] failed to record evidence:', err.message);
+        // Recorded as evidence, but outside the gate's raw-score clause (see
+        // VALID_EVIDENCE_TYPES): one question per topic is not an assessment.
+        // Not for a question no verifier confirmed (a probe stored before such
+        // questions stopped being asked): that answer is nobody's evidence.
+        // A failed evidence write does not lose the answer: the probe goes on.
+        let evidenceId = null;
+        if (probeQuestionIsProof(question) && !helped) {
+            try {
+                evidenceId = recordPlacementEvidence(question.node_id, !!correct, question.type, probeId, questionIndex);
+            } catch (err) {
+                console.error('[Placement] failed to record evidence:', err.message);
+            }
         }
-    }
+        // A question answered again (the answer replaces the earlier one)
+        // is a further row of the same attempt.
+        const ref = `probe:${probeId}:${questionIndex}`;
+        const index = db.prepare("SELECT COALESCE(MAX(answer_index) + 1, 0) AS n FROM answer_log WHERE surface = 'placement' AND attempt_id = ?").get(ref).n;
+        logAnswers('placement', ref, [{
+            index, nodeId: question.node_id, itemRef: ref, format: question.type ?? null,
+            response: response === undefined ? null : response, verdict: verdictOf({ correct: !!correct }),
+            measures: response === undefined ? null : measureAnswer(question, response),
+            help: helped ? HELP.explain : HELP.none, ...readTiming(timing), evidenceId,
+        }]);
+    })();
 
     return applyProbeSeeds(probe.projectId, { ...probe, answers });
 }
@@ -469,13 +486,14 @@ export function probeQuestionIsProof(q) {
  * this answer's contribution, and BKT on top would count it twice (a seeded 0.41
  * would land near 0.8 on one multiple-choice answer, past what the ceiling allows).
  */
+/** Returns the evidence row's id. */
 function recordPlacementEvidence(nodeId, correct, questionType, probeId, questionIndex) {
     // The probe and the question are named so a report on the question finds
     // this row again (server/itemReports.js).
-    db.prepare(`
+    return db.prepare(`
         INSERT INTO mastery_evidence (node_id, evidence_type, score, total, metadata)
         VALUES (?, 'placement', ?, 1, ?)
-    `).run(nodeId, correct ? 1 : 0, JSON.stringify({ questionType, source: 'placement', probeId, questionIndex }));
+    `).run(nodeId, correct ? 1 : 0, JSON.stringify({ questionType, source: 'placement', probeId, questionIndex })).lastInsertRowid;
 }
 
 /**
@@ -824,7 +842,7 @@ export async function generateProbeQuestions(probe, { emit, signal } = {}) {
  * Graded on the server from the stored row: the verdict decides how much of the
  * course is taught, so the browser may not assert it.
  */
-export async function answerProbeQuestion(probeId, questionIndex, userAnswer, { helped = false } = {}) {
+export async function answerProbeQuestion(probeId, questionIndex, userAnswer, { helped = false, timing = null } = {}) {
     const probe = getProbeById(probeId);
     if (!probe) throw new KeyedError('Probe not found');
     const q = probe.questions[questionIndex];
@@ -847,6 +865,6 @@ export async function answerProbeQuestion(probeId, questionIndex, userAnswer, { 
         if (graded.explanation) explanation = graded.explanation;
     }
 
-    const seeding = recordProbeAnswer(probeId, { questionIndex, correct, helped });
+    const seeding = recordProbeAnswer(probeId, { questionIndex, correct, helped, response: userAnswer ?? null, timing });
     return { correct, explanation, correctAnswer: q.correct_answer, seeding };
 }

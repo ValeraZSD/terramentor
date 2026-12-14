@@ -8,7 +8,9 @@
 // except POST /api/agent/claims, which writes a claim (server/claims.js) and
 // never evidence. The
 // /check and /review routes write evidence and card schedules, but only what
-// the learner answered in the view (server/agentSittings.js).
+// the learner answered in the view (server/agentSittings.js). The /build
+// routes save practice instruments the agent wrote, only as this app ran and
+// checked them (server/agentBuilds.js).
 //
 // Each answer is `{ text, ... }`: `text` is what the agent's model reads, the
 // rest is the same content as data, for an agent that wants it structured.
@@ -19,6 +21,7 @@ import {
     reviewTarget, reviewUndo, startCheck, startReview, submitCheck,
 } from '../agentSittings.js';
 import { AttemptReusedError } from '../mastery.js';
+import { AgentBuildError, agentBuildTool, finishAgentBuild, startAgentBuild } from '../agentBuilds.js';
 import { routeTable } from './routeTable.js';
 import { errorBody } from '../clientError.js';
 
@@ -116,5 +119,24 @@ app.post('/api/agent/review/next', (req, res) => sitting(res, () => reviewNext(t
 app.post('/api/agent/review/reveal', (req, res) => sitting(res, () => reviewReveal(token(req), req.body?.presentationId)));
 app.post('/api/agent/review/rate', (req, res) => sitting(res, () => reviewRate(token(req), req.body?.presentationId, req.body?.rating)));
 app.post('/api/agent/review/undo', (req, res) => sitting(res, () => reviewUndo(token(req), req.body?.presentationId)));
+
+// Practice instruments the agent builds (server/agentBuilds.js): it writes,
+// this app runs, checks and saves. The token names the build; the agent's
+// model passes it on every call.
+function building(res, run) {
+    Promise.resolve()
+        .then(run)
+        .then((out) => res.json(out))
+        .catch((err) => {
+            if (err instanceof AgentBuildError) return res.status(err.status).json(errorBody(err, err.status));
+            console.error('[Agent] build failed:', err.message);
+            res.status(500).json(errorBody(err));
+        });
+}
+app.post('/api/agent/build/start', (req, res) => building(res, () => startAgentBuild({
+    topic: req.body?.topic, model: req.body?.model, client: req.get(AGENT_CLIENT_HEADER) || null,
+})));
+app.post('/api/agent/build/call', (req, res) => building(res, () => agentBuildTool(token(req), req.body?.tool, req.body?.args)));
+app.post('/api/agent/build/finish', (req, res) => building(res, () => finishAgentBuild(token(req), req.body?.summary)));
 
 export const routes = app.takeRoutes();

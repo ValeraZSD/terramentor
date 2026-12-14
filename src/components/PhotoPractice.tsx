@@ -16,6 +16,7 @@ import { shortTitles } from '../utils/shortTitles';
 import { tileRatio } from '../utils/tileRatio';
 import { PhotoTile } from './PhotoTile';
 import type { PhotoRoundItem, PhotoVerdict, QuizQuestion, TopicPhoto } from '../types';
+import { useAnswerClock } from '../hooks/useAnswerClock';
 
 /**
  * "Which one is this?": a round of the course's topic photos, each asked
@@ -70,6 +71,8 @@ export default function PhotoPractice({ projectId }: { projectId: number }) {
     const item = items && !done ? items[at] ?? null : null;
     const verdict = verdicts[at] ?? null;
     useStudyClock(item ? { nodeId: item.nodeId, activity: 'questions' } : null);
+    // This photo's time on screen and to answer (`utils/answerClock.ts`), sent with the pick.
+    const clock = useAnswerClock(item);
 
     // An option named by a topic's title shows the part before a colon, the
     // same for the whole round: the rest describes the answer
@@ -104,7 +107,7 @@ export default function PhotoPractice({ projectId }: { projectId: number }) {
         if (!option) return;
         setSending(true);
         try {
-            const out = await api.answerPhoto(projectId, { photo: item.photo, picked: option.key, attemptId: attempt.current });
+            const out = await api.answerPhoto(projectId, { photo: item.photo, picked: option.key, attemptId: attempt.current, timing: clock.read() });
             setVerdicts(v => { const next = [...v]; next[at] = out; return next; });
         } catch (e: any) {
             // Sent again with the same id, a pick that did reach the server is written once.
@@ -172,7 +175,7 @@ export default function PhotoPractice({ projectId }: { projectId: number }) {
                 label={label}
                 picked={picked}
                 // With "confirm before grading" on, the first press only selects.
-                onSelect={setPicked}
+                onSelect={shown => { clock.input(); setPicked(shown); }}
                 onPick={shown => { setPicked(shown); void pick(shown); }}
                 sending={sending}
                 reported={itemReported}

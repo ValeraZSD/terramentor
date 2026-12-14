@@ -23,6 +23,7 @@ import MessageAttachments from './attachments/MessageAttachments';
 import AttachmentFigure from './attachments/AttachmentFigure';
 import { useComposerAttachments, type ComposerFile } from '../hooks/useComposerAttachments';
 import { ATTACH_MAX_FILES, isFileDrag, nextDragDepth, pastedFiles, splitImageMarkers } from '../utils/attachments';
+import { hasPhysicalKeyboard } from '../utils/platform';
 import { stripCitationMarkers } from '../utils/citations';
 import { failureText } from '../utils/failureText';
 import { readableAnswer } from '../utils/answerText';
@@ -2830,6 +2831,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         (components/attachments/AttachMenu.tsx). */}
                     <AttachMenu
                         onFiles={composer.add}
+                        // A drawing is added to say something about it: the
+                        // field is where the question goes. Not on a touch
+                        // screen, where focusing it opens the keyboard over
+                        // the chip that just arrived.
+                        onDrawn={() => { if (hasPhysicalKeyboard()) inputRef.current?.focus({ preventScroll: true }); }}
                         full={composer.files.filter(f => f.state !== 'failed').length >= ATTACH_MAX_FILES}
                     />
                     {/* `select-text` on the field re-arms what the wrapper's

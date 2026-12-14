@@ -24,6 +24,8 @@ import CardMedia, { CardAudioProvider, parseCardMedia } from '../CardMedia';
 import { explainRegion } from '../../utils/lessonSelection';
 import { useExplainHelp } from '../../hooks/useExplainHelp';
 import { ownDirection } from '../../utils/direction';
+import { useAnswerClock } from '../../hooks/useAnswerClock';
+import type { AnswerTiming } from '../../utils/answerClock';
 
 interface Props {
     spec: DrillSpec;
@@ -37,7 +39,7 @@ interface Props {
 }
 
 /** One graded answer within the current round. */
-interface Answered { itemIndex: number; given: string; correct: boolean; }
+interface Answered { itemIndex: number; given: string; correct: boolean; timing?: AnswerTiming; }
 
 type Phase = 'intro' | 'playing' | 'results';
 
@@ -95,6 +97,10 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     const [helpedOne, setHelpedOne] = useState(false);
     const itemArea = useRef<HTMLDivElement>(null);
     const [startedAt, setStartedAt] = useState(0);
+    // Each item's time on screen and to answer (`utils/answerClock.ts`), read
+    // when it is answered and sent with the round.
+    const clock = useAnswerClock(phase === 'playing' ? `${startedAt}:${pos}` : null);
+    const answerTiming = useRef<AnswerTiming | null>(null);
 
     // Per-item interaction state.
     const [typed, setTyped] = useState('');
@@ -188,6 +194,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             full,
             seconds: Math.round((Date.now() - startedAt) / 1000),
             items: kept.map(a => ({ k: drillItemKey(bank[a.itemIndex]), c: a.correct })),
+            responses: kept.map(a => a.given),
+            timings: kept.map(a => a.timing ?? null),
         });
     }, [clearTimers, onRoundComplete, startedAt, isOut, bank]);
 
@@ -196,7 +204,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     const advance = useCallback((entry: Answered | null, skipped = false) => {
         // A typed check still out is for the item being left (`gradeType`).
         checkSeq.current++;
-        const next = entry ? [...answered, entry] : answered;
+        const next = entry ? [...answered, { ...entry, ...(answerTiming.current ? { timing: answerTiming.current } : {}) }] : answered;
+        answerTiming.current = null;
         const partial = skippedOne || skipped || helpedOne;
         if (skipped) setSkippedOne(true);
         if (pos + 1 >= order.length) {
@@ -233,12 +242,13 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     // choice — keep the speed — otherwise wait for the learner to hit Next).
     const grade = useCallback((given: string, correct: boolean) => {
         if (!currentItem) return;
+        answerTiming.current ??= clock.read();
         clearTimers();
         setFeedback({ correct, given, note: currentItem.note });
         if (correct && itemMode === 'choice') {
             advanceTimer.current = setTimeout(() => advance({ itemIndex: order[pos], given, correct }), 650);
         }
-    }, [currentItem, itemMode, clearTimers, advance, order, pos]);
+    }, [currentItem, itemMode, clearTimers, advance, order, pos, clock]);
 
     // Confirm before grading (Settings → Accessibility): the first press on an
     // option selects it, the second on the same one grades. Keyed by the item
@@ -252,6 +262,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     const gradeType = async () => {
         const given = typed.trim();
         if (!given || feedback || checking || !currentItem) return;
+        // Read at Check, not at the verdict: a model's marking is not time to answer.
+        answerTiming.current = clock.read();
         if (answersMatch(given, currentItem.answer)) { grade(given, true); return; }
         // The computer is known gone: nothing is sent, the note says why, and
         // the answer stays typed (the key's own words still check here).
@@ -684,7 +696,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                         <input
                             ref={inputRef}
                             value={feedback ? feedback.given : typed}
-                            onChange={e => setTyped(e.target.value)}
+                            onChange={e => { clock.input(); setTyped(e.target.value); }}
                             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); feedback ? nextAfterFeedback() : gradeType(); } }}
                             disabled={!!feedback || checking}
                             placeholder={spec.answerLabel ? t("Type the {{answerLabel}}…", { answerLabel: spec.answerLabel }) : t("Type your answer…")}

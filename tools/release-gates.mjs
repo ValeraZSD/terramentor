@@ -59,6 +59,7 @@ const {
     stampedPackage, releasePlan, releaseBody, draftProblems, NIGHTLY_GAP_MS, gatesPassed, lookUpGates, GATES_CHECKS,
     releaseBranch, namedNightly, workflowScripts, installerAsset,
 } = await import('./lib/releaseChannel.mjs');
+const { reviewCheck, areaOf, hotSpots, dependencyChanges, previousStableFor } = await import('./lib/releaseReview.mjs');
 
 // ---------------------------------------------------------------------------
 // 1. Which version a nightly gets
@@ -83,6 +84,11 @@ check('a major bump in package.json is not pulled back to the next minor',
 // drop below what nightly installs already run.
 check('a patch release commit keeps nightlies on the next minor',
     nightlyBase({ packageVersion: '1.3.1', tags: ['v1.3.0'] }), '1.4.0');
+check('once its release branch is cut, nightlies move on to the next minor, so the stable cannot look newer than them',
+    nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0'], lines: ['release/1.9', 'release/1.10'] }), '1.11.0');
+check('…before the cut the branch of another line changes nothing; after the tag the stable rule gives the same next minor',
+    [nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0'], lines: ['release/1.9'] }),
+        nightlyBase({ packageVersion: '1.10.0', tags: ['v1.9.0', 'v1.10.0'], lines: ['release/1.10'] })], ['1.10.0', '1.11.0']);
 check('no stable tag yet: package.json is the base',
     nightlyBase({ packageVersion: '0.4.0', tags: [] }), '0.4.0');
 check('a prerelease package.json contributes its numbers only',
@@ -154,9 +160,11 @@ check('none published', latestNightly([releases[0], releases[2]]), null);
 // ---------------------------------------------------------------------------
 console.log('\n--- stable from nightly ---');
 
-const nightly = { tag: 'v1.2.0-nightly.20261008.1', sha: 'c'.repeat(40) };
+const nightly = { tag: 'v1.2.0-nightly.20261008.1', sha: 'c'.repeat(40), publishedAt: '2026-10-08T06:00:00Z' };
+const DAY = 24 * 60 * 60 * 1000;
 const changelog = '# Changelog\n\n## [1.2.0] - 2026-10-08\n\n**Poster.** It fits.\n\n## [1.0.0] - 2026-10-02\n';
-const good = { requested: nightly.tag, nightly, onMain: true, nightlyVersion: '1.2.0', packageVersion: '1.2.0', tags: ['v1.0.0', 'v1.1.0', nightly.tag], changelog };
+const good = { requested: nightly.tag, nightly, onMain: true, nightlyVersion: '1.2.0', packageVersion: '1.2.0', tags: ['v1.0.0', 'v1.1.0', nightly.tag], changelog,
+    now: Date.parse(nightly.publishedAt) + 4 * DAY };
 
 check('the named nightly promotes to its package.json version, from its own commit',
     promotion(good), { version: '1.2.0', tag: 'v1.2.0', sha: nightly.sha, from: nightly.tag, line: '', fixes: [] });
@@ -206,8 +214,112 @@ throwsWith('a changelog without the section: refuse',
     () => promotion({ ...good, changelog: '## [1.0.0]\n' }), /CHANGELOG\.md.*1\.2\.0/);
 throwsWith('the stable tag already exists: refused as not newer than itself',
     () => promotion({ ...good, tags: [...good.tags, 'v1.2.0'] }), /not newer than the latest stable 1\.2\.0/);
+throwsWith('a nightly out for under three days: refused, saying when it can go',
+    () => promotion({ ...good, now: Date.parse(nightly.publishedAt) + 2 * DAY + 5 * 3_600_000 }),
+    /came out 53 hours ago.*at least 3 days.*released from 2026-10-11 06:00 UTC.*patch release/s);
+check('…and goes ahead three days after it came out', promotion({ ...good, now: Date.parse(nightly.publishedAt) + 3 * DAY }).tag, 'v1.2.0');
+{
+    const patch = { ...good, tags: [...good.tags, 'v1.2.0'], packageVersion: '1.2.1', changelog: '## [1.2.1]\n\nfix\n',
+        now: Date.parse(nightly.publishedAt) + 3_600_000,
+        line: { name: 'release/1.2', sha: 'd'.repeat(40), containsNightly: true, commits: [{ sha: 'd'.repeat(40), subject: 'Fix' }] } };
+    check('a patch built from its release branch after X.Y.0 does not wait: a fix, a security fix above all, reaches stable at once',
+        promotion(patch).tag, 'v1.2.1');
+    throwsWith('…but a "patch" built from main waits: it would carry everything main gained since, untried',
+        () => promotion({ ...patch, line: null }), /came out 1 hour ago.*release\/1\.2 branch after v1\.2\.0 does not wait/s);
+    throwsWith('…and so does one whose line has no X.Y.0 yet',
+        () => promotion({ ...patch, tags: good.tags }), /came out 1 hour ago/);
+    throwsWith('a clock behind the publish time never prints a negative age',
+        () => promotion({ ...good, now: Date.parse(nightly.publishedAt) - 60_000 }), /came out 0 hours ago/);
+    check('"can be released from" is rounded up to the minute, never shown before it is true',
+        /released from 2026-10-11 06:01 UTC/.test(String((() => { try { promotion({ ...good, nightly: { ...nightly, publishedAt: '2026-10-08T06:00:30Z' }, now: Date.parse('2026-10-09T00:00:00Z') }); } catch (e) { return e.message; } })())), true);
+}
+throwsWith('a nightly with no publish time: refused, never waved through',
+    () => promotion({ ...good, nightly: { ...nightly, publishedAt: undefined } }), /no publish time/);
 throwsWith('the release pipeline changed on main since that nightly: refuse (main\'s workflow would run the older script)',
     () => promotion({ ...good, pipelineChanged: ['tools/release.mjs'] }), /pipeline changed.*tools\/release\.mjs/);
+
+console.log('\n--- the release review a stable release waits for ---');
+// What the pipeline reads from .github/release-reviews/X.Y.Z.md, and every way
+// a review that does not cover the release is turned away.
+const SWEPT = 'a'.repeat(40);
+const reviewText = (over = {}) => Object.entries({ version: '1.2.0', from: 'v1.1.0', swept: SWEPT, open: 'none', ...over })
+    .map(([k, v]) => `${k}: ${v}`).join('\n');
+const reviewOk = { version: '1.2.0', at: 'abc1234', text: reviewText(), previousStable: '1.1.0', sweptIsCommit: true, sweptContained: true, unswept: [] };
+check('a review of everything since the last stable, with nothing after it, passes', reviewCheck(reviewOk), { from: 'v1.1.0', swept: SWEPT });
+check('the record reads with Windows line ends and a heading around it',
+    reviewCheck({ ...reviewOk, text: `# Release review\r\n\r\n${reviewText().replace(/\n/g, '\r\n')}\r\n\r\n## What was read\r\n` }).from, 'v1.1.0');
+throwsWith('no record at all: refused, naming the file and how to make one',
+    () => reviewCheck({ ...reviewOk, text: null }), /no release review \(\.github\/release-reviews\/1\.2\.0\.md\).*release-review\.mjs pack/s);
+throwsWith('a record for another version: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ version: '1.1.0' }) }), /not 1\.2\.0/);
+throwsWith('a review that started after the last stable left a gap: refused',
+    () => reviewCheck({ ...reviewOk, text: reviewText({ from: 'v1.0.0' }) }), /started at "v1\.0\.0".*stable release before 1\.2\.0 is v1\.1\.0/);
+check('a review starts from the stable release below it by version, so a release cut on its own branch still counts',
+    [previousStableFor(['v1.8.0', 'v1.9.0', 'v1.10.0-nightly.20261214.1', 'v1.3.0'], '1.10.0'),
+        previousStableFor(['v1.2.0', 'v1.3.0'], '1.2.1'), previousStableFor(['v1.10.0'], '1.10.0'), previousStableFor([], '1.0.0')],
+    ['1.9.0', '1.2.0', null, null]);
+check('a record saved with a byte-order mark still reads', reviewCheck({ ...reviewOk, text: String.fromCharCode(0xfeff) + reviewText() }).from, 'v1.1.0');
+check('the first stable release is reviewed from the first commit ("from: none")',
+    reviewCheck({ ...reviewOk, previousStable: null, text: reviewText({ from: 'none' }) }).from, 'none');
+throwsWith('a short or missing swept commit: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ swept: 'abc1234' }) }), /40 hex/);
+throwsWith('a swept commit that is not in the repository: refused', () => reviewCheck({ ...reviewOk, sweptIsCommit: false }), /not a commit in this repository/);
+throwsWith('a swept commit the release does not contain: refused', () => reviewCheck({ ...reviewOk, sweptContained: false }), /does not contain it/);
+throwsWith('commits after the review that change more than its record: refused, each named with its files',
+    () => reviewCheck({ ...reviewOk, unswept: [{ sha: 'b'.repeat(40), subject: 'Late feature', files: ['server/x.js'] }, { sha: 'c'.repeat(40), subject: 'Late fix', files: ['a', 'b', 'c', 'd'] }] }),
+    /2 commits after the reviewed aaaaaaa were never reviewed: bbbbbbb Late feature \(server\/x\.js\); ccccccc Late fix \(a, b, c, \.\.\.\).*only \.github\/release-reviews\/1\.2\.0\.md itself may change/s);
+throwsWith('an open finding: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ open: '2 (see below)' }) }), /open: 2 \(see below\)/);
+check('only the lines above the first "## " section count: an example in the prose never does',
+    reviewCheck({ ...reviewOk, text: `${reviewText()}\n\n## What was read\n\nversion: 9.9.9\nopen: 3\n` }).from, 'v1.1.0');
+throwsWith('the skeleton\'s unanswered open line: refused', () => reviewCheck({ ...reviewOk, text: reviewText({ open: '(write "none" once every finding is fixed or answered)' }) }), /no finding left open/);
+
+console.log('\n--- the review pack: areas, the lines to read first, dependencies ---');
+check('files land in the area they are read in, most sensitive first',
+    ['server/routes/agent.js', 'server/netSafety.js', 'desktop/updater.js', 'server/database.js', '.github/workflows/release.yml',
+        'package-lock.json', 'server/answerLog.js', 'mcp/app.js', 'src/App.tsx', 'src/locales/nl.json', 'tools/x-gates.mjs'].map((f) => areaOf(f).split(/[,:]/)[0]),
+    ['Boundaries', 'Boundaries', 'Updater', 'The library', 'Release pipeline and CI', 'Dependencies', 'Server', 'Server', 'Screens', 'Tests', 'Tests']);
+// The canary: a diff holding each kind of line the pack exists to surface. A
+// pattern that silently stops matching would leave a pack that looks clean.
+const canaryDiff = [
+    'diff --git a/server/x.js b/server/x.js', '--- a/server/x.js', '+++ b/server/x.js', '@@ -1,0 +10,9 @@',
+    "+const out = execFileSync('git', [req.query.ref]);",
+    '+const f = new Function(body);',
+    '+<div dangerouslySetInnerHTML={{ __html: html }} />',
+    '+const r = await fetch(url);',
+    "+router.post('/api/files/:name', handler);",
+    '+db.prepare(`SELECT * FROM t WHERE id = ${id}`);',
+    '+fs.rmSync(dir, { recursive: true });',
+    '+const p = join(root, req.params.name);',
+    '+const key = process.env.OPENAI_API_KEY;',
+    'diff --git a/tools/fixtures/a.js b/tools/fixtures/a.js', '--- a/tools/fixtures/a.js', '+++ b/tools/fixtures/a.js', '@@ -0,0 +1 @@',
+    '+eval(fixture);',
+    '@@ -20,1 +20,1 @@', '-const r = await fetch(url);', '+const unchanged = 1;',
+].join('\n');
+const spotKinds = hotSpots(canaryDiff).map((s) => `${s.line} ${s.kind}`);
+check('every kind of lead in the canary is found, on its own line number, and a fixture or a deleted line is not',
+    spotKinds, ['10 starts a process', '11 runs text as code', '12 puts HTML into the page', '13 calls out over the network',
+        '14 adds an API route', '15 builds SQL from a template', '16 deletes files', '17 joins a path from a request',
+        '18 reads a secret from the environment']);
+check('a database call named exec is not a process, and an added line starting "++ " is not a file header',
+    hotSpots('diff --git a/server/d.js b/server/d.js\n--- a/server/d.js\n+++ b/server/d.js\n@@ -1,0 +1,3 @@\n+db.exec(\'CREATE TABLE t (x)\');\n+++ tools/fixtures/x.js\n+eval(x);')
+        .map((s) => `${s.file}:${s.line} ${s.kind}`), ['server/d.js:3 runs text as code']);
+check('dependency changes: runtime, development and what the installed tree gained',
+    dependencyChanges({
+        fromPkg: { dependencies: { a: '1.0.0', b: '2.0.0' }, devDependencies: { t: '1' } },
+        toPkg: { dependencies: { a: '1.1.0', c: '3.0.0' }, devDependencies: { t: '1' } },
+        fromLock: { packages: { '': {}, 'node_modules/a': { version: '1.0.0' }, 'node_modules/b': { version: '2.0.0' } } },
+        toLock: { packages: { '': {}, 'node_modules/a': { version: '1.1.0' }, 'node_modules/c': { version: '3.0.0' }, 'node_modules/c/node_modules/d': { version: '0.1.0' } } },
+    }),
+    {
+        runtime: [{ name: 'a', change: 'changed', from: '1.0.0', to: '1.1.0' }, { name: 'b', change: 'removed', from: '2.0.0' }, { name: 'c', change: 'added', to: '3.0.0' }],
+        dev: [],
+        lockAdded: [{ name: 'c', change: 'added', to: '3.0.0' }, { name: 'c > d', change: 'added', to: '0.1.0' }],
+        lockChanged: [{ name: 'a', change: 'changed', from: '1.0.0', to: '1.1.0' }],
+        lockRemoved: [{ name: 'b', change: 'removed', from: '2.0.0' }],
+    });
+check('the same version from another tarball is a change in the installed tree',
+    dependencyChanges({
+        fromLock: { packages: { 'node_modules/a': { version: '1.0.0', integrity: 'sha512-one' } } },
+        toLock: { packages: { 'node_modules/a': { version: '1.0.0', integrity: 'sha512-two' } } },
+    }).lockChanged, [{ name: 'a', change: 'changed', from: '1.0.0', to: '1.0.0 (other source)' }]);
 
 console.log('\n--- what release.yml builds, from how it started ---');
 
@@ -690,7 +802,7 @@ ok('a tag that is already published is refused, and nothing is deleted',
 // desktop/updateCore.js is on the list for a second reason: the desktop
 // updater runs it from a bare copy with nothing else beside it.
 // server/appPlacement.js names where a macOS package keeps its app.
-const NO_INSTALL = ['tools/release.mjs', 'tools/lib/releaseChannel.mjs', 'server/version.js', 'desktop/updateCore.js', 'server/appPlacement.js'];
+const NO_INSTALL = ['tools/release.mjs', 'tools/lib/releaseChannel.mjs', 'tools/lib/releaseReview.mjs', 'server/version.js', 'desktop/updateCore.js', 'server/appPlacement.js'];
 const importsOf = (file) => [...readFileSync(join(repoRoot, file), 'utf8').matchAll(/^\s*import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1]);
 const foreign = NO_INSTALL.flatMap((file) => importsOf(file)
     .filter((spec) => !spec.startsWith('node:'))
@@ -724,9 +836,21 @@ const commit = (msg, files2) => {
     git(repo, 'commit', '-q', '-m', msg);
     return git(repo, 'rev-parse', 'HEAD').stdout.trim();
 };
-commit('one', { 'package.json': '{"version":"1.1.0"}\n', 'CHANGELOG.md': '## [1.1.0]\n\nx\n' });
+const oneSha = commit('one', { 'package.json': '{"version":"1.1.0"}\n', 'CHANGELOG.md': '## [1.1.0]\n\nx\n' });
 git(repo, 'tag', 'v1.1.0');
-const releaseSha = commit('release', { 'package.json': '{"version":"1.2.0"}\n', 'CHANGELOG.md': '## [1.2.0]\n\ny\n\n## [1.1.0]\n\nx\n' });
+// The release review (tools/lib/releaseReview.mjs): each commit the
+// promotions below build is the record's own commit, the record alone, having
+// read everything after v1.1.0 up to the commit before it. So they are judged
+// on what they test, not refused for a missing review.
+const REVIEW_FILE = '.github/release-reviews/1.2.0.md';
+mkdirSync(join(repo, '.github', 'release-reviews'), { recursive: true });
+let reviewEdits = 0;
+const reviewed = (swept, open = 'none') => ({
+    [REVIEW_FILE]: `# Release review, 1.2.0\n\nversion: 1.2.0\nfrom: v1.1.0\nswept: ${swept}\nopen: ${open}\n\n## Found and fixed\n\nedit ${++reviewEdits}\n`,
+});
+const review = (subject = 'Release review') => commit(subject, reviewed(git(repo, 'rev-parse', 'HEAD').stdout.trim()));
+commit('release', { 'package.json': '{"version":"1.2.0"}\n', 'CHANGELOG.md': '## [1.2.0]\n\ny\n\n## [1.1.0]\n\nx\n' });
+const releaseSha = review();
 git(repo, 'tag', 'v1.2.0-nightly.20261008.1');
 // main has moved on to the NEXT release since: promoting must not read this.
 commit('next release', { 'package.json': '{"version":"1.3.0"}\n', 'CHANGELOG.md': '## [1.3.0]\n\nw\n\n## [1.2.0]\n\ny\n\n## [1.1.0]\n\nx\n' });
@@ -741,6 +865,9 @@ r = promote(['--nightly', NIGHTLY_TAG]);
 check('promote exits 0 for a release commit\'s nightly', r.status, 0);
 ok('promote names the nightly\'s commit, not main\'s head', r.stdout.includes(`ref=${releaseSha}`), r.stdout.trim().replace(/\n/g, ' · '));
 ok('promote answers the version from that commit, not main\'s 1.3.0', /version=1\.2\.0\n/.test(r.stdout));
+r = promote(['--nightly', NIGHTLY_TAG, '--now', '2026-10-09T18:00:00Z']);
+ok('promote of a nightly out for a day and a half refuses, saying when it can go',
+    r.status !== 0 && /came out 36 hours ago.*released from 2026-10-11 06:00 UTC/s.test(r.stderr), (r.stderr || '').trim());
 r = promote(['--nightly', '']);
 ok('promote with no nightly named refuses (the stable input left empty)', r.status !== 0 && /Name the nightly/.test(r.stderr), (r.stderr || '').trim());
 r = promote(['--nightly', 'v1.2.0-nightly.20261009.1']);
@@ -754,12 +881,13 @@ ok('promote fails closed when origin/main is not in the clone (never falls back 
 git(repo, 'branch', 'release/1.2', releaseSha);
 git(repo, 'checkout', '-q', 'release/1.2');
 const fixSha = commit('Fix what 1.2.0 broke', { 'fix.txt': 'fixed\n' });
+const fixHead = review('Review the fix');
 git(repo, 'checkout', '-q', 'main');
 const summaryFile = join(scratch, 'summary.md');
 writeFileSync(summaryFile, '');
 r = promote(['--nightly', NIGHTLY_TAG], { GITHUB_STEP_SUMMARY: summaryFile });
 ok('with release/1.2, promote builds the branch\'s head, not the nightly\'s commit nor main\'s',
-    r.status === 0 && r.stdout.includes(`ref=${fixSha}`) && /version=1\.2\.0\n/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
+    r.status === 0 && r.stdout.includes(`ref=${fixHead}`) && /version=1\.2\.0\n/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
 ok('…and the run\'s summary lists what the branch adds after the nightly',
     readFileSync(summaryFile, 'utf8').includes(`\`${fixSha.slice(0, 7)}\` Fix what 1.2.0 broke`), readFileSync(summaryFile, 'utf8'));
 
@@ -770,7 +898,8 @@ ok('promote refuses when the release pipeline changed on main since the release 
     r.status !== 0 && /pipeline changed.*tools\/release\.mjs.*Cherry-pick that change onto release\/1\.2/s.test(r.stderr), (r.stderr || '').trim());
 git(repo, 'checkout', '-q', 'release/1.2');
 mkdirSync(join(repo, 'tools'), { recursive: true });
-const pickedSha = commit('pipeline change', { 'tools/release.mjs': '// a newer CLI\n' });
+commit('pipeline change', { 'tools/release.mjs': '// a newer CLI\n' });
+const pickedSha = review();
 git(repo, 'checkout', '-q', 'main');
 r = promote(['--nightly', NIGHTLY_TAG]);
 ok('…and promotes once the branch carries it', r.status === 0 && r.stdout.includes(`ref=${pickedSha}`), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
@@ -781,7 +910,8 @@ const workflow = { '.github/workflows/release.yml': 'steps:\n  - run: bash tools
 commit('workflow', { ...workflow, 'tools/smoke.sh': 'echo new\n' });
 git(repo, 'checkout', '-q', 'release/1.2');
 mkdirSync(join(repo, '.github', 'workflows'), { recursive: true });
-const workflowPicked = commit('workflow', { ...workflow, 'tools/smoke.sh': 'echo old\n' });
+commit('workflow', { ...workflow, 'tools/smoke.sh': 'echo old\n' });
+const workflowPicked = review();
 git(repo, 'checkout', '-q', 'main');
 writeFileSync(summaryFile, '');
 r = promote(['--nightly', NIGHTLY_TAG], { GITHUB_STEP_SUMMARY: summaryFile });
@@ -799,6 +929,49 @@ ok('a release branch with main merged into it is refused, naming main\'s commits
 git(repo, 'branch', '-q', '-f', 'release/1.2', workflowPicked);
 r = promote(['--nightly', NIGHTLY_TAG]);
 ok('…and goes ahead again once the branch holds only its own commits', r.status === 0, (r.stdout + r.stderr).trim());
+ok('…and its summary says what the release review read', /Reviewed: everything from v1\.1\.0 to `[0-9a-f]{7}`/.test(readFileSync(summaryFile, 'utf8')),
+    readFileSync(summaryFile, 'utf8'));
+
+// The release review: after it, only its own pull request may land.
+git(repo, 'checkout', '-q', 'release/1.2');
+const lateSha = commit('A late fix nobody reviewed', { 'late.txt': 'late\n' });
+git(repo, 'checkout', '-q', 'main');
+r = promote(['--nightly', NIGHTLY_TAG]);
+ok('a commit after the review that changes code is refused, by name and file',
+    r.status !== 0 && /1 commit after the reviewed [0-9a-f]{7} was never reviewed: [0-9a-f]{7} A late fix nobody reviewed \(late\.txt\)/.test(r.stderr), (r.stderr || '').trim());
+git(repo, 'checkout', '-q', 'release/1.2');
+const resweptSha = commit('Review the late fix', reviewed(lateSha));
+git(repo, 'checkout', '-q', 'main');
+r = promote(['--nightly', NIGHTLY_TAG]);
+ok('…and goes ahead once the review read it too ("swept" moved forward)', r.status === 0 && r.stdout.includes(`ref=${resweptSha}`),
+    (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
+git(repo, 'checkout', '-q', 'release/1.2');
+commit('Review and a little more', { ...reviewed(lateSha), 'sneak.js': 'more\n' });
+git(repo, 'checkout', '-q', 'main');
+r = promote(['--nightly', NIGHTLY_TAG]);
+ok('a commit that edits the record and changes anything else is refused too: the review\'s own pull request is the record alone',
+    r.status !== 0 && /1 commit after the reviewed [0-9a-f]{7} was never reviewed: [0-9a-f]{7} Review and a little more \(sneak\.js\)/.test(r.stderr), (r.stderr || '').trim());
+// A merge after the review brings in what it merges: refused, though it
+// changes no file of its own (a branch that only edits the record, merged).
+git(repo, 'branch', '-q', '-f', 'release/1.2', resweptSha);
+git(repo, 'checkout', '-q', '-b', 'side', resweptSha);
+commit('Side work', { 'side.txt': 'side\n' });
+git(repo, 'checkout', '-q', 'release/1.2');
+commit('Record edit', reviewed(lateSha));
+const mergedSide = git(repo, 'merge', '-q', '--no-ff', '--no-edit', 'side');
+git(repo, 'checkout', '-q', 'main');
+git(repo, 'branch', '-q', '-D', 'side');
+r = promote(['--nightly', NIGHTLY_TAG]);
+ok('a merge after the review is refused with what it brought in',
+    mergedSide.status === 0 && r.status !== 0 && /Side work \(side\.txt\)/.test(r.stderr) && /Merge branch 'side' into release\/1\.2 \(side\.txt\)/.test(r.stderr),
+    `${mergedSide.stderr}${r.stderr}`.trim());
+git(repo, 'branch', '-q', '-f', 'release/1.2', resweptSha);
+git(repo, 'checkout', '-q', 'release/1.2');
+commit('A finding still open', reviewed(lateSha, '1 finding'));
+git(repo, 'checkout', '-q', 'main');
+r = promote(['--nightly', NIGHTLY_TAG]);
+ok('a review that lists an open finding is refused', r.status !== 0 && /says "open: 1 finding"/.test(r.stderr), (r.stderr || '').trim());
+git(repo, 'branch', '-q', '-f', 'release/1.2', workflowPicked);
 git(repo, 'branch', '-q', '-D', 'release/1.2');
 r = promote(['--nightly', NIGHTLY_TAG]);
 ok('with no release branch, promote refuses when the release pipeline changed on main since the nightly',
@@ -822,6 +995,20 @@ r = resolveAs('1.2.0', pickedSha);
 ok('resolve publishes a stable release from its release branch', r.status === 0 && /publish=true/.test(r.stdout) && r.stdout.includes(`ref=${pickedSha}`), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
 r = resolveAs('1.3.0', pickedSha);
 ok('…but not as another line\'s version', r.status !== 0 && /not on main or on release\/1\.3/.test(r.stderr), (r.stderr || '').trim());
+// A stable release by any path (here: a commit on main, as a tag pushed by
+// hand would be) passes the same review check.
+r = resolveAs('1.3.0', git(repo, 'rev-parse', 'main').stdout.trim());
+ok('resolve refuses a stable release with no release review, naming the file and the range',
+    r.status !== 0 && /no release review \(\.github\/release-reviews\/1\.3\.0\.md\).*since v1\.1\.0/s.test(r.stderr), (r.stderr || '').trim());
+const resolvePushed = (tag, sha) => cli(['resolve'], repo, { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: tag, GITHUB_SHA: sha });
+r = resolvePushed('v1.2.0', pickedSha);
+ok('a stable tag pushed by hand on its release branch passes when the branch carries its review',
+    r.status === 0 && /publish=true/.test(r.stdout) && /channel=stable/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
+r = resolvePushed('v1.3.0', git(repo, 'rev-parse', 'main').stdout.trim());
+ok('…and one pushed on main with no review is refused like any other stable release',
+    r.status !== 0 && /no release review \(\.github\/release-reviews\/1\.3\.0\.md\)/.test(r.stderr), (r.stderr || '').trim());
+r = resolvePushed('v1.3.0-rc.1', git(repo, 'rev-parse', 'main').stdout.trim());
+ok('…while a prerelease tag needs none', r.status === 0 && /prerelease=true/.test(r.stdout), (r.stdout + r.stderr).trim().replace(/\n/g, ' · '));
 
 writeFileSync(fakeApi, JSON.stringify([]));
 r = promote(['--nightly', NIGHTLY_TAG]);
@@ -837,6 +1024,11 @@ r = plan();
 check('plan exits 0', r.status, 0);
 ok('plan publishes when there is no nightly yet', /publish=true/.test(r.stdout), r.stdout.trim().replace(/\n/g, ' · '));
 ok('plan versions it from package.json and the tags', /version=1\.3\.0-nightly\.20261008\.2\b/.test(r.stdout));
+git(repo, 'update-ref', 'refs/remotes/origin/release/1.3', 'main');
+r = plan();
+ok('once release/1.3 is cut, main\'s nightlies are numbered for 1.4.0, above the stable 1.3.0 still to come',
+    /version=1\.4\.0-nightly\.20261008\.2\b/.test(r.stdout), r.stdout.trim().replace(/\n/g, ' · '));
+git(repo, 'update-ref', '-d', 'refs/remotes/origin/release/1.3');
 const run = (event, conclusion, id) => ({ event, conclusion, html_url: `https://github.com/o/r/actions/runs/${id}`, created_at: '2026-10-08T17:23:00Z' });
 writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [run('schedule', 'failure', 7)] }));
 r = plan();

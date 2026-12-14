@@ -1,6 +1,8 @@
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
+import type { AnswerTiming } from './utils/answerClock';
+import { newAttemptId } from './utils/attemptId';
 import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
 import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
@@ -877,17 +879,8 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
     }
 }
 
-/**
- * A name for ONE presentation of an answer (a feed card, a quiz sitting, a
- * mastery check), sent with the submission and sent again unchanged when the
- * same answer is retried, so the server records it once. A new sitting gets a
- * new one. `getRandomValues`, not `randomUUID`: the second exists only in a
- * secure context, and a phone reaching this over plain http is not one.
- */
-export function newAttemptId(): string {
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-}
+// One presentation of an answer's id (`utils/attemptId.ts`), named here for every caller.
+export { newAttemptId };
 
 /** This window's name on the task feed: a message it rewrote comes back
  *  announced with it, and `streamTaskList` drops that echo here. */
@@ -1810,10 +1803,16 @@ export const api = {
     // taken out of this round again.
     // `attemptId`: one per round, the same on a resend (a round kept on the
     // device while the computer was gone), so the round is written once.
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string) =>
+    // `answers`: beside `items`, what each was answered and its answer clock (the answer record).
+    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string,
+        answers?: { responses?: string[]; timings?: (AnswerTiming | null)[] }) =>
         request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
             method: 'POST',
-            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}) }),
+            body: JSON.stringify({
+                score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}),
+                ...(items?.length && answers?.responses ? { responses: answers.responses } : {}),
+                ...(items?.length && answers?.timings ? { timings: answers.timings } : {}),
+            }),
         }),
 
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.
@@ -2236,7 +2235,7 @@ export const api = {
      * One save, written once per `attemptId` (resent unchanged on a retry).
      * `keepalive`: the save sent as the page goes away outlives the page.
      */
-    saveMockAnswer: (id: number, save: { partId: number; answer?: string; later?: boolean; attemptId: string }, keepalive = false) =>
+    saveMockAnswer: (id: number, save: { partId: number; answer?: string; later?: boolean; attemptId: string; timing?: AnswerTiming }, keepalive = false) =>
         request<{ duplicate: boolean; answered: number; left: number; later: number }>(`/mock-sittings/${id}/answers`, { method: 'PUT', body: JSON.stringify(save), keepalive }),
     mockClock: (id: number, action: 'pause' | 'resume' | 'stop') =>
         request<{ sitting: MockSitting }>(`/mock-sittings/${id}/${action}`, { method: 'POST' }),
@@ -2389,10 +2388,13 @@ export const api = {
     getEvidenceTrail: (nodeId: number) =>
         request<EvidenceTrail>(`/nodes/${nodeId}/evidence`),
 
-    submitMasteryCheck: (projectId: number, nodeId: number, score: number, total: number, questions?: any[], asked?: AskedQuestion[], attemptId?: string, review?: SittingReviewItem[]) =>
+    // `unscored`: the answers the check left out (given after Explain, never
+    // marked), sent for the answer record only (server/answerLog.js).
+    submitMasteryCheck: (projectId: number, nodeId: number, score: number, total: number, questions?: any[], asked?: AskedQuestion[], attemptId?: string,
+        review?: (SittingReviewItem & { timing?: AnswerTiming })[], unscored?: (SittingReviewItem & { reason: 'helped' | 'unmarked'; timing?: AnswerTiming })[]) =>
         request<any>(`/projects/${projectId}/mastery/mastery-check`, {
             method: 'POST',
-            body: JSON.stringify({ nodeId, score, total, questions, asked, attemptId, review }),
+            body: JSON.stringify({ nodeId, score, total, questions, asked, attemptId, review, ...(unscored?.length ? { unscored } : {}) }),
         }),
 
     getGhostQuestions: (projectId: number, max?: number) =>
@@ -2473,7 +2475,10 @@ export const api = {
         request<PhotoPracticeState & { started: boolean }>(`/projects/${projectId}/photos/find`, { method: 'POST' }),
     drawPhotoRound: (projectId: number, size?: number) =>
         request<{ items: PhotoRoundItem[] }>(`/projects/${projectId}/photo-practice/round${size ? `?size=${size}` : ''}`),
-    answerPhoto: (projectId: number, body: { photo: string; picked: string; attemptId: string }) =>
+    /** An answer given inside an interactive widget: practice for the answer record, never evidence. */
+    recordWidgetAttempt: (body: { nodeId: number; attemptId: string; build: string; response: unknown; measures: Record<string, unknown> | null; timing?: AnswerTiming }) =>
+        request<{ ok: boolean; duplicate?: boolean }>('/answer-log/widget', { method: 'POST', body: JSON.stringify(body) }),
+    answerPhoto: (projectId: number, body: { photo: string; picked: string; attemptId: string; timing?: AnswerTiming }) =>
         request<PhotoVerdict>(`/projects/${projectId}/photo-practice/answer`, { method: 'POST', body: JSON.stringify(body) }),
 
     // The topic a course's Study opens on, and whether its lesson is written
@@ -2533,6 +2538,8 @@ export const api = {
         attemptId?: string;
         /** A bank question's uuid: its key's position moves when the bank does. */
         uuid?: string;
+        /** The answer clock, read when the answer was given. */
+        timing?: AnswerTiming;
     }) => request<{ ok: boolean; duplicate?: boolean; stats: FeedStats }>('/feed/consume', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -2554,8 +2561,10 @@ export const api = {
     // its own boundary). The timeout is generous because this is two model calls
     // back to back — a vision transcription then a grading pass — and on a local
     // stack that is minutes, not seconds.
-    gradePaperAttempt: async (feedItemId: number, image: Blob): Promise<PaperGradeResponse> => {
+    gradePaperAttempt: async (feedItemId: number, image: Blob, timing?: AnswerTiming): Promise<PaperGradeResponse> => {
         const form = new FormData();
+        // Before the image, so the server has it as the file arrives.
+        if (timing) form.append('timing', JSON.stringify(timing));
         form.append('image', image, 'scan.jpg');
         const res = await apiFetch(`${BASE}/paper/${feedItemId}/grade`, { method: 'POST', body: form });
         if (!res.ok) {
@@ -2568,13 +2577,13 @@ export const api = {
         return graded;
     },
 
-    selfGradePaperAttempt: (feedItemId: number, metCount: number) =>
+    selfGradePaperAttempt: (feedItemId: number, metCount: number, timing?: AnswerTiming) =>
         request<
             | { status: 'graded'; attemptId: number; score: number; total: number; selfGraded: true; unproven?: true }
             | { status: 'error'; error: string }
         >(
             `/paper/${feedItemId}/self-grade`,
-            { method: 'POST', body: JSON.stringify({ metCount }) },
+            { method: 'POST', body: JSON.stringify({ metCount, ...(timing ? { timing } : {}) }) },
         ),
 
     getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due'),
@@ -2723,10 +2732,10 @@ export const api = {
         throw new Error('The placement stream ended without finishing.');
     },
 
-    answerPlacement: (probeId: number, questionIndex: number, answer: string, helped = false) =>
+    answerPlacement: (probeId: number, questionIndex: number, answer: string, helped = false, timing?: AnswerTiming) =>
         request<PlacementAnswerResult>(`/placement/probe/${probeId}/answer`, {
             method: 'POST',
-            body: JSON.stringify({ questionIndex, answer, ...(helped ? { helped: true } : {}) }),
+            body: JSON.stringify({ questionIndex, answer, ...(helped ? { helped: true } : {}), ...(timing ? { timing } : {}) }),
             // An open answer is graded by the model, which on a cold local model
             // can outlast the default timeout.
             timeout: 120000,
