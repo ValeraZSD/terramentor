@@ -1,30 +1,12 @@
 /**
  * The gate a model's picture description passes before it is stored.
- *
- * A stored description is read aloud as the picture's alt text and handed to
- * the tutor as what the picture shows (`mediaDescribe.js`). A model can answer
- * the request with something that is worse than no description:
- *
- *   * a refusal ("I'm sorry, I can't see images"): a text-only model behind an
- *     endpoint that says it reads pictures;
- *   * a description that names the kind of picture and nothing in it ("A bar
- *     chart.", "An image of something."): the listener learns only that there
- *     is a picture, which the screen reader already said;
- *   * the wrong language: a Dutch card read out with an English description in
- *     the Dutch voice its `lang` picks.
- *
- * Each of these is refused with its reason and nothing is written, so the
- * picture stays pending and keeps its filename as alt until a better answer
- * comes. No database and no model: `checkDescription` is a pure function of
- * the text and the language asked for.
- *
- * Precision over recall. A short honest description ("A cat", "A die", "Une
- * montre") passes; only a text with NOTHING in it but picture-kind words of one
- * language fails. The language check refuses the one mistake a model makes when
- * it ignores the instruction, English instead of the course's language, and a
- * text in the wrong SCRIPT; it does not try to tell Dutch from German. A good
- * description refused costs a retry and leaves the picture undescribed; an odd
- * one kept can still be corrected in Settings.
+ * It refuses a model's refusal, a description that names only the kind of
+ * picture, and one in the wrong language. Each is refused with its reason,
+ * nothing is written, and the picture stays pending. Pure: no database, no
+ * model.
+ * Precision over recall: a short honest description passes. The language check
+ * catches English instead of the course language and a wrong script, not Dutch
+ * versus German.
  */
 import { catalogLanguage } from './creationLanguage.js';
 import { k } from './clientError.js';

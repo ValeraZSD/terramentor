@@ -1,37 +1,24 @@
 /**
- * What a curriculum node may contain, and the one normalizer both importers run.
+ * What a curriculum node may contain, and the one normalizer both importers run:
+ * plain JSON (`POST /api/import`) and a `.studyvault` bundle (`POST
+ * /api/import/bundle`). It returns a clean tree the caller only has to insert;
+ * every cap and repair lives here where a gate can read it.
  *
- * There are two ways a whole course enters this app from outside — plain JSON
- * (`POST /api/import`) and a `.studyvault` bundle (`POST /api/import/bundle`) —
- * and they had drifted into two different validators with different opinions
- * about the same file. The bundle path clamped an invalid status and skipped a
- * malformed node; the JSON path rejected the status outright and had no bound on
- * tree depth or node count at all, while recursing inside a transaction. Neither
- * looked at a resource URL, which is the field that ends up in an `href`.
+ * A course file is something you were *given*: depth and node count are bounded
+ * (the importer recurses inside a transaction) and resource URLs are checked
+ * (they end up in an `href`).
  *
- * Both threats are the same threat: a course file is something you were *given*.
- * So there is now one normalizer, it returns a clean tree that the caller only
- * has to insert, and every cap and repair lives here where a gate can read it.
+ * A node may carry graded `questions`, which become a real quiz on the topic. See
+ * `normalizeImportQuestions`.
  *
- * A node may also carry `questions` — GRADED ones, which the importer turns
- * into a real quiz on that topic. Until it could, a course written outside the
- * app had exactly one place to put practice (`description`, as prose), so its
- * questions could not be answered, graded, scheduled, counted as evidence or
- * reached by the feed: the learner tapped a `<details>` to reveal the key and
- * ticked the topic off. See `normalizeImportQuestions` for what is checked and
- * what is injected.
+ * **Repairs warn rather than reject.** One bad value should not throw away a
+ * large course, and a silent repair hides damage, so every repair is reported in
+ * the API response. Only structural damage (not an object, no title, children not
+ * an array) and the bounds throw.
  *
- * **Repairs warn rather than reject.** A single unknown resource type should not
- * throw away a 4000-node course the learner just spent an hour generating — but
- * a silent repair is how an imported Dutch course ends up flagged as English, so
- * every repair is reported back through the API response. Only structural
- * damage (not an object, no title, children that are not an array) and the
- * bounds throw, because past those points there is nothing to import.
- *
- * No-import module on purpose — same reason as `arithmetic.js` and
- * `questionOptions.js`: `tools/import-gates.mjs` must apply the identical rules
- * without opening a database. That is also why `isSupportedLanguage` is injected
- * rather than imported: `server/language.js` pulls in `database.js`.
+ * No-import module on purpose: `tools/import-gates.mjs` applies the same rules
+ * without a database. That is why `isSupportedLanguage` is injected:
+ * `server/language.js` pulls in `database.js`.
  */
 
 import { sanitizeUrl } from './urlSafety.js';
@@ -56,14 +43,9 @@ export const VALID_RESOURCE_TYPES = [
 ];
 
 /**
- * Normalize an author- or model-supplied resource type to a known one.
- *
- * The LIST was deduplicated into this module, but the function wrapping it was
- * left as two byte-different copies (index.js and agentic.js), each carrying a
- * comment saying the deduplication was done. They happened to agree, so nothing
- * broke — which is exactly how the list itself drifted into three copies before
- * it: the vocabulary and the rule that applies it have to live together, or the
- * next edit only lands on one of them.
+ * Normalize an author- or model-supplied resource type to a known one; anything
+ * unknown gives 'article'. The vocabulary and the rule that applies it live
+ * together here.
  */
 export function sanitizeResourceType(type) {
     if (!type || typeof type !== 'string') return 'article';
@@ -72,10 +54,9 @@ export function sanitizeResourceType(type) {
 }
 
 /**
- * Bounds. `importNode` recurses, and it does so inside a `db.transaction`, so a
- * deeply nested `children` chain in a hand-edited or hostile file overflows the
- * stack mid-transaction. 20 levels is far past the 3–4 the authoring brief asks
- * for and the deepest the AI pipeline ever emits.
+ * Bounds. `importNode` recurses inside a `db.transaction`, so a deep `children`
+ * chain would overflow the stack mid-transaction. 20 levels is past what the
+ * authoring brief asks for.
  */
 export const MAX_IMPORT_DEPTH = 20;
 export const MAX_IMPORT_NODES = 20000;
@@ -83,30 +64,16 @@ export const MAX_WARNINGS = 40;
 
 /**
  * How many graded questions one topic may carry, and how many a whole file may.
- *
- * A course written outside the app has nowhere to put practice except
- * `description`: a real one shipped 4,315 questions as markdown prose with
- * the key folded into a `<details>` — ungraded, unschedulable, invisible to
- * BKT, and chopped into "part 1 / part 2 / part 3" nodes by the 10,000-character
- * prose cap rather than by anything pedagogical. The caps here are the ones
- * that course actually needs (its fullest topic carries 60), with room, and
- * they exist for the same reason every other cap in this file does: a hostile
- * or malformed file must not be able to ask for unbounded work inside a
- * transaction.
+ * Generous for real courses; they bound the work a hostile or malformed file can
+ * ask for inside a transaction.
  */
 export const MAX_QUESTIONS_PER_NODE = 200;
 export const MAX_IMPORT_QUESTIONS = 50000;
 
 /**
- * How many flashcards one topic may carry, and how many a whole file may.
- *
- * A course is not only what it explains and asks: a language course leaves
- * vocabulary and listening behind it, and until this field existed those had
- * to travel as a SEPARATE Anki deck that imported as a second project with no
- * link to the topics they came from. The per-topic cap is generous because a
- * listening topic legitimately carries a clip per sentence; the file cap is the
- * same shape of bound every other cap here is — no file may ask for unbounded
- * work inside one transaction.
+ * How many flashcards one topic may carry, and how many a whole file may. The
+ * per-topic cap is generous because a listening topic may carry a clip per
+ * sentence; the file cap bounds work inside one transaction.
  */
 export const MAX_CARDS_PER_NODE = 500;
 export const MAX_IMPORT_CARDS = 20000;
@@ -130,10 +97,9 @@ export const LIMITS = {
 };
 
 /**
- * The fields the importer actually reads. Exported so `tools/import-gates.mjs`
- * can hold them against the field tables in the outline brief the app serves
- * (`briefs/outline.md`) — that text is hand-maintained against a validator
- * buried in a 3000-line file, and it has drifted before.
+ * The fields the importer reads. Exported so `tools/import-gates.mjs` can hold
+ * them against the field tables in the outline brief (`briefs/outline.md`),
+ * which is hand-maintained.
  */
 export const READ_PROJECT_FIELDS = ['name', 'description', 'color', 'icon', 'content_language', 'version', 'uuid', 'new_per_day'];
 export const READ_NODE_FIELDS = ['title', 'description', 'notes', 'status', 'is_note', 'uuid', 'children', 'questions', 'flashcards', 'resources'];
@@ -141,16 +107,11 @@ export const READ_RESOURCE_FIELDS = ['title', 'url', 'type', 'completed', 'uuid'
 
 /**
  * Fields the app's own exporters write and this reads back, deliberately NOT in
- * the brief. A pagination stage is something the Anki importer cuts out of card
- * order, never something an author writes, and whether a course teaches is the
- * learner's switch; a course file that dropped them turned a re-imported deck's
- * "Stage 1" back into a topic and started teaching it. `learning_language` is
- * derived when a course is created (server/learningLanguage.js), never typed.
- * `search_words` are the learner's own (server/searchWords.js); a model's are
- * not exported, the importing app's model writes its own. A topic's
- * `generated_by` names the model that wrote it, as a question's and a card's do.
- * A topic's `photos` are found by the app (server/topicPhotos.js), never written
- * by an author.
+ * the brief. A pagination stage is cut out of card order by the Anki importer,
+ * and whether a course teaches is the learner's switch; neither is authored.
+ * `learning_language` is derived when a course is created. `search_words` are the
+ * learner's own; a model's are not exported. `generated_by` names the model that
+ * wrote a topic. `photos` are found by the app (server/topicPhotos.js).
  */
 export const ROUND_TRIP_PROJECT_FIELDS = ['teaches', 'learning_language', 'search_words'];
 export const ROUND_TRIP_NODE_FIELDS = ['role', 'generated_by', 'photos'];
@@ -171,8 +132,8 @@ export class ImportError extends KeyedError {
 }
 
 /**
- * Collects repairs without letting a hostile file balloon the response: a file
- * with 5000 bad URLs produces 40 lines and a count, not 5000 lines.
+ * Collects repairs, capped at MAX_WARNINGS lines plus a count, so a hostile
+ * file cannot balloon the response.
  */
 class Warnings {
     constructor() { this.items = []; this.extra = 0; }
@@ -190,11 +151,9 @@ class Warnings {
 const str = (value, max) => String(value == null ? '' : value).slice(0, max);
 
 /**
- * A learner-written text field as it will be stored, with the repair said.
- * The app's own editors have no cap, so a course exported from it can carry a
- * 60,000-character note; cut on the way back in without a word, the end of the
- * learner's text was simply gone. A value that is not text at all (an object,
- * a list) would have been stored as "[object Object]"; it is left empty.
+ * A learner-written text field as stored, with the repair said: over-long text
+ * is cut with a warning; a non-text value (object, list) is left empty rather
+ * than stored as "[object Object]".
  */
 function text(warnings, value, max, what) {
     if (value == null) return '';
@@ -207,8 +166,7 @@ function text(warnings, value, max, what) {
     return s.slice(0, max);
 }
 
-// The API's own bound on a colour or an icon name (routes/projectRows.js): a
-// 2 MB colour came back inside every GET /api/projects.
+// The API's own bound on a colour or an icon name (routes/projectRows.js).
 const TOKEN_MAX = 64;
 function token(warnings, value, fallback, what) {
     if (typeof value !== 'string' || !value.trim()) return fallback;
@@ -229,18 +187,16 @@ export function normalizeImportProject(project, { isSupportedLanguage }) {
     if (typeof project.name !== 'string') throw new ImportError('Invalid format: project must have a name');
 
     const warnings = new Warnings();
-    // A course saved under a blank name before the API refused one still
-    // exports; it comes back named, not refused.
+    // A blank name from an older save imports as "Untitled course", not
+    // refused.
     let name = project.name;
     if (!name.trim()) {
         name = 'Untitled course';
         warnings.add('The course name is blank — imported as "Untitled course".');
     }
 
-    // An unrecognised code becoming '' in silence means "follow the material" —
-    // a shared Dutch course would have every future lesson authored in whatever
-    // language the importer's model guessed from the titles — so the fallback
-    // says so.
+    // An unrecognised code becoming '' would mean "follow the material" and the
+    // language would be guessed from titles, so the fallback warns.
     let contentLanguage = String(project.content_language || '').trim();
     if (contentLanguage && !isSupportedLanguage(contentLanguage)) {
         warnings.add(`Unknown content language "${contentLanguage}" — the project will infer its language from the material instead.`);
@@ -267,9 +223,8 @@ export function normalizeImportProject(project, { isSupportedLanguage }) {
         else warnings.add('Project uuid is not a valid v4 uuid — a new one was minted.');
     }
 
-    // How many NEW cards a day the course's author thinks is right: a
-    // vocabulary course knows its own pace better than the importer's default
-    // does. Absent means the app's own dial; anything unusable says so.
+    // How many NEW cards a day the course's author thinks is right. Absent
+    // means the app's own dial; anything unusable warns.
     let newPerDay = undefined;
     if (project.new_per_day != null) {
         const n = Number(project.new_per_day);
@@ -352,11 +307,10 @@ export function normalizeImportTree(nodes, deps = {}) {
             }
 
             // A note holds no topics (the API refuses one). A note with topics
-            // under it was written as a section, so it becomes one: making the
-            // topics notes instead would drop them from every count.
-            // Only true/1 is a note, as on the API: the string "false" is
-            // truthy, and read loosely it filed a topic away as a note. An
-            // unreadable flag is a topic, like an unknown role.
+            // under it becomes a section; making the topics notes would drop
+            // them from every count. Only true/1 is a note, as on the API: the
+            // string "false" is truthy. An unreadable flag is a topic, like an
+            // unknown role.
             let isNote = node.is_note === true || node.is_note === 1 ? 1 : 0;
             if (!isNote && node.is_note != null && node.is_note !== false && node.is_note !== 0 && node.is_note !== '') {
                 warnings.add(`is_note "${String(node.is_note).slice(0, 20)}" at ${at} is not 0 or 1 — imported as a topic.`);
@@ -431,46 +385,27 @@ export function normalizeImportTree(nodes, deps = {}) {
 /**
  * The graded questions attached to one topic.
  *
- * **This is the field that did not exist**, and its absence is the whole reason
- * an imported course's practice was prose. A node could carry a title, a
- * reading, private notes and links — everything except the one thing a mastery
- * engine measures. So an author outside the app had a choice between writing
- * questions nobody could grade and writing no questions at all.
+ * Structure lives here: an array, capped, strings bounded; a broken entry is
+ * DROPPED WITH A WARNING rather than throwing away the course around it.
  *
- * Two halves, deliberately split:
+ * What makes a question honest is injected: `normalizeQuestionFormat` (the
+ * answer-format registry), `questionDefects` (the mechanical gate the feed and
+ * quiz apply) and `sanitizeQuestionMedia`. They reach `database.js`, which this
+ * module must not import. There is no fallback: a caller that forgets them would
+ * import unvetted questions silently.
  *
- *  * **Structure lives here** — it is an array, it is capped, its strings are
- *    bounded, and a broken entry is DROPPED WITH A WARNING rather than throwing
- *    away the course around it. That is this file's standing doctrine (repairs
- *    warn, only structural damage throws) and it matters more here than
- *    anywhere: a 4,000-question file with one malformed question is still a
- *    course worth having.
- *  * **What makes a question honest is injected** — `normalizeQuestionFormat`
- *    (the answer-format registry: is there a key, does it match an option, is
- *    the ordering really an ordering), `questionDefects` (the same mechanical
- *    gate the feed and the quiz apply) and `sanitizeQuestionMedia`. Injected
- *    for the same reason `isSupportedLanguage` is: those modules reach
- *    `database.js`, and this one must stay openable by a gate that has no
- *    database. There is no fallback — a caller that forgets them would import
- *    unvetted questions in silence, which is precisely the failure this field
- *    exists to end.
- *
- * `questionDefects` is called with no node id on purpose. Its scaffolding rule
- * ("a question about the app's own filing rather than the subject") needs a
- * node that does not exist yet at import time, and it guards against a fault of
- * questions the app AUTHORS from its own context — an imported course's
- * questions came from real material and are not at risk of it.
+ * `questionDefects` is called with no node id on purpose: its scaffolding rule
+ * needs a node that does not exist yet at import, and it guards against faults
+ * of app-authored questions, not imported ones.
  */
 function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote) {
     if (questions == null) return [];
     if (!Array.isArray(questions)) throw new ImportError(`Invalid questions at ${at}: must be an array`);
     if (!questions.length) return [];
 
-    // A note is content, not structure: it carries no weight, is never
-    // scheduled, and is taught as its topic's material. Evidence recorded
-    // against one would be evidence for something the engine does not count, so
-    // questions go on the topic that owns the note, and a file that puts them
-    // elsewhere is told rather than quietly half-imported.
+    // A note carries no weight and is never scheduled, so evidence against one
+    // would count for nothing. Questions belong on the topic that owns the note;
+    // a file that puts them elsewhere is told.
     if (isNote) {
         warnings.add(`Ignored ${questions.length} question(s) at ${at}: they are on a reference note, and questions belong on the topic it explains.`);
         return [];
@@ -483,11 +418,9 @@ function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote)
 
     const out = [];
     const seenUuids = new Set();
-    // Nothing inside a question is TRUNCATED to fit. Everywhere else in this
-    // file an over-long string is cut, because half a title is still a title —
-    // but half a key grades every right answer as wrong, and half an ordering
-    // is not even parseable JSON. Over a cap, the question is dropped and said
-    // so; the rest of the topic imports.
+    // Nothing inside a question is TRUNCATED: half a key grades every right
+    // answer wrong, and half an ordering is not parseable JSON. Over a cap, the
+    // question is dropped with a warning.
     for (const [j, raw] of questions.slice(0, MAX_QUESTIONS_PER_NODE).entries()) {
         const where = `${at}.questions[${j}]`;
         if (budget.left <= 0) { budget.exhausted = true; break; }
@@ -506,8 +439,8 @@ function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote)
         }
 
         // The format registry owns everything that differs between formats and
-        // returns null rather than guessing a key — which is the one repair
-        // that must never happen, because a wrong key writes wrong mastery.
+        // returns null rather than guess a key: a wrong key writes wrong
+        // mastery.
         const shaped = normalizeQuestionFormat(raw, { stored: true });
         if (!shaped) {
             warnings.add(`Dropped "${stem.slice(0, 50)}" (${where}): "${String(raw.type ?? '').slice(0, 40)}" is not an answer format this app can grade, or the question has no identifiable answer.`);
@@ -515,9 +448,8 @@ function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote)
         }
 
         const question = { question: stem, type: raw.type, ...shaped };
-        // A picture question rebuilt key by key without this is silently
-        // unanswerable — the stem asks about an image that no longer travels
-        // with it. Undefined when there is none, so the row stays clean.
+        // Without this a picture question loses its image and is unanswerable.
+        // Undefined when there is none, so the row stays clean.
         const media = sanitizeQuestionMedia(raw.media);
         if (media) question.media = media;
 
@@ -535,10 +467,9 @@ function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote)
             warnings.add(`Dropped "${stem.slice(0, 50)}" (${where}): ${defects.join('; ')}.`);
             continue;
         }
-        // The question's identity, which is what lets a later edition say
-        // which question it means. Scoped to the topic: a question is found
-        // through its topic's uuid, so two topics may reuse one. Absent or
-        // unusable, the database mints one when the bank is stored.
+        // The question's identity, so a later edition can say which question it
+        // means. Scoped to the topic (a question is found through its topic's
+        // uuid). Absent or unusable, the database mints one.
         const uuid = itemUuid(raw.uuid, where, warnings, seenUuids);
         if (uuid) question.uuid = uuid;
         const model = declaredModel(raw.generated_by, where, warnings);
@@ -565,17 +496,12 @@ function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote)
 }
 
 /**
- * A card's media, as the file WRITES it — by name, never by hash.
- *
- * The stored shape (`flashcards.media`, see database.js) keys a clip by its
- * content hash, because that is what makes a blob referenced. A file cannot
- * know that hash: it ships the bytes beside the manifest (`media/<name>` in a
- * bundle) and the importer hashes them on the way in, exactly as the Anki
- * door does. So a card names its files, and the bundle importer resolves each
- * name against what it actually stored; a name it could not resolve is dropped
- * WITH A WARNING and the card survives — a listening card without its clip is
- * a worse card, not a missing one. The plain JSON door carries no bytes, so
- * every name is unresolvable there, and the same rule applies.
+ * A card's media as the file WRITES it: by name, never by hash. Storage keys a
+ * clip by content hash (`flashcards.media`, database.js), which a file cannot
+ * know. The bundle importer hashes the shipped bytes (`media/<name>`) and
+ * resolves each name; an unresolvable name is dropped with a warning and the
+ * card survives. The plain JSON door carries no bytes, so every name is
+ * unresolvable there.
  */
 const MEDIA_SIDES = ['front', 'back'];
 export const CARD_MEDIA_KINDS = ['image', 'audio'];
@@ -620,14 +546,11 @@ function normalizeCardMedia(raw, where, warnings) {
 /**
  * The flashcards attached to one topic.
  *
- * Same doctrine as the questions above: nothing inside a card is truncated
- * (half an answer is a card that teaches the wrong thing), a bad card costs
- * its own row and never the topic, a note carries none, and the budgets report
- * once per file. What arrives here is the card row itself — `front`, `back`,
- * `extra` (answer-side supporting lines), `extra_front` (question-side ones),
- * and `media` by file name — so the shape needs no second vocabulary and the
- * scheduler starts every card new: schedule state is the learner's, not the
- * course's, and it never travels in a course file.
+ * Same doctrine as the questions: nothing is truncated, a bad card costs only
+ * itself, a note carries none, budgets report once per file. Input is the card
+ * row: `front`, `back`, `extra` (answer-side lines), `extra_front`
+ * (question-side lines), `media` by file name. Schedule state is the learner's
+ * and never travels in a course file, so every card starts new.
  */
 function normalizeImportFlashcards(cards, at, warnings, budget, isNote, learningLanguage = '') {
     if (cards == null) return [];
@@ -724,11 +647,9 @@ function itemUuid(value, where, warnings, seen) {
 }
 
 /**
- * Which model the FILE says wrote a question or a card: a model id, kept as the
- * file's claim. It is kept, not dropped, because a shared course must not pass a
- * model's work off as its author's, and an importer that forgot the mark would
- * wash it out of every copy made after it. Anything that is not a plain name
- * is ignored with a warning; the item always survives.
+ * Which model the FILE says wrote a question or a card, kept as the file's claim:
+ * a shared course must not pass a model's work off as its author's. Anything that
+ * is not a plain name is ignored with a warning; the item survives.
  */
 function declaredModel(value, where, warnings) {
     if (value == null || value === '') return null;
@@ -841,7 +762,7 @@ function normalizeResources(resources, at, warnings) {
         }
 
         // Only true/1 is completed, as is_note is read: the string "false" is
-        // truthy, and read loosely it imported a link as already done.
+        // truthy.
         const completed = resource.completed === true || resource.completed === 1 ? 1 : 0;
         const flag = resource.completed;
         if (!completed && flag != null && flag !== false && flag !== 0 && flag !== '') {
@@ -852,24 +773,18 @@ function normalizeResources(resources, at, warnings) {
     return out;
 }
 
-/* ------------------------------------------------------------------ *
+/*
  * Pass two: material merged into a course that already exists.
  *
- * `POST /api/import` always makes a NEW project, deliberately. This is the
- * other direction and a narrower promise: the course is already here, the
- * learner asked a cloud model for one phase's teaching, and the reply has to
- * land on the leaves it was written for. It is not "merge an edition" — nothing
- * here renames, reorders, deletes or reschedules anything. It only ever ADDS
- * `is_note` children under leaves that already exist, which is the one merge
- * with no decisions in it.
+ * Unlike `POST /api/import`, which always makes a NEW project, here a cloud
+ * model's reply for one phase must land on existing leaves. It only ADDS
+ * `is_note` children under leaves that exist; nothing is renamed, reordered,
+ * deleted or rescheduled.
  *
- * Matching is by TITLE because the title is what the model was handed and told
- * to echo. `cleanRegionLabel` is the fallback for the one thing models reliably
- * do to a title anyway — adding or dropping curriculum numbering — and an
- * ambiguous match is reported rather than guessed: two leaves that clean to the
- * same label is exactly the case where picking one silently puts a lesson on
- * the wrong topic.
- * ------------------------------------------------------------------ */
+ * Matching is by TITLE, which the model was told to echo. `cleanRegionLabel` is
+ * the fallback for added or dropped numbering. An ambiguous match is reported,
+ * not guessed: picking one could put a lesson on the wrong topic.
+ */
 
 export const MAX_MATERIAL_LEAVES = 200;
 export const MAX_MATERIAL_PER_LEAF = 12;
@@ -889,14 +804,11 @@ export function leafHasMaterial({ hasNotes = false, descriptionLength = 0 } = {}
  * Validate a pass-two reply:
  * `{ leaves: [{ title, overview?: string, material?: [{title, description}] }] }`.
  *
- * `overview` is the reading and goes into the leaf's own Overview column —
- * the leaf IS the lesson, which is how the app's own generator and the
- * hand-built courses shape a topic. `material` is the rare separable extra
- * (a reference table, a worked paper) and becomes an attached `is_note`
- * child; a reply from the earlier brief, which used only `material`, still
- * imports. The shape is deliberately NOT the node shape: a model handed
- * `children` and `is_note` nests arbitrary trees and forgets the flag, so
- * `is_note` is applied here by construction rather than trusted.
+ * `overview` is the reading and goes into the leaf's own Overview column.
+ * `material` is the rare separable extra (a reference table, a worked paper) and
+ * becomes an attached `is_note` child. The shape is deliberately NOT the node
+ * shape: a model given `children` and `is_note` nests arbitrary trees and forgets
+ * the flag, so `is_note` is applied here.
  */
 export function normalizeMaterialPayload(payload) {
     if (!payload || typeof payload !== 'object') throw new ImportError('Invalid format: expected an object');
@@ -925,10 +837,9 @@ export function normalizeMaterialPayload(payload) {
             const where = `${at}.material[${j}]`;
             if (!item || typeof item !== 'object' || Array.isArray(item)) throw new ImportError(`Invalid material at ${where}`);
             const description = str(item.description, LIMITS.description);
-            // A material node with no body is the stub this whole two-pass split
-            // exists to prevent. Dropping it is the honest outcome: the topic is
-            // then still listed as unwritten and can be asked for again, where
-            // an empty reading would look done forever.
+            // An empty material node is dropped: the topic stays listed as
+            // unwritten and can be asked for again, where an empty reading would
+            // look done forever.
             if (!description.trim()) {
                 warnings.add(`Dropped an empty reading at ${where} — nothing was written for it.`);
                 return;

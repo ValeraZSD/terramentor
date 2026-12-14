@@ -1,36 +1,25 @@
-// server/mediaDescribe.js — what is IN the picture, in words.
+// server/mediaDescribe.js — what is in the picture, in words.
 //
-// An imported deck can carry thousands of images, and until they are described
-// they are invisible to two readers who matter:
+// Undescribed images are invisible to the tutor (a card whose question is a photograph
+// reads as an empty question) and give a screen reader only the deck's `alt` or the
+// filename. One description serves both, so it is stored on the FILE, once (a picture
+// used by forty cards is described once).
 //
-//   * **the tutor**, which is handed a node's context as text. A card whose
-//     question is a photograph reads to the model as a card with an empty
-//     question, so "explain this card to me" gets an answer about nothing.
-//   * **a screen reader**, which gets the deck author's `alt` when there was one
-//     and the filename when there was not.
+// Rules:
+// 1. A human's words beat a model's. A deck author's `alt` is stored as the
+//    description at import and never overwritten by a generated one; `described_by`
+//    records which it was.
+// 2. Vision must be verified, not assumed: `decidePaperVision` is reused. A text-only
+//    model behind an OpenAI-compatible endpoint invents an image rather than refusing,
+//    and an invented description would be read to a blind learner and fed to the tutor
+//    as fact.
+// 3. An unreachable model leaves the work pending, never done: a failure writes
+//    nothing, so the next run retries it. A failure is never cached as a definitive
+//    answer.
 //
-// One description serves both, which is the argument for storing it on the FILE
-// rather than generating it into a prompt: it is written once, per file (not per
-// card — a picture used by forty cards is described once), and it is a fact
-// about the library from then on.
-//
-// ## Three rules this inherits rather than reinvents
-//
-// 1. **A human's words beat a model's.** A deck author's `alt` text is stored as
-//    the description at import time and is never overwritten by a generated one.
-//    `described_by` records which it was, so the difference stays visible.
-// 2. **Vision must be VERIFIED, not assumed** — `decidePaperVision` is reused
-//    verbatim. A text-only model behind an OpenAI-compatible endpoint does not
-//    refuse an image, it invents one, and an invented description is worse than
-//    none: it would be read out to a blind learner and fed to the tutor as fact.
-// 3. **An unreachable model leaves the work pending, never done.** A failure
-//    writes nothing at all, so the next run retries it — the same shape as the
-//    empty-hash rule in nodeEmbeddings.js, and never a cached failure taken for
-//    a definitive answer.
-//
-// It runs on its own serial chain, like embeddings.js and feedGen — not the
-// tasks FIFO. A local vision model is single-slot, and a sweep of thousands of images
-// must never sit in front of the learner's chat turn.
+// It runs on its own serial chain, like embeddings.js and feedGen, not the tasks FIFO:
+// a local vision model is single-slot, and a sweep must never sit in front of the
+// learner's chat turn.
 
 import db from './database.js';
 import { mediaStorage } from './vaultStorage.js';
@@ -64,12 +53,9 @@ export function describePrompt(language) {
 }
 
 /**
- * The language a picture's description is written in: the declared language
- * of the course it was imported into. A picture in two courses takes the one
- * being swept (`projectId`), else its first row, as the review list does.
- * '' when that course declares none, which keeps the prompt as it was and
- * skips the language check: a deck that never said its language is not
- * second-guessed from the interface language.
+ * The language a picture's description is written in: the declared language of
+ * its course (the one being swept, `projectId`, else its first row). '' when
+ * the course declares none: no language is asked for or checked.
  */
 let languageStmt = null;
 export function describeLanguageFor(hash, projectId = null) {
@@ -83,11 +69,9 @@ export function describeLanguageFor(hash, projectId = null) {
 const MAX_DESCRIPTION = 600;
 
 /**
- * Pictures whose last model answer the gate refused, this process: the sweep
- * asks them after the rest. In memory on purpose: a restart (a new model, a
- * fixed language) gives each a fresh first place, and nothing is stored about
- * an answer that was never stored. The value is when it was last refused (a
- * counter, not a clock), so the sweep retries the one refused longest ago first.
+ * Pictures whose last model answer the gate refused (this process only): the
+ * sweep asks them last. In memory so a restart gives each a fresh place. The
+ * value is a counter: the one refused longest ago is retried first.
  */
 const refusedBefore = new Map();
 let refusalSeq = 0;
@@ -130,13 +114,12 @@ export function setLearnerDescription(hash, value) {
 const IN_USE = '(project_id, hash) IN (SELECT project_id, hash FROM media_in_use)';
 
 /**
- * Pictures with their descriptions, one row per file, for the review list:
- * model-written ones first, since those are the ones to check.
+ * Pictures with their descriptions, one row per file, model-written first
+ * (those need checking).
  *
- * Each row carries `cursor`, its place in that order; the next page asks for
- * the rows `after` the last one shown. Not an offset: a description the
- * learner corrects moves from the model-written rows to the end, and every row
- * behind it would move up one, past an offset, and never be shown.
+ * The next page asks for rows `after` a row's `cursor`, not an offset:
+ * correcting a description moves it, and the rows behind would shift up and
+ * never be shown.
  */
 export function listDescriptions({ projectId = null, offset = 0, limit = 50, after = null } = {}) {
     // One whole ROW per file (its first), never columns mixed from several:
@@ -171,11 +154,9 @@ function listDescriptionsStmt(where, past) {
     return listStatements.get(key);
 }
 
-/** Rows still worth describing: images, no description yet. */
 export function pendingDescriptions(projectId = null) {
-    // One row per FILE (its first, as in `listDescriptions`): a picture imported
-    // into two projects has a row each, and a description is written to the file,
-    // so the second row would only come back as "already described".
+    // One row per FILE, as in `listDescriptions`: a description is written to the
+    // file, so a second row would only come back "already described".
     const where = projectId ? `WHERE kind = ? AND ${IN_USE} AND project_id = ?` : `WHERE kind = ? AND ${IN_USE}`;
     const args = projectId ? ['image', projectId] : ['image'];
     return db.prepare(`
@@ -188,7 +169,6 @@ export function pendingDescriptions(projectId = null) {
 }
 
 export function describeStats(projectId = null) {
-    // Counted per file, like the review list, not per row.
     const clause = projectId ? `WHERE ${IN_USE} AND project_id = ?` : `WHERE ${IN_USE}`;
     const args = projectId ? [projectId] : [];
     const row = db.prepare(`
@@ -213,11 +193,10 @@ export function describeStats(projectId = null) {
 }
 
 /**
- * Describe ONE image. Returns `{ ok, description, reason }`.
+ * Describe one image. Returns `{ ok, description, reason }`.
  *
- * `force` re-describes something that already has a description — only ever a
- * deliberate act, and it still refuses to overwrite an author's own alt text
- * unless that is what was asked for.
+ * `force` re-describes an existing model description; a person's text (author
+ * or learner) is never overwritten.
  */
 export async function describeMedia(hash, { force = false, model, signal, projectId = null } = {}) {
     // A file only deleted cards or banks show is not sent to a model.
@@ -251,15 +230,14 @@ export async function describeMedia(hash, { force = false, model, signal, projec
             signal,
         });
     } catch (err) {
-        // Nothing is written. An unreachable model must leave this pending so
-        // the next run picks it up — recording a failure as a description is
-        // how a library ends up permanently "done" and permanently wrong.
+        // Nothing is written: an unreachable model leaves this pending for the next
+        // run.
         // The route sends this to the learner: no path, endpoint or provider body.
         return { ok: false, reason: err?.message ? publicMessage(err) : k('the vision model did not answer') };
     }
 
-    // The same cleaning a learner's edit gets: this is read aloud and pasted into
-    // prompts, so control and direction marks go, and the cut is by characters.
+    // The same cleaning a learner's edit gets: control and direction marks go, and
+    // the cut is by characters.
     const cleaned = cleanDescription(text);
     if (!cleaned || /^unreadable$/i.test(cleaned)) {
         return { ok: false, reason: k('the model could not make out this image') };
@@ -274,13 +252,11 @@ export async function describeMedia(hash, { force = false, model, signal, projec
     refusedBefore.delete(hash);
     const clean = verdict.text;
 
-    // `described_by` stays the mechanism the stats query counts; `generated_by`
-    // names the model, which is the part a blind learner's screen reader and the
-    // tutor are both quoting downstream.
-    // The model took up to 90 s; a person may have written a description in
-    // that time. Their text wins, so the write only lands where none stands.
-    // A deleted course's row is left as it was: it is not described, and a
-    // write there must not read as this picture's description landing.
+    // `described_by` is the mechanism the stats count; `generated_by` names the
+    // model.
+    // The model call can take 90 s, and a person may write a description
+    // meanwhile: their text wins, so the write lands only where none stands.
+    // A deleted course's row is left as it was.
     const wrote = db.prepare(`UPDATE media_files SET description = ?, described_by = ?, generated_by = ?
         WHERE hash = ? AND (description IS NULL OR description = '' OR described_by = 'vision')
           AND project_id IN (SELECT id FROM live_projects)`)
@@ -292,8 +268,6 @@ export async function describeMedia(hash, { force = false, model, signal, projec
     }
     return { ok: true, description: clean };
 }
-
-// ---- the sweep --------------------------------------------------------------
 
 let chain = Promise.resolve();
 let running = null;          // { projectId, total, done, failed, cancel }
@@ -309,12 +283,8 @@ export function cancelDescribeSweep() {
 }
 
 /**
- * Describe every undescribed image in a project (or the whole library).
- *
- * Serial, cancellable, and it stops after `MAX_CONSECUTIVE_FAILURES`: an
- * unreachable model produces an unbroken run of failures, and grinding through
- * thousands of them to report "0 described" wastes an hour to say something
- * the third failure already knew.
+ * Stop a sweep after this many failures in a row: an unreachable model fails
+ * every picture, so the third failure already says so.
  */
 const MAX_CONSECUTIVE_FAILURES = 3;
 
@@ -337,15 +307,13 @@ export async function startDescribeSweep(projectId = null) {
     const pending = sweepOrder(projectId);
     if (!pending.length) return { started: false, reason: 'nothing to describe' };
 
-    // Checked BEFORE reporting "started", not inside the chain. For anyone
-    // running a text-only model this is the ordinary outcome, not an edge case,
-    // and a sweep that claims to have started and then dies silently sends them
-    // looking for a progress bar that will never move.
+    // Checked before reporting "started", not inside the chain: with a text-only
+    // model this is the ordinary outcome, and a sweep that claims to start and
+    // then dies silently leaves a progress bar that never moves.
     //
-    // `running` is taken BEFORE that await: a second press (or a second tab)
-    // landing while the first waits would otherwise pass the check above too,
-    // register a second task, and replace the first one's progress object, so
-    // the first chain to finish left the other running on null.
+    // `running` is taken before that await: a second press or tab would
+    // otherwise pass the check, register a second task and replace the first
+    // one's progress object.
     running = { projectId, total: pending.length, done: 0, failed: 0, cancel: false };
     let vision;
     try {
@@ -384,9 +352,9 @@ export async function startDescribeSweep(projectId = null) {
             if (res.ok) { running.done++; consecutive = 0; }
             else { running.failed++; consecutive++; }
             const pct = Math.round(((running.done + running.failed) / running.total) * 100);
-            // Refusals count toward the stop like any failure: a model that keeps
-            // answering in English for a Dutch course would otherwise be asked
-            // (and paid) for every picture to store nothing. The stop says why.
+            // Refusals count toward the stop: a model answering in the wrong
+            // language would otherwise be asked for every picture and store
+            // nothing. The stop says why.
             const stop = consecutive >= MAX_CONSECUTIVE_FAILURES;
             const message = `${running.done} described, ${running.failed} failed`;
             handle.update({ progress: pct, percent: pct, message: stop && res.reason ? `${message}. Stopped: ${res.reason}` : message });
@@ -405,8 +373,6 @@ export async function startDescribeSweep(projectId = null) {
     return { started: true, total: pending.length };
 }
 
-// The tutor's view of a card's media lives in `mediaContext.js` — it reads the
-// database and nothing else, and keeping it out of this file is what stops
-// `ai.js` (which needs it) from importing a module that imports `ai.js` back.
-// Its consumers import it from there directly; this file deliberately does not
-// re-export it.
+// The tutor's view of a card's media is in `mediaContext.js`, which reads only
+// the database; that keeps `ai.js` from importing a module that imports it
+// back. Consumers import it from there; this file does not re-export it.

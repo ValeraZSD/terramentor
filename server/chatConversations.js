@@ -1,17 +1,13 @@
 // The assistant's conversations: one table of threads, each message tagged with
-// the one it belongs to (`chat_messages.conversation_id`).
+// its conversation (`chat_messages.conversation_id`).
 //
-// The app has one assistant, and one thread for everything would grow a single
-// history that mixes every subject, with nothing but a wipe to get out of it.
-// So it keeps a list of conversations: New chat starts one, the list opens an
-// old one, and delete is per conversation. Messages written before this table
-// existed (the old global thread, node_id and project_id both NULL, and one
-// tutor thread per node) are filed into conversations by the migration below.
+// New chat starts one, the list opens an old one, and delete is per conversation.
+// The migration below files messages that predate the table (the old global
+// thread, and one tutor thread per node) into conversations.
 //
 // A conversation is NOT owned by a topic. It remembers the topic it began on
 // (`node_id`, ON DELETE SET NULL) only to say so in the list; its messages carry
-// no node, so deleting a topic never takes a conversation's messages with it
-// (the old tutor rows cascaded with their node).
+// no node, so deleting a topic never takes a conversation's messages with it.
 //
 // Takes `db` as a parameter rather than importing database.js: database.js runs
 // the migration below while it is still being evaluated.
@@ -42,12 +38,12 @@ export function storedToIso(value, fallback) {
 
 /**
  * File every message that has no conversation into one. Idempotent: only rows
- * with `conversation_id IS NULL` are touched, so a second boot changes nothing.
+ * with `conversation_id IS NULL` are touched.
  *
  * The old global thread becomes one conversation, titled by its first question;
- * each topic's tutor thread becomes one conversation titled by the topic and
- * remembering it. Their messages lose `node_id`/`project_id`, which only ever
- * said which thread they were in and now would only cascade them away.
+ * each topic's tutor thread becomes one titled by the topic and remembering it.
+ * Their messages lose `node_id`/`project_id`, which only said which thread they
+ * were in.
  *
  * @returns {number} how many conversations were made
  */

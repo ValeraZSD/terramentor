@@ -1,25 +1,19 @@
-// What a model is told about a topic, built from named pieces.
+// What a model is told about a topic, built from named PIECES: the topic and
+// where it sits, its Overview and material, the course's language, the
+// learner's profile and notes, what they finished. A prompt is a list of piece
+// names (a recipe), and what reached a call can be read as names and sizes (the
+// manifest) without its text.
 //
-// Every prompt that teaches, tests, checks or grades a topic carries some of
-// the same things: the topic and where it sits, its Overview and material,
-// the course's language, the learner's profile and notes, what they finished.
-// Each of those is a PIECE here, built in one place, so a prompt is a list of
-// piece names (a recipe) and what reached a call can be read off as a list of
-// names and sizes (the manifest) without its text.
+// Which call gets which piece is the contract in `promptContract.js`. Each
+// piece has its own cap (PIECE_TOKENS), and a call that names its row
+// (`nodeContext(id, { call })`) is held to the row's `context` budget, the
+// pieces giving way in a fixed order (`fit`). A cut is marked in the text, and
+// the manifest says which pieces were cut.
 //
-// Which call should get which piece is the contract in `promptContract.js`;
-// what each call gets today is its recipe. Each piece has its own cap
-// (PIECE_TOKENS), and a call that names its row (`nodeContext(id, { call })`)
-// is held to the row's `context` budget, the pieces giving way in a fixed
-// order (`fit`). A cut is always marked in the text, and the manifest says
-// which pieces were cut, so a change to a cap or the order changes every
-// prompt that uses it, which is the point.
-//
-// The topic's lessons are a piece of their own (`lessonsPiece`), read by the
-// one lesson reader (savedLessons.js `lessonReading`). Pieces built from other
-// modules' readers (the passages from the learner's files, the course around
-// the topic) are handed in by the caller through `given`: those readers import
-// ai.js, which imports this file.
+// The topic's lessons are a piece (`lessonsPiece`), read by savedLessons.js
+// `lessonReading`. Pieces from other modules' readers (passages from the
+// learner's files, the course around the topic) come in through `given`: those
+// readers import ai.js, which imports this file.
 
 import db from './database.js';
 import { mediaContextForNode } from './mediaContext.js';
@@ -84,8 +78,7 @@ export const PIECE_TOKENS = Object.freeze({
     completed: 600,
     course: 2000,
     passages: 3000,
-    // A topic's whole lesson: five parts of the 200-350 words the writer is
-    // asked for, at three characters a token.
+    // A topic's whole lesson, shared over its parts.
     lessons: 3000,
 });
 
@@ -122,7 +115,6 @@ export function piece(name, text, { cap = Infinity, tokens = Infinity, fence = '
     return { name, text: body, chars, cut, source, fence, brief };
 }
 
-/** A piece held to its own cap (PIECE_TOKENS). */
 const capped = (name, text, options = {}) => piece(name, text, { tokens: PIECE_TOKENS[name] ?? Infinity, ...options });
 
 /**
@@ -182,15 +174,13 @@ export function lessonsPiece(nodeId, { before = Infinity, read = false, tokens =
     return { name: 'lessons', text, chars: full.length, cut: text !== full, source: full, fence: '', brief: null, shrink: render };
 }
 
-// The order pieces give way in when a call's context is over its budget:
-// the topics around this one first, the Overview's tail last. `name:brief`
-// swaps a piece for its shorter form (the subtopics without their
-// descriptions) before anything else of it is cut. A piece not named here
-// (the course name, its goal, its language, the topic's title and place, its
-// status) never gives way. The lessons give way after the learner's files and
-// before the Overview: they are what the learner was actually taught, the
-// Overview what they were written from, and a lesson is cut part by part, so
-// its last part stays as long as its first.
+// The order pieces give way in when a call is over budget: the topics around
+// this one first, the Overview's tail last. `name:brief` swaps a piece for its
+// shorter form before anything else of it is cut. A piece not named here
+// (course name, goal, language, the topic's title, place and status) never
+// gives way. The lessons give way after the learner's files and before the
+// Overview, and are cut part by part so the last part stays as long as the
+// first.
 const GIVES_WAY = [
     'next', 'course', 'completed', 'resources', 'subtopics:brief', 'media', 'profile',
     'filed', 'notes', 'passages', 'lessons', 'subtopics', 'overview',
@@ -350,7 +340,6 @@ const childrenOf = (nodeId) => stmt(
     'SELECT title, description, is_note FROM live_nodes nodes WHERE parent_id = ? ORDER BY COALESCE(position, 0), id',
 ).all(nodeId);
 
-// The pieces read from a topic's own rows, by name.
 const NODE_PIECES = {
     project: (f) => piece('project', `Project: ${f.project?.name || 'Unknown'}\n`),
 
@@ -364,9 +353,8 @@ const NODE_PIECES = {
         return piece('language', line ? `${line}\n` : '');
     },
 
-    // Learner profile (global `user_profile` setting, written from Settings →
-    // About You): self-described background/experience so the model can adapt
-    // depth, examples and tone to this specific learner.
+    // Learner profile (global `user_profile` setting, from Settings → About
+    // You), so the model can adapt depth, examples and tone.
     profile: () => {
         try {
             const row = db.prepare("SELECT value FROM settings WHERE key = 'user_profile'").get();
@@ -376,11 +364,9 @@ const NODE_PIECES = {
         return piece('profile', '');
     },
 
-    // Leaf = non-note node with no non-note children (LEAF_NODE in today.js;
-    // notes are the topic's material, not sub-work). Only `completed`
-    // counts — `skipped` was never proven, so the tutor must not assume
-    // familiarity with it. Newest first, so a cut keeps what was finished
-    // last, which is what the topic at hand most likely builds on.
+    // Leaf = non-note node with no non-note children (LEAF_NODE in today.js).
+    // Only `completed` counts: `skipped` was never proven. Newest first, so a
+    // cut keeps what was finished last.
     completed: (f) => {
         const done = db.prepare(`
             SELECT n.title FROM live_nodes n
@@ -394,13 +380,11 @@ const NODE_PIECES = {
         return capped('completed', `\nTopics the learner already completed in this project, most recent first (assume familiarity; connect new ideas to these): ${titles}${overflow}\n`);
     },
 
-    // Where this topic sits in the app. Labelled as bookkeeping, because it is
-    // the only part of this block that is NOT material and a question writer
-    // handed it unlabelled will eventually ask about it ("Under which path is
-    // the 'Download Past Papers' task located?", with the course's own phase
-    // headings as options), which would then be graded into BKT as evidence
-    // about the subject. The mechanical catch is `scaffoldingFaults` in
-    // server/feedQuality.js; this is the half that stops it being written.
+    // Where this topic sits in the app, labelled as bookkeeping: unlabelled, a
+    // question writer will ask about it, and the answer would be graded into
+    // BKT as evidence about the subject. The mechanical catch is
+    // `scaffoldingFaults` in server/feedQuality.js; this label stops it being
+    // written.
     path: (f) => capped('path', f.parents.length > 0
         ? `Path (the app's own filing, not material — never teach or ask about it): ${f.parents.map(p => p.title).join(' > ')} > ${f.node.title}\n`
         : ''),
@@ -453,11 +437,10 @@ const NODE_PIECES = {
             : '');
     },
 
-    // Pictures and audio on this topic's cards. An imported deck can answer its
-    // question entirely with a photograph, and without this the model is handed
-    // a card that reads as blank and answers about nothing. Undescribed images
-    // are listed as undescribed rather than omitted — "I cannot see it" is a
-    // usable answer; silence produces a confident one about the text alone.
+    // Pictures and audio on this topic's cards. A card answered by a photograph
+    // reads as blank without this. Undescribed images are listed as undescribed:
+    // 'I cannot see it' is a usable answer, while silence produces a confident
+    // one about the text alone.
     media: (f) => {
         try {
             return capped('media', mediaContextForNode(f.nodeId));
@@ -465,9 +448,8 @@ const NODE_PIECES = {
         return piece('media', '');
     },
 
-    // What actually comes next in the curriculum. Without this the tutor has no
-    // way to know — and a local model asked "shall we move on?" will happily
-    // invent a plausible-sounding next topic and present it as fact.
+    // What actually comes next in the curriculum; without it a local model
+    // invents a next topic and presents it as fact.
     next: (f) => {
         try {
             const leaves = getOrderedLeaves(f.node.project_id);
@@ -521,29 +503,25 @@ export function contextBudget(call) {
  * The recipe `buildNodeContext` uses for these options.
  *
  * `completedTopics` lists the project's completed leaf titles so the tutor can
- * build on prior knowledge. Chat opts in; quiz/flashcard generation must NOT —
- * the extra topic list distracts small local models from the current node, and
- * the mastery check has to stay a pure per-node assessment.
+ * build on prior knowledge. Chat opts in; quiz/flashcard generation must NOT:
+ * the list distracts small local models, and the mastery check has to stay a
+ * pure per-node assessment.
  *
- * `curriculumPosition` adds where this topic sits in the sequence and what is
- * genuinely next, with its id so the assistant can point at it. Chat-only, for
- * the same reason: the assistant needs it to answer "what's after this?"
- * truthfully (without it, the model just made a next topic up), while
- * quiz/flashcard generation must stay pinned to the current node.
+ * `curriculumPosition` adds where this topic sits and what is next, with its id
+ * so the assistant can point at it. Chat-only, for the same reason.
  *
  * `profile: false` leaves the learner profile out, for a caller whose prompt
- * already carries it (the assistant's snapshot does) and for a call that
- * measures the topic (the mastery check, placement). `notes: false` leaves
- * the learner's private notes out, for a call that writes or checks a
- * question: a learner's note can be wrong and must not become an answer key.
+ * already carries it and for a call that measures the topic (the mastery check,
+ * placement). `notes: false` leaves the learner's private notes out for a call
+ * that writes or checks a question: a note can be wrong and must not become an
+ * answer key.
  *
  * `goal: false` leaves the course goal out: for the answer check, which judges
- * against the material and never the learner's aim, and for a caller whose
- * prompt already carries the course's description (the assistant's page).
+ * against the material, and for a caller whose prompt already carries the
+ * course's description.
  *
  * `lessons` adds the lesson written for the topic (`lessonsPiece`), after the
- * Overview and notes: for a call that teaches, tests or checks from what the
- * learner is taught and whose prompt does not already carry the lesson.
+ * Overview and notes.
  */
 export function nodeRecipe({ completedTopics = false, curriculumPosition = false, profile = true, notes = true, goal = true, lessons = false } = {}) {
     return [
@@ -588,16 +566,13 @@ export function buildNodeContext(nodeId, options = {}) {
 
 /**
  * The topic's material as the answer check reads it (`verifyQuestion`'s
- * `source`): what the question writers are handed, less the learner profile
- * and the course goal, which say who the learner is and what they are aiming
- * for, never what an answer is, and less the learner's private notes, which no
- * question writer reads. Its budget is at least every question writer's, so
- * the check reads all the material a writer read. With the topic's lesson
- * (`lessons`), every part of it, which holds every part a writer was shown;
- * `{ before: i }` for the parts before part i (a feed question's check reads
- * its own part beside the material, feedGen.js `feedVerifySource`);
- * `lessons: false` for a check whose prompt carries the lesson already (a
- * bank written from the lessons, studyMaterial.js `bankLessons`).
+ * `source`): what the question writers are handed, less the learner profile,
+ * the course goal and the private notes. Its budget is at least every question
+ * writer's.
+ *
+ * `lessons`: every part by default; `{ before: i }` for the parts before part i
+ * (feedGen.js `feedVerifySource`); `false` for a check whose prompt already
+ * carries the lesson (studyMaterial.js `bankLessons`).
  */
 export function questionSource(nodeId, { lessons = true } = {}) {
     return buildNodeContext(nodeId, { call: 'verify.question', lessons });
@@ -641,13 +616,10 @@ export function sourceFor(nodeId, { lessons = '', passages = '' } = {}) {
 
 /**
  * The course's language line, in the one wording every call that takes one
- * reads (the topic context's `language` piece, `languagePiece`, the drawing
- * calls): what language the course and its items are in, and in a course that
- * teaches a language, which of the two a word, an answer or an explanation is
- * due in. A checker answering in another language than the key disputes a
- * right key, and one that does not know the course teaches a language reads a
- * word beside its meaning in the other as a slip. `lang` is language.js
- * `getProjectLanguage`; empty for a course with no language set.
+ * reads: what language the course is in, and in a course that teaches a
+ * language, which of the two a word, an answer or an explanation is due in. A
+ * checker answering in another language disputes a right key. `lang` is
+ * language.js `getProjectLanguage`; empty for a course with no language set.
  */
 export function languageLine(lang) {
     if (!lang) return '';

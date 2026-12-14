@@ -7,19 +7,12 @@ import { routeTable } from './routeTable.js';
 
 const app = routeTable('onboarding');
 
-// ONBOARDING
-//
-// A new install needs something that says what the feed, the gate and the vault
-// are for. This is deliberately NOT a tour — no coach marks, no "next" buttons over a UI
-// nobody asked to be walked through. It is a checklist of the five things that
-// make the loop work, each one satisfied by DOING it, computed from real data.
-// Uploading your own material is not one of them: many learners never do, and
-// the card retires only when every step is done.
-// So it disappears by being used, and it cannot claim you did something you
-// didn't. The copy lives on the client; the server only answers "done or not".
-// Asked again after every saved answer while the checklist shows: each
-// statement is prepared once, and each step stops at its first row instead of
-// counting a whole table.
+// A checklist of the steps that make the loop work, not a tour. Each is satisfied by
+// doing it, computed from real data, so the card disappears by use and cannot claim
+// unfinished work. Uploading material is not a step: many learners never do. The copy
+// lives on the client; the server answers done or not.
+// Asked again after every saved answer while the checklist shows, so each statement is
+// prepared once and each step stops at its first row.
 const stmts = {};
 const count = (sql) => (stmts[sql] ??= db.prepare(sql)).get()?.c ?? 0;
 const any = (sql) => count(`SELECT EXISTS(${sql}) c`) > 0;
@@ -27,8 +20,7 @@ const any = (sql) => count(`SELECT EXISTS(${sql}) c`) > 0;
 app.get('/api/onboarding', (req, res) => {
     try {
 
-        // "A project of your own": a new library starts empty, so the only
-        // project anyone has is one they made.
+        // A new library starts empty, so any project is the learner's own.
         const ownProjects = count('SELECT COUNT(*) c FROM live_projects projects');
 
         res.json({
@@ -36,28 +28,22 @@ app.get('/api/onboarding', (req, res) => {
             steps: {
                 project: ownProjects > 0,
                 schedule: any('SELECT 1 FROM live_projects projects WHERE start_date IS NOT NULL AND deadline IS NOT NULL'),
-                // Read in ANY scope: the home stream and a course's Study page
-                // are one stream. Never from `feed_items` alone, which is a
-                // cache (a finished topic's rows go at startup, and a topic's
-                // Overview read as a card has none), so the kept stamp first;
-                // the rows still answer for a read written by an older build
-                // since this one's last start (a downgrade and back).
-                // Not the study clock's reading time: a lesson merely left on
-                // screen in an idle tab logs it, which is not reading one.
+                // Read in any scope (home and course streams are one). The kept
+                // stamp comes first: `feed_items` is a cache, so rows alone
+                // miss finished topics and Overview cards. Not the study
+                // clock's reading time: an idle tab logs it.
                 lesson: getSetting('first_lesson_read_at', '') !== ''
                     || any(`SELECT 1 FROM feed_items WHERE kind = 'lesson' AND consumed_at IS NOT NULL AND ${NOT_REPORTED()}`),
                 answer: any('SELECT 1 FROM mastery_evidence'),
-                // "Complete a topic": a topic completed, by passing its check
-                // or by marking it done. Not a check merely taken: one failed
-                // left the step ticked beside a topic still open.
-                // A topic: a work leaf (`WORK_LEAF`), never a section or a note.
+                // A topic completed, by passing its check or marking it done; a
+                // failed check does not count. A topic is a work leaf
+                // (`WORK_LEAF`), never a section or note.
                 prove: any(`SELECT 1 FROM live_nodes n WHERE n.status = 'completed' AND ${WORK_LEAF}`),
             },
         });
     } catch (err) {
-        // An error, never "dismissed": the card asks again after each saved
-        // answer, and that answer would hide it for the visit. The card shows
-        // nothing for a first read that fails, so the feed is never blocked.
+        // An error, never "dismissed": that would hide the card for the visit.
+        // A failed first read shows nothing, so the feed is never blocked.
         console.error('[Onboarding] status failed:', err.message);
         res.status(500).json(errorBody(err));
     }

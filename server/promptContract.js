@@ -86,7 +86,6 @@ const row = (family, at, numCtx, { thinking = false, vision = false, verifiedBy 
 const NOT_PLANNED = 'the family asks for it; no change plans it for this call yet';
 
 export const CONTRACT = Object.freeze({
-    // ---- building a course ----------------------------------------------------
     'create.identity': row('CREATE', 'projectIdentity.js', 8192),
     'create.shape': row('CREATE', 'courseShape.js', 8192),
     'create.thinking': row('CREATE', 'ai.js streamProjectThinking', 16384, { thinking: true }),
@@ -103,7 +102,6 @@ export const CONTRACT = Object.freeze({
     'short.build': row('CREATE', 'shortCourses.js', 16384),
     'wordlist.batch': row('CREATE', 'wordListDeck.js', 8192),
 
-    // ---- the feed: plan, lessons, questions, and their checks ---------------
     'feed.outline': row('TEACH', 'feedGen.js', 8192, { context: 3000,
         pieces: { lessons: null, drills: null },
         open: { passages: NOT_PLANNED, completed: NOT_PLANNED },
@@ -128,7 +126,6 @@ export const CONTRACT = Object.freeze({
     'verify.card': row('VERIFY', 'assistantChecks.js', 16384),
     'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 16384),
 
-    // ---- study material ------------------------------------------------------
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     // Cards from the outline: written only while no part of the lesson is
     // (a written part makes them lesson cards), so no lessons to read.
@@ -152,7 +149,6 @@ export const CONTRACT = Object.freeze({
     'paper.grade_page': row('GRADE', 'paper.js gradePage', 16384, { vision: true }),
     'paper.grade_text': row('GRADE', 'paper.js gradeTranscription', 8192),
 
-    // ---- pictures ----------------------------------------------------------------
     'vision.pdf': row('UTILITY', 'pdfRecovery.js', 16384, { vision: true }),
     'vision.describe': row('DRAW', 'mediaDescribe.js', 16384, { vision: true }),
     'visual.author': row('DRAW', 'visualAuthor.js', 16384, { thinking: true }),
@@ -167,11 +163,9 @@ export const CONTRACT = Object.freeze({
     'photos.choose': row('UTILITY', 'topicPhotos.js choosePhotos', 8192),
     'photos.look': row('UTILITY', 'topicPhotos.js lookAtPhoto', 16384, { vision: true }),
 
-    // ---- small jobs ----------------------------------------------------------------
     'atlas.region_name': row('UTILITY', 'regionNaming.js', 8192, { pieces: { language: true } }),
     'connection.probe': row('UTILITY', 'aiConnections.js', 8192),
 
-    // ---- practice instruments ------------------------------------------------------
     // The builder writes practice for a topic: what a question writer reads.
     'instrument.build': row('WRITE-TEST', 'instruments/builder.js', 32768, { context: 12000, thinking: true, vision: true, pieces: { profile: false } }),
     // The checks of what it built read the item, the brief or the rubric alone.
@@ -182,7 +176,6 @@ export const CONTRACT = Object.freeze({
     'instrument.cross_anchors': row('UTILITY', 'instruments/modelChecks.js', 16384),
     'instrument.grade': row('UTILITY', 'instruments/modelChecks.js', 32768),
 
-    // ---- the assistant -----------------------------------------------------------
     'assistant.answer': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.native': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.continue': row('TEACH', 'chatTurn.js', 32768),
@@ -192,7 +185,6 @@ export const CONTRACT = Object.freeze({
     'remember.check': row('UTILITY', 'rememberLine.js', 8192),
 });
 
-/** Is `id` a call the contract knows? */
 export const inContract = (id) => Object.hasOwn(CONTRACT, id);
 
 // The changes that close the known gaps, by the name a KNOWN_GAPS row gives.

@@ -44,17 +44,11 @@ import { apiError, keyed, KeyedError, publicBody } from '../clientError.js';
 
 const app = routeTable('createProject');
 
-// sanitizeResourceType comes from curriculumSchema.js along with the list it
-// checks against, so the creation path and the importer cannot disagree about
-// `course_link` and `link`.
-
-// The copy of a failure record that rides on the error frame and the status
-// snapshot: the fields plainCause reads (src/utils/failureCause.ts) and no
-// more. The stack, the endpoint, its body and the model's raw answer stay in
-// the task's own record, the one built for bug reports. A message that did not
-// come from the model endpoint is the one publicBody shows (`said`): the raw
-// text of a file or database error names a path or a table. Either way its key
-// comes with it, so the screen says it in the learner's language.
+// The copy of a failure record that rides on the error frame and status
+// snapshot: only the fields plainCause reads (src/utils/failureCause.ts). The
+// stack, endpoint, body and raw answer stay in the task's own record. A message
+// not from the model endpoint is the one publicBody shows (`said`), since raw
+// file or database errors name a path or table. Its key comes with it.
 function screenFailure(record, error, said) {
     if (!record) return null;
     const fromModel = error?.httpStatus != null || error?.emptyReply === true || error?.looped === true;
@@ -139,13 +133,10 @@ function removeUnfinishedNotice(projectId) {
     for (const id of notices) softDelete('nodes', id, { by: BY_APP });
 }
 
-// The runs the last process was in the middle of when it ended: no catch
-// wrote their notice, so it is written now, once, as the app starts. Only a
-// run in phases (server/creationState.js), which "Continue creating" can
-// finish: a course written in one call has no rows until its call is
-// answered, says so on its own strip and is written again whole by its Retry.
-// The flag is read here, once database.js has run every migration (its
-// backfill of older courses among them).
+// A run the last process was in the middle of wrote no notice, so it is written
+// once at start. Only runs in phases (server/creationState.js), which "Continue
+// creating" can finish: a one-call course has no rows until answered and is
+// rewritten whole by its Retry. Read once database.js has run every migration.
 const runState = db.prepare('SELECT creation_finished FROM live_projects projects WHERE id = ?');
 const hasPhase = db.prepare(`SELECT ${hasPhaseSql('?')}`).pluck();
 for (const id of interruptedCreations) {
@@ -157,16 +148,14 @@ for (const id of interruptedCreations) {
     }
 }
 
-// A settled run stays readable for a few minutes, so a reloaded page (or a
-// second device) learns HOW it ended — complete, cancelled, failed — instead of
-// guessing from the project row. Keyed by the run id.
+// A settled run stays readable a few minutes, so a reloaded page or a second
+// device learns how it ended. Keyed by run id.
 const recentGenerations = new Map();
 const RECENT_GENERATION_TTL_MS = 5 * 60 * 1000;
 
-// Several creations may be started at once; each takes a model slot for its
-// whole length (server/creationSlots.js), so on a one-slot local server the
-// second waits in line and says so, and on a hosted API up to three run side
-// by side.
+// Each creation takes a model slot for its whole length
+// (server/creationSlots.js): on a one-slot local server the next waits and says
+// so; on a hosted API up to three run together.
 const creationSlots = createSlotGate(aiConcurrency);
 
 /** What earlier runs on this machine measured per kind of call — the seed of a live ETA. */
@@ -217,18 +206,14 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     // failure path for the notice; assigned once the project row exists.
     let projectId = null;
     // The computer stays awake while this run builds (server/keepAwake.js).
-    // Every frame it sends and every model call starting or ending says it is
-    // still working; one quiet for longer than any step can take is stuck, and
-    // the computer may sleep again (creationCalls.js longestCreationSilenceMs).
+    // Every frame and model call start or end says it is working; silence longer
+    // than any step can take (longestCreationSilenceMs) lets it sleep.
     let releaseAwake = null;
     const heard = () => releaseAwake?.touch();
 
-    // Registered in `activeGenerations` immediately (keyed by a temp id, not
-    // projectId — the project row doesn't exist yet during the thinking phase)
-    // so POST /api/ai/cancel-creation can actually stop a run before the client
-    // knows the real projectId. Re-keyed to projectId once it's known. Without
-    // this, cancelling during "Analyzing project scope..." only dropped the
-    // client's SSE connection while the server kept generating in the background.
+    // Registered in `activeGenerations` at once under a temp id (the project row
+    // does not exist during thinking), so cancel can stop a run before the client
+    // knows the projectId. Re-keyed once it is known.
     const pendingGenKey = `pending-${randomUUID()}`;
     // Where the run is and how long it has left (server/creationEta.js). Every
     // non-chunk frame carries its snapshot as `track`.
@@ -254,8 +239,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         name,
         startedAt: Date.now(),
         // Live snapshot for GET /api/ai/creation-status: `send` folds every
-        // frame into it, so a page reload reattaches from the run's real
-        // current state instead of a stale "will update on completion" notice.
+        // frame into it, so a reload reattaches from the run's real state.
         status: {
             phase: 'thinking',
             messageKey: null,
@@ -292,10 +276,9 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     };
     activeGenerations.set(pendingGenKey, cancelHandle);
 
-    // Mirror this creation into the background-task registry so the global
-    // task dock shows its progress and can cancel it. Creation long predates
-    // the task queue and manages its own pipeline, so it registers as an
-    // *external* task (runs alongside queued tasks, not through them).
+    // Mirrored into the task registry as an *external* task (runs alongside
+    // queued tasks, not through them), so the dock shows progress and can
+    // cancel it.
     const mirrorTask = tasks.registerExternal({
         kind: 'create_project',
         label: name,
@@ -308,8 +291,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     const send = (data) => {
         heard();
         // Fold the frame into the reattach snapshot. Only fields the frame
-        // actually carries land — a chunk frame has no progress, a progress
-        // frame no message — so the snapshot never regresses to a default.
+        // carries land, so the snapshot never regresses to a default.
         const s = cancelHandle.status;
         if (data.projectId !== undefined && data.projectId !== null) cancelHandle.projectId = data.projectId;
         if (typeof data.phase === 'string') s.phase = data.phase;
@@ -379,19 +361,16 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         if (ms != null) recordAverageMs(avgSettingKey(kind), ms);
     };
 
-    // Listen on `res`, not `req`: `req` 'close' fires as soon as the POST body is
-    // consumed by body-parser (≈1ms in), which would clear the keepalive and log a
-    // bogus "client disconnected" on every creation. `res` 'close' fires on a real
-    // connection close; `writableEnded` guards against our own `res.end()`.
+    // Listen on `res`, not `req`: `req` 'close' fires once body-parser has consumed
+    // the POST body. `res` 'close' fires on a real connection close;
+    // `writableEnded` guards our own `res.end()`.
     res.on('close', () => {
         if (completed || res.writableEnded) return;
 
-        // ✅ Client disconnected (e.g. Vite HMR, page reload, or navigation).
-        // Do NOT abort the generation. Let it continue in the background.
-        // The frontend's completion polling will detect when it finishes.
-        // The `send()` and `finish()` helpers already guard on `res.writableEnded`,
-        // so SSE writes to a dead socket are silently dropped without crashing.
-        clearKeepAlive(); // Stop sending keepalive pings to a dead connection
+        // Client disconnected (HMR, reload, navigation): do NOT abort. Generation
+        // continues and the frontend's polling sees it finish. `send()` and
+        // `finish()` guard on `res.writableEnded`.
+        clearKeepAlive();
 
         console.log(
             `[AI Creation] Client disconnected` +
@@ -403,12 +382,9 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     const isCancelled = () => userCancelled && abortController.signal.aborted;
 
     let releaseSlot = null;
-    // The topics this run wrote (or was handed) whose link pass has not
-    // finished: kept on the project if the run stops, so a continuation knows
-    // exactly which to search (creationStages.js writeTopics / linkTopic).
-    // Written to the project each time it changes, so a crash or a restart
-    // mid-run, which no catch below sees, loses none of it; a run that ends
-    // well has emptied it.
+    // Topics whose link pass has not finished, kept on the project if the run
+    // stops so a continuation knows which to search. Saved at every change so a
+    // crash loses none; a run that ends well has emptied it.
     const pendingLinks = new Set();
     const savePending = () => {
         if (projectId) savePendingStmt.run(pendingLinks.size ? JSON.stringify([...pendingLinks].map(Number)) : null, projectId);
@@ -424,7 +400,6 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         activeGenerations.delete(pendingGenKey);
         if (projectId) activeGenerations.delete(projectId);
         markSettled();
-        // Keep the settled run readable for a while, with its outcome.
         tracker.abandon();
         cancelHandle.outcome = finalData ? 'complete' : userCancelled ? 'cancelled' : 'error';
         cancelHandle.finishedAt = Date.now();
@@ -448,13 +423,9 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     };
 
     // The project this run writes into, once its row exists: the dock chip
-    // opens it, and the cancel handle is re-keyed from the temp pending id to
-    // the projectId so POST /api/ai/cancel-creation can target it by
-    // projectId too. The handle carries the id ITSELF as well — the reattach
-    // snapshot (GET /api/ai/creation-status) and the per-node resource counts
-    // are both keyed off handle.projectId, which stayed null before: a
-    // reloaded page reattached by name only, got no tree rebuild and no counts
-    // for the whole rest of the run.
+    // opens it, and the cancel handle is re-keyed from the temp id to
+    // projectId. The handle carries the id too: the reattach snapshot and the
+    // per-node resource counts key off handle.projectId.
     const adopt = (id, projectName) => {
         projectId = id;
         mirrorTask.setProject(Number(id), projectName, color);
@@ -474,10 +445,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         go(body) {
             (async () => {
                 try {
-                    // Wait for a model slot (server/creationSlots.js). Free at
-                    // once in the common case; otherwise the run says where it
-                    // is in line, and a cancel while it waits rejects here like
-                    // any other abort.
+                    // Wait for a model slot. A queued run says its place in
+                    // line, and a cancel while waiting rejects like any abort.
                     releaseSlot = await creationSlots.acquire(abortController.signal, (position) => send({
                         phase: 'queued',
                         message: `Waiting for another generation to finish (#${position})`,
@@ -521,12 +490,11 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                     }
 
                     if (!wasCancelled) {
-                        // The error itself, so the record keeps what it knows (a
-                        // timeout, its attempts, the model) and not only the sentence.
-                        // The run screen says the cause in plain words from a copy of the
-                        // record on the frame (screenFailure).
-                        // A record that cannot be built must not cost the frame: without
-                        // it the stream just ends, and the screen shows a dropped run.
+                        // The error itself, so the record keeps its timeout, attempts and
+                        // model. The run screen reads a copy of the record
+                        // (screenFailure). A record that cannot be built must not cost the
+                        // frame: without it the stream just ends and the screen shows a
+                        // dropped run.
                         let failure = null;
                         try { failure = screenFailure(mirrorTask.fail(error.message, error), error, said); } catch (err) {
                             // The frame goes out without a record; the screen shows `said` alone.
@@ -557,11 +525,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
 /**
  * Is the model that writes the course there to be asked? Throws the reason a
  * run cannot start. That is the first model of the "Creating courses" job
- * (server/aiJobs.js), which is the main model unless the learner gave the job
- * a list of its own. A first model that cannot be reached stops the run only
- * when nothing comes after it: with a second one, each call moves on to it
- * the way any failed call does, and stopping here would make the list useless
- * exactly when it is needed.
+ * (server/aiJobs.js). An unreachable first model stops the run only when
+ * nothing follows it: otherwise each call moves on to the next.
  */
 async function checkModel(send) {
     send({
@@ -589,8 +554,8 @@ async function checkModel(send) {
     }
 
     const availableModels = healthCheck.models.map(m => m.name);
-    // No built-in default model anymore — an unselected model is a clean
-    // "pick one" error for either provider, not a confusing "" lookup.
+    // No built-in default model: an unselected model is a clean "pick one"
+    // error.
     if (!aiSettings.model) {
         throw new KeyedError('No model selected — choose or install one in Settings → AI & Models');
     }
@@ -640,10 +605,9 @@ app.post('/api/ai/create-project', (req, res) => {
     const unset = (v) => v === undefined || v === null || v === '';
     const fieldError = projectFieldError({ color: unset(color) ? undefined : color, icon: unset(icon) ? undefined : icon });
     if (fieldError) return res.status(400).json(fieldError);
-    // The learner's files, read when they were dropped into the dialog
-    // (stagedDocuments.js) and in hand before the first model call: with them
-    // the course is built FROM the files (sourceMaterial.js), and a name is no
-    // longer required — the files can name it.
+    // The learner's files, read when dropped into the dialog
+    // (stagedDocuments.js) and in hand before the first model call: the course
+    // is built FROM them (sourceMaterial.js), and they can name it.
     const stagedRows = loadStaged(Array.isArray(documentIds) ? documentIds.slice(0, 100) : []);
     // A link read in the dialog is a staged row too (a page or a video):
     // its origin, not "text", names what kind of source it is.
@@ -657,25 +621,22 @@ app.post('/api/ai/create-project', (req, res) => {
 
     const projectColor = color || '#3B82F6';
     const projectIcon = icon || 'folder';
-    // A NEW project has no material to "follow", so an unset language is
-    // resolved here, once, and stored: explicit choice, else the language the
-    // learner wrote in, else the language of their files, else the interface
-    // language, else English. Resolved from the catalog, not the DB: the project
-    // row does not exist yet when the first call runs. (server/projectIdentity.js)
+    // A NEW project has no material to "follow", so an unset language is resolved
+    // once and stored: explicit choice, else the language the learner wrote in,
+    // else the files', else the interface's, else English
+    // (server/projectIdentity.js). It comes from the catalog, since the project row
+    // does not exist yet.
     //
-    // A course may also TEACH a language, and no field asks which: one the
-    // name or goal says is being learned decides it at once
-    // (learningLanguage.js) and is never what the course is explained in; one
-    // the files are written in, when that is not the course's language, or one
-    // the name merely mentions, is put to the identity call below to confirm,
-    // so a foreign-language physics book stays a physics course.
+    // A course may also TEACH a language, and no field asks which. One the name or
+    // goal says is learned decides at once (learningLanguage.js) and is never the
+    // explanation language. One the files are written in, or the name merely
+    // mentions, is put to the identity call below to confirm, so a foreign-language
+    // physics book stays a physics course.
     //
-    // WHOSE language, on Automatic: the learner's. What they typed, the
-    // language of their profile, the app language they chose and their
-    // browser's say which that is; the files say what is studied. When those
-    // name more than one language the identity call chooses among them
-    // (`candidates`), and until it has, or if it cannot, the course is what
-    // the fixed order always made it.
+    // On Automatic the language is the learner's: chosen from what they typed,
+    // their profile, the app language and their browser. When these name several,
+    // the identity call chooses among them (`candidates`); until then the fixed
+    // order applies.
     const appLanguage = getUiLanguage();
     const browserLanguages = languagesFromAcceptHeader(req.headers['accept-language']);
     const uiLanguage = appLanguage || browserLanguages[0] || null;
@@ -729,13 +690,11 @@ app.post('/api/ai/create-project', (req, res) => {
         let thinkingText = '';
 
         // No model connected: the one sentence that says so, before the first
-        // call (sizing, naming and the notes below each swallow a failure).
+        // call.
         chainFor('courses');
 
-        // `curateResources` is read once, above, beside the tracker it sizes.
         const EST_EL_PER_CAT = 4, EST_SE_PER_EL = 4, EST_RES_PER_SE = curateResources ? 2 : 0;
 
-        // What the course is being built from, said once at the start.
         if (hasSources(src)) {
             send({
                 phase: 'sources',
@@ -747,12 +706,10 @@ app.post('/api/ai/create-project', (req, res) => {
         }
 
         // Judge what the learner typed: a good name or description is kept
-        // verbatim and only what is not good is rewritten, and a language
-        // left open (one to confirm as learned, or several the course could
-        // be explained in) is settled. One short call that never fails or
-        // blocks creation (server/projectIdentity.js), made at most once: a
-        // short course asks it only with a language open, a course in phases
-        // always, before anything is written.
+        // verbatim, the rest rewritten, and an open language is settled. One
+        // short call that never fails or blocks creation
+        // (server/projectIdentity.js), made at most once: a short course asks
+        // only with a language open, a course in phases always.
         let identity = null;
         const settleIdentity = async () => {
             if (identity) return;
@@ -845,8 +802,6 @@ app.post('/api/ai/create-project', (req, res) => {
             messageKey: 'Analyzing project scope',
         });
 
-        // Judge what the learner typed (settleIdentity, above): the notes,
-        // summary and every phase read the final pair.
         await settleIdentity();
 
         try {
@@ -869,14 +824,12 @@ app.post('/api/ai/create-project', (req, res) => {
 
         await checkModel(send);
 
-        // The files move into the new project's vault now, so a run that is
-        // cancelled or fails from here on keeps them; their document ids are
-        // what every topic's source rows point at.
-        // Every staged file goes, a scan with no text layer included (PDF
-        // recovery may read it later); only the ones with text shaped the run.
+        // The files move into the new project's vault now, so a cancelled or
+        // failed run keeps them; their document ids are what every topic's
+        // source rows point at. Every staged file goes (a scan with no text
+        // layer too, for PDF recovery).
         // The project row and the claim are one write: files another creation
-        // claimed while this one waited on the model stop the run here, and
-        // leave no project behind.
+        // claimed meanwhile stop the run and leave no project.
         const afterClaim = [];
         const { projectId, claimedDocs } = db.transaction(() => {
             const id = db.prepare(
@@ -897,11 +850,9 @@ app.post('/api/ai/create-project', (req, res) => {
         run.adopt(projectId, name.substring(0, 500));
         for (const job of afterClaim) job();
         const documentIdOf = (n) => claimedDocs.get(src.docs[n - 1]?.stagedId) ?? null;
-        // The description is the learner's (or the identity step's) and
-        // stays unless there is none, in which case the summary below fills
-        // it in. Every later write is compare-and-set against what THIS run
-        // last wrote, so a description the learner edits while the tree is
-        // generating is never overwritten.
+        // The description stays unless there is none, in which case the summary
+        // fills it. Later writes are compare-and-set against what THIS run last
+        // wrote, so a learner's edit is never overwritten.
         let writtenDescription = (description || name).substring(0, 5000);
         const writeDescriptionIfUntouched = (text) => {
             const r = db.prepare('UPDATE projects SET description = ? WHERE id = ? AND description = ?')
@@ -958,11 +909,9 @@ app.post('/api/ai/create-project', (req, res) => {
             projectSummary = name;
         }
 
-        // What every stage reads and adds to. The counts are what was really
-        // written, kept strictly apart from the estimate `work.total` is
-        // sized from below: that exists only to size the progress bar before
-        // anything is generated, and mixing the two made the final `stats`
-        // report a guess.
+        // What every stage reads and adds to. `counts` is what was really
+        // written, kept apart from the `work.total` estimate that only sizes
+        // the progress bar.
         const ctx = {
             send, signal, startCall, endCall, tracker, isCancelled: run.isCancelled, curate: curateResources,
             pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, projectSummary, lang: creationLang, src,
@@ -1001,10 +950,9 @@ app.post('/api/ai/create-project', (req, res) => {
             overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
         });
 
-        // Every node this pipeline writes carries an AI-authored Overview
-        // (`description`), so the whole tree is stamped, each level with the
-        // model that answered the call that wrote it (planPhases set the
-        // phases' stamp on ctx.provenance; creationStages.js insertLevel).
+        // Every node written here carries an AI-authored Overview, so each
+        // level is stamped with the model that answered its call
+        // (ctx.provenance; creationStages.js insertLevel).
         await writePhases(ctx, categories);
 
         for (let catIdx = 0; catIdx < categories.length; catIdx++) {
@@ -1029,8 +977,6 @@ app.post('/api/ai/create-project', (req, res) => {
                 }
             }
         }
-
-        // Completion
 
         db.prepare(
             'UPDATE projects SET ai_generating = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
@@ -1075,7 +1021,6 @@ function requestedId(value) {
 // A stop aborts the run's model call at once; what is left is bookkeeping.
 const STOP_GRACE_MS = 10_000;
 
-/** True when `promise` settles within `ms`. */
 function settledWithin(promise, ms) {
     let timer;
     return Promise.race([
@@ -1084,7 +1029,6 @@ function settledWithin(promise, ms) {
     ]).finally(() => clearTimeout(timer));
 }
 
-/** The topics a stopped run recorded as still waiting for their link pass. */
 function storedPendingLinks(projectId) {
     let stored = [];
     try { stored = JSON.parse(db.prepare('SELECT creation_pending_links AS p FROM live_projects projects WHERE id = ?').get(projectId)?.p || '[]'); } catch { /* none */ }
@@ -1115,7 +1059,6 @@ function readOutline(projectId) {
     return { kids, phases, topics };
 }
 
-/** Is anything missing: no phases, a phase without sections, a section without topics, or a topic in `pending`? */
 function outlineHasWork({ kids, phases, topics }, pending) {
     return !phases.length
         || phases.some(p => !kids(p.id).length || kids(p.id).some(s => !kids(s.id).length))
@@ -1163,34 +1106,28 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
     const project = db.prepare('SELECT id, kind, creation_finished FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) return res.status(404).json(keyed('Project not found'));
     const running = activeGenerations.has(projectId);
-    // A card project has no outline. A course written in one call is finished
-    // once written (`writeCourse` writes 1, and the migrations mark older ones),
-    // so `creationUnfinished` says no to it: its topics are not phases waiting
-    // for sections, whatever it was made from.
+    // A card project has no outline. A one-call course is finished once written,
+    // so `creationUnfinished` says no: its topics are not phases waiting for
+    // sections.
     const outlined = project.kind !== 'deck';
     res.json({ canContinue: !running && outlined && creationUnfinished(projectId, project.creation_finished), running });
 });
 
 /**
- * Carry on a creation that stopped (failed or cancelled) half-way: fill only
- * what is missing, in the order a fresh run writes it, and say it on the same
- * stream so the run screen draws it.
+ * Carry on a creation that stopped half-way: fill only what is missing, in a
+ * fresh run's order, on the same stream.
  *
- *  - no phases at all: the phases are planned (without the planning notes,
- *    which were never stored);
- *  - a phase with no sections gets its sections;
- *  - a section with no topics gets its topics (one batched call for the
- *    phase's empty sections where it can), and each new topic its link pass;
- *  - a topic the stopped run recorded as still waiting for its link pass
- *    (`projects.creation_pending_links`) gets it. A topic without links is
- *    not enough to go on: its search may have run and found nothing, and
- *    asking again would search twice. With resource hunting off the pass
- *    searches nothing, as in a fresh run.
+ *  - no phases: they are planned (without planning notes, which are never
+ *    stored);
+ *  - a phase with no sections gets them;
+ *  - a section with no topics gets them (one batched call per phase where it
+ *    can), and each new topic its link pass;
+ *  - a topic recorded in `projects.creation_pending_links` gets its link pass.
+ *    A topic without links is not enough: its search may have found nothing and
+ *    would run twice. With resource hunting off the pass searches nothing.
  *
- * Nothing that exists is rewritten. On success the notice and the record go,
- * so a second continuation finds nothing to do and writes nothing. Frame
- * indices are the nodes' positions, the coordinates the client's tree and a
- * reloaded page's rebuild both use.
+ * Nothing that exists is rewritten. On success the notice and record go, so a
+ * second continuation writes nothing. Frame indices are the nodes' positions.
  */
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
@@ -1198,13 +1135,11 @@ app.post('/api/ai/continue-creation', async (req, res) => {
     const project = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) return res.status(404).json(keyed('Project not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A card project has no outline to continue'));
-    // A course with no phases (written in one call, one whose one call failed,
-    // a list of topics the learner made) is refused unless a run in phases left
-    // it unfinished, or an older one's outline says one did (the offer above):
-    // it has nothing for this run to fill, and the run would plan phases
-    // around its topics. A course in phases with nothing missing goes on (a
-    // second press from a page opened before the run ended), and is marked
-    // finished below without a model call.
+    // A course with no phases (written in one call, a failed one-call,
+    // learner-made topics) is refused unless a run in phases left it unfinished:
+    // there is nothing to fill, and the run would plan phases around its topics.
+    // A course in phases with nothing missing goes on (a second press from a
+    // stale page) and is marked finished below without a model call.
     if (!isWrittenInPhases(project) && !hasPhase.get(projectId)
         && !creationUnfinished(projectId, project.creation_finished)) {
         return res.status(400).json(keyed('This course has nothing left to write'));
@@ -1225,10 +1160,9 @@ app.post('/api/ai/continue-creation', async (req, res) => {
     if (activeGenerations.has(projectId)) return res.status(409).json(keyed('This course is already being created'));
 
     const curate = getSetting('creation_find_resources', 'true') !== 'false';
-    // The stopped run's record is this run's from the start, so one that
-    // fails before it reads the outline (no model, a cancel while it waits
-    // for a slot) leaves the record as it found it; and a project with
-    // nothing missing is not marked unfinished by it.
+    // The stopped run's record is this run's from the start, so a run failing
+    // before it reads the outline leaves the record as found, and a project
+    // with nothing missing is not marked unfinished.
     const stored = storedPendingLinks(projectId);
     const run = beginRun(req, res, { name: project.name, color: project.color, curate, projectId });
     for (const id of stored) run.pendingLinks.add(id);
@@ -1327,12 +1261,10 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             await writePhases(ctx, phases);
         }
         ctx.counts.categories = phases.length;
-        // The size the plan judged, read back from the phases it produced
-        // when they were written by an earlier run, and what already exists:
-        // the phases still to be written are shown the sections before them
-        // and must not repeat any section or topic the course has.
-        // The learner's Size row holds as it did for the first run (Medium
-        // stays medium, Long never drops to small).
+        // The size the plan judged, read back from phases an earlier run wrote.
+        // Later phases are shown the sections before them and must not repeat
+        // any section or topic. The learner's Size row holds as for the first
+        // run (Medium stays medium, Long never drops to small).
         ctx.size ??= sizeFromChoice(ctx.sizeChoice, sizeForPhaseCount(phases.length));
         ctx.plan ??= phases.map(p => ({ title: p.title }));
         phases.forEach((p, ci) => rememberWritten(ctx, ci, p, kids(p.id), s => kids(s.id)));
@@ -1451,12 +1383,10 @@ app.post('/api/ai/cancel-creation', (req, res) => {
     res.json({ success: true, projectId: null, message: 'All active generations cancelled' });
 });
 
-// Live snapshot of every in-flight AI project creation. A page reload
-// reattaches from here — the run's real phase, its progress, the model and the
-// thinking so far — instead of a static "will update on completion" notice.
-// The per-node link counts come from the DB
+// Live snapshot of every in-flight creation, for a reload to reattach: phase,
+// progress, model and thinking so far. Per-node link counts come from the DB
 // (one aggregate query per run), so the rebuilt tree paints the same resource
-// dots the live stream did.
+// dots.
 app.get('/api/ai/creation-status', (req, res) => {
     const resourceCountsStmt = db.prepare(`
         SELECT r.node_id, COUNT(*) AS c

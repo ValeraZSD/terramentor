@@ -1,26 +1,14 @@
 /**
- * The one field of an imported course that ends up in an `href`.
+ * The one field of an imported course that ends up in an `href`: a `javascript:`
+ * URL there is script execution in the app's own origin, and a shared course is a
+ * likely carrier.
  *
- * `server/searchProviders.js` checks its `urlTemplate` hard for this reason, and
- * the comment there is worth repeating: a `javascript:` URL in an href is script
- * execution in the app's own origin. That guard was written for the *inert
- * bookmark* path while the import path — the one whose own code comment calls a
- * bundle "untrusted input (the marketplace's whole point is sharing them)" —
- * stored whatever it was handed and rendered it as a link. A shared course is
- * the more likely carrier of the two.
+ * Unlike `validateUrlTemplate`, **http is allowed here**. An add-on template is
+ * sent outbound with the learner's topic, so plaintext leaks; a resource is a
+ * bookmark, and real course material lives on plain-http pages.
  *
- * Where this deliberately differs from `validateUrlTemplate`: **http is allowed
- * here.** An add-on template is a stored capability the host fills with the
- * learner's current topic and sends outbound, so plaintext is a real leak. A
- * resource is a bookmark someone wrote down, and real course material lives on
- * plain-http university pages to this day (the worked example in
- * the authoring brief is one) — rejecting those would silently strip
- * legitimate resources out of every imported course, which is a bigger loss than
- * the one it prevents.
- *
- * No-import module on purpose: `tools/import-gates.mjs` applies the identical
- * rule without opening a database. Mirrored on the client in `src/utils/url.ts`,
- * which guards rows that were already in the database.
+ * No-import module on purpose: `tools/import-gates.mjs` applies the same rule
+ * without a database. Mirrored on the client in `src/utils/url.ts`.
  */
 
 export const MAX_URL_LENGTH = 2000;
@@ -37,13 +25,10 @@ const HOST_WITH_PORT = /^[^/\s:?#]+:\d+(?:[/?#]|$)/;
  */
 const NON_WEB_SCHEMES = ['javascript:', 'data:', 'mailto:', 'tel:', 'sms:', 'file:', 'ftp:', 'blob:', 'vbscript:', 'about:', 'urn:'];
 
-// A refusal is said two ways. `reason` is a fragment for a line of English
-// that frames it ("Invalid URL in …: <reason>": an import's warnings, the
-// assistant's checks the model reads). `messageKey` + `params` are the whole
-// sentence a learner reads, translated from src/locales (server/clientError.js
-// `keyed` fills the English); one sentence per reason, since a fragment
-// cannot be translated into another language's frame. `k` marks the keys for
-// tools/lib/i18nKeys.mjs, here and not imported, to keep this module bare.
+// A refusal is said two ways: `reason`, a fragment for English lines that frame
+// it; `messageKey` + `params`, the whole translated sentence a learner reads
+// (src/locales; server/clientError.js `keyed` fills the English). `k` marks
+// keys for tools/lib/i18nKeys.mjs, defined here to keep this module bare.
 const k = (key) => key;
 const refused = (reason, messageKey, params) => ({ ok: false, reason, messageKey, ...(params ? { params } : {}) });
 
@@ -61,14 +46,12 @@ export function sanitizeUrl(value) {
 
     let url = parse(raw);
 
-    // Someone typing "example.com/page" into the resource form means https. This
-    // fallback can never rescue a dangerous scheme: "javascript:alert(1)" parses
-    // on the first attempt (protocol `javascript:`) and is rejected below, so it
-    // never reaches here to be prefixed into something harmless-looking.
-    // "example.com:8080/page" is the one scheme-less shape that DOES parse the
-    // first time, with the host standing in as the scheme (`example.com:`). A
-    // digits-only tail after the colon is what marks it a port, unless the name
-    // is one of the schemes that take a number ("tel:112"), which stay refused.
+    // A scheme-less entry like "example.com/page" means https. This cannot rescue
+    // a dangerous scheme: "javascript:alert(1)" parses first time and is rejected
+    // below.
+    // "example.com:8080/page" also parses first time, with the host as scheme. A
+    // digits-only tail marks it a port, unless the name is a scheme that takes a
+    // number ("tel:112"), which stays refused.
     let normalized = raw;
     const hostWithPort = url && !SAFE_URL_PROTOCOLS.includes(url.protocol)
         && !NON_WEB_SCHEMES.includes(url.protocol) && HOST_WITH_PORT.test(raw);

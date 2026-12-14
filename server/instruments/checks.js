@@ -1,25 +1,10 @@
-// server/instruments/checks.js — the four checks that cost nothing, judged in
-// the server from the facts the instrument child gathered (facts.js).
-//
-//   1. Contract: the manifest, the exports, every call inside its limits, the
-//      item or brief in shape, the picture inside the allowlist, claims stated.
-//   2. Behaviour over many seeds across the knob corners: the same item for the
-//      same seed and knobs; the key graded right by the app's own grader;
-//      exactly one right option; items that vary; nothing thrown; every claim
-//      holding on its picture; no answer leaking into the prompt, the alt or
-//      the picture's text; measures that grow worse with distance.
-//   3. Proof bounds: blind guessers scored on a pool of items cannot pass the
-//      proposed proof rule, a learner right half the time rarely does, and one
-//      right nine times in ten usually does. The best guesser's rate is the
-//      instrument's guess value. Sessions skip it (their rubric is calibrated
-//      with a grader model).
-//   4. Pictures as a learner sees them, in both reference themes: not blank,
-//      not clipped, marks and text with enough contrast, text large enough on
-//      the narrowest card, not overlapping, every character in the font.
-//
+// The four free checks, judged in the server from facts the instrument child
+// gathered (facts.js): 1 contract, 2 behaviour over many seeds and knob corners,
+// 3 proof bounds against blind guessers (skipped for sessions), 4 pictures in
+// both reference themes.
 // The verdict on an answer is always the app's own grader (answerFormats.js)
-// with the tolerance the manifest declares; an instrument never grades. A
-// check that fails stops the run: the later ones are reported as not run.
+// with the manifest's tolerance; an instrument never grades. A failed check
+// stops the run; later ones report as not run.
 
 import { randomBytes } from 'node:crypto';
 import { gradeLocally, normalizeTyped, numericWindow } from '../answerFormats.js';
@@ -29,16 +14,14 @@ import { CHECK, CONTRACT, LIMITS, finding, validateManifest, validateCode, instr
 
 const NAMES = { 1: 'Contract', 2: 'Behaviour', 3: 'Proof rule', 4: 'Pictures' };
 
-// In this process, for the checks' own tests; the server gathers in a child
-// (runner.js). Loaded on first use, so the server never loads the engine.
+// For tests; the server gathers in a child (runner.js). Imported lazily so the
+// server never loads the engine.
 const gatherHere = async (input) => (await import('./facts.js')).gatherFacts(input);
 
 /** One item, made in this process (tests and tools). */
 export async function instrumentItem(instrument, { seed, knobs }) {
     return (await import('./facts.js')).makeItem(instrument, { seed, knobs });
 }
-
-// ---- findings ----------------------------------------------------------------------------
 
 // The same finding on many seeds is one finding, with how many seeds and the
 // first seed it was seen on.
@@ -56,8 +39,6 @@ function collect(list, total = null) {
 
 const round = (n, places = 4) => (Number.isFinite(n) ? Math.round(n * 10 ** places) / 10 ** places : n);
 
-// ---- grading with the app's own graders -----------------------------------------------------
-
 function questionFor(manifest, item) {
     const kind = manifest.input.kind;
     if (kind === 'numeric') return { type: 'numeric', correct_answer: String(item.key), tolerance: manifest.input.tolerance };
@@ -67,8 +48,6 @@ function questionFor(manifest, item) {
 }
 
 const graded = (manifest, item, response) => gradeLocally(questionFor(manifest, item), String(response)) === true;
-
-// ---- check 2: leaks ---------------------------------------------------------------------------
 
 const tokens = (s) => String(s).normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
@@ -194,14 +173,12 @@ const printed = (text, unit) => {
 };
 
 /**
- * Hints on numeric items (exported for the gate): a number printed with the
- * item that the app's grader would accept as the answer, where that number
- * varies from item to item. A number printed on CHECK.hintLabelShare of the
- * seeds or more is a label of the layout (a scale's end, a rule in the
- * prompt) and may sit near the key; a distractor ("Yesterday: 45%") must not.
- * The leak test above asks whether a text shows the key more often than
- * chance; this asks whether it ever shows it, which a distractor drawn at
- * random does now and then. Returns the seeds with a hint and the first.
+ * Hints on numeric items (exported for the gate): a printed number the grader
+ * would accept as the answer, that varies from item to item. A number printed
+ * on CHECK.hintLabelShare of seeds or more is a layout label and may sit near
+ * the key; a distractor must not. Unlike the leak test, this flags any
+ * occurrence, not only above chance. Returns the seeds with a hint and the
+ * first.
  */
 export function hintsIn(entries, manifest, field) {
     const near = numericWindow(manifest.input.tolerance);
@@ -250,12 +227,10 @@ export function statedTolerances(prompt, unit = '') {
 }
 
 /**
- * The first answer whose measure is better than the worst one strictly
- * nearer the key, as `{ distance, than }`, or null (exported for the gate).
- * Distances that differ only by rounding are one distance, and answers at
- * one distance are not ordered. The rounding grows with the answers
- * themselves: `scale` is the largest magnitude on the range (2^20 + 0.001
- * and 2^20 - 0.001 are 0.001 from 2^20 give or take 1e-10).
+ * The first answer whose measure beats the worst one strictly nearer the key,
+ * as `{ distance, than }`, or null (exported for the gate). Distances equal up
+ * to rounding are one distance; answers at one distance are not ordered.
+ * `scale` is the largest magnitude on the range, which sets the rounding.
  */
 export function firstBetterFurther(rows, name, lower, scale = 0) {
     const byDistance = rows.filter((m) => m.distance !== null && m.result && typeof m.result === 'object').sort((x, y) => x.distance - y.distance);
@@ -308,8 +283,6 @@ export function claimMisses(off, allowed) {
     return off > allowed * (1 + 1e-9);
 }
 
-// ---- check 3: blind guessers --------------------------------------------------------------------
-
 /** The blind guessers' hits on a pool of items (exported for the gate). */
 export function guessersFor(manifest, items) {
     const kind = manifest.input.kind;
@@ -353,10 +326,9 @@ export function guessersFor(manifest, items) {
         add('repeat the last answer', keys.slice(1).filter((k, i) => within(keys[i], k)).length, n - 1);
         return out;
     }
-    // Keys the grader reads as one answer are one key: a typed answer loses
-    // its punctuation and case, a chosen one is compared as written.
-    // The guesser answers with a key as written: a normalised form is not
-    // always an answer the grader accepts.
+    // Keys the grader reads as one are one key (typed: punctuation and case
+    // dropped; chosen: as written). The guesser answers with a key as written:
+    // a normalised form may not be accepted.
     const keyText = kind === 'fill_in' ? (k) => normalizeTyped(k) : (k) => String(k).trim().toLowerCase();
     const counts = new Map();
     for (const it of items) {
@@ -387,8 +359,6 @@ export function guessersFor(manifest, items) {
     return out;
 }
 
-// ---- the checks ------------------------------------------------------------------------------------
-
 function checkContract(manifestFindings, facts) {
     const list = [...manifestFindings];
     if (facts?.failed) list.push(finding('limit', `The instrument's run was stopped: ${facts.failed} A call that outlasts its own deadline (a loop of slow built-in calls, say) stops the whole run.`));
@@ -417,7 +387,6 @@ function checkBehaviour(manifest, kind, facts) {
     }
     if (kind === 'session') return { findings: collect(list), stats };
 
-    // The key graded right, and exactly one right option.
     const gradeList = [];
     for (const e of ok) {
         if (!graded(manifest, e.item, e.item.key)) {
@@ -430,7 +399,6 @@ function checkBehaviour(manifest, kind, facts) {
     }
     list.push(...collect(gradeList, ok.length));
 
-    // Claims: measured on the picture, held to the key (or to their stated value).
     const numeric = manifest.input.kind === 'numeric';
     // One finding per claim, however many seeds it failed on: the first seed's
     // numbers and the count.
@@ -481,7 +449,6 @@ function checkBehaviour(manifest, kind, facts) {
         list.push(finding('scale-marks', `Up to ${u.most} shape${u.most > 1 ? 's' : ''} drawn on the scale "${scale}" carry no claim (on ${u.seeds} of ${ok.length} seeds). A learner reads the answer against ticks and marks, and nothing measures one no claim names: give each its own data-name and a position claim with the value it marks, { "type": "position", "mark": "tick-25", "scale": "${scale}", "value": 25 }.`, u.first));
     }
 
-    // Leaks: the answer readable from the prompt, the alt or the picture's text.
     const keyed = ok.filter((e) => e.item.key !== undefined);
     stats.leaks = {};
     if (keyed.length >= 2) {
@@ -494,10 +461,9 @@ function checkBehaviour(manifest, kind, facts) {
         }
     }
 
-    // Hints, and the tolerance the prompt promises: numeric items only. Hints
-    // are read in what the picture prints and its alt, never the prompt: a
-    // prompt's numbers are often the givens a learner works from ("12 apples,
-    // give 1 away"), which may well sit near the answer.
+    // Hints and the promised tolerance: numeric items only. Hints are read in
+    // the picture's text and alt, never the prompt: its numbers are often
+    // givens that may sit near the answer.
     if (numeric && keyed.length >= 2) {
         stats.hints = {};
         for (const [name, field] of [['alt', (it) => it.alt], ['picture text', (it) => it.texts.join(' ')]]) {
@@ -519,7 +485,6 @@ function checkBehaviour(manifest, kind, facts) {
         }
     }
 
-    // Measures: finite, declared, and never better further from the key.
     const declared = manifest.measures || [];
     if (facts.measureError) list.push(facts.measureError);
     if (declared.length && !facts.hasMeasure) list.push(finding('measure', 'The manifest declares measures but the module exports no measure(response, key, facets).'));

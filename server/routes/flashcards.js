@@ -19,8 +19,7 @@ import { apiError, errorBody, keyed, publicBody } from '../clientError.js';
 const app = routeTable('flashcards');
 
 // Top-level category for each card's node, memoised per ancestor so a session
-// of thousands of cards does not re-walk (and re-prepare) the same chain per
-// card. Same result as the old per-card loop: the root ancestor's title + id.
+// of thousands of cards does not re-walk the same chain.
 const nodeParentStmt = db.prepare('SELECT id, title, parent_id FROM live_nodes nodes WHERE id = ?');
 function withTopCategory(cards) {
     const memo = new Map();
@@ -41,10 +40,8 @@ function withTopCategory(cards) {
     return cards.map(card => ({ ...card, ...topOf(card.parent_id) }));
 }
 
-// AI FLASHCARDS
-
-// The model's raw output becomes saved flashcard rows in finalizeFlashcards
-// (server/studyMaterial.js), shared by the blocking and streaming endpoints.
+// finalizeFlashcards (server/studyMaterial.js) turns the model's output into
+// saved rows for both endpoints.
 app.post('/api/ai/flashcards', async (req, res) => {
     const { nodeId, count = 10 } = req.body;
     let aiResponse = null;
@@ -61,10 +58,8 @@ app.post('/api/ai/flashcards', async (req, res) => {
     }
 });
 
-// Streaming variant: same result as /api/ai/flashcards, but runs as a
-// background task (survives the client going away; visible/cancellable in
-// the global task dock) and emits the model's reasoning + running output
-// length so the client can show live "Thinking… / Generating…" counts.
+// Streaming variant of /api/ai/flashcards: a background task that survives the
+// client leaving, emitting reasoning and output lengths.
 async function runFlashcardGeneration({ nodeId, count, emit, signal }) {
     let aiResponse = '';
     let thinkingChars = 0;
@@ -116,17 +111,16 @@ app.get('/api/ai/flashcards/:nodeId', (req, res) => {
     res.json(flashcards);
 });
 
-// The cards a topic's lesson made (server/lessonCards.js), as its end lists
-// them. `words`: the course teaches a language, so they are its glossed words
-// (the same test the card writer's prompt makes), not terms.
+// Cards a topic's lesson made (server/lessonCards.js). `words`: the course
+// teaches a language, so they are glossed words (the card writer's test).
 app.get('/api/ai/flashcards/:nodeId/from-lesson', (req, res) => {
     const nodeId = Number(req.params.nodeId);
     res.json({ cards: lessonCardsOf(nodeId), words: !!taughtLanguage(nodeId) });
 });
 
 app.put('/api/ai/flashcards/:id', (req, res) => {
-    // The write is server/cardWrite.js, shared with the card review an agent
-    // host draws in its own window.
+    // Write logic is in server/cardWrite.js, shared with the agent host's card
+    // review.
     const { status, json } = writeCard(req.params.id, req.body || {});
     res.status(status).json(json);
 });
@@ -137,8 +131,6 @@ app.delete('/api/ai/flashcards/:id', (req, res) => {
 });
 
 export const cardRoutes = app.takeRoutes();
-
-// PROJECT-LEVEL FLASHCARD ENDPOINTS
 
 app.get('/api/projects/:projectId/flashcards', (req, res) => {
     const { projectId } = req.params;
@@ -185,12 +177,9 @@ app.get('/api/projects/:projectId/flashcards/due', (req, res) => {
     if (!requireProject(req, res)) return;
 
     try {
-        // The session this serves is the same session the project's own screen
-        // opens, so it comes from the same queue: reviews that are OWED, then
-        // the day's remaining allowance of new cards. Counting `next_review IS
-        // NULL` as due would hand a fresh curriculum project 615 cards — every
-        // card it has, never seen — the moment its Review button is pressed.
-        // See server/decks.js.
+        // Same queue as the project's own screen: owed reviews, then the day's
+        // remaining new cards. Counting `next_review IS NULL` as due would hand
+        // a fresh curriculum every card on first press. See server/decks.js.
         const { reviews, fresh } = studyQueue(projectId);
         const enriched = withTopCategory([...reviews, ...fresh]);
 
@@ -202,16 +191,13 @@ app.get('/api/projects/:projectId/flashcards/due', (req, res) => {
 
 export const projectCardRoutes = app.takeRoutes();
 
-// Due flashcards across every active project — feeds the global review session.
-// Same shape as the per-project /flashcards/due, enriched with project identity
-// so a mixed-project queue can badge each card.
+// Due cards across every active project, for the global review session; same
+// shape as the per-project route.
 app.get('/api/flashcards/due', (req, res) => {
     try {
-        // Every project introduces its new cards through the same rationed
-        // queue (server/decks.js). Counting never-seen cards as "due" here would
-        // hand the cross-project session every unseen card in one payload, and
-        // the same card would be rationed on one screen and dumped in a pile on
-        // another.
+        // Every project introduces new cards through the same rationed queue
+        // (server/decks.js); counting never-seen cards as due would dump them all
+        // in one payload.
         const { reviews, fresh } = globalStudyQueue();
         const enriched = withTopCategory([...reviews, ...fresh]);
 

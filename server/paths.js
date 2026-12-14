@@ -1,30 +1,24 @@
-// Where the data lives — one answer, for every way the app can be run.
+// Where the data lives: one answer, for every way the app can be run.
 //
-// A default path INSIDE `server/` is fine for `npm run dev` on a checkout, and
-// a data-loss bug in any packaged build: under Program Files the
-// directory is unwritable, and an update or uninstall that replaces the
-// application folder takes the learner's whole library with it. A packaged app
-// keeps its data in the per-user application-data directory the platform
-// reserves for exactly that, and the code that opens the database must not
-// have to know which kind of install it is.
+// A default path inside `server/` is fine for `npm run dev`, but loses data in a
+// packaged build: the folder may be unwritable, and an update or uninstall replaces
+// it, library included. A packaged app keeps its data in the per-user
+// application-data directory.
 //
 // Precedence, most specific first:
-//   1. DB_PATH / VAULT_ROOT — each one explicitly, independently. Docker sets
-//      both; a scratch server sets both; a batch tool may set one.
-//   2. DATA_DIR — one directory holding the database, the vault, the logs. This
-//      is what the desktop launcher sets (to the per-user app-data folder, or to
-//      a `data/` folder beside a portable install).
-//   3. The historical layout: `server/terramentor.db` and `server/vault`. A
-//      checkout that has been running for a year finds its library exactly
-//      where it left it — this default is the compatibility contract and it is
-//      never inferred away.
+//   1. DB_PATH / VAULT_ROOT, each explicitly and independently (Docker and
+//      scratch servers set both).
+//   2. DATA_DIR: one directory holding the database, the vault and the logs
+//      (the desktop launcher sets it).
+//   3. The legacy layout: `server/terramentor.db` and `server/vault`. Existing
+//      checkouts find their library where it was; this default is the
+//      compatibility contract and is never inferred away.
 //
-// The credentials file follows the database (`<library>.secrets.json` beside
-// it) unless SECRETS_PATH names another place.
+// The credentials file follows the database (`<library>.secrets.json` beside it)
+// unless SECRETS_PATH names another place.
 //
-// `resolveDataPaths` is a pure function of its inputs so `tools/desktop-gates.mjs`
-// can assert the precedence table on every platform without touching the disk;
-// `dataPaths` is the one call the app makes, against the real environment.
+// `resolveDataPaths` is pure so `tools/desktop-gates.mjs` can assert the precedence
+// table without touching the disk; `dataPaths` is the one call the app makes.
 
 import { homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
@@ -65,21 +59,14 @@ export function userDataDir({ platform = process.platform, env = process.env, ho
 /**
  * A library's identity, without saying where it is.
  *
- * The desktop launcher's single-instance probe has to decide "is the server on
- * this port serving the library I am about to open?" before there is a session
- * to ask with, so the answer is public (server/desktop.js). The data directory
- * itself cannot be that answer: on the configuration SECURITY.md recommends —
- * a password set, reachable over a tailnet — it would hand the account name
- * and the path of an unencrypted database to anyone who could reach the port.
+ * The desktop launcher's single-instance probe must learn which library the
+ * server on a port serves before there is a session, so the answer is public
+ * (server/desktop.js). The path itself would hand the account name and database
+ * location to anyone who can reach the port. A hash compares the same and spells
+ * out nothing. Normalised as the file system compares paths (resolved,
+ * lower-cased on Windows) and truncated to 16 hex characters.
  *
- * A hash compares exactly the same and spells out nothing. Normalised the way
- * the file system compares paths: resolved, and lower-cased on Windows.
- * Truncated to 16 hex characters — this distinguishes at most a handful of
- * directories on one machine, and a shorter string is one less thing on a wire.
- *
- * It is not a secret: somebody who already knows the account name can hash the
- * default path and compare. It is not meant to be — it is meant not to SAY the
- * name, which is the whole of what leaked.
+ * It is not a secret, only not meant to SAY the name.
  * @param {string | null | undefined} dir
  * @param {string} [platform]
  */

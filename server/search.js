@@ -1,34 +1,21 @@
-// server/search.js — Unified search engine with fuzzy matching
+// Unified search engine with fuzzy matching.
 //
-// Strategies (ordered by speed, applied progressively):
-//   1. Exact / case-insensitive match  (O(n) scan, instant)
-//   2. LIKE-wildcard substring         (O(n) scan, fast)
-//   3. Word-boundary prefix match       (O(n·w) where w = words)
-//   4. Trigram similarity ≥ 0.25       (O(n·t) where t = trigrams)
-//   5. Levenshtein distance ≤ 2         (O(n·m) per candidate)
+// Each token is tried against a field in order of speed: exact, substring,
+// word-start prefix, trigram similarity, Levenshtein distance (thresholds are
+// the constants below).
 //
-// Scoring:
-//   fieldWeight × matchTypeMultiplier × positionBonus
-//
-// Multi-token queries ("machine learning"):
-//   AND-semantics — every token must match at least one field.
-//   Score = weighted average of per-token scores with a proximity bonus
-//   when tokens match in the same field.
+// Multi-token queries ("machine learning"): every token must match within the
+// same field; an entity scores its best field (average token score × field
+// weight).
 
 import db from './database.js';
 import { LEAF_STATUS } from './today.js';
 
-// Every result row is decorated with its project's name and colour. Preparing
-// `SELECT name, color FROM projects ...` INSIDE the per-row loop would
-// re-compile the same statement once per result and re-query a table with a
-// handful of rows. `quickSuggest` runs on every keystroke, which is where that
-// actually costs something.
-//
-// The statement is prepared once at module load; the lookup is memoized in a Map
-// created fresh inside each search function, because many results share a
-// project. The cache is deliberately per-call and NOT module-level — a
-// module-level one would keep serving a renamed or recoloured project's old
-// name until the process restarts.
+// Every result row is decorated with its project's name and colour. The statement
+// is prepared once; the lookup is memoized in a Map created inside each search
+// function, because many results share a project. The cache is deliberately NOT
+// module-level: that would keep serving a renamed or recoloured project's old
+// name.
 const projectMetaStmt = db.prepare('SELECT name, color FROM live_projects projects WHERE id = ?');
 
 function projectMeta(cache, projectId) {
@@ -40,10 +27,6 @@ function projectMeta(cache, projectId) {
 // A topic result says the status every other surface says (`LEAF_STATUS`),
 // read for the few rows that survive ranking, not for every row scored.
 const leafStatusStmt = db.prepare(`SELECT ${LEAF_STATUS} AS status FROM live_nodes n WHERE n.id = ?`);
-
-//
-// Constants
-//
 
 const FIELD_WEIGHTS = {
     title: 3.0,
@@ -62,16 +45,11 @@ const MIN_TRIGRAM_SIMILARITY = 0.22;
 const MAX_LEVENSHTEIN_DISTANCE = 2;
 const MIN_QUERY_LENGTH = 2;
 
-//
-// Levenshtein Distance (two-row DP, O(min(m,n)) space)
-//
-
 export function levenshtein(a, b) {
     if (a === b) return 0;
     if (!a.length) return b.length;
     if (!b.length) return a.length;
 
-    // Ensure `a` is shorter for space optimisation
     if (a.length > b.length) [a, b] = [b, a];
 
     const aLen = a.length;
@@ -94,10 +72,6 @@ export function levenshtein(a, b) {
     return prev[aLen];
 }
 
-//
-// Trigram Similarity
-//
-
 function trigramSet(str) {
     const s = new Set();
     const padded = `  ${str} `;
@@ -114,25 +88,15 @@ function trigramSimilarity(a, b) {
     return hit / Math.max(sa.size, sb.size);
 }
 
-//
-// Word-boundary extraction
-//
-
 /**
  * Split a query or a field into searchable words.
  *
- * Keeps every LETTER and DIGIT in any script, and treats everything else as a
- * separator. An allowlist \u2014 `a-z0-9`, Latin-1 Supplement
- * and Extended-A, CJK ideographs \u2014 silently deletes every other
- * alphabet before the length filter runs, so a query in one of them becomes zero
- * tokens and `searchAll` returns an empty result for every table. Cyrillic
- * (a Russian course), kana (hiragana and katakana are NOT inside
- * \u4e00-\u9fff, so a Japanese deck is findable by kanji but not by the
- * reading), Greek, Hebrew, Arabic, Hangul \u2014 all unsearchable, and indis-
- * tinguishable from "nothing matched".
+ * Keeps every LETTER and DIGIT in any script and treats everything else as a
+ * separator. An allowlist of ranges would silently drop whole alphabets
+ * (Cyrillic, Greek, Hebrew, Arabic, Hangul, and kana, which sits outside the CJK
+ * ideograph range), turning a query into zero tokens and an empty result.
  *
- * `\p{L}` and `\p{N}` need the `u` flag; they cover the accented Latin the
- * ranges above were there for, so nothing that worked before changes.
+ * `\p{L}` and `\p{N}` need the `u` flag.
  */
 export function extractWords(str) {
     return String(str ?? '').toLowerCase()
@@ -152,18 +116,15 @@ function matchToken(token, text) {
     const ltext = text.toLowerCase();
     if (lt.length < MIN_QUERY_LENGTH) return null;
 
-    // 1. Exact
     if (ltext === lt)
         return { score: 1.0, matchType: 'exact' };
 
-    // 2. Contains
     const idx = ltext.indexOf(lt);
     if (idx !== -1) {
         const posBonus = 1 - Math.min(idx / ltext.length, 0.4);
         return { score: 0.70 + posBonus * 0.10, matchType: 'contains' };
     }
 
-    // 3. Word-start prefix
     const words = extractWords(text);
     let bestWordScore = 0;
     for (const w of words) {
@@ -175,7 +136,6 @@ function matchToken(token, text) {
     if (bestWordScore > 0)
         return { score: bestWordScore, matchType: 'wordStart' };
 
-    // 4. Trigram
     const tri = trigramSimilarity(lt, ltext);
     if (tri >= MIN_TRIGRAM_SIMILARITY)
         return { score: tri * 0.55, matchType: 'trigram' };
@@ -264,7 +224,6 @@ function findMatchRanges(query, text) {
         }
     }
 
-    // Merge overlapping ranges
     if (ranges.length === 0) return [];
     ranges.sort((a, b) => a.start - b.start);
     const merged = [ranges[0]];
@@ -278,10 +237,6 @@ function findMatchRanges(query, text) {
     }
     return merged;
 }
-
-//
-// Public search functions
-//
 
 /**
  * Search across all entities.
@@ -357,7 +312,6 @@ function searchNodes(tokens, projectId, limit, withNotes = true) {
         : { title: r.title, description: r.description });
     const top = rankAndSlice(rows, tokens, searched, r => {
         const project = projectMeta(pCache, r.project_id);
-        // Build snippet from best matching field
         const fields = searched(r);
         let bestField = 'title';
         let bestVal = r.title || '';
@@ -438,7 +392,6 @@ function searchResources(tokens, projectId, limit) {
 
 function searchDocuments(tokens, projectId, limit) {
     const pCache = new Map();
-    // Use FTS5 if available, otherwise LIKE
     const queryStr = tokens.join(' ');
 
     let rows;
@@ -531,17 +484,13 @@ function rankAndSlice(rows, tokens, fieldsFn, mapFn, limit) {
         scored.push(item);
     }
 
-    // Sort by score descending, then alphabetically for ties
     scored.sort((a, b) => b.score - a.score || (a.title || '').localeCompare(b.title || ''));
 
     return scored.slice(0, limit);
 }
 
-// Quick suggestions (for autocomplete-style results)
-
 /**
- * Return top-N node titles matching a prefix.
- * Used for command-palette-style quick navigation.
+ * Top node titles matching a prefix.
  */
 export function quickSuggest(prefix, projectId, limit = 8) {
     const pCache = new Map();

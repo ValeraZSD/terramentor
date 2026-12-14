@@ -1,6 +1,6 @@
-// The Express app: every middleware and every route, in the order the server has
-// always registered them, built by createApp() WITHOUT listening. server/index.js
-// is what binds a port; a test can import this file and walk the app instead.
+// The Express app: every middleware and route, built by createApp() without
+// listening.
+// server/index.js binds the port; a test can import this file and walk the app.
 import express from 'express';
 import cors from 'cors';
 import db, { DB_PATH } from './database.js';
@@ -84,30 +84,24 @@ import * as shortCoursesApi from './routes/shortCourses.js';
 
 const app = routeTable('app');
 
-// The queue asks this on every pump, so switching provider in Settings changes
-// the parallelism on the next task: one slot on a local model, three on a
-// hosted API (see aiConcurrency in ai.js).
+// Asked on every pump, so switching provider in Settings changes the
+// parallelism on the next task (see aiConcurrency in ai.js).
 tasks.setConcurrencyProvider(aiConcurrency);
 // Each task keeps its own record of which model answered it (ai.js).
 tasks.setRunScope(withAnswerScope);
 
-// Every background job leaves one line behind: what kind it was, how long it
-// ran, and why it stopped. The task's LABEL never travels — it is the topic's
-// title, which is the learner's content; the kind and the project id say enough
-// to find it again. `origin` is a closed-vocabulary word (a surface or one of
-// the app's own jobs — tasks.js drops anything else), so it travels too. A
-// failure travels as its FACTS (the task's failure record, read through
-// failureFacts), never its message: that is a provider's free text, and
-// providers echo the request back.
+// Every background job logs its kind, duration and stop reason. Never the task's
+// label: it is the learner's topic title. `origin` is a closed vocabulary
+// (tasks.js drops anything else), so it travels.
+// A failure travels as its facts (failureFacts), never its message: providers
+// echo the request back.
 tasks.setTaskObserver(({ phase, id, kind, projectId, ms, origin }) => {
     const what = origin ? `${kind} · from ${origin}` : kind;
     const failure = phase === 'error' ? tasks.listTasks().find(t => t.id === id)?.failure : null;
-    // ...and what the failed call's topic context held, by piece name and size.
     const context = failure ? manifestFacts(failure.context) : '';
     const why = phase === 'error' ? failureFacts(failure) + (context ? ` · ${context}` : '') : null;
-    // `unusable` follows a `done` of the same task: the browser could not
-    // draw what it returned (tasks.resultUnusable). A warning, not a second
-    // error for one run.
+    // `unusable` follows a `done` of the same task (tasks.resultUnusable): a
+    // warning, not a second error.
     logActivity({
         area: 'task',
         event: `task.${phase}`,
@@ -118,21 +112,18 @@ tasks.setTaskObserver(({ phase, id, kind, projectId, ms, origin }) => {
     });
 });
 
-// First in the chain on purpose: this measures what the CLIENT waited for, so it
-// has to start counting before the body parser and the auth gate. Silent unless
-// a request crosses a second. See server/slowLog.js.
+// First on purpose: this measures what the client waited for, so it starts before
+// the body parser and the auth gate. See server/slowLog.js.
 app.use(slowRequestLog());
-// Each request keeps its own record of which model answered it, so a row it
-// writes names the model that wrote it (ai.js `withAnswerScope`).
+// Each request keeps its own record of which model answered it (ai.js
+// `withAnswerScope`).
 app.use((req, res, next) => withAnswerScope(next));
 
-// Baseline response headers, set first so every response carries them, the
-// refusals and the parser's own errors included. Most of the CSP is still
-// REPORT-ONLY: enforcing it blind would break KaTeX's injected styles and
-// Mermaid's. Report-only puts every violation in the browser console while
-// breaking nothing, which is how an enforced policy gets written.
-// `no-referrer` is the one with teeth today: saved links open external sites,
-// and a local origin has no business being announced to them.
+// Baseline headers, set first so every response carries them, refusals and
+// parser errors included. Most of the CSP stays REPORT-ONLY: enforcing it blind
+// would break the styles KaTeX and Mermaid inject.
+// `no-referrer`: saved links open external sites, and a local origin must not
+// be announced to them.
 const CSP_REPORT_ONLY = [
     "default-src 'self'",
     "script-src 'self'",
@@ -148,44 +139,23 @@ const CSP_REPORT_ONLY = [
     "base-uri 'self'",
     "form-action 'self'",
 ].join('; ');
-// The part of the policy that is ENFORCED already: directives no feature of the
-// app relies on — it embeds no plugins, sets no <base>, posts no form anywhere,
-// is framed only by itself, and frames nothing but its own sandboxed visuals
-// (the shell at /sandbox.html, server/sandboxFrame.js) — and each shuts a door that injected
-// markup would otherwise have (an <object>, a <base href> re-pointing every
-// relative URL, a <form action> carrying typed text off the machine).
+// The ENFORCED part: directives no feature relies on. Each shuts a door that injected markup would
+// otherwise have (an <object>, a <base href>, a <form action>).
 //
-// `frame-src` is the door a model-written p5 sketch or widget would use: its
-// own CSP stops it fetching, but no policy of its own governs the frame
-// NAVIGATING itself, and `location.href = 'https://…?d=…'` carries whatever
-// the code holds to that host. The PARENT's frame-src does govern where its
-// frames go, so a frame can now only go to this app (a navigation stopped in
-// Edge, Firefox and WebKit; widget-csp-gates.mjs and security-gates.mjs pin it).
-// Not `blob:`, in either policy: the app frames no blob, and a frame sent to a
-// blob document it made itself would run that document without the frame's
-// first script, so with WebRTC (measured in Edge).
+// `frame-src`: a model-written sketch could navigate its own frame to another host carrying data,
+// and no policy of the frame governs that. The parent's frame-src does, so frames go only to this
+// app (widget-csp-gates.mjs and security-gates.mjs pin it). No `blob:`: a frame sent to a blob it
+// made would run without the frame's first script.
 //
-// `connect-src` and `worker-src` hold for the page itself: the client connects
-// to nothing but this server (requests to other hosts are the server's, through
-// netSafety.js; a pressed image from elsewhere is `img-src`), and its one worker, the atlas GIF encoder, is a built file. A
-// script that did get into the page could still read the library, but it could
-// not post it anywhere with fetch, a beacon, a socket or a worker of its own.
-// Measured before they were promoted: every visual kind, the atlas, the home
-// feed and Settings walked in Edge, light and dark, reported nothing for either.
+// `connect-src` and `worker-src`: the client talks only to this server (other hosts go through
+// netSafety.js), and its one worker, the atlas GIF encoder, is a built file.
 //
-// `script-src 'self'` is the one that matters most: script that got into the
-// page as markup (a lesson, an imported course, a model's answer) does not run,
-// and neither does a string turned into code. Nothing in the page needs either:
-// index.html has no inline script; formulas, chart expressions and chart data
-// are read by interpreters, never compiled (math-codegen is aliased to
-// src/components/visuals/mathCodegen.cjs, renderVega.ts `ast` and vegaDsv.ts);
-// a sketch's syntax is checked inside its frame. The frames themselves run
-// inline script, under a policy of their own: they load /sandbox.html, which is
-// served with it (server/sandboxFrame.js), instead of being srcdoc documents,
-// which would inherit this one. Measured before it was promoted: every visual
-// kind, the atlas, the home feed and Settings walked in Edge, Firefox and
-// WebKit, light and dark, reported nothing (tools/script-src-gates.mjs pins
-// the parts).
+// `script-src 'self'`: script that got in as markup does not run, and strings are not turned into
+// code. index.html has no inline script, and formulas and chart data are read by interpreters,
+// never compiled (math-codegen is aliased to src/components/visuals/mathCodegen.cjs). The frames
+// run inline script under their own policy: they load /sandbox.html (server/sandboxFrame.js)
+// instead of being srcdoc documents, which would inherit this one. tools/script-src-gates.mjs pins
+// the parts.
 const CSP_ENFORCED = [
     "object-src 'none'",
     "base-uri 'self'",
@@ -216,29 +186,25 @@ app.get(RUNNER_FRAME_PATH, sendRunnerFrame);
 // so a drive-by cannot even spend a login attempt, and before the body parser so
 // a refused request does not get 25 MB of JSON parsed first.
 app.use('/api', originGuard);
-// Cross-origin access is refused rather than granted by default: both supported
-// deployments (Vite's /api proxy in dev, the single-origin standalone build) are
-// same-origin, and a browser never consults CORS headers on a same-origin
-// response — so reflection here serves ONLY the explicit embedders listed in
-// ALLOWED_ORIGINS. Everything else was refused outright by originGuard above.
+// Cross-origin access is refused, not granted: both deployments are same-origin,
+// and browsers ignore CORS on same-origin responses. So reflection serves ONLY
+// the embedders listed in ALLOWED_ORIGINS; originGuard refused everything else
+// above.
 app.use(cors({
     origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
     credentials: true,
 }));
-// The JSON body parser is mounted in createApp, in two parts, so that a body is
-// parsed only once the request has got past the password check: parsing 15 MB
-// takes about 250 ms of the event loop, and a caller with no credentials could
-// spend that on every request before being refused.
+// createApp mounts the JSON parser in two parts, so a body is parsed only after
+// the password check: an unauthenticated caller must not spend event-loop time
+// on every request.
 //
-// The routes that answer before the gate (sign-in, setup, pairing, the
-// desktop heartbeat) take a password, a code or a client id, so they read a
-// small body.
+// Routes that answer before the gate (sign-in, setup, pairing, desktop
+// heartbeat) take a password, a code or a client id, so they read a small body.
 const publicJson = express.json({ limit: '64kb' });
 const PUBLIC_JSON_PATHS = ['/api/auth', '/api/desktop/ping', '/api/desktop/open-file', '/api/boot-report'];
-// Everything else, after the gate. 25 MB of JSON is a full curriculum with
-// materials several times over (a large project is well under 10 MB of text);
-// a higher limit would let a request park that much in parsed objects in RAM
-// for no payload anyone has.
+// Everything after the gate. 25 MB fits a full curriculum with materials
+// several times over; a higher limit would let a request park that much in
+// parsed objects in RAM.
 const fullJson = express.json({ limit: '25mb' });
 // Express 5 leaves `req.body` undefined when a request carries no JSON body;
 // the routes destructure it, so an empty POST would be a TypeError and a 500
@@ -247,42 +213,34 @@ app.use((req, res, next) => {
     if (req.body === undefined) req.body = {};
     next();
 });
-// Gzip the large answers (the atlas and the project list run to hundreds of KB of JSON).
-// Mounted here so it wraps `res.json` for every route mounted after it, including the ones
-// that answer before the auth gate. See server/httpCompression.js.
+// Gzip large answers. Wraps `res.json` for every route mounted after it, including those
+// before the auth gate. See server/httpCompression.js.
 app.use(compressJson());
 
 const headMiddleware = app.takeRoutes();
 
-// Production standalone mode: once `npm run build` has produced ./dist, serve the
-// built SPA from this same Express origin. That turns the project into a real
-// single-origin installable app (no Vite dev server, no two-port mixed-content
-// dance) — the difference between a genuine standalone app and a shortcut that
-// just reopens the dev server in a window. Stays API-only (dev) when dist is absent,
-// and always under `--api-only`, which `npm run server` (and so `npm run dev`)
-// passes: there Vite serves the page and proxies /api over plain http, so a dist
-// left by an earlier build must not switch this to the standalone app (and to
-// https, see server/index.js).
+// Production standalone mode: when ./dist exists, serve the built SPA from this
+// origin. API-only without dist, and always under `--api-only` (`npm run server`, so
+// `npm run dev`): there Vite serves the page and proxies /api over http, so a
+// leftover dist must not switch this to standalone (and to https, see
+// server/index.js).
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '..', 'dist');
 const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.join(distDir, 'index.html'));
 
-// Which build is on disk. The page polls this and reloads itself when the answer
-// stops matching what it started with — see `src/utils/freshness.ts` and the note
-// in server/buildId.js. Deliberately the cheapest endpoint in the app (a stat,
-// then a cached string) because it is asked on every focus.
+// Which build is on disk. The page polls this and reloads when the answer changes
+// (`src/utils/freshness.ts`, server/buildId.js). Kept cheap (a stat, then a cached
+// string) because it is asked on every focus.
 //
-// `null` in a dev checkout: there is no dist, Vite's HMR is the freshness story
-// there, and the client does nothing with a null.
+// `null` in a dev checkout: there is no dist and the client ignores null.
 app.get('/api/build', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ buildId: servingSPA ? buildId(path.join(distDir, 'index.html')) : null });
 });
 
 if (servingSPA) {
-    // Serve the build's own `.br`/`.gz` twin when the caller takes one. Written
-    // by `tools/precompress.mjs` at build time, so this costs a stat, not a
-    // compression — and falls through untouched when the files aren't there.
+    // Serve the build's `.br`/`.gz` twin when the caller takes one (written by
+    // `tools/precompress.mjs`); falls through when absent.
     app.use(precompressedStatic(distDir));
     // Hashed assets are immutable; index.html / sw.js must always revalidate so a
     // rebuild is picked up instead of being pinned by a stale cache.
@@ -295,22 +253,18 @@ if (servingSPA) {
             }
         },
     }));
-    // SPA history fallback: any non-API GET returns index.html so deep links and
-    // client-side routing work; a hashed file of another build is a 404
-    // (server/shellFallback.js). Registered before the error handler below.
+    // SPA history fallback: any non-API GET returns index.html; a hashed file of
+    // another build is a 404 (server/shellFallback.js). Before the error handler.
     app.use(createShellFallback(distDir));
 }
 
 app.use((err, req, res, next) => {
-    // If headers haven't been sent yet, send a proper error response. A client
-    // error the middleware already classified (the body parser's 400 for bad
-    // JSON, 413 for too large) keeps its status: it is not the server's fault.
+    // If headers are not sent yet, answer properly. A client error the
+    // middleware already classified (the body parser's 400 or 413) keeps its
+    // status.
     //
-    // A 500 says one fixed sentence with a reference, and the whole error goes
-    // to the log under that reference (server/clientError.js). It used to add
-    // the error's own text as `detail` unless NODE_ENV was `production` — which
-    // the desktop app never set, so a file path or a SQL error reached anything
-    // that could call the API.
+    // A 500 says one fixed sentence with a reference; the whole error goes to
+    // the log under that reference (server/clientError.js), never to the caller.
     if (!res.headersSent) {
         const status = Number(err?.status || err?.statusCode);
         if (status >= 400 && status < 500) {
@@ -321,7 +275,6 @@ app.use((err, req, res, next) => {
         }
         res.status(500).json(errorBody(err));
     }
-    // If headers were already sent (e.g. SSE stream), just end the response
     else {
         console.error('[Express Error Handler]', err?.message || err);
         try { res.end(); } catch (_) { /* connection already closed */ }
@@ -331,23 +284,21 @@ app.use((err, req, res, next) => {
 const tailMiddleware = app.takeRoutes();
 
 /**
- * Build the Express app: the recorded route blocks mounted in registration
- * order, with the desktop routers, the icon router
- * and the auth gate between them. Opens no socket and starts no job.
+ * Build the Express app: the recorded route blocks mounted in registration order,
+ * with the desktop routers, the icon router and the auth gate between them. Opens
+ * no socket and starts no job.
  *
- * `port` answers the port the server actually bound and `onShutdown` stops the
- * process; both are used only by the desktop lifecycle (server/desktop.js), which
- * exists only when the desktop launcher started this process.
+ * `port` and `onShutdown` are used only by the desktop lifecycle
+ * (server/desktop.js).
  *
- * Every call mounts the same handler functions and the same middleware
- * instances, which is what a second app in a test wants.
+ * Every call mounts the same handlers and middleware instances, which is what a
+ * second app in a test wants.
  */
 export function createApp({ port = () => Number(process.env.PORT) || 3001, onShutdown = () => {} } = {}) {
-    // Here, not at import: a process that only imports this module (a link
-    // test, a tool) must not mark another process's running tasks as stopped.
-    // After the observer (set at import): the tasks the last process left are
-    // logged once, as `task.interrupted`, by the start that finds them
-    // (server/taskStore.js). A second app in one process lists nothing twice.
+    // Here, not at import: a process that only imports this module must not
+    // mark another process's running tasks as stopped. After the observer: the
+    // tasks the last process left are logged once, as `task.interrupted`
+    // (server/taskStore.js).
     tasks.setTaskStore(taskStore);
     const app = express();
     const hooks = extension();
@@ -417,16 +368,13 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
         windowOpened = desktop.windowOpened;
     } else app.get('/api/desktop/status', (req, res) => res.json(NOT_DESKTOP));
 
-    // --- The app's icon (server/appIcon.js) ---------------------------------------
-    // The manifest and the icon PNGs, rendered from the three settings rows that say
-    // which cut of the mark, what colour its tile is and how round it is.
+    // The app's icon (server/appIcon.js): the manifest and icon PNGs, rendered from
+    // the settings rows.
     //
-    // PUBLIC, and above the auth gate on purpose: a locked app still has a tab and
-    // still has to be installable, and the one thing these endpoints disclose is a
-    // logo. The pictures live under `/api` because the service worker leaves
-    // `/api` alone: every other same-origin file it keeps a copy of, and an
-    // icon served from that copy (offline, or a hashed name read cache-first)
-    // would follow the build rather than the setting.
+    // PUBLIC and above the auth gate on purpose: a locked app still has to be
+    // installable, and a logo is all these endpoints disclose. The pictures live
+    // under `/api` because the service worker leaves `/api` alone; a copy it kept
+    // would follow the build, not the setting.
     app.use(createAppIconRouter({ readIcon: currentAppIcon, readColors: currentManifestColors }));
 
     // --- A page that never came up (server/bootReport.js) -------------------------

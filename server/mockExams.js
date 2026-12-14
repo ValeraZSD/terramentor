@@ -56,21 +56,16 @@ const MAX_POINTS = 1000;
 const iso = (ms) => new Date(ms).toISOString();
 
 /**
- * The clock a mock gets: its own time stretched by the learner's Time limits
- * setting (`drill_time_scale`: twice, three times, or 'off' for no clock; 0 is
- * no clock), the same setting every timed drill follows. Read when the mock
- * starts and kept in its time allowed, so a change mid-exam never moves a
- * running clock. A value this build does not know is the normal time
- * (src/components/drills/parseDrill.ts normalizeDrillTimeScale;
- * src/components/mockExam/mockClock.ts mockClockSeconds shows the same).
+ * The clock a mock gets: its time scaled by the Time limits setting
+ * (`drill_time_scale`: 2, 3, or 'off' for no clock). Read at start and kept in
+ * the time allowed, so a later change never moves a running clock. An unknown
+ * value is normal time (mirrored in src/components/mockExam/mockClock.ts).
  */
 function clockSeconds(seconds) {
     const scale = stmt("SELECT value FROM settings WHERE key = 'drill_time_scale'").get()?.value;
     if (scale === 'off') return 0;
     return scale === '2' || scale === '3' ? seconds * Number(scale) : seconds;
 }
-
-// ---- grading ---------------------------------------------------------------
 
 /** One decimal, as a grade is printed. */
 const oneDecimal = (x) => Math.round(x * 10 + 1e-9) / 10;
@@ -262,8 +257,6 @@ export function listForProject(projectId, { now = Date.now() } = {}) {
     return { papers, topics, documents, course: courseReadiness(projectId), courseSittings: courseSittingsOf(projectId, now) };
 }
 
-// ---- sittings and the clock --------------------------------------------------
-
 const sittingRow = (id) => stmt(`SELECT s.* FROM mock_sittings s JOIN exam_papers ep ON ep.id = s.paper_id
     JOIN live_projects pr ON pr.id = ep.project_id WHERE s.id = ?`).get(id);
 
@@ -386,8 +379,6 @@ export function discardSitting(id) {
     else stmt('DELETE FROM mock_sittings WHERE id = ?').run(id);
 }
 
-// ---- marking -----------------------------------------------------------------
-
 /** The parts a sitting covers: the whole paper, or one question's parts. */
 const scopeOf = (s, paper) => (s.question == null ? paper.parts : paper.parts.filter(p => p.question === s.question));
 
@@ -413,8 +404,6 @@ export function setPartScore(sittingId, partId, points) {
     }
     return sittingDetail(sittingId);
 }
-
-// ---- the result ----------------------------------------------------------------
 
 function resultOf(s, paper) {
     const scope = scopeOf(s, paper);
@@ -593,8 +582,6 @@ export function spreadOf(right, n) {
     return { low: Math.max(0, Math.round((centre - half) * n)) || 0, high: Math.min(n, Math.round((centre + half) * n)) };
 }
 
-// ---- the real exam ---------------------------------------------------------------
-
 /** The course's real exam as described, or null when it is not. Its date is the course's deadline. */
 export function getExam(projectId) {
     const r = stmt('SELECT exam_on_screen, exam_questions, exam_minutes, exam_pass FROM live_projects projects WHERE id = ?').get(projectId);
@@ -617,8 +604,6 @@ export function setExam(projectId, input) {
     write.run(1, questions, minutes, passRight, projectId);
     return getExam(projectId);
 }
-
-// ---- the draw ----------------------------------------------------------------------
 
 /** The ready questions per studied topic, and what was left out and why. */
 function courseBanks(projectId) {
@@ -695,12 +680,9 @@ function askedKeys(entries) {
 /**
  * Start a mock of `size` questions from the course, with a clock of `minutes`
  * or none (null). Never-asked questions come before any asked one, even where
- * that leaves the spread uneven: among the never-asked, topics take turns, so
- * none takes more than one more than another while it still has never-asked
- * questions; the asked ones then fill what is left the same way. So with 10
- * never-asked in one topic and only asked ones in another, a draw of 10 is all
- * from the first. The order on screen is mixed. Fewer ready than asked: the
- * mock is what there is, and says so.
+ * that leaves the spread uneven; within each tier topics take turns, so none
+ * takes more than one more than another. The order on screen is mixed. Fewer
+ * ready than asked: the mock is what there is, and says so.
  */
 export function drawCourseMock(projectId, { size, minutes = null, now = Date.now(), lookBack = false } = {}) {
     if (!stmt('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
@@ -758,8 +740,6 @@ export function drawCourseMock(projectId, { size, minutes = null, now = Date.now
     })();
     return { sitting: getSitting(id, { now }), asked: size, drawn: picked.length, short: picked.length < size };
 }
-
-// ---- answering -----------------------------------------------------------------------
 
 /** A question as the open mock shows it: what an input needs, nothing of the key. */
 function publicQuestion(q) {
@@ -837,8 +817,6 @@ export function saveAnswer(sittingId, { partId, answer, later, attemptId = null,
     return { duplicate, ...progressOf(courseRows(requireSitting(sittingId))) };
 }
 
-// ---- the result --------------------------------------------------------------------
-
 function standingReports(refs) {
     if (!refs.length) return new Set();
     // One statement for any number of refs: the list runs this per finished mock.
@@ -884,8 +862,8 @@ function courseResult(s, rows, paper) {
     return {
         right, total, notAnswered,
         late: changedLate ? { right: counted.filter(r => r.right).length, answered: counted.filter(r => r.answer != null).length } : null,
-        // Ten questions put the range about 30 points either side: on a look
-        // back it would read as a forecast, so it shows on a mock only.
+        // On ten questions the range is wide and would read as a forecast, so
+        // it shows on a mock only.
         spread: paper.look_back ? null : spreadOf(right, total),
         passRight,
         passed: passRight == null ? null : right >= passRight,

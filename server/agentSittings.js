@@ -1,33 +1,24 @@
-// server/agentSittings.js — a mastery check and a card review that an agent
-// host (Claude, ChatGPT, VS Code) draws in its own window: the MCP App views
-// in mcp/views/, served by /api/agent/check/* and /api/agent/review/*. A host
-// that draws no views but asks its user for input (a terminal agent) gets the
-// check as one form instead (mcp/checkForm.js), on the same sitting.
+// Mastery checks and card reviews that an agent host draws in its own window
+// (MCP App views in mcp/views/, served by /api/agent/check/* and
+// /api/agent/review/*). A host with no views gets the check as one form
+// (mcp/checkForm.js) on the same sitting.
 //
-// The host's MODEL never answers. It asks for a check or a review and is
-// told one is open; the questions, the cards and every answer travel between
-// the learner's view (or form) and this server only. Once a check is graded,
-// the model is told the score and each question the learner missed, with the
-// answer given and the right one (server/checkFeedback.js), as the app's own
-// result screen shows them; nothing of a check still open. So:
+// The host's model never answers: questions, cards and answers travel only
+// between the learner's view (or form) and this server. Once a check is graded,
+// the model is told the score and each missed question
+// (server/checkFeedback.js); nothing of a check still open.
 //
-//   - The check is DRAWN here (`drawForCheck`, the app's own draw), and what
-//     leaves is the question without its key: no `correct_answer`, `accept`,
-//     `distractors` or explanation until the whole check is submitted.
-//   - Grading is the app's: `gradeLocally`, else `checkAnswerWithAI`, both
-//     here. The write is `recordMasteryCheck` (server/masteryCheck.js), the
-//     same body the app's gate dialog writes through, under one attempt id
-//     per sitting: a second submit gets the first outcome back.
-//   - A card is rated by the app's own scheduler (src/utils/srs.ts, the
-//     learner's fitted weights) and written by `writeCard`
-//     (server/cardWrite.js), once per presentation (`recordOnce`). It
-//     writes the same card evidence a review in the app writes, no more.
+// - Questions leave without their key (`correct_answer`, `accept`,
+//   `distractors`, explanation) until the whole check is submitted.
+// - Grading is `gradeLocally`, else `checkAnswerWithAI`. The write is
+//   `recordMasteryCheck` under one attempt id per sitting, so a second submit
+//   gets the first outcome.
+// - A card is rated by the app's scheduler and written by `writeCard`, once per
+//   presentation (`recordOnce`).
 //
-// A sitting lives in this process, named by a random token the MCP server
-// hands the view in a tool result's `_meta`, or the host in a form round's
-// `requestState` (never in text the model reads). It holds nothing that is
-// not in the library already; a restart ends it, and the view says to start
-// again.
+// A sitting lives in this process, named by a random token passed in a tool
+// result's `_meta` or a form round's `requestState`, never in text the model
+// reads. A restart ends it.
 
 import { randomBytes } from 'node:crypto';
 import db from './database.js';
@@ -53,7 +44,7 @@ import { stripCardMarkup } from '../src/utils/cardText.ts';
 export const SITTING_IDLE_MS = 2 * 60 * 60 * 1000;
 /** At most this many open at once; the longest idle goes first. */
 const MAX_SITTINGS = 64;
-/** A review session holds at most this many cards (the app's own session has no cap; a host window is not a day's work). */
+/** A review session holds at most this many cards. */
 const MAX_SESSION_CARDS = 200;
 /** useReviewQueue's learn-ahead: a card coming back within this is served now rather than waited for. */
 const LEARN_AHEAD_MS = 20 * 60_000;
@@ -104,11 +95,9 @@ function find(token, kind) {
 }
 
 /**
- * Whether a check on this topic is open (drawn, not yet graded). A retake can
- * draw questions the last check missed, so while one is open nothing reads
- * the last check's keys back to the agent (agentReads.js, and a graded
- * check's own result while another on its topic is open: `checkState`).
- * `except` is the sitting asking, which is never open against itself.
+ * Whether a check on this topic is open (drawn, not graded). A retake can draw
+ * questions the last check missed, so while one is open nothing reads the last
+ * check's keys back to the agent. `except` is the asking sitting.
  */
 export function checkOpenOn(nodeId, except = null) {
     const now = Date.now();
@@ -139,17 +128,12 @@ function uiLanguage() {
 const text = (v, cap = TEXT_CHARS) => (typeof v === 'string' ? v.slice(0, cap) : '');
 const strings = (v, cap = 2000) => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 24).map(x => x.slice(0, cap)) : []);
 
-// ---------------------------------------------------------------------------
-// The mastery check
-
 /**
- * A stored question as the view may hold it before the check is submitted:
- * what the learner needs to answer it and nothing that tells the answer. A
- * WHITELIST, so a field added to questions later stays on the server until it
- * is argued in here. An ordering's items and an assembly's pieces are served
- * as stored, which is never key order (`servedInKeyOrder`, the sequence
- * normaliser). A question with a picture or a sound never gets here
- * (`startCheck` leaves it in the bank).
+ * A question as the view may hold it before submit: only what the learner
+ * needs, nothing that tells the answer. A WHITELIST: a new question field stays
+ * on the server until added here. Items and pieces are served as stored, never
+ * in key order (`servedInKeyOrder`). Media questions never get here
+ * (`startCheck`).
  */
 export function publicQuestion(q, n) {
     const out = { n, type: text(q.type, 40) || 'multiple_choice', question: text(q.question) };
@@ -199,8 +183,6 @@ async function gradeOne(q, raw, { form = false, forgiveSpelling = false, nodeId 
             testsForm,
             lang: getNodeLanguage(nodeId),
         });
-        // No verdict from the checker: the answer is not marked, and the
-        // check leaves it out of its score and total (`unmarked`).
         if (graderUnreached(res) && !res.correct) return { correct: false, unmarked: true, answer, explanation: '' };
         return { correct: !!res?.correct, answer, explanation: text(res?.explanation) || text(q.explanation) };
     } catch {
@@ -244,21 +226,18 @@ export function checkTarget(topic) {
 }
 
 /**
- * Open a mastery check on a topic (a nodeId or a title). Returns
- * `{ token, text, ...state }`, or `{ token: null, text }` when there is no
- * check to take here (too few checked questions: the app writes them when the
- * topic's check is opened there). `form`: the check is taken in a form the
- * host asks its user to fill in (mcp/checkForm.js), which has no field a code
- * answer can be written in, so a code question is passed over as a picture is.
+ * Open a mastery check on a topic (nodeId or title). Returns `{ token, text,
+ * ...state }`, or `{ token: null, text }` when too few checked questions exist.
+ * `form`: taken in a host form (mcp/checkForm.js) with no field for code
+ * answers, so code questions are skipped like media ones.
  */
 export function startCheck({ topic, form = false }) {
     const { node, target } = checkable(topic);
     const { checkSize } = getGateConfig();
-    // The app's draw in its own order (never asked first), the whole bank, so
-    // a question this view cannot give is passed over for the next one rather
-    // than leaving a gap. A question with a picture or a sound is one: the
-    // view loads nothing from outside its own document, and a question the
-    // learner cannot fully see must not cost them a point.
+    // The app's draw, whole bank, so an unusable question is skipped for the
+    // next, leaving no gap. Media questions are unusable: the view loads
+    // nothing outside its document, and a question the learner cannot fully see
+    // must not cost a point.
     const usable = drawForCheck(node.id, Number.MAX_SAFE_INTEGER).questions
         .filter(d => hasUsableKey(d.question) && !(form && d.question.type === 'code'));
     const questions = usable.filter(d => !questionHasMedia(d.question)).slice(0, checkSize);
@@ -299,7 +278,6 @@ export function closeCheck(token) {
     const s = find(token, 'check');
     const closed = !s.result && !s.grading;
     if (closed) sittings.delete(token);
-    // Not closed: graded and recorded, or its answers still being graded.
     return { closed, recorded: !!s.result, nodeId: s.nodeId, title: s.title };
 }
 
@@ -372,20 +350,18 @@ export async function submitCheck(token, answers) {
                 correctAnswer: shownKey(d.question),
                 explanation: graded[i].explanation,
             }));
-            // What the host's model is told: each question missed, with the
-            // answer given and the right one. An unproven check recorded
-            // nothing and is not a result to learn from, so it tells none.
-            // An unmarked answer was not missed.
+            // The host's model is told each missed question with the answer
+            // given and the right one. Unproven checks and unmarked answers
+            // tell none.
             const missed = outcome.unproven ? [] : missedOf(items.filter(it => !it.unmarked));
             s.result = {
                 score: judged ? outcome.proven_score : score,
                 total: judged ? outcome.proven_total : total,
                 passed: !!outcome.passed,
                 unproven: !!outcome.unproven,
-                // How many answers the checker gave no verdict on (left out above).
-                // `tooFewMarked`: the unmarked answers are why it could not
-                // count; an unproven check with enough marked answers is
-                // unproven for its unconfirmed questions instead.
+                // `tooFewMarked`: unmarked answers are why it could not count; an
+                // unproven check with enough marked answers is unproven for its
+                // unconfirmed questions instead.
                 ...(unmarked ? { unmarked, unmarkedText: UNMARKED_TEXT(unmarked), minimum: MIN_GATE_QUESTIONS, tooFewMarked: total < MIN_GATE_QUESTIONS } : {}),
                 ...(outcome.unproven ? { proven: Number(outcome.proven_total) || 0 } : {}),
                 passPct: Math.round((outcome.pass_threshold ?? getGateConfig().checkPass) * 100),
@@ -402,19 +378,16 @@ export async function submitCheck(token, answers) {
 }
 
 /**
- * After a pass, the topic the check proved. The pass already completed it
- * (server/masteryCheck.js); a view offers Continue only when it did not, and
- * then the completion is the app's own PUT /api/nodes/:id (the MCP server
- * sends it), whose gate reads the evidence this check wrote. This only says
- * whether the sitting earned it.
+ * The pass already completed the topic (server/masteryCheck.js). A view offers
+ * Continue only when it did not; then completion is the app's PUT
+ * /api/nodes/:id. This only says whether the sitting earned it.
  */
 export function checkCompletion(token) {
     const s = find(token, 'check');
     if (!s.result?.passed) throw new SittingError(409, 'Only a passed mastery check marks its topic completed.');
-    // `completed`: the pass already completed the topic when it was recorded,
-    // so the caller has nothing to write (a second write would overwrite a
-    // status set since, such as a skip). `status` is the topic's status now,
-    // which may no longer be the completion the pass wrote.
+    // `completed`: the pass already completed the topic, so the caller writes
+    // nothing (a second write would overwrite a later status such as a skip).
+    // `status` is the topic's status now.
     const status = (topicStatusStmt ??= db.prepare('SELECT status FROM live_nodes nodes WHERE id = ?')).get(s.nodeId)?.status ?? null;
     return { nodeId: s.nodeId, projectId: s.projectId, completed: s.result.completed === true, status };
 }
@@ -426,9 +399,6 @@ export function markCheckCompleted(token) {
     if (s.result?.passed) s.result.completed = true;
     return checkState(s);
 }
-
-// ---------------------------------------------------------------------------
-// The card review
 
 /** The scheduler on the learner's fitted weights, as the app's store configures it on every settings load. */
 function configureScheduler() {
@@ -460,8 +430,7 @@ function cardFront(card, presentationId) {
     };
 }
 
-// Read once per card shown (and in a loop while skipping removed cards), so
-// prepared on first use and kept, never at import.
+// Prepared on first use and kept, never at import.
 let cardRowStatement = null;
 const cardRow = (id) => (cardRowStatement ??= db.prepare(`
     SELECT f.*, n.title AS node_title, n.project_id, p.name AS project_name
@@ -470,9 +439,8 @@ const cardRow = (id) => (cardRowStatement ??= db.prepare(`
 `)).get(id);
 
 /**
- * The session's counts, and the rating Undo would take back (its
- * presentationId, the name `reviewUndo` wants), or null when none is left:
- * the view shows Undo only while there is one.
+ * Session counts; `undoable` is the presentationId `reviewUndo` wants, or null
+ * when none.
  */
 function reviewCounts(s) {
     return {
@@ -497,11 +465,6 @@ function scopeName(s) {
     return s.projectName ? `"${s.projectName}"` : 'every active project';
 }
 
-/**
- * Open a review session: the project's own study queue (reviews owed, then
- * the day's new cards), or every active project's. `{ token: null, text }`
- * when nothing is due.
- */
 /** The project a review is for (null = every active one) and its queue: reviews owed, then the day's new cards. */
 function reviewScope(project) {
     let scope = null;
@@ -512,10 +475,9 @@ function reviewScope(project) {
         if (!found) throw new SittingError(404, `There is no project matching "${ref.slice(0, 120)}". Use project_state for the learner's projects.`);
         scope = found;
     }
-    // A card made from a topic's photo (server/photoCards.js) stays in the app:
-    // the view draws a card's words and its topic, and that card's only
-    // words are its answer, the topic. Left out before the day's new cards are
-    // counted, so photo cards never take the place of the course's own.
+    // Photo cards (server/photoCards.js) stay in the app: their only words are
+    // the answer, the topic. Left out before new cards are counted, so they
+    // never displace the course's own.
     const { reviews, fresh } = scope ? studyQueue(scope.id, { photoCards: false }) : globalStudyQueue({ photoCards: false });
     const queue = [...reviews, ...fresh].slice(0, MAX_SESSION_CARDS).map(c => c.id);
     return { scope, queue, where: { projectId: scope?.id ?? null, projectName: scope?.name ?? null } };
@@ -629,13 +591,12 @@ export function reviewRate(token, presentationId, rating) {
 }
 
 /**
- * Take back the session's last rating: the card's whole prior state is
- * restored (`srsSnapshot`, the app's undo) and it is on screen again. A card
- * rated since somewhere else keeps that rating.
+ * Take back the session's last rating: the card's whole prior state is restored
+ * (`srsSnapshot`) and it is on screen again. A card rated since elsewhere keeps
+ * that rating.
  *
- * The request names the rating it takes back (`presentationId`, the
- * session's `undoable`), so it is written once: a retry whose first answer
- * was lost gets that answer again, and never takes back a second rating.
+ * The request names the rating (`undoable`), so a retry gets the first answer
+ * and never takes back a second rating.
  */
 export function reviewUndo(token, presentationId) {
     const s = find(token, 'review');

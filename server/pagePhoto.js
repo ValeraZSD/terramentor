@@ -76,8 +76,7 @@ function writeWhole(file, bytes) {
 }
 
 // One photo is decoded or drawn at a time: each holds a full-size picture's
-// pixels (a 2560 photo is 26 MB of them, more while a look is worked out), and
-// two at once on a small machine is how a wallpaper would run it out of memory.
+// pixels, and two at once on a small machine can run it out of memory.
 let queue = Promise.resolve();
 function oneAtATime(work) {
     const run = queue.then(work, work);
@@ -86,9 +85,8 @@ function oneAtATime(work) {
 }
 
 /**
- * Keep a photo: check what it is before decoding it, draw it at most
- * PHOTO_EDGE on its long side, and store that drawing. Returns its id and
- * size. Throws a PhotoError the learner can be told.
+ * Keep a photo: check it before decoding, redraw it at most PHOTO_EDGE on its long side, store
+ * that. Returns its id and size. Throws a PhotoError the learner can be told.
  * @param {Buffer} buf the uploaded bytes
  * @param {{ keep?: string[] }} [opts] photo ids the pruning must leave (the one the setting names)
  */
@@ -159,13 +157,11 @@ export function prunePhotos(keep, now = Date.now()) {
 }
 
 /**
- * Delete one photo and its renders (the learner's Remove), then any other
- * photo not in `keep`. A photo in `keep` (the one the setting names) stays:
- * the client writes the setting first, so a Remove that comes while the
- * setting still names it came after a save that failed. Queued with the
- * renders: a look already being drawn finishes first and is deleted with the
- * rest, where run beside it, the drawing would be written after the photo had
- * gone and served from then on.
+ * Delete one photo and its renders (the learner's Remove), then any other photo
+ * not in `keep`. The client writes the setting first, so a Remove for a photo
+ * the setting still names follows a failed save: it stays. Queued with the
+ * renders so a look being drawn finishes first; run beside it, its drawing
+ * would be written after the photo was gone.
  * @param {string} id
  * @param {string[]} [keep]
  */
@@ -214,20 +210,20 @@ export function renderRequest({ id, look, w, dark, ink, page }) {
     };
 }
 
-/** The widest each look is drawn. The photo itself is sharp up to the kept
- *  size; the soft look has no detail to show, and the ink looks, faint behind
- *  their veil, gain little from more pixels and cost a lot: at 2560 they took up to a second and a half on the test photos, and
- *  the lines are worked out on the server's one thread (200 ms of a 1280). */
+/**
+ * The widest each look is drawn. The photo itself is sharp up to the kept size; the soft look has
+ * no detail to show; the ink looks, faint behind their veil, gain little from more pixels and cost
+ * a lot, and are worked out on the server's one thread.
+ */
 export const LOOK_MAX_WIDTH = Object.freeze({ original: 2560, soft: 1280, tinted: 1280, lines: 1280 });
 
 const renderName = (r) => `${r.id}-${r.look}-${r.width}${r.inks.length ? `-${r.dark ? 'd' : 'l'}-${r.page.slice(1)}-${r.inks.map(i => i.slice(1)).join('')}` : ''}-v${LOOKS_VERSION}.webp`;
 
 /**
  * The file of a look drawn for a request (from `renderRequest`), drawn now if
- * it is not on disk yet. Null when the photo is gone, or when `wanted` says
- * the asker has gone by the time its turn comes (a page that moved on to
- * another colour): each drawing holds the server's one thread for a fifth of
- * a second, so none is drawn for nobody.
+ * it is not on disk yet. Null when the photo is gone, or when `wanted` says the
+ * asker has gone by its turn (a page that moved on to another colour): each
+ * drawing holds the server's one thread, so none is drawn for nobody.
  * @param {ReturnType<typeof renderRequest>} r
  * @param {{ wanted?: () => boolean }} [opts]
  */

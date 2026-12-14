@@ -28,14 +28,12 @@ function createConversation(title, nodeId) {
 
 /**
  * The parts of a message the learner did not type (pasted or dropped text, a
- * prefilled question), as the composer reported them: text only, at most 20.
- * A span edited after it was pasted is kept too: then nothing in the message
- * counts as typed. One entry per paste: the same text pasted twice stays
- * twice, so a copy edited afterwards is still noticed. A tapped answer is
- * untyped whole. A request
- * with no `untyped` field says nothing about what was typed: null, and none of
- * it counts as theirs. Read by server/rememberLine.js, so a sentence offered
- * for About you is their own.
+ * prefilled question), as the composer reported them: text only, at most 20. An
+ * edited span is kept. One entry per paste, so a copy edited afterwards is
+ * still noticed. A tapped answer is untyped whole.
+ *
+ * No `untyped` field says nothing about what was typed: null, and none of it
+ * counts as theirs. Read by server/rememberLine.js.
  */
 function untypedSpans(message, spans, picked) {
     if (picked) return message.trim() ? [message] : [];
@@ -60,7 +58,6 @@ function dropIfEmpty(conversationId) {
     `).run(conversationId, conversationId);
 }
 
-/** Is a turn running (or queued) in this conversation? */
 function turnRunningIn(conversationId) {
     const t = tasks.findActive({ kind: 'today_chat' });
     return !!t && t.meta?.conversationId === conversationId;
@@ -144,7 +141,6 @@ app.get('/api/ai/conversations/:id/messages', (req, res) => {
         WHERE conversation_id = ?
         ORDER BY created_at, id
     `).all(id);
-    // A question carries the files sent with it, in the order they were attached.
     const files = attachmentsByMessage(id);
     res.json(messages.map(m => ({ ...withActions(m), ...(files.has(m.id) ? { attachments: files.get(m.id) } : {}) })));
 });
@@ -164,10 +160,8 @@ app.delete('/api/ai/conversations/:id', (req, res) => {
     res.json({ success: true });
 });
 
-// Overwrite a stored message's content. Used when a visual block inside an
-// assistant reply is repaired (deterministically or via the AI repair loop) so
-// the fix is persisted — a reopened chat then renders the corrected spec instead
-// of the broken original. Content-only; role and conversation are immutable here.
+// Overwrite a stored message's content, so a repaired visual block persists.
+// Content-only; role and conversation are immutable here.
 app.put('/api/ai/chat/message/:id', (req, res) => {
     const id = Number(req.params.id);
     const { content, from } = req.body || {};

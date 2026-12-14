@@ -60,9 +60,9 @@ export function libraryCapacity({ now = Date.now(), timeZone = learnerTimeZone()
 }
 
 /**
- * The chip's old three-step status, from a verdict: what an older screen
- * colours by. Out of reach (or gone by) is critical; any band that misses, or
- * a first week that already needs twice the pace, is falling behind.
+ * Three-step status from a verdict. Out of reach or passed is critical; any
+ * other missed band, or a first week already needing twice the pace, is falling
+ * behind.
  */
 export function paceStatusOf(verdict) {
     const band = verdict?.band;

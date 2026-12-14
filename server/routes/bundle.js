@@ -29,24 +29,21 @@ import { exportedPhotos } from '../topicPhotos.js';
 
 const app = routeTable('bundle');
 
-// --- Vault-aware bundle export/import (.studyvault) -----------------------
-// A bundle is a zip: manifest.json (project + node tree + documents metadata +
-// extracted text) plus blobs/<sha256> originals. This is the portable, shareable
-// artifact — the same shape a future marketplace "publish" would ship. The plain
-// JSON export/import (routes/importExport.js) stays for the lightweight,
-// files-free case.
+// A bundle is a zip: manifest.json (project, node tree, document metadata,
+// extracted text) plus blobs/<sha256> originals. The plain JSON export/import
+// (routes/importExport.js) is the files-free path.
 const bundleUpload = multer({
     storage: multer.memoryStorage(),
-    // A library archive is its bundles side by side, so the upload may be as big
-    // as MAX_LIBRARY_UPLOAD_BYTES; a LONE bundle keeps its 200 MB (a bundle holds
-    // many originals), enforced once the archive says which it is.
+    // A library archive is its bundles side by side, so the upload may be
+    // MAX_LIBRARY_UPLOAD_BYTES; a lone bundle's cap is enforced once the archive
+    // says which it is.
     limits: { fileSize: 1024 * 1024 * 1024 },
 });
 
-/** One vault original inside a bundle. Nothing can legitimately be bigger than
- *  `MAX_FILE_BYTES` — that is the cap every vault upload passed on its way in —
- *  and the ceiling is twice it so a bundle written by another build is not
- *  refused over a file this importer would have kept. */
+/**
+ * One vault original inside a bundle. Twice `MAX_FILE_BYTES`, so a bundle from
+ * another build is not refused over a file this importer would keep.
+ */
 const MAX_BUNDLE_BLOB_BYTES = 2 * MAX_FILE_BYTES;
 
 /** The kinds a document row can name: what `extractText` reports, plus
@@ -56,15 +53,11 @@ const DOCUMENT_KINDS = new Set(['pdf', 'docx', 'xlsx', 'pptx', 'text', 'jpg', 'p
 /**
  * The `file_type` an imported document is stored under.
  *
- * The kind decides how the original is served back (`/api/documents/:id/original`
- * picks the Content-Type and inline-or-download from it), which documents are
- * shown as a picture, and which ones math
- * recovery opens as a PDF. So it comes from the BYTES whenever the bundle
- * carried them: the kind the re-extraction read them as. A stored original that
- * did not re-extract is `unknown`, which is served as a download — every
- * original in a library was readable on its way in, so one that is not is not
- * what the label says. A document with no original keeps the bundle's label
- * only if it is one of the kinds above.
+ * It decides how the original is served, which documents show as pictures, and
+ * which open as PDF for math recovery. So it comes from the BYTES whenever the
+ * bundle carried them. A stored original that did not re-extract is `unknown`
+ * (served as a download). A document with no original keeps the bundle's label
+ * only if it is a known kind.
  */
 function importedFileType(label, realHash, kindByHash) {
     if (realHash) return kindByHash.get(realHash) || 'unknown';
@@ -72,17 +65,12 @@ function importedFileType(label, realHash, kindByHash) {
 }
 
 /**
- * One project as a `.studyvault`, built but not yet generated. The ONE builder,
- * behind the single-project export route below.
+ * One project as a `.studyvault`, built but not yet generated. The ONE builder, behind
+ * the single-project export route.
  *
- * Same opt-in contract as the plain JSON export: the artifact's own comment
- * calls it "the shape a future marketplace publish would ship", so private
- * `notes` are as opt-in here as there — off unless asked, the curriculum always
- * ships. Resources default ON (a bundle always carried them).
- *
- * A project that is still being written by the AI exports the rows it has at
- * this instant: the reads below are synchronous, so the snapshot is consistent,
- * and what arrives later is simply not in it.
+ * Private `notes` are opt-in, resources default ON, the curriculum always ships. A
+ * project still being written exports the rows it has now: the reads are synchronous, so
+ * the snapshot is consistent.
  *
  * @returns {{ zip: JSZip, project: object } | null}  null when there is no such project
  */
@@ -163,15 +151,13 @@ function buildBundleZip(projectId, { includeNotes = false, includeProgress = fal
                 node_path: d.node_id ? pathOf(d.node_id) : undefined,
             });
             if (d.file_hash && vaultStorage.exists(d.file_hash)) {
-                // A read stream, not the bytes: a vault of originals is the same
-                // shape of load the Anki export was killed by (687 MB peak), and
-                // buffering them here holds every original AND JSZip's copy.
+                // A read stream, not the bytes: buffering originals would hold
+                // every original AND JSZip's copy.
                 zip.file(`blobs/${d.file_hash}`, fs.createReadStream(vaultStorage.pathFor(d.file_hash)));
             }
         }
-        // The cards' clips and pictures ride under media/<name>, streamed like
-        // the originals above: a listening course is tens of megabytes of
-        // audio, and buffering it would hold every clip and JSZip's copy.
+        // Card clips and pictures go under media/<name>, streamed like the
+        // originals: audio can be tens of megabytes.
         for (const m of media.rows) {
             zip.file(`media/${media.names.get(m.hash)}`, fs.createReadStream(mediaStorage.pathFor(m.hash)));
         }
@@ -201,8 +187,10 @@ function buildBundleZip(projectId, { includeNotes = false, includeProgress = fal
     }
 }
 
-/** What the two bundle doors read off the query: the same three switches, and
- *  only the literal `true` (or, for resources, the literal `false`) moves one. */
+/**
+ * The switches both bundle doors read: only the literal `true` (for resources, the
+ * literal `false`) moves one.
+ */
 function bundleOptionsFrom(query) {
     return {
         includeNotes: query.includeNotes === 'true',
@@ -211,14 +199,14 @@ function bundleOptionsFrom(query) {
     };
 }
 
-/** Pipe a generated archive to the response as a download, streamed and with no
- *  Content-Length: a chunked download with no total beats a server that dies
- *  holding three copies of the same originals. */
+/**
+ * Pipe a generated archive to the response as a streamed download with no
+ * Content-Length, so the server never holds several copies of the originals.
+ */
 function sendArchive(res, stream, { filename } = {}) {
-    // The same RFC 5987 pair as the Anki export: collapsing every non-ASCII run
-    // to one `_` would download a Russian course as `_.studyvault` — never an
-    // error, just a file nobody can tell apart from the next one. The real name
-    // rides in `filename*`.
+    // The same RFC 5987 pair as the Anki export: collapsing non-ASCII runs would
+    // download a Russian course as `_.studyvault`. The real name rides in
+    // `filename*`.
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', contentDisposition(filename, { inline: false }));
     stream.on('error', (err) => {
@@ -244,9 +232,8 @@ app.get('/api/export/:projectId/bundle', async (req, res) => {
 });
 
 /**
- * Import ONE already-opened bundle as a new project. The only bundle parser:
- * the single-file door and every entry of a library archive come through here,
- * so a course is vetted, bounded and restored by the same code either way.
+ * Import ONE already-opened bundle as a new project. The only bundle parser: the
+ * single-file door and every library entry come through here.
  *
  * @param {JSZip} zip  opened and passed `assertZipSafe` by the caller
  * @param {{ spent?: { bytes: number }, limit?: number }} [budget]  inflated bytes
@@ -266,18 +253,15 @@ async function importBundleZip(zip, { spent = { bytes: 0 }, limit = BUNDLE_ZIP_L
         warnings.push(`You already have this course as "${twin.name}"${editions} — it was imported as a separate copy.`);
     }
 
-    // Restore originals into the (deduped) blob store BEFORE the DB transaction.
-    // We re-hash each blob and trust the bytes — the stored key is always the
-    // true content hash, so a tampered manifest hash can't poison the store.
+    // Restore originals into the deduped blob store BEFORE the DB transaction.
+    // Each blob is re-hashed, so a tampered manifest hash cannot poison the
+    // store.
     const restoredHash = new Map();  // manifestHash -> actualHash
     const reExtracted = new Map();    // actualHash -> freshly re-extracted text
     const reKind = new Map();         // actualHash -> the kind the bytes read as
-    // What this bundle has actually cost so far, in inflated bytes. The
-    // declared-size check above promises the archive expands to no more than
-    // `maxTotalBytes`; charging the same budget with bytes that really arrived
-    // is what turns that promise into one the archive's author cannot write
-    // their way out of. An honest bundle that passed the declared check passes
-    // this by construction.
+    // Charges the bytes that really arrived against the inflated-size budget:
+    // the declared-size check alone can be lied about. An honest bundle passes
+    // by construction.
     const charge = (n) => {
         spent.bytes += n;
         if (spent.bytes > limit) {
@@ -406,13 +390,16 @@ async function importBundleZip(zip, { spent = { bytes: 0 }, limit = BUNDLE_ZIP_L
     }
 }
 
-/** A single bundle's compressed size. The upload itself may be larger now (a
- *  library), so the cap a lone bundle always had is enforced here instead. */
+/**
+ * A single bundle's compressed size, enforced here because the upload limit is
+ * larger (a library).
+ */
 const MAX_BUNDLE_UPLOAD_BYTES = 200 * 1024 * 1024;
-/** A library archive's upload: its bundles, stored, side by side. */
 const MAX_LIBRARY_UPLOAD_BYTES = 1024 * 1024 * 1024;
-/** What every bundle in one library may inflate to, together. A single bundle
- *  keeps its own 1 GiB; this is the same guarantee for the archive as a whole. */
+/**
+ * What every bundle in one library may inflate to, together: the same guarantee as
+ * a lone bundle's, for the whole archive.
+ */
 const LIBRARY_INFLATE_LIMIT = 4 * 1024 * 1024 * 1024;
 
 /**
@@ -467,13 +454,11 @@ async function importLibraryZip(zip) {
 }
 
 // Through `wrap`: a throw nothing below expected reaches the JSON 500 instead
-// of leaving the upload unanswered until the client gives up.
+// of leaving the upload unanswered.
 //
-// ONE door for both shapes of `.studyvault`: a course (manifest.json) and a
-// whole library (library.json + one course per project, as earlier builds
-// exported it). A library is told
-// apart by what the archive holds, never by its name, so every screen that
-// takes a `.studyvault` takes both without knowing the difference.
+// ONE door for a course (manifest.json) and a library (library.json + one
+// course per project). A library is told apart by what the archive holds, never
+// by its name.
 app.post('/api/import/bundle', rejectOversizedBody(MAX_LIBRARY_UPLOAD_BYTES + 8 * 1024 * 1024), bundleUpload.single('bundle'), wrap(async (req, res) => {
     if (!req.file) return res.status(400).json(keyed('No bundle uploaded'));
     try {

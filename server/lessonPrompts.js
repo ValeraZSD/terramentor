@@ -1,31 +1,22 @@
 // Two prompts around a lesson that are NOT evidence.
 //
 // Pre-questions: a topic's first part opens with ONE of the topic's own
-// questions, a single tap, asked before anything is taught — and only when the
-// app already holds a head start on the topic (a placement or transfer seed,
-// `server/headStart.js`). On material that is plainly new, a quiz before the
-// text reads as a test the learner was set up to fail, and learners who meet
-// prequestions drop out more; where some of it may be known, one quick guess
-// primes the reading at little cost. Guessing first and reading after is what
-// makes the reading stick (the pretesting effect), but an answer
-// given before teaching says nothing about what was learned. So the answers go
-// to `pre_questions` and nowhere else: no `mastery_evidence`, no
-// `question_log`, no `answer_attempts`, and the feed row a pre-question came
-// from stays unread, so the same question is still asked after the part that
-// teaches it, where its answer counts. `tools/prequestion-gates.mjs` pins it.
+// questions, a single tap, asked before anything is taught, and only when the
+// app already holds a head start on the topic (`server/headStart.js`). An
+// answer given before teaching says nothing about what was learned, so answers
+// go to `pre_questions` and nowhere else: no `mastery_evidence`, `question_log`
+// or `answer_attempts`. The feed row stays unread, so the question is asked
+// again after the part that teaches it, where it counts.
+// `tools/prequestion-gates.mjs` pins it.
 //
-// Explain-it-back: after a lesson part, the learner may put the part in their
-// own words; the model marks that against the part's text and says why. It is
-// not evidence either: it is written with the part a scroll away, the prompt
-// has no vetted key (a question no verifier confirmed is practice, never
-// proof), and only the learners who feel sure would answer an optional box.
-// The record is `explain_backs`.
+// Explain-it-back: after a part, the learner may put it in their own words; the
+// model marks that against the part's text and says why. Not evidence either:
+// the part is a scroll away, the prompt has no vetted key, and only confident
+// learners answer an optional box. The record is `explain_backs`.
 //
-// A weak or unclear account is questioned back before it is marked for good:
-// the marker asks ONE question, as a classmate who did not follow one step,
+// A weak or unclear account is questioned back: the marker asks ONE question,
 // the learner answers (or says they do not know), and the whole exchange is
-// marked again, up to FOLLOW_UPS_MAX questions. Teaching helps most when the
-// one taught asks back (Kobayashi, 2019). Each marking is its own row and is
+// marked again, up to FOLLOW_UPS_MAX questions. Each marking is its own row,
 // never rewritten: `follow_ups` holds the questions and answers before it,
 // `question` the one it asked.
 import db, { NOW_ISO } from './database.js';

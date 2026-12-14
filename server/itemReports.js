@@ -117,8 +117,6 @@ export function canonicalRef(ref) {
 
 const projectOf = (nodeId) => stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId)?.project_id ?? null;
 
-// ---- resolving --------------------------------------------------------------
-
 /** Every bank row holding this question: its own copy and review copies elsewhere. */
 function banksHolding(uuid) {
     const rows = stmt(`SELECT id, node_id, questions, generated_by FROM live_quizzes quizzes WHERE instr(questions, ?) > 0 ORDER BY id`).all(uuid);
@@ -424,8 +422,6 @@ function liveTarget(p) {
     return null;
 }
 
-// ---- evidence ---------------------------------------------------------------
-
 const evidenceRow = (id) => stmt('SELECT * FROM mastery_evidence WHERE id = ?').get(id);
 
 /**
@@ -494,17 +490,14 @@ function takenFromRow(row) {
         .reduce((n, e) => n + (Number(e.share?.dt) || 0), 0);
 }
 
-// ---- per kind ---------------------------------------------------------------
-
 function reportBankQuestion(undo, target) {
     const { uuid } = target.parsed;
     const holders = banksHolding(uuid);
     const home = questionHome(holders);
     const stem = typeof home?.question?.question === 'string' ? home.question.question : null;
-    // Review copies made before copies kept their source's uuid: the same stem
-    // and key asked as a review of the same topic (`askedAs`: a copy of a twin
-    // with the same stem is that twin's). Looked for as it is written inside
-    // the stored JSON (quotes and newlines escaped).
+    // Review copies that do not carry their source's uuid: the same stem and
+    // key asked as a review of the same topic (`askedAs`). Looked for as
+    // written inside the stored JSON (quotes and newlines escaped).
     const needle = stem ? JSON.stringify(stem).slice(1, -1) : null;
     const ghostCopies = (needle ? stmt(`SELECT id, questions FROM live_quizzes quizzes WHERE instr(questions, ?) > 0`).all(needle) : [])
         .flatMap(r => {
@@ -535,13 +528,11 @@ function reportBankQuestion(undo, target) {
         const byPlace = ref && positions.some(p => p.quizId === ref.quizId && p.index === ref.index);
         if (byUuid || byPlace) shrinkEvidence(undo, row, { ds: row.score, dt: row.total });
     }
-    // A sitting recorded before evidence named its items (an older version):
-    // its kept record (`sitting_reviews`) says which questions it asked and
-    // how each went. Only a complete record, one entry per counted answer,
-    // is matched, by the stem and the key (`askedAs`: a twin with the same
-    // stem keeps its answer). The record is never shortened, so the answers
-    // earlier reports already took out of the row are counted back first:
-    // after one report the row holds one answer fewer than its record lists.
+    // A sitting whose evidence does not name its items: its kept record
+    // (`sitting_reviews`) says which questions it asked and how each went. Only
+    // a complete record, one entry per counted answer, is matched, by stem and
+    // key (`askedAs`). The record is never shortened, so answers earlier
+    // reports took out of the row are counted back first.
     if (stem) {
         for (const row of rows) {
             if (undo.evidence.some(x => x.before.id === row.id)) continue;
@@ -607,7 +598,6 @@ function reportFeedRow(undo, target) {
     }
 }
 
-/** A card's ratings inside the card-evidence rows that folded them in, and in the card drill. */
 /** The ref a card's answers in a drill of the topic's cards were logged under (server/routes/mastery.js). */
 const cardDrillRef = (card) => `drill:${card.node_id}:cards:c${card.id}`;
 
@@ -698,17 +688,12 @@ function reportProbeQuestion(undo, target) {
     }
 }
 
-// ---- the record --------------------------------------------------------------
-
 /**
  * A question in a course mock that is still being answered leaves the server
- * without its key (server/mockExams.js): the report's preview and the report
- * itself keep that until the mock is finished. What is STORED stays whole, so
- * the report shows the key once the mock is over. These previews never draw a
- * question's key on any screen (`ItemQuote` shows its stem), so withholding it
- * here costs another surface nothing. The assistant's page context withholds
- * it only for items the mock itself lists (server/pageContext.js), so the
- * same question in a quiz keeps its key there.
+ * without its key (server/mockExams.js): the report's preview keeps that until
+ * the mock is finished. What is STORED stays whole. The assistant's page
+ * context withholds the key only for items the mock itself lists
+ * (server/pageContext.js), so the same question in a quiz keeps its key there.
  */
 export function isOpenMockRef(ref) {
     if (typeof ref !== 'string' || !ref.startsWith('q:')) return false;

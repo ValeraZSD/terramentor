@@ -34,138 +34,99 @@ import { httpStatusOf, rejected } from './failureFacts.js';
 
 /**
  * Background generator for the learning feed's teaching cache (feed_items).
- *
- * Architecture mirrors the embeddings indexer (server/embeddings.js), NOT the
- * tasks.js FIFO queue: generation runs on its own serial promise chain so a
- * long pre-generation burst can never block an interactive chat turn in the
- * queue. It still shows up in the TaskDock via tasks.registerExternal, and it
- * YIELDS to interactive work — before every model call it checks whether any
- * non-feed task is running or queued and, if so, ends the burst and re-kicks
- * itself after a pause (the single local model server is the contended
- * resource; a feed lesson must never add seconds to a tutor reply).
- *
- * Failure discipline is vec-style: nothing here ever throws out of the chain;
- * repeated failures back off exponentially (to ~10 min) and the feed simply
- * keeps serving degraded content meanwhile.
- *
- * Sequence layout per node (seq column): plan=0, lesson part i = i*2-1, its
- * question = i*2 — so ORDER BY seq interleaves lesson→question naturally. The
- * node's single paper exercise sits at PRACTICE_SEQ, past every pair, so it is
- * served after the topic has actually been taught.
+ * It runs on its own serial promise chain, not the tasks.js queue, so a long
+ * burst never blocks an interactive chat turn. It shows in the TaskDock via
+ * tasks.registerExternal. Before every model call it yields to any non-feed
+ * task running or queued: it ends the burst and re-kicks after a pause.
+ * Nothing throws out of the chain. Repeated failures back off exponentially
+ * (capped at MAX_BACKOFF_MS).
+ * Seq layout per node: plan=0, lesson part i = i*2-1, its question = i*2. The
+ * paper exercise sits at PRACTICE_SEQ, after every pair.
  */
 
-// Ready LESSONS to keep ahead of the reader. Counted in lessons, not cards,
-// because that is the unit the learner (and the progress readout) thinks in —
-// each lesson drags its own question along anyway. 30 is roughly "everything the
-// current focus window can hold" (FEED_DEFAULTS.focusTotal, the feed_focus_total
-// setting, defaults to 6 nodes × MAX_PARTS=5), i.e.
-// pre-generate the whole focus set rather than trickling a handful at a time.
+// Ready lessons to keep ahead of the reader, counted in lessons (each drags its
+// question along). Sized to the whole focus window: feed_focus_total nodes ×
+// MAX_PARTS.
 const LESSON_BUFFER_TARGET = 30;
-// Lessons assumed for a focus node whose outline hasn't been written yet, so the
-// progress denominator is stable from the first tick instead of jumping around
-// as plans land.
+// Lessons assumed for a focus node with no outline yet, so the progress
+// denominator is stable.
 const ASSUMED_PARTS = 3;
 const MIN_PARTS = 1;             // a tight topic is a single part; don't pad
 const MAX_PARTS = 5;             // a deep topic may earn up to five
-// seq for the node's single paper exercise. Any value above MAX_PARTS*2 orders it
-// after every lesson/question pair; 100 leaves room for the sequence to grow
-// without a migration of existing rows.
+// Above MAX_PARTS*2 so it orders after every lesson/question pair; headroom
+// avoids a migration.
 const PRACTICE_SEQ = 100;
-// What the look-ahead writes per topic. The bank matches what the gate asks for
-// when it generates one itself (MasteryGateModal requests 10), so a prepared
-// check and a waited-for check are the same assessment. Its cards are the
-// lesson's (LESSON_CARDS_MAX, server/lessonCards.js).
+// Questions the look-ahead writes per topic: what the gate asks for itself
+// (MasteryGateModal), so a prepared and a waited-for check are the same
+// assessment.
 const MATERIAL_QUESTIONS = 10;
-const LESSON_MAX_CHARS = 12000;  // DB growth cap per lesson card (a lesson with
-                                 // rich ```animation runs 4–6k — see clampLesson)
+const LESSON_MAX_CHARS = 12000;  // DB growth cap per lesson card
 const LESSON_CONTEXT_CHARS = 4000; // lesson text fed back into question gen
-// Char budget for EARLIER parts' text fed into the next part (visuals stripped),
-// split EVENLY across however many prior parts there are — so every part stays
-// represented instead of the nearest ones eating the whole budget. 1 prior part
-// gets ~4000 chars, 2 get ~2000 each, 4 get ~1000 each. Keeps a ~4000-char total
-// so a local model isn't buried regardless of topic depth.
+// Char budget for earlier parts' text fed into the next part (visuals stripped),
+// split evenly so every part stays represented. Keeps a local model from being
+// buried.
 const PRIOR_PARTS_TOTAL = 4000;
 const YIELD_RETRY_MS = 8000;
-// Pause before the single retry of a step that failed in transport — long
-// enough for a momentary blip or a queue to clear, short enough that a burst
-// doesn't visibly stall.
+// Pause before the single retry of a step that failed in transport.
 const RETRY_DELAY_MS = 3000;
 const BASE_BACKOFF_MS = 15000;
 const MAX_BACKOFF_MS = 10 * 60 * 1000;
 
-// How many times a lesson may be rewritten when a gate rejects it. A rejection
-// carries its REASON into the rewrite: a blind retry mostly reproduces the same
-// draft, while a rewrite told exactly which sentence failed usually lands.
+// Rewrites allowed when a gate rejects a lesson. The rejection's reason goes
+// into the rewrite; a blind retry mostly reproduces the draft.
 const LESSON_ATTEMPTS = 3;
 // How many times a question may be re-authored when it fails normalisation or
 // the independent answer-key check.
 const QUESTION_ATTEMPTS = 3;
 
 /**
- * Pick the question type from what the segment CONTAINS, not from its position.
- *
- * A fixed rotation by position would make the same part of every topic a
- * true/false, at a 50% guess floor, on a signal that feeds BKT. So:
- *   - the last part of a topic gets the open question (it is the one place a
- *     synthesis answer makes sense, and it has no guess floor at all);
- *   - a segment showing something to build (a reaction, word order) earns
- *     building it, once per topic;
- *   - a segment carrying real quantities earns a calculation, which is the
- *     question type that actually discriminates;
- *   - true/false is allowed AT MOST ONCE per topic, and only for a segment that
- *     turns on a stated condition or distinction — where a boundary case is a
- *     fair thing to ask;
- *   - everything else is multiple choice.
+ * Pick the question type from what the segment contains, not its position: a
+ * positional rotation would give the same part of every topic a 50% guess floor
+ * feeding BKT.
+ * - code shown: the learner writes it.
+ * - last part: the open question.
+ * - something to build: assemble, once per topic.
+ * - real quantities: a calculation.
+ * - numbered procedure: sequence, once per topic.
+ * - true/false at most once per topic, for a stated condition or distinction.
+ * - everything else: multiple choice.
  */
 function pickQuestionType(nodeId, partIndex, partCount, lessonText) {
     const text = String(lessonText || '');
-    // A segment that shows code in a language is teaching something the
-    // learner WRITES, and writing it is the strongest check there is — no
-    // guess floor, no recognition. It outranks the synthesis question on a
-    // last part: "explain closures in prose" measures less than "write one".
+    // Code the learner would write is the strongest check (no guess floor), so
+    // it outranks the synthesis question on a last part.
     const language = codeLanguageIn(text);
     if (language) return { type: 'code', language };
     if (partIndex === partCount && partCount > 1) return { type: 'short_answer' };
 
-    // Used, or TRIED: a format the model could not author for an earlier
-    // part (an assembly, an ordering, a true/false that fell back to multiple
-    // choice) is not asked for again, so a topic pays the attempts and the
-    // verifier for it once, not every part. Recorded on the stored fallback;
-    // when the fallback fails too, nothing is stored and the next part tries
-    // again.
+    // A format the model could not author for an earlier part (recorded as
+    // triedType on the stored fallback) is not asked for again, so a topic pays
+    // its attempts once. If the fallback fails too, nothing is stored and the
+    // next part tries again.
     const usedFormat = (type) => db.prepare(`
         SELECT 1 FROM feed_items
         WHERE node_id = ? AND kind = 'question'
           AND (json_extract(meta, '$.questionType') = ? OR json_extract(meta, '$.triedType') = ?) LIMIT 1
     `).get(nodeId, type, type);
 
-    // A segment that shows something to BUILD — a reaction to balance, a
-    // sentence whose word order is the lesson — earns the learner building it.
-    // Picking the balanced equation or the right sentence out of four proves
-    // only that they recognise one. Ahead of the calculation, because a
-    // reaction displayed in $$…$$ also reads as quantitative; once per topic,
-    // so a stoichiometry topic still gets its calculations after the first.
+    // Something to build earns building it: choosing the right equation proves
+    // only recognition. Ahead of the calculation because a reaction in $$…$$
+    // also reads as quantitative; once per topic.
     if (showsAssembly(text) && !usedFormat('assemble')) return { type: 'assemble' };
 
-    // A segment carrying real quantities earns a CALCULATION the learner types.
-    // Four options under "solve 2^(x+1) = 16" can be substituted back one at a
-    // time until one fits, so a correct answer says the learner can check four
-    // candidates, and BKT is told they can solve it. A model that cannot author
-    // a sound calculation for this segment still falls back to multiple choice
-    // (see the plan in `generateFeedItem`), so the weaker question is the floor
-    // rather than the default.
+    // Real quantities earn a typed calculation: four options can be substituted
+    // back one at a time. A model that cannot author one falls back to multiple
+    // choice (the plan in `generateOne`).
     const quantitative = /\$\$[\s\S]*?\$\$/.test(text) || /\d\s*(?:m\/s|Hz|kHz|MHz|nm|cm|km|kg|°|%|\bs\b|\bm\b|\bJ\b|\bN\b|\bW\b)/.test(text);
     if (quantitative) return { type: 'numeric' };
 
-    // A one-part topic gets exactly ONE question, so it must be the strongest
-    // format available, never the weakest — a single coin-flip is the entire
-    // assessment of that topic and the only signal BKT will ever see for it.
+    // A one-part topic gets one question, so no true/false or sequence: it is
+    // that topic's whole assessment.
     if (partCount === 1) return { type: 'multiple_choice' };
 
-    // A segment that walks through numbered steps is teaching a procedure, and
-    // the honest check of a procedure is to reassemble it. Once per topic, like
-    // true/false: a second ordering question on the same topic mostly re-asks
-    // the first.
+    // A numbered-step segment teaches a procedure; reassembling it is the
+    // honest check. Once per topic, as a second ordering mostly re-asks the
+    // first.
     if (countsProcedure(text) && !usedFormat('sequence')) return { type: 'sequence' };
 
     const hasDistinction = /\b(only|unless|must|never|always|whereas|whether|cannot|not inherited|difference between)\b/i.test(text);
@@ -175,16 +136,13 @@ function pickQuestionType(nodeId, partIndex, partCount, lessonText) {
 }
 
 /**
- * Titles of the OTHER leaves in this project, so the outline planner knows where
- * its own topic ends. Without it a plan annexes the next topic's material and
- * the learner is taught the same thing twice, days apart.
+ * Titles of the other leaves in this project, so the outline planner knows where
+ * its topic ends; otherwise a plan annexes the next topic's material.
  */
 export function siblingTitles(nodeId, limit = 40) {
-    // The NEAREST topics in course order, both sides, listed in that order.
-    // Not a sort by `ABS(position - mine)`: `position` is per PARENT, so that
-    // would rank the first topics of every section alike and could cut the one
-    // neighbour that matters most (the very next topic, which is the one a plan
-    // annexes) behind unrelated sections' topics at the same index.
+    // The nearest topics in course order, both sides. Not sorted by
+    // ABS(position - mine): position is per parent, so that could cut the very
+    // next topic behind unrelated sections' topics.
     try {
         const node = db.prepare('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
         if (!node) return [];
@@ -202,15 +160,10 @@ export function siblingTitles(nodeId, limit = 40) {
 }
 
 /**
- * Is this topic a THING TO DO rather than an idea to understand?
- *
- * These exist in every real curriculum ("Test yourself with X's quiz", "Install
- * the toolchain", "Watch lecture 4") and they are the worst thing a lesson
- * writer can be handed: asked to teach a task involving a tool it has never
- * seen, a model writes confident, wholly invented documentation for that tool's
- * interface. Detection is deliberately conservative — a leading imperative verb
- * from a short list — because the cost of a false positive (a concept taught in
- * one part instead of three) is far lower than the cost of a false negative.
+ * Is this topic a thing to do rather than an idea to understand ("Install the
+ * toolchain", "Watch lecture 4")? Asked to teach a tool it has never seen, a
+ * model invents its documentation. Detection is conservative, a leading
+ * imperative verb: a false positive costs less than a false negative.
  */
 const ACTION_VERBS = /^(?:test|try|practi[sc]e|complete|do|watch|read|review|install|set ?up|sign ?up|register|download|create an account|explore|browse|visit|use|play|take)\b/i;
 
@@ -219,11 +172,9 @@ function isActionNode(title) {
 }
 
 /**
- * The concrete example already in play in this topic, so a later part continues
- * it instead of casting a fresh one. Extracted from code identifiers, which is
- * where the repetition problem actually bites (a topic that used Robot /
- * CombatRobot in part 1 and re-declared it, differently, in part 2). Subjects
- * without code get an empty string and rely on the prompt rule alone.
+ * The concrete example already in play in this topic, taken from code
+ * identifiers, so a later part continues it. Subjects without code get an empty
+ * string.
  */
 function runningExampleFrom(priorParts) {
     const names = new Map();
@@ -238,10 +189,8 @@ function runningExampleFrom(priorParts) {
 let chain = Promise.resolve();
 let kickPending = false;
 
-// Topics the learner opened on purpose ("Study this"), with an expiry. The
-// burst serves these BEFORE the focus window and past the buffer target: the
-// learner is on the page waiting, and the six topics the schedule chose are
-// not the one they chose. Expired or finished entries drop out on their own.
+// Topics the learner opened on purpose, with an expiry. The burst serves them
+// before the focus window and past the buffer target.
 const REQUEST_TTL_MS = 30 * 60 * 1000;
 const REQUEST_AFTER_WAIT_MS = 5 * 60 * 1000;
 const requested = new Map();
@@ -255,11 +204,10 @@ export function requestNode(nodeId) {
 function askFor(nodeId) {
     requested.set(nodeId, keptThroughTheWait(nodeId, Date.now() + REQUEST_TTL_MS));
 }
-// A wait of drawing ahead can outlast a request's half hour, and no burst may
-// run until it ends: a request whose topic's drawing waits lasts until a while
-// after the wait (and a lesson backoff the wait ends in, when its burst
-// starts), so that burst still draws it. Set when the topic is asked for and
-// whenever the wait begins or grows (`pauseDrawingAhead`).
+// A drawing-ahead wait can outlast a request's half hour, and no burst runs
+// until it ends. A request whose topic's drawing waits is kept until a while
+// after the wait (or the lesson backoff it ends in). Set when asked and
+// whenever the wait begins or grows.
 function keptThroughTheWait(nodeId, expires) {
     if (Date.now() >= drawAheadPausedUntil) return expires;
     const after = Math.max(drawAheadPausedUntil, backoffUntil) + REQUEST_AFTER_WAIT_MS;
@@ -300,14 +248,12 @@ function requestedTargets() {
         // Not a note, not a slice of card order, and in a project whose topics
         // may be taught at all — `nodeIsTeachable` is both halves (nodeRole.js).
         if (!row || row.is_note || !nodeIsTeachable(row.id)) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
-        // A finished topic is written for only when the learner asked for its
-        // lesson (Study on it shows the one it was taught), and then only the
-        // lesson: `nextMissing(…, { lessonsOnly })`.
+        // A finished topic is written for only when its lesson was asked for,
+        // and then only the lesson (`nextMissing` lessonsOnly).
         const closed = row.status === 'completed' || row.status === 'skipped';
         if (closed && !closedAsked.has(nodeId) && !lessonAskedAgain(nodeId)) { requested.delete(nodeId); continue; }
-        // The project travels with the target like it does on a focus target,
-        // or the dock's chip loses its course colour (and its record the way
-        // back) for exactly the topic the learner is waiting on.
+        // The project travels with the target, or the dock chip loses its
+        // course colour.
         out.push({
             nodeId: row.id, title: row.title, description: row.description, notes: row.notes,
             projectId: row.project_id, projectName: row.project_name, projectColor: row.project_color,
@@ -318,25 +264,20 @@ function requestedTargets() {
 }
 
 /**
- * The learner pressed "Write a new version" on a finished topic's page, or
- * "Write the lesson" on one with nothing saved. Each saved part is marked and
- * written again in its slot; with none, the outline and the parts are written.
- * Only the lesson either way. Answers what the page shows next:
- * `{ newVersion: true, lessonWrite: null }` while saved parts are written
- * again, `{ newVersion: false, lessonWrite }` for a lesson written new.
+ * The learner pressed "Write a new version" on a finished topic, or "Write the
+ * lesson" on one with nothing saved. Only the lesson is written. Returns what
+ * the page shows next: `{ newVersion: true, lessonWrite: null }` while saved
+ * parts are rewritten, `{ newVersion: false, lessonWrite }` for a lesson
+ * written new.
  */
 export function writeClosedLesson(nodeId) {
     if (!Number.isInteger(nodeId) || nodeId <= 0) return { newVersion: false, lessonWrite: null };
-    // Pressed again after a failed try: its backoff ends now, as Try again's
-    // does (`retryLessonWrite`).
+    // Pressed again after a failed try: its backoff ends now.
     if (lastFailure?.nodeId === nodeId) backoffUntil = 0;
-    // A version already asked for is picked up where it stopped, never asked
-    // again over the parts it has already replaced. A topic whose only parts
-    // were reported as wrong has nothing saved to show, but its parts are
-    // marked and written again in their slots all the same. The mark rides on
-    // the stream's rows: parts kept only as records (their rows swept) are
-    // written as the lesson is written new, each new part taking its slot
-    // with the old one kept as its earlier version.
+    // A version already asked for resumes where it stopped. Reported parts are
+    // marked and rewritten in their slots even when nothing is saved to show;
+    // parts kept only as records are written as the lesson is written new, the
+    // old one kept as the earlier version.
     if (newVersionPending(nodeId) || askNewVersion(nodeId) > 0) {
         requestNode(nodeId);
         return { newVersion: true, lessonWrite: null };
@@ -352,9 +293,8 @@ let backoffUntil = 0;
 let lastFailure = null;
 // One pending kick for when the backoff ends, while a topic page waits on its
 // lesson. Armed from every burst that finds the backoff running, not only the
-// one that failed: a failure while nothing was asked for armed nothing, and a
-// topic opened inside that backoff kept its page on "Writing the lesson" with
-// no writer coming.
+// failing one: otherwise a topic opened inside the backoff waits with no writer
+// coming.
 let backoffKick = null;
 function kickWhenBackoffEnds() {
     const now = Date.now();
@@ -365,11 +305,10 @@ function kickWhenBackoffEnds() {
 }
 
 /**
- * A finished topic's new version (`askNewVersion`), as its page shows it:
- * 'writing' while the writer is on it, 'failed' while the burst that failed
- * on it backs off, and null when none is asked or no writer is on it now (the
- * request ran out, the app restarted, or AI is off): then the page offers the
- * press again, and pressing it picks the same new version up.
+ * A finished topic's new version as its page shows it: 'writing', 'failed'
+ * while the burst that failed on it backs off, or null when none is asked or no
+ * writer is on it (request expired, restart, AI off); pressing again picks it
+ * up.
  */
 export function newVersionState(nodeId) {
     if (!aiEnabled() || !newVersionPending(nodeId)) return null;
@@ -379,20 +318,15 @@ export function newVersionState(nodeId) {
 }
 
 /**
- * Is the writer on this topic's FIRST lesson right now? What the topic's own
- * page shows in the lesson's slot (`composeFeed`'s `lessonWrite`):
- * `{ nodeId, state: 'writing' }` while it is asked for and nothing stops it
- * (a backoff after ANOTHER topic failed only delays it: the burst is kicked
- * again when the backoff ends), `{ nodeId, state: 'failed', reason,
- * httpStatus, model }` while the burst that failed on THIS topic backs off,
- * and null when there is nothing to wait for — a lesson exists, the topic is
- * not taught, AI is off or has no model (the page's notice says that), or the
- * topic was not asked for.
+ * Is the writer on this topic's first lesson? What the topic's page shows in
+ * the lesson's slot (`composeFeed`'s `lessonWrite`): `{ nodeId, state:
+ * 'writing' }` while asked for and not stopped, `{ nodeId, state: 'failed',
+ * reason, httpStatus, model }` while the burst that failed on THIS topic backs
+ * off, null when there is nothing to wait for: a lesson exists, the topic is
+ * not taught, AI is off or has no model, or it was not asked for.
  */
 export function lessonWriteState(nodeId) {
     if (!(requested.get(nodeId) >= Date.now()) || !firstLessonMissing(nodeId)) return null;
-    // The write on this topic failed and is backing off: say so rather than
-    // promise a lesson that is not coming yet.
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
         const { nodeId: _, message, ...facts } = lastFailure;
         return { nodeId, state: 'failed', reason: message, ...facts };
@@ -419,16 +353,13 @@ function firstLessonMissing(nodeId) {
     return missing?.type === 'plan' || missing?.type === 'lesson';
 }
 
-// How many topics one page of the home or course stream asks the writer for:
-// the course stream asked for its first three topics already.
+// How many topics one page of the home or course stream asks the writer for.
 const STREAM_LESSON_ASKS = 3;
 
 /**
  * `composeFeed`'s `lessonWriteOf` for one page of the home or course stream.
- * Each topic it is called on stands in on that page through its Overview; the
- * first `asks` of them still waiting for a first lesson are asked for (the
- * learner is looking at them), and every one answers `lessonWriteState`: a
- * topic nobody asked for stays an Overview, as before.
+ * Each topic stands in through its Overview; the first `asks` still waiting for
+ * a first lesson are asked for, and every one answers `lessonWriteState`.
  */
 export function streamLessonWriter(asks = STREAM_LESSON_ASKS) {
     let left = asks;
@@ -442,15 +373,12 @@ export function streamLessonWriter(asks = STREAM_LESSON_ASKS) {
 }
 
 /**
- * Is the writer on this topic's NEXT lesson part (its outline, or any part not
- * written yet), with AI on? What a course's marker says where its written
- * lessons run out on the home and course streams (`composeFeed`'s
- * `courseNext`): `{ nodeId, state: 'writing', part }`, `{ nodeId, state:
- * 'failed', reason, ..., part }` while the burst that failed on this topic
- * backs off (`part`: the number of the part to come), and null
- * when nothing more of its lesson is to be written (every part is, or the
- * topic is closed, not taught, or AI is off). A part asked to be written again
- * over a reported one is not a next part: the learner has read past it.
+ * Is the writer on this topic's next lesson part (outline or any unwritten
+ * part), with AI on? What a course's marker shows where its written lessons run
+ * out (`composeFeed`'s `courseNext`): `{ nodeId, state: 'writing', part }`, or
+ * 'failed' with reason and facts while the failed burst backs off, or null when
+ * nothing more is to be written. A part rewritten over a reported one is not a
+ * next part.
  */
 let nextLessonStmts = null;
 export function nextLessonState(nodeId) {
@@ -463,8 +391,7 @@ export function nextLessonState(nodeId) {
     const row = nextLessonStmts.node.get(nodeId);
     if (!row || row.is_note || row.status === 'completed' || row.status === 'skipped' || !nodeIsTeachable(nodeId)) return null;
     // The writer's next step may be the question on the part before (it writes
-    // part i's question ahead of part i + 1): what counts is a part not yet
-    // written, with the writer still having a step to take on the topic.
+    // part i's question ahead of part i + 1); what counts is an unwritten part.
     const missing = nextMissing(nodeId);
     if (!missing) return null;
     const written = nextLessonStmts.written.get(nodeId).c;
@@ -474,9 +401,8 @@ export function nextLessonState(nodeId) {
         const planned = Array.isArray(parts) ? parts.map(normalizePart).filter(Boolean).length : 0;
         if (written >= planned) return null;
     }
-    // Which part comes next, so the page can name it ("part 2"). A plan
-    // written now starts the topic over (`writePlan` drops the parts of a
-    // stale one): part 1.
+    // Which part comes next, so the page can name it. A plan written now starts
+    // the topic over (`writePlan`): part 1.
     const part = missing.type === 'plan' ? 1 : written + 1;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
         const { nodeId: _, message, ...facts } = lastFailure;
@@ -487,8 +413,8 @@ export function nextLessonState(nodeId) {
 
 /**
  * `composeFeed`'s `nextLessonOf` for one page of the home or course stream: the
- * topic a course's lessons stopped at is asked for (the learner has read up to
- * it and is waiting), and answers `nextLessonState`.
+ * topic a course's lessons stopped at is asked for, and answers
+ * `nextLessonState`.
  */
 export function nextLessonWriter() {
     return (nodeId) => {
@@ -499,10 +425,9 @@ export function nextLessonWriter() {
 }
 
 /**
- * The learner pressed Try again on a topic whose lesson could not be written:
- * the backoff that failure started ends now (a press is never declined), and
- * the topic is asked for again. The failure count stays, so a write that fails
- * again backs off longer. Returns the topic's state as the page should show it.
+ * Try again on a failed lesson: ends its backoff now and asks for the topic
+ * again. The failure count stays, so a repeat failure backs off longer. Returns
+ * the topic's state for the page.
  */
 export function retryLessonWrite(nodeId) {
     if (!Number.isInteger(nodeId) || nodeId <= 0) return null;
@@ -512,10 +437,9 @@ export function retryLessonWrite(nodeId) {
     return lessonWriteState(nodeId);
 }
 
-// Topics whose questions a DRAW had to hold back because no verifier had
-// confirmed them (questionLog.js tells us, after the draw — never on the
-// request path itself). The burst's last tier asks the verifier about them
-// again, alongside the focus window's; a topic with nothing due drops off.
+// Topics whose questions a draw held back as unverified (reported by
+// questionLog.js after the draw). The burst's last tier asks the verifier
+// again; a topic with nothing due drops off.
 const heldBack = new Set();
 onUnverifiedHeldBack((nodeId) => {
     if (!Number.isInteger(nodeId) || nodeId <= 0) return;
@@ -551,12 +475,10 @@ function heldBackTargets() {
 }
 
 /**
- * What the answer check reads for a feed question: the lesson part it was
- * written from, then the topic's material with the parts before it
- * (`partIndex`, numbered from 1), as the writer had them but without the
- * learner profile. With no part number it reads no other part: never the
- * part a second time, nor one written after it. The part goes first, so the
- * check's length cap cuts the topic's material before the part.
+ * What the answer check reads for a feed question: its lesson part first, then
+ * the topic's material with the parts before `partIndex` (numbered from 1),
+ * without the learner profile. With no part number no other part is read. The
+ * part goes first so the length cap cuts the material before the part.
  *
  * Exported for `tools/verifier-source-gates.mjs`.
  */
@@ -568,17 +490,11 @@ export function feedVerifySource(nodeId, partTitle, lessonContent, partIndex) {
 }
 
 /**
- * The same text for a stored feed question, rebuilt from its row: a question
- * for part i sits at seq 2i and its lesson part at seq 2i - 1. A re-check
- * reads what the first check read, so a question about the part is not judged
- * without it. A lesson since deleted, or reported by the learner (it is
- * hidden from them and nothing is taught from it), leaves the topic's
- * material: a part reported after its question was written is not read on
- * the re-check, on purpose, even though the first check read it.
- *
- * Every question the generator writes names its part in its meta; the
- * lesson row's title only serves a row that does not (one written by hand or
- * by another tool).
+ * The same text for a stored feed question, rebuilt from its row: part i's
+ * question sits at seq 2i, its lesson at 2i - 1. A lesson deleted or reported
+ * by the learner leaves the topic's material, so a re-check does not read a
+ * part reported after the question was written. The lesson row's title serves
+ * only a row whose meta names no part.
  *
  * Exported for `tools/verifier-source-gates.mjs`.
  */
@@ -603,10 +519,9 @@ export function feedQuestionSource(feedItemId) {
 }
 
 /**
- * Ask the verifier about one question again, and write the verdict back where
- * the question lives (questionTrust.js `applyVerdict`): confirmed, it counts
- * from now on; disputed, it is deleted like any vetoed question; no verdict
- * again, the wait before the next try grows.
+ * Ask the verifier about one question again and write the verdict back
+ * (questionTrust.js `applyVerdict`): confirmed counts from now on, disputed is
+ * deleted, no verdict grows the wait.
  */
 async function reverifyOne(f, entry, signal) {
     const { unverified: _stamp, ...stored } = entry.question || {};
@@ -631,18 +546,14 @@ async function reverifyOne(f, entry, signal) {
 }
 
 /**
- * A stored lesson on this topic that has not been through today's checks, as
- * a step: `{ type: 'recheck', row, meta, drills, facts }`, or null.
+ * A stored lesson on this topic not yet through today's checks, as `{ type:
+ * 'recheck', row, meta, drills, facts }`, or null.
  *
- * `feed_items` is a cache, so a gate added today reaches nothing already
- * written — and the rows already written are the ones a learner is reading
- * NOW. Two checks apply to such rows: the cold check of a drill's keys
- * (`drills`, any row whose content carries a drill, read or not, because a
- * drill is replayed from its card) and the fact audit (`facts`, unread rows
- * only — a part already read cannot be un-read, and rewriting it would rewrite
- * history the learner remembers).
- * A row whose last try got no verdict waits (`recheckNext`, the question
- * re-verification's doubling wait) rather than asking again every burst.
+ * `feed_items` is a cache, so a new gate reaches nothing already written. Two
+ * checks apply: the cold check of a drill's keys (`drills`: any row with a
+ * drill) and the fact audit (`facts`: unread rows only, since a read part
+ * cannot be un-read). A row whose last try got no verdict waits (`recheckNext`)
+ * rather than asking every burst.
  *
  * Exported for `tools/drill-gates.mjs`.
  */
@@ -691,10 +602,9 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
     const parts = (safeParse(planRow?.content)?.parts || []).map(normalizePart).filter(Boolean);
     const priorParts = collectPriorParts(f.nodeId, parts, partIndex);
     const part = parts[partIndex - 1];
-    // The checks read what the part was written from, built again now: the
-    // passages of the learner's files are found again for the part, and an
-    // Overview edited since is read as it is now. Linked pages are not opened
-    // again for a re-check, and nothing is read when nothing is checked.
+    // The checks read what the part was written from, built again now: passages
+    // are found again, an edited Overview is read as it is. Linked pages are
+    // not reopened.
     const checks = drills || facts
         ? lessonChecksSource(f.nodeId, await lessonSourcesFor(f.nodeId, { topicTitle: f.title, partTitle: meta.partTitle || part?.title, partFocus: part?.focus, links: false }), priorParts)
         : null;
@@ -738,9 +648,9 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
 }
 
 /**
- * Put every stored lesson of one topic through the re-check now, rather than
- * when the burst reaches it. For maintenance and `tools/content-check-gates.mjs`;
- * bounded, and a row with no verdict is left waiting rather than retried here.
+ * Put every stored lesson of one topic through the re-check now (maintenance and
+ * `tools/content-check-gates.mjs`). Bounded; a row with no verdict is left
+ * waiting.
  */
 export async function recheckStoredLessons(nodeId, { signal } = {}) {
     const node = db.prepare('SELECT id, title FROM live_nodes nodes WHERE id = ?').get(nodeId);
@@ -770,16 +680,14 @@ const STATUS_IN_TEXT = new RegExp(
     + String.raw`|(?<![\d.:])50[234]\W{0,3}(?:bad gateway|service (?:temporarily )?unavailable|gateway time-?out)`);
 
 /**
- * Is this failure worth trying again? A transport timeout or a dropped socket
- * says nothing about the request — the same prompt may well succeed a second
- * later — whereas a bad prompt, a missing model or disabled AI will fail
- * identically forever. A cancel is never retried: `signal.aborted` is the only
- * trustworthy test, since an abort surfaces as its own reason, not a named type.
+ * Is this failure worth trying again? A transport timeout or dropped socket says
+ * nothing about the request, whereas a bad prompt, missing model or disabled AI
+ * fails identically forever. A cancel is never retried: `signal.aborted` is the
+ * only reliable test.
  *
- * A status is read from the status, never from the text: the message names the
- * endpoint, and a port or host holding "503" made every plain 400 from it look
- * busy. Addresses are cut from the text before the words are read. Only an
- * error that carries no status at all (one raised mid-stream) is read for a
+ * A status is read from the status, never the text: the message names the
+ * endpoint, and a port holding "503" would look busy, so addresses are cut
+ * first. Only an error with no status (raised mid-stream) is read for a
  * 502/503/504 in its text (`STATUS_IN_TEXT`).
  */
 export function isTransient(err, signal) {
@@ -792,13 +700,10 @@ export function isTransient(err, signal) {
 }
 
 /**
- * Run one generation step, retrying ONCE on a transient failure.
- *
- * A step is all-or-nothing — nothing is written to feed_items until the whole
- * step succeeds — so a retry re-runs it safely. Without this, a single dropped
- * request discards every call the topic already paid for: a lesson that times
- * out at step 2 of 12 abandons the outline above it and (through feed-regen)
- * the rows that were deleted to make room for it.
+ * Run one generation step, retrying once on a transient failure. A step is
+ * all-or-nothing (nothing is written to feed_items until it succeeds), so a
+ * retry is safe and a dropped request does not discard the calls the topic
+ * already paid for.
  */
 async function generateStep(target, missing, signal) {
     // Read once for both tries: the retry reuses what was read for the first
@@ -817,9 +722,9 @@ async function generateStep(target, missing, signal) {
     }
 }
 
-// The app's own background work, which nobody waits on: the writer itself,
-// and the photo search (server/topicPhotos.js), archive downloads with a
-// few short model calls, whose lessons wait for its photos (awaitTopicPhotos).
+// The app's own background work nobody waits on: the writer itself, and the
+// photo search (topicPhotos.js), whose lessons wait for its photos
+// (awaitTopicPhotos).
 const BACKGROUND_KINDS = ['feed', 'find_photos'];
 /** Any task running or queued that is not background work? Then the model belongs to the user. */
 const interactiveWorkActive = () => tasks.interactiveActive(BACKGROUND_KINDS);
@@ -843,12 +748,9 @@ const TEACHING_STEPS = new Set(['plan', 'lesson', 'question', 'bank-map']);
 export const FIRST_LESSON_TOPICS = 2;
 
 /**
- * Ask for the lessons of the topics this course's own stream starts with,
- * while the rest of the course is still being written. The same pick as the
- * course's Study (`getFocusNodes` for the project), so the topics written
- * first are the ones Study opens on. Returns the topic ids asked for; none
- * while the course has no topic yet, or when its topics are not taught.
- * Never throws: a course creation must not fail because of its lessons.
+ * Ask for the lessons of the topics this course's Study opens on
+ * (`getFocusNodes` for the project) while the rest is being written. Returns
+ * the ids asked for, none if there is no topic or none is taught.
  */
 export function askFirstLessons(projectId, count = FIRST_LESSON_TOPICS) {
     try {
@@ -864,12 +766,10 @@ export function askFirstLessons(projectId, count = FIRST_LESSON_TOPICS) {
 }
 
 /**
- * The topic this course's Study opens on, and whether a lesson of it is
- * written: the creation screen offers "Start Studying" once it is, so the
- * press lands on a lesson rather than on the Overview standing in for one.
- * The same pick as Study and `askFirstLessons`; "written" as in
- * `lessonWriteState`, any lesson row. `{ nodeId: null, written: false }`
- * while the course has no topic.
+ * The topic this course's Study opens on, and whether a lesson of it is written
+ * (any lesson row, as in `lessonWriteState`): the creation screen offers Start
+ * Studying once it is. `{ nodeId: null, written: false }` while the course has
+ * no topic.
  */
 export function firstLessonState(projectId) {
     const first = getFocusNodes({ projectId, maxTotal: 1 }).focus[0];
@@ -879,7 +779,6 @@ export function firstLessonState(projectId) {
     return { nodeId: first.nodeId, written };
 }
 
-/** Lessons already written and servable for this focus set. */
 function readyLessonCount(focusIds) {
     if (!focusIds.length) return 0;
     return db.prepare(`
@@ -900,12 +799,9 @@ function plannedPartCount(nodeId) {
 }
 
 /**
- * Where the burst stands: lessons written vs. lessons this focus set actually
- * needs. The denominator is REAL — the sum of the focus nodes' planned parts,
- * capped at the buffer target — which is what makes a progress percentage
- * meaningful. Reporting per-item progress instead produced the "stuck at 0%"
- * readout: each item ran 0→100 and the next one reset it, so the dock only ever
- * caught the start of one.
+ * Where the burst stands: lessons written vs. lessons this focus set needs. The
+ * denominator is the sum of the focus nodes' planned parts, capped at the
+ * buffer target, so a progress percentage means something.
  */
 function bufferStatus(focusIds) {
     if (!focusIds.length) return { ready: 0, total: 0, full: true };
@@ -917,9 +813,8 @@ function bufferStatus(focusIds) {
 }
 
 /**
- * Normalise one outline entry to { title, focus }. Accepts the current
- * {title, focus} shape AND the legacy bare-string shape, so plans generated
- * before the outline schema change keep working.
+ * Normalise one outline entry to { title, focus }. Accepts {title, focus} and a
+ * bare string (legacy plans).
  */
 function normalizePart(p) {
     if (typeof p === 'string') {
@@ -933,26 +828,20 @@ function normalizePart(p) {
 }
 
 /**
- * Text of the parts written BEFORE `curIndex`, so the next part continues the
- * sequence instead of re-teaching. Fenced visual SPECS are stripped (the next
- * part needs to know what was TAUGHT, not carry an SVG), a drill reads as its
- * pairs (specFences.js); real code blocks are
- * KEPT, because in a programming topic the code is the taught thing and the
- * running example lives in it. Each prior part is
- * capped at an EQUAL share of PRIOR_PARTS_TOTAL (total / number-of-prior-parts),
- * so every part stays represented rather than the nearest ones eating the budget.
+ * Text of the parts written before `curIndex`, so the next part continues instead
+ * of re-teaching. Visual specs are stripped and a drill reads as its pairs
+ * (specFences.js); real code blocks stay, since in a programming topic the code
+ * is the taught thing. Each part gets an equal share of PRIOR_PARTS_TOTAL.
  * Returned in reading order [{ title, content }]. Exported for
  * tools/drill-reading-gates.mjs.
  */
 export function collectPriorParts(nodeId, parts, curIndex) {
-    // Every earlier part with taught text, as the one lesson reader gives it:
-    // a part the learner reported is not taught text the next part builds on,
-    // and a later part shown a finished source list writes one of its own
-    // instead of leaving it to the app (savedLessons.js `lessonReading`).
+    // Every earlier part with taught text, from the one lesson reader
+    // (`lessonReading`): a reported part is excluded, and a later part shown a
+    // finished source list writes its own.
     const collected = lessonReading(nodeId, { before: curIndex })
         .map(part => ({ title: parts[part.partIndex - 1]?.title || part.title, content: part.text }));
     if (collected.length === 0) return [];
-    // Even split: each part gets total / n, truncated (never dropped).
     const perPart = Math.max(1, Math.floor(PRIOR_PARTS_TOTAL / collected.length));
     return collected.map(({ title, content }) => ({
         title,
@@ -961,13 +850,11 @@ export function collectPriorParts(nodeId, parts, curIndex) {
 }
 
 /**
- * What the checks of one lesson part read beside it (promptContext.js
- * `sourceFor`), as `{ audit, drills }` options for `auditLesson` and
- * `vetLessonDrills`: the topic's material and the passages from the learner's
- * files the part was written from, and the course's language line. The drill
- * check also reads the earlier parts, which the writer was shown; the audit
- * already reads them as the parts the segment must agree with. The part being
- * checked is not in it: its drills' keys are written there.
+ * What the checks of one lesson part read beside it, as `{ audit, drills }`
+ * options for `auditLesson` and `vetLessonDrills`: the topic's material, the
+ * passages from the learner's files, and the course's language line. The drill
+ * check also reads the earlier parts; the audit already reads them. The part
+ * itself is not in it: its drills' keys are written there.
  */
 export function lessonChecksSource(nodeId, grounding, priorParts = []) {
     const passages = passagesForReading(grounding?.passages || []);
@@ -980,22 +867,16 @@ export function lessonChecksSource(nodeId, grounding, priorParts = []) {
 }
 
 /**
- * A lesson of this node holding a ```widget spec that has never been compiled —
+ * A lesson of this node holding a ```widget spec that has never been compiled:
  * the pre-build the feed exists to do.
  *
- * Interactive widgets are the one visual kind whose render costs an LLM call
- * (the two-agent split: the lesson carries a functional SPEC, a second pass
- * compiles it into a sandboxed app). In chat that build happens while the
- * learner waits, which is acceptable there. In a feed it would mean a spinner
- * mid-scroll — so instead we compile it HERE, in the background, before the card
- * is ever served, and the client's cacheOnly probe then renders it instantly
- * with zero LLM calls. That inverts the constraint: the feed, which runs ahead
- * of the reader, becomes the BEST surface for widgets rather than the worst.
+ * A widget render costs an LLM call, so it is compiled here in the background
+ * before the card is served, and the client's cacheOnly probe renders it with no
+ * call.
  *
- * A build that failed is recorded on the lesson row (meta.widget.failed) so a
- * hopeless spec is attempted once, not forever — but only when the MODEL failed
- * it; an endpoint that was down or busy records nothing, or one outage would
- * permanently strip every widget the burst reached (see generateOne).
+ * A failed build is recorded on the lesson row (meta.widget.failed) so a
+ * hopeless spec is tried once, but only when the model failed it: an endpoint
+ * that was down or busy records nothing (see generateOne).
  */
 function pendingWidget(nodeId) {
     const lessons = db.prepare(`
@@ -1024,25 +905,14 @@ const NEAR_VISUAL_LESSONS = 2;
 /**
  * One `visual` step of the burst: draw a lesson's brief ahead (drawAhead.js).
  *
- * An unasked build, so it spends one of the hour's (visualBuilds.js
- * claimUnaskedBuild), the allowance a reply's own builds share: with the
- * hour spent, drawing ahead waits until it frees one, and every other step
- * goes on. A drawing the model got wrong is recorded and ends the step quietly
- * (the card offers Draw it, saying why). One that failed for the endpoint's
- * sake, its one retry included (a gateway that cuts a long drawing's stream
- * off while short lessons still get through), records nothing and holds back
- * no lesson: drawing ahead waits, longer each time in a row, and the burst
- * goes on to the next lesson. After DRAW_AHEAD_TRIES_PER_BRIEF of those in a
- * row the brief is passed over (pendingVisual), so it holds back no other
- * brief either. A refused account (a key the endpoint does not take, or no
- * credit for a drawing's large answer while a lesson's still fits) waits the
- * same way, as does anything else drawAhead throws (it throws only what it
- * recorded against nothing: a rate limit the AI layer's own retries did not
- * outlast, no model for drawings, its own bookkeeping): a drawing is made
- * ahead of the reader, so it never holds back a lesson, and a lesson the
- * endpoint refuses too fails on its own. Only a transient failure counts
- * against the brief, and a rate limit is never one, whatever its words: it
- * gets no retry of drawAhead's either. A stopped feed's error is thrown on.
+ * An unasked build, so it spends one of the hour's (`claimUnaskedBuild`); with
+ * the hour spent, drawing ahead waits and every other step goes on. A drawing
+ * the model got wrong is recorded and ends the step quietly. A failure for the
+ * endpoint's sake (its retry included), a refused account, a rate limit or
+ * anything else drawAhead throws records nothing and holds back no lesson:
+ * drawing ahead waits, longer each time in a row. Only a transient failure
+ * counts against the brief; after DRAW_AHEAD_TRIES_PER_BRIEF of them it is
+ * passed over (`pendingVisual`). A stopped feed's error is thrown on.
  */
 export async function drawAheadStep(f, missing, signal) {
     if (claimUnaskedBuild({ hash: missing.hash })) {
@@ -1052,12 +922,10 @@ export async function drawAheadStep(f, missing, signal) {
     }
     let out;
     try {
-        // Its one retry after a transient failure is drawAhead's own (see
-        // generateStep), so the drawing stays joinable through the wait. Not
-        // after a rate limit, however worded: the AI layer has waited that
-        // out already, and it is the account's, never the brief's. Nor after
-        // a refused account, whatever its words ("overloaded" on a 402 the
-        // stream reports): the catch below reads it as the account's too.
+        // Its one retry after a transient failure is drawAhead's own, so the
+        // drawing stays joinable through the wait. Not after a rate limit or a
+        // refused account, whatever its words: those are the account's, never
+        // the brief's.
         out = await drawAhead({
             kind: missing.kind, brief: missing.brief, hash: missing.hash, signal,
             retry: { when: (err) => isTransient(err, signal) && !rateLimited(err) && !refusedTheAccount(err), delayMs: RETRY_DELAY_MS },
@@ -1127,11 +995,8 @@ function kickWhenDrawingResumes(at = drawAheadPausedUntil) {
 }
 
 // A brief the endpoint failed this many times running is passed over until
-// the server starts again (a press still draws it): the same gateway that
-// cuts its long drawing off would do so every time, and since drawing ahead
-// takes a topic's briefs in reading order, the briefs behind it would never
-// be drawn. Nothing is recorded: the brief is fine, and another endpoint, or
-// the same one tomorrow, may draw it.
+// restart (a press still draws it): the briefs behind it would otherwise never
+// be drawn. Nothing is recorded: the brief is fine.
 const DRAW_AHEAD_TRIES_PER_BRIEF = 3;
 const BRIEFS_REMEMBERED = 500;
 const endpointFailuresByBrief = new Map(); // brief hash -> failures in a row, oldest first
@@ -1160,9 +1025,8 @@ export function pauseDrawingAheadForTest(ms) {
 }
 /**
  * Is a drawing of this topic's next lessons held back only by drawing ahead's
- * wait? Then the burst keeps the topic a reader asked for on its list, so the
- * end of the wait draws it: taken off as having nothing left, a topic outside
- * the focus window would never be looked at again.
+ * wait? Then the burst keeps the requested topic listed, or one outside the
+ * focus window would never be looked at again.
  */
 export function drawingWaitsFor(nodeId) {
     return Date.now() < drawAheadPausedUntil && pendingVisual(nodeId, { near: true, evenWhileWaiting: true }) !== null;
@@ -1197,23 +1061,18 @@ export function forgetTopicForTest(nodeId) {
 }
 
 /**
- * The next scene brief (```animation / ```p5) of an unread lesson of this
- * topic that has not been drawn, as a `visual` step: the drawing a lesson card
- * would otherwise make the reader wait for when they scroll to it
- * (server/drawAhead.js). `near` looks only at the next unread lessons.
+ * The next scene brief (```animation / ```p5) of an unread lesson that has not
+ * been drawn, as a `visual` step (drawAhead.js). `near` looks only at the next
+ * unread lessons.
  *
- * Only a lesson the fact audit has read: one it has not may still be deleted
- * and written again, and its picture with it. Never a brief that is drawn,
- * being drawn (here, or by a person's press), or one an unasked build may not
- * start: a kind switched off, the model gate, a drawing this model already
- * failed (`autoBuildVerdict`, the terms every unasked build keeps). Stricter
- * than that verdict on one point: a brief that failed at all, under any model,
- * is left to the reader's own press. The verdict compares the model that
- * failed with today's first choice, and a backup that failed is recorded
- * under its own name: the burst would pick the same brief again at once and
- * spend a model call on every pass. Nothing while drawing ahead waits, and
- * never a brief the endpoint keeps failing (`drawAheadStep`). `evenWhileWaiting`
- * answers as if drawing ahead were not waiting (`drawingWaitsFor`).
+ * Only a lesson the fact audit has read: one it has not may be deleted and
+ * rewritten, and its picture with it. Never a brief that is drawn, being drawn,
+ * or one an unasked build may not start (`autoBuildVerdict`). Stricter on one
+ * point: a brief that failed at all, under any model, is left to the reader's
+ * press, since a backup's failure is recorded under its own name and the burst
+ * would pick it again at once. Nothing while drawing ahead waits, and never a
+ * brief the endpoint keeps failing (`drawAheadStep`). `evenWhileWaiting` answers
+ * as if it were not waiting (`drawingWaitsFor`).
  */
 export function pendingVisual(nodeId, { near = false, evenWhileWaiting = false } = {}) {
     if (!getFeedSettings().drawAhead) return null;
@@ -1230,9 +1089,7 @@ export function pendingVisual(nodeId, { near = false, evenWhileWaiting = false }
     return null;
 }
 
-// The burst asks pendingVisual about every topic on every pass (pickTarget),
-// so its two statements (the next unread lessons, or all of them) are
-// compiled once.
+// Compiled once: the burst asks pendingVisual about every topic every pass.
 const unreadLessonStmts = new Map();
 function unreadLessons(nodeId, near) {
     const key = near ? 'near' : 'all';
@@ -1249,7 +1106,6 @@ function unreadLessons(nodeId, near) {
     return stmt.all(nodeId);
 }
 
-/** Has some part of this topic already spent its single widget? */
 function nodeHasWidget(nodeId) {
     const rows = db.prepare(`
         SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson'
@@ -1272,21 +1128,15 @@ function planShape(nodeId) {
 }
 
 /**
- * Was this plan written for a head start the topic no longer has — or without
- * one it now has — and can it still be replaced?
+ * Was this plan written for a head start the topic no longer has (or without
+ * one it now has), and can it still be replaced?
  *
- * A plan is a cache, and a cached plan normally lives until its topic closes.
- * But the head start it was sized for can arrive after it (a placement taken
- * once the feed had already written the first topics out in full), leave after
- * it (Discard, a later wrong probe answer, a transfer twin that faded) or be
- * contradicted by the learner's own answers (a failed "Prove it now"). So a
- * plan whose review cap disagrees with the current one is replaced — but ONLY
- * while nothing of the topic has been consumed: a sequence the learner is
- * partway through is theirs, and swapping its remaining parts for a plan of a
- * different length would renumber what they already read. The cost: a check
- * failed AFTER part 1 was read leaves a review that is already under way at
- * its review length; growing it would need a planner pass that keeps the parts
- * read and adds to them, which does not exist yet.
+ * A head start can arrive after the plan, leave, or be contradicted by the
+ * learner's answers. A plan whose review cap disagrees with the current one is
+ * replaced, but only while nothing of the topic has been consumed: swapping
+ * remaining parts for a different length would renumber what the learner read.
+ * A check failed after part 1 is read leaves the review at its length; growing
+ * it would need a planner pass that keeps read parts.
  */
 export function planIsStale(nodeId, plan) {
     const have = safeParse(plan?.meta)?.headStart?.parts ?? null;
@@ -1297,18 +1147,15 @@ export function planIsStale(nodeId, plan) {
 }
 
 /**
- * The next item missing from a node's teaching sequence, or null when the
- * sequence is complete (all planned lessons + questions exist or were skipped).
+ * The next item missing from a node's teaching sequence, or null when complete.
  *
- * Exported for `tools/head-start-gates.mjs`: it is the whole decision about
- * what a head start does to the ORDER of a topic's writing, and asking it
- * directly is the only way to assert that without a model in the room.
+ * Exported for `tools/head-start-gates.mjs`: it decides what a head start does
+ * to the order of a topic's writing.
  *
- * A part the learner asked to have written again (a new version, or a report
- * with a rewrite asked) is a lesson step with `replaces: { id, reportId? }`:
- * the new text goes into the old one's slot only once it is written
- * (`replaceLessonPart`). `lessonsOnly` (a finished topic, written for only
- * when asked) asks for the outline and the parts and nothing else.
+ * A part asked to be written again (new version, or a report with a rewrite
+ * asked) is a lesson step with `replaces: { id, reportId? }`: the new text
+ * takes the old one's slot once written (`replaceLessonPart`). `lessonsOnly` (a
+ * finished topic) asks for the outline and parts only.
  */
 export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
     const plan = db.prepare(`SELECT * FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
@@ -1317,7 +1164,6 @@ export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
     // lesson the learner was taught, and a new version follows the same outline.
     if (!lessonsOnly && planIsStale(nodeId, plan)) return { type: 'plan', replace: true };
     const rawParts = safeParse(plan.content)?.parts;
-    // Normalise to [{title, focus}] (tolerates legacy bare-string plans).
     const parts = Array.isArray(rawParts) ? rawParts.map(normalizePart).filter(Boolean) : [];
     if (parts.length === 0) return null; // corrupt plan — leave to degraded serving
     const planMeta = safeParse(plan.meta) || {};
@@ -1326,42 +1172,30 @@ export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
         SELECT seq, id, node_id, kind, content, status, result, meta FROM feed_items WHERE node_id = ? AND kind IN ('lesson', 'question')
     `).all(nodeId);
     const bySeq = new Map(rows.map(r => [r.seq, r]));
-    // A topic that already OWNS a bank — an imported course's questions, or a
-    // practice set written earlier — is asked from that bank (feed.js), so a
-    // part the bank can ask about gets no authored question: it would be a
-    // model call spent writing a question beside sixty vetted ones.
+    // A topic that already owns a bank (an imported course's questions or an
+    // earlier practice set) is asked from that bank (feed.js), so a part it can
+    // ask about gets no authored question.
     //
-    // But a bank covers the whole topic and says nothing about which part
-    // teaches what, and asked at random after part 1 it could ask about a later
-    // part's material. So once part 1 exists, one `bank-map` call places every
-    // question at the earliest part that makes it answerable (plan meta
-    // `bankParts`), and after part i the feed asks only what parts 1..i
-    // taught. The last part can ask the whole bank. An earlier part that no
-    // bank question belongs to gets its own question, written from the part —
-    // as does every earlier part when the map failed, since then the whole
-    // bank waits for the end. A part the learner has already READ gets none:
-    // a question written now for it would only arrive after the next part.
+    // A bank says nothing about which part teaches what, so once part 1 exists
+    // one `bank-map` call places every question at the earliest part that makes
+    // it answerable (plan meta `bankParts`). After part i the feed asks only
+    // what parts 1..i taught; the last part can ask the whole bank. An earlier
+    // part no question belongs to gets its own, as does every earlier part when
+    // the map failed. A part already read gets none.
     //
-    // Two counts, on purpose. "Is there a bank" is every question the node
-    // owns: a bank the verifier could not judge is still a bank, and writing
-    // another one would meet the same verifier (and, counted by what is
-    // PROVABLE, would be written again every burst for as long as it was
-    // down). "Can the stream ask from it" is only what a draw hands out —
-    // never a question no verifier confirmed (questionLog.js) — so until the
-    // bank is confirmed the parts get their own questions, as an unbanked
-    // topic's do.
+    // Two counts, on purpose: "is there a bank" counts every owned question (a
+    // bank the verifier could not judge is still a bank; another would meet the
+    // same verifier); "can the stream ask from it" counts only what a draw
+    // hands out, never an unconfirmed question, so until then parts get their
+    // own questions.
     const bankWritten = ownedQuestions(nodeId) >= MIN_GATE_QUESTIONS;
     const banked = ownedQuestions(nodeId, { provable: true }) >= MIN_GATE_QUESTIONS;
-    // A REVIEW offers its mastery check first — the chapter's banner says
-    // "Prove it now" above part 1 — so its bank is written straight after part
-    // 1 rather than at the end of the stream (`pendingMaterial`). After part 1,
-    // not before: until a lesson exists the topic has no chapter in the feed,
-    // so there is nowhere yet to press the button. Once the bank exists the
-    // review is practised from it like any banked topic, and the check later
-    // draws the questions the stream has not asked. Same switch and same
-    // one-failure record as the look-ahead.
+    // A review offers its mastery check first (the banner says "Prove it now"
+    // above part 1), so its bank is written straight after part 1, not before:
+    // until a lesson exists there is no chapter to press the button in. Then
+    // the review is practised from the bank like any banked topic. Same switch
+    // and one-failure record as the look-ahead.
     const checkFirst = !!planMeta.headStart && getFeedSettings().prepareCheck && !planMeta.skippedCheck;
-    // How many provable bank questions belong to each part (index = part).
     const perPart = new Array(parts.length + 1).fill(0);
     if (banked) {
         const partOf = bankPartLookup(planMeta, parts.length);
@@ -1384,27 +1218,21 @@ export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
         const read = lesson.status === 'consumed';
         const unasked = !bySeq.has(i * 2) && !skippedQ.includes(i);
         // The map is made only when it decides something: whether an unread
-        // earlier part with no question yet needs one written. A bank that
-        // arrives after every part has its question (the look-ahead's) is not
-        // placed — it waits for the last part, as an unplaced bank does.
+        // earlier part with no question needs one. A bank arriving after every
+        // part has its question waits for the last part, unplaced.
         if (banked && i < parts.length && !read && unasked && !planMeta.bankParts) return { type: 'bank-map', parts, plan };
         const askedFromBank = banked && (i === parts.length || read || perPart[i] > 0);
         if (!askedFromBank && unasked) return { type: 'question', i, parts, plan, lesson };
     }
     if (lessonsOnly) return null;
 
-    // Once the topic has been taught, author ONE paper exercise for it — the
-    // "now do it by hand" step. Deliberately last: an exercise is only worth
-    // setting when the material behind it exists, and authoring it early would
-    // spend a model call the learner might never reach.
+    // Once taught, author one paper exercise: the "now do it by hand" step. Last
+    // on purpose: an exercise needs the material behind it, and authoring early
+    // may spend a call the learner never reaches. seq PRACTICE_SEQ sits past
+    // every lesson/question pair.
     //
-    // seq PRACTICE_SEQ sits past any lesson/question pair (parts are capped well
-    // below it), so ordering stays "read, answer, …, then work it on paper".
-    //
-    // Action nodes are skipped for the same reason they get special handling in
-    // lesson generation: "Test yourself with an online quiz" is a thing to
-    // DO, not a topic to prove on paper, and asking the model to set a written
-    // exercise on it produces an exercise about a website it has never seen.
+    // Action nodes are skipped: a thing to do is not a topic to prove on paper,
+    // and the model would write an exercise about a website it has never seen.
     if (getFeedSettings().practice && !skippedPractice(plan) && !isActionNode(nodeTitle(nodeId)) && !db.prepare(
         `SELECT 1 FROM feed_items WHERE node_id = ? AND kind = 'practice' LIMIT 1`
     ).get(nodeId)) {
@@ -1427,28 +1255,18 @@ function skippedPractice(plan) {
 }
 
 /**
- * Study material the END of this topic needs, written while the learner is
- * still reading the beginning of it.
+ * `pendingMaterial`: study material the end of the topic needs, written while
+ * the learner is still reading the beginning.
  *
- * A topic's last card is the mastery check, and the gate would otherwise
- * generate its questions only when the learner opens it — so finishing a topic
- * would mean sitting on "Generating questions…" for a model call (tens of
- * seconds for a bank, the app's own rolling average `bulk_avg_ms_*`). Most
- * topics have no bank of their own, so that wait would be the common case.
+ * The last card is the mastery check, and the gate would otherwise generate its
+ * questions on open: a model call's wait, the common case. It is the last tier
+ * of the burst: everything above is on screen, this is for a card not reached.
+ * It runs only once `nextMissing` is null: the topic must be taught first.
  *
- * Deliberately the LAST tier of the burst, after lessons, paper and widgets.
- * Everything above it is something the reader is looking at now; this is for
- * a card they have not reached. It runs only once `nextMissing` is null — a
- * topic is not ready for its check until it has actually been taught, and the
- * bank is written from the node's material either way.
+ * A failure is recorded on the plan (like `skippedPractice`), not retried
+ * forever: the on-demand paths still work.
  *
- * A failure is recorded on the plan (like `skippedPractice`) rather than
- * retried forever: the on-demand paths still work, so the worst case is the
- * wait at the gate.
- *
- * Exported for `tools/material-lookahead-gates.mjs` alone: it is the whole
- * decision — what gets written ahead, and what must not be — and the only way
- * to assert it without a model in the room is to ask it directly.
+ * Exported for `tools/material-lookahead-gates.mjs` alone.
  */
 /**
  * Every non-ghost question the node owns, across every quiz row — the gate
@@ -1480,23 +1298,18 @@ export function pendingMaterial(nodeId) {
     const meta = safeParse(plan.meta) || {};
 
     if (fs.prepareCheck && !meta.skippedCheck && ownedQuestions(nodeId) < MIN_GATE_QUESTIONS) return { type: 'material', kind: 'mastery_check', plan };
-    // A taught topic holding an unanswered bank the app wrote before its
-    // lessons gets one written from them (studyMaterial.js
-    // `checkWantsLessons`), once: `lessonCheck` records the try. A different
-    // ask from the one `skippedCheck` closed (that was a bank from the outline),
-    // so it does not stop this one.
+    // A taught topic holding an unanswered bank written before its lessons gets
+    // one from them (`checkWantsLessons`), once (`lessonCheck` records it).
+    // Separate from `skippedCheck`.
     if (fs.prepareCheck && !meta.lessonCheck && checkWantsLessons(nodeId)) return { type: 'material', kind: 'mastery_check', plan };
     return null;
 }
 
 /**
- * The cards a topic's lesson makes (server/lessonCards.js), due as soon as
- * every planned part is written: before the topic's questions, paper and
- * bank, because they are served in the topic's own stream before its
- * checkpoint. Once per topic, whatever cards it already holds (an older
- * outline-only set, an import: the course-wide dedupe keeps them apart). A
- * failure waits and is asked again (`lessonCardsFailed`), and only a run of
- * them stops it; the `skippedCards` an older version wrote is not read.
+ * The cards a topic's lesson makes (lessonCards.js), due once every planned
+ * part is written: before the topic's questions, paper and bank, because they
+ * are served before its checkpoint. Once per topic. A failure waits and is
+ * asked again (`lessonCardsFailed`); only a run of them stops it.
  */
 export function pendingLessonCards(nodeId) {
     if (!getFeedSettings().prepareCards) return null;
@@ -1508,12 +1321,9 @@ export function pendingLessonCards(nodeId) {
 }
 
 /**
- * Clamp a lesson to the DB cap WITHOUT ever cutting a fenced block in half.
- * A sliced ```animation is the worst possible failure: the HTML parse ladder in
- * sanitizeSvgAnim happily auto-closes the missing tags, so it renders as a
- * half-drawn scene, throws no error, and the repair loop never fires — nothing
- * catches it but the learner. If the cut lands inside an open fence, drop that
- * whole block: a lesson missing its visual beats one showing a mutilated visual.
+ * Clamp a lesson to the DB cap without cutting a fenced block in half: a sliced
+ * ```animation renders half-drawn with no error, and nothing but the learner
+ * catches it. If the cut lands inside an open fence, drop that whole block.
  */
 function clampLesson(md) {
     const text = String(md || '');
@@ -1529,16 +1339,13 @@ function clampLesson(md) {
 }
 
 /**
- * Store a topic's lesson plan. With `replace`, the plan it supersedes goes
- * first, with every lesson and question written from it and the lesson cards
- * no review has met (`withdrawUnseenLessonCards`) — in one transaction,
- * and only if the topic is STILL unstarted: the new plan took a model call to
- * produce, and a learner who began the old sequence meanwhile keeps it.
- * Practice and the question bank are left alone; neither was written from the
- * plan. Returns whether the plan was written.
+ * Store a topic's lesson plan. With `replace`, the superseded plan goes first,
+ * with every lesson and question written from it and the lesson cards no review
+ * has met, in one transaction and only if the topic is still unstarted: a
+ * learner who began the old sequence keeps it. Practice and the bank are left
+ * alone. Returns whether the plan was written.
  *
- * Exported for `tools/head-start-gates.mjs`, which cannot ask a model for the
- * plan but can assert what writing one does to the rows around it.
+ * Exported for `tools/head-start-gates.mjs`.
  */
 export function writePlan(nodeId, parts, meta, { replace = false } = {}) {
     return db.transaction(() => {
@@ -1555,7 +1362,6 @@ export function writePlan(nodeId, parts, meta, { replace = false } = {}) {
     })();
 }
 
-/** Generate exactly one missing item for a focus node. Throws on hard failure. */
 /** What a topic's lessons are written from: its title and what it covers. */
 function scopeOf(nodeId) {
     const row = db.prepare('SELECT title, description FROM live_nodes nodes WHERE id = ?').get(nodeId);
@@ -1564,9 +1370,8 @@ ${row.description ?? ''}` : null;
 }
 
 async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
-    // The scope as the step started. A new scope applied while it is writing
-    // (server/outlineEdits.js clears the unread items written before it) makes
-    // what it wrote stale: it stores nothing, and the next step writes anew.
+    // A scope change while the step writes (outlineEdits.js) makes its output
+    // stale: store nothing, the next step writes anew.
     const scopeMoved = () => {
         // A topic deleted meanwhile has no scope: nothing is written for it.
         if (scope != null && scopeOf(f.nodeId) === scope) return false;
@@ -1578,60 +1383,51 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         await reverifyOne(f, missing.entry, signal);
         return;
     }
-    // A lesson stored before the fact audit or the drill check existed.
+    // A stored lesson due the current checks.
     if (missing.type === 'recheck') {
         await recheckLesson(f, missing, signal);
         return;
     }
     // Drawing a written lesson's scene brief: no teaching context either.
     if (missing.type === 'visual') return drawAheadStep(f, missing, signal);
-    // Compiling an already-written widget spec needs no teaching context.
     if (missing.type === 'widget') {
         const { lessonId, spec, specHash, meta } = missing;
         try {
             await compileWidget({ spec, specHash, signal });
         } catch (err) {
             // An unreachable, crashed, busy or aborted endpoint says nothing
-            // about the SPEC: write nothing, and the next burst retries it.
-            // Recording it as failed made one outage a permanent verdict on
-            // every widget the burst happened to reach.
-            // A final refusal (aiJobs.js fallsOver) stays unrecorded too, but
-            // ends the burst, which backs off: the next burst would pick this
-            // same widget at once, and nothing else asks a model while it
-            // stands.
+            // about the spec: write nothing, the next burst retries. A final
+            // refusal (aiJobs.js fallsOver) stays unrecorded but ends the burst
+            // so it backs off; otherwise the next burst would pick this widget
+            // again at once.
             if (err?.final === true) throw err;
             if (isUnavailable(err)) {
                 console.warn(`[FeedGen] Widget pre-build deferred for "${f.title}" (model unavailable): ${err.message}`);
                 return;
             }
-            // A spec the builder can't compile is recorded and never retried —
-            // the card still renders, with a "Build widget" button the learner
-            // can press if they want it. Never fatal to the burst.
+            // A spec the builder can't compile is recorded and never retried;
+            // the card offers a Build widget button. Never fatal to the burst.
             meta.widget = { failed: true, error: String(err.message || err).slice(0, 200) };
             db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?').run(JSON.stringify(meta), lessonId);
-            // …and in the shared record, which is what the card's offer reads:
-            // it can then say the last build failed and why, rather than offer
-            // the same model call as if it had never been tried.
+            // …and in the shared record the card's offer reads, so it can say
+            // the last build failed and why.
             recordBuildFailure({ hash: specHash, kind: 'widget', error: err });
             console.warn(`[FeedGen] Widget pre-build failed for "${f.title}": ${err.message}`);
         }
         return;
     }
 
-    // The project's declared study language, resolved once for all three
-    // branches below. null = unset, which reproduces the pre-declaration
-    // behaviour exactly (the prompt falls back to "follow the material").
+    // The project's declared study language, resolved once; null = unset (the
+    // prompt follows the material).
     const lang = getNodeLanguage(f.nodeId);
 
     if (missing.type === 'plan') {
-        // Outline stays PINNED to this node (no completedTopics — quiz-gen rule),
-        // but it DOES get the neighbouring topic titles, which are scope, not
-        // prior knowledge: they tell it where its own topic ends.
+        // Outline stays pinned to this node (no completedTopics) but gets the
+        // neighbouring topic titles: scope, not prior knowledge.
         const { text: context, manifest } = nodeContext(f.nodeId, { call: 'feed.outline' });
         const actionNode = isActionNode(f.title);
-        // A topic with a head start is planned as a REVIEW (headStart.js): a
-        // lower ceiling, and a planner told why. The cap is enforced as well as
-        // requested, as the part count always has been.
+        // A head-start topic is planned as a review (headStart.js): lower
+        // ceiling, planner told why; the cap is enforced as well as requested.
         const shape = planShape(f.nodeId);
         const { system, user } = AI_PROMPTS.feed_outline(f.title, context, {
             siblings: siblingTitles(f.nodeId),
@@ -1648,14 +1444,12 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
                 : [];
             if (candidate.length >= MIN_PARTS) parts = candidate;
         }
-        // No title in the message: it becomes the task's error, which the
-        // activity log records verbatim, and that log promises no topic titles.
-        // The failure record names the topic from its origin instead.
+        // No title in the message: it becomes the task's error, and the
+        // activity log promises no topic titles.
         if (!parts) throw rejected(new Error('Outline generation failed: two attempts returned no usable lesson plan'), 'unusableReply');
-        // A task node is one part, enforced rather than requested: the model is
-        // asked for one and, left to itself, still returns four segments of
-        // invented interface documentation. Truncating is safe — part 1 of such
-        // a plan is always "what to do".
+        // A task node is one part, enforced rather than requested: left alone
+        // the model writes four segments of invented documentation. Truncating
+        // is safe: part 1 is always "what to do".
         if (actionNode && parts.length > 1) {
             console.warn(`[FeedGen] "${f.title}" is a task node — trimming ${parts.length} planned parts to 1`);
             parts = parts.slice(0, 1);
@@ -1713,10 +1507,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // whole bank then waits for the last part, which is safe.
         const plan = db.prepare(`SELECT id, meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
         if (!plan) return;
-        // A bank withdrawn while the map was being made (a check from the
-        // lessons took over, studyMaterial.js `retireOutlineBanks`): this map
-        // places questions no longer asked, and the next burst maps the bank
-        // that is.
+        // A bank withdrawn while the map was made (`retireOutlineBanks`) means
+        // this map places questions no longer asked; the next burst maps the
+        // bank that is.
         const live = db.prepare('SELECT 1 FROM live_quizzes quizzes WHERE id = ?');
         if ([...new Set(bank.map(b => b.quizId))].some(id => !live.get(id))) return;
         const meta = safeParse(plan.meta) || {};
@@ -1734,10 +1527,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     }
 
     if (missing.type === 'material' && missing.kind === 'flashcards') {
-        // The lesson's cards: written once, and a failure is asked again
-        // after a wait (`lessonCardsFailed`), until a run of failures says
-        // the lesson cannot be carded. A lesson the course already holds
-        // every card of is written too.
+        // The lesson's cards: written once; a failure is asked again after a
+        // wait (`lessonCardsFailed`) until a run of failures says it cannot be
+        // carded.
         const record = (next) => {
             const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
             if (row) db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(next(safeParse(row.meta) || {})), missing.plan.id);
@@ -1811,12 +1603,10 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
                 if (fromLessons && lastLessonBank() > banksBefore) markPlan({ lessonCheck: true });
                 throw err; // retried by generateStep
             }
-            // The model could not write usable material for this topic. Record
-            // it and move on: the mastery check and the card panel both still
-            // generate on demand, so the learner is no worse off than before
-            // this tier existed — and a topic that fails every burst would
-            // otherwise spend the whole background budget on itself.
-            // A failed check from the lessons on a topic that still holds a bank
+            // The model could not write usable material. Record it and move on:
+            // the mastery check and card panel still generate on demand, and a
+            // topic failing every burst would spend the whole background budget.
+            // A failed check from the lessons on a topic still holding a bank
             // closes only that ask: `skippedCheck` is for a topic left with none.
             const holdsBank = ownedQuestions(f.nodeId) >= MIN_GATE_QUESTIONS;
             markPlan({
@@ -1864,32 +1654,20 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     });
 
     if (missing.type === 'lesson') {
-        // Give the part everything it needs to continue the "book": the full plan
-        // (so it stays in its lane), the actual text of earlier parts (so it builds
-        // on them instead of repeating), and completedTopics (so it can reference
-        // what the learner already proved). Question gen below keeps the pinned
-        // `context` — assessment must not see the completed-topics list.
-        // One widget per TOPIC, not per part: once some part has spent it, later
-        // parts get a guide that never mentions widgets, so a topic can't queue
-        // multiple expensive builds.
-        // Plus where the topic sits in its COURSE: the neighbours either side
-        // with how long ago the learner was at each, and the previous topic as
-        // it was actually shown to them (courseContext.js). Orientation only —
-        // the block carries its own rules (never "as you just learned", never
-        // pre-empt a later topic), and it goes to the lesson writer alone: the
-        // question writer below keeps the pinned context, because a list of
-        // neighbouring titles with dates beside them is exactly the filing a
-        // question writer turns into a question about the app.
-        //
-        // And, when the course keeps documents, the passages of them that match
-        // this part (lessonSources.js): numbered, cited as [[src:N]], resolved
-        // into a Sources line of document titles before the row is stored —
-        // then, into the room they leave, an excerpt from each of the topic's
-        // first two readable links, cited as links. A course without document
-        // text on a topic without readable links appends '' — its prompt is
-        // unchanged.
-        // Retrieved once per part, not per attempt: a rewrite fixes a fault in
-        // the draft, and the passages are not where the fault was.
+        // Give the part what it needs to continue the book: the full plan (to stay
+        // in its lane), earlier parts' text (to build on them) and completedTopics.
+        // Question gen keeps the pinned `context`: assessment must not see
+        // completed topics.
+        // One widget per topic: once a part spends it, later parts get a guide that
+        // never mentions widgets.
+        // The course context (courseContext.js) is orientation for the lesson
+        // writer alone: a list of neighbouring titles with dates is what a question
+        // writer would turn into a question about the app.
+        // With documents, matching passages (lessonSources.js) are cited as
+        // [[src:N]] and resolved into a Sources line before the row is stored;
+        // readable links add an excerpt. Without either the prompt is unchanged.
+        // Retrieved once per part, not per attempt: a rewrite fixes the draft, not
+        // the passages.
         const partInfo = missing.parts[missing.i - 1] || {};
         // The topic as the writer is handed it, stamped on the part: an edit
         // made while it writes is an edit after it was written.
@@ -1902,32 +1680,26 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             budget: contextBudget('feed.lesson'),
         });
         const priorParts = collectPriorParts(f.nodeId, missing.parts, missing.i);
-        // What the checks of this part read: the material it was written
-        // from, the passages from the learner's files among it. Built here,
-        // beside the writer's own, so writer and checkers read one topic.
+        // What this part's checks read: the material it was written from, with
+        // passages among it. Built here so writer and checkers read one topic.
         const checks = lessonChecksSource(f.nodeId, grounding, priorParts);
         // A plan sized as a review is written as one, part by part. Read off
         // the PLAN, not the live head start: the parts must agree with the
         // outline they belong to, and a changed head start re-plans instead.
         const review = !!safeParse(missing.plan?.meta)?.headStart;
-        // A topic learned by sight is written with its photos, numbered for
-        // the writer to place (server/topicPhotos.js); a lesson opened while
-        // they are still being found waits for them a little. null for any
-        // other topic, whose prompt is unchanged.
+        // Photos for a topic learned by sight, numbered for the writer to place
+        // (topicPhotos.js); waits a little while they are found. null
+        // otherwise.
         const photos = await awaitTopicPhotos(f.nodeId, { signal });
 
-        // Write, check, rewrite — and CARRY THE REASON into each rewrite. An
-        // identical prompt at temperature 0.6 mostly reproduces the same draft
-        // with the same fault; a rewrite that is told which sentence failed
-        // usually fixes it on the next pass.
+        // Write, check, rewrite, carrying the reason into each rewrite: an
+        // identical prompt at temperature 0.6 mostly reproduces the draft and
+        // its fault; a rewrite told which sentence failed usually fixes it.
         //
-        // Three gates run per draft, cheapest first, and each can send the draft
-        // back: mechanical defects (free), then the visual check, then the
-        // audit of its facts and arithmetic. The visual check is self-gating (no
-        // checkable visual, no call); the audit runs on every draft, because a
-        // prose lesson states facts as confidently as a worked example states
-        // numbers. Then, once, on the
-        // draft that will be served: the answer keys of its drills.
+        // Three gates per draft, cheapest first: mechanical defects, the visual
+        // check (self-gating), then the audit of facts and arithmetic (every
+        // draft: prose states facts as confidently as a worked example states
+        // numbers). Once, on the draft served: the answer keys of its drills.
         let md = null;
         let vetted = null;
         // What sent the last draft back, fed to the next. A slot written again
@@ -1970,11 +1742,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             }
 
             // A spec that renders perfectly while depicting something else is
-            // the one failure no sanitizer can see, so the visual is read
-            // against its own prose. A `wrong` verdict drops the visual here; a
-            // `text-wrong` verdict means the PICTURE was right and the prose
-            // was the mistaken half, so the visual is kept and the prose is
-            // rewritten — deleting the accurate half would make the card worse.
+            // invisible to a sanitizer, so the visual is read against its
+            // prose. `wrong` drops the visual; `text-wrong` means the picture
+            // was right, so the visual stays and the prose is rewritten.
             const check = await vetLessonVisuals(candidate, partTitle, { signal });
             md = candidate;
             vetted = check;
@@ -2014,11 +1784,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         else md = drills.markdown;
 
         if (unresolved) {
-            // Every attempt failed a gate. Serving the last draft still beats
-            // stalling the topic — nextMissing would hand back the same part
-            // forever — but the fault is recorded on the row rather than only
-            // logged, so tools/feed-audit.mjs can count it and the card can be
-            // re-authored deliberately instead of silently teaching a bad step.
+            // Every attempt failed a gate. The last draft is served rather than
+            // stalling the topic, with the fault recorded on the row for
+            // tools/feed-audit.mjs.
             console.warn(`[FeedGen] Serving "${f.title}" part ${missing.i} with an unresolved ${unresolved.stage} fault: ${unresolved.reason}`);
         }
 
@@ -2036,10 +1804,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             // The topic it was written from (server/topicSource.js): the saved
             // lesson says when the topic has changed since.
             ...(sourceHash ? { sourceHash } : {}),
-            // What the writer was offered and what it cited — by document id
-            // and passage, or by the page's address, so tools/feed-audit.mjs
-            // can tell a grounded lesson from one that ignored its passages.
-            // Absent without documents or readable links.
+            // What was offered and cited, by document id and passage or page
+            // address, for tools/feed-audit.mjs. Absent without documents or
+            // links.
             ...(grounding.passages.length ? {
                 sources: grounding.passages.map((p, i) => (p.url
                     ? { n: i + 1, url: p.url }
@@ -2053,28 +1820,19 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             ...(drills.unchecked.length ? { drillsUnchecked: drills.unchecked } : {}),
             ...(unresolved ? { unresolvedFault: unresolved } : {}),
             ...(unaudited ? { unaudited } : {}),
-            // Cleared every gate. Recorded so tools/feed-audit.mjs can count the
-            // rows written BEFORE these gates existed: feed_items is a cache, so
-            // those never improve on their own and are the feed-regen backlog.
-            // A gate that could not RUN was not cleared: an unreachable auditor
-            // or visual checker leaves the stamp off, so the row is counted
-            // with the backlog instead of passing for checked. `factChecked`
-            // and `drillsChecked` say which generation of the audit it cleared
-            // — a row stamped `audited` without them had its arithmetic read
-            // and nothing else, and the background tier re-reads those.
+            // Cleared every gate, so tools/feed-audit.mjs can count the
+            // unstamped backlog. A gate that could not run did not clear: the
+            // stamp stays off. `factChecked` and `drillsChecked` say which audit
+            // generation passed; the background tier re-reads rows without them.
             ...(unresolved || unaudited || vetted?.unchecked?.length || drills.unchecked.length ? {} : { audited: true }),
             ...(auditRead ? { factChecked: true } : {}),
             ...(drills.unchecked.length ? {} : { drillsChecked: DRILL_CHECK_GENERATION }),
         };
-        // `previous`: the part this one replaces (`replaceLessonPart`), whose
-        // record stays as the part's one earlier version, never shown.
-        // On a finished topic the new part takes the old one's place as read,
-        // when the old one was read (not now: nothing was read today): the
-        // stream never serves it as new, and it stays part of the lesson the
-        // next topic's writer reads and a course update leaves alone. Not
-        // when the old one was reported as wrong: its text was never taught
-        // (a report closes an unread part with the report's time), so the new
-        // one is shown unread.
+        // `previous`: the part this one replaces (`replaceLessonPart`), kept as
+        // the part's one earlier version, never shown. On a finished topic the
+        // new part takes the old one's place as read when the old one was read,
+        // so the stream never serves it as new; not when the old one was
+        // reported wrong, whose text was never taught: then it shows unread.
         const insert = (previous) => {
             const read = !!(f.closed && previous?.status === 'consumed' && previous.readAt && !previous.result?.reported);
             db.prepare(`
@@ -2087,9 +1845,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             insert(null);
             return;
         }
-        // Written again on request: the new part takes the old one's slot now
-        // that it exists, unless the request went meanwhile (the report was
-        // undone, or the topic's new version was already written).
+        // Written again on request: the new part takes the old one's slot
+        // unless the request went meanwhile (report undone, or new version
+        // already written).
         const { id: oldId, reportId = null } = missing.replaces;
         const swapped = replaceLessonPart(oldId,
             (row) => (reportId != null ? rewriteAskedFor(row) === reportId : !!safeParse(row.meta)?.newVersionAsked),
@@ -2106,12 +1864,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     // the gate behind this, for a writer that echoes one anyway).
     const lessonText = teachingText(missing.lesson.content).slice(0, LESSON_CONTEXT_CHARS);
     const { type: qType, language: qLanguage = null } = pickQuestionType(f.nodeId, missing.i, missing.parts.length, lessonText);
-    // Assessment context stays PINNED: the node's own curriculum (Overview
-    // included — that is where a topic's real expectations live) and the
-    // outline, but never the completed-topics list.
-    // The parts before this one ride in the context (the `lessons` piece), so
-    // a question on part 3 may build on what parts 1 and 2 taught; this
-    // part's own text is the prompt's lesson.
+    // Assessment context stays pinned: the node's curriculum (Overview
+    // included) and the outline, never completed topics. Earlier parts ride in
+    // as the `lessons` piece; this part's text is the prompt's lesson.
     const { text: qContext, manifest } = nodeContext(f.nodeId, { call: 'feed.question', lessons: { before: missing.i } });
     const verifySource = feedVerifySource(f.nodeId, partTitle, missing.lesson.content, missing.i);
 
@@ -2124,11 +1879,10 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     // easier than advertised. Only a question that would MISLEAD is dropped.
     let fallback = null;
     let questionCheck = null; // the verifier's verdict on whichever question is served
-    // A specialised format (code, an ordering) that the model cannot author
-    // soundly for this segment falls back to multiple choice rather than to no
-    // question at all: a part with no check gives BKT nothing, which is worse
-    // than a plainer check. A small model asked for an ordering on a
-    // procedure segment tends to write outcomes to choose between instead.
+    // A specialised format the model cannot author soundly falls back to
+    // multiple choice rather than no question: no check gives BKT nothing.
+    // Small models asked for an ordering tend to write outcomes to choose
+    // between.
     const plan = qType === 'multiple_choice'
         ? [[qType, QUESTION_ATTEMPTS]]
         : [[qType, QUESTION_ATTEMPTS], ['multiple_choice', 2]];
@@ -2156,10 +1910,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             continue;
         }
 
-        // Cheap, deterministic checks first — a malformed candidate must not
-        // cost a verifier call, and the verifier cannot see these anyway: it is
-        // asked what the answer is, never whether the other options are distinct
-        // or whether a wrong answer will be explained.
+        // Cheap deterministic checks first: a malformed candidate must not cost
+        // a verifier call, and the verifier cannot see these (it is asked the
+        // answer, not whether options are distinct).
         const defects = [...questionDefects(candidate, f.nodeId), ...citationFaults(candidate)];
         if (defects.length) {
             veto = defects[0];
@@ -2168,18 +1921,16 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             continue;
         }
 
-        // An independent pass answers it cold. This is the only gate that can
-        // catch a confidently wrong answer key — the failure mode that punishes
-        // a learner for knowing the right answer, and the one thing no amount of
-        // prompting the author reliably prevents. It also reports back how many
-        // options it could have discarded WITHOUT knowing the subject.
+        // An independent pass answers it cold: the only gate that catches a
+        // confidently wrong answer key, which no prompting reliably prevents. It
+        // also reports how many options could be discarded without knowing the
+        // subject.
         let check = await verifyQuestion(f.title, candidate, { signal, source: verifySource });
-        // No verdict is not a pass. One more ask (a reasoning model that spent
-        // its reply thinking often answers the second time); after that the
-        // question is served, but STAMPED unverified on its stored content
-        // (questionTrust.js): practice, never proof, until the re-verification
-        // tier below confirms it. Re-authoring would only produce another
-        // question the same verifier cannot answer about.
+        // No verdict is not a pass. One more ask; after that the question is
+        // served stamped unverified on its content (questionTrust.js):
+        // practice, never proof, until the re-verification tier confirms it.
+        // Re-authoring would only give another question the same verifier
+        // cannot answer.
         if (check.available === false) check = await verifyQuestion(f.title, candidate, { signal, source: verifySource });
         if (!check.ok) {
             veto = check.reason;
@@ -2250,12 +2001,8 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
 }
 
 /**
- * First node in `list` that has work to do, in list order.
- *
- * runBurst tries four candidate passes in a fixed order of preference; they
- * differ only in which list they walk, what counts as work, and what to do with
- * a node that has none. The walk itself is written once here so the order of
- * preference stays the only thing those four lines express.
+ * First node in `list` that has work to do, in list order. The walk is written
+ * once so runBurst's order of preference is all its calls express.
  *
  * @returns {{target: object, missing: object} | null}
  */
@@ -2284,23 +2031,19 @@ async function runBurst() {
                 setTimeout(ensureBuffer, YIELD_RETRY_MS).unref();
                 break;
             }
-            // A topic the learner is waiting on comes first, whatever the
-            // buffer says. Taught, it stays on the list for its end-of-topic
-            // material below; with nothing left to write it drops off.
-            // Only a course creation may be running now (CREATION_KINDS): then a
-            // requested topic gets what its page shows first, its outline,
-            // parts and their questions, and nothing else goes ahead of it. Its
-            // practice and end-of-topic material wait, and so does its place
-            // on the list, until the creation is done.
+            // A topic the learner waits on comes first, whatever the buffer
+            // says. Taught, it stays listed for its end-of-topic material; with
+            // nothing left it drops off.
+            // While only a course creation runs (CREATION_KINDS), a requested
+            // topic gets just its outline, parts and questions; practice and
+            // end-of-topic material wait.
             const wanted = requestedTargets();
             const creating = interactiveWorkActive();
-            // A finished topic is on the list only for the lesson the learner
-            // asked for, and drops off once it is written: no questions, no
-            // material, no lesson cards, no re-checks. Once taught, an open
-            // topic's lesson cards come next: they are served on its page
-            // before its checkpoint.
-            // The pictures of the part the reader is on come before the next
-            // part is written: they are on the page now, the next part is not.
+            // A finished topic is listed only for the lesson asked for and
+            // drops off once written: no questions, material, cards or
+            // re-checks. Once taught, an open topic's lesson cards come next,
+            // served before its checkpoint. The pictures of the part the reader
+            // is on come before the next part: they are on the page now.
             let hit = pickTarget(wanted, f => {
                 const step = nextMissing(f.nodeId, { lessonsOnly: f.closed });
                 if (creating) return step && !TEACHING_STEPS.has(step.type) ? null : step;
@@ -2317,25 +2060,17 @@ async function runBurst() {
                 setTimeout(ensureBuffer, YIELD_RETRY_MS).unref();
                 break;
             }
-            // Re-derive focus every iteration: nodes may complete / reschedule
-            // mid-burst and we must never generate for a closed node.
-            // A cut stage has no material to teach FROM — its content is the
-            // cards hanging off it — so asking a model to write a lesson about
-            // "Stage 7" produces invented documentation, which is the one thing
-            // this generator must never do. It is excluded here rather than
-            // inside the generators, so it also never occupies a slot in the
-            // buffer accounting below and can't stall the queue for a topic that
-            // does have something to write about. `teachable` is decided per
-            // node now (nodeRole.js), not per project: a deck's NAMED subdecks
-            // are real topics and are taught once their project is switched on.
+            // Re-derive focus every iteration: nodes may complete mid-burst. A
+            // cut stage has no material to teach from, so a lesson about it
+            // would be invented documentation; it is excluded here so it also
+            // takes no slot in the buffer accounting. `teachable` is decided per
+            // node (nodeRole.js): a deck's named subdecks are real topics.
             const { focus } = getFocusNodes();
             const teachable = focus.filter(f => f.teachable);
 
-            // Teaching text first — a missing lesson stalls the feed, while a
-            // missing widget only costs interactivity on a card that still
-            // reads fine. Widget pre-builds then run even once the buffer is
-            // full, because they enrich cards ALREADY in the buffer (gating them
-            // on buffer depth would mean the card is served before its build).
+            // Teaching text first: a missing lesson stalls the feed, a missing
+            // widget only costs interactivity. Widget pre-builds run even when
+            // the buffer is full, since they enrich cards already in it.
             const buffer = bufferStatus(teachable.map(x => x.nodeId));
             // The animations of the next unread lessons, before another lesson
             // is written: a reader who scrolls to one finds it drawn instead of
@@ -2359,25 +2094,17 @@ async function runBurst() {
             if (!hit) {
                 hit = pickTarget([...wantedOpen, ...teachable], f => pendingLessonCards(f.nodeId));
             }
-            // The check (and the cards) of a topic the learner opened on
-            // purpose. The focus window's topics wait for the last tier, because
-            // their reader is somewhere else; this reader is on the topic, and its
-            // check is the end of the page they are reading. Without it a topic
-            // reached from the outline, not the schedule, had no bank until
-            // "Take the mastery check" was pressed, and the learner sat on the
-            // model there.
+            // The check and cards of a topic the learner opened on purpose: this
+            // reader is on the topic and its check ends the page, unlike the focus
+            // window's topics (last tier).
             if (!hit) {
                 hit = pickTarget(wantedOpen, f => pendingMaterial(f.nodeId), f => { if (!drawingWaitsFor(f.nodeId)) requested.delete(f.nodeId); });
             }
-            // Paper exercises run even when the lesson buffer is full — for the
-            // same reason widget pre-builds do, and for a sharper one. A node
-            // only becomes eligible for its exercise once every lesson and
-            // question it planned exists, and with the focus window's node count
-            // (FEED_DEFAULTS.focusTotal, the feed_focus_total setting) × MAX_PARTS
-            // equal to LESSON_BUFFER_TARGET that is the exact moment the buffer
-            // reports full. Gating practice on `!buffer.full` therefore starved
-            // it permanently: the condition that unlocks it is the condition that
-            // switches it off.
+            // Paper exercises run even when the lesson buffer is full: a node is
+            // eligible only once all its planned lessons and questions exist,
+            // which with focusTotal × MAX_PARTS = LESSON_BUFFER_TARGET is exactly
+            // when the buffer reports full. Gating on `!buffer.full` would starve
+            // them.
             if (!hit) {
                 hit = pickTarget(teachable, f => {
                     const m = nextMissing(f.nodeId);
@@ -2392,10 +2119,10 @@ async function runBurst() {
                     return w ? { type: 'widget', ...w } : null;
                 });
             }
-            // Last of all, for the focus window: the mastery check bank and the
-            // flashcards each topic ends on. Everything above is on screen now
-            // or is the page the learner opened; this is for a card the learner
-            // has not reached, so it may never delay one they have.
+            // Last, for the focus window: the mastery check bank and
+            // flashcards. Everything above is on screen or opened by the
+            // learner; this is for a card not reached, so it never delays one
+            // that is.
             if (!hit) {
                 hit = pickTarget(teachable, f => pendingMaterial(f.nodeId));
             }
@@ -2424,12 +2151,9 @@ async function runBurst() {
             // …and WHICH topic, so the record can say "prepared for your feed:
             // <topic>" and take the reader to that topic's stream.
             handle.setOrigin({ surface: 'app', job: 'feed', nodeId: target.nodeId, projectId: target.projectId });
-            // WHICH COURSE this chip is working on, right now. The sweep walks
-            // the whole library, so it has no one project for its lifetime —
-            // but it always has one for the step it is taking, and the dot on
-            // the chip is the only thing that says which. Registered without a
-            // project it drew the ambient accent, which meant the colour
-            // followed the reader from screen to screen instead of the work.
+            // Which course this chip works on right now: the sweep walks the
+            // whole library, but each step has one project, and the chip's dot
+            // is the only thing saying which.
             handle.setProject(target.projectId, target.projectName, target.projectColor);
             const detail = missing.type === 'plan' ? 'outline'
                 : missing.type === 'widget' ? 'building widget'
@@ -2468,9 +2192,8 @@ async function runBurst() {
             return;
         }
         // The topic's course was deleted while its step ran (deleting a course
-        // still being created is how a learner cancels it, and the writer is on
-        // its first topics then): the write failed on the missing node. The
-        // writer is fine, so no backoff; every other course's work carries on.
+        // still being created cancels it): the write failed on the missing
+        // node. The writer is fine: no backoff, other courses carry on.
         if (onTopic != null && !db.prepare('SELECT 1 FROM live_nodes WHERE id = ?').get(onTopic)) {
             // Logged, so a real failure that met a deletion still shows.
             console.warn(`[FeedGen] Topic ${onTopic} was deleted during its step: ${err?.message}`);
@@ -2496,9 +2219,8 @@ async function runBurst() {
             thinkingChars: err?.thinkingChars ?? null,
             ...tasks.finalSentence(err),
         };
-        // A topic page still waits on its lesson: try again when the backoff
-        // ends, or the page would say "couldn't be written" (or keep its
-        // slot spinning) until something else happened to kick the writer.
+        // A topic page still waits on its lesson: retry when the backoff ends,
+        // or the page keeps saying "couldn't be written" or spinning.
         kickWhenBackoffEnds();
         console.error(`[FeedGen] Generation failed (attempt ${consecutiveFailures}, backing off):`, err.message);
         if (handle) handle.fail(err.message, err);
@@ -2507,16 +2229,10 @@ async function runBurst() {
 
 /**
  * Build one node's teaching sequence to completion, ignoring focus selection and
- * the buffer target.
- *
- * runBurst decides WHAT to work on next from what the learner is due; this is
- * the same generation applied to a node you name. It exists for maintenance —
- * re-authoring a topic whose cached lessons predate a prompt or validator change
- * (tools/feed-regen.mjs) — and it is the only way to reach a specific topic,
- * since the focus window only ever holds six.
- *
- * Unlike runBurst it does NOT swallow failures: a caller asking for one specific
- * node wants to know it failed.
+ * the buffer target. For maintenance (re-authoring a topic whose cached lessons
+ * predate a prompt or validator change, tools/feed-regen.mjs) and the only way
+ * to reach a topic outside the focus window. Unlike runBurst it does not swallow
+ * failures.
  *
  * @param {number} nodeId
  * @param {{signal?: AbortSignal, onStep?: (label: string) => void}} [opts]

@@ -284,10 +284,11 @@ line falls, but a near miss can still show; the Windows run is the one that coun
 
 ## House style
 
-- **Match the surrounding code.** Comment density here is higher than most projects because the
-  comments record *why*: the constraint a shape satisfies, the alternative that was considered
-  and what ruled it out. A comment explaining what a line does is noise; a comment explaining
-  why it must be that way is the point.
+- **Match the surrounding code.**
+- **A comment says why, in a line or two.** Write down the constraint a shape satisfies, the trap
+  a simpler version falls into, or the reason a value is what it is, in the present tense. A
+  comment that explains what a line does is noise. History belongs in the commit message, not
+  the code: what an earlier version did, dates, PR numbers, and numbers measured once that drift.
 - **Colour comes from the theme.** Use the `accent` Tailwind colour; it is driven by a CSS
   variable and is per-project, where a fixed palette colour would ignore the learner's choice.
 - **Input capability is not a width breakpoint.** Use the `can-hover:` / `touch:` variants and

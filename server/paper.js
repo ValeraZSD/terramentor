@@ -1,42 +1,22 @@
 // Paper practice — exercises the learner works BY HAND, photographs, and gets
 // marked on.
 //
-// Why this exists: exams are still written on paper, and the skills that carry a
-// learner through one (deriving without autocomplete, drawing a construction,
-// laying out working someone else can follow) are exactly the skills a
-// tap-the-right-option feed never touches. Everything else in this engine
-// measures recognition; this measures production.
+// This measures production (deriving, drawing a construction, laying out
+// working), which a tap-the-option feed never touches.
 //
-// The pipeline:
+// The client photographs, perspective-corrects and contrasts the page
+// (src/utils/scan/); the server sends image + rubric + reference solution to the
+// model, which grades in ONE pass. The model that looks at the page marks it: a
+// transcription step in between loses what marking needs (which working sits
+// under which question, whether a drawing's labels are there), and a marker
+// rightly refuses to credit what it cannot see. `gradeTranscription` is a
+// FALLBACK only, for local models that fumble seeing, judging and emitting JSON
+// at once.
 //
-//   client  photograph → perspective-correct → contrast (see src/utils/scan/)
-//   server  image + rubric + reference solution → the model → a grade, in ONE
-//           pass. The model that looks at the page is the model that marks it.
-//
-// One pass, not two: a transcription pass between the photograph and the
-// marker loses exactly what marking needs. That split is the right shape for
-// pdfRecovery.js, where nothing downstream of recovery needs to SEE a page,
-// only to read it. Marking is the opposite. Which working sits under
-// which question number, whether both ends of a drawing carry a label, what a
-// struck-out line said: all of it survives a photograph and dies in a paragraph
-// of prose — a transcriber's "[diagram: standing wave pattern with 3
-// antinodes]" stands for a diagram that is correct and fully labelled, and a
-// marker that correctly refuses to credit what it cannot see marks it not met.
-//
-// The split's premise was "the local vision model is the smaller one, so let the
-// big text model reason over what the small one could see". Current models are
-// natively multimodal — vision and text are often the same weights — so the
-// split costs a second full generation and a lossy hand-off for nothing.
-// `gradeTranscription` survives as a FALLBACK only: seeing, reading, judging and
-// emitting JSON at once is a heavier ask than either half, and a 9-14B local
-// model that fumbles it should get a second, simpler route rather than an error.
-//
-// The failure mode this file is most careful about is FABRICATION. A text-only
-// model handed an image it cannot process does not error — it invents a
-// plausible page and grades it. A learner told "correct!" about working they
-// never did, or told they made a mistake they did not make, loses trust in every
-// grade the app will ever give them. So: vision must be verified or explicitly
-// vouched for, and an unreadable page is reported as unreadable, never guessed.
+// The failure to guard against is FABRICATION: a text-only model given an image
+// invents a plausible page and grades it. So vision must be verified or
+// explicitly vouched for, and an unreadable page is reported as unreadable, never
+// guessed.
 
 import db from './database.js';
 import {
@@ -59,12 +39,8 @@ import { verifyQuestion } from './feedQuality.js';
 import { isUnverified, markUnverified, feedRowIsProof } from './questionTrust.js';
 import vaultStorage from './vaultStorage.js';
 
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
-
-// Mirrors pdf_recovery_vision exactly, and for the same reason — see decideVision
-// in pdfRecovery.js. 'auto' trusts vision only where it can be VERIFIED.
+// Mirrors pdf_recovery_vision (decideVision in pdfRecovery.js): 'auto' trusts
+// vision only where it can be VERIFIED.
 const VISION_MODE_SETTING = 'paper_vision';        // 'auto' (default) | 'always' | 'never'
 const VISION_MODEL_SETTING = 'paper_vision_model'; // '' = use the chat model
 
@@ -78,9 +54,8 @@ function getSetting(key) {
 
 function getPaperVisionModel() {
     const configured = (getSetting(VISION_MODEL_SETTING) || '').trim();
-    // Fall back to the PDF-recovery vision model before the chat model: a user
-    // who has already told the app which of their models can see images should
-    // not have to say it twice.
+    // Fall back to the PDF-recovery vision model before the chat model, so a
+    // learner need not name their vision model twice.
     const recovery = (getSetting('pdf_recovery_vision_model') || '').trim();
     return configured || recovery || getAISettings().model;
 }
@@ -88,13 +63,11 @@ function getPaperVisionModel() {
 /**
  * The effective vision decision for grading: { use: 'yes'|'no', model }.
  *
- * 'auto' requires a VERIFIED vision capability: Ollama advertises it, and a
- * router that publishes its model catalogue (OpenRouter) lists it ('listed') —
- * the learner took this photo, so the catalogue's word is enough here. An
- * endpoint with no catalogue reports 'maybe' — unknowable — and a text-only
- * model behind one would hallucinate a page rather than fail, so auto declines
- * and the card falls back to self-marking. 'always' is the user taking
- * responsibility for an endpoint they know serves a vision model.
+ * 'auto' requires a VERIFIED vision capability: Ollama advertises it, or a
+ * router with a published catalogue (OpenRouter) lists it ('listed'). An
+ * endpoint with no catalogue reports 'maybe', and a text-only model behind it
+ * would hallucinate a page, so auto declines and the card falls back to
+ * self-marking. 'always' means the user vouches for the endpoint.
  */
 export async function decidePaperVision() {
     const mode = getSetting(VISION_MODE_SETTING) ?? 'auto';
@@ -106,10 +79,6 @@ export async function decidePaperVision() {
     const cap = await visionAvailability(model, head);
     return { use: cap === 'yes' || cap === 'listed' ? 'yes' : 'no', model };
 }
-
-// ---------------------------------------------------------------------------
-// Exercise authoring (called from feedGen, in the background)
-// ---------------------------------------------------------------------------
 
 const VALID_MODES = ['document', 'photo'];
 const MIN_RUBRIC = 4; // = mastery.js MIN_GATE_QUESTIONS; below this, paper work
@@ -165,30 +134,19 @@ export function validatePaperExercise(raw) {
 /**
  * Put real line breaks back into prose that came through escapeLatexBackslashes.
  *
- * That helper deliberately escapes `\n`, `\t` and `\f` inside JSON strings,
- * because a local model writes LaTeX with single backslashes and `\nabla`,
- * `\times`, `\frac` would otherwise be silently eaten by JSON.parse as control
- * characters. For a one-line quiz question that trade is right. For a paper
- * exercise it inverts: the brief and the worked solution are multi-paragraph
- * markdown, so EVERY intended line break arrives as a literal backslash-n and
- * the card renders as one run-on wall of text.
+ * That helper escapes `\n`, `\t` and `\f` inside JSON strings so LaTeX like
+ * `\nabla` and `\frac` survives JSON.parse. A paper brief and solution are
+ * multi-paragraph markdown, so every intended line break arrives as a literal
+ * backslash-n. The shared helper is load-bearing for the quiz paths, so newlines
+ * are restored here, telling `\n` as newline from `\n` starting a LaTeX command
+ * by what follows the backslash.
  *
- * Rather than weaken the shared helper (its behaviour is load-bearing for every
- * quiz path), restore the newlines here — resolving the one genuine ambiguity,
- * `\n` meaning "newline" versus `\n` starting a LaTeX command, by looking at
- * what actually follows the backslash.
+ * Skipping `$…$` spans does not work: `$` also appears in C# interpolation, shell
+ * variables and prices, and pairs with the next `$`, protecting everything
+ * between. Matching the commands directly has no pairing to get wrong.
  *
- * An earlier version instead skipped over `$…$` spans, on the theory that LaTeX
- * only lives inside math delimiters. That is true of LaTeX but NOT of `$`: a C#
- * interpolated string (`$"{name}"`), a shell variable or a price pairs with the
- * next `$` in the document and silently protects everything between them. A
- * generated C# exercise came out as a single line that way — the six broken
- * newlines sat inside a 128-character span the tokeniser had decided was maths.
- * Matching the commands directly has no pairing to get wrong.
- *
- * Tabs and form feeds are deliberately NOT restored: markdown has no use for
- * them, while `\times`, `\theta`, `\text` and `\frac` are constant, so that
- * collision is worth losing in the other direction.
+ * Tabs and form feeds are NOT restored: markdown has no use for them, while
+ * `\times`, `\theta`, `\text` and `\frac` are common.
  */
 export function restoreProseNewlines(text) {
     const input = String(text || '');
@@ -234,21 +192,17 @@ function exerciseIsProof(exercise, feedItemId) {
 
 /**
  * Author one paper exercise for a node. Returns a validated exercise or null.
- * Two attempts, like feedGen's question generation — a small model's first shot
- * at a strict schema often misses one field.
+ * Two attempts: a small model's first shot at a strict schema often misses a
+ * field.
  *
- * The reference solution is AUDITED before the exercise is kept, by the same
- * pass that audits an open question's model answer (`verifyQuestion`,
- * short-answer mode: every number recomputed, the answer checked against its
- * own task). It is what the learner's handwritten work is graded against and
- * what the no-vision path hands them to mark themselves by, so a wrong one
- * fails every correct learner. Disputed on
- * both attempts means no exercise — a topic without paper practice still
- * teaches. An auditor that cannot answer keeps it, so a flaky model still
- * leaves paper practice, but STAMPED unverified (server/questionTrust.js):
- * marked work on it writes no evidence (`exerciseIsProof`) unless the feed's
- * background chain got a confirming verdict from a later audit before the
- * mark (a mark consumes the card, so an earlier one stays uncounted).
+ * The reference solution is AUDITED before the exercise is kept
+ * (`verifyQuestion`, short-answer mode). A wrong one fails every correct
+ * learner, and it is what the no-vision path hands them to self-mark by.
+ * Disputed on both attempts means no exercise. An auditor that cannot answer
+ * keeps it STAMPED unverified (server/questionTrust.js): marked work on it
+ * writes no evidence (`exerciseIsProof`) unless the feed's background chain got
+ * a confirming verdict before the mark (a mark consumes the card, so an earlier
+ * one stays uncounted).
  */
 export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFault = null } = {}) {
     const { text: context, manifest } = nodeContext(nodeId, { call: 'paper.write', lessons: true });
@@ -275,23 +229,13 @@ export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFa
     return null;
 }
 
-// ---------------------------------------------------------------------------
-// Stage A — the image becomes words
-// ---------------------------------------------------------------------------
-
-// ONE prompt, both modes. Separate *transcribe* and *describe* prompts would
-// split a capability the model does not have split: a vision model reads and
-// sees in the same pass, and asking it for only one half makes it blind, not any
-// limit of its own. Real pages are both halves at once: a standing-waves
-// attempt is lines of algebra AND the diagram that some of its marks are for,
-// and a transcriber, told to transcribe, writes
-// "[diagram: standing wave pattern with 3 antinodes]" and throws the marked
-// content away one stage before the marker can credit it.
+// ONE prompt, both modes: a vision model reads and sees in the same pass, and a
+// transcribe-only prompt makes it drop what marks are for (a diagram becomes
+// "[diagram: …]").
 //
-// The contract this prompt owes stage B is EXHAUSTIVENESS, not brevity: the
-// marker treats what this says as its own sight of the page, so an unmentioned
-// label is indistinguishable from an absent one. That is why the drawing clause
-// demands every label and its referent rather than a tidy summary.
+// The contract owed to the marker is EXHAUSTIVENESS, not brevity: the marker
+// treats this report as its own sight of the page, so an unmentioned label is
+// indistinguishable from an absent one.
 const READ_PAGE_PROMPT =
     'You are the marker\'s eyes. You are looking at a photograph of a learner\'s handwritten work — writing, drawings, or both — and your report is the ONLY thing the marker will ever see of this page. Whatever you leave out cannot be credited to them.\n' +
     'Report the page in reading order as GitHub-flavoured Markdown, keeping every question or part label (1, 2, a, b, i, ii, ①) exactly where it sits on the page, so the marker can tell which working answers which part.\n' +
@@ -302,24 +246,18 @@ const READ_PAGE_PROMPT =
     'If the page carries no work at all, reply with exactly: BLANK PAGE\n' +
     'Output ONLY the report — no preamble, no commentary.';
 
-// Phrases a model emits when it cannot actually see the image. A text-only model
-// behind an OpenAI-compatible endpoint usually either says something like this
-// or invents a page wholesale; this catches the honest half. The dishonest half
-// is what `decidePaperVision`'s verified-only default is for.
+// Phrases a model emits when it cannot see the image. A text-only model behind an
+// OpenAI-compatible endpoint either says this or invents a page; this catches the
+// honest half (`decidePaperVision`'s verified-only default covers the rest).
 //
-// This guard is the difference between "bad photo, nothing recorded" and "a
-// fabricated grade written into mastery evidence", so it must not be
-// English-only. A model refuses in whatever language it was prompted in, and
-// the exercise brief it is handed is in the project's language — so an
-// English-only pattern silently fails open for every non-English learner, which
-// is the exact failure the whole two-stage split exists to prevent.
+// This guard separates "bad photo, nothing recorded" from "a fabricated grade in
+// mastery evidence", so it is not English-only: a model refuses in the language
+// it was prompted in, which is the project's.
 //
-// The same patterns also run over a learner's own transcribed page, so a verb
-// alone ("я не могу", "I don't see") is never enough: it is how a worked answer
-// starts ("я не могу сократить дробь", "I don't see why the terms cancel"). The
-// English, Ukrainian and Russian ones name the image they cannot see, directly
-// ("I can't see the picture") or after up to four words of the same sentence
-// ("I can't see anything in the image", "Я не бачу нічого на зображенні").
+// The patterns also run over a learner's own transcribed page, so a verb alone
+// ("я не могу", "I don't see") is never enough: it starts worked answers too. The
+// English, Ukrainian and Russian ones name the image they cannot see, directly or
+// after up to four words of the same sentence.
 const NO_IMAGE_PATTERNS = [
     // English
     /\b(?:(?:i (?:can(?:not|['’]t)|do not|don['’]t)|i(?: am|['’]m) unable to|unable to) (?:see|view|access|process|read|open|analy[sz]e|make out)\s+(?:(?:[a-z'’]+\s+){0,4}?(?:in|on|from|of)\s+)?(?:(?:the|any|this|that|an?|your|attached|uploaded)\s+)*(?:image|photo|picture|page|attachment|file|scan|handwriting)s?\b(?!\s+(?:number|name|size))|no image (?:was )?(?:provided|attached|found)|as an ai(?: language)? model|i don['’]t have the ability to (?:see|view))/i,
@@ -349,8 +287,9 @@ function looksLikeNoImage(text) {
     return NO_IMAGE_PATTERNS.some(re => re.test(text));
 }
 
-/** Exported so the fabrication guard can be tested without a model call — it is
- *  the difference between "retake the photo" and a grade invented from nothing. */
+/**
+ * Exported so the fabrication guard can be tested without a model call.
+ */
 export function isUnreadable(text) {
     const t = String(text || '').trim();
     return t.length < 12 || isBlankOrRefusal(t);
@@ -363,20 +302,15 @@ function isBlankOrRefusal(t) {
 
 /**
  * Read a photographed page into words. Throws on transport/model failure so the
- * caller can distinguish "the model broke" from "the page was blank".
+ * caller can tell a broken model from a blank page.
  *
- * Takes no `mode`: that still shapes the SCAN (threshold vs levels) and the
- * marker's framing, but it no longer decides which half of the page the reader
- * is allowed to see, so the reader has no use for it.
+ * Takes no `mode`: it shapes the scan and the marker's framing, not what the
+ * reader may see.
  */
 export async function readSheet(imageBuffer, { signal, model, mime = 'image/jpeg' } = {}) {
     const text = await transcribeImageToText(imageBuffer, { signal, model, prompt: READ_PAGE_PROMPT, mime, timeout: 180000, callId: 'paper.read' });
     return String(text || '').trim();
 }
-
-// ---------------------------------------------------------------------------
-// Marking — the model that sees the page is the model that marks it
-// ---------------------------------------------------------------------------
 
 function normalizeGrade(raw, exercise) {
     if (!raw || typeof raw !== 'object') return null;
@@ -402,18 +336,15 @@ function normalizeGrade(raw, exercise) {
         };
     });
 
-    // The score is COUNTED here, never taken from the model. Asking a model to
-    // total its own marks invites exactly the hand-computed-arithmetic failure
-    // the visuals pipeline already bans.
+    // The score is counted here, never taken from the model's own arithmetic.
     const total = results.reduce((sum, r) => sum + r.weight, 0);
     const score = results.reduce((sum, r) => sum + (r.met ? r.weight : 0), 0);
 
     return {
         readable: raw.readable !== false,
         // Present on the one-pass path, absent when marking pre-read words. It is
-        // multi-paragraph markdown arriving inside JSON, so it needs the same
-        // newline restoration as the prose fields — the shared LaTeX escaper turns
-        // every line break into a literal \n on the way in.
+        // multi-paragraph markdown inside JSON, so it needs the same newline
+        // restoration as the prose fields.
         transcription: restoreProseNewlines(raw.transcription).trim(),
         results,
         score,
@@ -424,14 +355,10 @@ function normalizeGrade(raw, exercise) {
 }
 
 /**
- * Read and mark the page in ONE pass: the photo goes to the model that rules on
- * the rubric, so nothing about the page has to survive being turned into prose
- * first. Returns `{ grade, raw }` — `grade` is null when the model answered with
- * something that is not a usable object, and `raw` is its last reply so the
- * caller can tell a refusal ("I can't see an image") from a malformed grade.
- *
- * Throws only on transport/model failure, so "the model broke" stays
- * distinguishable from "the page was blank".
+ * Read and mark the page in ONE pass. Returns `{ grade, raw }`: `grade` is null
+ * when the model's answer is not a usable object, and `raw` is its last reply so
+ * the caller can tell a refusal from a malformed grade. Throws only on
+ * transport/model failure.
  */
 export async function gradePage(exercise, imageBuffer, { signal, model, mime = 'image/jpeg', lang = null } = {}) {
     const prompt = AI_PROMPTS.paper_grade_visual(exercise, exercise.mode === 'photo', { lang });
@@ -470,21 +397,13 @@ export async function gradeTranscription(exercise, transcription, { signal, lang
     return null;
 }
 
-// ---------------------------------------------------------------------------
-// Orchestration
-// ---------------------------------------------------------------------------
-
 /**
  * Full submit path: store the processed image, read it, mark it, record the
- * evidence.
- *
- * Returns { status, ... }:
- *   'graded'     — a real grade; BKT evidence written under evidence_type 'paper'
- *   'unreadable' — the page could not be read; NOTHING is recorded, and the
- *                  learner is asked to retake rather than handed a fabricated 0.
- *                  A bad photo is not a wrong answer, and recording it as one
- *                  would poison the mastery estimate over a lighting problem.
- *   'no_vision'  — no trustworthy vision model; the card self-marks instead.
+ * evidence. Returns { status, ... }:
+ *   'graded'     a real grade; evidence written under evidence_type 'paper'
+ *   'unreadable' nothing is recorded and the learner retakes: a bad photo is not a
+ *   wrong answer, and recording it would poison the mastery estimate
+ *   'no_vision'  no trustworthy vision model; the card self-marks
  */
 /** A mark's verdict: right with every point met, partly with some, wrong with none. */
 const paperVerdict = (score, total) => verdictOf({ correct: total > 0 && score >= total ? true : score > 0 ? null : false, partial: score > 0 && score < total });
@@ -507,9 +426,8 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
         return { status: 'no_vision', reason: 'No verified vision model — mark your own work against the solution.' };
     }
 
-    // Store the PROCESSED image before grading: if the model call fails, the
-    // learner's photo is still on disk and the attempt is retryable without
-    // making them re-shoot the page.
+    // Store the PROCESSED image before grading, so a failed model call leaves
+    // the attempt retryable without a re-shoot.
     const { hash } = vaultStorage.put(imageBuffer);
 
     // The transcription follows the page; the feedback is read by the learner, so
@@ -537,11 +455,9 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
         return { status: 'error', imageHash: hash, ...keyed('Could not read the photo: {{why}}', { why: publicMessage(err) }) };
     }
 
-    // One pass asks a model to see, read, judge and emit JSON at once. That is a
-    // heavier ask than either half alone, and this app still has to run on a
-    // 9-14B local model — so when the single call comes back unusable, split the
-    // work rather than failing the attempt. Never the default: the split is what
-    // costs marks, and it is only reached once the direct route has failed twice.
+    // One pass asks a model to see, read, judge and emit JSON at once, a heavy ask
+    // for a 9-14B local model. When it comes back unusable, split the work instead
+    // of failing. Never the default: the split costs marks.
     if (!grade) {
         try {
             transcription = await readSheet(imageBuffer, { signal, model });
@@ -634,15 +550,12 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
 }
 
 /**
- * The no-vision path: the learner reads the reference solution and marks their
- * own work. Recorded honestly as `graded_by: 'self'` so a later look at the
- * history can tell a machine grade from a self-assessment — but it still feeds
- * BKT, because a learner who has just compared their working line-by-line
- * against a full worked solution has genuinely learned something, and refusing
- * to record it would make the whole feature worthless without a vision model.
- * The exception is an exercise whose reference solution no auditor confirmed:
- * the learner marked against an unchecked answer, so the attempt is kept and
- * writes no evidence, like a vision mark on the same exercise.
+ * The no-vision path: the learner marks their own work against the reference
+ * solution. Recorded as `graded_by: 'self'` so history tells a machine grade
+ * from a self-assessment, but it still feeds BKT: comparing working line by
+ * line against a worked solution is real learning. Exception: an exercise whose
+ * reference no auditor confirmed keeps the attempt and writes no evidence, like
+ * a vision mark.
  */
 export function recordSelfGrade({ nodeId, feedItemId = null, exercise, metCount, timing = null }) {
     const rubric = exercise.rubric || [];

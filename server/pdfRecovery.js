@@ -1,21 +1,16 @@
 // server/pdfRecovery.js — recover math/formulas that a PDF's text layer drops.
 //
-// Why this exists: Word/LaTeX-exported PDFs (e.g. a maths exam bank)
-// embed every equation in a subsetted font (ABCDEE+Cambria/Calibri) that carries
-// NO ToUnicode CMap and uses a custom glyph encoding. pdf.js decodes the standard
-// parentheses/digits but emits an EMPTY STRING for each math glyph, so
-// "x(t) = 1 − t²" comes out of the vault as "( )". Nothing at the text layer can
-// recover it (verified: supplying pdf.js the standard fonts + cmaps changes
-// nothing — the mapping simply isn't in the file). The glyphs exist only as
-// *shapes*, so the only way back to text is to re-read the RENDERED page.
+// Word/LaTeX-exported PDFs embed equations in subsetted fonts with NO ToUnicode
+// CMap and a custom glyph encoding. pdf.js emits an EMPTY STRING for each math
+// glyph, so "x(t) = 1 − t²" comes out as "( )". The mapping is not in the file, so
+// the only way back is to re-read the RENDERED page.
 //
-// Strategy (chosen by the user): vision-model transcription is primary (produces
-// clean Markdown + LaTeX the app already renders via KaTeX), tesseract OCR is the
-// offline fallback (recovers structure, mangles some notation), and the original
-// text layer is kept as the last resort. Detection is cheap and runs at upload
+// Strategy: vision-model transcription is primary (Markdown + LaTeX the app
+// renders via KaTeX), tesseract OCR is the offline fallback, and the original text
+// layer is the last resort. Detection is cheap and runs at upload
 // (dropped-glyph-width ratio per page); the expensive re-read runs in the
-// background on its OWN serial chain — like embeddings.js / feedGen.js, NEVER
-// through the tasks FIFO — and yields to interactive model work before each call.
+// background on its OWN serial chain, like embeddings.js / feedGen.js, NEVER
+// through the tasks FIFO, and yields to interactive model work before each call.
 
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -52,8 +47,6 @@ function pdfjsAssetDir(sub) {
         return pathToFileURL(path.join(path.dirname(pkg), sub) + path.sep).href;
     } catch { return undefined; }
 }
-
-// ---- detection + per-page text extraction -----------------------------------
 
 // A page is "degraded" when this fraction of its positive-width glyph runs
 // produced no character. Clean prose scores ~0; the affected exam pages score
@@ -122,8 +115,6 @@ export async function analyzePdfPages(buffer) {
     return { numPages, pages, degradedPages, degraded: degradedPages.length > 0 };
 }
 
-// ---- page rendering ---------------------------------------------------------
-
 let _canvas = null;
 async function getCanvasFactory() {
     if (!_canvas) _canvas = await import('@napi-rs/canvas');
@@ -152,43 +143,33 @@ async function renderPageToPng(doc, pageNum, scale = 3) {
     }
 }
 
-// ---- tesseract OCR fallback -------------------------------------------------
-
-// One shared worker, created on first use and torn down when recovery goes idle
-// (loading the eng model costs ~1s off the local copy described below).
+// One shared worker, created on first use and torn down when recovery goes idle.
 //
-// The decompressed model is cached where `server/paths.js` says the vault is,
-// never beside the source: built from `__dirname` it ignored DATA_DIR *and*
-// VAULT_ROOT, so a packaged install wrote into the application folder — the
-// unwritable-directory case paths.js exists to prevent — and every process on
-// one machine shared one cache directory.
+// The decompressed model is cached under the vault root from `server/paths.js`,
+// never beside the source: a path built from `__dirname` ignores DATA_DIR and
+// VAULT_ROOT, writes into an unwritable folder in a packaged install, and shares
+// one cache between processes.
 let _ocrWorker = null;
 let _ocrIdleTimer = null;
 const OCR_DATA_DIR = path.join(dataPaths().vaultRoot, 'ocr-data');
 
-/** Where the OCR model cache went, so `tenancy-gates.mjs` can read the value
- *  this module actually uses rather than recompute one that would agree with
- *  paths.js however this line was written. */
+/**
+ * Where the OCR model cache lives, so `tenancy-gates.mjs` reads the value this
+ * module actually uses.
+ */
 export const ocrDataDir = () => OCR_DATA_DIR;
 
 /**
  * The English model, INSIDE the install (`@tesseract.js-data/eng`).
  *
  * Left unset, `langPath` defaults to `cdn.jsdelivr.net` and tesseract.js
- * downloads `eng.traineddata.gz` on the first OCR — an outbound connection
- * SECURITY.md does not list, made by the one recovery mode whose own label in
- * Settings says "Fully offline", and made by tesseract's own fetch rather than
- * through `netSafety.js`. It is also the mode a reader picks *because* the
- * machine has no network. Shipping the file is what makes that label true.
+ * downloads the model on first OCR: an outbound connection SECURITY.md does not
+ * list, made by tesseract's own fetch rather than through `netSafety.js`, in the
+ * mode labelled "Fully offline". There is deliberately NO CDN fallback; a
+ * missing model is a broken install and says so.
  *
- * There is deliberately NO CDN fallback: a fallback is the outbound connection,
- * and it would fire exactly where it is least wanted. A missing model is a
- * broken install and says so.
- *
- * The folder name is tesseract.js's own: `createWorker('eng', 1, …)` is
- * OEM.LSTM_ONLY, for which it reads the `4.0.0_best_int` build (2.9 MB) rather
- * than the legacy-carrying `4.0.0` (10.9 MB). Keep the two in step if the oem
- * argument ever changes.
+ * `createWorker('eng', 1, …)` is OEM.LSTM_ONLY, for which tesseract.js reads the
+ * `4.0.0_best_int` folder. Keep the two in step if the oem argument changes.
  */
 function ocrLangPath() {
     let pkgDir;
@@ -231,27 +212,21 @@ async function ocrPage(png) {
     return (data?.text || '').trim();
 }
 
-// ---- background orchestration ----------------------------------------------
-
 const RECOVERY_MODE_SETTING = 'pdf_math_recovery'; // 'auto' (default) | 'off'
 function recoveryEnabled() {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(RECOVERY_MODE_SETTING);
     return (row?.value ?? 'auto') !== 'off';
 }
 
-// Whether to use a vision model for recovery. The danger case is an OpenAI-
-// compatible endpoint (llama-swap/llama.cpp): there's no capability probe, and a
-// TEXT-only model there often doesn't reject an image — it silently ignores it
-// and hallucinates a "transcription", which would be worse than OCR and get
-// mislabelled 'vision'. So 'auto' (default) only trusts vision when we can VERIFY
-// it (Ollama's capability list); on an OpenAI endpoint it falls back to OCR
-// unless the user explicitly sets 'always' (they know their endpoint serves a
-// vision model). 'never' = OCR only.
-//   returns the effective flag for transcribeImageToText: 'yes' | 'no'
+// Whether to use a vision model for recovery. On an OpenAI-compatible endpoint
+// there is no capability probe, and a text-only model often silently ignores an
+// image and hallucinates a "transcription", worse than OCR and mislabelled
+// 'vision'. So 'auto' trusts vision only when it can be VERIFIED (Ollama's
+// capability list); otherwise OCR, unless the user sets 'always'. 'never' = OCR
+// only.
 const VISION_MODE_SETTING = 'pdf_recovery_vision'; // 'auto' (default) | 'always' | 'never'
-// A dedicated vision model for recovery, so chat can stay on a text-only model
-// (e.g. minimax) while pages are transcribed by a vision model on the SAME
-// provider (e.g. gemma…-cloud). Empty = use the chat model.
+// A dedicated vision model for recovery, so chat can stay on a text-only model.
+// Empty = use the chat model.
 const VISION_MODEL_SETTING = 'pdf_recovery_vision_model';
 function getRecoveryVisionModel() {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(VISION_MODEL_SETTING);
@@ -259,9 +234,8 @@ function getRecoveryVisionModel() {
     return configured || getAISettings().model;
 }
 
-// Returns { use: 'yes'|'no', model } — the effective vision decision AND which
-// model to transcribe with. Capability is probed on the VISION model (not chat),
-// so 'auto' can enable vision purely because the recovery model supports images.
+// Returns { use: 'yes'|'no', model }: the vision decision and the model to
+// transcribe with. Capability is probed on the vision model, not chat.
 async function decideVision() {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(VISION_MODE_SETTING);
     const mode = row?.value ?? 'auto';
@@ -273,9 +247,8 @@ async function decideVision() {
     // 'always' = the user takes responsibility (they know their endpoint/model
     // serves images) — force it, don't second-guess the probe.
     if (mode === 'always') return { use: 'yes', model };
-    // 'auto' = only when we can VERIFY the model handles images (Ollama's
-    // capability list). An OpenAI-compatible 'maybe' is unknowable, and a
-    // text-only model there would hallucinate, so it falls back to OCR.
+    // 'auto': only when VERIFIED. An OpenAI-compatible 'maybe' is unknowable,
+    // so it falls back to OCR.
     const cap = await visionAvailability(model, head); // 'yes' | 'no' | 'maybe'
     return { use: cap === 'yes' ? 'yes' : 'no', model };
 }
@@ -303,10 +276,9 @@ async function waitForModelIdle(maxWaitMs = 5 * 60000) {
 
 let recoveryChain = Promise.resolve();
 
-// Public: queue a document for background math recovery. Idempotent-ish — the
-// serial chain runs one document at a time. `force` bypasses the settings gate
-// and the "already recovered" guard (used by the manual re-run endpoint).
-// How many runs of each file are queued or running.
+// Runs queued or running per file. `queueRecovery` runs one document at a time;
+// `force` bypasses the settings gate and the "already recovered" guard (the
+// manual re-run endpoint).
 const onChain = new Map();
 
 export function queueRecovery(documentId, { force = false } = {}) {
@@ -322,12 +294,10 @@ export function queueRecovery(documentId, { force = false } = {}) {
         });
 }
 
-// The recovery queue lives in memory, so a restart (e.g. after a rebuild) orphans
-// any doc left mid-flight: its DB `recovery_status` stays 'running'/'pending' but
-// nothing drives it — the badge spins forever. Called once at startup to resume:
-// interrupted 'running' rows are reset to 'pending' and everything pending is
-// re-queued. If recovery is switched off, the orphaned badges are just cleared so
-// they don't sit stuck. Mirrors feedGen.startupKick / the embeddings resume.
+// The queue is in memory, so a restart orphans any document left mid-flight
+// (status 'running' or 'pending', nothing driving it). Called once at startup:
+// interrupted 'running' rows reset to 'pending' and everything pending is
+// re-queued. If recovery is off, the orphaned badges are cleared.
 export function resumePendingRecovery() {
     let rows;
     try {
@@ -335,8 +305,7 @@ export function resumePendingRecovery() {
             db.prepare("UPDATE documents SET recovery_status = NULL WHERE recovery_status IN ('pending', 'running')").run();
             return;
         }
-        // An interrupted 'running' is just an un-started 'pending' now, a
-        // deleted file's too, so its Restore finds it waiting.
+        // An interrupted 'running' is an un-started 'pending'.
         db.prepare("UPDATE documents SET recovery_status = 'pending' WHERE recovery_status = 'running'").run();
         // A file of a deleted course or topic waits, pending, for its Restore.
         rows = db.prepare("SELECT id FROM live_documents documents WHERE recovery_status = 'pending'").all();
@@ -423,9 +392,7 @@ async function runRecovery(documentId, { force }) {
             cMapPacked: true,
         }).promise;
 
-        // Decide vision use once (verified via Ollama capability probe on the
-        // dedicated recovery model; on an OpenAI-compatible endpoint only when the
-        // user opted in — see decideVision).
+        // Decide vision use once (see decideVision).
         const { use: visionUse, model: visionModel } = await decideVision();
         let vision = visionUse; // 'yes' | 'no'
 

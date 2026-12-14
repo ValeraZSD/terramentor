@@ -1,22 +1,13 @@
 // server/softDelete.js — deleting a course, topic, card, question bank or link.
-//
-// A delete marks the row instead of removing it: `deleted_at` says when,
-// `deleted_by` says why (database.js, the soft-delete migration). The row keeps
-// its uuid, so another copy of the library can learn of the delete, and its
-// history (reviews, answers, evidence) keeps its parent, so Restore brings the
-// topic back with everything that was studied in it.
-//
-// Every read in the app goes through the `live_<table>` views, which skip
-// deleted rows. This module writes the marks, lists and restores deleted rows,
-// and is the one place that removes a row for good (one listed row, or Empty);
-// any other module that reads a deleted row says so on the line
-// (`/* with deleted */`), and tools/soft-delete-gates.mjs holds both rules.
-//
-// A delete reaches down, never up: a course takes its topics, a topic its
-// subtopics, and both the cards, question banks and links under them. Each row
-// taken along is marked with the row that took it ('nodes:<uuid>'), so Restore
-// brings back exactly those, and never a row the learner had deleted on its own
-// before (that one keeps its own mark and its own place in Recently deleted).
+// A delete marks the row (`deleted_at`, `deleted_by`) instead of removing it, so
+// the row keeps its uuid and its history keeps its parent.
+// Reads go through the `live_<table>` views, which skip deleted rows. This
+// module is the one place that writes marks, lists and restores deleted rows,
+// and removes a row for good. Any other module that reads a deleted row says so
+// with `/* with deleted */` (tools/soft-delete-gates.mjs holds both rules).
+// A delete reaches down, never up. Each row taken along is marked with the row
+// that took it ('nodes:<uuid>'), so Restore brings back exactly those, never a
+// row the learner deleted on its own earlier.
 
 import { randomUUID } from 'node:crypto';
 import db, { NOW_ISO } from './database.js';
@@ -29,8 +20,7 @@ import { stampUnstampedLessons } from './topicSource.js';
 
 export { CONTENT_TABLES };
 
-// Every statement here is prepared once: a list of a few hundred deleted rows
-// would otherwise prepare the same few statements per row.
+// Statements are prepared once and reused across rows.
 const statements = new Map();
 const prep = (sql) => {
     let st = statements.get(sql);
@@ -152,15 +142,12 @@ export function revive(table, ids) {
 }
 
 /**
- * Give a uuid back when a file brings back a row that is deleted here (a course
- * deleted and imported again, a topic an update dropped and a later edition
- * adds again): the deleted row takes a new uuid, and the rows it took along are
- * marked with it, so the row written next keeps the file's identity and the
- * deleted one stays where it was, in Recently deleted or among the app's.
- * Only a row whose whole course is deleted, or one the app withdrew (an update
- * removed it, or its undo took an added row back), gives its uuid up: a row
- * the learner deleted inside a live course keeps it, since a second copy of a
- * live course is a new course and that delete is still news to another copy.
+ * Give a uuid back when a file brings back a row that is deleted here: the
+ * deleted row takes a new uuid, and the rows it took along are re-marked with
+ * it, so the row written next keeps the file's identity.
+ * Only a row whose whole course is deleted, or one the app withdrew, gives its
+ * uuid up. A row the learner deleted inside a live course keeps it, since that
+ * delete is still news to another copy.
  */
 export function releaseUuid(table, uuid) {
     if (!isContentTable(table)) throw new Error(`No soft delete for ${table}`);
@@ -272,8 +259,6 @@ export function emptyDeleted({ upTo = null } = {}) {
     }
     return n;
 }
-
-// ---- schedule events ----------------------------------------------------------
 
 const SCHEDULE_FIELDS = ['next_review', 'last_reviewed', 'stability', 'stability_fast', 'fsrs_difficulty', 'state',
     'lapses', 'learning_steps', 'review_count', 'ease_factor', 'last_interval'];

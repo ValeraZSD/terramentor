@@ -1,18 +1,10 @@
-// The AI tasks a person started, on disk while they run.
+// The AI tasks a person started, kept on disk while they run.
 //
-// The queue lives in memory (server/tasks.js), so a process that ends in the
-// middle of a task (an update's restart, a crash, a closed laptop) used to
-// take every trace of it along: the learner came back to an empty dock and no
-// word about the course or the answer they had been waiting on. Each task a
-// person started is written here when it is created and removed when it
-// settles; one still here when the app starts was running (or waiting) when
-// the last process ended, and is shown as stopped until it is dismissed.
-//
-// What is kept is what the dock and the record already show (kind, label,
-// project, origin) plus the task's public meta, which is what a screen reads
-// to try it again (the assistant panel's Try again reads the question and the
-// conversation from it). Nothing here resumes a task: what it needs to run
-// lived in the process that ended.
+// Each is written when created and removed when it settles; one still here at
+// start was running or queued when the last process ended, and is shown as
+// stopped until dismissed. Kept: kind, label, project, origin and the task's
+// public meta (which a screen reads to try it again). Nothing here resumes a
+// task.
 
 import db, { NOW_ISO } from './database.js';
 import { questionHash } from '../src/utils/questionHash.ts';
@@ -35,13 +27,11 @@ const HEAD_ROOM = 1_300;
 
 /**
  * The meta as kept: whole when it fits, else its smallest fields up to the
- * limit. A long question then costs the record its text, never the
- * conversation it belongs to; the text is never cut, because a retry is
- * matched to its stored question by the exact words (server/chatTurn.js).
- * What stays of it is its first characters, its length and a hash of the
- * whole text (`messageHead`, `messageLength`, `messageHash`, from
- * src/utils/questionHash.ts), which the assistant panel matches against the
- * conversation's unanswered last row to find the words.
+ * limit. A long question's text is never cut, because a retry is matched to its
+ * stored question by the exact words (server/chatTurn.js). The record keeps its
+ * first characters, length and a hash (`messageHead`, `messageLength`,
+ * `messageHash`, from src/utils/questionHash.ts), which the assistant panel
+ * matches against the conversation's unanswered last row.
  */
 function keptMeta(meta) {
     const whole = json(meta);
@@ -105,10 +95,9 @@ const dropStmt = db.prepare('DELETE FROM ai_tasks WHERE id = ?');
 const interruptedStmt = db.prepare("SELECT * FROM ai_tasks WHERE status = 'interrupted' ORDER BY created_at");
 
 /**
- * Where a stopped task's record leads. A course creation is started from the
- * projects page, and the record of a live one opens its run screen there; once
- * the process that ran it is gone there is no run screen, and the course itself
- * (where Continue creating is offered) is the place to go back to.
+ * Where a stopped task's record leads. A live course creation opens its run
+ * screen on the projects page; once its process is gone, the course itself
+ * (where Continue creating is offered) is the place.
  */
 function originOf(row) {
     const origin = parse(row.origin);

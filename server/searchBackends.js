@@ -28,24 +28,22 @@ import { readCappedJson } from './httpBody.js';
 import { userAgent } from './version.js';
 
 /**
- * How much of one engine's answer is read. Jina's full pages run to some
- * hundreds of kilobytes for a handful of results; four megabytes is not an
- * answer to a search, and is refused rather than parsed (httpBody.js).
+ * How much of one engine's answer is read. A larger one is refused rather than
+ * parsed (httpBody.js).
  */
 const RESPONSE_BYTES = 4 * 1024 * 1024;
 
 /**
- * Text kept per result when the search response already carries it.
- * Mirrors webContext.js's PAGE_CHARS and for the same reason: a local model's
- * context is the binding constraint. Jina returns full extracted pages
- * (kilobytes); without this cap one Jina result outweighs everything else
- * the turn reads.
+ * Text kept per result when the search response already carries it. Mirrors
+ * webContext.js's PAGE_CHARS: a local model's context is the binding
+ * constraint, and Jina returns full pages.
  */
 const MAX_TEXT_CHARS = 1500;
 
-/** A result shorter than this is a sentence, not a reading — the page fetch
- * would still add something, so it is not skipped. Tavily's query-relevant
- * chunks run 200–800 characters, so a healthy chunk clears it. */
+/**
+ * A result shorter than this is a sentence, not a reading: the page fetch would
+ * still add something, so it is not skipped.
+ */
 const TEXT_READY_MIN = 200;
 
 /** The three backends, and the name each key is kept under. */
@@ -128,8 +126,8 @@ export function jinaParse(data) {
     const out = [];
     for (const r of (Array.isArray(data?.data) ? data.data : [])) {
         if (!r?.url) continue;
-        // Jina returns the full extracted page; keep a reading-sized slice of
-        // it rather than the whole document (see MAX_TEXT_CHARS above).
+        // Jina returns the full page; keep a reading-sized slice
+        // (MAX_TEXT_CHARS).
         const content = String(r.content || '').trim().slice(0, MAX_TEXT_CHARS);
         out.push({
             title: String(r.title || r.url).trim() || 'Untitled',
@@ -141,17 +139,13 @@ export function jinaParse(data) {
     return out;
 }
 
-// ── The searches ────────────────────────────────────────────────────────────
+// The searches. Each follows the ddgSearch contract that webSearch's fan-out is
+// written against: not configured → [] (a settled zero); configured but refused
+// (401, 429, a dead network) → THROW, so the turn reads as "the search failed",
+// never "no results".
 //
-// Each follows the ddgSearch contract, which webSearch's fan-out is written
-// against: not configured → [] (a settled zero, like an unconfigured
-// SearXNG); configured but refused (401, 429, a dead network) → THROW, so the
-// turn reads as "the search failed", never as "no results".
-//
-// Requests go through safeFetch, the same vetting every other outbound call
-// takes: private and loopback resolved addresses refused, every redirect
-// re-checked. These are fixed public hosts, so the vetting is cheap and the
-// promise in SECURITY.md stays one sentence.
+// Requests go through safeFetch: private and loopback addresses refused, every
+// redirect re-checked.
 
 /** Brave's base plan is 1 request per second — a queue, not a hope. */
 const braveQueue = makeThrottledQueue(1100);
@@ -259,20 +253,19 @@ export async function jinaSearch(query, maxResults = 4) {
     }
 }
 
-// ── Is this key any good? ────────────────────────────────────────────────────
-
-/** What a test asks for. Any query costs the same one request, so it is a word
- *  with results everywhere rather than anything about the learner. */
+/**
+ * A word with results everywhere, nothing about the learner.
+ */
 const TEST_QUERY = 'encyclopedia';
 
 /**
- * Whether a saved key actually works — the only honest way to know is to ask
- * the service, so this spends ONE real search against the learner's quota.
- * Nothing calls it on a timer or on page load for that reason: Settings tests
- * a key at the moment one is saved, and again when the Test button is pressed.
+ * Whether a saved key works. The only way to know is to ask the service, so
+ * this spends ONE real search of the learner's quota. Nothing calls it on a
+ * timer or page load: Settings tests a key when it is saved and on the Test
+ * button.
  *
- * `configured: false` is not a failure — a backend with no key has nothing to
- * be wrong yet, which is a different thing to say than "not connected".
+ * `configured: false` is not a failure: a backend with no key has nothing wrong
+ * yet.
  */
 export async function testSearchBackend(provider) {
     const searches = { tavily: tavilySearch, brave: braveSearch, jina: jinaSearch };

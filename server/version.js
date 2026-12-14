@@ -1,37 +1,16 @@
-// Who am I, and is there a newer one? — the app's own identity, and the one
-// optional outbound call in the whole product.
+// The app's own identity, and the one optional outbound call in the product.
 //
-// Two separate jobs live here because they share the same question.
+// IDENTITY: the version comes from package.json; the commit from `.git` (read
+// directly, no git binary) or the GIT_SHA build argument in a container.
 //
-// IDENTITY. A bug report that says "latest" can mean a three-week-old clone or
-// this morning's pull, and an update check has nothing to compare against
-// without a version of its own. The version
-// comes from package.json; the commit comes from `.git` (read directly, so no
-// git binary is needed) or, in a container where there is no `.git`, from the
-// GIT_SHA build argument the release workflow passes in.
+// UPDATE CHECK: SECURITY.md promises that an idle app makes no connections. So
+// the manual check is a button; the automatic check is opt-in and ships off
+// (updatePoll.js); the server checks once and caches, not each page load; it
+// reads GitHub's public releases API only, never an endpoint of ours.
 //
-// UPDATE CHECK. SECURITY.md makes a falsifiable promise — start the app, sit
-// idle, capture the traffic, see nothing. That promise is why this is built the
-// way it is:
-//   * The manual check is a BUTTON. A press is not a ping, and an idle app that
-//     is never pressed still makes zero connections, so the published
-//     verification procedure stays true word for word.
-//   * The automatic check is OPT-IN and ships OFF. Turning it on is the user
-//     accepting one small outbound call every few hours (updatePoll.js), and
-//     SECURITY.md names the schedule.
-//   * The check is done by the SERVER, once, cached — not by each page load.
-//     Otherwise a phone, a laptop and three open tabs are four calls for one
-//     answer, and the count a packet capture shows would depend on how many
-//     devices happened to be awake.
-//   * It reads GitHub's public releases API and nothing else. No endpoint of
-//     ours, so there is no server anywhere that learns an install exists.
-//
-// What it deliberately does NOT do is update anything. Three install shapes
-// need three different commands, and an endpoint that runs `git pull &&
-// npm install` on request is remote code execution wearing a helpful hat in an
-// app whose whole pitch is a verifiable security posture. `updateCommand()`
-// returns the right line for how THIS instance was installed, and a person runs
-// it.
+// It never updates anything: an endpoint running `git pull && npm install`
+// would be remote code execution. `updateCommand()` returns the line for this
+// install and a person runs it.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -40,9 +19,10 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..');
 
-/** Where the Corresponding Source lives. Also the update-check target, and the
- *  "Get the source code" link AGPL §13 requires. One definition: the client
- *  reads it off /api/version rather than holding a second copy that can drift. */
+/**
+ * Where the Corresponding Source lives: the update-check target and the "Get the
+ * source code" link AGPL §13 requires. The client reads it off /api/version.
+ */
 export const REPO_URL = process.env.UPDATE_REPO_URL || 'https://github.com/ValeraZSD/terramentor';
 
 /** owner/repo, derived — the releases API wants the slug, humans want the URL. */
@@ -51,10 +31,10 @@ export function repoSlug() {
     return m ? `${m[1]}/${m[2].replace(/\.git$/, '')}` : null;
 }
 
-/** The releases API. GitHub's; `UPDATE_API_URL` exists for the gates and the
- *  updater's sandbox, which stand a fake GitHub up on loopback. Like
- *  UPDATE_REPO_URL it is read from the environment only — nothing a request
- *  can set. */
+/**
+ * The releases API. UPDATE_API_URL lets the gates stand a fake GitHub up on
+ * loopback; like UPDATE_REPO_URL it is read from the environment only.
+ */
 const RELEASES_API = (process.env.UPDATE_API_URL || 'https://api.github.com').replace(/\/+$/, '');
 
 /** Where this repository's release files are downloaded from. A manifest, and
@@ -79,8 +59,6 @@ export function releaseAssetUrl(url, { downloadPrefix: prefix = downloadPrefix()
     return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && !name.includes('..') ? url : null;
 }
 
-// --- identity ---------------------------------------------------------------
-
 let cached = null;
 
 function readPackageVersion() {
@@ -92,9 +70,8 @@ function readPackageVersion() {
 }
 
 /**
- * How the server names itself to the services it calls: the app and its
- * version, nothing that tells one install from another. `detail` becomes the
- * bracketed comment after it.
+ * How the server names itself to services it calls: app and version only.
+ * `detail` becomes the bracketed comment.
  * @param {string} [detail]
  */
 export function userAgent(detail) {
@@ -103,17 +80,10 @@ export function userAgent(detail) {
 }
 
 /**
- * The commit this is running, without shelling out to git.
- *
- * A clone has `.git/HEAD`, which is either a detached SHA or a `ref:` pointing
- * at a file under `.git/refs/`. A packed repository has no such file and the
- * ref lives in `.git/packed-refs` instead, which is the case for a fresh
- * `git clone` — so a reader that only knows loose refs reports "unknown" on
- * exactly the install everyone has.
- *
- * `root` is a parameter purely so the gates can drive it against a synthetic
- * `.git`: the packed-refs branch is the one that only fires on a fresh clone,
- * i.e. never on a development machine, which is precisely why it needs a test.
+ * The running commit, without shelling out to git. HEAD is a detached SHA or a
+ * `ref:` to a loose file; a fresh clone has packed refs instead, found in
+ * `.git/packed-refs`. `root` is a parameter so the gates can drive a synthetic
+ * `.git`.
  */
 export function readGitCommit(root = repoRoot) {
     if (/^[0-9a-f]{7,40}$/i.test(process.env.GIT_SHA || '')) return process.env.GIT_SHA.toLowerCase();
@@ -139,14 +109,10 @@ export function readGitCommit(root = repoRoot) {
 }
 
 /**
- * How this instance was installed — which is the only thing that decides what
- * "update" means. The explicit launcher marker is asked FIRST, because it is
- * the one signal a human set on purpose: inside a container that happens to
- * wrap a packaged desktop copy (CI sandboxes do), the container marker would
- * otherwise misreport it and the app would offer docker update advice.
- * Docker is then detected from the container marker rather than from an env
- * var we set ourselves, so it is still right when someone runs the image by
- * hand instead of through compose.
+ * How this instance was installed, which decides what "update" means. The
+ * launcher marker is checked first: a container wrapping a packaged desktop
+ * copy would otherwise report docker. Docker is detected from the container
+ * marker, so it works when the image is run by hand.
  */
 export function deployment() {
     if (process.env.TERRAMENTOR_DESKTOP === '1') return 'desktop';
@@ -157,11 +123,9 @@ export function deployment() {
 }
 
 /**
- * The stamp `tools/build-desktop.mjs` writes into a packaged copy: which commit
- * the files came from and when, because a zip has no `.git` and "0.68.0" alone
- * does not distinguish a release build from a local build of the same tag plus
- * three commits. Absent everywhere else, and its absence is what marks a
- * checkout as a checkout.
+ * The stamp `tools/build-desktop.mjs` writes into a packaged copy: its commit
+ * and build time, since a zip has no `.git`. Absent everywhere else; its
+ * absence marks a checkout.
  */
 export function readBuildInfo(root = repoRoot) {
     try {
@@ -183,10 +147,8 @@ export function updateCommand(kind = deployment()) {
             return 'git pull && npm install && npm run build';
         default:
             // A desktop build is replaced by downloading the next one (its data
-            // lives outside the application folder, so replacing the folder is
-            // the whole update); an unpacked copy likewise. Neither has a
-            // command that would work, and printing a git one to someone with
-            // no repository is worse than printing none.
+            // lives outside the folder); an unpacked copy likewise. Neither has
+            // a working command, and a git one would mislead.
             return null;
     }
 }
@@ -211,21 +173,14 @@ export function appVersion() {
     return cached;
 }
 
-// --- version comparison ------------------------------------------------------
-
 /**
  * Compare two release versions. Returns >0 when `a` is newer.
  *
- * Deliberately small rather than a dependency, and deliberately semver-shaped:
- * numeric fields compare as numbers (so 0.10.0 beats 0.9.0 — the string compare
- * that gets this wrong is the classic), and a PRERELEASE loses to the release of
- * the same numbers, which is the whole point of tagging `0.9.0-rc.1` for the
- * fast stuff and `0.9.0` for what you would point your own phone at.
- *
- * Prerelease fields compare one dot-separated field at a time, numbers as
- * numbers (semver §11). A nightly is `1.3.0-nightly.20261008.10`, and a plain
- * string compare puts that run BELOW `.9`, so the second nightly of a day with
- * double-digit runs would never be offered to anyone.
+ * Small rather than a dependency, and semver-shaped: numeric fields compare as
+ * numbers (0.10.0 beats 0.9.0), and a prerelease loses to the release of the
+ * same numbers. Prerelease fields compare one dot-separated field at a time,
+ * numbers as numbers (semver §11): a plain string compare would put a nightly's
+ * `.10` below `.9`.
  */
 export function compareVersions(a, b) {
     const parse = (v) => {
@@ -256,20 +211,17 @@ export function compareVersions(a, b) {
     return 0;
 }
 
-// --- the check ---------------------------------------------------------------
-
-/** How long an answer stands before the automatic check asks again. Once a day
- *  missed nightlies for most of a day and, measured on a timer that does not
- *  run while the computer sleeps, a laptop could go days without asking. An
- *  unchanged answer comes back as an empty 304 (`fetchLatestRelease`). GitHub's
- *  answer carries each asset's download count, so between asks hours apart it
- *  has often changed and the full answer comes again: about 16 KB on Stable and
- *  415 KB on Nightly, measured 16 Nov 2026. */
+/**
+ * How long an answer stands before the automatic check asks again. Short enough
+ * not to miss nightlies, and a timer does not run while the computer sleeps. An
+ * unchanged answer comes back as an empty 304 (`fetchLatestRelease`).
+ */
 export const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
-/** After a failed check, the waits before the next tries; past the last one,
- *  the normal interval. A laptop's network is rarely up at boot, and a single
- *  retry left one that stayed offline ten minutes blind for a whole day. */
+/**
+ * After a failed check, the waits before the next tries; past the last, the
+ * normal interval.
+ */
 export const RETRY_DELAYS_MS = [10 * 60 * 1000, 30 * 60 * 1000, 60 * 60 * 1000];
 
 /** The scheduled check's clock: how often it looks at the wall clock to see
@@ -283,10 +235,11 @@ export const WAKE_RECHECK_MS = 60 * 60 * 1000;
 
 const FETCH_TIMEOUT_MS = 8000;
 
-/** The last full answer per URL with its ETag. The next ask sends the ETag back
- *  (If-None-Match), and GitHub answers an unchanged release list with an empty
- *  304 instead of the whole list again (about 415 KB on Nightly). In memory
- *  only: after a restart the first ask is a full one. */
+/**
+ * The last full answer per URL with its ETag. The next ask sends it back
+ * (If-None-Match) and GitHub answers an unchanged list with an empty 304. In
+ * memory only: the first ask after a restart is a full one.
+ */
 const lastBodies = new Map();
 
 /**
@@ -331,18 +284,13 @@ function onNightlyChannel(r) {
     return !r.prerelease || /-nightly\./.test(r.tag_name);
 }
 
-// --- what changed --------------------------------------------------------------
-
-/** How much of the release notes the answer keeps: the newest releases, and
- *  every line of each up to a cap no nightly has reached (the longest, 32
- *  lines, was 1.3.0-nightly.20261022.3), so the window can show them all and
- *  fold the small ones rather than cut by merge order; and at most
- *  `NOTES_TOTAL` lines over all of them, since the answer carries every
- *  language and an open page asks for it every two minutes. Measured with
- *  70-character lines in twenty languages: ~23 KB for a ten-line nightly,
- *  ~72 KB for 32 lines, so ~130 KB at the 60-line total (it was ~540 KB at
- *  six full releases of 40). A line cut by either cap is counted in `more`,
- *  small ones before big; a release past the total in `omitted`. */
+/**
+ * How much of the release notes the answer keeps: the newest NOTES_RELEASES
+ * releases, at most NOTES_ITEMS lines each and NOTES_TOTAL over all, since the
+ * answer carries every language and an open page asks every two minutes. A line
+ * cut by either cap is counted in `more`, small ones first; a release past the
+ * total in `omitted`.
+ */
 export const NOTES_RELEASES = 6;
 export const NOTES_ITEMS = 40;
 export const NOTES_TOTAL = 60;
@@ -360,9 +308,8 @@ export function plainLine(s) {
         .replace(/`([^`]+)`/g, '$1')
         .replace(/\s+/g, ' ')
         .trim();
-    // A nightly's line ends in where it came from, "(#93) (c168aee)": a pull
-    // request number and a commit, which say nothing to someone reading what
-    // their app now does.
+    // A nightly's line ends in its origin, a pull request number and a commit;
+    // they mean nothing to a reader.
     for (let prev = ''; prev !== line;) {
         prev = line;
         line = line.replace(/\s*\((?:#\d+|[0-9a-f]{7,40})\)\s*$/i, '');
@@ -371,28 +318,23 @@ export function plainLine(s) {
 }
 
 /**
- * One release's notes, as the app shows them: an optional headline and a list
- * of short lines. The body GitHub holds is written for the release page:
- * after a rule (`---`) come the download, Docker and git instructions, which
- * an app that is installing the release does not need, so only what is
- * above the rule is read.
+ * One release's notes as the app shows them: an optional headline and a list of
+ * short lines. Only what is above the first rule (`---`) is read; below it are
+ * install instructions.
  *
- *   A nightly: the "- " lines (one per merged change); the sentence about
- *     nightlies and "Changes since …" are the page's, not news.
- *   A full release: a paragraph that opens with a bold headline. The headline
- *     is kept as one; the rest is split into its sentences, so a dense
- *     paragraph reads as a list. From 1.6.0 the headline stands alone and a
- *     list of highlights follows it: then the highlights are the list, and the
- *     paragraph's sentences are counted with the rest on the release page.
+ *   A nightly: the "- " lines, one per merged change.
+ *   A full release: a paragraph opening with a bold headline, kept as the
+ *   headline; the rest is split into sentences. When the headline stands alone
+ *   with a highlights list under it, the highlights are the list and the
+ *   paragraph's sentences are counted in `more`.
  *
- * Library bumps are counted, not listed: `libraries` says how many.
+ * Library bumps are counted in `libraries`, not listed.
  *
- * A body may also carry its lines in every interface language (see
- * `notesI18nBlock`): then `local` holds, per language code, the headline and
- * the lines in that language; a line the translation marked as not news for a
- * learner (a build or test change) is left out and counted in `technical`;
- * and when the block sizes its lines, `sizes` says for each listed line
- * whether it is `big` (shown always) or `small` (folded under a count).
+ * A body may carry its lines in every interface language (`notesI18nBlock`):
+ * then `local` holds, per language code, the headline and lines; a line marked
+ * not news for a learner is left out and counted in `technical`; and when the
+ * block sizes its lines, `sizes` says per listed line `big` (always shown) or
+ * `small` (folded under a count).
  */
 export function releaseNote(release, { cap = NOTES_ITEMS } = {}) {
     const { dict, ...note } = parseNote(release);
@@ -465,18 +407,15 @@ function capNote(note, items, dict, cap) {
 }
 
 /**
- * The marker of the translations block: an HTML comment after the install
- * text, so the release page shows nothing of it and `releaseNote`, which
- * reads only above the rule, never lists it. Written by
- * `tools/release-notes-i18n.mjs` while the release is built, one model call
- * per release; a release without one is shown in English, as before.
+ * The marker of the translations block: an HTML comment after the install text,
+ * which `releaseNote` (reading only above the rule) never lists. Written by
+ * `tools/release-notes-i18n.mjs`; a release without one shows English.
  *
  * Inside: `{"v":1,"lines":{"<line as releaseNote reads it>": {"size": "big",
- * "en": "...", "ru": "...", ...} or null}}`, null for a line that is not news
- * for a learner. `size` is `big` (a change a learner would notice) or `small`
- * (polish); a block written before sizes has none, and an app from before
- * them reads only two- and three-letter keys, so it never takes `size` for
- * a language. `<` and `>` are escaped, so no line can close the comment.
+ * "en": "...", ...} or null}}`; null marks a line that is not news for a
+ * learner. `size` is `big` or `small`; older apps read only two- and
+ * three-letter keys, so never take `size` for a language. `<` and `>` are
+ * escaped so no line can close the comment.
  */
 export const NOTES_I18N_MARK = 'terramentor-notes-i18n';
 const NOTES_I18N_LANGS = 40;
@@ -594,22 +533,19 @@ function manifestUrl(release) {
 
 /**
  * Ask GitHub for the newest release on `channel`. Returns `{ok:true, latest}` or
- * `{ok:false, error}` — it never throws, because every caller is either a
- * background timer or a button, and neither may take the process or the request
- * down over a network hiccup.
+ * `{ok:false, error}`; never throws, since callers are a timer or a button.
  *
- * Stable asks `/releases/latest`: GitHub excludes prereleases and drafts from
- * it, so "which one is stable" needs no rule of ours — marking a release as a
- * prerelease is the whole mechanism. Nightly asks for the newest releases and
- * picks the highest version itself (newestRelease), since GitHub has no "latest
- * prerelease". Either way it is ONE request to the same host.
+ * Stable asks `/releases/latest`, which excludes prereleases and drafts, so
+ * marking a release a prerelease is the whole mechanism. Nightly fetches the
+ * newest releases and picks the highest version itself (`newestRelease`): GitHub
+ * has no "latest prerelease". One request either way.
  *
- * No downgrade, by construction: what is returned is only ever offered when it
- * compares NEWER than the running version (updateStatus). An install switched
- * from nightly to stable keeps its nightly until a stable release passes it.
+ * No downgrade: a result is offered only when it compares newer than the running
+ * version (`updateStatus`). A nightly install switched to stable keeps its
+ * nightly until a stable passes it.
  *
- * Not through netSafety.js's safeFetch, by design: the host is the constant
- * api.github.com, so there is no target to vet (see that file's header).
+ * Not through netSafety.js's safeFetch: the host is the constant api.github.com,
+ * so there is no target to vet.
  */
 export async function fetchLatestRelease(fetchImpl = globalThis.fetch, { channel = 'stable', current = readPackageVersion() } = {}) {
     const slug = repoSlug();
@@ -636,10 +572,9 @@ export async function fetchLatestRelease(fetchImpl = globalThis.fetch, { channel
             },
         });
         if (res.status === 404 && !nightly) {
-            // No release published yet. An answer, not a failure — it must not
-            // be retried every ten minutes for the life of the process. (The
-            // list endpoint answers that with an empty list; a 404 there means
-            // the repository is gone, which is a failure.)
+            // No release published yet is an answer, not a failure, so it is
+            // not retried. (A 404 on the list endpoint means the repository is
+            // gone.)
             return { ok: true, latest: null };
         }
         let body;
@@ -687,14 +622,13 @@ export async function fetchLatestRelease(fetchImpl = globalThis.fetch, { channel
 /**
  * Fold a stored check result and the running version into what the UI shows.
  *
- * `available` is false whenever there is nothing to compare — no check yet, no
- * release published, an unparseable version. A banner is a claim, and "I could
- * not tell" must never render as "you are behind".
+ * `available` is false whenever there is nothing to compare (no check, no
+ * release, an unparseable version): "could not tell" must never render as "you
+ * are behind".
  *
- * `ahead` is the other direction: this install runs something newer than the
- * newest release on its channel, which is where a nightly install lands when it
- * is switched to stable. Nothing is offered until a stable release passes it;
- * the flag lets the panel say so instead of "up to date".
+ * `ahead`: this install runs something newer than the channel's newest release
+ * (a nightly switched to stable). Nothing is offered until a stable passes it;
+ * the flag lets the panel say so.
  */
 export function updateStatus({ current, latest, checkedAt, enabled, error, channel }) {
     const cmp = latest ? compareVersions(latest.version, current) : 0;

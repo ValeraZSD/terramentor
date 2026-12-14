@@ -62,8 +62,8 @@ export const VIEWS = {
 };
 
 /**
- * The policy each document carries. `img-src data:` alone, for nothing the
- * view loads today; every other fetch, frame, form and base is refused.
+ * The policy each document carries: `img-src data:` only; every other fetch,
+ * frame, form and base is refused.
  */
 function policy(scriptHash, styleHash) {
     return [

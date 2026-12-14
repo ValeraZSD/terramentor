@@ -1,31 +1,24 @@
 // server/courseShape.js — what a new course becomes: a SHORT course (one level
 // of a few topics, written in one call by server/shortCourses.js) or a course
-// IN PHASES (phases, sections, topics; how many of each is then the phase
-// plan's call, server/courseSize.js).
+// IN PHASES (phases, sections, topics; their counts are the phase plan's call,
+// server/courseSize.js).
 //
-// The New course form's Size row starts on Auto, and then the learner does not
-// pick: its material takes any mix of files and links, and one short model
-// call judges the shape from the name, the goal and a summary of that material
-// (what each source is, how long, its top-level contents), before anything
-// else is asked. A learner may say it outright ("a quick intro", "everything
-// for my exam"), and a single short video with a plain goal is a short course.
-// A learner who picks Short, Medium or Full has decided it (`shapeByChoice`),
-// within the bound below: no model call is made.
+// On Auto, one short model call judges the shape from the name, the goal and a
+// summary of the material. A learner who picks Short, Medium or Full has
+// decided it (`shapeByChoice`): no model call is made.
 //
-// The bounds the model cannot move are here, in code:
-//   - material longer than one short course holds (SHORT.maxWords) is always
-//     a course in phases, and the model is not asked;
+// Bounds the model cannot move:
+//   - material longer than a short course holds (SHORT.maxWords) is always in
+//     phases, and the model is not asked;
 //   - a reply that names neither shape, a refusal or a failed call keeps the
-//     course in phases, which is what this window always made.
+//     course in phases.
 // There is no floor: SHORT.minWords is the assistant's door, where a source IS
-// the course. Here a name alone may be a short course, written from what the
-// subject needs, so a 40-word note beside a goal is context, not too little.
+// the course. Here a name alone may be a short course.
 //
 // A short course is written in one call that names it and says what it is for,
-// so it takes no identity call (server/projectIdentity.js) of its own: a typed
-// name is kept, as the short courses' own door always kept it, and the goal is
-// its description. One is made only to settle a language that is open
-// (routes/createProject.js `settleIdentity`).
+// so it takes no identity call (server/projectIdentity.js): a typed name is
+// kept and the goal is its description. One is made only to settle an open
+// language (routes/createProject.js `settleIdentity`).
 
 import { generateResponse } from './ai.js';
 import { promptTitle } from './citations.js';
@@ -40,11 +33,9 @@ export function shapeByBounds({ words = 0 } = {}) {
 }
 
 /**
- * The shape the learner's Size choice decides (courseSize.js SIZE_CHOICES), or
- * null for Auto, which the model judges. Medium and Full are courses in
- * phases. Short is one level, unless the material is longer than a short
- * course holds: then it is in phases by the bound, and the run says why.
- * `words` is a word count per source. `by` is 'learner' or 'bounds'.
+ * Null for Auto, which the model judges. Medium and Full are phased. Short is
+ * one level, or phased when the material exceeds SHORT.maxWords. `words` is per
+ * source; `by` is 'learner' or 'bounds'.
  */
 export function shapeByChoice(choice, words = []) {
     const total = words.reduce((n, w) => n + (Number(w) || 0), 0);
@@ -87,13 +78,11 @@ MATERIAL: ${block ? `${words} words in all.${block}` : 'none'}`,
 }
 
 /**
- * Short or phased, for a creation about to start. `src` and `words` describe
- * the learner's material (sourceMaterial.js creationSources, a word count per
- * source). Never throws for the model's sake: a failed call is a course in
- * phases. A cancel still throws (the run stops), and so does a final refusal
- * (aiJobs.js fallsOver): the phases would meet it call by call.
- *
- * Returns `{ shape, by }`: `by` is 'bounds', 'model' or 'fallback'.
+ * Short or phased for a creation about to start; `src` and `words` describe the
+ * learner's material (sourceMaterial.js creationSources). A failed call gives
+ * phases. A cancel and a final refusal (aiJobs.js fallsOver) still throw, since
+ * the phases would meet the refusal call by call. `by` is 'bounds', 'model' or
+ * 'fallback'.
  */
 export async function decideCourseShape({ name = '', goal = '', src = null, words = [], signal, generate = generateResponse } = {}) {
     const total = words.reduce((n, w) => n + (Number(w) || 0), 0);

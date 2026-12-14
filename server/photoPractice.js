@@ -1,52 +1,40 @@
-// Telling a course's kinds apart by their photos: "Which one is this?" asked
-// of a stored photo, with what the course's photos show as the options.
+// Telling a course's kinds apart by their photos: "Which one is this?" asked of a
+// stored photo, with what the course's photos show as the options.
 //
 // ## Why it works this way
 //
-// Learning to tell look-alike categories apart (styles, species, painters)
-// comes from many short trials, each answered and corrected at once
-// (Kellman's perceptual learning modules), with the categories MIXED rather
-// than one block at a time (Kornell & Bjork 2008; Carvalho & Goldstone 2014:
-// mixing helps most when the categories look alike), and from seeing a
-// mistaken pick beside the real thing (Kang & Pashler 2012). So a round mixes
-// every kind of the course, never puts two photos of one kind side by side
-// when it can avoid it, and a wrong pick answers with both photos.
+// Look-alike categories are learned from many short trials, each answered and
+// corrected at once (Kellman), with the categories MIXED (Kornell & Bjork 2008;
+// Carvalho & Goldstone 2014) and a mistaken pick seen beside the real thing (Kang
+// & Pashler 2012). So a round mixes every kind of the course, avoids two photos of
+// one kind side by side, and a wrong pick answers with both photos.
 //
 // ## What the learner names
 //
-// A photo is named by what it IS: its `answer`, the kind the course plan says
-// it belongs to (a style, a species, a country's buildings; server/topicPhotos.js
-// planPhotos), the same words for every photo of that kind in the course.
-// That is not always its topic: a topic can teach two look-alikes ("Tits:
-// great tit and blue tit") or be about a way of looking ("Leaf shapes"), and
-// "which topic is this?" asked of such a photo has no answer a learner could
-// see. A photo with no answer on record (a course from before) is named by
-// its topic's title, as before. Two topics holding one kind are one option,
-// and a picture kept under two topics is asked once.
+// A photo is named by its `answer`, the kind the course plan gives it
+// (server/topicPhotos.js planPhotos), the same words for every photo of that kind.
+// That is not always its topic: a topic can teach two look-alikes or a way of
+// looking. A photo with no answer is named by its topic's title. Two topics
+// holding one kind are one option, and a picture kept under two topics is asked
+// once.
 //
 // ## Where the answer comes from
 //
-// The photo's KIND is the key: the kind the example was planned as, and the
-// archive's photo of it was kept for (server/topicPhotos.js). No model
-// looks at the picture here and none is asked anything. A photo a vision
-// model confirmed (`checked_by`) is proof; one nobody looked at is a model's
-// pick from a search, so its answers count as practice (`drill`), the way a
-// question no verifier read never counts as proof (server/questionTrust.js).
+// The photo's KIND is the key; no model looks at the picture here. A photo a
+// vision model confirmed (`checked_by`) is proof; one nobody looked at counts as
+// practice (`drill`), like a question no verifier read (server/questionTrust.js).
 //
 // ## Why the questions are not stored
 //
-// A question here is made from the photos each time a round is drawn, never
-// kept in a topic's bank. In a topic's own check, chapter or recall card the
-// topic's name is on the screen, and "which topic is this?" would answer
-// itself; so these questions are asked only in a round that mixes the course.
-// Made fresh, a renamed topic or a photo found again is right at once.
+// A question is made from the photos each time a round is drawn. In a topic's own
+// check the topic's name is on screen and would answer itself, so these are asked
+// only in a round that mixes the course. Made fresh, a renamed topic or a photo
+// found again is right at once.
 //
-// The answer is graded here, never trusted from the client, and no words that
-// name it go out before the pick: not the example's name, not the credit (an
-// author or a file page often names the place). Both come with the verdict, on
-// the same screen. The topic's id does go with the photo, because the study
-// clock counts the time on that topic; it is a number the screen never shows,
-// and a learner reading the network could as well look the photo up.
+// The answer is graded here, never trusted from the client, and no words that name
+// it go out before the pick: not the example's name, not the credit. Both come
+// with the verdict. The topic's id does go with the photo (the study clock counts
+// time on that topic); the screen never shows it.
 
 import db from './database.js';
 import { recordOnce, updateMasteryFromAttempt } from './mastery.js';

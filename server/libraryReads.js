@@ -1,29 +1,21 @@
 /**
- * What a chat turn may READ of the learner's own library, whole and in order —
+ * What a chat turn may READ of the learner's own library, whole and in order,
  * for the lookup tools in server/aiTools.js.
  *
- * Retrieval was the only way in, and retrieval is the wrong instrument for two
- * questions learners actually ask. It answers "what in my vault is about X"
- * with the three best-matching PASSAGES, which is right for a question about a
- * concept and useless for "what files do we have" (a project of forty documents
- * shows passages from one, and the assistant says that is the only file it has)
- * and for "read me question 2 of exam 9" (retrieval cannot open a document at
- * all). So there are two more ways in:
+ * Retrieval returns the best-matching passages, which cannot answer "what files
+ * do we have" or "read me question 2 of exam 9". So there are two more ways in:
  *
- *   - a LISTING — every document in a project, or in the whole vault, with its
- *     id, type, size and pages. Complete, never ranked; when it has to be cut
- *     it SAYS it was cut and how to see the rest.
- *   - a READ — one document (or one topic's own text) in order, a bounded
- *     window at a time, each window saying exactly how to ask for the next.
- *     A PDF is read by its pages, because the extracted text carries the page
- *     breaks ("-- 3 of 11 --") and a page is what the learner will cite back.
+ *   - a LISTING: every document in a project or the vault, with id, type, size
+ *     and pages. Complete, never ranked; when cut it SAYS so and how to see the
+ *     rest.
+ *   - a READ: one document (or one topic's own text) in order, a bounded window
+ *     at a time, each saying how to ask for the next. A PDF is read by pages,
+ *     using the page breaks ("-- 3 of 11 --") in the extracted text.
  *
- * Everything is bounded twice: per call (`READ_CHARS_PER_CALL`) and per turn
- * (`READ_CHARS_PER_TURN`, shared by every read in the turn), so a 300-page
- * textbook can be read over several calls and turns but can never push the
- * rest of the conversation out of a small local model's context.
+ * Bounded per call (`READ_CHARS_PER_CALL`) and per turn (`READ_CHARS_PER_TURN`,
+ * shared by every read in the turn).
  *
- * READ-ONLY, like every tool a turn holds. Nothing here writes.
+ * READ-ONLY: nothing here writes.
  */
 import db from './database.js';
 import { chunkPage } from './lessonSources.js';
@@ -31,7 +23,7 @@ import { lessonReading } from './savedLessons.js';
 import { ambiguousProjectText, findProject } from './projectState.js';
 import { LEAF_STATUS } from './today.js';
 
-/** The most one read returns. A typical exam page is 1,000–1,300 characters. */
+/** The most one read returns. */
 export const READ_CHARS_PER_CALL = 6000;
 /** The most all the reads of one turn may return together. */
 export const READ_CHARS_PER_TURN = 30000;
@@ -41,8 +33,6 @@ export const LIST_MAX_DOCUMENTS = 60;
 const SCANNED_CHARS_PER_PAGE = 40;
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
-
-/* ── the argument a model writes ─────────────────────────────────────────── */
 
 /**
  * `read_document` / `read_topic` take one string in both protocols (a text
@@ -86,8 +76,6 @@ export function parseReadArg(raw) {
     }
     return out;
 }
-
-/* ── a PDF's pages ───────────────────────────────────────────────────────── */
 
 /**
  * The page breaks the PDF import writes into a document's text: each page's
@@ -146,8 +134,6 @@ export function passageTitle(chunk) {
     return page ? `${title}, page ${page}` : title;
 }
 
-/* ── finding one ─────────────────────────────────────────────────────────── */
-
 const DOC_COLS = `
     SELECT d.id, d.title, d.original_filename, d.file_type, d.page_count, d.status, d.error,
            d.project_id, d.node_id, length(d.content) AS chars,
@@ -181,14 +167,11 @@ export function findDocument(ref) {
     return bestScore >= 2 || (bestScore === 1 && asked.size === 1) ? best : null;
 }
 
-/* ── the listing ─────────────────────────────────────────────────────────── */
-
 const typeLabel = (t) => {
     const s = String(t || '').toLowerCase();
     return s ? (s.length <= 4 ? s.toUpperCase() : s) : 'text';
 };
 
-/** One document as one line the model can act on. */
 function documentLine(d, pagesOf) {
     const parts = [`docId ${d.id}`, `"${d.title || d.original_filename || 'Untitled'}"`];
     const pages = pagesOf(d);
@@ -277,9 +260,6 @@ export function listDocuments(arg) {
     };
 }
 
-/* ── reading a window ────────────────────────────────────────────────────── */
-
-/** Cut `text` to at most `max` characters, at a paragraph or line break when one is near. */
 function cutAt(text, max) {
     if (text.length <= max) return text;
     const slice = text.slice(0, max);
@@ -415,8 +395,6 @@ export function readDocument(arg, { budget = readBudget() } = {}) {
     };
 }
 
-/* ── a topic's own text ──────────────────────────────────────────────────── */
-
 /**
  * The topic a reference names: a nodeId, `projectId:nodeId` (the markers'
  * spelling), or a title (exact, then the shortest containing it).
@@ -435,26 +413,23 @@ export function findTopic(ref) {
 
 /**
  * The whole of a topic as the app holds it: its Overview, its Material (the
- * note children), the learner's private notes, and — for a section — the
- * topics under it with their ids. The notes ride along on the precedent the
- * node tutor set (`buildNodeContext` has always carried them into its
- * context): the export contract keeps them off anything SHARED, and the model
- * the learner configured is not a share. They are labelled as theirs, so they
- * are never presented back as a source.
+ * note children), the learner's private notes, and for a section the topics
+ * under it with their ids. Notes ride along as the node tutor's context already
+ * carries them: the export contract keeps them off anything SHARED, and the
+ * learner's configured model is not a share. They are labelled as theirs, never
+ * presented as a source.
  *
- * Context, never a citation: this is the course's own filing, and the learner
- * is the authority on it (the same rule as the library search).
+ * Context, never a citation: the learner is the authority on the course's own
+ * filing.
  *
- * `notes: false` leaves the private notes out, for a reader that is not the
- * model the learner configured in the app: an outside agent over MCP
- * (server/agentReads.js) is a program that reads the library from elsewhere,
- * which is the export contract's case, and private notes are opt-in there.
- * `next(nodeId, offset)` words the "read on" line for that reader's own tool.
+ * `notes: false` leaves private notes out for a reader that is not the
+ * configured model (an outside agent over MCP, server/agentReads.js), where
+ * they are opt-in. `next(nodeId, offset)` words the "read on" line for that
+ * reader's tool.
  *
- * `lessons: true` adds the lesson written for the topic, part by part, as the
- * one lesson reader gives it (savedLessons.js `lessonReading`: a part the
- * learner reported is left out); a reader names it, so a caller that wants
- * only the filing does not get it.
+ * `lessons: true` adds the written lesson part by part (savedLessons.js
+ * `lessonReading`); off by default so a caller that wants only the filing does
+ * not get it.
  */
 export function readTopic(arg, { budget = readBudget(), notes = true, lessons = false, next: nextCall = null } = {}) {
     const ref = parseReadArg(arg);

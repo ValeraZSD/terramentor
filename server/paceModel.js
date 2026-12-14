@@ -266,7 +266,7 @@ export function judgeDate(pace, {
     else if (pace.weeksOfData < VERDICT_FROM_WEEKS) {
         band = 'learning';
         // One week of data is enough to say "this needs twice what you are
-        // doing", about 9 times in 10; it is not enough for anything finer.
+        // doing", nothing finer.
         early = pace.weeksOfData >= 1 && needed >= EARLY_FACTOR * recent - EPS;
     } else if (recent >= needed - EPS) band = 'on_pace';
     else if (needed > best + EPS) band = 'out_of_reach';
@@ -309,14 +309,10 @@ export function judgeDate(pace, {
 export const STRIP_BANDS = ['on_pace', 'under_pace', 'tight', 'out_of_reach', 'learning'];
 
 /**
- * The weekly amount the "this week" line counts against: the course's open
- * work plus what it closed this week, over the weeks left from Monday,
- * rounded up (a topic is closed whole). Closing work leaves it where it was;
- * read from today's open count alone it would shrink as the week's work is
- * done, so the goal would move while the learner meets it. A topic skipped,
- * added or reopened, a card met by an import, and a new date do move it: they
- * change the work itself. Null under one a week, where "0 of 1" would ask for
- * more than the date needs, and with no date ahead.
+ * The weekly amount the "this week" line counts against: open work plus what closed this week,
+ * over the weeks left from Monday, rounded up. Closing work leaves it unchanged, so the goal does
+ * not move as the learner meets it. Skipping, adding or reopening a topic, an import's cards and
+ * a new date do move it. Null under one a week, and with no date ahead.
  *
  * @param {{ open: number, doneThisWeek: number, deadline: string|null, weekStart: string }} week
  * @returns {number|null}

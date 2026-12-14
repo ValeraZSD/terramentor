@@ -1,25 +1,19 @@
-// Password sessions as records the server can end (server/auth.js signs them).
+// Password sessions as records the server can end (server/auth.js signs them). A
+// signed token alone cannot be ended before its date, so each sign-in is a row
+// here:
 //
-// A signed token alone cannot be ended before its date: the server would
-// have no list to strike it from, so signing out could only clear the
-// browser's cookie and a copy of it would go on working. Each sign-in is
-// therefore a row here:
-//
-//   - Signing out deletes the row, so the cookie stops working everywhere.
-//   - "Sign out everywhere" deletes every row (and rotates the signing secret).
+//   - Signing out deletes the row; "Sign out everywhere" deletes every row (and
+//     rotates the signing secret).
 //   - A session lasts SESSION_TTL_MS from its LAST use, renewed at most once a
-//     day as it is used, so a browser in daily use stays signed in and one left
-//     alone for two weeks does not. Whatever the use, it ends SESSION_MAX_AGE_MS
-//     (90 days) after the sign-in, and the password is asked again.
+//     day, and ends SESSION_MAX_AGE_MS after sign-in whatever the use.
 //
-// The library keeps `sid_hash`, a SHA-256 of the session's random id, never the
-// id or the token: the id is 18 random bytes, so the hash cannot be turned
-// back into it, and a copy of the library opens nothing (the same rule as the
-// device keys in devices.js). The token also carries an HMAC under the secret
-// in the credentials file, so a row alone is not a session either.
+// The library keeps `sid_hash`, a SHA-256 of the random session id, never the id
+// or the token, so a copy of the library opens nothing (the same rule as the
+// device keys in devices.js). The token also carries an HMAC under the secret in
+// the credentials file, so a row alone is not a session either.
 //
-// Timestamps are ISO strings written from Date.now(), the shape NOW_ISO
-// writes, so expiry follows the same clock the checks read.
+// Timestamps are ISO strings written from Date.now(), so expiry follows the same
+// clock the checks read.
 
 import crypto from 'node:crypto';
 import db from './database.js';

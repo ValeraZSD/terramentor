@@ -18,81 +18,53 @@ import { findDrills, parseDrillBody, drillDefects, answerPool, rewriteDrill, rep
 /**
  * Quality gates for AI-authored feed content.
  *
- * The split here is deliberate and it is the whole design: MECHANICAL checks
- * (cheap, deterministic, always run) do everything that can be decided by
- * looking at the text, and MODEL checks (one extra call, background only) do the
- * two things that provably cannot — whether an answer key is actually right, and
- * whether a visual depicts what the prose beside it claims.
+ * MECHANICAL checks (cheap, deterministic, always run) decide everything the text
+ * shows. MODEL checks (one extra call, background only) decide what cannot be:
+ * whether an answer key is right, and whether a visual depicts its prose.
  *
- * What each gate does when it says NO, and what it does when it cannot say
- * anything, are two different rules, and both are stated here because the
- * second is where a quality claim quietly stops being true.
- *
- * Fails CLOSED — a verdict against the content removes or rewrites it:
- *   - a mechanical defect (lessonDefects, questionDefects): the lesson is
- *     rewritten with the reason, the question re-authored, and a question that
- *     keeps failing is skipped (the lesson still teaches);
- *   - a disputed answer key (verifyQuestion, ok=false): the question is never
- *     served, never saved in a bank, never asked in a placement probe;
- *   - a visual the checker calls wrong: stripped (the lesson still reads); a
- *     visual that shows the prose is wrong: the prose is rewritten;
+ * Fails CLOSED (a verdict against the content removes or rewrites it):
+ *   - a mechanical defect: the lesson is rewritten, the question re-authored, a
+ *     question that keeps failing is skipped;
+ *   - a disputed answer key (verifyQuestion ok=false): never served, saved or
+ *     probed;
+ *   - a visual the checker calls wrong: stripped; one showing the prose is wrong:
+ *     the prose is rewritten;
  *   - a lesson whose facts or arithmetic the auditor calls broken: rewritten,
- *     and after the last attempt served with the fault recorded and shown on
- *     the card;
- *   - a drill item whose key the cold verifier does not reproduce: taken out
- *     of the drill, and the whole drill removed when too few items survive or
- *     too many were wrong (vetLessonDrills, drillCheck.js).
+ *     then served with the fault shown on the card;
+ *   - a drill item whose key the cold verifier does not reproduce: removed, and
+ *     the whole drill when too few survive or too many were wrong
+ *     (vetLessonDrills, drillCheck.js).
  *
- * DEGRADES — a checker that gives no verdict (unreachable, or nothing
- * parseable) is not evidence against the content, and blocking on it would
- * stop the feed whenever the model is down, so the content is kept. It is
- * never recorded as checked:
- *   - a question the verifier could not answer about (available=false, after
- *     one more ask) is served and saved, but STAMPED unverified on the stored
- *     question (server/questionTrust.js) and is practice, never proof: its
- *     answer writes no mastery evidence, a mastery-check or practice draw does
- *     not hand it out, a placement probe does not ask it, and the feed's
- *     background chain asks the verifier again later (feedGen.js) — confirmed,
- *     it counts from then on; disputed, it is deleted. The card says it was not
- *     checked;
- *   - a visual the checker could not judge is kept, listed in
- *     `visualsUnchecked`; a drill it could not judge is kept, listed in
- *     `drillsUnchecked`; a lesson the auditor could not read is kept, marked
- *     `unaudited` — none of these rows gets the `audited` stamp.
+ * DEGRADES (a checker with no verdict is no evidence against the content, so it
+ * is kept, never recorded as checked):
+ *   - a question the verifier could not answer about is served and saved but
+ *     STAMPED unverified (server/questionTrust.js): practice, never proof. It
+ *     writes no mastery evidence, mastery-check/practice draws and placement
+ *     probes skip it, and feedGen.js re-asks later (confirmed it counts, disputed
+ *     it is deleted);
+ *   - an unjudged visual goes in `visualsUnchecked`, a drill in
+ *     `drillsUnchecked`, an unreadable lesson is marked `unaudited`; none gets
+ *     the `audited` stamp.
  *
- * Nothing here ever throws out of the generator — a checker that breaks must
- * not stop the feed.
+ * Nothing here throws out of the generator.
  */
 
 /**
- * Strip the trailing paragraph that certifies the learner rather than teaching
- * them ("You can now…"). The prompt bans these, but a pattern this deeply worn
- * into instruction-tuned models survives being told not to — so it is also cut
- * mechanically, and only ever as a WHOLE trailing paragraph (never mid-lesson,
- * where the same words can be a legitimate sentence).
+ * CERTIFY_MAX_SENTENCES: the longest final paragraph (in sentences) the unanchored
+ * `certify` pattern may strip; a longer closing is teaching.
  *
- * `lang` is the project's declared language (server/language.js), or null for
- * "unset", which means English patterns — the historical behaviour. A declared
- * language with no patterns in the table strips NOTHING rather than guessing:
- * the closer is a style defect, and deleting a real closing argument because
- * nobody has written a Czech regex yet is the worse of the two failures. Same
- * posture as the rest of this file — fail toward serving less, but never toward
- * destroying teaching.
- *
- * Two shapes are recognised. The ANCHORED `closer` catches the paragraph that
- * opens with the certification ("You can now…"). The unanchored `certify` catches
- * the same claim buried in a subordinate clause ("Mastering this visual scan
- * ensures you can bridge a diagram to a numerical answer") — a real shipped
- * closer that the anchor could never see, because it begins with a gerund. Since
- * an unanchored test is far easier to trip by accident, it applies only to a
- * final paragraph of at most CERTIFY_MAX_SENTENCES sentences: a closing argument
- * that runs three sentences is teaching, a certification is always a flourish.
+ * stripSelfCertifyingCloser removes the trailing paragraph that certifies the
+ * learner ('You can now…'). The prompt bans it but models persist, so it is also
+ * cut mechanically, only as a WHOLE trailing paragraph. `lang` is the project's
+ * language (server/language.js); null means English. A declared language with no
+ * patterns strips NOTHING: a style defect is better left than a real closing
+ * argument deleted. The anchored `closer` catches a paragraph opening with the
+ * certification; the unanchored `certify` catches it buried in a clause.
  */
 const CERTIFY_MAX_SENTENCES = 2;
 
 function sentenceCount(text) {
-    // Protect decimals and common abbreviations from being read as sentence ends
-    // — "0.65 m" must not count as two sentences.
+    // Decimals and common abbreviations are not sentence ends.
     const masked = String(text).replace(/\d[.,]\d/g, '00').replace(/\b(?:e\.g|i\.e|etc|vs|cf)\./gi, 'xx');
     return (masked.match(/[.!?](?:\s|$)/g) || []).length || 1;
 }
@@ -113,9 +85,8 @@ export function stripSelfCertifyingCloser(markdown, lang = null) {
             && !last.startsWith('$$')
             && !/^\d+\./.test(last);
         const stripped = last.replace(/^[-*\s]+/, '');
-        // A closer is ABOUT the learner. Requiring a second-person reference
-        // keeps a legitimate final paragraph that merely opens with the same
-        // words ("With this equation, the period follows directly").
+        // A closer is ABOUT the learner: requiring a second-person reference
+        // spares a final paragraph that merely opens with the same words.
         const opensWithOne = patterns.closer.test(stripped);
         const containsOne = Boolean(patterns.certify)
             && sentenceCount(stripped) <= CERTIFY_MAX_SENTENCES
@@ -127,15 +98,9 @@ export function stripSelfCertifyingCloser(markdown, lang = null) {
 }
 
 /**
- * Text used to decide which scripts are legitimate in this lesson.
- *
- * Scoped to the whole PROJECT, not the node. A course on Japanese is entitled to
- * kana everywhere in it, but the individual topic that needs them most ("Test
- * yourself with the kana quiz") can easily be titled and described entirely in
- * English — so a node-scoped reference rejects the very lessons that are
- * supposed to contain the script. Project scope is the honest unit: a Dutch
- * physics course contains no Han characters anywhere, so a Chinese word dropped
- * into one of its lessons is still caught.
+ * Text deciding which scripts are legitimate in a lesson. Scoped to the whole
+ * PROJECT, not the node: a kana topic of a Japanese course may be titled in
+ * English, while a Dutch physics course still catches a stray Han character.
  */
 const SCRIPT_REFERENCE_CACHE = new Map();
 
@@ -158,22 +123,12 @@ function nodeScriptReference(nodeId) {
 }
 
 /**
- * Mechanical checks on a freshly written lesson. Returns an array of problem
- * strings — empty means it passes. Caller retries on a non-empty result.
- */
-/**
- * A segment that talks as if the learner had JUST studied the topic before
- * this one. The feed's lesson writer is told where its topic sits in the course
- * (courseContext.js), including that the previous topic was finished "7 weeks
- * ago" — and a model handed a neighbour's text will still open with "As you
- * learned in the previous lesson…", which is false for anyone who reaches
- * topics weeks apart. The prompt forbids it; this is the half that catches it.
- *
- * Deliberately narrow, and English only (the prompt that invites the phrasing
- * is English; a lesson in Dutch is not scanned). Recalling the previous PART of
- * the same topic is fine — the parts are read in one sitting — so "as you saw
- * in Part 1" never fires; what fires names a previous TOPIC, LESSON or SESSION,
- * or a "last time" addressed to the reader.
+ * Segments that talk as if the learner had JUST studied the previous topic. The
+ * lesson writer is told where its topic sits in the course, and a model still
+ * opens with 'As you learned in the previous lesson…', false when topics are
+ * weeks apart. English only. Recalling the previous PART of the same topic is
+ * fine; what fires names a previous TOPIC, LESSON or SESSION, or a 'last time'
+ * addressed to the reader.
  */
 const STALE_RECALL = [
     /\b(?:in|from|during|since) (?:the|our|your) (?:previous|last|preceding) (?:topic|lesson|session|chapter|module)\b/i,
@@ -183,12 +138,8 @@ const STALE_RECALL = [
 ];
 
 /**
- * A line drawn out of characters — a `+------+` box edge or a `|______|` rule.
- *
- * NOT a markdown table's delimiter row. `| --- | --- |` has exactly the shape
- * the rule looks for, and a table is a real markdown construct that renders as
- * a table, not a drawing that collapses on a phone. Sending a draft back for
- * one costs model calls and teaches nothing.
+ * A line drawn out of characters (`+------+`, `|______|`). Not a markdown
+ * table's delimiter row, which has the same shape but renders as a table.
  */
 const ART_LINE = /^\s*[|+][-=+|_\s]{6,}[|+]\s*$/;
 const TABLE_DELIMITER = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
@@ -218,16 +169,12 @@ export function lessonDefects(markdown, nodeId) {
 
     problems.push(...staleRecallFaults(stripSpecFences(text)));
 
-    // An unclosed fence means a visual (or code block) will swallow the rest of
-    // the lesson. clampLesson drops a fence it had to cut; this catches a model
-    // that simply never closed one.
+    // An unclosed fence (visual or code block) swallows the rest of the lesson.
     const fences = text.match(/^```/gm) || [];
     if (fences.length % 2 !== 0) problems.push('a fenced block was opened and never closed');
 
-    // Script leakage. A script is legitimate if the project DECLARES a language
-    // that writes in it, or (unchanged) if the project's own material already
-    // uses it — a Japanese course inside an otherwise-Dutch project keeps its
-    // kana either way.
+    // Script leakage. A script is legitimate if the project declares a language
+    // that writes in it, or its own material already uses it.
     const lang = getNodeLanguage(nodeId);
     const native = nativeScripts(lang);
     const reference = nodeScriptReference(nodeId);
@@ -238,24 +185,18 @@ export function lessonDefects(markdown, nodeId) {
         }
     }
 
-    // Language drift — the failure the script check is structurally blind to.
-    // A model asked for Polish and reverting to English produces text in the
-    // SAME script, so nothing above sees it, and most of the languages people
-    // actually study in are Latin-script. Only checkable once the project has
-    // declared what it is supposed to be, which is the whole reason the
-    // declaration exists.
+    // Language drift: a model asked for Polish that reverts to English stays in
+    // the same script, so the script check cannot see it. Only checkable once
+    // the project declares its language.
     if (driftedToEnglish(text, lang)) {
         problems.push(`the segment is written in English, but this project is studied in ${lang.name}`);
     }
 
-    // ASCII art: the guide bans it because it collapses on a phone, and it is
-    // otherwise invisible to every other check.
+    // ASCII art collapses on a phone and no other check sees it.
     if (asciiArtLine(text)) problems.push('the segment draws a picture out of characters');
 
-    // Arithmetic the segment states and gets wrong, where it can be settled with
-    // no model at all: a sum of multiples of one symbol that does not add up.
-    // Mechanical-before-model is the standing preference here, and it is the one
-    // arithmetic check that still works when no model is reachable.
+    // Arithmetic settled with no model: a sum of multiples of one symbol that
+    // does not add up. Works when no model is reachable.
     for (const fault of linearCombinationFaults(stripSpecFences(text))) {
         problems.push(`the equation "${fault.statement}" does not add up — ${fault.expected}`);
     }
@@ -264,33 +205,20 @@ export function lessonDefects(markdown, nodeId) {
 }
 
 /**
- * Is this question about the APP's own bookkeeping rather than the subject?
+ * Is this question about the APP's own bookkeeping (project name, tree path, node
+ * status) rather than the subject?
  *
- * `buildNodeContext` hands the author the topic's material and the app's record
- * of it — the project's name, the tree path down to the node, the node's status
- * — in one undifferentiated block, and a model asked to write a question about
- * "the context" will sometimes write one about the record, such as
+ * `buildNodeContext` hands the author the topic's material and the app's record in
+ * one block, and a model may quiz the record ('According to the schedule status, how
+ * many days behind is the project?'). That is evidence about filing, not the subject.
+ * The `Path:` and `Project:` lines stay quizzable, so the rule lives here.
  *
- *   "According to the schedule status, how many days behind is the project?"
- *   "Under which path is the 'Download Past Papers' task located?"
- *      options: 01 — Study Phase | 00 — Setup, Logistics & Official Requirements | …
- *
- * Served, graded and written into BKT, such a question is evidence about the
- * app's filing, not the subject. The `Path:` and `Project:` lines of the context
- * block stay quizzable, so the rule lives here, where any leak gets caught.
- *
- * PRECISION IS THE WHOLE DESIGN, because plenty of real subjects talk this way.
- * Project management genuinely asks whether something is behind schedule; a
- * Linux course genuinely asks under which path a binary sits. So a plan word on
- * its own is never enough — the question must also point at THIS record, by the
- * project's own name, by one of this node's ancestor titles, or deictically
- * ("this course", "the path"). The one exception is citing the record as the
- * source of truth ("according to the schedule status"), which is the same fault
- * as the banned "according to the material" and is never about a subject.
- *
- * It must not fire on questions about an exam's timing, a licensing authority's
- * steps, a calculator rule or an investor's milestone tranches — the shapes a
- * looser rule reaches for first.
+ * PRECISION IS THE DESIGN: project management and Linux courses genuinely ask about
+ * schedules and paths. So a plan word alone is never enough: the question must also
+ * point at THIS record, by the project's name, an ancestor title of this node, or
+ * deictically ('this course', 'the path'). Citing the record as the source of truth
+ * is always a fault. It must not fire on exam timing, licensing steps, calculator
+ * rules or investor tranches.
  */
 // Forms that are only ever ABOUT the record, so they need no second signal:
 // citing it as the source of truth (the same fault as the banned "according to
@@ -304,24 +232,17 @@ const PLAN_TERM = /\b(?:schedule status|project status|on schedule|behind schedu
 
 const DEICTIC_RECORD = /\b(?:this|the current) (?:project|course|curriculum|roadmap|study plan)\b|\bthe path\b/i;
 
-// The lesson writer is told where its topic sits in the course and when the
-// learner was last at each neighbour (courseContext.js: "Beats (finished 7
-// weeks ago)"). That is the same kind of filing as the Path line, and it gets
-// quizzed the same way — "Which topic comes right before this one?", "When did
-// you finish Beats?" — so these forms fire alone: no subject asks the learner
-// about their own study history or about this course's running order.
+// The lesson writer is told where its topic sits and when each neighbour was
+// finished (courseContext.js). That filing gets quizzed ('Which topic comes
+// right before this one?'), so these forms fire alone: no subject asks about
+// the learner's own study history or this course's running order.
 const LEARNER_HISTORY = /\b(?:when|how long ago) did (?:you|the learner) (?:last |first )?(?:finish|complete|study|start|read|review)\b|\bwhich (?:topic|lesson) (?:comes|came|is|was) (?:right |directly |immediately )?(?:before|after|next)\b|\b(?:previous|next|preceding|following) topic in (?:this|the) (?:course|curriculum|project)\b/i;
 
-// The question writers are handed the course goal the learner wrote (the
-// exam, the level, the chapters), as scope for what to stress. Asked about,
-// it becomes a question on the learner's own plans: "According to your goal,
-// which exam are you preparing for?", "What is the aim of this course?". Only
-// forms that cite the goal or point at THIS course fire: subjects ask about the
-// goal of a balance sheet, a function or a saving plan all the time.
-// A word problem states "your goal" ("According to your goal, you want to
-// retire at 60"), and "this course" can be a course of antibiotics, a course
-// marker or a golf course, so "your" alone is never enough and "this course"
-// counts only where the sentence ends with it.
+// The writers are handed the learner's course goal as scope, and may quiz it
+// ('What is the aim of this course?'). Only forms that cite the goal or point at
+// THIS course fire. A word problem states 'your goal', and 'this course' can be
+// antibiotics or golf, so 'your' alone is never enough and 'this course' counts
+// only where the sentence ends with it.
 const COURSE_END = String.raw`(?:course|curriculum|study plan)(?=\s*(?:[?.,;:!)]|$))`;
 const LEARNER_GOAL = new RegExp([
     // the goal cited as the source of truth
@@ -336,12 +257,9 @@ const LEARNER_GOAL = new RegExp([
 // question's answer is a line of that block.
 const STANDING_OPTION = /^\s*(?:(?:finished|started,? last studied|last studied)\s+(?:today|yesterday|\d+\s+(?:days?|weeks?|months?|years?)\s+ago|over a year ago)|not (?:yet )?studied(?: yet)?|skipped)\s*\.?\s*$/i;
 
-// A heading the app numbered or labelled — "00 — Setup…", "Phase 1: …",
-// "Domain B — …", "1.1 Understand…". A question that reproduces one of THESE is
-// quoting the curriculum's filing; a question that happens to contain a plain
-// topic title is usually just naming its subject, which is why "Under which path
-// does the Filesystem Hierarchy Standard place binaries?" must survive a course
-// whose chapter is called "Filesystem Hierarchy".
+// A heading the app numbered or labelled ('00 — Setup…', 'Phase 1: …', '1.1
+// Understand…'). Reproducing one quotes the curriculum's filing; a plain topic
+// title in a question usually just names its subject.
 const DECORATED_HEADING = /^\s*(?:\d+[.)\-—:\s]|(?:phase|domain|chapter|module|unit|part|section|stage|week)\b\s*[\dA-Z]+\b)/i;
 
 /** Letters and digits only: the em dash in a project's name is not a difference. */
@@ -372,9 +290,7 @@ function namesThisRecord(nodeId, raw, flat) {
         if (!parent) break;
         if (DECORATED_HEADING.test(parent.title)) {
             // Numbering is not reproduced when someone means the subject, so the
-            // decoration may be dropped: the real case wrote the heading
-            // "00 — Setup, Logistics & Official Requirements" as just
-            // "'Setup, Logistics & Official Requirements'".
+            // decoration is dropped before comparing.
             const bare = flatten(String(parent.title).replace(DECORATED_HEADING, ''));
             if (bare.length >= 12 && flat.includes(bare)) return true;
         }
@@ -428,9 +344,8 @@ export function scaffoldingFaults(question, nodeId) {
         }
         return [];
     } catch {
-        // Same posture as the rest of this file: a checker that breaks must not
-        // stop the feed. A missed scaffolding question is recoverable; a
-        // generator that throws is not.
+        // A checker that breaks must not stop the feed; a missed scaffolding
+        // question is recoverable.
         return [];
     }
 }
@@ -438,17 +353,13 @@ export function scaffoldingFaults(question, nodeId) {
 /**
  * A question that carries a lesson's citation apparatus instead of its subject.
  *
- * A lesson written from the course's own documents ends with a resolved
- * `Sources: <document titles>` line and was drafted with `[[src:N]]` markers
- * (server/lessonSources.js). The question writer is handed the lesson with that
- * line cut off, so this should never fire; it is the gate behind that, because
- * a question asking which document a fact came from tests the filing, not the
- * subject (`scaffoldingFaults`' rule), and a leaked marker is scaffolding the
- * learner would read.
+ * A lesson written from the course's documents ends with a resolved `Sources:`
+ * line and was drafted with `[[src:N]]` markers (server/lessonSources.js). The
+ * question writer gets the lesson with that line cut, so this is a backstop.
  *
- * Deliberately NOT part of `questionDefects`: that runs on imported courses
- * too, where a hand-written explanation may well end on a line citing a
- * textbook. Only the feed's question writer, which is handed a lesson, calls it.
+ * NOT part of `questionDefects`: that runs on imported courses too, where an
+ * explanation may end on a textbook citation. Only the feed's question writer
+ * calls it.
  */
 export function citationFaults(question) {
     const fields = [question?.question, question?.explanation, question?.correct_answer,
@@ -478,15 +389,12 @@ const STEM_PICTURE_AS_TEXT = /(?:(?:^|\\n)[ \t]*(?:```[ \t]*)?|```[ \t]*)(?:plot
 const STEM_SPEC_UNFENCED = /(?:^|\n)[ \t]*(?:(?:plot|vega-lite|vega)[ \t]*\r?\n[ \t]*\{|mermaid[ \t]*\r?\n[ \t]*(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|journey|mindmap|timeline|gitGraph)\b)/;
 
 /**
- * Mechanical checks on a freshly generated question — everything decidable
- * without a model call, run BEFORE the (expensive) answer-key verifier so a
- * malformed candidate costs nothing to reject. Returns problem strings; empty
- * means it passes. Same contract as `lessonDefects`: the caller retries.
+ * Mechanical checks on a freshly generated question: everything decidable without
+ * a model, run BEFORE the expensive verifier so a malformed candidate costs
+ * nothing. Returns problem strings; empty means it passes. The caller retries.
  *
- * These are all defects the verifier is structurally blind to. It is asked "what
- * is the answer", so it never looks at whether the OTHER options are well-formed
- * or whether the learner will be told why they were wrong — and all three
- * examples below shipped past it with `verified: true`.
+ * The verifier is blind to these: it is only asked 'what is the answer', so it
+ * never judges the other options or whether a wrong answer is explained.
  */
 export function questionDefects(question, nodeId = null) {
     const problems = [];
@@ -494,10 +402,9 @@ export function questionDefects(question, nodeId = null) {
 
     const stem = String(question.question || '').trim();
     if (stem.length < 10) problems.push('the question stem is empty or too short to answer');
-    // A picture that reached the stem as text: a fence marker or a visual's
-    // kind name run into an escaped line break (`…?\n\nplot\n{"data":…}`). The
-    // reader keeps a stem's lines now; this is the gate that fails closed if a
-    // path ever flattens them again, instead of printing the spec at a learner.
+    // A picture that reached the stem as text (a fence marker or a kind name run
+    // into an escaped line break). Fails closed if a path ever flattens a stem's
+    // lines.
     if (STEM_PICTURE_AS_TEXT.test(stem) || STEM_SPEC_UNFENCED.test(stem)) {
         problems.push('the question\'s picture arrived as text (its fence was flattened onto one line)');
     }
@@ -506,9 +413,8 @@ export function questionDefects(question, nodeId = null) {
     // skipped by the callers that have none (a gate case, a repair tool).
     if (nodeId != null) problems.push(...scaffoldingFaults(question, nodeId));
 
-    // An explanation is not decoration: on a missed answer it IS the teaching,
-    // and "Not quite" with nothing under it is the one outcome the feed must
-    // never produce. One live true/false card had `explanation: ""`.
+    // An explanation is the teaching on a missed answer; 'Not quite' with
+    // nothing under it must never be produced.
     if (!String(question.explanation || '').trim()) {
         problems.push('the question has no explanation, so a wrong answer teaches nothing');
     }
@@ -572,9 +478,7 @@ export function questionDefects(question, nodeId = null) {
         if (key !== null && key !== 0 && Number.isFinite(tolerance) && tolerance > Math.abs(key) * 0.5) {
             problems.push(`a tolerance of ${tolerance} accepts more than half of the answer ${key} itself`);
         }
-        // The unit belongs beside the input, not inside the key: a key written
-        // "9.81 m/s^2" grades a learner who typed 9.81 as wrong on some future
-        // parser, and reads as two answers on the margin.
+        // The unit belongs beside the input, not inside the key.
         if (/[a-zA-Z°%]/.test(String(question.correct_answer || '').replace(/[eE][-+]?\d+$/, ''))) {
             problems.push('the key carries a unit or words; a numeric key is the number alone');
         }
@@ -617,9 +521,8 @@ export function questionDefects(question, nodeId = null) {
         } else if (question.reuse !== true && servedInKeyOrder(tokens, key, question.distractors)) {
             problems.push('the pieces are served in the answer\'s order, so tapping them left to right builds it');
         }
-        // The input draws the template under the question, gaps and all. A
-        // stem that copies it shows every gap twice, the copy as bare
-        // underscores (seen from a real model, behind a literal "\n\n").
+        // The input draws the template under the question, gaps and all. A stem
+        // that copies it shows every gap twice.
         if (/_{3,}/.test(stem)) {
             problems.push('the question repeats the template\'s gaps: the app draws the template under the question, so the question says only what to build');
         }
@@ -671,21 +574,16 @@ export function questionDefects(question, nodeId = null) {
 }
 
 /**
- * Quality problems that are real but do NOT make a question unservable.
+ * Quality problems that do NOT make a question unservable.
  *
- * Split from `questionDefects` on purpose. A hard defect (no explanation, key
- * matching no option) means the card would mislead, so it is never served and a
- * retry that keeps failing ends in a skipped question. A weakness means the card
- * WORKS but measures less than it should — and a skipped question measures
- * nothing at all, which is strictly worse. So the caller retries on a weakness
- * and, if every attempt is weak, serves the last one with the weakness recorded.
+ * A hard defect means the card would mislead, so it is never served. A weakness
+ * means the card works but measures less than it should, and a skipped question
+ * measures nothing. So the caller retries on a weakness and, if every attempt is
+ * weak, serves the last with the weakness recorded.
  *
- * All three below are ways a learner scores without understanding, which matters
- * more here than in an ordinary quiz: feed answers drive BKT, BKT drives the
- * retention readout, the decay timer and the advisory completion gate. A
- * multiple-choice item is credited at a 0.25 guess floor (GUESS_BY_QUESTION_TYPE);
- * an item with two giveaway distractors has a real floor near 0.5 and is being
- * scored as if it were four times harder to fluke.
+ * Each is a way to score without understanding, which matters because feed answers
+ * drive BKT. Multiple choice is credited at a 0.25 guess floor
+ * (GUESS_BY_QUESTION_TYPE); two giveaway distractors put the real floor near 0.5.
  */
 export function questionWeaknesses(question) {
     const problems = [];
@@ -711,21 +609,14 @@ export function questionWeaknesses(question) {
 }
 
 /**
- * Does this segment make claims that arithmetic can falsify?
+ * SPEC_FENCE_RE: visual spec fences, stripped before `hasComputation` looks: a
+ * chart's numbers are the renderer's business, and `vetLessonVisuals` checks
+ * picture against prose. Fences in a real language are kept, since in a
+ * programming topic the code is the taught material.
  *
- * Decides whether the audit below is also told to recompute numbers. A history
- * segment, a grammar segment or a purely qualitative explanation has nothing
- * to recompute, and an auditor handed a rule about arithmetic on a page with
- * none goes looking for something else to object to.
- *
- * VISUAL SPEC fences are stripped first: a chart's numbers are the renderer's
- * business (the model emits the formula and the engine computes the
- * values), and whether the picture matches the prose is `vetLessonVisuals`'s job,
- * not this one. Fences in a REAL language are kept, because in a programming
- * topic the code is the taught material and `int total = 5 * 3; // 15` is exactly
- * the kind of claim worth rechecking. Two independent signals are required so a
- * single stray figure — a date, a page reference, one given constant — does not
- * bring the arithmetic rule in.
+ * `hasComputation` decides whether the audit is also told to recompute numbers. It
+ * needs two independent signals, so a stray date or constant does not bring the
+ * arithmetic rule in.
  */
 export const SPEC_FENCE_RE = /^```(?:mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
 
@@ -733,13 +624,9 @@ export const SPEC_FENCE_RE = /^```(?:mermaid|vega-lite|vega|plot|animation|p5|wi
 const TIMELINE_TAG_RE = /<\/?timeline(?:-?event)?(\s[^<>]*)?>/gi;
 
 /**
- * Flatten `<Timeline>` markup to the text a reader actually sees: each event's
- * `title` survives as a line of prose (it is teaching, and the language gates
- * must still see it), the tags and the `time` badge do not.
- *
- * Without this, `time="08:30 AM"` reads to `hasComputation` as an equation with
- * a number on the right-hand side — two events would be enough to trigger the
- * expensive numeric audit on a lesson containing no arithmetic at all.
+ * Flatten `<Timeline>` markup to what a reader sees: each event's `title` stays
+ * as a line of prose (the language gates must see it), the tags and `time` badge
+ * go. Otherwise `time="08:30 AM"` reads to `hasComputation` as an equation.
  */
 export function stripTimelineTags(markdown) {
     return String(markdown || '').replace(TIMELINE_TAG_RE, (tag, attrs) => {
@@ -761,46 +648,27 @@ export function hasComputation(markdown) {
 }
 
 /**
- * Check a lesson segment's facts and its own arithmetic, and check it against
- * what earlier parts of the same topic established.
+ * Check a lesson segment's facts and its own arithmetic, and against what earlier
+ * parts of the topic established.
  *
- * It runs on EVERY segment, not only those `hasComputation` says compute
- * something: a language, history or grammar lesson can state a false fact or
- * retract itself halfway, and only an audit sees it. The arithmetic rule is
- * only put to the auditor when there is arithmetic, because an auditor told to
- * recompute numbers in a segment that has none goes looking for something else
- * to object to.
+ * Runs on EVERY segment (a history or grammar lesson can state a false fact or
+ * retract itself). The arithmetic rule is put to the auditor only when
+ * `hasComputation` finds arithmetic: told to recompute a page with none, it
+ * objects to something else. The rule exists because worked examples hold most of
+ * a lesson's numbers and no other gate adds them up.
  *
- * THE ARITHMETIC RULE exists because the worked examples in the teaching itself
- * are where most of a lesson's numbers live, and where being wrong is worst: a
- * question at least gets a second opinion on its key before it is served. A
- * lesson can sum a standing wave's lengths wrongly, conclude the wrong harmonic
- * from it and contradict a correct derivation given earlier in the same topic,
- * while every other gate passes (fences closed, language right, diagram
- * accurate) because no model was asked to add it up.
+ * Deliberately NARROW: false facts it is certain of, arithmetic, internal
+ * contradiction, conflict with earlier parts, a retraction left in the text;
+ * never style, coverage, difficulty or pedagogy.
  *
- * This is the "function, not values" discipline applied to prose. Charts get it
- * from the renderer (the engine computes the points) and
- * open-question keys get it from the verifier's audit branch; prose got nothing,
- * because prose is exactly where a model hand-computes.
+ * Fails OPEN: an audit that cannot run is no evidence. `available` says whether
+ * one happened, and a caller stamps `audited` only when it did. Returns { ok,
+ * available, reason, quote, computes }; `computes` says whether the arithmetic
+ * rule was in play.
  *
- * Deliberately NARROW. It judges false facts (only those it is certain of),
- * arithmetic, internal contradiction, conflict with earlier parts and a
- * retraction left in the text — never style, coverage, difficulty or pedagogy.
- * A general critic would find something wrong with every draft and the retry
- * budget would be spent rewriting good lessons.
- *
- * Fails OPEN: an audit that cannot run is not evidence of a bad lesson. But
- * it is not an audit either, so `available` says whether one happened, and a
- * caller stamps a lesson `audited` only when it did (verifyQuestion's rule).
- * Returns { ok, available, reason, quote, computes } — `computes` says whether
- * the arithmetic rule was in play, which is how the card words a fault that
- * survived every rewrite.
- *
- * `source` is what the segment's writer read (promptContext.js `sourceFor`,
- * the passages from the learner's files included), so a statement taken from
- * the learner's own document is read against it and not called false from
- * memory; `language` is the course's language line (`languagePiece`).
+ * `source` is what the segment's writer read (promptContext.js `sourceFor`, the
+ * learner's files included), so a statement from their document is not called
+ * false; `language` is the course's language line (`languagePiece`).
  */
 export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts = [], signal, source = '', language = '' } = {}) {
     const computes = hasComputation(markdown);
@@ -847,9 +715,8 @@ export function extractCheckableVisuals(markdown) {
 }
 
 /**
- * An ```animation whose SVG carries no SMIL animation element at all. Purely
- * mechanical and worth its own check because the failure is invisible: the
- * scene renders, perfectly still, and every syntactic sanitizer passes it.
+ * An ```animation whose SVG has no SMIL animation element: it renders perfectly
+ * still and passes every syntactic sanitizer.
  */
 export function isStaticAnimation(kind, spec) {
     return kind === 'animation' && !/<animate(Transform|Motion)?\b/i.test(spec);
@@ -864,39 +731,18 @@ function parseObject(resp, key) {
 }
 
 /**
- * Loose equality for comparing two answers to the same question.
+ * Loose equality for two answers to the same question. Loose means tolerant of PACKAGING
+ * (`$525$ Hz`, 'The answer is 525 Hz', a stray period) and nothing else: this boolean is
+ * the whole verdict of the answer-key verifier.
  *
- * "Loose" has to mean tolerant of PACKAGING — `$525$ Hz`, "The answer is
- * 525 Hz", a stray period — and nothing else, because this one boolean is the
- * entire verdict of the answer-key verifier. The original was a lowercase
- * `[^a-z0-9À-ɏ]` squash plus a raw `includes`, and it was wrong in both
- * directions at once:
- *
- *  - FAILS OPEN on numbers. Raw substring containment made "5 Hz" agree with
- *    "525 Hz", "15 Hz" with "515 Hz", "2" with "12" — and stripping the minus
- *    sign made "x = 3" agree with "x = -3". Those are the exact option sets a
- *    maths or physics question is built from, so the one gate that exists to
- *    veto a wrong key was quietly rubber-stamping it.
- *  - FAILS CLOSED on script. `À-ɏ` is Latin only, so every Japanese, Cyrillic,
- *    Greek, CJK, Arabic or Hebrew answer normalized to the empty string and was
- *    reported as "answer key disputed" — the feed then dropped the question and
- *    recorded a skip reason. A kana or Russian project could not serve a
- *    multiple-choice question whose answer is written in its own script.
- *
- * So: tokenize instead of squashing (Unicode letters, and numbers WITH their
- * sign and decimals intact).
- *
- * Containment on whole tokens then forgave too much: any extra word was packaging, so "not
- * oxygen" agreed with "oxygen", and the operators were not tokens at all, so
- * "2x+3" agreed with "2x-3" and "x<3" with "x>3". Now the two must say the
- * same thing up to articles and copulas (answerTokens.js `sameUpToFiller`),
- * and failing that, the packaging the verifier writes around a copied option
- * ("The answer is", "Option 3:", the option's number) is cut off one side
- * and the two compared again, then the other side. Never both at once: a
- * leading number cut off both would make "1. Weltkrieg" agree with
- * "2. Weltkrieg". A one-letter symbol in brackets closing the answer ("The
- * ohm (Ω)", "nitrogen (N₂)") restates it and is cut the same way, one side
- * at a time; a Roman numeral is not ("copper (I)" names an oxidation state).
+ * Tokenized on Unicode letters and numbers with sign and decimals intact, so '5 Hz' does
+ * not match '525 Hz', 'x = 3' not 'x = -3', and non-Latin scripts work. The two must say
+ * the same thing up to articles and copulas (answerTokens.js `sameUpToFiller`), operators
+ * included. Failing that, packaging the verifier writes around a copied option ('The answer
+ * is', 'Option 3:', the option's number) is cut off one side, then the other. Never both at
+ * once: '1. Weltkrieg' would agree with '2. Weltkrieg'. A one-letter symbol in brackets
+ * closing the answer ('The ohm (Ω)') is cut the same way; a Roman numeral is not ('copper
+ * (I)').
  */
 const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|option\s*\d{1,2}\s*[:.)]|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
 const SYMBOL_GLOSS = /(?<=[\p{L}\p{M}])\s+\(\s*([^()\s]{1,4})\s*\)\s*$/u;
@@ -937,38 +783,29 @@ function withoutListNumber(answer, items) {
 }
 
 /**
- * Independent second opinion on a question's answer key.
+ * Independent second opinion on a question's answer key. The verifier never sees
+ * the key: it solves the question cold, so agreement is real evidence. Returns {
+ * ok, available, reason }; ok=false means DO NOT SERVE.
  *
- * The verifier never sees the intended answer — it solves the question cold, so
- * agreement is real evidence rather than assent. Returns
- * { ok, available, reason }: ok=false means DO NOT SERVE this question.
- *
- * `available` is the load-bearing half, and it is separate from `ok` on purpose.
- * An unreachable model — or one that answered with nothing parseable — is NOT
- * evidence that a question is fine, so this returns ok=true (the interactive
- * paths must degrade toward serving, like every other model-dependent gate here)
- * together with available=false. Every caller that KEEPS such a question stamps
- * it unverified (server/questionTrust.js), which makes it practice and never
- * proof until a later call here comes back available. Any caller that reports a
- * VERDICT over a batch must refuse to call that batch clean when the flag is
- * down: ten failed requests are not "0 unsound out of 10".
+ * `available` is separate from `ok` on purpose. An unreachable model, or one
+ * answering with nothing parseable, is no evidence either way, so this returns
+ * ok=true with available=false. A caller that keeps such a question stamps it
+ * unverified (server/questionTrust.js): practice, never proof, until a later call
+ * is available. A caller reporting a verdict over a batch must not call it clean
+ * when the flag is down.
  *
  * Only closed questions (multiple choice, true/false) are vetoed on an ANSWER
- * mismatch — an open question has many right phrasings, so a differently-worded
- * answer is not evidence of a bad key. Open questions are instead AUDITED (the
- * prompt switches mode): the verifier recomputes the model answer's arithmetic
- * and checks it against its own explanation, and a fault there comes back as
- * verdict "broken", which is rejected below like any other.
+ * mismatch; an open question has many right phrasings, so it is AUDITED instead
+ * (the prompt switches mode) and a fault comes back as verdict 'broken'.
  *
- * `source` is the text the question's writer had (`questionSource(nodeId)` in
- * ai.js, plus the lesson part on the feed). Every caller of this function
- * passes it (tools/verifier-source-gates.mjs): without it, a question about
- * that text cannot be answered and is deleted as unsound. The key is still
- * never shown.
+ * `source` is the text the writer had (`questionSource(nodeId)` in ai.js, plus
+ * the lesson part on the feed). Every caller passes it
+ * (tools/verifier-source-gates.mjs); without it a question about that text is
+ * deleted as unsound. The key is still never shown.
  *
- * `taught` is the lessons a mastery check bank was written from
- * (studyMaterial.js `bankLessons`): a question they do not teach is then
- * "broken" too, its reason starting "Not taught:".
+ * `taught` is the lessons a mastery check bank was written from (studyMaterial.js
+ * `bankLessons`): a question they do not teach is 'broken', its reason starting
+ * 'Not taught:'.
  */
 export async function verifyQuestion(nodeTitle, question, { signal, source = '', taught = '' } = {}) {
     try {
@@ -993,12 +830,10 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
             return { ok: false, available: true, reason: reason || 'verifier called the question broken' };
         }
         // How many options the verifier could rule out WITHOUT knowing the
-        // subject. Reported, never vetoed: it is a weakness (the item measures
-        // less than it claims), and a skipped question measures nothing at all.
-        // Collected here because the verifier has already had to weigh every
-        // option in order to answer, so it costs one extra JSON field rather
-        // than another call — and asking AFTER the cold solve keeps the primary
-        // job (what is the answer) uncontaminated by a critique framing.
+        // subject. Reported, never vetoed: it is a weakness, and a skipped
+        // question measures nothing. One extra JSON field rather than another
+        // call, asked after the cold solve so the primary job stays
+        // uncontaminated.
         const eliminable = Number.isFinite(parsed.eliminable) ? Math.max(0, Math.trunc(parsed.eliminable)) : null;
         // Whether a typed task tests FORM, as the verifier reads it without
         // seeing the writer's `tests_form` (answerFormats.js `settleFormFlag`
@@ -1034,11 +869,8 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
             }
             return { ok: true, available: true, reason: 'verified', eliminable };
         }
-        // True/false is compared strictly. The verifier is told to answer with
-        // exactly "True" or "False", and the key is already normalized to one of
-        // those — so containment buys nothing here and costs everything: "it is
-        // not true" contains "true", and a negation reading as agreement is the
-        // one mistake a two-option question cannot survive.
+        // True/false is compared strictly: the verifier answers exactly 'True' or
+        // 'False', and containment would let 'it is not true' agree.
         const agrees = question.type === 'true_false'
             ? String(parsed.answer ?? '').trim().toLowerCase() === String(question.correct_answer).trim().toLowerCase()
             : sameAnswer(parsed.answer, question.correct_answer);
@@ -1060,34 +892,18 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
 export const MAX_ELIMINABLE_OPTIONS = 1;
 
 /**
- * Check a lesson's visuals against the prose around them.
- * Returns { markdown, removed, disputes, unchecked } — each a list of {kind, reason}.
+ * Check a lesson's visuals against the prose around them. Returns { markdown, removed,
+ * disputes, unchecked }, each a list of {kind, reason}.
  *
- * The check finds a DISAGREEMENT between a spec and the prose beside it. Which
- * half is wrong is a separate question, and the original design answered it by
- * assumption — always the visual — which was right often enough to be worth
- * shipping and wrong in the case that matters most.
+ * The check finds a DISAGREEMENT; which half is wrong is separate. When the SPEC is at
+ * fault the visual is removed: asking the same model to fix its own misconception
+ * tends to give a second confident wrong picture, and a lesson without a visual still
+ * teaches. When the PROSE is at fault, the checker answers `text-wrong`, it comes back
+ * as `disputes`, the visual stays and the caller rewrites the prose. An unrecognised
+ * verdict counts as ok.
  *
- * Removal is still correct when the SPEC is at fault: the repair loop already
- * exists for specs that fail to RENDER, and one that renders beautifully while
- * teaching something false is not a rendering problem — asking the same model to
- * fix its own misconception tends to produce a second confident wrong picture. A
- * lesson missing a visual still teaches.
- *
- * But the prose can be the faulty half: it miscounts a standing wave's segments
- * while the mermaid diagram beside it is exactly right. Removing
- * the diagram there would have deleted the accurate half and shipped the false
- * half with its contradicting evidence gone — the gate actively making the card
- * worse. So the checker reports WHICH side it believes (`text-wrong`), those
- * come back as `disputes`, the visual is left alone, and the caller rewrites the
- * prose instead. An unrecognised verdict counts as ok, so a smaller model that
- * ignores the third option degrades to removing the visual.
- *
- * A SCENE BRIEF (an ```animation in plain words, `isVisualBrief`) is the form
- * the lesson prompt asks for, and the specialist pass draws it when the card
- * is shown. Nothing here can judge it: it has no markup for the still-scene
- * test to find, and the judge compares a finished drawing with its prose. So
- * a brief is passed over and stays in the lesson as written.
+ * A SCENE BRIEF (an ```animation in plain words, `isVisualBrief`) is passed over: it
+ * has no markup to test, and the specialist pass draws it when the card is shown.
  */
 export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     let text = String(markdown || '');
@@ -1134,62 +950,38 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
 }
 
 /**
- * The cold check behind every model-written prompt → answer set: a drill's
- * items, a batch of flashcards. `set` is `{ title, promptLabel?, answerLabel?,
- * items: [{ prompt, answer, distractors? }] }`.
+ * The cold check behind every model-written prompt → answer set (a drill's items, a batch of
+ * flashcards). `set` is `{ title, promptLabel?, answerLabel?, items: [{ prompt, answer,
+ * distractors? }] }`.
  *
- * Each item is answered COLD (`feed_drill_check`): the verifier sees the
- * prompts and the set's whole pool of values, never the pairing. An item whose
- * key it does not reproduce fails; so does one it calls AMBIGUOUS, because a
- * choice round that offers two right answers marks one of them wrong. Like the
- * question verifier this catches CONFUSION — a slip, a skipped letter, a
- * mismatched pair — and not a misconception the verifier shares with the
- * author.
+ * Each item is answered COLD (`feed_drill_check`): the verifier sees the prompts and the set's pool
+ * of values, never the pairing. An item whose key it does not reproduce fails, and so does one it
+ * calls AMBIGUOUS (a choice round with two right answers marks one wrong). It catches confusion,
+ * not a misconception the verifier shares with the author.
  *
- * TWO passes of different kinds, and an item must survive both. The first is
- * shown the pool; the second (FREE) is shown no pool and answers from the
- * subject alone. Over a pool with no Q in it, a model asked for "the letter
- * after P" often answers R — agreeing with the wrong key — while with no pool
- * it answers Q. A free answer can only be compared with
- * a SHORT key (a letter, a number, a word or two: `isShortKey`), so on a
- * long key — a definition, a card's explanation — only the pool pass decides.
- * One card checked `alone` is the exception: a pool of one is its key, so it
- * gets one free pass, any key length, and the second look on a disagreement.
+ * Two passes, and an item must survive both. The first sees the pool. The second (FREE) sees none,
+ * because a pool with no Q makes 'the letter after P' answer R. A free answer is compared only with
+ * a SHORT key (`isShortKey`); on a long key only the pool pass decides. One card checked `alone`
+ * gets one free pass at any key length, plus the second look on a disagreement.
  *
- * Two answers are read as no verdict rather than a dispute, both seen on one
- * mixed-direction drill (shape → kana beside kana → romaji): the item's own
- * PROMPT repeated back ("シ" for "シ"), and the key's PARTNER in the same
- * drill ("shi" for a shape whose kana is シ, when the drill also pairs
- * シ → shi). Disputing either would have deleted a correct drill.
+ * The item's own prompt repeated back, or the key's partner in the same drill, is no verdict rather
+ * than a dispute. A DIFFERENT answer is not yet a dispute (transliteration, notation, a diphthong's
+ * sound): it goes to one more call that sees both side by side, unlabelled (`feed_drill_arbiter`),
+ * and the item goes only if that look rejects its key.
  *
- * A DIFFERENT answer is not yet a dispute. The free pass differs from correct
- * keys by transliteration ("хе (gee)" for "хэ"), by notation ("×" for "x"), and
- * by answering a diphthong's sound where the drill asked for the word's
- * transcription. So every differing answer goes to one
- * more call that sees both side by side, unlabelled (`feed_drill_arbiter`),
- * and an item is removed only when that look rejects its key.
+ * `exact`: only the same answer agrees, so a containing answer ('not expensive' for 'expensive')
+ * also gets the second look.
  *
- * `exact`: only the same answer agrees, so a cold answer that merely contains
- * the key ("not expensive" for "expensive") goes to the second look too. A
- * word's meaning needs it; a drill's numbers and names do not.
+ * `fit`: `promptLabel` is model-written and printed above every prompt, so both passes may answer
+ * MISFIT. An item both call so is returned in `misfit`; which half is wrong is the caller's call
+ * (`vetLessonDrills`).
  *
- * `fit`: the set's QUESTION (`promptLabel`) was written by the model and is
- * printed above every prompt, and a right key under the wrong question still
- * reads as a bad drill ("Which roof ranks higher?" over "Roof form of the Hall
- * of Supreme Harmony"). So both passes may answer MISFIT, and an item both
- * call so is returned in `misfit` rather than judged on its key: which half is
- * wrong, the question or the item, is the caller's call (`vetLessonDrills`).
- * A question the app wrote itself (a word list's) is not asked about.
+ * `source` and `language`: the writer's text and the course's language line (promptContext.js
+ * `sourceFor`, `languagePiece`), read by every pass.
  *
- * `source` and `language`: the text the items' writer read and the course's
- * language line (promptContext.js `sourceFor`, `languagePiece`), read by both
- * passes and the second look. An item about the learner's own file has no
- * answer from the subject alone.
- *
- * Returns `{ gone: Map<index, reason>, misfit: Set<index>, unchecked: string | null, judged: Set<index>, judgedEveryPass: Set<index>, failedPasses: number }`:
- * `unchecked` says why some items got no verdict from either pass, and an item
- * with no verdict is never in `gone` — a checker that could not answer is not
- * evidence against the item (verifyQuestion's rule).
+ * Returns `{ gone: Map<index, reason>, misfit: Set<index>, unchecked: string | null, judged:
+ * Set<index>, judgedEveryPass: Set<index>, failedPasses: number }`. `unchecked` says why some items
+ * got no verdict; such an item is never in `gone`.
  */
 export const ITEM_CHECK_PASSES = 2;
 
@@ -1293,13 +1085,10 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
             gone.set(r.i, `the verifier answered "${r.c.theirs.slice(0, 60)}"${r.c.free ? ' with no pool shown' : ''}, and a second look sided with it`);
         }
     }
-    // A pass that failed means the set was not checked twice, so it is
-    // reported and checked again later. An item the checker only ever echoed
-    // is not: asking again gets the same echo, and a retry a day for ever
-    // would be the cost of one mislabelled drill.
-    // A prompt that does not ask the set's question counts only when EVERY
-    // pass says so: one MISFIT beside a real answer is a checker's slip, and
-    // the other pass has judged the key.
+    // A failed pass means the set was not checked twice: it is reported and
+    // checked again later. An item the checker only echoed is not, since asking
+    // again gets the same echo. A MISFIT counts only when EVERY pass says so;
+    // one beside a real answer is a slip.
     const misfit = new Set([...misfitVotes].filter(([i, v]) => v === passes && !gone.has(i)).map(([i]) => i));
     const unjudged = items.filter((_, i) => !judged.has(i) && !gone.has(i) && !echoed.has(i) && !misfit.has(i)).length;
     const unchecked = failures.length ? failures[0]
@@ -1315,23 +1104,19 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
 }
 
 /**
- * Check the answer key of every ```drill in a lesson, and take out what fails.
- * Returns { markdown, removed, unchecked, changed } — `removed` lists
- * `{ drill, prompt, key, reason }` per item taken out (`{ drill, label, reason }`
- * for a question taken off, `{ drill, reason }` for a whole drill), `unchecked`
- * the drills no full verdict was had on.
+ * Check the answer key of every ```drill in a lesson and take out what fails.
+ * Returns { markdown, removed, unchecked, changed }. `removed` lists `{ drill,
+ * prompt, key, reason }` per item, `{ drill, label, reason }` for a question taken
+ * off, `{ drill, reason }` for a whole drill; `unchecked` the drills without a
+ * full verdict.
  *
- * A drill whose question NO item asks loses the question and keeps its items,
- * re-checked without it; a few items that do not ask a question the rest
- * answer go like wrong keys.
+ * A drill whose question NO item asks loses the question and is re-checked without
+ * it; a few items that do not ask it go like wrong keys.
  *
- * Items are removed rather than the lesson rewritten, for the reason
- * `vetLessonVisuals` removes a lying visual: asking the same model to fix its
- * own misconception tends to produce a second confident wrong key, and a
- * drill one item shorter still practises. It fails toward serving less: a
- * drill with too few items left, or too many disputed to trust the rest, goes
- * whole (drillCheck.js). A verifier that cannot be asked keeps the drill,
- * unchecked and reported.
+ * Items are removed rather than the lesson rewritten, as `vetLessonVisuals` does.
+ * It fails toward serving less: too few items left, or too many disputed, removes
+ * the whole drill (drillCheck.js). A verifier that cannot be asked keeps the
+ * drill, unchecked and reported.
  */
 export async function vetLessonDrills(markdown, nodeTitle, { signal, source = '', language = '' } = {}) {
     let text = String(markdown || '');

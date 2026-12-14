@@ -1,33 +1,25 @@
 // server/instanceKey.js — how the desktop launcher and updater tell THIS
-// library's server from anything else listening on a loopback port.
+// library's server from anything else on a loopback port.
 //
-// The launcher asks ports 3001–3010 whether a Terramentor on its library is
-// already running (desktop/lib.js `findRunningInstance`), and the updater asks
-// the same question to decide whether a freshly installed version came up
-// (desktop/updater.js `waitHealthy`). The public status answer alone cannot
-// settle that: it is served before any session exists, so everything in it —
-// the app name, the library id, which is a hash of a path anyone on the
-// machine can compute — is something any local program can repeat. On a
-// computer shared by several accounts, a port is first come, first served, and
-// the answer "yes, that's your library" has to be one only the owner of the
-// library can give.
+// The launcher (desktop/lib.js `findRunningInstance`) and the updater
+// (desktop/updater.js `waitHealthy`) ask ports 3001–3010. The public status
+// answer cannot settle it: it is served before any session exists, and any
+// local program can repeat it (the library id is a hash of a computable path).
+// On a shared computer the answer "yes, that's your library" must be one only
+// the owner can give.
 //
 // So each library has a KEY: 32 random bytes in a file beside the database,
-// readable only by the account that owns the folder (mode 0600 where the
-// platform has modes; on Windows the per-user data folder's access list does
-// the same job). The asker sends a fresh random nonce with its status request,
-// and the server answers with an HMAC of that nonce under the key. Nobody who
-// cannot read the file can produce it, and nobody can replay one: the nonce is
-// new every time.
+// readable only by its owner (mode 0600; on Windows the data folder's access
+// list). The asker sends a fresh nonce and the server answers with an HMAC of
+// it under the key. Nobody who cannot read the file can produce it, and nobody
+// can replay one.
 //
 // The proof also names the PORT the request arrived on, as the server's own
-// socket reports it. Without that, a program squatting an earlier port could
-// relay the asker's nonce to the real server on a later port and pass its
-// answer back, and the launcher would open its window on the relay.
+// socket reports it. Otherwise a program squatting an earlier port could relay
+// the nonce to the real server on a later port and pass its answer back.
 //
-// Node built-ins only, on purpose: the updater imports this file from a copy
-// under `.update/runner/` that has no node_modules beside it (launcher.js
-// `startUpdater` copies it there).
+// Node built-ins only: the updater imports this file from a copy under
+// `.update/runner/` with no node_modules (launcher.js `startUpdater`).
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
@@ -77,20 +69,15 @@ export function loadInstanceKey(dir, { platform = process.platform } = {}) {
         if (platform !== 'win32') { try { chmodSync(path, 0o600); } catch { /* not ours to change */ } }
         return existing;
     }
-    // The folder itself may not exist yet. On a first launch the launcher asks
-    // for the key BEFORE the server has started, and the server is what makes
-    // the data folder (server/paths.js `dataPaths`), so without this the
-    // launcher held no key on every new library and could not check the
-    // server it had just started. Making it here is what the server would do a
-    // moment later anyway; a folder that cannot be made falls through to the
-    // open below, which then fails and returns null as before.
+    // The folder may not exist yet: on a first launch the launcher asks for the
+    // key BEFORE the server makes the data folder (server/paths.js
+    // `dataPaths`). A folder that cannot be made falls through to the open
+    // below, which fails and returns null.
     try { mkdirSync(dir, { recursive: true }); } catch { /* the open below reports it */ }
     const fresh = randomBytes(32);
-    // The key is written to a file of its own first and only then given its
-    // real name, so the real name is never visible empty. Creating it with `wx`
-    // and writing after left a gap in which a second process saw a file with no
-    // key, took it for a leftover and wrote its own over it: each process then
-    // proved itself with a different key.
+    // Written to a temp file first, then given its real name, so the real name
+    // is never visible empty (a gap lets a second process take the empty file
+    // for a leftover and overwrite it with a different key).
     const tmp = join(dir, `${INSTANCE_KEY_FILE}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
     try {
         const fd = openSync(tmp, 'wx', 0o600);
@@ -173,20 +160,17 @@ function sameText(a, b) {
     return got.length === want.length && timingSafeEqual(got, want);
 }
 
-// --- the other direction: a caller proving it is the library's owner --------
+// The other direction: a caller proving it is the library's owner.
 //
-// The challenge above lets the launcher check the SERVER. The proofs below let
-// the server check a CALLER: on a computer shared by several accounts, every
-// account reaches 127.0.0.1, so arriving over loopback says "this computer",
-// not "the person whose library this is". Only the account that owns the
-// library can read the key, so only it can make these.
+// On a shared computer every account reaches 127.0.0.1, so loopback says "this
+// computer", not "the library's owner". Only the owner can read the key, so
+// only it can make these.
 //
-// An owner proof is `v1.<seconds>.<nonce>.<hmac>`: the time it was made, a
-// fresh nonce, and an HMAC of both and the port it is meant for. The server
-// takes one at most once and only within OWNER_PROOF_TTL_S of its time
-// (server/auth.js keeps the spent nonces). The desktop window carries one to
-// GET /api/auth/launch and gets a cookie for it; a program on the computer
-// (the MCP server) sends a fresh one with every request.
+// An owner proof is `v1.<seconds>.<nonce>.<hmac>`: the time, a fresh nonce, and
+// an HMAC of both and the port it is for. The server takes one at most once,
+// within OWNER_PROOF_TTL_S (server/auth.js keeps the spent nonces). The desktop
+// window carries one to GET /api/auth/launch for a cookie; the MCP server sends
+// a fresh one with every request.
 
 /** How long an owner proof may wait before it is used. The app window is the
  *  slow user: a cold browser start on a busy computer can take most of a minute. */

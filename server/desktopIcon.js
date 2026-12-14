@@ -1,37 +1,17 @@
-// THE ICON THE OPERATING SYSTEM READS, kept in step with the one the learner chose.
+// Keeps `<install>/Terramentor.ico`, the one file Windows reads for the Start Menu entry, Startup
+// shortcut and tray icon, in step with the chosen icon (`appIcon.js` serves the browser).
 //
-// `appIcon.js` answers the browser: the tab, the manifest, an installed PWA.
-// None of that reaches Windows' own idea of what this app looks like — the
-// Start Menu entry, the Startup shortcut, the tray icon sitting in
-// the notification area. Those read ONE file: `<install>/Terramentor.ico`,
-// written once when the folder was packaged.
+//   · both shortcuts carry `IconLocation = <install>\Terramentor.ico,0` (`shortcutScript` in
+//   desktop/lib.js), so they follow the file;
+//   · `Launcher.cs` loads its `NotifyIcon` from that path at start;
+//   · the launcher passes the path in `TERRAMENTOR_LAUNCH_ICON`.
 //
-// So this module rewrites that file whenever the choice changes. It is a small
-// module because the packaging already arranged everything else:
+// It CANNOT reach the icon compiled into `Terramentor.exe` by `/win32icon`: Windows holds that file
+// open. Explorer keeps the built-in mark for the .exe itself; shortcuts follow. The app window's
+// taskbar button draws the page's favicon.
 //
-//   · both shortcuts (Start Menu and Startup) already carry `IconLocation = <install>\Terramentor.ico,0`
-//     (`shortcutScript` in desktop/lib.js has always passed it), so they follow
-//     the file rather than the executable;
-//   · `Launcher.cs` loads its `NotifyIcon` from that same path at start, so the
-//     tray follows it at the next launch;
-//   · the launcher hands the path over in `TERRAMENTOR_LAUNCH_ICON`, so this
-//     process does not have to work out where it was installed.
-//
-// WHAT IT CANNOT REACH, and there is no version of this that does: the icon
-// compiled INTO `Terramentor.exe` by `/win32icon` at package time. That is a
-// resource inside a running image — Windows holds the file open, and rewriting
-// a program's own bytes is what a virus does. Explorer therefore keeps drawing
-// the built-in mark for the .exe FILE itself; everything a person actually
-// presses is a shortcut, and shortcuts follow. The panel says so.
-//
-// The app WINDOW needs nothing from here: it is a Chromium `--app` window, so
-// its taskbar button draws the page's favicon, which is already rendered from
-// the setting (on Windows 10 the taskbar shows the mark, not Edge's logo).
-//
-// Everything here fails quietly. A read-only install folder, a machine with no
-// icon at all, a rasteriser that throws: the app keeps the icon it had, which
-// is a cosmetic outcome. Nothing in here is allowed to be the reason a setting
-// will not save.
+// Everything here fails quietly: the app keeps its old icon, and nothing here may be the reason a
+// setting will not save.
 
 import { writeFile, readFile, utimes } from 'node:fs/promises';
 import { appIconHash, appIconSvg, normalizeAppIcon } from './iconArt.js';
@@ -42,9 +22,9 @@ import { buildIco } from './iconContainers.js';
  *  resampled from it, which is what `buildIco` does. */
 const SOURCE_SIZE = 256;
 
-/** Where the launcher said this install keeps the file, or null off the desktop
- *  (Docker, `npm run dev`, a server someone runs by hand — none of which has a
- *  Start Menu entry to keep in step). */
+/**
+ * Where the launcher said this install keeps the file, or null off the desktop.
+ */
 export const desktopIconPath = (env = process.env) =>
     (process.platform === 'win32' && env.TERRAMENTOR_LAUNCH_ICON) || null;
 
@@ -55,16 +35,15 @@ export async function icoFor(icon) {
     return buildIco(png);
 }
 
-// The hash of what is currently on disk, so a settings write that did not change
-// the picture costs nothing. Starts null: the first call after a boot always
-// writes, which is also how an install whose icon predates this module catches up.
+// The hash of what is on disk, so a settings write that did not change the picture
+// costs nothing. Null at boot: the first call always writes.
 let writtenHash = null;
 
-/** The newest refresh still running or queued. Each call waits for the one
- *  before it, so writes to the one path never overlap and the last call made
- *  is the last one written: the slider sends a request per step, and a
- *  stale picture left behind by an earlier step finishing late would stay in
- *  the shortcuts until the next boot. */
+/**
+ * The newest refresh running or queued. Each call waits for the one before it,
+ * so writes to the path never overlap and the last call made is the last one
+ * written (the slider sends a request per step).
+ */
 let inFlight = null;
 
 /**
@@ -84,17 +63,16 @@ export async function refreshDesktopIcon(icon, { env = process.env, write = writ
         // it, so asking for the picture on disk right now is not "unchanged".
         if (hash === writtenHash) return { written: false, why: 'unchanged' };
         const ico = await icoFor(icon);
-        // Byte-compare before writing. A tray icon is read at launch, so a
-        // rewrite costs nothing on its own — but Windows keys its shortcut icon
-        // cache on the file's path and timestamp, so touching a file whose
-        // contents did not change is how you make Explorer redraw for no reason.
+        // Byte-compare before writing: Windows keys its shortcut icon cache on
+        // path and timestamp, so touching an unchanged file makes Explorer redraw
+        // for nothing.
         try {
             const current = await readFile(path);
             if (current.equals(ico)) return { written: false, why: 'already that picture' };
         } catch { /* missing or unreadable: write it */ }
         await write(path, ico);
-        // …and when it DID change, make sure the timestamp moved with it, because
-        // that is the only thing the shell's icon cache looks at.
+        // When it DID change, make sure the timestamp moved: the shell's icon
+        // cache looks only at that.
         try { const now = new Date(); await utimes(path, now, now); } catch { /* cosmetic */ }
         return { written: true, path };
     })();

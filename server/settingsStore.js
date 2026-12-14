@@ -2,7 +2,6 @@
 import db from './database.js';
 import { masteryCheckSize } from './questionLog.js';
 
-/** Read a single setting value with a fallback. */
 function getSetting(key, fallback) {
     try {
         const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -18,7 +17,6 @@ function numberSetting(key, fallback) {
     return Number.isFinite(value) ? value : fallback;
 }
 
-/** Resolved configuration for the mastery / completion gate. */
 function getGateConfig() {
     const mode = getSetting('mastery_gate_mode', 'enforced');
     return {

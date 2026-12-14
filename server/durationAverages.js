@@ -1,15 +1,13 @@
 /**
- * How long one kind of model call has been taking on THIS machine, kept as a
- * rolling average in the settings table.
+ * Rolling average of how long one kind of model call takes on THIS machine, kept
+ * in the settings table.
  *
- * Two long jobs time themselves this way — bulk study material
- * (`bulk_avg_ms_*`) and AI project creation (`creation_avg_ms_*`) — and both
- * use it for the same thing only: the SEED of a live "~x left" while the run in
- * progress has not yet timed a call of its own. Nothing prints it before a run
- * starts: a job that pauses for the tutor cannot be held to a duration.
+ * Bulk study material (`bulk_avg_ms_*`) and AI project creation
+ * (`creation_avg_ms_*`) use it only to SEED a live "~x left" until the running
+ * job has timed a call itself.
  *
  * Weighted toward recent runs (0.7 old, 0.3 new), because the model or the box
- * may have changed since.
+ * may have changed.
  */
 import db from './database.js';
 

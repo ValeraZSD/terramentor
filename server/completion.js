@@ -1,39 +1,26 @@
 // server/completion.js — the record of a finished project.
 //
-// Answers two questions only:
+// Finished uses the same rule as the progress ring (server/progress.js), evaluated
+// exactly: a deck one card short is never finished, even if it rounds to 100%.
 //
-//   Is this project finished?  — the SAME rule as the progress ring
-//                                (server/progress.js), evaluated EXACTLY: a
-//                                5,168-card deck one card short is 0.9998, which
-//                                rounds to 100% and is NOT finished.
-//   What did finishing it take? — counts, dates and a per-day activity series,
-//                                each from rows with their own timestamps.
+// Nothing is estimated. Time spent is the study clock's record
+// (server/studyTime.js), which only exists from the day the clock started, so an
+// older course has a PARTIAL total.
 //
-// Nothing is estimated. The time axis is DAYS — first to last, days with
-// activity, longest unbroken run — and the time spent is the study clock's
-// record (server/studyTime.js), which only exists from the day the clock
-// started: a course with activity before that has a PARTIAL total, and says so.
+// Counting rules shared with `buildTodayActivity` (server/today.js):
+//   • Only work done in this app: `review_log.source = 'app'`.
+//   • `flashcard` evidence rows are batched ratings (server/cardEvidence.js) of
+//   reviews already counted.
+//   • Reviews are rows, cards seen are distinct card ids.
 //
-// Counting rules shared with `buildTodayActivity` (server/today.js), so the summary
-// and the home page's chips agree:
+// Only PERMANENT records. Not `feed_items`: a rewritten part replaces the row, and
+// the startup sweep in `server/database.js` takes a closed node's questions, so
+// totals would shrink. The series comes from `review_log`, `mastery_evidence` and
+// `nodes.completed_at`; `study_time` adds days with clock time and nothing done.
 //
-//   • **Only work done in this app**: `review_log.source = 'app'`, not an imported
-//     Anki revlog.
-//   • **Card evidence is not a question**: `flashcard` evidence rows are batched
-//     ratings (server/cardEvidence.js) of reviews already counted.
-//   • **Reviews are rows, cards seen are distinct card ids.**
-//
-// And its own: **only PERMANENT records.** Not `feed_items` (lessons read):
-// a part written again replaces the row the learner read, and the startup sweep
-// in `server/database.js` takes a closed node's questions, so a finished
-// project's totals would shrink. The series is built from
-// `review_log`, `mastery_evidence` and `nodes.completed_at`; `study_time` adds
-// the DAYS the clock counted time on, with nothing done on them.
-//
-// A day is the learner's own calendar day (server/studyDay.js), the same one
-// the home page's ledger and the study clock count: rows come out of SQL per
-// UTC minute (per hour for the clock) and are folded into days here, since no
-// SQL offset is right across a clock change.
+// A day is the learner's calendar day (server/studyDay.js). Rows come out of SQL per
+// UTC minute (per hour for the clock) and are folded into days here, since no SQL
+// offset is right across a clock change.
 
 import db from './database.js';
 import { WORK_LEAF } from './today.js';
@@ -93,14 +80,10 @@ export function clearCelebrated(projectId) {
     writeCelebrated(ids);
 }
 
-/* ── the activity series ─────────────────────────────────────────────────── */
-
 /**
- * Bucket sizes in days, widest last; the first that fits the span into
- * `MAX_BUCKETS` wins (two weeks → daily bars, three years → quarters).
- *
- * Uniform day counts, not calendar weeks/months, which are ragged at both ends; the
- * axis is labelled with the real first and last dates.
+ * Bucket sizes in days, widest last; the first that fits the span into `MAX_BUCKETS`
+ * wins.
+ * Uniform day counts, not calendar weeks/months, which are ragged at both ends.
  */
 export const BUCKET_SIZES = [1, 2, 3, 7, 14, 30, 60, 90, 180, 365];
 
@@ -149,10 +132,8 @@ export function bucketActivity(days) {
 }
 
 /**
- * Days studied, the longest unbroken run of them, and the busiest one.
- *
- * "Unbroken" is calendar days: skipping non-study days would need `study_days`,
- * which is a plan, not a record.
+ * Days studied, the longest unbroken run, and the busiest day.
+ * Unbroken means calendar days: `study_days` is a plan, not a record.
  */
 export function activitySpan(days) {
     const rows = (days || []).filter(d => d && d.day).sort((a, b) => (a.day < b.day ? -1 : 1));
@@ -178,8 +159,6 @@ export function activitySpan(days) {
         bestDay: { date: best.day, count: Number(best.n) || 0 },
     };
 }
-
-/* ── the queries ─────────────────────────────────────────────────────────── */
 
 // Work leaves with their card counts: the same set and columns `server/progress.js`
 // rolls up, so "finished" and "100%" are one decision.
@@ -229,14 +208,11 @@ const ACTIVITY_MINUTES = `
 `;
 
 /**
- * Everything done on the project, one `{ day, n }` per learner's day, oldest
- * first, the study clock's milliseconds per day, and the UTC date of the first
- * thing done (`firstUtcDate`).
- *
- * A day the clock counted time on is a day studied even with nothing to show
- * for it yet (a lesson read, a check abandoned): it adds a DAY and no things
- * done, so "days studied" can never be fewer than the days the time tile was
- * spent on.
+ * Everything done on the project: one `{ day, n }` per learner's day, oldest
+ * first; the study clock's ms per day; and `firstUtcDate`, the UTC date of the
+ * first thing done.
+ * A day the clock counted time on is a day studied even with nothing done: it
+ * adds a day and no things done.
  */
 function activityDays(s, id) {
     const timeZone = learnerTimeZone();
@@ -321,11 +297,9 @@ function statements() {
 const n = (value) => Number(value) || 0;
 
 /**
- * Is every unit of work in this project done?
- *
- * `server/progress.js`'s rule, per row: a topic is done when closed or every card
- * on it is met; a project with no topics, when every card is met. Never the
- * rolled-up fraction compared to 1, which rounds away the last card of a big deck.
+ * `server/progress.js`'s rule, per row: a topic is done when closed or all its
+ * cards are met; a project with no topics, when all cards are met. Never compare
+ * the rolled-up fraction to 1: it rounds away the last card.
  */
 function isFinished(leaves, cards) {
     if (leaves.length) return leaves.every(row => topicFraction(row) >= 1);
@@ -376,16 +350,14 @@ export function projectCompletion(projectId) {
     const correct = n(answers.correct);
     const studied = projectStudyTime(id);
     const hasTime = !!studied && studied.totalMs > 0;
-    // Something was DONE here (a review, an answer, a topic closed — a row with
-    // things in it, not one of the clock's own days) before the clock started:
-    // the time is real but not the whole. The clock's start is a UTC date, so
-    // this is asked in UTC dates, not in the learner's days above.
+    // Something was done before the clock started, so the time is real but
+    // partial. Compared in UTC dates, since the clock's start is a UTC date, not
+    // the learner's day.
     const partial = hasTime && !!studied.countedSince
         && !!firstUtcDate && firstUtcDate < studied.countedSince;
-    // The chart draws TIME per day when the clock saw all of it — that is the
-    // question a finished course is asked — and things done otherwise, since a
-    // course begun before the clock would show its first weeks as empty. Every
-    // day of the span is in the rows, so both charts share one axis.
+    // Time per day when the clock saw all of it, else things done (earlier
+    // weeks would show empty). Every day of the span is in the rows, so both
+    // share one axis.
     const timeline = (() => {
         if (hasTime && !partial) {
             const shape = bucketActivity(activity.map(d => ({ day: d.day, n: timeByDay.get(d.day) || 0 })));

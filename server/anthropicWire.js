@@ -1,59 +1,52 @@
-/* Anthropic's own API, spoken behind the OpenAI-compatible wire.
+/*
+ * Anthropic's native Messages API, behind the OpenAI-compatible wire.
  *
- * Every model call in this app is written in the OpenAI chat-completions shape
- * (server/ai.js): one retry layer, one stream parser, one empty-reply
- * diagnosis, one tool loop. Anthropic offers an OpenAI-compatible endpoint of
- * its own, and its documentation says plainly what it is: a beta "for testing",
- * not production, which DROPS prompt caching and extended thinking. Caching is
- * most of the reason to connect Anthropic directly, so this module speaks the
- * native Messages API instead and translates at the transport: a request in
- * the OpenAI shape goes in, `/v1/messages` is called, and the answer comes back
- * as an OpenAI-shaped Response — JSON or SSE — so nothing above the transport
- * learns there is a second protocol.
+ * Every model call is written in the OpenAI chat-completions shape
+ * (server/ai.js). Anthropic's own compatible endpoint is a beta that drops
+ * prompt caching and extended thinking, so this module calls `/v1/messages` and
+ * translates at the transport: an OpenAI-shaped request goes in, an
+ * OpenAI-shaped Response (JSON or SSE) comes back.
  *
- * What the translation decides, and why:
+ * Translation rules:
  *   - SYSTEM. Leading system messages become the top-level `system` blocks; a
- *     system message later in the conversation becomes a user turn, because
- *     only a leading one may sit before the cached prefix. A system text that
- *     carries chat's clock and running-work block (chatContext.js
- *     `NOW_BLOCK_HEADING`, rebuilt every turn and always last) is cut there
- *     into two blocks, and the cache breakpoint goes before the cut.
- *   - CACHING. One explicit breakpoint on the last STABLE system block, so
- *     the next request of the same kind within five minutes reads the prefix
- *     at a tenth of the price. Automatic caching of the conversation tail only
- *     on a request that carries tools — the assistant's lookup rounds resend
- *     the whole turn up to six times — because on a one-shot call it writes a
- *     prefix nobody will read back, at 1.25x.
- *   - SAMPLING. `temperature` and `top_p` are never sent: the current models
- *     refuse non-default values with a 400.
- *   - THINKING. Asked for (adaptive, summarised so chat's reasoning panel has
- *     words to show) only on a model whose own catalogue entry says it takes
- *     adaptive thinking; effort only where the catalogue lists that level.
- *     A model the catalogue does not describe gets neither — never a guess.
- *   - TOOL ROUNDS. A round that ends in tool calls must be sent back with its
- *     thinking blocks exactly as they came (signature included), or the next
- *     round is refused. The OpenAI shape has nowhere to keep them, so the
- *     blocks of each such reply are held here, keyed by the reply's first
- *     tool-call id, and put back verbatim when that assistant message returns.
+ *     later one becomes a user turn, since only a leading one may sit before the
+ *     cached prefix. A system text carrying chat's per-turn tail (chatContext.js
+ *     `NOW_BLOCK_HEADING`) is cut there into two blocks, and the cache
+ *     breakpoint goes before the cut.
+ *   - CACHING. One explicit breakpoint on the last stable system block.
+ *     Automatic caching of the conversation tail only on a request with tools
+ *     (lookup rounds resend the turn); on a one-shot call it writes a prefix
+ *     nobody reads back.
+ *   - SAMPLING. `temperature` and `top_p` are never sent: current models refuse
+ *     non-default values.
+ *   - THINKING. Adaptive and summarised, only on a model whose catalogue entry
+ *     says it takes it; effort only at levels the catalogue lists. An
+ *     undescribed model gets neither.
+ *   - TOOL ROUNDS. A round ending in tool calls must be sent back with its
+ *     thinking blocks verbatim (signature included), or the next round is
+ *     refused. The blocks are held here, keyed by the reply's first tool-call
+ *     id, and restored when that assistant message returns.
  */
 
 import { NOW_BLOCK_HEADING } from './chatContext.js';
 
 const ANTHROPIC_VERSION = '2023-06-01';
-/* `max_tokens` caps the thinking AND the answer together, so a level that
- * thinks longer needs a larger cap or it spends the whole budget thinking and
- * returns nothing (OpenRouter documents the same trap; the app's empty-reply
- * diagnosis would then name it). The request always STREAMS upstream, even
- * for a caller that wants one JSON answer, so a large cap never meets an HTTP
- * timeout; the model's own ceiling still bounds it. */
+/*
+ * `max_tokens` caps the thinking AND the answer together, so a level that
+ * thinks longer needs a larger cap or the whole budget goes to thinking. The
+ * request always STREAMS upstream, even for a caller that wants one JSON
+ * answer, so a large cap never meets an HTTP timeout.
+ */
 export const MAX_TOKENS_BY_EFFORT = { none: 16000, minimal: 16000, low: 16000, medium: 32000, high: 64000, xhigh: 128000, max: 128000 };
 const DEFAULT_MAX_TOKENS = 32000;
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
 const CAPS_TTL_MS = 60 * 60 * 1000;
 const ROUND_CACHE_MAX = 200;
 
-/** Status codes the app's retry layer acts on. Anthropic's "overloaded" is
- *  529, which no other endpoint sends; it is a 503 in every way that matters. */
+/**
+ * Status codes the app's retry layer acts on. Anthropic's "overloaded" 529 is
+ * mapped to 503.
+ */
 const statusForApp = (status) => (status === 529 ? 503 : status);
 
 const capsCache = new Map();          // `${origin}|${model}` → { caps, at }
@@ -68,8 +61,6 @@ function rememberRound(blocks) {
 
 /** For the gate: forget every remembered round and model entry. */
 export function resetAnthropicWireState() { capsCache.clear(); roundBlocks.clear(); }
-
-// ── request ───────────────────────────────────────────────────────────────
 
 /** A system text cut where the per-turn tail begins (chatContext.js), so the
  *  breakpoint can sit on the part that is the same every turn. */
@@ -221,8 +212,6 @@ export async function anthropicModelEfforts(baseUrl, key, model, { fetchImpl = f
     return { levels: anthropicEffortLevels(caps), known: !!caps };
 }
 
-// ── response ──────────────────────────────────────────────────────────────
-
 const FINISH = { end_turn: 'stop', stop_sequence: 'stop', pause_turn: 'stop', max_tokens: 'length', tool_use: 'tool_calls', refusal: 'content_filter' };
 export const finishReasonOf = (stop) => FINISH[stop] || (stop ? 'stop' : null);
 
@@ -276,7 +265,6 @@ export function createStreamTranslator() {
     let failure = null;          // { status, message } from an error event
     const chunk = (delta, finish = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     return {
-        /** One parsed event → zero or more SSE lines to emit. */
         push(ev) {
             const out = [];
             switch (ev?.type) {
@@ -347,8 +335,6 @@ export function createStreamTranslator() {
         },
     };
 }
-
-// ── transport ─────────────────────────────────────────────────────────────
 
 /** The longest unfinished stream event kept while waiting for its end. */
 const FRAME_CHARS = 4 * 1024 * 1024;

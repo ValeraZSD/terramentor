@@ -190,7 +190,6 @@ export function lookBackOffer(projectId, { now = Date.now() } = {}) {
     const lastLook = latest(t, lastFinished(projectId, 1));
 
     if (inWindow) {
-        // Inside the window the mock is the offer, and the look back waits.
         if (t - Math.max(skipped, lastMock) < MOCK_AGAIN_DAYS * DAY) return null;
         const r = enough(projectId);
         return r ? { kind: 'mock', projectId, daysLeft, questions: r.ready } : null;

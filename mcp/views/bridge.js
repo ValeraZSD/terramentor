@@ -1,16 +1,14 @@
-// mcp/views/bridge.js — what both views share (mcp/views.js puts it in front of
+// mcp/views/bridge.js — what both views share (mcp/views.js puts it before
 // check.js or review.js, in one script):
 //
-//   - the MCP Apps conversation with the host: JSON-RPC 2.0 over postMessage
-//     to the window that framed the view (protocol 2026-01-26), the host's
-//     tool-result notification, and tools/call relayed to this MCP server;
-//   - the host's theme (its CSS variables, set through CSSOM: the view's
-//     policy allows no style attribute) and the view's height, reported as it
-//     changes;
-//   - the app's words in the learner's language (the JSON block mcp/views.js
-//     wrote), with i18next's `{{name}}` and `_one`/`_other` plural keys;
-//   - `h()`, which builds the DOM from text nodes: no string is ever parsed
-//     as markup or run as code.
+//   - the MCP Apps JSON-RPC conversation with the host over postMessage
+//     (protocol 2026-01-26);
+//   - the host's theme variables, set through CSSOM because the policy allows no
+//     style attribute, and the view's height reports;
+//   - the app's words in the learner's language, with i18next `{{name}}` and
+//     `_one`/`_other` keys;
+//   - `h()`, which builds the DOM from text nodes: no string is parsed as markup
+//     or run as code.
 'use strict';
 
 const TM = (() => {
@@ -21,7 +19,6 @@ const TM = (() => {
     const waiting = new Map();
     const handlers = Object.create(null);
 
-    // ---- words
     const words = (() => {
         try { return JSON.parse(document.getElementById('tm-strings').textContent || '{}'); } catch { return {}; }
     })();
@@ -53,7 +50,6 @@ const TM = (() => {
         return String(s).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, name) => (vars && vars[name] != null ? String(vars[name]) : m));
     }
 
-    // ---- the conversation with the host
     function send(msg) {
         host.postMessage({ jsonrpc: '2.0', ...msg }, '*');
     }
@@ -95,12 +91,9 @@ const TM = (() => {
         }
     });
 
-    // ---- theme and size
-    // A fill and the text drawn on it are taken from the host only as a pair.
-    // A host that sends one half (MCP Inspector 2.13 sends --color-text-inverse
-    // in both themes, never --color-background-inverse) would otherwise put
-    // its white text on the view's own fallback fill, which is near-white in
-    // dark mode. Half a pair is dropped, so both halves fall back together.
+    // A fill and the text drawn on it are taken from the host only as a pair: a
+    // host sending one half would put its text on the view's fallback fill. Half
+    // a pair is dropped, so both halves fall back together.
     const COLOUR_PAIRS = [
         ['--color-background-primary', '--color-text-primary'],
         ['--color-background-inverse', '--color-text-inverse'],
@@ -144,7 +137,6 @@ const TM = (() => {
     };
     new ResizeObserver(resized).observe(document.body);
 
-    // ---- the DOM, from text only
     function h(tag, props, ...children) {
         const el = document.createElement(tag);
         for (const [key, value] of Object.entries(props || {})) {
@@ -241,7 +233,6 @@ const TM = (() => {
         mount(h('div', { class: 'notice notice-error', role: 'alert' }, String((err && err.message) || err || 'Something went wrong.')));
     }
 
-    // ---- tools
     const textOf = (result) => (result && Array.isArray(result.content) ? result.content : [])
         .filter(c => c && c.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n');
 
@@ -254,10 +245,8 @@ const TM = (() => {
 
     /**
      * What the host's model should know now (the score, once the learner
-     * finished). The only way it reaches the model: mastery_check and
-     * review_cards answered before there was a result. The spec has a host
-     * pass it on (SHOULD) and lets it refuse; on such a host the model is told
-     * nothing here, and get_mastery reads the check's recorded result.
+     * finished). The spec lets a host refuse it; then the model is told nothing
+     * here, and get_mastery reads the recorded result.
      */
     function tellModel(text, structuredContent) {
         request('ui/update-model-context', { content: [{ type: 'text', text }], ...(structuredContent ? { structuredContent } : {}) })

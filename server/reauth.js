@@ -1,37 +1,25 @@
-// The password, asked again before an AI key or an address the model's calls
-// go to is changed.
+// The password, asked again before an AI key or a model endpoint is changed.
 //
-// Being signed in is not knowing the password. A session cookie lives for
-// weeks, and a browser left open or a copied cookie is enough to point the
-// app's model at someone else's endpoint and key: from then on every prompt,
-// note and document the app sends goes there. So with a password set, those
-// writes take it again, the way changing or removing the password already does
-// (routes/auth.js) and admitting a new device does (routes/devices.js).
+// Being signed in is not knowing the password: a session cookie lives for
+// weeks, and a borrowed session could point the model at someone else's
+// endpoint and key, sending every prompt and document there. So with a password
+// set, those writes take it again, as changing the password (routes/auth.js)
+// and admitting a device (routes/devices.js) do.
 //
-// The shape follows GitHub's sudo mode: one confirmation opens a window for
-// the session that typed it, so saving a key and then picking its model is one
-// question, not two. The window is short (five minutes, against GitHub's two
-// hours) and is NOT extended by use, because a password is the only factor
-// here and a window left open is a borrowed session's window too. It belongs
-// to the credential that typed the password: one session, or the API key a
-// script holds. Another session, a regenerated API key, or a new session after
-// a password change starts unconfirmed. Wrong answers are wrong guesses of the
-// sign-in throttle (auth.js passwordThroughThrottle), never a counter of their
-// own.
+// One confirmation opens a short window (five minutes) for the credential that
+// typed it: one session, or the API key a script holds. Use does not extend it.
+// Another session, a regenerated API key, or a new session after a password
+// change starts unconfirmed. Wrong answers count against the sign-in throttle
+// (auth.js passwordThroughThrottle), not a counter of their own.
 //
-// With no password set there is nothing to ask, and the computer itself
-// changes these freely; a device let in without the password was already kept
-// out of them (app.js `onTheComputer`, auth.js ownerPresent).
+// With no password set there is nothing to ask; a device let in without the
+// password is kept out of these (app.js `onTheComputer`, auth.js ownerPresent).
 //
-// What asks (app.js mounts `freshPasswordWhen` on each, in one block):
-// saving or clearing the provider key, a search backend's key, adding a
-// connection, giving one a new key, address or region, removing one, starting
-// the OpenRouter or ChatGPT sign-in, the settings rows that say where
-// requests go (settingsSchema.js sensitivity 'network') and the embeddings
-// provider. What does not: a test-only try (nothing is saved), picking a
-// model, switching to a connection already saved (it reaches only an address
-// and key the owner saved), and the OpenRouter return, which only spends an
-// attempt a confirmed start made.
+// What asks is mounted in one block in app.js via `freshPasswordWhen`: provider
+// and search keys, connection changes, starting the OpenRouter or ChatGPT
+// sign-in, settings that say where requests go (settingsSchema.js sensitivity
+// 'network') and the embeddings provider. Not asked: test-only tries, picking a
+// model, switching to an already saved connection, the OpenRouter return.
 import { isAuthEnabled, passwordCredentialOf } from './auth.js';
 import { keyed } from './clientError.js';
 

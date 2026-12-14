@@ -17,16 +17,11 @@ import { projectFieldError } from './projectRows.js';
 
 const app = routeTable('anki');
 
-// --- Anki import (.apkg) --------------------------------------------------
-//
-// Two phases on purpose. `inspect` parses and reports; `commit` writes. Nothing
-// touches the library until the learner has SEEN what the import will produce —
-// which is the only way the one mistake this can make (a reversed front/back)
-// gets caught before it becomes two thousand backwards cards.
-//
-// The upload is held only long enough to parse. What is staged afterwards is the
-// extracted TEXT, never the zip, so a 300 MB deck full of audio does not sit in
-// memory while somebody reads a preview.
+// Two phases on purpose: `inspect` parses and reports, `commit` writes. Nothing
+// touches the library until the learner has SEEN what the import produces, which
+// is how a reversed front/back gets caught. Only the extracted TEXT is staged,
+// never the zip, so a large deck full of audio does not sit in memory during the
+// preview.
 const ankiUpload = multer({
     storage: multer.memoryStorage(),
     // Big enough for a real collection with media: the pictures and clips are
@@ -103,23 +98,15 @@ app.post('/api/import/anki/commit', (req, res) => {
 // its TTL.
 app.delete('/api/import/anki/:stagingId', (req, res) => {
     dropStaged(req.params.stagingId);
-    // Media is written to the blob store during inspect (so the preview costs no
-    // memory), which means a cancelled import leaves exactly the bytes it
-    // extracted and nothing pointing at them. Cancelling is the moment to
-    // reclaim those — waiting for a restart would let a few abandoned attempts
-    // at a 100 MB deck sit on disk indefinitely.
+    // Media is written to the blob store during inspect, so a cancelled import
+    // leaves bytes nothing points at. Reclaim them now rather than at restart.
     const { removed, bytes } = sweepOrphanMedia({ allowEmpty: true });
     res.json({ success: true, mediaRemoved: removed, bytesFreed: bytes });
 });
 
-// --- Anki export (.apkg) - the exit door ----------------------------------
-//
-// The counterpart to the .apkg importer. A local-first app that says "your data
-// is yours" and can only absorb collections has not said anything; this is the
-// claim made checkable. Cards, their media and the intervals they have earned
-// leave in the format the rest of the world reads. Mastery, placement and the
-// curriculum's prose do NOT - Anki has nowhere to put them, and they leave
-// through the JSON / .studyvault exporters that were built for them.
+// The exit door: cards, their media and earned intervals leave in the format
+// other tools read. Mastery, placement and the curriculum's prose do not (Anki
+// has nowhere to put them); the JSON / .studyvault exporters carry those.
 app.get('/api/export/:projectId/anki', async (req, res) => {
     const projectId = Number(req.params.projectId);
     if (!Number.isInteger(projectId)) return res.status(400).json(keyed('Invalid project id'));
@@ -137,11 +124,8 @@ app.get('/api/export/:projectId/anki', async (req, res) => {
             contentDisposition(`${stats.project || 'deck'}.apkg`, { inline: false }));
         res.setHeader('X-Export-Stats', headerJson(stats));
 
-        // Streamed, not buffered. A large deck's archive is on the order of 100 MB
-        // and building it in memory can kill the process. There is no
-        // Content-Length as a result — the response is chunked, which every
-        // client here already handles, and a download with no total is a far
-        // better outcome than a server that dies mid-export.
+        // Streamed, not buffered: building a large archive in memory can kill the
+        // process. There is no Content-Length; the response is chunked.
         const stream = zip.generateNodeStream({ type: 'nodebuffer', compression: 'DEFLATE' });
         stream.on('error', (err) => {
             // Headers are already out, so there is no status left to send: log

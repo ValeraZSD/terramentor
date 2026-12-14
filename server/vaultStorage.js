@@ -1,17 +1,11 @@
-// Content-addressed blob store for the project Vault.
+// Content-addressed blob store for the project Vault: originals are keyed by
+// the SHA-256 of their bytes, which gives dedup, a key that is its own
+// checksum, and immutable blobs.
 //
-// Originals dropped into a project's vault are stored on disk keyed by the
-// SHA-256 of their bytes — exactly how Git and production object stores work.
-// This buys us three things that matter for the road to a live, versioned
-// marketplace:
-//   1. Dedup    — the same textbook PDF uploaded by many users is stored once.
-//   2. Integrity — the key IS the checksum; a corrupted blob is detectable.
-//   3. Versioning — blobs are immutable; a "publish" is just a list of hashes.
-//
-// Everything goes through the LocalDiskDriver below. To move to S3/R2/GCS in
-// production you implement the same put/get/exists/remove surface against the
-// object store and swap the exported instance — the DB schema (which stores
-// only the hash) and every caller stay unchanged.
+// Everything goes through LocalDiskDriver. To move to S3/R2/GCS, implement the
+// same surface (put, exists, remove, pathFor, readBuffer, listHashes) and swap
+// the exported instance; the DB stores only the hash, so callers stay
+// unchanged.
 
 import { createHash } from 'node:crypto';
 import { dataPaths } from './paths.js';
@@ -20,8 +14,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 
-// A SHA-256 hex digest — used to validate any hash before it touches the
-// filesystem so a caller can never craft a key that escapes the blob root.
+// Every hash is validated against this before it touches the filesystem, so a
+// key cannot escape the blob root.
 const HASH_RE = /^[a-f0-9]{64}$/;
 
 export function sha256(buffer) {
@@ -36,8 +30,7 @@ class LocalDiskDriver {
         makePrivateDir(this.root);
     }
 
-    // Sharded layout (blobs/ab/abcd…) keeps any single directory small even
-    // with tens of thousands of files.
+    // Sharded layout (blobs/ab/abcd…) keeps any single directory small.
     _pathFor(hash) {
         if (!HASH_RE.test(hash)) throw new Error(`Invalid blob hash: ${hash}`);
         return path.join(this.root, hash.slice(0, 2), hash);
@@ -51,15 +44,14 @@ class LocalDiskDriver {
         }
     }
 
-    // Write the buffer if we don't already have it. Idempotent: re-uploading
-    // identical bytes is a no-op that returns the same hash.
+    // Idempotent: identical bytes are a no-op returning the same hash.
     put(buffer) {
         const hash = sha256(buffer);
         const dest = this._pathFor(hash);
         if (!fs.existsSync(dest)) {
             makePrivateDir(path.dirname(dest));
-            // Write to a temp file then rename so a crash mid-write can never
-            // leave a half-written blob under its final (truth-bearing) name.
+            // Temp file then rename, so a crash cannot leave a half-written
+            // blob under its final name.
             const tmp = `${dest}.${process.pid}.tmp`;
             fs.writeFileSync(tmp, buffer, { mode: PRIVATE_FILE_MODE });
             fs.renameSync(tmp, dest);
@@ -78,8 +70,8 @@ class LocalDiskDriver {
         return fs.readFileSync(this.pathFor(hash));
     }
 
-    // Delete a blob. Callers must first confirm no other document row still
-    // references this hash (ref-counting lives in the DB layer, not here).
+    // Callers must first confirm no row still names this hash (`freeVaultBlobs`
+    // does).
     remove(hash) {
         try {
             const p = this._pathFor(hash);
@@ -90,9 +82,8 @@ class LocalDiskDriver {
         }
     }
 
-    // Every hash the store physically holds. Only a garbage collector needs
-    // this — it is the "what is on disk" half of the set difference against
-    // "what the database still references".
+    // Every hash on disk; only a garbage collector needs it, to diff against
+    // what the database references.
     listHashes() {
         const out = [];
         let shards = [];
@@ -108,33 +99,23 @@ class LocalDiskDriver {
 }
 
 // Where the blob roots live. `VAULT_ROOT` exists because the Docker image keeps
-// the ONLY durable state on the /data volume: without this, originals and Anki
-// media were written into the container's own filesystem and vanished on the
-// next `docker compose up --build`, while the database that references them
-// survived — the worst of the two failure modes, because the library still
-// claims to hold files it can no longer serve. Unset (the native default) keeps
-// the historical path, so an existing install finds its blobs where it left them.
-// Resolved with the database's own location, so the two halves of the
-// library can never end up in different places (server/paths.js).
+// its only durable state on the /data volume; unset keeps the native default path.
+// Resolved with the database's own location (server/paths.js) so the two never end
+// up in different places.
 const ROOT = dataPaths().vaultRoot;
 
 export { LocalDiskDriver };
 
-// A vault folder made by an older version (or named by VAULT_ROOT) may be open
-// to other accounts; it is said at start-up, never changed (privateFiles.js).
+// A vault folder open to other accounts is warned about at start-up, never
+// changed (privateFiles.js).
 warnIfOpenToOthers(ROOT, 'The vault folder');
 
 const vaultStorage = new LocalDiskDriver(path.join(ROOT, 'blobs'));
 
 /**
- * A SECOND store, for media that belongs to a card rather than to the vault.
- *
- * Separate root, deliberately, and the reason is garbage collection: an
- * unreferenced blob can only be swept if "referenced" has one meaning, and the
- * two stores answer to different tables (`documents.file_hash` vs
- * `media_files.hash`). Sharing a root would make every sweep have to know about
- * every consumer, and the first consumer added without updating the sweep would
- * quietly delete somebody's files.
+ * A second store, for card media. Separate root on purpose: the stores answer to
+ * different tables (`documents.file_hash` vs `media_files.hash`), and a shared
+ * root would make every sweep know every consumer.
  */
 export const mediaStorage = new LocalDiskDriver(path.join(ROOT, 'media'));
 

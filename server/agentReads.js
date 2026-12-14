@@ -1,24 +1,17 @@
-// What an outside agent reads: the answers behind the MCP server's read tools
-// (mcp/, served by server/routes/agent.js).
+// What an outside agent reads: the answers behind the MCP read tools (mcp/,
+// server/routes/agent.js). These are the in-app assistant's readers
+// (server/projectState.js, search.js, libraryReads.js, today.js) without its
+// vocabulary: no `[[open:…]]` markers.
 //
-// An agent harness (Claude Code, Claude Desktop, Cursor) that the learner points
-// at this app teaches in its own window and keeps nothing between sessions; the
-// library is the memory it lacks. These are the in-app assistant's own readers
-// (server/projectState.js, server/search.js, server/libraryReads.js,
-// server/today.js) with the assistant's vocabulary taken out: no `[[open:…]]`
-// markers, which only the app's own chat renders.
+// Two deliberate differences:
 //
-// Two differences from the assistant, both on purpose:
+//   - The learner's private notes are never sent or searched (`notes: false`): a
+//     program reading from elsewhere is the export contract's case, where notes
+//     are opt-in.
+//   - The learner's profile ("About you") is not part of get_due: it is written
+//     for the app's own model.
 //
-//   - The learner's private notes are never sent, nor searched (readTopic and
-//     searchAll `notes: false`).
-//     The assistant reads them because the learner chose that model in the
-//     app; a program reading the library from elsewhere is the export
-//     contract's case, and private notes are opt-in there.
-//   - The learner's profile ("About you") is not part of get_due: it is a
-//     description written for the app's own model, not a schedule.
-//
-// READ-ONLY, every one. The only write an agent has is a claim
+// Read-only, every one. The only write an agent has is a claim
 // (server/claims.js).
 
 import db from './database.js';

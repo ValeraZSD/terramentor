@@ -1,26 +1,22 @@
 // server/shortCourses.js — a small course: one level of topics, as many as
 // courseSize.js SHORT_TOPICS allows.
 //
-// The New course window has one Create form, and its material is any mix of
-// files and links (a web page, a PDF, a YouTube video). When the run judges
-// the input small (courseShape.js), the course is short: one level of topics,
-// sized by the material, each topic taught from its own part of it
-// (`node_sources`), no dates, and a standing place in the feed (feed.js
-// `isStanding`). The assistant's short-course cards create one directly.
+// The New course window's Create form takes any mix of files and links. When
+// the run judges the input small (courseShape.js), the course is short: topics
+// sized by the material, each taught from its own part of it (`node_sources`),
+// no dates, and a standing place in the feed (feed.js `isStanding`). The
+// assistant's short-course cards create one directly.
 //
-// A link is READ first (`readSource`), when it is pasted, dropped or added in
-// the window, and staged like a file (stagedDocuments.js): the learner sees
-// its title and size before anything is made, and a link that cannot be read
-// says why and what to do next (linkReader.js READ_REASONS). A title alone is
-// never a source. The one exception is "Use its title as the name", offered
-// on a video with no captions: the course it makes names no video anywhere,
-// since it was not built from one.
+// A link is READ first (`readSource`) and staged like a file
+// (stagedDocuments.js), so the learner sees its title and size before anything
+// is made. A link that cannot be read says why (linkReader.js READ_REASONS). A
+// title alone is never a source, except "Use its title as the name" on a video
+// with no captions.
 //
-// Writing one is ONE model call (`AI_PROMPTS.short_course`) with the material
-// inside the SOURCES boundary (sourceMaterial.js `shortBlock`), inside the
+// Writing is ONE model call (`AI_PROMPTS.short_course`) with the material
+// inside the SOURCES boundary (sourceMaterial.js `shortBlock`), within the
 // creation run (`writeShortCourseNow`). `projects.made_from` says where a
-// course came from; the Projects page lists such a course among the short
-// courses until it grows a phase. Whether a run is still writing a course is
+// course came from. Whether a run is still writing a course is
 // `creation_finished` (creationState.js), never `made_from`.
 
 import db from './database.js';
@@ -47,15 +43,15 @@ import { KeyedError, k } from './clientError.js';
 import { SHORT_TOPICS } from './courseSize.js';
 import { placeComparison, saveComparison, topicNumber } from './comparisonTopics.js';
 
-/** The bounds of a short course. Under `minWords` a source is too little for
- *  a course; over `maxWords` it is a book, which wants a full course or a few of
- *  its chapters. */
+/**
+ * The bounds of a short course: under `minWords` a source is too little; over
+ * `maxWords` it is a book.
+ */
 export const SHORT = { minWords: 250, maxWords: 40000, minTopics: SHORT_TOPICS[0], maxTopics: SHORT_TOPICS[1] };
 
 /**
- * How many topics a source of `words` words makes: one sitting per topic, and
- * a topic grows with the source more slowly than the source does (a 12-minute
- * video, ~1,800 words, is 3; a long article 5; a chapter 8).
+ * How many topics a source of `words` words makes: one sitting per topic,
+ * growing more slowly than the source does.
  */
 export function topicCountFor(words) {
     const n = Math.round(1.2 * Math.sqrt(Math.max(0, Number(words) || 0) / 300));
@@ -86,8 +82,6 @@ export function aiReady() {
         return false;
     }
 }
-
-// ---- reading a source -----------------------------------------------------------------
 
 /** A video transcript's time marks, which are not words. */
 const TIME_MARK = /\[\d{1,2}:\d\d(?::\d\d)?\]\s*/g;

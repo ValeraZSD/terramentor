@@ -1,26 +1,15 @@
 // server/nodeRole.js — what a node IS, per node, instead of what its project was
 // imported as.
 //
-// ## Why the role is per node, not per project
+// A project-level `kind` would settle teaching, scheduling, card rationing and
+// atlas membership with one value, fixed by how the project arrived. An import's
+// named subdeck topics would then be untaught and absent from the atlas, like
+// "Stage N" slices that really are pagination. Instead the importer writes the
+// role once, when it knows (`planStages` tags groups `order` or `tag`; a subdeck
+// path is named), and everything else reads it.
 //
-// A project-level `kind` would answer four independent questions with one
-// value: does this have material to teach, is it scheduled, how is its card
-// queue rationed, and is it a unit of meaning for the atlas. A project's shape
-// would then be decided by the door it came in through and could never change
-// afterwards, and an import's named subdeck topics — a curriculum by any
-// reading, the deck's author named them — would be untaught, unprovable and
-// absent from the atlas, treated like "Stage N" slices that genuinely are
-// pagination.
-//
-// The importer already knows the difference:
-// `planStages` returns groups tagged `order` (it cut them out of card order) or
-// `tag` (the deck's author named them), and a subdeck path is named by
-// definition. So the answer to "is this a topic?" is written once, at the moment
-// it is known, and everything else reads it.
-//
-// `kind` survives as PROVENANCE only — 'deck' means "arrived as an Anki import"
-// — and is read here, for one purpose: the default answer to "may this
-// project's topics be taught?". Nothing else in the app branches on it.
+// `kind` survives as PROVENANCE only ('deck' = Anki import), read here for one
+// purpose: the default answer to "may this project's topics be taught?".
 
 import db from './database.js';
 import { readProjectSetting, writeProjectSetting } from './projectSettings.js';
@@ -43,21 +32,18 @@ export const TOPIC_NODE = `COALESCE(n.role, '${ROLE_TOPIC}') != '${ROLE_PAGINATI
 export const isPagination = (row) => row?.role === ROLE_PAGINATION;
 
 /**
- * The role for one group returned by `planStages`.
- *
- * `order` means this module invented the boundary out of the deck's card
- * sequence; anything else (a tag the author used, a subdeck they created) means
- * they named it themselves. Unknown shapes default to topic: being taught
- * something you did not need is recoverable, never being taught is not.
+ * The role for one group returned by `planStages`. `order` means the boundary
+ * was invented from card sequence; anything else was named by the author.
+ * Unknown shapes default to topic: being taught something unneeded is
+ * recoverable, never being taught is not.
  */
 export function roleForStage(stage) {
     return stage?.kind === 'order' ? ROLE_PAGINATION : ROLE_TOPIC;
 }
 
-// Exactly what `planStages` writes for an order-cut group (`Stage ${n}`) and
-// nothing else. Deliberately strict: this rule runs over nodes a learner may
-// have renamed, and "Stage lighting" or "stage 3" are not this generator's
-// output. Anchored, so a title that merely starts that way is safe.
+// Exactly what `planStages` writes for an order-cut group (`Stage ${n}`).
+// Strict and anchored: learners may rename nodes, and "Stage lighting" or
+// "stage 3" are not generator output.
 const CUT_STAGE_TITLE = /^Stage \d+$/;
 
 /** The backfill rule for rows written before the column existed. */
@@ -68,10 +54,8 @@ export function roleForImportedTitle(title) {
 /**
  * One-shot backfill: demote the stages the importer cut out of card order.
  *
- * Runs only over IMPORTED projects — a curriculum topic a learner happened to
- * call "Stage 1" is theirs and stays a topic — and only once, because a learner
- * may legitimately promote a stage afterwards and a migration that re-ran every
- * boot would quietly undo them.
+ * Only IMPORTED projects (a learner's own "Stage 1" stays a topic), and only
+ * once: a learner may promote a stage afterwards, and a re-run would undo it.
  */
 export function backfillNodeRoles({ force = false } = {}) {
     const done = db.prepare("SELECT value FROM settings WHERE key = 'node_roles_backfilled'").get();
@@ -102,19 +86,14 @@ export function backfillNodeRoles({ force = false } = {}) {
     return { updated, skipped: false };
 }
 
-// ---- may this project's topics be taught? -----------------------------------
-
 export const TEACH_PREFIX = 'teach_topics_';
 
 /**
  * Whether the teaching machinery (lesson generation, checkpoints) may run on
  * this project's topics.
  *
- * Default off for an import, on for anything authored here. Not because an
- * imported topic is worth less, but because generation costs model calls the
- * learner did not ask for: somebody who imports a 5,000-card deck wants to
- * study cards tonight, and 32 background lesson plans is a surprise, not a
- * feature. The switch makes it their choice instead of the importer's.
+ * Default off for an import, on for anything authored here: generation costs
+ * model calls the learner did not ask for. The switch makes it their choice.
  */
 export function projectTeaches(projectId) {
     const value = readProjectSetting(TEACH_PREFIX, projectId);

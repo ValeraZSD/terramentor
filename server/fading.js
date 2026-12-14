@@ -1,15 +1,12 @@
-// Which topics are FADING: answered well here once, then left alone long
-// enough that a recall question is worth asking. One definition for the two
-// lists that show them, `getDecayingNodes` (mastery.js: the feed's recall
-// cards, the daily plan's review step) and Today's decaying topics
-// (`buildTodayData` in today.js), which were two copies of one query.
+// Which topics are FADING: answered well here once, then left alone long enough
+// that a recall question is worth asking. One definition for `getDecayingNodes`
+// (mastery.js) and Today's decaying topics (`buildTodayData` in today.js).
 // tools/mcp-gates.mjs asserts they agree.
 //
 // A topic is fading when all of these hold:
-//   - it has answers of its own here (`total_attempts > 0`). A seeded prior
-//     (placement 0.52, transfer 0.6) clears the bar by itself, and without
-//     this a topic never taught came back as a recall question two weeks
-//     after the probe: only something learned here can be forgotten here;
+//   - it has answers of its own here (`total_attempts > 0`): a seeded prior can
+//     clear the bar by itself, and only something learned here can be forgotten
+//     here;
 //   - the app's own evidence has not touched it since the cutoff
 //     (`last_updated`, the decay timer);
 //   - it is not skipped and not a piece of Material;
@@ -17,18 +14,14 @@
 //     alone hold it where it is.
 //
 // The last clause is for claims (server/claims.js). A claim moves
-// `mastery_score` and nothing else, so a topic at 0.85 that one wrong claim
-// took to 0.47 used to drop off this list: an agent saying "they got it
-// wrong" made the app ask about the topic LESS. And right claims that lift a
-// topic at 0.45 to 0.6 would put one never proven here on it. Now, while the
-// estimate still sits where the newest claim that moved it left it, the bar
-// reads the estimate that claim started from, walked back through each
-// earlier claim it was stacked on (a lift, or a lowering after a probe answer,
-// which adds evidence and no estimate). Claims alone therefore neither take a
-// topic off this list nor put one on it. Once something of the app's own
-// moves the estimate (an answer, a rebuild after a reported question), the
-// topic follows its real score again; an answer's update starts from the
-// estimate the claims left, as every update starts from the current one.
+// `mastery_score` and nothing else, so claims alone must neither take a topic
+// off this list nor put one on it. While the estimate still sits where the
+// newest claim that moved it left it, the bar reads the estimate that claim
+// started from, walked back through each earlier claim it was stacked on (a
+// lift, or a lowering after a probe answer, which adds evidence and no
+// estimate). Once something of the app's own moves the estimate, the topic
+// follows its real score; an answer's update starts from the estimate the
+// claims left.
 
 import { studyDay } from './studyDay.js';
 
