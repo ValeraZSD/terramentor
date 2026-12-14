@@ -345,9 +345,21 @@ async function heldWideDrawing(browserPath) {
         await tap(s1.cx, s1.cy);
         const s2 = await state();
         check('a tap on the running drawing pauses it under Play, and the same tap does not play it again', s2.held && s2.play && s2.paused === true);
+        // Paused, swiped along, played on: it runs on where the reader left the view.
+        await evaluate(`document.querySelector('.visual-block-stage').scrollLeft = 120`); await sleep(200);
         await tap(s2.cx, s2.cy);
+        await sleep(400);
         const s3 = await state();
-        check('a tap on the paused drawing plays it on', !s3.held && s3.paused === false);
+        check(`a tap on the paused drawing plays it on, the view where the reader left it (at ${s3.left}px)`, !s3.held && s3.paused === false && s3.left >= 100);
+
+        // Swiped to its far end and then played: the scene starts at its start, so the view goes back to it.
+        s0 = await open();
+        await evaluate(`document.querySelector('.visual-block-stage').scrollLeft = 10000`); await sleep(200);
+        const far = (await state()).left;
+        await tap(s0.cx, s0.cy);
+        await sleep(900);
+        s1 = await state();
+        check(`a first Play on a drawing swiped to its end shows its start (${far}px to ${s1.left}px)`, far >= 150 && s1.left === 0 && !s1.held && s1.paused === false);
 
         // A drawing whose own inline style takes the pointer back (`!important` beats the
         // stylesheet): the tap lands on its part, not the stage, and still plays it, once.

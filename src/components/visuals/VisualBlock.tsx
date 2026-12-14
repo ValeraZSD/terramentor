@@ -21,6 +21,7 @@ import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { motionReduced } from '../../utils/accessibility';
+import { scrolledFromStart } from '../../utils/direction';
 import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
@@ -723,13 +724,18 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         }
         playRef.current = null;
         pausedRef.current = -1;
+        // A first Play runs the scene from its start, so the stage shows its
+        // start: a wide drawing swiped to its far end before Play would
+        // otherwise run off-screen at first. Played on after a pause, the view
+        // stays where the reader left it.
+        const stage = containerRef.current;
+        if (!pausedHere && stage && scrolledFromStart(stage) !== 0) stage.scrollTo({ left: 0, behavior: motionReduced() ? 'auto' : 'smooth' });
         play?.();
         setHeld(false);
         setPausedHere(null);
         setPlayLeaving(motionReduced() ? null : hovered ? 'lifted' : 'rest');
         // The button had focus and is going: an animation hands it to its pause
         // button; a sketch's controls are inside its frame, so the stage takes it.
-        const stage = containerRef.current;
         if (stage && !stage.contains(document.activeElement)) stage.focus({ preventScroll: true });
     };
 
