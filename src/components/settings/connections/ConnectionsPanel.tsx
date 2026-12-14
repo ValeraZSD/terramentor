@@ -11,8 +11,7 @@ import { FAILURE_TEXT, REGION_KEY_HINT, SIGN_IN_FAILURE_TEXT, providerOf } from 
 import { ProviderMark } from './ProviderTile';
 import ProviderPicker from './ProviderPicker';
 import AddConnectionDialog from './AddConnectionDialog';
-
-const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
+import { hostOf } from '../../../utils/url';
 
 /**
  * Settings → AI & Models → Connections: every way this library has connected

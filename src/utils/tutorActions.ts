@@ -21,6 +21,7 @@
  */
 
 import { k } from '../i18n';
+import { asId } from './assistantWrites';
 
 export type TutorAction = 'mastery_check' | 'next_topic';
 
@@ -60,12 +61,6 @@ const PARTIAL_MARKER_RE = /\[\[[a-z0-9:-]*\]?$/i;
  * already does — no button, and nothing on screen.
  */
 const OPEN_MARKER_RE = /\[\[\s*open\s*:\s*([^\]:]*?)\s*:\s*([^\]:]*?)\s*\]\]/gi;
-
-/** A slot that is a real positive id, or null. */
-const asId = (raw: string): number | null => {
-    const n = Number(String(raw).trim());
-    return Number.isInteger(n) && n > 0 ? n : null;
-};
 
 export interface OpenTarget {
     projectId: number;

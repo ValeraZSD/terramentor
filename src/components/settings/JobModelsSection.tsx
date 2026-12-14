@@ -21,6 +21,7 @@ import {
 import type { FallbackCause } from './jobModels';
 import { num } from '../../utils/numberFormat';
 import { uiLocale } from '../../utils/locale';
+import { hostOf } from '../../utils/url';
 
 /**
  * Settings → AI & Models → which model does each job (server/aiJobs.js).
@@ -42,8 +43,7 @@ const JOB_TEXT: Record<typeof JOB_IDS[number], { icon: LucideIcon; title: string
     small: { icon: Tag, title: k("Small tasks"), desc: k("Names for regions on the atlas, and other short jobs.") },
 };
 
-const hostOfUrl = (url: string) => { try { return new URL(url).host; } catch { return url; } };
-const connName = (c: SavedConnection) => (c.kind === 'custom' ? hostOfUrl(c.baseUrl) : providerOf(c.kind).name);
+const connName = (c: SavedConnection) => (c.kind === 'custom' ? hostOf(c.baseUrl) : providerOf(c.kind).name);
 const factsKey = (id: number, model: string, pictures: boolean) => `${id}\u0000${model}\u0000${pictures ? 1 : 0}`;
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
