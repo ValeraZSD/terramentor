@@ -196,7 +196,6 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
     const ringRef = useRef<HTMLDivElement>(null);
     const paperButtonRef = useRef<HTMLButtonElement>(null);
     const mouse = usePhysicalKeyboard();
-    const colours = PAGE_COLOURS;
 
     const saved = drafts.get(draftKey);
     const [history, setHistory] = useState<BoardHistory>(saved?.history ?? EMPTY_HISTORY);
@@ -258,8 +257,8 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         canvas.width = Math.round(size.w * dpr);
         canvas.height = Math.round(size.h * dpr);
         const ctx = canvas.getContext('2d');
-        if (ctx) paintPaper(ctx, { x0: 0, y0: 0, x1: size.w, y1: size.h }, dpr, paper, colours);
-    }, [size, paper, colours]);
+        if (ctx) paintPaper(ctx, { x0: 0, y0: 0, x1: size.w, y1: size.h }, dpr, paper, PAGE_COLOURS);
+    }, [size, paper]);
 
     // The ink: redrawn from the operations, unless the canvas already shows
     // them (a stroke just finished is already on it, drawn as it came).
@@ -275,11 +274,11 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         painted.current = { done: history.done, key };
         if (!ctx) return;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        paintInk(ctx, history.done, colours);
+        paintInk(ctx, history.done, PAGE_COLOURS);
         // A stroke still being drawn when the board changed size goes back on too.
         const l = live.current;
-        if (l) l.drawn = paintStroke(ctx, l.stroke, colours, false);
-    }, [size, history, colours]);
+        if (l) l.drawn = paintStroke(ctx, l.stroke, PAGE_COLOURS, false);
+    }, [size, history]);
 
     // Every pen line can be rubbed out, and then there is nothing to send. The
     // pixels are read only when an eraser stroke is on the board, after the
@@ -458,7 +457,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
             label: (
                 <>
                     {/* The page's own pen colours: the dark pen needs a light rim on the dark theme's toolbar. */}
-                    <span aria-hidden="true" className="block h-4 w-4 rounded-full dark:ring-1 dark:ring-white/70" style={{ backgroundColor: colours.ink[ink] }} />
+                    <span aria-hidden="true" className="block h-4 w-4 rounded-full dark:ring-1 dark:ring-white/70" style={{ backgroundColor: PAGE_COLOURS.ink[ink] }} />
                     <span className="sr-only">{inkNames[ink]}</span>
                 </>
             ),

@@ -14,7 +14,8 @@
  *      visibly does nothing; a stylus's pressure moves the line's width and a
  *      mouse or a finger keeps one width; a line drawn piece by piece as its
  *      samples arrive is exactly the line drawn whole; the picture is cut to
- *      the drawing with an even margin, centred on it (the paper carries on
+ *      the drawing with at least 24 pixels of margin, centred on it, never
+ *      more than twice as wide as tall (the paper carries on
  *      past the board's edge, its lines at the same step) and at most 2048
  *      pixels long; who may draw (one line at a time, the main button, no
  *      finger once a stylus has touched the board);
@@ -136,7 +137,7 @@ const eraser = points => ({ kind: 'stroke', stroke: { tool: 'eraser', ink: 'ink'
     // to edge: kept inside the board, it came out with no margin above it or
     // at its sides and all the spare paper below it.
     const top = M.exportRect({ x0: 10, y0: 10, x1: 390, y1: 130 });
-    ok('a drawing along the board\'s top and sides keeps its 24 of margin on each side: the paper carries on past the edge',
+    ok('a drawing along the board\'s top and sides keeps its 24 of margin at the sides and more above and below: the paper carries on past the edge',
         top.x0 === -14 && top.x1 === 414 && top.y0 < 10 - 24, JSON.stringify(top));
     ok('and stays centred in its frame: as much paper above it as below', Math.abs((10 - top.y0) - (top.y1 - 130)) <= 1, JSON.stringify(top));
     // A frame at least 240 tall left this sum in a band of white several times its height.
@@ -549,8 +550,9 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     store.theme = 'light';
 
     // A formula written along the board's top from edge to edge: the picture's
-    // frame reaches past the board, so the margin is the same on every side
-    // (kept inside the board, it lost the margin there and put the spare paper below).
+    // frame reaches past the board, so the line keeps paper above it as well as
+    // below (kept inside the board, it lost the margin there and put the spare
+    // paper below).
     await mount();
     await openBoard();
     await line([[4, 6], [400, 12], [796, 8]], { pointerType: 'mouse' });
