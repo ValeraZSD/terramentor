@@ -266,6 +266,26 @@ section('plot — the points a graph is read for are computed, not read off the 
     check('a curve drawn twice does not "intersect" itself everywhere', at(findKeyPoints([{ fn: 'x' }, { fn: 'x' }], [-2, 2], evaluate), 'intersection').length === 0);
     check('points and parametric curves are left alone', findKeyPoints([{ fnType: 'points', points: [[1, 2]] }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }], [-3, 3], evaluate).length === 0);
     check('an expression that throws contributes nothing and throws nothing', findKeyPoints([{ fn: 'nope(' }], [-1, 1], evaluate).length === 0);
+    // Touching is judged beside the turn itself, not against the whole window:
+    // x² + 11 stays 1 above y = 10, and a window a hundred thousand wide must
+    // not make that gap a meeting.
+    const gap = at(findKeyPoints([{ fn: 'x^2+11' }, { fn: '10' }], [-100000, 100000], evaluate), 'intersection');
+    check('a gap of 1 is no tangency on a wide window: x² + 11 never meets 10', gap.length === 0, JSON.stringify(gap));
+    const high = at(findKeyPoints([{ fn: 'x^2+1000000' }, { fn: '2*x+999999' }], [-3, 3.1], evaluate), 'intersection');
+    check('…while a tangency up at a million still meets, at (1, 1000001)', high.length === 1 && near(high[0].x, 1, 1e-4) && near(high[0].y, 1000001, 1e-3), JSON.stringify(high));
+    // A curve drawn over a sliver of the window (a range) is searched over its
+    // sliver: a window-wide grid can put no sample inside it.
+    const sliver = at(findKeyPoints([{ fn: '10000*(x-1.001)', range: [1, 1.002] }], [-3, 3], evaluate), 'root');
+    check('a curve drawn on [1, 1.002] keeps its root at 1.001', sliver.length === 1 && near(sliver[0].x, 1.001, 1e-9), JSON.stringify(sliver));
+    const sliverMeet = at(findKeyPoints([{ fn: 'x', range: [1, 1.002] }, { fn: '2*x-1.001' }], [-3, 3], evaluate), 'intersection');
+    check('…and meets a line where they share it, at (1.001, 1.001)', sliverMeet.length === 1 && near(sliverMeet[0].x, 1.001, 1e-9), JSON.stringify(sliverMeet));
+    // "The same place" is judged on the curves a point lies on: a level line
+    // up at ten billion must not fold the y-intercepts (0, 0) and (0, 1) into one.
+    const apart = at(findKeyPoints([{ fn: 'x' }, { fn: 'x+1' }, { fn: '10000000000' }], [-3, 3], evaluate), 'yIntercept');
+    check('a far-off curve leaves (0, 0) and (0, 1) two points', apart.length === 2 && apart.some(p => p.y === 0) && apart.some(p => p.y === 1), JSON.stringify(apart));
+    // Two steep lines crossing on the axis are still one dot that is all three.
+    const steep = findKeyPoints([{ fn: '1000000*(x-1000)' }, { fn: '-1000000*(x-1000)' }], [990, 1010], evaluate);
+    check('…while steep lines crossing on the axis stay one point', steep.length === 1 && steep[0].kinds.join() === 'intersection,root', JSON.stringify(steep));
 
     const comma = (v, d) => v.toFixed(d).replace('.', ',');
     check('a decimal-comma style writes (3,322; 10)', coordinateText(Math.log2(10), 10, 5, 20, comma) === '(3,322; 10)');
@@ -279,6 +299,11 @@ section('plot — the points a graph is read for are computed, not read off the 
     // On a log x axis over 1…10⁶ the span would allow no decimals at all: a
     // root at 3.7 would read 4. Each value keeps three significant digits.
     check('a log axis reads each value to its own size: (3.7, 0), not (4, 0)', coordinateText(3.7, 0, 1e6, 10, (v, d) => v.toFixed(d), { xLog: true }) === '(3.7, 0)');
+    // A log axis down to 10⁻¹⁴ (a concentration) holds values eight decimals
+    // cannot write: those are written as a power of ten, never as 0.
+    check('a tiny value on a log axis is not 0: (2.5 × 10⁻¹⁰, 3)', coordinateText(2.5e-10, 3, 1e-6, 10, (v, d) => v.toFixed(d), { xLog: true }) === '(2.5 × 10⁻¹⁰, 3)');
+    check('…nor does it drag the other coordinate to its precision', coordinateText(1e-10, 2.3456789, 1e-6, 10, (v, d) => v.toFixed(d), { xLog: true }) === '(1 × 10⁻¹⁰, 2.35)');
+    check('…while float noise on a linear axis still reads 0', coordinateText(3e-17, 1, 6, 10, (v, d) => v.toFixed(d)) === '(0, 1)');
     const grouped = (v, d) => v.toFixed(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     check('a grouping comma never doubles as the separator: (1,234; 5), not (1,234, 5)', coordinateText(1234, 5, 5000, 10, grouped) === '(1,234; 5)');
 
