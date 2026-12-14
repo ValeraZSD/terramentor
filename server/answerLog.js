@@ -1,22 +1,19 @@
 // server/answerLog.js — every answer, as the learner gave it.
 //
-// The evidence tables keep scores (`mastery_evidence`: a sitting's right and
-// total). This keeps the answers behind them: one row per answer, with what
-// was given, how it was judged, what the harness measured of it, how long it
-// took and whether help came first. Written by the surface that writes the
-// evidence, INSIDE the same transaction, so a row and the evidence it explains
-// commit together or not at all. Nothing here decides teaching or scores;
-// later readers (proof, adaptation) read it.
+// One row per answer: what was given, how it was judged, what the harness
+// measured, how long it took, whether help came first. Written by the surface
+// that writes the evidence, INSIDE the same transaction, so a row and its
+// evidence commit together or not at all. Nothing here decides teaching or
+// scores.
 //
-// A row is named by (surface, attempt_id, answer_index): one sitting holds
-// many answers, and a replayed submit writes nothing (INSERT OR IGNORE).
-// `item_ref` is the ref the item's flag sends (server/itemReports.js), so a
-// report voids the item's rows (`voidAnswers`) and its Undo clears exactly
-// those (`unvoidAnswers`), both inside the report's own transaction.
+// A row is named by (surface, attempt_id, answer_index); a replayed submit
+// writes nothing (INSERT OR IGNORE). `item_ref` is the ref the item's flag
+// sends (server/itemReports.js), so a report voids the item's rows
+// (`voidAnswers`) and its Undo clears exactly those (`unvoidAnswers`), inside
+// the report's own transaction.
 //
-// What a row never holds: a credential (no writer reads one) and a path of
-// the library (`scrub` below takes any out of what a learner or a model
-// wrote). A photo is named by its hash, never its file.
+// A row never holds a credential or a library path (`scrub`). A photo is named
+// by its hash, never its file.
 
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
@@ -92,7 +89,6 @@ function libraryRoots() {
     return roots;
 }
 
-/** `value` with every library path in its strings replaced by `<library>`. */
 function scrub(value) {
     if (typeof value === 'string') {
         let s = value;
@@ -137,12 +133,10 @@ let insert = null;
 let nodeExists = null;
 
 /**
- * Write the answers of one attempt. Call it inside the transaction that
- * writes their evidence (a `recordOnce` write, a paper's mark): it opens none
- * of its own beyond a savepoint, so a failure here fails that write too, and
- * a failure there leaves no row. `attemptId` null (an older client sent none)
- * names the attempt afresh, so nothing is deduplicated, as `recordOnce` does
- * not either. Each row:
+ * Write the answers of one attempt. Call it inside the transaction that writes their
+ * evidence: it opens none of its own beyond a savepoint, so a failure here fails that
+ * write too. `attemptId` null names the attempt afresh, so nothing is deduplicated.
+ * Each row:
  *   { index?, nodeId, itemRef?, format?, response?, verdict, measures?, knobs?,
  *     latencyMs?, shownMs?, confidence?, help?, instrumentId?, facets?, evidenceId? }
  * Returns how many rows were new.

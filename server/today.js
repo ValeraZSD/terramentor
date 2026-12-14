@@ -12,15 +12,11 @@ import { k } from './clientError.js';
 import { writtenInPhasesSql } from './creationState.js';
 
 /**
- * Cross-project "Today" aggregation.
+ * Cross-project "Today" aggregation: one snapshot for the global Today hub
+ * across all active projects.
  *
- * One consolidated snapshot for the global Today hub: what's scheduled today,
- * what's overdue, due flashcards, decaying mastery, per-project pace, and what
- * the learner already did today — across all *active* projects.
- *
- * Deliberately purpose-built SQL (single pass per concern) instead of looping
- * generateDailyPlan() per project: that runs 7 queries each, including work the
- * hub never renders (DAG unlock checks, mastery stats, recommendations).
+ * Purpose-built SQL, one pass per concern, instead of looping
+ * generateDailyPlan() per project, which also runs work the hub never renders.
  */
 
 // Payload caps: the hub shows a triage view, not an exhaustive list. True
@@ -29,15 +25,12 @@ const TASKS_PER_PROJECT = 8;
 const DECAYING_LIMIT = 15;
 const COMPLETED_NODES_LIMIT = 10;
 
-// Leaf predicate shared by every task query: a real (non-note) node with no
-// non-note *children*. Notes are content attached to a topic, not units of
-// work — the feed teaches a node's note children as that node's own material
-// (see notesStmt in feed.js) — so a topic whose only children are notes is
-// still a leaf. Structure comes from non-note children alone.
+// Leaf predicate shared by every task query: a real (non-note) node with no non-note
+// children. Notes are content attached to a topic (the feed teaches them as its
+// material), so a topic whose only children are notes is still a leaf.
 //
-// Exported so no consumer can drift from this definition: the project
-// summary counts (projectSummary.js), the mastery gate, dailyPlan.js, feed.js and the
-// frontend's tree.ts all mean the same thing by "leaf".
+// Exported so consumers cannot drift: projectSummary.js, the mastery gate,
+// dailyPlan.js, feed.js and the frontend's tree.ts all mean the same by "leaf".
 export const LEAF_NODE = `
     n.is_note = 0
     AND (SELECT COUNT(*) FROM live_nodes c WHERE c.parent_id = n.id AND c.is_note = 0) = 0
@@ -46,65 +39,45 @@ export const LEAF_NODE = `
 // A leaf that is a UNIT OF WORK: structurally a leaf, and a topic rather than a
 // slice of an imported deck's card order (server/nodeRole.js).
 //
-// The two are not the same question and conflating them cost a real number: a
-// deck switched to teaching read "0 / 57 items" because 25 of those 57 leaves
-// were "Stage N" containers the importer cut out of card order. Nobody ever
-// finishes one, so that project's progress could never pass 56% and its
-// dashboard said 0% complete with 521 cards studied.
-//
-// LEAF_NODE keeps the structural meaning — the tree's own leaf query and
-// tools/leaf-invariant.mjs are about shape, and a stage IS a leaf. Everything
-// that counts, plans, schedules or serves WORK uses this instead.
+// LEAF_NODE keeps the structural meaning (the tree's leaf query and
+// tools/leaf-invariant.mjs are about shape). Everything that counts, plans,
+// schedules or serves work uses this instead.
 export const WORK_LEAF = `${LEAF_NODE} AND ${TOPIC_NODE}`;
 
-// A phase or a section of a course the app is still writing in phases: it is
-// childless only because its children are not written yet. The creation writes
-// every phase, then a phase's sections, then their topics, so for minutes (and
-// for good after a run that stopped, until "Continue creating" ends it) a
-// course's phases and sections are leaves. Served as topics, "Next up" named
-// "Phase 2" and the lesson writer wrote lessons about a phase title. A topic of
-// such a course sits under a section under a phase, so a node with no
-// grandparent is a container here. Which courses: those whose run in phases
-// has not finished (server/creationState.js). A course written in one call is
-// one level and never in phases, whatever it was made from. Mirrors
-// `buildingPhases` in server/routes/studyDashboard.js. Expects the nodes table
-// aliased as `n`.
+// A phase or section of a course still being written in phases: childless only
+// because its children are not written yet, so served as a topic it would be
+// taught as a lesson about a phase title. A topic of such a course sits under a
+// section under a phase, so a node with no grandparent is a container. Applies
+// to courses whose run in phases has not finished (server/creationState.js).
+// Mirrors `buildingPhases` in server/routes/studyDashboard.js. Expects the nodes
+// table aliased as `n`.
 export const WAITING_CONTAINER = `(
     (n.parent_id IS NULL OR (SELECT wp.parent_id FROM live_nodes wp WHERE wp.id = n.parent_id) IS NULL)
     AND EXISTS (SELECT 1 FROM live_projects wpr WHERE wpr.id = n.project_id AND ${writtenInPhasesSql('wpr')})
 )`;
 
-// The same rule over an in-memory tree, for the callers that have already built
-// one and cannot run SQL against it. Mirrors `structuralChildren`/`isLeafNode`
-// in src/utils/tree.ts. Kept here so the SQL and the JS sit side by side: the
-// project dashboard's segment collector tested `children.length` instead and
-// so drew no segment for a topic whose only children are notes — the fifth
-// site of this convention to get it wrong.
+// The same rule over an in-memory tree. Mirrors
+// `structuralChildren`/`isLeafNode` in src/utils/tree.ts.
 export const structuralChildren = (node) => (node?.children || []).filter(c => !c.is_note);
 
 /**
- * WORK_LEAF over a flat list of rows already in hand — the mirror for callers
- * that have built a tree and cannot run SQL against it (the study dashboard's
- * progress, the scheduler's leaf walk).
+ * WORK_LEAF over a flat list of rows in hand, for callers that have built a
+ * tree.
  *
- * Takes non-note rows; a note child still makes its parent structural here, so
- * pass the same set the SQL would see (`is_note = 0`).
+ * Takes non-note rows; a note child still makes its parent structural in SQL,
+ * so pass the same set the SQL sees (`is_note = 0`).
  */
 export function workLeaves(nodes) {
     const parents = new Set((nodes || []).map(n => n.parent_id).filter(id => id != null));
     return (nodes || []).filter(n => !n.is_note && !parents.has(n.id) && !isPagination(n));
 }
 
-// A topic's status as the learner reads it, for every surface that SAYS one
-// (Today, search, and what the assistant is told). Mirrors `leafStatus` in
-// src/utils/tree.ts. A topic is completed only when somebody says so, but a
-// stored `not_started` is false over the learner's own work: cards met, or
-// answers of its own in the mastery record. A seeded prior (placement,
-// transfer) has `total_attempts = 0` and is not work done. One topic on the
-// real library sat at mastery 0.98 after seven answers and the tree and the
-// assistant both called it not started. Only a LEAF is promoted:
-// the client asks `leafStatus` of leaves alone and rolls a section up from its
-// children, so a section's own stray mastery row or card must not say more.
+// A topic's status as the learner reads it, for every surface that says one.
+// Mirrors `leafStatus` in src/utils/tree.ts. A topic is completed only when
+// somebody says so, but a stored `not_started` is false over the learner's own
+// work: cards met, or answers in the mastery record. A seeded prior (placement,
+// transfer) has `total_attempts = 0` and is not work. Only a LEAF is promoted:
+// the client rolls a section up from its children.
 export const LEAF_STATUS = `CASE WHEN COALESCE(n.status, 'not_started') = 'not_started' AND ${LEAF_NODE} AND (
         EXISTS (SELECT 1 FROM live_flashcards f_met WHERE f_met.node_id = n.id
                   AND f_met.review_count > 0 AND f_met.last_reviewed IS NOT NULL)
@@ -122,9 +95,7 @@ export const OPEN_LEAF = `
     AND n.status NOT IN ('completed', 'skipped')
 `;
 
-// …and the same thing for the callers that mean WORK: what is scheduled, what
-// is overdue, what to plan, what is left to do. A slice of card order is none
-// of those.
+// The same for callers that mean WORK: scheduled, overdue, planned, left to do.
 export const OPEN_WORK_LEAF = `
     ${WORK_LEAF}
     AND n.status NOT IN ('completed', 'skipped')
@@ -132,11 +103,9 @@ export const OPEN_WORK_LEAF = `
 
 export const ACTIVE_PROJECT_JOIN = `JOIN live_projects p ON p.id = n.project_id AND COALESCE(p.status, 'active') = 'active'`;
 
-// The `completed_at` a node gets when it is set to completed, as the right-hand
-// side of an UPDATE (one `?`, the new timestamp). A node that is ALREADY
-// completed keeps the day it was finished: a retaken mastery check is not a
-// second finish, and the journey replay and the completion screen are ordered
-// by this date. SQLite evaluates it against the row as it was before the UPDATE.
+// The `completed_at` for a node set to completed, as an UPDATE's right-hand side
+// (one `?`). An already-completed node keeps its day: a retaken mastery check is
+// not a second finish. SQLite evaluates it against the row before the UPDATE.
 export const COMPLETED_AT_ON_COMPLETE = "CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ? END";
 
 /**
@@ -175,20 +144,15 @@ export function masteryCheckTarget(nodeId) {
 }
 
 /**
- * Time left on a project's deadline, counted two ways.
+ * Time left on a project's deadline, two ways.
  *
- * `daysLeft` is plain calendar days on the app's ONE definition (`daysUntil`:
- * 0 means the deadline is today, negative means it has passed) — the same
- * number the feed header and the checkpoint card already show, so no two
- * screens can disagree about how long is left. `studyDaysLeft` counts only the
- * days the learner actually studies on and DOES include today, so on a
- * study-every-day project it reads one higher than `daysLeft` — the two answer
- * different questions ("how long until the date" vs "how many sessions do I
- * have"), and the second is the one that decides whether the work fits.
+ * `daysLeft` is calendar days by `daysUntil` (0 = today, negative = passed),
+ * the number the feed header and checkpoint card show. `studyDaysLeft` counts
+ * only study days and includes today, so on a study-every-day project it reads
+ * one higher; it decides whether the work fits.
  *
- * All arithmetic is UTC-midnight (parseDate), per the app-wide date rule.
- * Returns null for a project with no deadline, which is a normal state (a
- * short course or a card collection is never scheduled), never an error.
+ * UTC-midnight arithmetic (parseDate). Returns null for a project with no
+ * deadline, a normal state.
  */
 export function deadlineInfo(project, today) {
     if (!project?.deadline) return null;
@@ -289,7 +253,6 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
         WHERE ${IN_DAY('f.last_reviewed')} AND f.stability IS NOT NULL
     `).get(day.start, day.end);
 
-    // Assemble per-project sections.
     const flashcardsByProject = new Map(dueFlashcardCounts.map(r => [r.project_id, r.count]));
     const groupByProject = (rows) => {
         const map = new Map();
@@ -310,7 +273,6 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
     const projects = activeProjects.map(p => {
         const overdue = overdueByProject.get(p.id) || [];
         const todays = todayByProject.get(p.id) || [];
-        // Pace only exists for scheduled projects.
         let pace = null;
         if (p.start_date && p.deadline) {
             try { pace = calculatePace(p.id); } catch { pace = null; }
@@ -368,17 +330,14 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
 const BRIEFING_MAX_PROJECTS = 6;
 const BRIEFING_TASKS_PER_LIST = 3;
 const BRIEFING_COMPLETED_TITLES = 5;
-// The active projects the list leaves out are NAMED, up to this many: with
-// only the totals, a library of sixteen read as six.
+// The active projects the list leaves out are named, up to this many.
 const BRIEFING_OTHER_PROJECTS_NAMED = 20;
 const BRIEFING_NAME_CHARS = 60;
 const USER_PROFILE_MAX_CHARS = 3000; // mirrors ai.js / Settings → About You
 // How near a deadline has to be before it changes triage order on its own.
 const DEADLINE_PRESSURE_DAYS = 14;
-// The paces that ARE behind. `on_track` allows a small drift (calculatePace's
-// tolerance), and the screens then say "On track" with no days: the snapshot
-// said "on_track" beside "2 study days behind", and the assistant read a
-// contradiction into it.
+// The paces that ARE behind. `on_track` allows small drift and the screens show
+// no days for it, so naming days behind beside it reads as a contradiction.
 const BEHIND = new Set(['falling_behind', 'critical']);
 const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -409,26 +368,19 @@ export function studyTimeBrief(today) {
 }
 
 /**
- * Condensed cross-project snapshot for the assistant (and the agent API's
- * due read). Reuses buildTodayData, then compresses hard: the most urgent
- * projects first, top-3 task titles per list, counts for everything else
- * (and, for a turn that can read one, the other active projects by name).
+ * Condensed cross-project snapshot for the assistant (and the agent API's due read): the most
+ * urgent projects first, top-3 task titles per list, counts for the rest (and, for a turn that can
+ * read one, the other active projects by name).
  *
- * @param {{decayDays?: number, projectTool?: string, studyTime?: boolean}} opts `projectTool` — the
- *   tool this turn holds that reads one project (the assistant's
- *   `project_state`), named in the line listing the projects left out;
- *   `studyTime` adds the measured study minutes (`studyTimeBrief`), which the
- *   assistant plans a day against
+ * @param {{decayDays?: number, projectTool?: string, studyTime?: boolean}} opts `projectTool`: the tool that reads one project, named in the line listing projects left out; `studyTime` adds measured study minutes (`studyTimeBrief`)
  */
 export function buildTodayBriefingContext({ decayDays = 14, projectTool = '', studyTime = false } = {}) {
     const data = buildTodayData({ decayDays });
     const studyDaysOf = new Map(db.prepare('SELECT id, study_days FROM live_projects projects').all().map(r => [r.id, r.study_days]));
 
-    // A near deadline is urgent on its own: a project with nothing due today but
-    // an exam on Friday outranks one that is mildly behind with three months to
-    // run. The term is deliberately steep and short-range (nothing beyond a
-    // fortnight moves the order) so it sharpens triage without drowning the
-    // overdue signal, which stays the dominant one.
+    // A near deadline is urgent on its own: an exam on Friday outranks a mildly
+    // behind project with months to run. The term is steep and short-range
+    // (nothing beyond a fortnight counts), so overdue stays the dominant signal.
     const deadlinePressure = (p) => {
         const d = p.deadline;
         if (!d || d.passed) return 0;
@@ -457,9 +409,8 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '', st
             projectId: p.id,
             name: p.name,
             paceStatus: p.pace?.paceStatus || 'no_schedule',
-            // Study days, like `studyDaysLeft` beside it: a calendar count here
-            // read as "28 behind" on a Mon–Fri week that was 20 study days.
-            // Only a pace that IS behind has days behind (BEHIND).
+            // Study days, like `studyDaysLeft`, not calendar days. Only a pace
+            // that is behind has days behind (BEHIND).
             studyDaysBehind: BEHIND.has(p.pace?.paceStatus) ? (p.pace?.studyDaysBehind || 0) : 0,
             ...(p.deadline ? {
                 deadline: p.deadline.deadline,
@@ -511,26 +462,17 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '', st
 }
 
 /**
- * "What did I actually do today?" — the ledger behind the feed header's chips.
+ * The ledger behind the feed header's chips: real records with their own timestamps
+ * (`review_log`, `mastery_evidence`, `feed_items`, `nodes.completed_at`), nothing
+ * derived from a counter.
  *
- * Every row here is a real record with its own timestamp: a flashcard answer
- * (`review_log`), a graded answer (`mastery_evidence`), a lesson the reader
- * consumed (`feed_items`) or a topic closed (`nodes.completed_at`). Nothing is
- * derived from a counter, so the list can always be reconciled against the
- * numbers above it.
+ * Two counting rules:
+ *   - `cards` is DISTINCT card ids; `answers` is rows, since one card can be asked
+ *     several times.
+ *   - Accuracy counts only `metadata.source = "feed"` evidence, as the header chip
+ *     does. Other evidence appears as events but does not move it.
  *
- * Two counting rules, both inherited rather than invented:
- *   - **Cards and answers are different numbers.** The (re)learning ladder can
- *     ask one card three times in an afternoon, so `cards` is DISTINCT card ids
- *     and `answers` is rows — the same distinction the review-session summary
- *     draws, and the reason "you reviewed 92 flashcards" out of a deck of 88 is
- *     a sentence that cannot be true.
- *   - **Accuracy is the feed's**, over `metadata.source = "feed"` evidence and
- *     nothing else, because that is exactly what the header chip counts. Other
- *     evidence (a mastery check, a paper attempt, a placement probe) still appears
- *     as an event, tagged with what it was — it just doesn't move that number.
- *
- * Scoped to ACTIVE projects, like every other number on the home page.
+ * Active projects only.
  */
 const ACTIVITY_EVENT_CAP = 250;
 
@@ -544,7 +486,6 @@ const AS_ISO = (col) => `strftime('%Y-%m-%dT%H:%M:%SZ', ${col})`;
 // sentence such as "8 of 9 correct" would be printed in English in every
 // interface language.
 export function buildTodayActivity(date) {
-    // A day of the learner's calendar, as the instants it spans in their zone.
     const day = dayBounds(date || studyToday());
     const today = day.date;
 
@@ -616,10 +557,8 @@ export function buildTodayActivity(date) {
             kind: 'card',
             title: (r.front || '').slice(0, 160),
             rating: r.rating,
-            // "Again" is the only rating that means the answer was not recalled;
-            // Hard/Good/Easy are all successful recalls at different costs. That
-            // is FSRS's own reading, and it is why a session with many Hards is
-            // not a bad session.
+            // Only "Again" means not recalled; Hard/Good/Easy are successful
+            // recalls (FSRS's reading).
             correct: r.rating > 1,
         });
     }
@@ -686,8 +625,7 @@ export function buildTodayActivity(date) {
             againAnswers: cardRows.filter(r => r.rating === 1).length,
             lessonsRead: lessonRows.length,
             topicsClosed: topicRows.length,
-            // Closed counts skips too; the ledger says them apart, since
-            // "1 topic finished" over a row reading "Skipped" was read as a lie.
+            // Closed counts skips too; the ledger says them apart.
             topicsSkipped: topicRows.filter(r => r.status === 'skipped').length,
             questionsAnswered: feedAnswered,
             questionsCorrect: feedCorrect,
@@ -697,10 +635,9 @@ export function buildTodayActivity(date) {
         projects: Array.from(byProject.values()).sort((a, b) => b.events - a.events),
         events: events.slice(0, ACTIVITY_EVENT_CAP),
         truncated: Math.max(0, events.length - ACTIVITY_EVENT_CAP),
-        // The time the study clock counted this day, every topic it went to,
-        // and the week up to it — so "how long do I study a day" can be read
-        // and each of those days opened like this one. Not limited to active
-        // projects: a finished course reviewed today was studied today.
+        // The time the study clock counted this day, and the week up to it. Not
+        // limited to active projects: a finished course reviewed today was
+        // studied today.
         time: { ...dayStudyTime(today), week: recentDays(today, 7) },
     };
 }

@@ -2,28 +2,22 @@ import { authorVisual } from './visualAuthor.js';
 import { clearBuildFailure, recordBuildFailure } from './visualBuilds.js';
 
 /**
- * Drawing a lesson's scene briefs before the learner reaches them.
+ * Drawing a lesson's scene briefs (```animation, ```p5) before the learner
+ * reaches them.
  *
- * A lesson card mounts its ```animation and ```p5 briefs without consent to
- * build (they are read from the feed, not asked for), so a brief nobody drew
- * met the learner as "Ready to draw from this description" at the moment they
- * scrolled to it, and pressing it meant waiting for a model call there and
- * then. The feed generator now draws them ahead (the `visual` step in
- * feedGen.js, picked by `pendingVisual`), and this is that drawing: the same
+ * The feed generator's `visual` step picks them (`pendingVisual`); this is the
  * one model call the card would have made (`authorVisual`), cached under the
- * same brief hash, so the card's lookup answers from the cache.
+ * same brief hash so the card's lookup answers from the cache.
  *
- * It runs inside the feed's own task, not as a task of its own: a dock chip
- * per drawing would sit beside "Preparing feed lessons" saying the same thing,
- * and a queued task would count as the learner's work, which the feed yields
- * to. So a drawing in flight is kept here instead, by brief hash, for two
- * readers: `pendingVisual` (never pick one twice) and the authoring endpoint,
- * whose lookup JOINS it (routes/visuals.js) rather than missing and offering
- * a second call for the same picture.
+ * It runs inside the feed's own task, not as a task of its own: a dock chip per
+ * drawing would duplicate "Preparing feed lessons", and a queued task would
+ * count as the learner's work. A drawing in flight is kept here by brief hash
+ * for two readers: `pendingVisual` (never pick one twice) and the authoring
+ * endpoint, whose lookup JOINS it (routes/visuals.js).
  *
  * The terms are every unasked build's (visualBuilds.js): a drawing the MODEL
- * got wrong is recorded and not tried again unasked; an endpoint that was
- * down, busy or refused records nothing; a success clears an old record.
+ * got wrong is recorded and not tried again unasked; an endpoint that was down,
+ * busy or refused records nothing; a success clears an old record.
  */
 
 /** hash → { outcome: Promise<Outcome>, listeners: Set<fn>, last: {thinking?, progress?} } */
@@ -71,11 +65,9 @@ export async function drawAhead({ kind, brief, hash, signal, retry = null }) {
                 try { fn(evt); } catch { /* a reader that went away */ }
             }
         };
-        // When the first try fails and a second one is coming, a reader that
-        // joined the first is told the drawing runs again (its progress line
-        // goes back to "Drawing…" instead of standing at the first try's
-        // count), and a reader joining during the retry's wait starts from the
-        // second try, not from how far the first one got.
+        // When a second try is coming, readers that joined the first are told
+        // the drawing runs again, and readers joining during the wait start
+        // from the second try's progress.
         const restart = () => { entry.last = {}; emit({ status: 'running' }); };
         entry.outcome = draw({ kind, brief, hash, signal, emit, retry, restart }).finally(() => drawing.delete(hash));
         drawing.set(hash, entry);

@@ -1,18 +1,15 @@
 // server/studySummary.js — how much the learner studied, as numbers, for the
 // top of the activity-log download.
 //
-// The log records what the software did and keeps only its newest rows, so it
-// cannot say whether someone studied for a month. The study tables can, and
-// they hold the learner's work, so this reads them at the moment the file is
-// made and writes COUNTS only: no title, note, card, question, answer or name
-// of a course is ever selected here, so none can reach the file.
+// The log keeps only its newest rows, so it cannot say whether someone studied
+// for a month; the study tables can. This reads them when the file is made and
+// writes COUNTS only: no title, note, card, question, answer or course name is
+// selected, so none can reach the file.
 //
-// Days are the learner's days (server/studyDay.js), in the calendar the
-// finished-project screen counts in (server/completion.js), with a finished
-// mock exam counted as well: a review at
-// 20:05 UTC on a Sunday is Monday's for a learner in Auckland. The week lines
-// are Monday weeks in that calendar, empty ones included, because a gap is
-// the thing a reader of this file is looking for.
+// Days are the learner's days (server/studyDay.js), counted as the
+// finished-project screen counts them (server/completion.js), plus finished
+// mock exams. Week lines are Monday weeks, empty ones included, because a gap
+// is what a reader is looking for.
 
 import db from './database.js';
 import { WORK_LEAF } from './today.js';

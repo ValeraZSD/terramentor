@@ -1,36 +1,23 @@
 /**
  * Answer-option identity: when are two multiple-choice options the same choice?
- *
- * Its own module, with NO imports, for one reason: both the generator's gate
- * (`feedQuality.js`) and the read-only auditor (`tools/feed-audit.mjs`) must use
- * the identical definition, and the auditor cannot pull in `feedQuality.js`
- * without dragging `database.js` — which opens the DB read-write and runs
- * migrations — into a tool whose whole promise is that it is safe to run against
- * a live database. Same pattern as the leaf definition: one rule, two mirrors
- * that are required to agree.
+ * No imports on purpose: the generator's gate (`feedQuality.js`) and the
+ * read-only auditor (`tools/feed-audit.mjs`) share this definition, and importing
+ * `feedQuality.js` would pull in `database.js`, which opens the DB read-write and
+ * migrates.
  */
 
 /**
- * Reduce an option to what it actually SAYS, so two spellings of one value can
- * be recognised as the same distractor.
- *
- * Earned from a live question: "Solve $3^{2x-1} = 27$" shipped with options
- * $x = 4$, $x = 2$, $x = 1.5$ and $x = \frac{3}{2}$ — the last two are the same
- * number. A learner who has done the algebra correctly still reads four choices
- * and hunts for the distinction between them, because a well-formed question
- * promises there is one. String comparison cannot see it; the strings differ.
+ * Reduce an option to what it says, so two spellings of one value (such as 1.5
+ * and 3/2) are recognised as the same distractor.
  */
 export function canonicalOption(option) {
     return reduceOption(option).toLowerCase();
 }
 
-// The same reduction with the case left alone. Case carries meaning in the
-// options a science question offers: $\Delta x$ and $\delta x$, 5 MW and 5 mW,
-// CO and Co are different choices, so `sameOption` must not fold them together.
-// `canonicalOption` still folds, for the one place that asks whether the key is
-// written like an option and a stray capital there should not fail the question.
-// `\left`/`\right` are dropped only as whole commands: `\rightarrow` and
-// `\leftarrow` are arrows, not `arrow`.
+// The reduction with case kept: case carries meaning in science options (5 MW vs
+// 5 mW), so the comparison must not fold it. `canonicalOption` folds, for
+// checking whether the key is written like an option. `\left`/`\right` are
+// dropped only as whole commands; `\rightarrow` is an arrow.
 function reduceOption(option) {
     return String(option ?? '')
         .replace(/\$+/g, '')
@@ -74,27 +61,21 @@ function readOption(option) {
 }
 
 /**
- * The numeric value an option states, or null when it does not state one.
- *
- * Strict on purpose: only a bare number, a simple fraction, or "label = <that>".
- * A looser reader would call "85 m" and "85 seconds" equal, and a false positive
- * here silently throws away a good question — the expensive direction to be
- * wrong in.
+ * The numeric value an option states, or null. Strict on purpose: only a bare
+ * number, a simple fraction, or "label = <that>". A looser reader would call "85
+ * m" and "85 seconds" equal, and a false positive silently discards a good
+ * question.
  */
 export function optionValue(option) {
     return readOption(option).value;
 }
 
 /**
- * True when two answers are the same choice wearing different clothes, with
- * case folded. For comparing a free-hand answer with a stored one (a verifier's
- * order, a drill's echo, an assistant's check of a card), where "boil" and
- * "Boil" are one answer.
- *
- * Two values are the same only under the same label: `x = 2` and `y = 2` are
- * different answers to "which variable is it?", and `i <= 5` is not `i == 5`.
- * A value with no label is the same as the labelled one (`2` and `x = 2`), since
- * nothing contradicts it.
+ * True when two answers are the same choice in different clothes, case folded:
+ * for comparing a free-hand answer with a stored one, where "boil" and "Boil"
+ * match.
+ * Values match only under the same label (`x = 2` vs `y = 2`; `i <= 5` vs `i ==
+ * 5`). An unlabelled value matches a labelled one (`2` and `x = 2`).
  */
 export function sameOption(a, b) {
     return sameChoice(a, b, true);
@@ -135,9 +116,8 @@ function keyIndexOf(options, key) {
     return exact !== -1 ? exact : options.findIndex(o => sameOption(o, key));
 }
 
-// Small numbers written as words. A stem says "fits exactly five
-// quarter-wavelengths" and the key is "$5f_1$" — the echo is only visible if
-// the words count as numbers. Stops at twelve: beyond that, prose uses digits.
+// Small numbers written as words, so a stem's "five" counts as 5 in the echo
+// check. Stops at twelve: beyond that prose uses digits.
 const NUMBER_WORDS = {
     zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
     seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
@@ -145,14 +125,10 @@ const NUMBER_WORDS = {
 };
 
 /**
- * Every number the question stem states, as values — digits and small number
- * words alike.
- *
- * Deliberately generous where `optionValue` is strict, because the two are used
- * for opposite purposes: `optionValue` decides whether to THROW A QUESTION AWAY
- * for having duplicate options, so a false positive is expensive; this decides
- * whether a key merely echoes the stem, where missing a number means missing the
- * defect and the cost of a false positive is one regenerated question.
+ * Every number the stem states, as values: digits and small number words.
+ * Deliberately generous where `optionValue` is strict: that one decides whether
+ * to throw a question away, so a false positive is costly; this one detects a key
+ * echoing the stem, where a miss is the worse error.
  */
 export function stemNumbers(stem) {
     const text = String(stem ?? '').toLowerCase();
@@ -178,15 +154,10 @@ function numbersIn(option) {
 }
 
 /**
- * The numbers that tell one option APART from the others.
- *
- * Deliberately not `optionValue`, which is strict because it decides whether to
- * throw a question away for having duplicate options — it reads "$5f_1$" as no
- * value at all, which is right there and useless here. What matters for the echo
- * check is the number a guesser's eye lands on, so this takes every number in
- * each option and then subtracts the ones EVERY option shares: given $5f_1$,
- * $4f_1$, $3f_1$, $6f_1$ the shared subscript 1 falls away and what is left is
- * exactly the 5, 4, 3, 6 the learner is choosing between.
+ * The numbers that tell one option apart from the others: every number in each
+ * option, minus those every option shares. $5f_1$, $4f_1$, $3f_1$ gives 5, 4, 3
+ * (the shared subscript falls away). Not `optionValue`, which reads "$5f_1$" as
+ * no value.
  */
 function distinguishingNumbers(options) {
     const per = options.map(numbersIn);
@@ -197,19 +168,11 @@ function distinguishingNumbers(options) {
 }
 
 /**
- * Does the correct option simply repeat a number the stem already gave, while
- * no distractor does?
- *
- * The classic non-question: "…fits exactly FIVE quarter-wavelengths… what is the
- * frequency?" with options $5f_1$, $4f_1$, $3f_1$, $6f_1$. A learner who
- * understands nothing picks the number they just read, and scores. It is a
- * defect of the DISTRACTORS as much as the key — a well-set item makes the
- * echoed number a trap, not the answer.
- *
- * Requires at least three options that actually differ by a number (a two-option
- * coin flip is the true/false rules' business), and requires that NO distractor
- * echoes the stem: when several options appear in the stem, the number is a
- * shared premise of the question rather than a giveaway.
+ * Does the correct option repeat a number the stem already gave while no
+ * distractor does? A learner who understands nothing picks the number just read.
+ * Needs at least three options that differ by a number (two options are the
+ * true/false rules' business). If any distractor also echoes the stem, the number
+ * is a shared premise and this is false.
  */
 export function keyEchoesStem(stem, options, correctAnswer) {
     const stated = stemNumbers(stem);
@@ -237,20 +200,12 @@ export function keyEchoesStem(stem, options, correctAnswer) {
 }
 
 /**
- * Do the key and a distractor sit SYMMETRICALLY about a number the stem states,
- * close to it, in a stem that compares against that number?
- *
- * The shape of an under-determined stem: "5 beats against a 520 Hz reference —
- * what is your frequency?" is answered equally by 515 and 525, and a mastery
- * check can offer both with 525 keyed. The cold-solve verifier catches that one
- * only when the model happens to pick the other branch; this catches it for
- * free, before any model call.
- *
- * "Any symmetric pair" fires far too often: a sum-of-the-two-frequencies
- * distractor can straddle a stem number by accident (440/442 → key 2,
- * distractor 882). Requiring a comparative cue and the pair to lie within 20%
- * of the stem number leaves the real case. Precision over recall: this is
- * a weakness (retry, then serve with it recorded), never a veto.
+ * Do the key and a distractor sit symmetrically about a number the stem states,
+ * close to it, in a stem that compares against that number? Such a stem is
+ * under-determined ("5 beats against a 520 Hz reference" fits 515 and 525).
+ * Requires a comparative cue and the pair within 20% of the stem number, since
+ * any symmetric pair fires too often. Precision over recall: a weakness (retry,
+ * then serve with it recorded), never a veto.
  */
 const COMPARATIVE_CUE = /\b(against|compared|relative to|reference|beat|beats|difference|apart|more than|less than|higher|lower|above|below|faster|slower|later|earlier)\b/i;
 
@@ -276,13 +231,9 @@ export function symmetricAboutStem(stem, options, correctAnswer) {
 }
 
 /**
- * Is the correct option conspicuously longer than every distractor?
- *
- * The oldest tell in test writing: the key accumulates the qualifying clauses
- * that make it defensible ("…, provided the boundary condition holds") while the
- * distractors stay blunt, so it can be picked on shape alone. Thresholds are
- * loose — 1.6× the longest distractor AND 25 characters clear of it — so a
- * genuinely wordy answer set is not reported.
+ * Is the correct option conspicuously longer than every distractor? The key often
+ * collects qualifying clauses while distractors stay blunt. Thresholds are loose:
+ * 1.6x the longest distractor and 25 characters clear of it.
  */
 export function keyIsLengthOutlier(options, correctAnswer) {
     const opts = Array.isArray(options) ? options : [];
@@ -298,14 +249,11 @@ export function keyIsLengthOutlier(options, correctAnswer) {
     return key.length >= longest * 1.6 && key.length - longest >= 25;
 }
 
-// The one option family that is broken by construction: the app SHUFFLES the
-// options before display, so after the shuffle there is no "above" to refer to.
-//
-// Deliberately narrow. "Cannot be determined" and "Not enough information" look
-// like the same kind of non-answer and are not — in statistics, logic, or
-// reading a graph they are frequently the correct answer, and flagging them
-// would throw away good questions to enforce a style opinion. A gate here fails
-// toward keeping the question.
+// The one option family broken by construction: options are shuffled before
+// display, so "all of the above" has nothing to refer to.
+// Deliberately narrow: "Cannot be determined" can be a correct answer, and
+// flagging it would discard good questions. A gate here fails toward keeping the
+// question.
 const SHAPE_ONLY_OPTION = /^\W*(?:all|none|any|both)\s+of\s+(?:the\s+)?(?:above|these|them|the\s+others)\b/i;
 
 export function isShapeOnlyOption(option) {

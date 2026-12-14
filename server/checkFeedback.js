@@ -10,7 +10,7 @@
 import { readPieces, templateParts } from './answerFormats.js';
 
 const TEXT_CHARS = 8_000;
-/** How much of a stem or an explanation the agent is told; a check holds up to 30. */
+/** How much of a stem or explanation the agent is told. */
 const STEM_CHARS = 1_000;
 const ANSWER_CHARS = 600;
 

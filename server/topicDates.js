@@ -1,18 +1,16 @@
 // Topic dates as every reader sees them: derived, never stored.
 //
-// A course with a window has no topic dates of its own. `layTopicDates`
-// (server/scheduling.js) works them out from the record, the window and the
-// study week; this module keeps the result for every course in two TEMP tables
-// (this connection's memory, never the library file, never synced) and exposes
-// them through the TEMP view `plan_nodes`: every column of `nodes`, with
-// `scheduled_start`/`scheduled_end` replaced by the derived dates for a course
-// that has a window. A project without one keeps whatever its rows carry.
+// `layTopicDates` (server/scheduling.js) works them out from the record, window
+// and study week. This module keeps the result in two TEMP tables (this
+// connection's memory, never synced) and exposes it through the TEMP view
+// `plan_nodes`: every column of `nodes`, with `scheduled_start`/`scheduled_end`
+// replaced by derived dates for a course with a window. A project without one
+// keeps what its rows carry.
 //
-// A reader calls `refreshTopicDates()` and then selects FROM plan_nodes instead
-// of FROM nodes. The refresh is cheap when nothing changed: TEMP triggers on
-// the tables the layout reads mark the touched project stale, and the key
-// (the learner's day, their zone, `data_version` for writes by another
-// connection) marks all of them stale.
+// A reader calls `refreshTopicDates()`, then selects FROM plan_nodes instead of
+// nodes. The refresh is cheap when nothing changed: TEMP triggers mark the
+// touched project stale, and the key (day, zone, `data_version`) marks all
+// stale.
 
 import db from './database.js';
 import { layTopicDates } from './scheduling.js';

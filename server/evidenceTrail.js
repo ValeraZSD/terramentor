@@ -51,8 +51,7 @@ function feedQuestion(meta, banks) {
     if (meta?.source !== 'feed' || !meta.key || typeof meta.uuid !== 'string' || !meta.uuid) return null;
     const ref = bankRefOfFeedKey(meta.key);
     if (!ref) return null;
-    // One read and one parse per bank per request: a trail of 100 feed rows
-    // usually comes from two or three banks.
+    // One read and one parse per bank per request.
     if (!banks.has(ref.quizId)) {
         const qs = parse(stmt('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(ref.quizId)?.questions);
         banks.set(ref.quizId, Array.isArray(qs) ? qs : []);
@@ -175,8 +174,7 @@ export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, de
             ownAnswers: eligibility?.own_answers ?? 0,
             practiceRight: eligibility?.practice_right ?? 0,
             practiceTotal: eligibility?.practice_total ?? 0,
-            // Proven by a passed sitting while the estimate is under the bar
-            // (a bar raised to 0.95 that a passed 4 of 5 check left at 0.88):
+            // Proven by a passed sitting while the estimate is under the bar:
             // the line says which.
             byCheck: !!eligibility?.eligible && eligibility.shown_score < threshold,
             // The newest answer, not `last_updated`: a seed rewrite moves that too.

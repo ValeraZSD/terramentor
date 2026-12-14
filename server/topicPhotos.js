@@ -61,8 +61,10 @@ export const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 const API_HOST = 'commons.wikimedia.org';
 /** The longest source address a course file may carry (curriculumSchema.js `httpsUrl`). */
 const SOURCE_MAX = 600;
-/** Where the archive serves a file: its thumbnails moved from the upload host
- *  to their own host (Nov 2026), and either may answer or redirect. */
+/**
+ * Where the archive serves a file: the upload host or the thumbnail host;
+ * either may answer or redirect.
+ */
 const FILE_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
 /** One of the thumbnail widths Wikimedia keeps rendered; any other width is
  *  a new rendering on their servers and is answered 429. */
@@ -101,11 +103,6 @@ const DRAWING_MIMES = new Set(['image/svg+xml']);
  *  thumbnail width, so anything bigger is not its rendering. */
 const DRAWING_MAX_SIDE = 2000;
 
-// ---------------------------------------------------------------------------
-// Licences and credit
-// ---------------------------------------------------------------------------
-
-/** HTML from the archive's metadata as one plain line. */
 export function plainText(html, max = 300) {
     return String(html ?? '')
         .replace(/<[^>]*>/g, ' ')
@@ -183,8 +180,8 @@ const httpsOn = (raw, hosts) => {
         // the archive's.
         if (u.protocol !== 'https:' || u.username || u.password
             || !(typeof hosts === 'string' ? u.host === hosts : hosts.has(u.host))) return null;
-        // The archive tags its addresses with campaign parameters; the file
-        // is the same without them, and the request carries less.
+        // The archive tags addresses with campaign parameters; they are
+        // stripped.
         for (const k of [...u.searchParams.keys()]) if (/^utm_/i.test(k)) u.searchParams.delete(k);
         return u.toString();
     } catch { return null; }
@@ -247,10 +244,6 @@ const candidateLabel = (c) => {
     bits.push(`${c.width}x${c.height}`);
     return bits.join(' | ').slice(0, 420);
 };
-
-// ---------------------------------------------------------------------------
-// Talking to the archive
-// ---------------------------------------------------------------------------
 
 /** Wikimedia refuses generic agents; this one names the app and where to
  *  reach its maintainers, and nothing about the person using it. */
@@ -383,10 +376,6 @@ async function downloadPhoto(candidate, { signal, stats }) {
     return { buf, type };
 }
 
-// ---------------------------------------------------------------------------
-// The model's part
-// ---------------------------------------------------------------------------
-
 const cleanLine = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 /** A model's words about an example, without any address in them: a name is
  *  shown and searched for, never followed. */
@@ -512,10 +501,6 @@ async function lookAtPhoto(buf, mime, row, { signal, drawing = false }) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The library's part
-// ---------------------------------------------------------------------------
-
 const fileNameFor = (candidate, ext) => {
     const base = candidate.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '')
         .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, '_').slice(0, 120) || 'photo';
@@ -541,18 +526,15 @@ function keepPhoto(projectId, row, candidate, buf, type, checkedBy) {
 
 const rowsOf = (nodeId) => stmt('SELECT * FROM node_photos WHERE node_id = ? ORDER BY position, id').all(nodeId);
 
-// ---------------------------------------------------------------------------
-// A run: one course, or one topic again
-// ---------------------------------------------------------------------------
-
 /** Runs in progress, by project: `{ controller, nodes: Set<nodeId> }`. */
 const running = new Map();
 let chain = Promise.resolve();
 
 export const photosRunning = (projectId) => running.has(Number(projectId));
-/** How each course's last whole-course run ended, since the server started:
- *  `{ outcome, topics, found }`. The course page tells the learner who pressed
- *  Find photos what came of it. */
+/**
+ * How each course's last whole-course run ended, since the server started: `{
+ * outcome, topics, found }`.
+ */
 const lastRuns = new Map();
 export const lastPhotoRun = (projectId) => lastRuns.get(Number(projectId)) ?? null;
 
@@ -577,7 +559,6 @@ function markLookedFor(projectId) {
 }
 const nodeRunning = (nodeId, projectId) => !!running.get(Number(projectId))?.nodes.has(Number(nodeId));
 
-/** The course's topics, in the order it is studied. */
 export function topicsInOrder(projectId) {
     return stmt(`
         WITH RECURSIVE ordered AS (
@@ -888,10 +869,6 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
 /** Is the setting on that lets course creation look for photos? (On by default.) */
 export const photosWanted = () => getSetting(PHOTO_SETTING, 'true') !== 'false';
 
-// ---------------------------------------------------------------------------
-// Reading them back
-// ---------------------------------------------------------------------------
-
 /**
  * At startup no run exists, so a row a stopped process left waiting is
  * 'none', and its topic offers Look again. Returns how many rows changed;
@@ -980,10 +957,6 @@ export async function awaitTopicPhotos(nodeId, { timeoutMs = 45_000, signal } = 
     return lessonPhotos(nodeId);
 }
 
-// ---------------------------------------------------------------------------
-// Markers in lesson text
-// ---------------------------------------------------------------------------
-
 const PHOTO_REF = /\[\[photo:(\d{1,2})\]\]/g;
 /** A marker as the app stores it: the photo's uuid, on a line of its own. */
 export const STORED_PHOTO_MARKER = /^\[\[photo:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]$/;
@@ -1011,7 +984,6 @@ export function placePhotoMarkers(text, photos) {
     return { text: out, placed };
 }
 
-/** The uuids a stored part places, in order. */
 export function placedPhotoIds(text) {
     return [...String(text ?? '').matchAll(/\[\[photo:([0-9a-f-]{36})\]\]/g)].map(m => m[1]);
 }

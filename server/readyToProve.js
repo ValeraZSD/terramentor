@@ -1,41 +1,33 @@
 /**
- * READY TO PROVE — what a past-due topic is called when the learner already
+ * READY TO PROVE: what a past-due topic is called when the learner already
  * knows it.
  *
- * "Overdue" is a fact about the calendar, and on its own it tells a learner
- * to go and study something. That is the wrong instruction for a topic they
- * have already learned: node 11317 "Doppler" stood at mastery 0.98 after seven
- * answers of their own, past its dates, and every surface called it OVERDUE.
- * What is left there is not study, it is the proof. So such a topic says
- * "ready to prove", with the mastery check beside the words.
+ * Overdue tells a learner to study; for a topic they already know, what is left
+ * is the proof. So such a topic says "ready to prove", with the mastery check
+ * beside the words.
  *
- * Only the WORDS change. The topic stays open (nothing here closes it), and it
- * is still behind schedule wherever the app counts: pace (`calculatePace`),
- * the feed's urgency, the dashboard's "Next up", the overdue counts. A
- * reader that ranks or counts keeps its overdue query as it is; a reader that
- * TELLS the learner asks this module about each row it shows.
+ * Only the words change. The topic stays open and behind schedule wherever the
+ * app counts (pace, feed urgency, "Next up", overdue counts). A reader that
+ * ranks or counts keeps its overdue query; a reader that tells the learner asks
+ * this module per row.
  *
  * The rule, mirrored by `isReadyToProve` in src/utils/tree.ts:
  *
  *   an open topic (not completed, not skipped)
  *   AND its end date is before today
- *   AND the mastery gate would pass it now — `checkMasteryEligibility`, the
- *       gate's own test, at the learner's configured threshold and pass mark.
+ *   AND the mastery gate would pass it now (`checkMasteryEligibility` at the
+ *   configured threshold and pass mark).
  *
- * No second threshold: "ready" is exactly "pressing Complete would not be
- * stopped by the gate". So a seeded prior alone is never readiness (the gate
- * suspends the BKT clause on a borrowed estimate), and neither are card
- * ratings or drills alone (the gate reads the estimate without them).
+ * No second threshold: ready is exactly "Complete would not be stopped by the
+ * gate". So a seeded prior alone is never readiness, nor are card ratings or
+ * drills alone.
  *
- * And only of what the check can be TAKEN on: a `WORK_LEAF`, the rule the
- * draw refuses by (`masteryCheckTarget`), so a section past its dates (an
- * older library can hold answers on a heading) stays "overdue" — it has no
- * check to offer.
+ * Only for a `WORK_LEAF`, the rule the draw refuses by (`masteryCheckTarget`):
+ * a section has no check to offer and stays overdue.
  *
  * today.js imports this module and this module imports `WORK_LEAF` from
- * today.js. Both sides use the other only inside functions, which is what
- * keeps the cycle safe: a top-level read on either side is the TDZ error
- * mastery.js once threw.
+ * today.js. Each uses the other only inside functions, which keeps the cycle
+ * safe: a top-level read on either side is a TDZ error.
  * Guard: tools/ready-to-prove-gates.mjs.
  */
 
@@ -58,12 +50,10 @@ const candidate = (nodeId) => (candidateStmt ??= db.prepare(`
 `)).get(Number(nodeId));
 
 /**
- * Would the mastery gate pass this topic now? `checkMasteryEligibility`'s
- * answer and nothing else. Before it is asked, the node must be a topic and
- * already have both a `node_mastery` row and evidence: without evidence the
- * gate says no anyway, and its reader WRITES an empty `node_mastery` row for a
- * node that has none (a placement answer can leave evidence with no row), and
- * a page that merely LISTS topics must not write.
+ * Would the mastery gate pass this topic now? Before asking, the node must be a
+ * topic with a `node_mastery` row and evidence: the gate says no without
+ * evidence anyway, and its reader writes an empty `node_mastery` row where none
+ * exists, which a page that merely lists topics must not do.
  */
 export function canProve(nodeId, gate = getGateConfig()) {
     const c = candidate(nodeId);
@@ -73,13 +63,10 @@ export function canProve(nodeId, gate = getGateConfig()) {
 
 /**
  * The rule. `node` is a topic row: `id` (or `nodeId`), `status`,
- * `scheduled_end`. `today` is `YYYY-MM-DD` (UTC), the same day the reader's
- * own overdue test used.
- *
- * It is a reading of an OVERDUE topic, so it never fires in a course with a
- * window: there no open topic is dated before today (server/topicDates.js), a
- * missed week moves the work up instead, and the plan panel's "Check what you
- * already know" (placement) is the offer for a learner who is behind.
+ * `scheduled_end`. `today` is `YYYY-MM-DD` (UTC).
+ * Never fires in a course with a window: no open topic there is dated before
+ * today (server/topicDates.js); the plan panel's placement is the offer for a
+ * learner who is behind.
  */
 export function isReadyToProve(node, today, gate = getGateConfig()) {
     if (!node || CLOSED.has(node.status)) return false;

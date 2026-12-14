@@ -1,53 +1,31 @@
-// server/questionTrust.js — whether a question may count as PROOF.
+// Whether a question may count as PROOF.
 //
-// Every model-written question gets a second opinion before it is served: an
-// independent pass answers it cold (`verifyQuestion`, feedQuality.js), and a
-// disputed key vetoes it. When that pass gives NO verdict — the endpoint was
-// down, or the model answered with nothing parseable — the question is still
-// served, because re-authoring it would only produce another question the same
-// verifier cannot judge, and a topic with no questions measures nothing.
+// A model-written question is served even when no verifier could judge it (endpoint down,
+// unparseable answer): re-authoring would hit the same verifier, and a topic with no questions
+// measures nothing. Served is not trusted: such a question is PRACTICE, NEVER PROOF.
+// - It is stamped on the stored question (`unverified`), in the quiz row's JSON or the feed row's
+//   content, so it survives restarts and travels to every surface.
+// - Its answer writes no mastery evidence (a practice sitting leaves it out of score and total,
+//   `provenSitting`).
+// - The mastery check and practice draw never hand it out; the feed does not ask it from a bank
+//   (questionLog.js).
+// - The feed's background chain (feedGen.js) re-verifies it one question per step, never on a
+//   request path, with a wait that doubles up to a day.
+// - A later verdict decides: confirmed, the stamp comes off and later answers count; disputed, it
+//   is deleted.
 //
-// Served is not the same as trusted. Were such a question kept in a
-// mastery-check bank, answered in the feed and used to seed a placement prior
-// exactly like a checked one, "the model checks the questions" would be true
-// only while the checker was up. So a question no verifier confirmed is
-// PRACTICE, NEVER PROOF:
+// A question is stamped from the moment it is stored: `finalizeQuiz` writes it pending
+// (`markPending`, `tries: 0`), as the importer does for a question marked `unchecked`, and
+// `vetQuiz` removes the stamp on each it confirms. So a bank is never proof while vetting runs, and
+// a cancelled vetting leaves the rest stamped for the chain.
 //
-//   - it is stamped on the stored question itself (`unverified`, below), in
-//     the quiz row's JSON or the feed row's content, so the state survives a
-//     restart and travels with the question to every surface that draws it;
-//   - its answer writes no mastery evidence (the feed treats it like the
-//     grader's "unsure"; a practice sitting's evidence leaves it out of the
-//     score and the total, `provenSitting`);
-//   - the mastery check and the practice draw never hand it out, and the feed
-//     does not ask it from a bank (questionLog.js);
-//   - it is re-verified later by the feed's background chain (feedGen.js,
-//     the last tier of a burst, for the focus window's topics and any topic
-//     a draw had to hold one back from), one question per step, with a wait
-//     between attempts that doubles up to a day — never on a request path,
-//     so nothing the learner does waits on it;
-//   - a later verdict decides it: confirmed, the stamp comes off and it counts
-//     from then on (answers given while it was unconfirmed stay uncounted);
-//     disputed, it is deleted, like any question the verifier vetoes.
+// No stamp means only that no verifier confirmed a model-written question: a person-written
+// imported question carries none, and an absent stamp is never read as "unchecked". A course file
+// carries the stamp as `unchecked: true` (`portableQuestion` / `importedQuestion`), so export then
+// import cannot turn it into proof.
 //
-// A model-written question is stamped from the moment it is STORED, not only
-// once a verifier has failed on it: `finalizeQuiz` writes its questions
-// PENDING (`markPending`: the same stamp, `tries: 0`, reason "not checked
-// yet"), as the importer does a question its file marked `unchecked`, and `vetQuiz` takes the stamp off each one it confirms. So a
-// bank is never proof while its vetting is still running (minutes on a local
-// model), and a vetting that is cancelled half way leaves the unchecked half
-// stamped, where the background chain finds it, instead of unstamped for good.
-//
-// A question that was never ASKED about — an imported course's own questions,
-// written by a person and never sent to a verifier — carries no stamp and is
-// unaffected. The stamp means "no verifier has confirmed this model-written
-// question", nothing broader, so an absent stamp is never read as "unchecked".
-// A course FILE carries the stamp portably as `unchecked: true`
-// (`portableQuestion` / `importedQuestion`), so exporting and importing again
-// cannot turn an unconfirmed question into proof.
-//
-// Only the database here: no model client, so feed.js and questionLog.js can
-// import it without pulling ai.js in behind them.
+// Only the database here: no model client, so feed.js and questionLog.js can import it without
+// pulling in ai.js.
 
 import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
@@ -55,11 +33,9 @@ import { BY_APP, softDelete } from './softDelete.js';
 /** First wait after a failed verification; doubles with each failure. */
 export const REVERIFY_BASE_WAIT_MS = 15 * 60 * 1000;
 /**
- * No wait is longer than a day, and there is no last try: an outage that ends
- * is noticed the next day at the latest, and a question never becomes
- * practice-only for good because the verifier was down for a week. The cost
- * is bounded by demand — only topics in the focus window or just drawn from
- * are asked about — at one call per question per day at worst.
+ * No wait exceeds a day, and there is no last try, so a question never becomes
+ * practice-only for good because a verifier was down. Cost is bounded: only
+ * focus-window or just-drawn topics are asked about, once a day at worst.
  */
 export const REVERIFY_MAX_WAIT_MS = 24 * 60 * 60 * 1000;
 
@@ -97,12 +73,10 @@ export function markUnverified(question, reason, { tries = 1, now = Date.now() }
 export const PENDING_REASON = 'not checked yet';
 
 /**
- * The stamp a model-written question is STORED with, before any verifier has
- * been asked: `tries: 0` is what makes it pending rather than failed.
- * `delayMs` is how long the background chain leaves it alone — `vetQuiz`'s
- * own pass is normally running then, and a second verifier call on the same
- * question would only be spent twice; after an abort, that wait is how soon
- * the chain picks it up. 0 (import) is due at once.
+ * The stamp a model-written question is stored with before any verifier is
+ * asked; `tries: 0` makes it pending, not failed. `delayMs` is how long the
+ * background chain leaves it alone, since `vetQuiz`'s own pass is normally
+ * running; 0 (import) is due at once.
  */
 export function markPending(question, { now = Date.now(), delayMs = 0, reason = PENDING_REASON } = {}) {
     return {
@@ -117,11 +91,10 @@ export function isPending(question) {
 }
 
 /**
- * A question as a course FILE carries it. The stamp's retry schedule and
- * `verifiedAt` are this library's record and do not travel, but WHETHER the
- * question was confirmed does: `unchecked: true`, or nothing. Without it an
- * export and an import would turn an unconfirmed question into proof, since an
- * absent stamp is read as "never needed checking".
+ * A question as a course file carries it. The retry schedule and `verifiedAt`
+ * do not travel, but whether it was confirmed does: `unchecked: true`, or
+ * nothing. Otherwise export then import would turn an unconfirmed question into
+ * proof.
  */
 export function portableQuestion(question) {
     const { unverified: _stamp, verifiedAt: _checkedAt, unchecked: _claim, ...content } = question || {};
@@ -129,10 +102,9 @@ export function portableQuestion(question) {
 }
 
 /**
- * The inverse, as the importer stores a question: `unchecked: true` becomes a
- * pending stamp with a fresh schedule, due at once, so this library's own
- * background chain puts it to its verifier. Anything else is stored as the
- * file wrote it, unstamped.
+ * The inverse, as the importer stores it: `unchecked: true` becomes a pending
+ * stamp due at once, for this library's own chain to verify. Anything else is
+ * stored unstamped.
  */
 export function importedQuestion(question, { now = Date.now() } = {}) {
     if (!question || typeof question !== 'object') return question;
@@ -141,15 +113,12 @@ export function importedQuestion(question, { now = Date.now() } = {}) {
 }
 
 /**
- * The question as a verifier's verdict leaves its form flag (`tests_form`,
- * answerFormats.js `formTested`): kept only when the verifier, asked blind (it
- * never sees the writer's claim), also said the task tests form; dropped when
- * it said no or did not say. With no verdict the flag stays, and `formTested`
- * ignores it while the question is stamped. The question itself is never
- * dropped for this: the flag is a grading rule, not a defect. Every caller
- * that stores a model-written question it verified runs it
- * (tools/form-grading-gates.mjs); an imported course's flag is its author's,
- * trusted like its key (`importedQuestion`).
+ * The question after a verifier's verdict, for its form flag (`tests_form`,
+ * answerFormats.js `formTested`): kept only when the blind verifier also said
+ * the task tests form; dropped otherwise. With no verdict the flag stays, and
+ * `formTested` ignores it while the question is stamped. The question is never
+ * dropped for this: the flag is a grading rule, not a defect. An imported
+ * course's flag is its author's (`importedQuestion`).
  */
 export function settleFormFlag(question, verdict) {
     if (!question || typeof question !== 'object' || !('tests_form' in question)) return question;
@@ -177,9 +146,8 @@ export function dueForReverify(question, now = Date.now()) {
 const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 /**
- * A feed row's question is proof unless it is stamped — in its content (from
- * now on) or in its meta, which is where the generator recorded an unanswered
- * verifier in earlier rows (`verified: false`).
+ * Proof unless stamped: in the row's content, or in its meta as `verified:
+ * false` (older rows).
  */
 export function feedRowIsProof(row) {
     if (!row) return true;
@@ -197,11 +165,9 @@ export function storedQuestion(quizId, index) {
 
 /**
  * The bank question a feed card asked, from its key and the uuid its question
- * carried. By the uuid when there is one: the key's position shifts when a
- * report or a veto takes a question out of the bank while sibling cards are
- * still on screen, and would name the next question along. A uuid no longer
- * in that quiz is null (the question was reported or vetoed). Without a uuid
- * (an older client), the position.
+ * carried. By uuid when given: the key's position shifts when a report or veto
+ * removes a question while sibling cards are on screen. A uuid no longer in the
+ * quiz gives null. Without a uuid, by position.
  */
 export function feedBankQuestion(key, uuid = null) {
     const ref = bankRefOfFeedKey(key);
@@ -246,16 +212,11 @@ export function feedAnswerIsProof({ key = null, feedItemId = null, uuid = null }
 }
 
 /**
- * Where an asked question is NOW in a freshly read bank, or -1.
- *
- * By its uuid whenever the entry names one: a position is not an identity,
- * because a later veto (`applyVerdict`, any time, in the background) splices
- * the bank, and a position read off the client's copy then points at the next
- * question along — a stamped question's answer landing on a checked one's
- * place. Only an entry with no uuid falls back to its position, and when it
- * carries the stem it asked (`stem`), only if that position still holds the
- * same text (the check `locate` makes for the re-verification queue). A uuid
- * that is no longer in the bank is -1: the question was vetoed and deleted.
+ * Where an asked question is now in a freshly read bank, or -1. By uuid
+ * whenever the entry names one: a position is not an identity, since a
+ * background veto (`applyVerdict`) splices the bank and moves it. Without a
+ * uuid, by position, and if the entry carries its `stem`, only when that
+ * position holds the same text. A uuid no longer in the bank is -1 (vetoed).
  */
 export function locateAsked(qs, entry) {
     if (!Array.isArray(qs)) return -1;
@@ -283,25 +244,16 @@ export function bankHoldsUnverified({ quizId = null, nodeId = null } = {}) {
 /**
  * A sitting's score with everything that is not proof taken out.
  *
- * `asked` is what the sitting says it asked:
- * `[{ quizId?, index, uuid?, stem?, ghost?, ghostNodeId?, correct }]` (a
- * practice sitting's entries name no quiz — they are all from `quizId`; a
- * mastery check passes `nodeId`, and an entry naming another topic's row is
- * not its proof; a topic that compares others passes them too, as `nodeIds`,
- * since its check draws from their banks: comparisonTopics.js `checkNodeIds`).
- * Each entry is found in the stored bank by `locateAsked`.
- * The proven score and total are COUNTED from the entries: an own question
- * that is stamped unverified, gone (vetoed since it was drawn) or cannot be
- * identified leaves both, and one question named twice counts once. The
- * client's own score and total only cap the result, so a list that disagrees
- * with them can lower it and never raise it. `ghostResults` (a practice
- * sitting's review questions from other topics, aggregated per topic by the
- * client) lose a stamped or vanished question the same way.
- *
- * With no `asked` at all, nothing can be looked up: the client's numbers stand
- * for a bank with no stamped question in it (nothing there could be unproven),
- * and count for nothing in one that holds any.
- *
+ * `asked` is `[{ quizId?, index, uuid?, stem?, ghost?, ghostNodeId?, correct }]`. A practice
+ * sitting's entries name no quiz (all from `quizId`); a mastery check passes `nodeId`, and an
+ * entry naming another topic's row is not its proof; a comparison topic also passes `nodeIds`
+ * (comparisonTopics.js `checkNodeIds`). Each entry is found by `locateAsked`.
+ * The proven score and total are counted from the entries: an own question that is stamped, gone
+ * or unidentifiable leaves both, and one named twice counts once. The client's score and total
+ * only cap the result. `ghostResults` (review questions from other topics, aggregated per topic
+ * by the client) lose a stamped or vanished question the same way.
+ * With no `asked`, the client's numbers stand for a bank with no stamped question, and count for
+ * nothing in one that holds any.
  * `total` may reach 0: the caller writes no evidence then.
  *
  * @returns {{score: number, total: number, removed: number, ghostResults: Array, items?: Array}}
@@ -370,8 +322,6 @@ export function provenSitting({ quizId = null, nodeId = null, nodeIds = null, as
     return { score: cappedScore, total: cappedTotal, removed, ghostResults: ghosts, items };
 }
 
-// ---- the re-verification queue ---------------------------------------------
-
 /**
  * Every question on this node that is waiting for a verdict and may be asked
  * about now: bank questions (never a ghost — it belongs to another topic's
@@ -422,13 +372,11 @@ function locate(qs, entry) {
  * Write a later verdict back where the question lives.
  *
  * `verdict` is verifyQuestion's `{ ok, available, reason }`:
- *   - available && ok  → confirmed: the stamp comes off, it counts from now on;
- *   - available && !ok → disputed: deleted, like any vetoed question (a bank
- *     left with no questions of its own goes too, as vetQuiz does — unless
- *     someone has already sat it, whose attempts the row's delete would take
- *     with it; a feed row goes, and the generator writes that part's
- *     question, or the topic's paper exercise, again);
- *   - !available       → one more try spent, and the wait before the next grows.
+ *   - available && ok: confirmed, the stamp comes off.
+ *   - available && !ok: disputed, deleted (a bank left with no own questions goes
+ *     too, unless someone has sat it; a feed row goes and the generator writes it
+ *     again).
+ *   - !available: one more try spent, the wait grows.
  *
  * @returns {'confirmed'|'vetoed'|'retry'|'gone'}
  */
@@ -489,10 +437,8 @@ export function applyVerdict(entry, verdict, { now = Date.now() } = {}) {
 }
 
 /**
- * Carry the older record onto the question itself. Earlier rows hold
- * `verified: false` (and the reason as `unverified`) in a feed row's META only,
- * so the card could not show it and nothing could re-check it. Idempotent; one
- * UPDATE, run at startup.
+ * Copy the legacy meta-only `verified: false` flag onto the question itself, so
+ * the card shows it and the chain can re-check it. Idempotent; run at startup.
  */
 export function adoptLegacyFeedFlags({ now = Date.now() } = {}) {
     const rows = db.prepare(`
