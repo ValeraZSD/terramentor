@@ -46,7 +46,8 @@ export default function AttachmentFigure({ marker, attachment }: { marker: Image
             </button>
             <figcaption className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate"><OwnLine>{attachment.name}</OwnLine></figcaption>
             <ImageViewer
-                attachment={open ? attachment : null}
+                items={[attachment]}
+                index={open ? 0 : null}
                 box={marker.box}
                 label={marker.label}
                 onClose={() => setOpen(false)}

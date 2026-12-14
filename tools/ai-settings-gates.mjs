@@ -17,6 +17,9 @@
  *   - Removing the Ollama model in use left it chosen: the reconcile effect
  *     keeps a saved name that is not installed, so no "Choose a model" line
  *     showed and every call named a model the server no longer had.
+ *   - A server that sets the model itself (`modelFixed`): the real connection
+ *     list shows one line and no service, and the page shows no "Not connected
+ *     yet" and no model picker, even for a connection saved before.
  *
  *   node tools/ai-settings-gates.mjs
  *   node tools/ai-settings-gates.mjs --head   (AISettings as it was at HEAD, to watch the cases fail)
@@ -59,12 +62,13 @@ const stubs = {
     'store': `const s = { addToast: () => {}, showConfirm: async () => true, aiConfigRev: 0 };
         export const useStore = (sel) => sel(s); useStore.getState = () => s;
         useStore.setState = (f) => { const p = typeof f === 'function' ? f(s) : f; if (p.aiConfigRev !== undefined) globalThis.__announced = (globalThis.__announced ?? 0) + 1; };`,
-    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__api(name, args) });`,
+    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__api(name, args) });
+        export const newAttemptId = () => 'attempt';`,
     'nothing': `export default function Stub() { return null; }`,
     // The connection in use, reported the way the real list reports it.
     'connections': `import { useEffect } from 'react';
-        export default function ConnectionsPanel({ onActive }) {
-            useEffect(() => { onActive?.(globalThis.__connection); }, []);
+        export default function ConnectionsPanel({ onActive, onFixed }) {
+            useEffect(() => { onActive?.(globalThis.__connection); onFixed?.(!!globalThis.__fixed); }, []);
             return null;
         }`,
     // What the panel hands the picker: the chosen id, and a button per way to change it.
@@ -85,7 +89,8 @@ if (HEAD) writeFileSync(settingsAbs, execFileSync('git', ['show', 'HEAD:src/comp
 const out = path.join(scratch, 'bundle.cjs');
 try {
     await esbuild.build({
-        stdin: { contents: `export { default as AISettings } from ${JSON.stringify(settingsAbs.replace(/\\/g, '/'))};`, resolveDir: ROOT, loader: 'tsx' },
+        stdin: { contents: `export { default as AISettings } from ${JSON.stringify(settingsAbs.replace(/\\/g, '/'))};
+            export { default as RealConnectionsPanel } from ${JSON.stringify(path.join(settingsDir, 'connections', 'ConnectionsPanel.tsx').replace(/\\/g, '/'))};`, resolveDir: ROOT, loader: 'tsx' },
         bundle: true, format: 'cjs', platform: 'node', outfile: out,
         jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' }, packages: 'external',
         define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
@@ -115,7 +120,7 @@ if (HEAD) rmSync(settingsAbs, { force: true });
 
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { AISettings } = require(out);
+const { AISettings, RealConnectionsPanel } = require(out);
 const act = (fn) => React.act(fn);
 const flush = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
 const doc = window.document;
@@ -134,12 +139,15 @@ const writes = [];
 let installed = [];
 let status = {};
 let endpointsFor = () => ({ available: true, endpoints: [] });
+// What GET /api/ai/connections answers the real connection list.
+let connectionsReply = { connections: [], activeId: null, kinds: {} };
 const endpointCalls = [];
 // The server answers for the model asked for, else for the one saved.
 let savedModel = 'model-a';
 globalThis.__api = async (name, args) => {
     if (name === 'setSetting') { writes.push([args[0], args[1]]); if (args[0] === 'ai_openai_model') savedModel = args[1]; return { success: true }; }
     if (name === 'getAIStatus') return status;
+    if (name === 'getConnections') return connectionsReply;
     if (name === 'getModels') return { success: true, models: installed };
     if (name === 'getEfforts') return { levels: null };
     if (name === 'getEmbeddingStatus') throw new Error('stub');
@@ -254,6 +262,43 @@ ok('removing another model keeps the choice and writes nothing', chosen() === 'm
 await click(doc.querySelector('.del[data-model="m1:latest"]'));
 ok('removing the one in use clears it on screen', chosen() === '', JSON.stringify(chosen()));
 ok('…and saves the empty choice, so no call names a model that is gone', writes.some(([k, v]) => k === 'ai_model' && v === ''), JSON.stringify(writes));
+
+// ── a server that sets the model itself ───────────────────────────────────
+console.log('\na model the server sets itself shows no connection state');
+const stateText = () => doc.getElementById('ai-connection-state')?.textContent ?? '';
+globalThis.__connection = null;
+await mount({ ai_enabled: 'true' });
+ok('with nothing connected, the line says "Not connected yet"', stateText().includes('Not connected yet'), stateText());
+globalThis.__fixed = true;
+await mount({ ai_enabled: 'true' });
+ok('with the model fixed by the server, the connection state line is not drawn at all', !doc.getElementById('ai-connection-state'), stateText());
+// A connection saved before the server set the model must not bring the pickers back.
+globalThis.__connection = { id: 1, kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', hasKey: true, active: true };
+await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
+ok('with the model fixed, a connection saved earlier shows no model picker', !doc.getElementById('picker'));
+globalThis.__fixed = false;
+await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
+ok('…and without it, that connection does show one', !!doc.getElementById('picker'));
+
+// ── the real connection list, on a server that sets the model ─────────────
+console.log('\nthe real connection list says there is nothing to connect');
+await act(async () => root.unmount());
+root = createRoot(host);
+const fixedSaid = [];
+const mountPanel = async (fixed) => {
+    connectionsReply = { connections: [], activeId: null, kinds: {}, modelFixed: fixed };
+    fixedSaid.length = 0;
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(React.createElement(RealConnectionsPanel, { onChanged: () => {}, onFixed: (f) => fixedSaid.push(f) })));
+    await flush();
+};
+await mountPanel(false);
+ok('a server that leaves the model to the learner offers the services', !!host.querySelector('button'), host.textContent.slice(0, 120));
+ok('…and reports "not fixed"', fixedSaid.at(-1) === false, JSON.stringify(fixedSaid));
+await mountPanel(true);
+ok('a server that sets the model says something, and offers no service, key or button', host.textContent.trim().length > 0 && !host.querySelector('button, input, a'), host.innerHTML.slice(0, 160));
+ok('…and reports "fixed" to the page', fixedSaid.at(-1) === true, JSON.stringify(fixedSaid));
 
 await act(async () => root.unmount());
 rmSync(scratch, { recursive: true, force: true });

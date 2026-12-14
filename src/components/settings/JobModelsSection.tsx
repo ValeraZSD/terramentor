@@ -64,6 +64,8 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     const setSaved = (routes: Record<string, AIJobEntry[]>) => { savedRef.current = routes; setSavedState(routes); };
     const [drafts, setDrafts] = useState<Record<string, AIJobEntry[]>>({});
     const [loaded, setLoaded] = useState(false);
+    // The server sets the model itself: no per-job choice to offer.
+    const [fixed, setFixed] = useState(false);
     const [opened, setOpened] = useState(false);
     const [models, setModels] = useState<Record<number, { list: OllamaModel[]; loading: boolean }>>({});
     // Levels, price and picture reading per connection and model; absent: not known yet.
@@ -97,6 +99,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
             const [c, j] = await Promise.all([api.getConnections(), api.getAIJobs()]);
             if (seq !== loadSeq.current) return;
             setConns(c.connections);
+            setFixed(!!c.modelFixed);
             setActiveId(c.activeId);
             setBackupsName(j.backups);
             setMaxRoute(j.maxRoute);
@@ -172,7 +175,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     };
 
     const anyChosen = Object.values(saved).some(l => l.length > 0);
-    if (!active || !loaded || conns.length === 0) return null;
+    if (!active || !loaded || conns.length === 0 || fixed) return null;
 
     const problemText = (p: ReturnType<typeof listProblem>) => (p === 'removed'
         ? tr("A connection on this list was removed. Choose another or remove that place.")

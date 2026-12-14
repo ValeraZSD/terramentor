@@ -15,6 +15,7 @@ import { isLocalNetworkUrl } from '../netSafety.js';
 import { scheduleSearchWords } from '../searchWords.js';
 import { scheduleWordListResume } from '../wordListDeck.js';
 import { apiError, endpointBody, errorBody, keyed } from '../clientError.js';
+import { modelFixed } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 
@@ -44,7 +45,9 @@ app.get('/api/ai/connections', (req, res) => {
         baseUrl: v.baseUrl, key: v.key, editable: !!v.editable, keyUrl: v.keyUrl || '', modelsUrl: v.modelsUrl || '', typedModel: !!v.typedModel,
         ...(v.regions ? { regions: Object.entries(v.regions).map(([id, r]) => ({ id, baseUrl: r.baseUrl, keyUrl: r.keyUrl, modelsUrl: r.modelsUrl || '' })) } : {}),
     }]));
-    res.json({ ...listConnections(), kinds });
+    // A deployment that sets the model itself: Settings says so instead of
+    // offering connections it would refuse.
+    res.json({ ...listConnections(), kinds, modelFixed: modelFixed() });
 });
 
 /* Add one. Nothing is saved unless its test passes — except a server on the

@@ -1,0 +1,448 @@
+/**
+ * The points of interest on a drawn function graph (plotKeyPoints.ts), made
+ * readable: where the curves meet, cross an axis or turn.
+ *
+ * The picture stays as the lesson drew it until the learner reaches for it,
+ * as in Desmos and GeoGebra: a mouse over the graph shows every point as a
+ * small dot and names the one it comes near, a tap shows them and names the
+ * one tapped, and with the graph focused the arrow keys step through them,
+ * read out by a live region. The name and coordinates are computed from the
+ * expressions, so the crossing of 2^x and 10 reads (3.322, 10), never the
+ * (3.322, 9.998) of a cursor that happened to stop near it.
+ *
+ * Dots follow a pan or zoom (function-plot redraws through `after:draw`), and
+ * the points are found again for the new window once it rests.
+ */
+import i18n from '../../i18n';
+import { k } from '../../i18n/key.ts';
+import { inlineArrow } from '../../utils/direction';
+import { num } from '../../utils/numberFormat';
+import type { Domain, PlotEvaluator } from './plotDomain';
+import type { VisualPalette } from './palette';
+import { coordinateText, curvesOf, findKeyPoints, KIND_ORDER, type Curve, type KeyPoint, type KeyPointKind } from './plotKeyPoints';
+import { SCREEN_ONLY_ATTR } from './svgFrames';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** How near a mouse must come to a point to name it, and a finger (a fingertip covers more). */
+const SNAP_MOUSE_PX = 16;
+const SNAP_TOUCH_PX = 28;
+/** A touch that moved further than this, or lasted longer, was a scroll or a press, not a tap. */
+const TAP_SLOP_PX = 10;
+const TAP_MS = 600;
+/** Dots closer than this are one smudge: only the most telling of them is drawn. */
+const CROWD_PX = 12;
+/** How long a pan or zoom must rest before the points of the new window are looked for. */
+const SETTLE_MS = 120;
+/** What the label is checked against along its box: samples per curve. */
+const LABEL_SAMPLES = 12;
+
+const KIND_NAMES: Record<KeyPointKind, string> = {
+    intersection: k('Intersection'),
+    // Local: a turn found in the window is the highest point NEAR it, not of
+    // the whole curve (a cubic's top runs on to infinity past it).
+    max: k('Local maximum'),
+    min: k('Local minimum'),
+    root: k('x-intercept'),
+    yIntercept: k('y-intercept'),
+};
+
+type Scale = ((v: number) => number) & { domain(): number[]; invert(v: number): number };
+export interface KeyPointChart {
+    meta: { xScale: Scale; yScale: Scale };
+    /** function-plot's own options: a `sticky` axis is drawn on the other axis's zero line. */
+    options?: { xAxis?: { position?: unknown }; yAxis?: { position?: unknown } };
+    on(event: string, listener: () => void): unknown;
+    removeListener?(event: string, listener: () => void): unknown;
+}
+
+export interface KeyPointLayerOptions {
+    /** The renderer's own stage: function-plot's svg is inside it. */
+    stage: HTMLElement;
+    chart: KeyPointChart;
+    data: unknown[];
+    evaluate: PlotEvaluator;
+    xLog: boolean;
+    palette: VisualPalette;
+}
+
+/** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
+export function coordinatesAt(chart: KeyPointChart, x: number, y: number, minDecimals = 0): string {
+    const { xScale, yScale } = chart.meta;
+    const xd = xScale.domain(), yd = yScale.domain();
+    // d3's log scale is the one with a base.
+    const isLog = (s: Scale) => typeof (s as { base?: unknown }).base === 'function';
+    return coordinateText(x, y, Math.abs(xd[1] - xd[0]), Math.abs(yd[1] - yd[0]), (v, decimals) => num(v, { decimals }),
+        { xLog: isLog(xScale), yLog: isLog(yScale), minDecimals });
+}
+/**
+ * A named point is computed, not pointed at: it keeps two decimals however far
+ * out the window is, so (−1.449, −1.899) zoomed out reads (−1.45, −1.9),
+ * which still checks out in y = 2x + 1, where (−1.4, −1.9) did not.
+ */
+const POINT_MIN_DECIMALS = 2;
+
+export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }: KeyPointLayerOptions): () => void {
+    const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
+    const canvas = svg?.querySelector<SVGGElement>('g.canvas');
+    if (!svg || !canvas) return () => {};
+
+    const layer = document.createElementNS(SVG_NS, 'g');
+    layer.setAttribute('class', 'vb-keypoints');
+    layer.setAttribute('aria-hidden', 'true');
+    // Hidden until reached for by CSS alone, which a saved picture loses.
+    layer.setAttribute(SCREEN_ONLY_ATTR, '');
+    canvas.appendChild(layer);
+
+    stage.style.position = 'relative';
+    const label = document.createElement('div');
+    label.className = 'vb-keypoint-label';
+    label.hidden = true;
+    const kindLine = document.createElement('span');
+    kindLine.className = 'vb-keypoint-kind';
+    const xyLine = document.createElement('span');
+    xyLine.className = 'vb-keypoint-xy';
+    // Coordinates are mathematics: left to right in every language.
+    xyLine.dir = 'ltr';
+    label.append(kindLine, xyLine);
+    const live = document.createElement('div');
+    live.className = 'sr-only';
+    live.setAttribute('aria-live', 'polite');
+    stage.append(label, live);
+
+    let points: KeyPoint[] = [];
+    let curves: Curve[] = [];
+    let windowKey = '';
+    let shown: { p: KeyPoint; X: number; Y: number }[] = [];
+    // Every point in the window, crowded or not: what the keys step through.
+    // The one stepped to is always drawn, so none is out of a keyboard's reach.
+    let reachable: typeof shown = [];
+    let visible = false;
+    let active: KeyPoint | null = null;
+    let settle: ReturnType<typeof setTimeout> | undefined;
+
+    const colourOf = (p: KeyPoint): string => {
+        if (p.curves.length > 1) return palette.fg;
+        const d = data[p.curves[0]] as Record<string, unknown> | undefined;
+        return typeof d?.color === 'string' ? d.color : palette.accent;
+    };
+    // A vertex that sits on an axis is named for the vertex: its coordinates
+    // already say it is on the axis. Only two intercepts at the origin share a name.
+    const nameOf = (p: KeyPoint): string => {
+        const strong = p.kinds.filter(kind => kind !== 'root' && kind !== 'yIntercept');
+        return (strong.length ? strong : p.kinds).map(kind => i18n.t(KIND_NAMES[kind])).join(' · ');
+    };
+    const rank = (p: KeyPoint) => KIND_ORDER.indexOf(p.kinds[0]);
+
+    const find = () => {
+        const xd = chart.meta.xScale.domain();
+        const key = xd.join(',');
+        if (key === windowKey) return;
+        windowKey = key;
+        const window = [Math.min(xd[0], xd[1]), Math.max(xd[0], xd[1])] as Domain;
+        points = findKeyPoints(data, window, evaluate, { xLog });
+        curves = curvesOf(data, window);
+        if (active) {
+            // The same point, found again at the new window's precision: a new
+            // object either way, so it is looked up even when it is bit-identical.
+            const a = active;
+            const near = 1e-6 * (Math.abs(window[1] - window[0]) + Math.abs(a.x) + Math.abs(a.y));
+            active = points.find(p => Math.abs(p.x - a.x) <= near && Math.abs(p.y - a.y) <= near) ?? null;
+        }
+    };
+
+    const circle = (cx: number, cy: number, r: number, attrs: Record<string, string>) => {
+        const c = document.createElementNS(SVG_NS, 'circle');
+        c.setAttribute('cx', String(cx));
+        c.setAttribute('cy', String(cy));
+        c.setAttribute('r', String(r));
+        for (const [name, value] of Object.entries(attrs)) c.setAttribute(name, value);
+        return c;
+    };
+
+    const draw = () => {
+        const xs = chart.meta.xScale, ys = chart.meta.yScale;
+        const xd = xs.domain(), yd = ys.domain();
+        const [x0, x1] = [Math.min(xd[0], xd[1]), Math.max(xd[0], xd[1])];
+        const [y0, y1] = [Math.min(yd[0], yd[1]), Math.max(yd[0], yd[1])];
+        const inWindow = points.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
+            .map(p => ({ p, X: xs(p.x), Y: ys(p.y) }))
+            .filter(s => Number.isFinite(s.X) && Number.isFinite(s.Y));
+        // Zoomed out, a crossing, a vertex and two intercepts can land within a
+        // few pixels of each other. Draw the most telling one of each cluster
+        // (the one reached for first, then KIND_ORDER); zooming in parts them.
+        const ctm = canvas.getScreenCTM();
+        const sx = ctm ? Math.hypot(ctm.a, ctm.b) : 1, sy = ctm ? Math.hypot(ctm.c, ctm.d) : 1;
+        const kept: typeof inWindow = [];
+        for (const s of [...inWindow].sort((a, b) => Number(b.p === active) - Number(a.p === active) || rank(a.p) - rank(b.p))) {
+            if (kept.every(o => Math.hypot((o.X - s.X) * sx, (o.Y - s.Y) * sy) >= CROWD_PX)) kept.push(s);
+        }
+        reachable = inWindow;
+        shown = inWindow.filter(s => kept.includes(s));
+        if (active && !shown.some(s => s.p === active)) active = null;
+
+        layer.replaceChildren();
+        layer.classList.toggle('is-visible', visible);
+        const at = active ? shown.find(s => s.p === active) : undefined;
+        if (at) {
+            // Guides down to the x axis and across to the y axis, where the
+            // coordinates in the label are read off the scale. A sticky axis
+            // sits on the other's zero line, held inside the window, as
+            // function-plot draws it; on a log scale that is the lower edge.
+            const onZero = (lo: number, hi: number) => Math.min(hi, Math.max(lo, 0));
+            const sticky = (a: 'xAxis' | 'yAxis') => chart.options?.[a]?.position === 'sticky';
+            const axisY = sticky('xAxis') ? onZero(y0, y1) : y0;
+            const axisX = sticky('yAxis') ? onZero(x0, x1) : x0;
+            for (const [x2, y2] of [[at.X, ys(axisY)], [xs(axisX), at.Y]]) {
+                const line = document.createElementNS(SVG_NS, 'line');
+                line.setAttribute('class', 'vb-keypoint-guide');
+                line.setAttribute('x1', String(at.X));
+                line.setAttribute('y1', String(at.Y));
+                line.setAttribute('x2', String(x2));
+                line.setAttribute('y2', String(y2));
+                layer.appendChild(line);
+            }
+        }
+        for (const { p, X, Y } of shown) {
+            const colour = colourOf(p);
+            if (p === active) layer.appendChild(circle(X, Y, 10, { class: 'vb-keypoint-halo', fill: colour }));
+            layer.appendChild(circle(X, Y, p === active ? 5.5 : 4, { class: 'vb-keypoint-dot', fill: colour, stroke: palette.bg }));
+        }
+        stage.classList.toggle('vb-kp-snapped', visible && active !== null);
+        placeLabel();
+    };
+
+    const placeLabel = () => {
+        const at = visible && active ? shown.find(s => s.p === active) : undefined;
+        if (!at) { label.hidden = true; return; }
+        kindLine.textContent = nameOf(at.p);
+        xyLine.textContent = coordinatesAt(chart, at.p.x, at.p.y, POINT_MIN_DECIMALS);
+        label.hidden = false;
+        const ctm = canvas.getScreenCTM();
+        if (!ctm) return;
+        const box = stage.getBoundingClientRect();
+        const cx = ctm.a * at.X + ctm.c * at.Y + ctm.e - box.left;
+        const cy = ctm.b * at.X + ctm.d * at.Y + ctm.f - box.top;
+        const w = label.offsetWidth, h = label.offsetHeight;
+        const gap = 12;
+        // Above the point, else below, else beside it: the first place that
+        // stays inside the stage and covers none of the other dots, so naming
+        // one point never hides the next one the learner is looking for.
+        const others = shown.filter(s => s !== at).map(s => ({
+            x: ctm.a * s.X + ctm.c * s.Y + ctm.e - box.left,
+            y: ctm.b * s.X + ctm.d * s.Y + ctm.f - box.top,
+        }));
+        const fit = (left: number, top: number) => ({ left: Math.max(0, Math.min(box.width - w, left)), top });
+        const candidates = [
+            fit(cx - w / 2, cy - h - gap),
+            fit(cx - w / 2, cy + gap),
+            fit(cx + gap, cy - h - gap),
+            fit(cx - gap - w, cy - h - gap),
+            fit(cx + gap, cy + gap),
+            fit(cx - gap - w, cy + gap),
+            fit(cx + gap, cy - h / 2),
+            fit(cx - gap - w, cy - h / 2),
+        ];
+        const inside = (c: { left: number; top: number }) => c.top >= 0 && c.top + h <= box.height;
+        const clear = (c: { left: number; top: number }) => others.every(o =>
+            o.x < c.left - 6 || o.x > c.left + w + 6 || o.y < c.top - 6 || o.y > c.top + h + 6);
+        // How much of the curves the box would hide: samples across its width
+        // that land in it, or a steep stretch that passes through between two.
+        const xs = chart.meta.xScale, ys = chart.meta.yScale;
+        const covered = (c: { left: number; top: number }) => {
+            const bottom = c.top + h + 4, top = c.top - 4;
+            let hits = 0;
+            for (const curve of curves) {
+                let prev: number | null = null;
+                for (let i = 0; i <= LABEL_SAMPLES; i++) {
+                    const px = c.left - 4 + (w + 8) * i / LABEL_SAMPLES;
+                    const X = (px + box.left - ctm.e) / ctm.a;
+                    const x = xs.invert(X);
+                    let py: number | null = null;
+                    if (x >= curve.lo && x <= curve.hi) {
+                        try {
+                            const y = Number(evaluate(curve.datum, 'fn', { x }));
+                            if (Number.isFinite(y)) py = ctm.d * ys(y) + ctm.f - box.top;
+                        } catch { /* a point the expression is undefined at hides nothing */ }
+                    }
+                    if (py !== null && ((py >= top && py <= bottom)
+                        || (prev !== null && (prev < top) !== (py < top) && (prev > bottom) !== (py > bottom)))) hits++;
+                    prev = py;
+                }
+            }
+            return hits;
+        };
+        // The first place, in the order above, that stays inside the stage,
+        // covers no other dot and hides the least of the curves.
+        let place = candidates[0], best = Infinity;
+        for (const c of candidates) {
+            if (!inside(c)) continue;
+            const score = (clear(c) ? 0 : 1000) + covered(c);
+            if (score < best) { best = score; place = c; }
+            if (score === 0) break;
+        }
+        label.style.left = `${place.left}px`;
+        label.style.top = `${place.top}px`;
+    };
+
+    const nearest = (clientX: number, clientY: number, radius: number): KeyPoint | null => {
+        const ctm = canvas.getScreenCTM();
+        if (!ctm) return null;
+        let best: KeyPoint | null = null, bestD = radius;
+        for (const { p, X, Y } of shown) {
+            const d = Math.hypot(ctm.a * X + ctm.c * Y + ctm.e - clientX, ctm.b * X + ctm.d * Y + ctm.f - clientY);
+            if (d <= bestD) { best = p; bestD = d; }
+        }
+        return best;
+    };
+
+    const refresh = () => { find(); draw(); };
+    const onDraw = () => {
+        // Dots follow the pan in the same frame; finding the points for the
+        // new window waits until the pan or zoom pauses, so a drag stays smooth.
+        draw();
+        clearTimeout(settle);
+        settle = setTimeout(refresh, SETTLE_MS);
+    };
+    chart.on('after:draw', onDraw);
+
+    const onMove = (e: PointerEvent) => {
+        if (e.pointerType !== 'mouse') return;
+        // A drag is a pan: the dots stay, nothing is named under a moving grid.
+        const next = e.buttons ? null : nearest(e.clientX, e.clientY, SNAP_MOUSE_PX);
+        // Most moves change nothing: no rebuild, no layout read.
+        if (visible && next === active) return;
+        visible = true;
+        active = next;
+        draw();
+    };
+    const onLeave = (e: PointerEvent) => {
+        if (e.pointerType !== 'mouse' || keyboardFocused()) return;
+        visible = false;
+        active = null;
+        draw();
+    };
+    // A tap is one finger, down and up again. A second finger makes it a pinch,
+    // and a touch the browser took for a scroll is cancelled: neither is a tap.
+    let press: { id: number; x: number; y: number; t: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+        press = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+    };
+    const onCancel = () => { press = null; };
+    const onUp = (e: PointerEvent) => {
+        const p = press;
+        press = null;
+        if (e.pointerType === 'mouse' || !p || p.id !== e.pointerId) return;
+        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX || e.timeStamp - p.t > TAP_MS) return;
+        visible = true;
+        active = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX);
+        draw();
+    };
+    // A tap anywhere else puts the graph back as the lesson drew it.
+    const onOutside = (e: PointerEvent) => {
+        if (!visible || stage.contains(e.target as Node)) return;
+        visible = false;
+        active = null;
+        draw();
+    };
+
+    // The keyboard reaches a graph through its block's stage, which is the
+    // tab stop (VisualBlock): no second stop inside the picture.
+    const host = () => stage.closest<HTMLElement>('.visual-block-stage');
+    const focused = () => { const h = host(); return !!h && document.activeElement === h; };
+    // Focus that came from the keyboard. A click focuses the stage too, and
+    // that must not pin the dots on screen after the mouse has gone.
+    const keyboardFocused = () => focused() && host()!.matches(':focus-visible');
+    const announce = (text: string) => { live.textContent = text; };
+    let keyHost: HTMLElement | null = null;
+    // The keys are bound on the stage itself, so the graph's arrows stop
+    // there before a page's own shortcut sees them. The live region sits
+    // beside the stage: inside its role="img" the words would not be read.
+    const bind = (): HTMLElement | null => {
+        const h = host();
+        if (!h || keyHost === h) return h;
+        keyHost?.removeEventListener('keydown', onKey);
+        keyHost = h;
+        h.addEventListener('keydown', onKey);
+        (h.parentElement ?? stage).appendChild(live);
+        return h;
+    };
+    const onFocusIn = (e: FocusEvent) => {
+        const h = bind();
+        if (!h || e.target !== h || !keyboardFocused()) return;
+        visible = true;
+        draw();
+        if (reachable.length) announce(i18n.t('Arrow keys step through the marked points'));
+    };
+    // A re-render (a resize, a theme change) swaps this layer in under a
+    // stage that keeps its focus, so no focusin comes: bind once it is placed.
+    const bindFrame = requestAnimationFrame(() => {
+        if (!bind() || !keyboardFocused()) return;
+        visible = true;
+        draw();
+    });
+    const onFocusOut = (e: FocusEvent) => {
+        if (e.target !== host()) return;
+        visible = false;
+        active = null;
+        draw();
+    };
+    const onKey = (e: KeyboardEvent) => {
+        if (!focused() || !reachable.length || e.altKey || e.ctrlKey || e.metaKey) return;
+        const i = active ? reachable.findIndex(s => s.p === active) : -1;
+        let next: number;
+        // The stage is a left-to-right island (renderPlot), so this keeps the
+        // keys on the x axis in a right-to-left interface too.
+        switch (inlineArrow(e.key, svg)) {
+            case 'ArrowRight': case 'ArrowDown': next = i < 0 ? 0 : (i + 1) % reachable.length; break;
+            case 'ArrowLeft': case 'ArrowUp': next = i < 0 ? reachable.length - 1 : (i - 1 + reachable.length) % reachable.length; break;
+            case 'Home': next = 0; break;
+            case 'End': next = reachable.length - 1; break;
+            case 'Escape':
+                if (!active) return;
+                active = null;
+                e.preventDefault();
+                e.stopPropagation();
+                draw();
+                return;
+            default: return;
+        }
+        e.preventDefault();
+        // The graph's keys, not the page's: a feed's own arrow-key shortcut
+        // does not also fire.
+        e.stopPropagation();
+        visible = true;
+        active = reachable[next].p;
+        draw();
+        announce(`${nameOf(active)} ${coordinatesAt(chart, active.x, active.y, POINT_MIN_DECIMALS)}`);
+    };
+
+    svg.addEventListener('pointermove', onMove);
+    svg.addEventListener('pointerleave', onLeave);
+    svg.addEventListener('pointerdown', onDown);
+    svg.addEventListener('pointerup', onUp);
+    svg.addEventListener('pointercancel', onCancel);
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+
+    refresh();
+
+    return () => {
+        clearTimeout(settle);
+        cancelAnimationFrame(bindFrame);
+        // A re-render may draw into the same stage: leave nothing of this layer on it.
+        live.remove();
+        label.remove();
+        stage.classList.remove('vb-kp-snapped');
+        chart.removeListener?.('after:draw', onDraw);
+        svg.removeEventListener('pointermove', onMove);
+        svg.removeEventListener('pointerleave', onLeave);
+        svg.removeEventListener('pointerdown', onDown);
+        svg.removeEventListener('pointerup', onUp);
+        svg.removeEventListener('pointercancel', onCancel);
+        document.removeEventListener('pointerdown', onOutside, true);
+        document.removeEventListener('focusin', onFocusIn);
+        document.removeEventListener('focusout', onFocusOut);
+        keyHost?.removeEventListener('keydown', onKey);
+    };
+}

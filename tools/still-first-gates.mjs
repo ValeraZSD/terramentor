@@ -220,10 +220,18 @@ const scene = () => stage()?.querySelector('svg[viewBox]');
 const strip = () => [...(stage()?.querySelectorAll('div') ?? [])].find(d => /replay/.test(d.textContent || '') && d.querySelector('button'));
 const pauseButton = () => [...(stage()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Pause the animation');
 const button = (re) => [...host.querySelectorAll('button')].find(b => !b.closest('[inert]') && re.test(b.textContent || ''));
-const resize = async (w) => {
+// A new width redraws through a debounce and an async render, and a slow CI
+// runner did not always finish inside a fixed 300 ms ("redrawn false" on
+// windows-latest only, three times in four days). Given the scene drawn
+// before, wait for its replacement, at most 5 s: a redraw that never comes
+// still fails the check that follows.
+const resize = async (w, from) => {
     globalThis.__widths.block = w;
     await act(async () => { globalThis.__resizeAll(); window.dispatchEvent(new window.Event('resize')); });
     await settle(300);
+    if (from === undefined) return;
+    for (let i = 0; scene() === from && i < 47; i++) await settle(100);
+    await settle(100);
 };
 
 // A background tab: the fade's end and its 400 ms fallback both wait. Only the
@@ -278,7 +286,7 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     check('…and the ease with it: a drawing\'s own changes of strength never ease', !stage()?.classList.contains('vb-release'), stage()?.className);
     release();
     const played = scene();
-    await resize(560);
+    await resize(560, played);
     check('after Play, a new width redraws it playing, not covered again', !playButton() && scene()?.__paused === false && scene() !== played, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
     m.render({ ...lessonProps, code: SPEC2 });
     // Twice: the source is debounced, and act flushes the debounced value only
@@ -324,8 +332,13 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     const layered = /@layer [\w-]+ \{\s*([^{]+)\{\s*animation-play-state: paused !important;\s*\}\s*\}/.exec(pauseRule);
     check('…stated in a cascade layer as well, so it outranks a scene rule that is `!important` too, whatever its selector', !!layered && layered[1].trim() === pausedBy, `rule "${pauseRule}"`);
     check('…and focus, which was on the picture, is on that Play', window.document.activeElement === playButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    // The Play takes no pointer, so a press reaches the paused picture, and it plays on as
+    // that Play does. This click is a screen reader's activate (no pointer, `detail` 0),
+    // asked of the drawing as it is now; taps and the stage's own scrollbar are
+    // tools/plot-gesture-gates (they need layout, which jsdom has not).
+    check('…a Play beside the picture, not in it: its press (Enter, Space or a click) never also reaches the picture\'s own click, so one press starts it once', !!playButton() && !!stage() && !stage().contains(playButton()) && playButton().parentElement === stage().parentElement);
     await click(running);
-    check('…a click that reaches the paused picture itself changes nothing (the Play covering it answers presses)', running.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true, `paused ${running.__paused}, play ${!!playButton()}`);
+    check('…a click no pointer made on the paused picture plays it on, as its Play does', running.__paused === false && !playButton(), `paused ${running.__paused}, play ${!!playButton()}`);
     await click(playButton());
     await settle(200);
     check('…and that rule lets go of the root and everything in it once Play runs it on', !!pausedBy && !running.matches(pausedBy) && !inner?.matches(pausedBy), `root ${!!pausedBy && running.matches(pausedBy)}`);
@@ -340,14 +353,14 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     await click(pauseButton());
     check('the strip\'s pause gives the same paused look: the same scene, dimmed, under Play, the strip waiting', scene() === replayed && replayed.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true && strip()?.style.visibility === 'hidden', `same ${scene() === replayed}, paused ${replayed?.__paused}, play ${!!playButton()}, ${stage()?.className}`);
     check('…with focus moved to the Play that took its place, not dropped with the hidden strip', window.document.activeElement === playButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
-    await resize(540);
+    await resize(540, replayed);
     check('paused, a new width redraws it still under Play, not playing', !!playButton() && scene()?.__paused === true && scene() !== replayed && stage()?.classList.contains('vb-held') === true, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== replayed}`);
     check('…arriving held, with no ease (a redraw is not the reader\'s press)', !stage()?.classList.contains('vb-hold-ease') && !/(^|\s)vb-play-enter(\s|$)/.test(playButton()?.className ?? ''), `${stage()?.className} / ${playButton()?.className}`);
     await click(playButton());
     await settle(200);
     check('…and that Play runs it', !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     const playedOn = scene();
-    await resize(620);
+    await resize(620, playedOn);
     check('…and played on, a new width redraws it running: that Play ended the pause', !playButton() && scene() !== playedOn && scene()?.__paused === false && !stage()?.classList.contains('vb-held'), `play ${!!playButton()}, redrawn ${scene() !== playedOn}, paused ${scene()?.__paused}`);
     m.render({ ...lessonProps, code: SPEC2 });
     await settle(450);
@@ -586,7 +599,7 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     await settle(700);
     check('…its fix, written back as the source after Play, does not cover it again', !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     const beforeResize = scene();
-    await resize(500);
+    await resize(500, beforeResize);
     check('…nor does a redraw at a new width after that', !playButton() && scene()?.__paused === false && scene() !== beforeResize, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== beforeResize}`);
     m.unmount();
     globalThis.__repairAnswer = '';
@@ -611,7 +624,7 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     await settle(450);
     await settle(700);
     const pausedScene = scene();
-    await resize(globalThis.__widths.block - 60);
+    await resize(globalThis.__widths.block - 60, pausedScene);
     check('…and redrawn at a new width once the fix came back, it arrives held: the pause was on this drawing', !!playButton() && scene()?.__paused === true && scene() !== pausedScene, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== pausedScene}`);
     m.unmount();
     globalThis.__repairAnswer = '';
@@ -640,7 +653,7 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     await click(playButton());
     await settle(200);
     const played = scene();
-    await resize(globalThis.__widths.block - 60);
+    await resize(globalThis.__widths.block - 60, played);
     check('…after its Play, a redraw at a new width does not cover it again', !playButton() && scene()?.__paused === false && scene() !== played, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
     m.unmount();
     globalThis.__repairAnswer = '';
@@ -663,7 +676,7 @@ console.log('\n--- motion reduced: still, a press or not ---');
     // A redraw after Play (a new width, a theme change) must not read "motion
     // reduced" as "arrives still" again: the reader already asked it to move.
     const playedReduced = scene();
-    await resize(globalThis.__widths.block - 80);
+    await resize(globalThis.__widths.block - 80, playedReduced);
     check('…and after Play, a new width redraws it still playing, not covered again', !playButton() && scene()?.__paused === false && scene() !== playedReduced, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== playedReduced}`);
     m.unmount();
     window.document.documentElement.removeAttribute('data-motion');
@@ -1117,10 +1130,11 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('the shell holds both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
     const css = read('src/index.css');
     const overlay = read('src/components/ui/PlayOverlay.tsx');
-    check('the fading mark keeps the size the press left it, grown under a resting pointer (no shrink as it fades)', /onPlay\(e\.currentTarget\.matches\(':hover'\)\)/.test(overlay) && /lifted && 'can-hover:motion-on:scale-105'/.test(overlay) && /hovered \? 'lifted' : 'rest'/.test(block));
+    // The mark grown under a resting pointer and keeping that size as it fades, the Play
+    // taking no pointer, its outline gone in forced colours: rendered in tools/plot-gesture-gates.
     check('the mark\'s fade is short and stops for reduced motion', /\.vb-play-leave \{\s*animation: vb-play-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-play-leave \{\s*animation: none;/.test(css));
-    check('source: the Play button sets forced-colors:outline-0 (Tailwind 3 outline-none is a transparent outline, which forced colours paint)', /'group cursor-pointer outline-none forced-colors:outline-0'/.test(overlay));
-    check('held, the drawing is at 70% strength, toward the stage paper in either theme (not brightness, which greys a light stage), by opacity alone (a filter takes the paper-coloured backdrop along: a box on a tinted theme)', /\.visual-block-stage\.vb-held > \* \{\s*opacity: 0\.7;\s*\}/.test(css) && !/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
+    // Its strength, 70% on light paper and 85% on dark, is measured rendered in tools/plot-gesture-gates.
+    check('held, the drawing fades toward the stage paper in either theme by opacity alone: not brightness, which greys a light stage, and no filter, which takes the paper-coloured backdrop along (a box on a tinted theme)', !/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
     const leave = css.match(/\.vb-play-leave \{\s*animation: vb-play-leave (\d+)ms (cubic-bezier\([^)]*\))/);
     const back = css.match(/\.visual-block-stage\.vb-release > \* \{\s*transition: opacity (\d+)ms (cubic-bezier\([^)]*\));\s*\}/);
     check('…and Play brings it back on the mark\'s own fade, the same length and ease', !!leave && !!back && back[1] === leave[1] && back[2] === leave[2], `${leave?.slice(1)} / ${back?.slice(1)}`);

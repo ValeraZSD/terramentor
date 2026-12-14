@@ -168,6 +168,15 @@ check('the renderer\'s pause class and inline style are gone', !/vb-anim-paused/
 check('xmlns is present so an <img> accepts it', /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/.test(doc));
 check('the source element is untouched', svgT.querySelector('animate').getAttribute('begin') === null);
 
+// A graph's key-point dots are hidden by page CSS until hovered; a saved file
+// has no page CSS, so every dot would print. The file copy drops them.
+const svgK = parseSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0L10 10"/><g ${exp.SCREEN_ONLY_ATTR}=""><circle r="4"/></g></svg>`);
+check('a file copy leaves the screen-only layer out', exp.cloneForFile(svgK).querySelector('circle') === null && exp.cloneForFile(svgK).querySelector('path') !== null);
+check('…and so does each GIF frame', !/<circle/.test(exp.svgDocumentAtTime(svgK, 0, 10, 10)));
+check('…while the live drawing keeps it', svgK.querySelector('circle') !== null);
+const exportSrc = readFileSync(fileURLToPath(new URL('../src/utils/exportVisual.ts', import.meta.url)), 'utf8');
+check('the PNG export copies through cloneForFile, not a bare cloneNode', !/\.cloneNode\(/.test(exportSrc) && /cloneForFile\(el\)/.test(exportSrc));
+
 section('wrapLines / layoutCard — the captioned card');
 const mono = (s) => s.length * 10;
 check('greedy wrap at the width', JSON.stringify(exp.wrapLines('one two three four', 90, mono)) === JSON.stringify(['one two', 'three', 'four']));
