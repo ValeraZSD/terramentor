@@ -405,6 +405,32 @@ check('VISUAL_BRIEF_KINDS is the two kinds the specialist authors',
 check('and BRIEF_KINDS on the client is the same set',
     clientKinds.join(',') === serverKinds.join(','), `${clientKinds.join(',')} vs ${serverKinds.join(',')}`);
 
+/* ── server: words that touch lines (svgLayout.js) ───────────────────────── */
+
+section('a label a line runs through is found, and only then');
+const { layoutProblems } = await import('../server/svgLayout.js');
+const scene = (body) => `<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg"><line x1="180" y1="20" x2="180" y2="220" stroke="#111111" stroke-width="1" stroke-dasharray="4 4"/>${body}</svg>`;
+const label = (x, y, text, extra = '') => `<text x="${x}" y="${y}" font-size="16" font-family="sans-serif" fill="#111111"${extra}>${text}</text>`;
+const touching = layoutProblems(scene(label(170, 120, 'θc = 41.8°')));
+check('a label on the dashed normal is reported, with the line',
+    touching.length === 1 && touching[0].label === 'θc = 41.8°' && /dashed line from \(180, 20\) to \(180, 220\)/.test(touching[0].message), JSON.stringify(touching));
+check('the same label moved clear of it is not', layoutProblems(scene(label(190, 120, 'θc = 41.8°'))).length === 0);
+check('a subscript in the label is one line, not two labels on top of each other',
+    layoutProblems(scene(label(190, 120, 'θ<tspan dy="4">1</tspan><tspan dy="-4"> = 30°</tspan>'))).length === 0);
+check('a label inside a moving group is left to the clock',
+    layoutProblems(scene(`<g>${label(170, 120, 'pulse')}<animateTransform attributeName="transform" type="translate" values="0 0;100 0" dur="4s" repeatCount="indefinite"/></g>`)).length === 0);
+check('a tint under a label is a fill, not a line',
+    layoutProblems(scene(`<rect x="0" y="0" width="360" height="120" fill="#2563eb" fill-opacity="0.18"/>${label(20, 60, 'glass')}`)).length === 0);
+check('a caption box too small for its words is reported',
+    layoutProblems(scene(`<rect x="10" y="200" width="60" height="30" fill="none" stroke="#111111"/>${label(16, 220, 'refracts out')}`)).some(p => /edge of a box/.test(p.message)));
+const fade = (from, to) => `<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;${from};${from + 0.02};${to - 0.02};${to};1" dur="6s" repeatCount="indefinite"/>`;
+const swap = (a, b) => scene(label(20, 60, 'refracts out', ' opacity="0"').replace('</text>', `${fade(a[0], a[1])}</text>`) + label(20, 60, 'total reflection', ' opacity="0"').replace('</text>', `${fade(b[0], b[1])}</text>`));
+check('two captions in one place, one after the other, do not collide', layoutProblems(swap([0, 0.45], [0.5, 0.95])).length === 0);
+const crossfade = layoutProblems(swap([0, 0.55], [0.45, 0.95]));
+check('two captions shown at once in one place do, and say when',
+    crossfade.length === 1 && crossfade[0].kind === 'label' && /from about 2\.\d s to 3\.\d s/.test(crossfade[0].when), JSON.stringify(crossfade));
+check('a source that is not a drawing reads as no problems', layoutProblems('not an svg').length === 0 && layoutProblems('').length === 0);
+
 // ai.js opened the scratch database at import; Windows refuses to delete an
 // open file, so close it first and treat a leftover temp dir as cosmetic.
 try { (await import('../server/database.js')).default.close(); } catch { /* already closed */ }

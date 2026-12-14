@@ -12,6 +12,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
+import { layoutError, layoutProblems } from './svgLayout.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 import { expandDetailsTags } from '../src/utils/details.ts';
 import { expandTimelineTags } from '../src/utils/timeline.ts';
@@ -176,29 +177,53 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
     const hash = briefHash || visualBriefHash(kind, brief);
     let raw = '';
     let thinkingChars = 0;
+    // The bar counts both passes, so a layout pass never sends it backwards.
+    let drawnBefore = 0;
     const answered = {};
-    try {
-        // `readerNote` is a person's words about the previous drawing of this
-        // brief (the "Fix this" path); `error` is a renderer's. They take
-        // different prompts, and the note wins when both are present.
-        const { system, user } = visualAuthorPrompt(kind, brief, { error, previousSpec, readerNote, theme });
+    const save = (spec) => db.prepare(`
+        INSERT INTO visual_builds (brief_hash, kind, brief, spec, model)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(brief_hash) DO UPDATE SET
+            spec = excluded.spec, model = excluded.model, created_at = CURRENT_TIMESTAMP
+    `).run(hash, kind, String(brief).trim(), spec, answered.model || getAISettings().model);
+    const draw = async (prompt) => {
+        raw = '';
+        const { system, user } = visualAuthorPrompt(kind, brief, prompt);
         for await (const part of streamResponse(user, system, [], { signal, temperature: 0.3, think: true, job: 'courses', answered, callId: 'visual.author' })) {
             if (part && part.type === 'content' && part.content) {
                 raw += part.content;
-                emit({ progress: raw.length });
+                emit({ progress: drawnBefore + raw.length });
             } else if (part && part.type === 'thinking' && part.content) {
                 thinkingChars += part.content.length;
                 emit({ thinking: thinkingChars });
             }
         }
-        if (signal?.aborted) return { cancelled: true };
-        const spec = finalizeAuthoredSpec(kind, raw);
-        db.prepare(`
-            INSERT INTO visual_builds (brief_hash, kind, brief, spec, model)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(brief_hash) DO UPDATE SET
-                spec = excluded.spec, model = excluded.model, created_at = CURRENT_TIMESTAMP
-        `).run(hash, kind, String(brief).trim(), spec, answered.model || getAISettings().model);
+        return signal?.aborted ? null : finalizeAuthoredSpec(kind, raw);
+    };
+    try {
+        // `readerNote` is a person's words about the previous drawing of this
+        // brief (the "Fix this" path); `error` is a renderer's. They take
+        // different prompts, and the note wins when both are present.
+        let spec = await draw({ error, previousSpec, readerNote, theme });
+        if (spec === null) return { cancelled: true };
+        save(spec);
+        // Words that collide with lines render without an error, so the
+        // drawing goes back once with where they collide, the way a reader's
+        // "Fix this" note does (server/svgLayout.js). The redraw is kept only
+        // if it collides less; a failed or cancelled redraw keeps the first.
+        const problems = kind === 'animation' ? layoutProblems(spec) : [];
+        if (problems.length) {
+            drawnBefore += raw.length;
+            try {
+                const redrawn = await draw({ readerNote: layoutError(problems), previousSpec: spec, theme });
+                if (redrawn !== null && layoutProblems(redrawn).length < problems.length) {
+                    spec = redrawn;
+                    save(spec);
+                }
+            } catch (err) {
+                if (!signal?.aborted) console.warn(`Visual author: the layout pass failed, keeping the first drawing: ${err.message}`);
+            }
+        }
         return { spec, briefHash: hash, kind };
     } catch (err) {
         if (signal?.aborted) return { cancelled: true };
