@@ -172,7 +172,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         const sx = ctm ? Math.hypot(ctm.a, ctm.b) : 1, sy = ctm ? Math.hypot(ctm.c, ctm.d) : 1;
         const kept: typeof inWindow = [];
         for (const s of [...inWindow].sort((a, b) => Number(b.p === active) - Number(a.p === active) || rank(a.p) - rank(b.p))) {
-            if (kept.every(k => Math.hypot((k.X - s.X) * sx, (k.Y - s.Y) * sy) >= CROWD_PX)) kept.push(s);
+            if (kept.every(o => Math.hypot((o.X - s.X) * sx, (o.Y - s.Y) * sy) >= CROWD_PX)) kept.push(s);
         }
         reachable = inWindow;
         shown = inWindow.filter(s => kept.includes(s));
@@ -416,7 +416,10 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     return () => {
         clearTimeout(settle);
         cancelAnimationFrame(bindFrame);
+        // A re-render may draw into the same stage: leave nothing of this layer on it.
         live.remove();
+        label.remove();
+        stage.classList.remove('vb-kp-snapped');
         chart.removeListener?.('after:draw', onDraw);
         svg.removeEventListener('pointermove', onMove);
         svg.removeEventListener('pointerleave', onLeave);

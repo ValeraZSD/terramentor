@@ -294,6 +294,10 @@ section('plot — the points a graph is read for are computed, not read off the 
     const layerSrc = read('../src/components/visuals/plotKeyPointLayer.ts');
     // The dots are hidden by page CSS, which a saved PNG loses (svgFrames.cloneForFile).
     check('the key-point layer is marked screen-only, so an export leaves it out', /layer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
+    // A re-render into the same stage must not stack a second label or keep the snapped cursor.
+    const cleanup = layerSrc.slice(layerSrc.lastIndexOf('return () => {'));
+    check('disposing the layer removes its label, live region and snapped class from the stage',
+        /label\.remove\(\)/.test(cleanup) && /live\.remove\(\)/.test(cleanup) && /classList\.remove\('vb-kp-snapped'\)/.test(cleanup));
     // Crowded dots are thinned for the eye; the keys still reach every one.
     check('the arrow keys step through every point in the window, not only the drawn ones',
         /active = reachable\[next\]\.p/.test(layerSrc) && /reachable = inWindow;/.test(layerSrc));
