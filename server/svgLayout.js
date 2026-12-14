@@ -15,9 +15,13 @@
  *  - a label's box is its text at about 0.55 em a character (narrow and wide
  *    letters weighed apart), from the cap height to the baseline, plus the
  *    descent when a letter has one;
- *  - only STATIC strokes and labels count: anything inside a group that
- *    animateTransform or animateMotion moves is skipped, since where it is
- *    depends on the clock;
+ *  - labels count only where they stand still: a label inside a group that
+ *    animateTransform or animateMotion moves is skipped;
+ *  - a stroke that animateTransform turns, slides or scales, or whose own
+ *    ends or size animate, is followed over the loop, and counts only where it
+ *    RESTS on a label for at least a sixteenth of it (a line that sweeps or a
+ *    ball that falls past on its way is not a fault); one on an animateMotion route, a path
+ *    whose `d` morphs, or a transform it cannot read is skipped;
  *  - a label and a stroke collide only while BOTH are visible: opacity,
  *    visibility and display animations (and `set`) are sampled over the loop;
  *  - fills are never strokes, so a tinted region under a label is fine;
@@ -186,6 +190,48 @@ function staticMatrix(node, rules) {
     return m;
 }
 
+/** Attributes a stroke's own <animate> may move and still be followed. */
+const GEOMETRY = /^(x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|width|height)$/;
+
+/**
+ * A moving stroke's matrix at time t, with animateTransform applied (one per
+ * element, replacing or added to its transform), or null when it cannot be
+ * followed: an animateMotion route, an animated `transform` attribute or path,
+ * a moving ancestor's geometry, or a transform value it cannot read.
+ */
+function matrixAt(node, rules, t) {
+    const chain = [];
+    for (let n = node; n && n.name !== '#root'; n = n.parent) chain.unshift(n);
+    let m = IDENTITY;
+    for (const n of chain) {
+        if (HIDDEN_CONTAINERS.has(n.name)) return null;
+        if (n.children.some(c => c.name === 'animateMotion')) return null;
+        for (const c of n.children) {
+            if (c.name !== 'animate' && c.name !== 'set') continue;
+            const what = c.attrs.attributeName || '';
+            if (what === 'transform' || what === 'd' || what === 'points') return null;
+            if (GEOMETRY.test(what) && n !== node) return null;
+        }
+        const turns = n.children.filter(c => c.name === 'animateTransform');
+        if (turns.length > 1) return null;
+        const own = ownProps(n, rules).transform;
+        let k = own ? parseTransform(own) : IDENTITY;
+        if (turns.length) {
+            const a = turns[0];
+            if (a.attrs.values === undefined && a.attrs.to === undefined) return null;
+            const v = animatedValue(a, t);
+            if (v !== undefined) {
+                const type = /^(translate|scale|rotate|skewX|skewY)$/.test(a.attrs.type || '') ? a.attrs.type : a.attrs.type ? null : 'translate';
+                if (!type || !numbers(v).every(Number.isFinite)) return null;
+                const moved = parseTransform(`${type}(${v})`);
+                k = a.attrs.additive === 'sum' ? mul(k, moved) : moved;
+            }
+        }
+        m = mul(m, k);
+    }
+    return m;
+}
+
 // ---- the clock: when is a node visible? -------------------------------------
 
 function seconds(s) {
@@ -243,8 +289,13 @@ function animatedValue(a, t) {
     if (i >= values.length - 1) return values[values.length - 1];
     const span = kt[i + 1] - kt[i];
     const f = span > 0 ? (p - kt[i]) / span : 1;
-    return String(parseFloat(values[i]) + (parseFloat(values[i + 1]) - parseFloat(values[i])) * f);
+    // A transform's value is a list ("30 170 244"): each number in step.
+    const [from, to] = [numbers(values[i]), numbers(values[i + 1])];
+    if (from.length !== to.length) return values[i];
+    return from.map((v, k) => v + (to[k] - v) * f).join(' ');
 }
+
+const numbers = (s) => String(s).split(/[\s,]+/).filter(Boolean).map(parseFloat);
 
 const VISIBILITY_ATTRS = new Set(['opacity', 'visibility', 'display']);
 
@@ -372,48 +423,76 @@ function dyUnits(dy, size) {
 
 // ---- strokes: polylines in the frame's units --------------------------------
 
-function strokesOf(svg, rules) {
+function strokesOf(svg, rules, times) {
     const out = [];
     for (const node of flat(svg)) {
         if (!/^(line|polyline|polygon|path|rect|circle|ellipse)$/.test(node.name)) continue;
         const stroke = inherited(node, rules, 'stroke');
         if (!stroke || stroke === 'none' || stroke === 'transparent') continue;
         if (!(num(inherited(node, rules, 'stroke-width'), 1) > 0)) continue;
-        const m = staticMatrix(node, rules);
-        if (!m) continue;
-        const a = node.attrs;
-        let parts = [];
-        if (node.name === 'line') parts = [[[num(a.x1, 0), num(a.y1, 0)], [num(a.x2, 0), num(a.y2, 0)]]];
-        else if (node.name === 'polyline' || node.name === 'polygon') {
-            const v = String(a.points || '').trim().split(/[\s,]+/).map(Number);
-            const pts = [];
-            for (let i = 0; i + 1 < v.length; i += 2) pts.push([v[i], v[i + 1]]);
-            if (node.name === 'polygon' && pts.length) pts.push(pts[0]);
-            parts = [pts];
-        } else if (node.name === 'rect') {
-            const [x, y, w, h] = [num(a.x, 0), num(a.y, 0), num(a.width, 0), num(a.height, 0)];
-            if (!(w > 0 && h > 0)) continue;
-            parts = [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]];
-        } else if (node.name === 'circle' || node.name === 'ellipse') {
-            const rx = num(node.name === 'circle' ? a.r : a.rx, 0), ry = num(node.name === 'circle' ? a.r : a.ry, 0);
-            if (!(rx > 0 && ry > 0)) continue;
-            const [cx, cy] = [num(a.cx, 0), num(a.cy, 0)];
-            parts = [Array.from({ length: 49 }, (_, k) => [cx + rx * Math.cos(k * Math.PI / 24), cy + ry * Math.sin(k * Math.PI / 24)])];
-        } else parts = pathPolylines(a.d || '');
         const dashed = !!inherited(node, rules, 'stroke-dasharray') && inherited(node, rules, 'stroke-dasharray') !== 'none';
         // A path with curves or arcs is sampled, so its points are not corners.
-        const curved = node.name === 'path' && /[QqTtCcSsAa]/.test(String(a.d || ''));
-        for (const pts of parts) {
-            // A point that is not a number (a malformed list, an unreadable
-            // transform) breaks the line there instead of joining across it.
-            let run = [];
-            for (const p of pts.map(([x, y]) => apply(m, x, y))) {
-                if (finite(p)) { run.push(p); continue; }
-                if (run.length > 1) out.push({ node, dashed, curved, pts: run });
-                run = [];
-            }
-            if (run.length > 1) out.push({ node, dashed, curved, pts: run });
+        const curved = node.name === 'path' && /[QqTtCcSsAa]/.test(String(node.attrs.d || ''));
+        const m = staticMatrix(node, rules);
+        if (m) {
+            for (const pts of placed(localParts(node, node.attrs), m)) out.push({ node, dashed, curved, pts });
+            continue;
         }
+        // A moving stroke: where it is at each sample of the loop.
+        const moves = node.children.filter(c => c.name === 'animate' && GEOMETRY.test(c.attrs.attributeName || ''));
+        const frames = [];
+        for (const t of times) {
+            const mt = matrixAt(node, rules, t);
+            if (!mt) break;
+            const attrs = { ...node.attrs };
+            for (const a of moves) {
+                const v = animatedValue(a, t);
+                if (v !== undefined) attrs[a.attrs.attributeName] = v;
+            }
+            frames.push(placed(localParts(node, attrs), mt));
+        }
+        if (frames.length === times.length && frames.some(f => f.length)) out.push({ node, dashed, curved, moving: true, frames });
+    }
+    return out;
+}
+
+/** An element's outline as polylines in its own units. */
+function localParts(node, a) {
+    if (node.name === 'line') return [[[num(a.x1, 0), num(a.y1, 0)], [num(a.x2, 0), num(a.y2, 0)]]];
+    if (node.name === 'polyline' || node.name === 'polygon') {
+        const v = String(a.points || '').trim().split(/[\s,]+/).map(Number);
+        const pts = [];
+        for (let i = 0; i + 1 < v.length; i += 2) pts.push([v[i], v[i + 1]]);
+        if (node.name === 'polygon' && pts.length) pts.push(pts[0]);
+        return [pts];
+    }
+    if (node.name === 'rect') {
+        const [x, y, w, h] = [num(a.x, 0), num(a.y, 0), num(a.width, 0), num(a.height, 0)];
+        return w > 0 && h > 0 ? [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]] : [];
+    }
+    if (node.name === 'circle' || node.name === 'ellipse') {
+        const rx = num(node.name === 'circle' ? a.r : a.rx, 0), ry = num(node.name === 'circle' ? a.r : a.ry, 0);
+        if (!(rx > 0 && ry > 0)) return [];
+        const [cx, cy] = [num(a.cx, 0), num(a.cy, 0)];
+        return [Array.from({ length: 49 }, (_, k) => [cx + rx * Math.cos(k * Math.PI / 24), cy + ry * Math.sin(k * Math.PI / 24)])];
+    }
+    return pathPolylines(a.d || '');
+}
+
+/**
+ * Polylines through matrix m. A point that is not a number (a malformed list,
+ * an unreadable transform) breaks the line there instead of joining across it.
+ */
+function placed(parts, m) {
+    const out = [];
+    for (const pts of parts) {
+        let run = [];
+        for (const p of pts.map(([x, y]) => apply(m, x, y))) {
+            if (finite(p)) { run.push(p); continue; }
+            if (run.length > 1) out.push(run);
+            run = [];
+        }
+        if (run.length > 1) out.push(run);
     }
     return out;
 }
@@ -581,6 +660,28 @@ export function layoutProblems(source) {
     try { return problemsIn(source); } catch { return []; }
 }
 
+/**
+ * A moving stroke counts only when it RESTS on a label for this many samples
+ * (a sixteenth of the loop): a ball falling past a label, a wave ring growing
+ * through it or a ray sweeping over it is motion, not a careless layout.
+ */
+const MOVING_HITS = SAMPLES / 16;
+
+/** For each sample, whether a moving stroke is where it was one sample before (half a unit). */
+function stillness(frames) {
+    const same = (a, b) => a.length === b.length && a.every((run, j) => run.length === b[j].length
+        && run.every((p, k) => Math.abs(p[0] - b[j][k][0]) <= 0.5 && Math.abs(p[1] - b[j][k][1]) <= 0.5));
+    return frames.map((f, i) => i > 0 && same(f, frames[i - 1]));
+}
+
+/** The first piece of any polyline that touches the box: `{ pts, k }`, or null. */
+function touchIn(runs, box) {
+    for (const pts of runs) {
+        for (let k = 0; k + 1 < pts.length; k++) if (segmentHitsBox(pts[k], pts[k + 1], box)) return { pts, k };
+    }
+    return null;
+}
+
 /** At least this opaque, a filled shape hides what is painted under it. */
 const SOLID = 0.9;
 
@@ -622,7 +723,7 @@ function problemsIn(source) {
     const loop = loopSeconds(svg);
     const times = Array.from({ length: SAMPLES }, (_, i) => (i * loop) / SAMPLES);
     const labels = labelsOf(svg, rules).map(l => ({ ...l, seen: times.map(t => opacityAt(l.node, rules, t, 'fill') > VISIBLE) }));
-    const strokes = strokesOf(svg, rules).map(s => ({ ...s, seen: times.map(t => opacityAt(s.node, rules, t, 'stroke') > VISIBLE) }));
+    const strokes = strokesOf(svg, rules, times).map(s => ({ ...s, seen: times.map(t => opacityAt(s.node, rules, t, 'stroke') > VISIBLE), still: s.moving ? stillness(s.frames) : null }));
     const order = new Map(flat(svg).map((n, i) => [n, i]));
     const covers = coversOf(svg, rules).map(c => ({ ...c, solid: times.map(t => opacityAt(c.node, rules, t, 'fill') >= SOLID) }));
     const problems = [];
@@ -634,16 +735,26 @@ function problemsIn(source) {
             if (crossed.has(s.node)) continue;
             const both = times.map((_, i) => l.seen[i] && s.seen[i]);
             if (!both.some(Boolean)) continue;
-            let k = 0;
-            while (k + 1 < s.pts.length && !segmentHitsBox(s.pts[k], s.pts[k + 1], box)) k++;
-            if (k + 1 >= s.pts.length) continue;
+            let hits, other;
+            if (s.moving) {
+                // Where it touches at each moment; the first touch names it.
+                const at = times.map((_, i) => (both[i] && s.still[i] ? touchIn(s.frames[i], box) : null));
+                hits = at.map(Boolean);
+                if (hits.filter(Boolean).length < MOVING_HITS) continue;
+                const i = hits.indexOf(true);
+                other = `${describeStroke({ ...s, pts: at[i].pts }, at[i].k).replace(/^(a|the) /, '$1 moving ')} (where it rests at ${times[i].toFixed(1)} s)`;
+            } else {
+                const touch = touchIn([s.pts], box);
+                if (!touch) continue;
+                hits = both;
+                other = describeStroke(s, touch.k);
+            }
             // A solid shape painted over the line around the whole label (a
             // meter's disc on its wire, a caption's backing box) hides the
             // line there: the label sits on the shape, not on the line.
-            if (covers.some(c => order.get(c.node) > order.get(s.node) && c.holds(box) && both.every((on, i) => !on || c.solid[i]))) continue;
+            if (covers.some(c => order.get(c.node) > order.get(s.node) && c.holds(box) && hits.every((on, i) => !on || c.solid[i]))) continue;
             crossed.add(s.node);
-            const when = span(times, both, loop);
-            const other = describeStroke(s, k);
+            const when = span(times, hits, loop);
             problems.push({
                 kind: 'stroke', label: l.text, other, when,
                 message: `The label "${l.text}" (about x ${r(l.box[0])}-${r(l.box[2])}, y ${r(l.box[1])}-${r(l.box[3])}) touches ${other}, ${when}.`,

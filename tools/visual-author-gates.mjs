@@ -475,6 +475,33 @@ check('a size in em is a share of the size around it',
 check('a size in % is too, not that many units',
     layoutProblems(plain(`<g font-size="20"><line x1="0" y1="20" x2="360" y2="20" stroke="#111111"/><text x="20" y="60" font-size="80%">small words</text></g>`)).length === 0);
 
+section('a line that moves is followed over the loop');
+// A secant turning about P (170, 244), the shape of a lesson that brings it to
+// the tangent: its lower end runs through the caption at the foot the whole time.
+const turning = (angles, keyTimes = '') => plain(`<g><animateTransform attributeName="transform" type="rotate" values="${angles.map(a => `${a} 170 244`).join(';')}"${keyTimes ? ` keyTimes="${keyTimes}"` : ''} dur="9s" repeatCount="indefinite"/><line x1="0" y1="244" x2="470" y2="244" stroke="#2563eb" stroke-width="2.5"/></g>`)
+    .replace('</svg>', `${label(14, 310, 'as Q → P, slope → 2')}</svg>`).replace('0 0 360 240', '0 0 360 320');
+const secant = layoutProblems(turning([-51.56, -35.75, -35.75], '0;0.7778;1'));
+check('a turning secant that comes to rest through the caption is reported, as a moving line, while it rests',
+    secant.length === 1 && secant[0].label === 'as Q → P, slope → 2' && /moving line/.test(secant[0].message) && /from about 7\.\d s to 9\.0 s/.test(secant[0].when), JSON.stringify(secant));
+check('the same secant turning the other way, clear of the caption, is not',
+    layoutProblems(turning([51.56, 35.75, 35.75], '0;0.7778;1')).length === 0);
+check('one that never stops turning is motion, not a label on a line',
+    layoutProblems(turning([-51.56, -35.75])).length === 0);
+check('a ball that falls past a label and on is not sent back either',
+    layoutProblems(plain(`<circle cx="100" cy="0" r="8" fill="#dc2626" stroke="#111111"><animate attributeName="cy" values="0;240" dur="3s" repeatCount="indefinite"/></circle>${label(90, 120, 'falling')}`)).length === 0);
+// Sweeping from far above to far below, it crosses the caption for a moment only.
+check('a line that only sweeps past a label on its way is not sent back',
+    layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" values="0 -200;0 200" dur="8s" repeatCount="indefinite"/><line x1="0" y1="120" x2="360" y2="120" stroke="#111111"/></g>${label(20, 126, 'passed over')}`)).length === 0);
+check('a line that pauses on a label only for a blink (3% of the loop) is not sent back',
+    layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" values="0 -200;0 0;0 0;0 200" keyTimes="0;0.45;0.48;1" dur="9s" repeatCount="indefinite"/><line x1="0" y1="120" x2="360" y2="120" stroke="#111111"/></g>${label(20, 126, 'paused on')}`)).length === 0);
+const held = layoutProblems(plain(`<line x1="40" y1="200" x2="40" y2="200" stroke="#111111" stroke-width="2"><animate attributeName="x2" values="40;300;300" keyTimes="0;0.3;1" dur="6s" repeatCount="indefinite"/></line>${label(200, 206, 'reached')}`));
+check('a line that grows into a label and holds there is reported, and says when',
+    held.length === 1 && /moving line/.test(held[0].message) && /from about [12]\.\d s to 6\.0 s/.test(held[0].when), JSON.stringify(held));
+check('a line whose ends move but stay clear of the label is not',
+    layoutProblems(plain(`<line x1="40" y1="200" x2="40" y2="200" stroke="#111111"><animate attributeName="x2" values="40;150;150" keyTimes="0;0.3;1" dur="6s" repeatCount="indefinite"/></line>${label(200, 206, 'reached')}`)).length === 0);
+check('a path drawn along a moving route is still left to the clock',
+    layoutProblems(plain(`<path d="M0 120 H360" stroke="#111111"><animateMotion path="M0 0 L0 10" dur="4s" repeatCount="indefinite"/></path>${label(20, 126, 'on its way')}`)).length === 0);
+
 // ai.js opened the scratch database at import; Windows refuses to delete an
 // open file, so close it first and treat a leftover temp dir as cosmetic.
 try { (await import('../server/database.js')).default.close(); } catch { /* already closed */ }
