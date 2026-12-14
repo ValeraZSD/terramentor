@@ -905,7 +905,7 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
     const bundle = join(cacheDir, 'viewer.cjs');
     await esbuild.build({
         stdin: {
-            contents: "export { default as MessageAttachments } from './src/components/attachments/MessageAttachments.tsx'; export * from './src/components/attachments/albumSwipe.ts';",
+            contents: "export { default as MessageAttachments, tileFit, flatEdges } from './src/components/attachments/MessageAttachments.tsx'; export * from './src/components/attachments/albumSwipe.ts';",
             resolveDir: repoRoot, loader: 'ts',
         },
         bundle: true, format: 'cjs', platform: 'node', outfile: bundle, jsx: 'automatic', packages: 'external', logLevel: 'silent',
@@ -1093,6 +1093,96 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
     await swipe(700, [650, 500, 300]);
     ok('a swipe on it changes nothing and does not close it', title() === 'Single.png');
     await key('Escape');
+
+    // In the chat a message's pictures sit together as one album, as in the
+    // messaging apps: every picture a tile, each opening the viewer at itself;
+    // past four, the fourth tile says how many more and opens the rest.
+    const grid = () => host.querySelector('[data-album-grid]');
+    const tiles = () => [...(grid()?.querySelectorAll('button[data-attachment-link]') ?? [])];
+    const more = el => el?.querySelector('[data-album-more]')?.textContent ?? null;
+    await mount(album);
+    const order = [...host.querySelectorAll('[data-album-grid], a[data-attachment-link]')];
+    ok('the pictures sit together in one album, the file after it', grid() && tiles().length === 3 && order[0] === grid() && order[1]?.textContent.includes('notes.pdf'),
+        order.map(e => e.tagName).join(','));
+    ok('each tile shows its picture, named', tiles().map(b => b.querySelector('img:not([aria-hidden])')?.getAttribute('alt')).join('|') === 'Drawing one.png|Drawing two.png|Photo three.jpg');
+    ok('three pictures show three tiles, none hidden behind a count', tiles().every(b => more(b) === null));
+    for (const at of [0, 1, 2]) {
+        await click(tiles()[at]);
+        ok(`tile ${at + 1} opens the album at its own picture`, counter() === `${at + 1} of 3`, counter());
+        await key('Escape');
+    }
+    ok('closing gives focus back to the tile it was opened from', document.activeElement === tiles()[2]);
+
+    const many = Array.from({ length: 7 }, (_, i) => file(40 + i, `Page ${i + 1}.png`));
+    await mount(many);
+    ok('seven pictures show four tiles', tiles().length === 4, String(tiles().length));
+    ok('the fourth counts the three no tile shows: +3', more(tiles()[3]) === '+3' && tiles().slice(0, 3).every(b => more(b) === null), more(tiles()[3]));
+    ok('the count is read out with the tile, as its text', tiles()[3].textContent.trim() === '+3' && tiles()[3].querySelector('img').alt === 'Page 4.png', tiles()[3].textContent);
+    await click(tiles()[3]);
+    ok('pressing it opens the album at that picture, all seven in it', counter() === '4 of 7' && thumbs().length === 7, `${counter()} ${thumbs().length}`);
+    await key('End');
+    ok('the hidden ones are there to swipe to', counter() === '7 of 7' && title() === 'Page 7.png', title());
+    await key('Escape');
+    await mount(many.slice(0, 4));
+    ok('four pictures show all four, no count', tiles().length === 4 && tiles().every(b => more(b) === null));
+    await mount(many.slice(0, 5));
+    ok('five pictures: four tiles, the fourth +1', tiles().length === 4 && more(tiles()[3]) === '+1', more(tiles()[3]));
+
+    // A photo fills its tile; a drawing (edges one flat page) and a picture
+    // far from the tile's shape are shown whole, so no sum loses its ends.
+    const shaped = (id, w, h) => ({ ...file(id, `Shape ${id}.png`), width: w, height: h });
+    await mount([shaped(51, 800, 600), shaped(52, 1600, 400), shaped(53, 400, 900), shaped(54, null, null)]);
+    ok('a picture near its tile\'s shape fills it, a much wider or taller one is shown whole',
+        tiles().map(b => b.getAttribute('data-fit')).join(',') === 'cover,contain,contain,cover',
+        tiles().map(b => b.getAttribute('data-fit')).join(','));
+    ok('a 16:9 photo fills its tile, losing a little at the sides, as in the messaging apps', V.tileFit(1920, 1080, 4 / 3, false) === 'cover');
+    ok('a drawing of that shape, its edges one flat page, is shown whole instead', V.tileFit(1920, 1080, 4 / 3, true) === 'contain');
+    ok('until its edges are read, a picture near the tile\'s shape fills it', V.tileFit(1920, 1080, 4 / 3) === 'cover');
+    ok('a picture far wider than its tile is shown whole, photo or not; the wide tile fills with a wide photo',
+        V.tileFit(1600, 400, 4 / 3, false) === 'contain' && V.tileFit(1200, 500, 2, false) === 'cover');
+    ok('a portrait phone photo fills its tile, as in the messaging apps', V.tileFit(900, 1200, 4 / 3, false) === 'cover');
+
+    // The edges, as samples: a page is flat but for a stray grid line; a photo is not; see-through says nothing.
+    const samples = (list) => list.flatMap(([r, g, b, a = 255]) => [r, g, b, a]);
+    const page = Array.from({ length: 32 }, (_, i) => (i === 5 || i === 21 ? [200, 200, 205] : [24, 24, 27]));
+    ok('a dark page with two grid lines crossing its edge is a page, in its own colour',
+        V.flatEdges(samples(page)).page === true && V.flatEdges(samples(page)).colour === 'rgb(24 24 27)', JSON.stringify(V.flatEdges(samples(page))));
+    ok('a photo\'s edge, changing all along, is not', V.flatEdges(samples(Array.from({ length: 32 }, (_, i) => [i * 7, 120, 255 - i * 5]))).page === false);
+    ok('a see-through edge is not a page (its colour is whatever is behind it)', V.flatEdges(samples(Array.from({ length: 32 }, () => [0, 0, 0, 0]))).page === false);
+
+    // The tile reads its picture once it is in: through a canvas, here a stand-in that returns the edge samples.
+    const proto = window.HTMLCanvasElement.prototype;
+    const realContext = proto.getContext;
+    let edge = page;
+    proto.getContext = () => ({ drawImage() {}, getImageData: (x, y, w, h) => ({ data: Uint8ClampedArray.from(samples(edge.slice(0, w * h))) }) });
+    const loaded = async (tile, w, h) => {
+        const img = tile.querySelector('img');
+        Object.defineProperty(img, 'naturalWidth', { value: w, configurable: true });
+        Object.defineProperty(img, 'naturalHeight', { value: h, configurable: true });
+        await act(async () => { img.dispatchEvent(new window.Event('load')); });
+        await settle();
+    };
+    await mount([shaped(71, 1600, 1200), shaped(72, 1600, 1200), shaped(73, 1600, 1200), shaped(74, 1600, 1200)]);
+    ok('until it is in, a picture waits unseen (no cut first, whole after)', tiles().every(b => b.querySelector('img').classList.contains('opacity-0')));
+    await loaded(tiles()[0], 1600, 1200);
+    ok('a drawing, once in, is shown whole on its own page colour, and seen', tiles()[0].getAttribute('data-fit') === 'contain'
+        && tiles()[0].style.backgroundColor.replace(/\s/g, '').includes('24,24,27') && !tiles()[0].querySelector('img').classList.contains('opacity-0'),
+        `${tiles()[0].getAttribute('data-fit')} ${tiles()[0].style.backgroundColor}`);
+    edge = Array.from({ length: 32 }, (_, i) => [i * 7, 120, 255 - i * 5]);
+    await loaded(tiles()[1], 1600, 1200);
+    ok('a photo, once in, fills its tile', tiles()[1].getAttribute('data-fit') === 'cover' && !tiles()[1].style.backgroundColor);
+    await loaded(tiles()[2], 900, 2400);
+    ok('the size the browser shows decides: a picture turned upright to a tall one is shown whole', tiles()[2].getAttribute('data-fit') === 'contain');
+    await act(async () => { tiles()[3].querySelector('img').dispatchEvent(new window.Event('error')); });
+    await settle();
+    ok('a picture that fails to load does not stay unseen', !tiles()[3].querySelector('img').classList.contains('opacity-0'));
+    proto.getContext = () => { throw new Error('no canvas'); };
+    await mount([shaped(81, 1600, 1200), shaped(82, 1600, 1200)]);
+    await loaded(tiles()[0], 1600, 1200);
+    ok('where the picture cannot be read it is shown, filling its tile', tiles()[0].getAttribute('data-fit') === 'cover' && !tiles()[0].querySelector('img').classList.contains('opacity-0'));
+    proto.getContext = realContext;
+    await mount([shaped(61, 1600, 800)]);
+    ok('one picture alone is not a grid of one: it keeps its own shape', !grid() && sent().length === 1);
     ok('nothing in the album made a request', requests.length === 0, requests.join(' '));
     await act(async () => root.unmount());
     host.remove();
