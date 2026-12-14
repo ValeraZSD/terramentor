@@ -360,6 +360,18 @@ try {
         // A block drawn on camera stays the one filmed; with none, the lesson's first drawn one.
         if (!drawable) await d.evaluate(`(() => { document.querySelectorAll('[data-hero-visual]').forEach(e => e.removeAttribute('data-hero-visual')); const v = ${RICH_VISUAL}; v.setAttribute('data-hero-visual', '1'); return 1; })()`);
         await glideFilmed(d, `document.querySelector('[data-hero-visual="1"]')`, 150, 1400);
+        // A lesson drawn ahead holds its animation still under Play: pressed on
+        // camera. One drawn by Draw it above plays on arrival and has none.
+        const held = await d.evaluate(`(() => {
+            const b = document.querySelector('[data-hero-visual="1"] button[aria-label="Play the animation"], [data-hero-visual="1"] button[aria-label="Play the simulation"]');
+            if (!b) return false;
+            b.setAttribute('data-hero-play', '1');
+            return true;
+        })()`);
+        if (held) {
+            await d.dwell(700);                               // the still frame, read
+            await d.click('[data-hero-play="1"]', { after: 300 });
+        }
         const VIS_SVG = `(document.querySelector('[data-hero-visual="1"] svg animate, [data-hero-visual="1"] svg animateTransform, [data-hero-visual="1"] canvas, [data-hero-visual="1"] iframe') || {}).closest?.('svg, canvas, iframe')`;
         // One stop just under the drawing, off the picture.
         const under = await d.evaluate(`(() => { const s = ${VIS_SVG}; if (!s) return null; const r = s.getBoundingClientRect(); return [Math.round(r.left + r.width * 0.62), Math.round(Math.min(r.bottom + 14, 760))]; })()`);

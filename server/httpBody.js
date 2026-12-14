@@ -165,6 +165,15 @@ export function withoutSecret(text, key) {
     return forms.some(f => out.includes(f)) ? '' : out;
 }
 
+/** A provider's link to the page of the key it refused names that key by its
+ *  hash (OpenRouter's 402: "To increase, visit …/keys/<64 hex> and adjust the
+ *  key's daily limit"), and the text goes to the log and onto failed tasks.
+ *  The link is kept up to `/keys`, the provider's key page, without the key. */
+const KEY_LINK = /(https?:\/\/[^\s"'<>\\]*?\/keys)\/[^\s"'<>\\)]+/gi;
+export function withoutKeyLinks(text) {
+    return typeof text === 'string' ? text.replace(KEY_LINK, '$1') : text;
+}
+
 /** The credentials a request carries, read from its headers. */
 export function secretsOf(headers) {
     const out = [];
