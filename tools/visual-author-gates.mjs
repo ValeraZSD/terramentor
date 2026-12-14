@@ -492,6 +492,19 @@ check('a ball that falls past a label and on is not sent back either',
 // Sweeping from far above to far below, it crosses the caption for a moment only.
 check('a line that only sweeps past a label on its way is not sent back',
     layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" values="0 -200;0 200" dur="8s" repeatCount="indefinite"/><line x1="0" y1="120" x2="360" y2="120" stroke="#111111"/></g>${label(20, 126, 'passed over')}`)).length === 0);
+// A plot clips its lines to the axes' box; the caption under it is outside the clip.
+const clipped = (clip, body) => plain(`<defs><clipPath id="plot">${clip}</clipPath></defs><g clip-path="url(#plot)">${body}</g>${label(18, 228, 'slope = 2, the derivative')}`);
+const longLine = '<line x1="-5" y1="260" x2="360" y2="20" stroke="#dc2626" stroke-width="2"/>';
+check('a line clipped to the plot does not touch a caption outside the clip',
+    layoutProblems(clipped('<rect x="40" y="20" width="300" height="180"/>', longLine)).length === 0);
+check('…but where the clip still shows it, it does',
+    layoutProblems(clipped('<rect x="0" y="0" width="360" height="240"/>', longLine)).length === 1);
+check('…and a clip it cannot read as a box leaves the line out rather than guess',
+    layoutProblems(clipped('<circle cx="180" cy="110" r="90"/>', longLine)).length === 0);
+// The clip lives in the clipped group's units (moved down 40, so it covers the
+// caption), not in the line's own (moved back up): here the caption is crossed.
+check('a clip is placed in the units of the group it clips, not of the line inside',
+    layoutProblems(plain(`<defs><clipPath id="plot"><rect x="40" y="20" width="300" height="180"/></clipPath></defs><g transform="translate(0 40)"><g clip-path="url(#plot)">${longLine.replace('/>', ' transform="translate(0 -40)"/>')}</g></g>${label(18, 228, 'slope = 2, the derivative')}`)).length === 1);
 check('a line that pauses on a label only for a blink (3% of the loop) is not sent back',
     layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" values="0 -200;0 0;0 0;0 200" keyTimes="0;0.45;0.48;1" dur="9s" repeatCount="indefinite"/><line x1="0" y1="120" x2="360" y2="120" stroke="#111111"/></g>${label(20, 126, 'paused on')}`)).length === 0);
 const held = layoutProblems(plain(`<line x1="40" y1="200" x2="40" y2="200" stroke="#111111" stroke-width="2"><animate attributeName="x2" values="40;300;300" keyTimes="0;0.3;1" dur="6s" repeatCount="indefinite"/></line>${label(200, 206, 'reached')}`));

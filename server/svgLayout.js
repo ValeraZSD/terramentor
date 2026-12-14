@@ -24,6 +24,8 @@
  *    whose `d` morphs, or a transform it cannot read is skipped;
  *  - a label and a stroke collide only while BOTH are visible: opacity,
  *    visibility and display animations (and `set`) are sampled over the loop;
+ *  - a stroke under a clip-path counts only inside the clip's rectangle; a
+ *    clip that is not one plain rectangle leaves the stroke out;
  *  - fills are never strokes, so a tinted region under a label is fine;
  *  - a label under a rotation, skew or a size it cannot read is skipped.
  *
@@ -425,6 +427,7 @@ function dyUnits(dy, size) {
 
 function strokesOf(svg, rules, times) {
     const out = [];
+    const byId = new Map(flat(svg).filter(n => n.attrs.id).map(n => [n.attrs.id, n]));
     for (const node of flat(svg)) {
         if (!/^(line|polyline|polygon|path|rect|circle|ellipse)$/.test(node.name)) continue;
         const stroke = inherited(node, rules, 'stroke');
@@ -433,9 +436,11 @@ function strokesOf(svg, rules, times) {
         const dashed = !!inherited(node, rules, 'stroke-dasharray') && inherited(node, rules, 'stroke-dasharray') !== 'none';
         // A path with curves or arcs is sampled, so its points are not corners.
         const curved = node.name === 'path' && /[QqTtCcSsAa]/.test(String(node.attrs.d || ''));
+        const clip = clipBox(node, rules, byId);
+        if (clip === SKIP) continue;
         const m = staticMatrix(node, rules);
         if (m) {
-            for (const pts of placed(localParts(node, node.attrs), m)) out.push({ node, dashed, curved, pts });
+            for (const pts of placed(localParts(node, node.attrs), m)) out.push({ node, dashed, curved, clip, pts });
             continue;
         }
         // A moving stroke: where it is at each sample of the loop.
@@ -451,9 +456,40 @@ function strokesOf(svg, rules, times) {
             }
             frames.push(placed(localParts(node, attrs), mt));
         }
-        if (frames.length === times.length && frames.some(f => f.length)) out.push({ node, dashed, curved, moving: true, frames });
+        if (frames.length === times.length && frames.some(f => f.length)) out.push({ node, dashed, curved, clip, moving: true, frames });
     }
     return out;
+}
+
+const SKIP = Symbol('skip');
+
+/**
+ * The box a stroke's clip paths leave visible, in frame units: null when
+ * nothing clips it, SKIP when a clip is not one plain rectangle on a still,
+ * unrotated group (a circle, a path, bounding-box units), so the stroke is
+ * left out rather than guessed.
+ */
+function clipBox(node, rules, byId) {
+    let box = null;
+    for (let n = node; n && n.name !== '#root'; n = n.parent) {
+        const ref = ownProps(n, rules)['clip-path'];
+        if (ref === undefined || ref === 'none') continue;
+        const id = /^\s*url\(\s*['"]?#([^'")\s]+)['"]?\s*\)\s*$/.exec(String(ref))?.[1];
+        const el = id && byId.get(id);
+        if (!el || el.name !== 'clipPath' || el.attrs.clipPathUnits === 'objectBoundingBox' || el.attrs.transform) return SKIP;
+        const kids = el.children.filter(c => !/^(title|desc)$/.test(c.name));
+        if (kids.length !== 1 || kids[0].name !== 'rect' || kids[0].attrs.transform) return SKIP;
+        // The clip sits in the units of the element that names it, its own transform included.
+        const m = staticMatrix(n, rules);
+        if (!m || Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6) return SKIP;
+        const a = kids[0].attrs;
+        const p = apply(m, num(a.x, 0), num(a.y, 0));
+        const q = apply(m, num(a.x, 0) + num(a.width, 0), num(a.y, 0) + num(a.height, 0));
+        if (!finite(p) || !finite(q)) return SKIP;
+        const here = [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])];
+        box = box ? [Math.max(box[0], here[0]), Math.max(box[1], here[1]), Math.min(box[2], here[2]), Math.min(box[3], here[3])] : here;
+    }
+    return box;
 }
 
 /** An element's outline as polylines in its own units. */
@@ -674,8 +710,16 @@ function stillness(frames) {
     return frames.map((f, i) => i > 0 && same(f, frames[i - 1]));
 }
 
-/** The first piece of any polyline that touches the box: `{ pts, k }`, or null. */
-function touchIn(runs, box) {
+/**
+ * The first piece of any polyline that touches the box: `{ pts, k }`, or null.
+ * With a clip box, only the part of the line inside it is drawn: the line
+ * touches the label where it meets the box and the clip together.
+ */
+function touchIn(runs, box, clip = null) {
+    if (clip) {
+        box = [Math.max(box[0], clip[0]), Math.max(box[1], clip[1]), Math.min(box[2], clip[2]), Math.min(box[3], clip[3])];
+        if (!(box[0] <= box[2] && box[1] <= box[3])) return null;
+    }
     for (const pts of runs) {
         for (let k = 0; k + 1 < pts.length; k++) if (segmentHitsBox(pts[k], pts[k + 1], box)) return { pts, k };
     }
@@ -738,13 +782,13 @@ function problemsIn(source) {
             let hits, other;
             if (s.moving) {
                 // Where it touches at each moment; the first touch names it.
-                const at = times.map((_, i) => (both[i] && s.still[i] ? touchIn(s.frames[i], box) : null));
+                const at = times.map((_, i) => (both[i] && s.still[i] ? touchIn(s.frames[i], box, s.clip) : null));
                 hits = at.map(Boolean);
                 if (hits.filter(Boolean).length < MOVING_HITS) continue;
                 const i = hits.indexOf(true);
                 other = `${describeStroke({ ...s, pts: at[i].pts }, at[i].k).replace(/^(a|the) /, '$1 moving ')} (where it rests at ${times[i].toFixed(1)} s)`;
             } else {
-                const touch = touchIn([s.pts], box);
+                const touch = touchIn([s.pts], box, s.clip);
                 if (!touch) continue;
                 hits = both;
                 other = describeStroke(s, touch.k);
