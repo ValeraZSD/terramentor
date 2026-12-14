@@ -199,7 +199,8 @@ media. Nothing reports back to this project. What leaves the machine is what a l
 answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
-switches in Settings → AI & Models). [SECURITY.md](SECURITY.md) lists every outbound connection.
+switches in Settings → AI & Models), and the search terms the assistant writes when an answer
+needs something looked up (on in a new library, one switch in Settings → Web & research). [SECURITY.md](SECURITY.md) lists every outbound connection.
 
 ## Accessibility
 

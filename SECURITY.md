@@ -125,8 +125,10 @@ different cases, covered with the other limits under "What is NOT protected".
     nothing about you or your library.
   - **(d) The update check** described below, which is **off by default**, and the update
     download, which happens only when you press the update button.
-  - **(e) Web search for an ANSWER**, described under "Web search for answers", which is also
-    **off by default**.
+  - **(e) Web search for an ANSWER**, described under "Web search for answers", which is **on
+    in a new library**, whatever model or provider it uses (Settings → Web & research → "Let
+    answers use the web"). A library made by an earlier version keeps the setting it had: off,
+    unless you had turned it on.
   - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
@@ -1062,12 +1064,19 @@ on the program, or named with `--open <file>` opens in the app's window on the c
 
 ## Web search for answers
 
-The assistant can look something up while answering. It is the only thing in the
-app that sends **what you typed** rather than a title the app already holds, so it ships off
-and is described here in the same detail as the update check.
+The assistant can look something up while answering. It is the only thing in the app whose
+search terms are written from **what you typed** rather than from a title the app already
+holds, so it is described here in the same detail as the update check, and it is said where
+you set it up and under every message box while it is on.
 
-- **It ships off.** Settings → Web & research → "Let answers use the web" is one switch, and it
-  starts off. Off, no code path here opens a socket.
+- **On in a new library, one switch to turn off.** Settings → Web & research → "Let answers
+  use the web" is one switch. A library this version creates starts with it on, for every
+  model and provider: a local model and a hosted one search the same way. A library made by an
+  earlier version keeps what it had, which is off unless you turned it on, so an update
+  switches nothing on (`server/database.js` writes `off` for such a library the first time it
+  opens it, and `tools/ai-tools-gates.mjs` boots both kinds). The welcome screen says it under
+  the model step, and the Settings switch says what is sent. Off, no code path here opens a
+  socket.
 - **Who decides, once it is on.** The model does, for each question: it is asked whether
   answering needs anything looked up, and most of the time the answer is no. The switch is
   the permission; the model chooses the occasion. Each chat says under its message box

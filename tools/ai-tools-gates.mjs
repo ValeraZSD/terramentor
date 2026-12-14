@@ -39,11 +39,43 @@
  * Deterministic: a scratch database, no model, no network.
  */
 
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { httpLayer, readServerFiles } from './lib/serverSource.mjs';
+
+// A CHILD: one start of the code under test on the library folder it is given
+// (section 2, "a new library answers with the web"). `--boot <dir> <value>`
+// starts it and then stores that value (`absent` takes the row away, the shape
+// a library an older build made is in); `--boot <dir>` starts it and reports
+// the stored value and, for each provider path a chat turn can take, whether
+// the turn carries the web lookup. A message of '' makes no model call.
+if (process.argv[2] === '--boot') {
+    const [dir, seed] = process.argv.slice(3);
+    process.env.DB_PATH = join(dir, 'lib.db');
+    process.env.VAULT_ROOT = join(dir, 'vault');
+    const { default: cdb } = await import('../server/database.js');
+    const put = (k, v) => cdb.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+    if (seed === 'absent') cdb.prepare("DELETE FROM settings WHERE key = 'ai_web_search'").run();
+    else if (seed) put('ai_web_search', seed);
+    const stored = cdb.prepare("SELECT value FROM settings WHERE key = 'ai_web_search'").get()?.value ?? null;
+    const paths = {};
+    if (!seed) {
+        const { buildSourceContext } = await import('../server/chatTurn.js');
+        const { hasWebTool: carriesWeb } = await import('../server/aiTools.js');
+        // Ollama keeps the text protocol; an OpenAI-compatible endpoint tries
+        // native tools and falls back to the text protocol when it refuses them.
+        for (const [path, provider, native] of [['ollama', 'ollama', false], ['openai native', 'openai', true], ['openai text', 'openai', false]]) {
+            put('ai_provider', provider);
+            paths[path] = carriesWeb((await buildSourceContext(null, null, '', { native })).tools);
+        }
+    }
+    console.log(JSON.stringify({ stored, paths }));
+    process.exit(0);
+}
 
 const scratch = mkdtempSync(join(tmpdir(), 'ai-tools-gates-'));
 // In-process, before any import reaches database.js: a shell `DB_PATH=` prefix
@@ -220,6 +252,38 @@ for (const legacy of ['auto', 'ask', 'true', 'false', 'yes please', '']) {
     check(`a value that is not "on" is off (${legacy || 'empty'})`, !webSearchEnabled());
 }
 setSetting('ai_web_search', 'off');
+
+// THE DEFAULT. A library the code under test creates answers with the web,
+// whichever provider path its turns take; a library an older build made keeps
+// what it had, and no row there read as off, so an upgrade switches nothing on.
+// A learner's own choice survives every later start. Each line is real starts
+// of server/database.js on its own folder, in a child process.
+section('a new library answers with the web; an older one keeps what it had');
+{
+    const self = fileURLToPath(import.meta.url);
+    const boot = (dir, seed) => {
+        mkdirSync(dir, { recursive: true });
+        const r = spawnSync(process.execPath, [self, '--boot', dir, ...(seed ? [seed] : [])], { encoding: 'utf8', timeout: 120000 });
+        try { return JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch { return { error: String(r.stderr || r.stdout).slice(-600) }; }
+    };
+    const all = (paths, want) => ['ollama', 'openai native', 'openai text'].every(p => paths?.[p] === want);
+    const fresh = boot(join(scratch, 'lib-new'));
+    check('a new library stores on', fresh.stored === 'on', JSON.stringify(fresh));
+    check('and every provider path carries the web lookup (Ollama, OpenAI-compatible native and text)', all(fresh.paths, true), JSON.stringify(fresh.paths));
+    const again = boot(join(scratch, 'lib-new'));
+    check('its next start keeps it on', again.stored === 'on', JSON.stringify(again));
+    boot(join(scratch, 'lib-new'), 'off');
+    const turnedOff = boot(join(scratch, 'lib-new'));
+    check('a new library the learner turned off stays off', turnedOff.stored === 'off' && all(turnedOff.paths, false), JSON.stringify(turnedOff));
+    boot(join(scratch, 'lib-old'), 'absent');
+    const old = boot(join(scratch, 'lib-old'));
+    check('an older library with no stored value is given off', old.stored === 'off', JSON.stringify(old));
+    check('and no provider path carries the web lookup', all(old.paths, false), JSON.stringify(old.paths));
+    boot(join(scratch, 'lib-old-on'), 'absent');
+    boot(join(scratch, 'lib-old-on'), 'on');
+    const oldOn = boot(join(scratch, 'lib-old-on'));
+    check('an older library the learner turned on stays on', oldOn.stored === 'on' && all(oldOn.paths, true), JSON.stringify(oldOn));
+}
 
 // The migration itself, on the five shapes the column can hold. Blanket
 // permission carries over; a per-question permission that defaulted to NO does

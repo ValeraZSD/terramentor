@@ -38,9 +38,9 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     const [searchKeyStatus, setSearchKeyStatus] = useState<Record<SearchProvider, { state: 'none' | 'unknown' | 'checking' | 'ok' | 'failed'; detail?: string }>>(
         { tavily: { state: 'none' }, brave: { state: 'none' }, jina: { state: 'none' } },
     );
-    // Whether an ANSWER may reach the web, and who decides each time. Off by
-    // default and always droppable per question — the only thing in the app
-    // that sends what the learner typed.
+    // Whether an ANSWER may reach the web. On in a new library, kept as it was
+    // in one an older build made (server/database.js); the model decides per
+    // question whether to search, and each answer shows what it searched for.
     const [webSearch, setWebSearch] = useState(false);
     const searxngInputRef = useRef<HTMLInputElement>(null);
     const searxngSkipBlurRef = useRef(false);
@@ -204,10 +204,10 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         <>
             {/* ANSWERING WITH THE WEB — the switch and the engine it
                 searches, in one section, so no cross-reference between
-                peers is needed. Off until asked for, because a typed
-                question is a far more personal thing to hand a search
-                engine than a topic title (see SECURITY.md's
-                packet-capture claim). */}
+                peers is needed. The text under the switch says what
+                leaves the machine while it is on, because search terms
+                written from a typed question are more personal than a
+                topic title (SECURITY.md, "Web search for answers"). */}
             <section className={active ? 'mb-8' : 'hidden'}>
                 <SectionHeader title={tr("Answering with the web")} icon={Globe} />
                 <Panel flush className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -234,7 +234,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         </div>
                         {/* Under the switch it is about, folded: read once. */}
                         <Explain summary={tr("What is sent")} className="mt-3">
-                            {tr("This is the one feature that sends anything you typed, so it ships off. With it on, what goes out is the search terms the assistant writes — not your question verbatim — and every answer ends with the ones it used.")}
+                            {tr("With it on, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub, plus any engine under Advanced search, and it opens the pages it picks. The terms can carry words from your question, and every answer lists the ones it used. Off, nothing is sent to a search engine.")}
                         </Explain>
                     </div>
                     {/* ADVANCED SEARCH: a self-hosted engine and paid keys.
