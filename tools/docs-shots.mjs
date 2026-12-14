@@ -58,7 +58,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -793,7 +793,8 @@ async function filmAnimation(page, file, fps, quality) {
     const ANIMATED = `[...document.querySelectorAll('svg')].filter((s) => s.pauseAnimations && s.querySelector('animate, animateMotion, animateTransform'))`;
     const durations = await page.evaluate(`${ANIMATED}.flatMap((s) => [...s.querySelectorAll('animate, animateMotion, animateTransform')]).map((a) => { try { return a.getSimpleDuration(); } catch { return 0; } }).filter((d) => d > 0)`);
     if (!durations.length) throw new Error(`${basename(file)} is marked animated, but its screen has no SVG animation with a duration`);
-    const uneven = durations.find((d) => Math.abs(d * fps - Math.round(d * fps)) > 1e-6);
+    // getSimpleDuration() is a float32, so 2.4 s at 25 fps reads back as 60.0000024 frames.
+    const uneven = durations.find((d) => Math.round(d * fps) < 1 || Math.abs(d * fps - Math.round(d * fps)) > 1e-3);
     if (uneven !== undefined) throw new Error(`${basename(file)}: an animation lasts ${uneven} s, which is no whole number of frames at ${fps} fps; choose a frame rate that divides it`);
     const n = durations.map((d) => Math.round(d * fps)).reduce((a, b) => (a / gcd(a, b)) * b);
     if (n > MAX_FILM * fps) throw new Error(`${basename(file)}: its animations loop together only after ${(n / fps).toFixed(1)} s, longer than the ${MAX_FILM} s a picture is filmed for`);
@@ -809,6 +810,7 @@ async function filmAnimation(page, file, fps, quality) {
     const same = async (a, b) => {
         if (a.equals(b)) return true;
         const [p, q] = await Promise.all([pixels(a), pixels(b)]);
+        if (p.length !== q.length) return false;
         let off = 0;
         for (let k = 0; k < p.length; k += 4) {
             if (Math.abs(p[k] - q[k]) > 24 || Math.abs(p[k + 1] - q[k + 1]) > 24 || Math.abs(p[k + 2] - q[k + 2]) > 24) off++;
@@ -824,11 +826,12 @@ async function filmAnimation(page, file, fps, quality) {
                 return 1;
             })()`);
             // With the clock paused a frame captures the same twice, so a pair that differs holds
-            // a capture caught mid-paint, and the frame is taken again.
+            // a capture caught mid-paint, and the frame is taken again. The later of a matching
+            // pair is kept: it cannot be older than the paint of this frame.
             let png = await page.png();
             for (let tries = 1; ; tries++) {
                 const again = await page.png();
-                if (await same(png, again)) break;
+                if (await same(png, again)) { png = again; break; }
                 if (tries === 4) throw new Error(`${basename(file)}: frame ${i} never captured the same twice`);
                 console.log(`${basename(file)}: frame ${i} captured differently twice, taken again`);
                 png = again;
@@ -841,7 +844,10 @@ async function filmAnimation(page, file, fps, quality) {
             '-c:v', 'libwebp_anim', '-lossless', '0', '-quality', String(quality), '-compression_level', '6', '-loop', '0', '-pix_fmt', 'yuv420p', 'film.webp'],
         { cwd: frames, stdio: ['ignore', 'inherit', 'inherit'], timeout: 10 * 60_000 });
         if (run.error || run.status !== 0) throw new Error(`${basename(file)}: ffmpeg failed to encode ${n} frames (${run.error?.message ?? (run.signal ? `killed by ${run.signal}` : `exit ${run.status}`)})`);
-        copyFileSync(encoded, file);
+        // Copied next to the picture, then renamed over it, so a copy cut short never replaces it.
+        const part = `${file}.part`;
+        copyFileSync(encoded, part);
+        renameSync(part, file);
         return n;
     } finally {
         removeScratch(frames);
