@@ -683,6 +683,18 @@ for (const tint of TINTS) {
     ok('a Strength shows about alike in light and dark (within 1.25x on the plain white page, 2.5x in any tint)', apart.length === 0,
         `${apart.length} apart, first: ${apart.slice(0, 3).join('; ')} (worst ${worst.toFixed(2)}x)`);
     ok('the strongest Strength shows at least 3 times what the weakest does, in both modes and widths', flat.length === 0, flat.slice(0, 3).join('; '));
+    // Alike is not enough: both modes hiding the drawing would pass the two
+    // above. On the plain white page the strongest stroke stands well off the
+    // page in both modes: in the column (1.025:1 in light before) and on a
+    // phone (1.025:1 before, against 1.40:1 in dark).
+    const faint = [];
+    for (const mode of ['light', 'dark']) {
+        for (const [where, veil, least] of [['narrow', narrowVeil, 0.3], ['column', laneVeil, 0.08]]) {
+            const high = shows(mode, '#ffffff', MAX_PATTERN_STRENGTH, veil);
+            if (high < least) faint.push(`${mode} ${where}: ${(1 + high).toFixed(3)}:1, under ${1 + least}:1`);
+        }
+    }
+    ok('at the strongest Strength the drawing shows plainly on the white page, in both modes and widths', faint.length === 0, faint.join('; '));
 }
 
 // A colour of the learner's own can be far lighter or darker than the page's
