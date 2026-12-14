@@ -767,16 +767,19 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      * hit, so a drawing whose own style takes the pointer back still plays.
      * Not on the stage's own scrollbar (under its client height), which drags
      * the drawing: Chromium sends no click from there, a browser that does
-     * must not start it. A click with no press before it (a screen reader's
-     * or a switch's activate) is asked of the drawing as it is now.
+     * must not start it. A click no pointer made (`detail` 0: a screen
+     * reader's, a switch's or a script's activate) has no press and no place,
+     * so it is asked of the drawing as it is now, wherever the page is
+     * scrolled, and a press left by a swipe that never clicked is not read.
      */
     const heldAtPress = useRef<boolean | null>(null);
     const notePress = () => { heldAtPress.current = held; };
     const playByPress = (e: ReactMouseEvent<HTMLDivElement>) => {
-        const pressedHeld = heldAtPress.current ?? held;
+        const byPointer = e.detail > 0;
+        const pressedHeld = byPointer ? heldAtPress.current ?? held : held;
         heldAtPress.current = null;
         const st = e.currentTarget;
-        if (!held || !pressedHeld || e.clientY - st.getBoundingClientRect().top - st.clientTop >= st.clientHeight) return;
+        if (!held || !pressedHeld || (byPointer && e.clientY - st.getBoundingClientRect().top - st.clientTop >= st.clientHeight)) return;
         playStill(st.parentElement?.matches(':hover') === true);
     };
     // The Play button's name, and the held stage's tooltip: the button takes

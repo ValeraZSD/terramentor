@@ -324,8 +324,12 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     const layered = /@layer [\w-]+ \{\s*([^{]+)\{\s*animation-play-state: paused !important;\s*\}\s*\}/.exec(pauseRule);
     check('…stated in a cascade layer as well, so it outranks a scene rule that is `!important` too, whatever its selector', !!layered && layered[1].trim() === pausedBy, `rule "${pauseRule}"`);
     check('…and focus, which was on the picture, is on that Play', window.document.activeElement === playButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    // The Play takes no pointer, so a press reaches the paused picture, and it plays on as
+    // that Play does. This click is a screen reader's activate (no pointer, `detail` 0),
+    // asked of the drawing as it is now; taps and the stage's own scrollbar are
+    // tools/plot-gesture-gates (they need layout, which jsdom has not).
     await click(running);
-    check('…a click that reaches the paused picture itself changes nothing (the Play covering it answers presses)', running.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true, `paused ${running.__paused}, play ${!!playButton()}`);
+    check('…a click no pointer made on the paused picture plays it on, as its Play does', running.__paused === false && !playButton(), `paused ${running.__paused}, play ${!!playButton()}`);
     await click(playButton());
     await settle(200);
     check('…and that rule lets go of the root and everything in it once Play runs it on', !!pausedBy && !running.matches(pausedBy) && !inner?.matches(pausedBy), `root ${!!pausedBy && running.matches(pausedBy)}`);

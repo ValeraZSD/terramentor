@@ -412,6 +412,14 @@ async function heldWideDrawing(browserPath) {
         await evaluate(`document.querySelector('.visual-block-stage').click()`); await sleep(500);
         s1 = await state();
         check('a click with no press before it (a screen reader\'s activate) plays the held drawing', !s1.held && !s1.play && s1.paused === false);
+        // ... and so does one on a drawing the page has scrolled up past the top of the view: such a click
+        // carries no place (clientY 0), so it is never taken for a press on the stage's own scrollbar.
+        s0 = await open();
+        const above = await evaluate(`(() => { document.body.style.paddingBottom = '4000px'; const st = document.querySelector('.visual-block-stage');
+            window.scrollTo(0, window.scrollY + st.getBoundingClientRect().bottom + 200); return Math.round(st.getBoundingClientRect().top); })()`);
+        await evaluate(`document.querySelector('.visual-block-stage').click()`); await sleep(500);
+        s1 = await state();
+        check(`... also with the page scrolled past it (stage top at ${above}px)`, above < -100 && !s1.held && s1.paused === false);
 
         // A drawing whose own inline style takes the pointer back (`!important` beats the
         // stylesheet): the tap lands on its part, not the stage, and still plays it, once.
