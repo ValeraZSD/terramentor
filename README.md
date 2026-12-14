@@ -97,7 +97,7 @@ flashcard.
 Being asked about what you just read makes it stick better than reading it again, and more so
 when each answer comes with why it is right or wrong; both have strong research records.
 
-![A lesson on total internal reflection with an animation of one ray refracting out of glass and one reflecting back.](docs/screenshots/study.webp)
+![A lesson on total internal reflection whose animation turns one ray in glass from refracting out into the air, through the critical angle of 41.8°, to total internal reflection at 60°.](docs/screenshots/study.webp)
 
 ### Prove
 

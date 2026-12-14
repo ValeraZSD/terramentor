@@ -176,6 +176,20 @@ const linked = new Set(DOCS.flatMap((rel) => [...read(rel).matchAll(/(?:^|[("'\s
     .map((m) => basename(m[1]))));
 const files = readdirSync(SHOTS).filter((f) => f !== 'manifest.json');
 const entries = new Map(manifest.shots.map((s) => [basename(s.file), s]));
+/** The frames of a WebP: its ANMF chunks, or 1 for a still. */
+function webpFrames(buf) {
+    if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WEBP') return 0;
+    let n = 0;
+    for (let at = 12; at + 8 <= buf.length;) {
+        const size = buf.readUInt32LE(at + 4);
+        if (buf.toString('latin1', at, at + 4) === 'ANMF') n++;
+        at += 8 + size + (size & 1);
+    }
+    return n || 1;
+}
+ok('a still WebP counts one frame and an animated one each of its frames',
+    webpFrames(Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBPVP8 '), Buffer.from([2, 0, 0, 0, 0, 0])])) === 1
+    && webpFrames(Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP'), ...[0, 1].map(() => Buffer.concat([Buffer.from('ANMF'), Buffer.from([2, 0, 0, 0, 0, 0])]))])) === 2);
 
 ok('docs-shots.mjs has states to check', STATES.size >= 5, [...STATES].join(', '));
 for (const f of files) ok(`${f} has an entry in manifest.json`, entries.has(f));
@@ -184,6 +198,9 @@ for (const [f, s] of entries) {
     ok(`${f} is shown somewhere in the docs`, linked.has(f));
     const screens = s.clip ? Object.entries(s.scenes ?? {}) : [[s.state, s.screen]];
     ok(`${f} names at least one screen`, screens.length > 0);
+    // A still re-shoot over a picture marked animated would freeze it without a word.
+    if (s.animated) ok(`${f} is marked animated and moves`, files.includes(f) && webpFrames(readFileSync(join(SHOTS, f))) > 1,
+        'film it again: node tools/docs-shots.mjs --library <dir> --only ' + basename(f).replace(/\.[^.]+$/, ''));
     for (const [state, screen] of screens) {
         const what = s.clip ? `${f}, scene "${state}"` : f;
         ok(`${what}: the state "${state}" is in docs-shots.mjs`, STATES.has(state));

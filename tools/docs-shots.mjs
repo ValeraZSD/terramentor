@@ -53,7 +53,7 @@
  * `--accept <name>` records them once it is re-filmed.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -420,8 +420,9 @@ export const STATES = {
             // clicked sees no ring there, so the picture shows none either.
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
             await new Promise((r) => setTimeout(r, 2500));
-            // An animation is shown at one fixed moment, the same in every run.
-            for (const svg of document.querySelectorAll('svg')) if (svg.pauseAnimations && svg.querySelector('animate, animateMotion, animateTransform')) { svg.pauseAnimations(); svg.setCurrentTime(2.3); }
+            // An animation is shown at one fixed moment, the same in every run:
+            // the library's \`study.at\` (seconds) picks the moment its lesson is about.
+            for (const svg of document.querySelectorAll('svg')) if (svg.pauseAnimations && svg.querySelector('animate, animateMotion, animateTransform')) { svg.pauseAnimations(); svg.setCurrentTime(${Number(cast.study.at ?? 2.3)}); }
             return 1;
         })()`);
         await sleep(600);
@@ -756,6 +757,37 @@ async function writeWebp(png, file, quality) {
     writeFileSync(file, await canvas.encode('webp', quality));
 }
 
+/**
+ * A picture marked `animated` is filmed: the screen's SVG animation clock is stepped one frame at
+ * a time over its own loop (its longest `dur`), so a busy machine films the same picture, and the
+ * frames become a looping WebP through ffmpeg built with libwebp (on PATH, or FFMPEG). Only a
+ * --library re-shoot films; the check against the app reads the screen's words, not its frames.
+ */
+async function filmAnimation(page, file, fps, quality) {
+    const ANIMATED = `[...document.querySelectorAll('svg')].filter((s) => s.pauseAnimations && s.querySelector('animate, animateMotion, animateTransform'))`;
+    const seconds = await page.evaluate(`Math.max(0, ...${ANIMATED}.flatMap((s) => [...s.querySelectorAll('animate, animateMotion, animateTransform')]).map((a) => { try { return a.getSimpleDuration(); } catch { return 0; } }))`);
+    if (!(seconds > 0)) throw new Error(`${basename(file)} is marked animated, but its screen has no SVG animation with a duration`);
+    const frames = mkdtempSync(join(tmpdir(), 'docs-shots-frames-'));
+    try {
+        const n = Math.round(seconds * fps);
+        for (let i = 0; i < n; i++) {
+            await page.evaluate(`(async () => {
+                for (const svg of ${ANIMATED}) svg.setCurrentTime(${i / fps});
+                for (let k = 0; k < 2; k++) await new Promise((r) => requestAnimationFrame(() => r()));
+                return 1;
+            })()`);
+            writeFileSync(join(frames, `f${String(i).padStart(4, '0')}.png`), await page.png());
+        }
+        const ffmpeg = process.env.FFMPEG || 'ffmpeg';
+        const run = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', String(fps), '-i', join(frames, 'f%04d.png'),
+            '-c:v', 'libwebp_anim', '-lossless', '0', '-quality', String(quality), '-compression_level', '6', '-loop', '0', '-pix_fmt', 'yuv420p', file], { stdio: 'inherit' });
+        if (run.error || run.status !== 0) throw new Error(`${basename(file)}: ffmpeg could not encode the frames (${run.error?.message ?? `exit ${run.status}`}); it needs libwebp, or set FFMPEG to one that has it`);
+        return n;
+    } finally {
+        removeScratch(frames);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The run.
 // ---------------------------------------------------------------------------
@@ -909,6 +941,11 @@ async function main() {
             const named = JSON.parse(readFileSync(join(dir, 'docs-shots.json'), 'utf8')).prepare;
             const prepare = named ? (await import(pathToFileURL(resolve(dir, named)).href)).default : null;
             await visit('library', scratch, stills, manifest.viewport, browserPath, async (entry, _state, page) => {
+                if (entry.shot.animated) {
+                    const n = await filmAnimation(page, join(out, basename(entry.shot.file)), entry.shot.animated.fps, manifest.webpQuality);
+                    console.log(`filmed ${entry.shot.file} (${n} frames)`);
+                    return;
+                }
                 // A crop keeps only the part the picture is about, so the README,
                 // which shrinks every picture to its column, shrinks it less.
                 const png = await page.png(entry.shot.crop?.selector, entry.shot.crop?.margin);
