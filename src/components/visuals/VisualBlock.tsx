@@ -727,10 +727,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         pausedRef.current = -1;
         // A first Play runs the scene from its start, so the stage shows its
         // start: a wide drawing swiped to its far end before Play would
-        // otherwise run off-screen at first. Played on after a pause, the view
-        // stays where the reader left it.
+        // otherwise run off-screen at first. At once, before it plays: a smooth
+        // scroll back would still be on its way while the opening runs. Played
+        // on after a pause, the view stays where the reader left it.
         const stage = containerRef.current;
-        if (!pausedHere && stage && scrolledFromStart(stage) !== 0) stage.scrollTo({ left: 0, behavior: motionReduced() ? 'auto' : 'smooth' });
+        if (!pausedHere && stage && scrolledFromStart(stage) !== 0) stage.scrollTo({ left: 0, behavior: 'instant' });
         play?.();
         setHeld(false);
         setPausedHere(null);
@@ -766,13 +767,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      * hit, so a drawing whose own style takes the pointer back still plays.
      * Not on the stage's own scrollbar (under its client height), which drags
      * the drawing: Chromium sends no click from there, a browser that does
-     * must not start it.
+     * must not start it. A click with no press before it (a screen reader's
+     * or a switch's activate) is asked of the drawing as it is now.
      */
-    const heldAtPress = useRef(false);
+    const heldAtPress = useRef<boolean | null>(null);
     const notePress = () => { heldAtPress.current = held; };
     const playByPress = (e: ReactMouseEvent<HTMLDivElement>) => {
-        const pressedHeld = heldAtPress.current;
-        heldAtPress.current = false;
+        const pressedHeld = heldAtPress.current ?? held;
+        heldAtPress.current = null;
         const st = e.currentTarget;
         if (!held || !pressedHeld || e.clientY - st.getBoundingClientRect().top - st.clientTop >= st.clientHeight) return;
         playStill(st.parentElement?.matches(':hover') === true);
@@ -1503,8 +1505,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 )}
                 {status === 'ok' && !held && playLeaving && <PlayLeaving lifted={playLeaving === 'lifted'} onDone={playGone} />}
                 {/* A drawing wider than the card says so: a phone shows no
-                    scrollbar until a finger moves it. Over the mark, so Play's
-                    disc never hides it; it takes no pointer either. */}
+                    scrollbar until a finger moves it. In the stage's bottom
+                    padding, under the drawing, and after the mark in the
+                    stack; it takes no pointer either. */}
                 <ScrollMeter stageRef={containerRef} on={status === 'ok'} />
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}

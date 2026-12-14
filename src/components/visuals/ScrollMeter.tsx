@@ -29,8 +29,15 @@ export default function ScrollMeter({ stageRef, on }: { stageRef: RefObject<HTML
     useLayoutEffect(() => {
         const st = stageRef.current;
         if (!st || !on) { setShare(0); return; }
+        // Measured when the stage or its drawing changes size; a scroll only
+        // moves the thumb, from the room measured then.
+        let room = 0;
+        const follow = () => {
+            at.current = room > 0 ? Math.min(1, Math.max(0, scrolledFromStart(st) / room)) : 0;
+            place();
+        };
         const read = () => {
-            const room = st.scrollWidth - st.clientWidth;
+            room = st.scrollWidth - st.clientWidth;
             const cs = getComputedStyle(st);
             const next = meterShare(st, (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0));
             setShare(next);
@@ -38,11 +45,10 @@ export default function ScrollMeter({ stageRef, on }: { stageRef: RefObject<HTML
             // swipe would otherwise flash in the same place (index.css).
             // An attribute, not a class: React writes the stage's classes.
             if ((next > 0) !== st.hasAttribute('data-meter')) st.toggleAttribute('data-meter', next > 0);
-            at.current = room > 0 ? Math.min(1, Math.max(0, scrolledFromStart(st) / room)) : 0;
-            place();
+            follow();
         };
         read();
-        st.addEventListener('scroll', read, { passive: true });
+        st.addEventListener('scroll', follow, { passive: true });
         // A drawing's width is its renderer's direct child's (renderAnimation
         // sizes its own stage in px), so the stage and those children are watched,
         // and a new drawing swapped in is watched in turn.
@@ -51,7 +57,7 @@ export default function ScrollMeter({ stageRef, on }: { stageRef: RefObject<HTML
         watch();
         const swaps = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { watch(); read(); });
         swaps?.observe(st, { childList: true });
-        return () => { st.removeEventListener('scroll', read); sizes?.disconnect(); swaps?.disconnect(); st.removeAttribute('data-meter'); };
+        return () => { st.removeEventListener('scroll', follow); sizes?.disconnect(); swaps?.disconnect(); st.removeAttribute('data-meter'); };
     }, [stageRef, on]);
     // The bar is new after a render that showed it: place its thumb at once.
     useLayoutEffect(place);

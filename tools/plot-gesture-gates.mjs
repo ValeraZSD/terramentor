@@ -398,10 +398,20 @@ async function heldWideDrawing(browserPath) {
         s0 = await open();
         await evaluate(`document.querySelector('.visual-block-stage').scrollLeft = 10000`); await sleep(200);
         const far = (await state()).left;
+        // Where the view is the moment Play has run (a listener above the app's own, so after it).
+        await evaluate(`(() => { const st = document.querySelector('.visual-block-stage'); document.addEventListener('click', () => { window.__leftAtPlay = Math.round(st.scrollLeft); }, { once: true }); return 1; })()`);
         await tap(s0.cx, s0.cy);
         await sleep(900);
         s1 = await state();
+        const atPlay = await evaluate('window.__leftAtPlay');
         check(`a first Play on a drawing swiped to its end shows its start (${far}px to ${s1.left}px)`, far >= 150 && s1.left === 0 && !s1.held && s1.paused === false);
+        check(`... at once, before the scene runs, not by a scroll still on its way (${atPlay}px as it starts)`, atPlay === 0);
+
+        // A click with no press before it (a screen reader's activate) plays the held drawing too.
+        s0 = await open();
+        await evaluate(`document.querySelector('.visual-block-stage').click()`); await sleep(500);
+        s1 = await state();
+        check('a click with no press before it (a screen reader\'s activate) plays the held drawing', !s1.held && !s1.play && s1.paused === false);
 
         // A drawing whose own inline style takes the pointer back (`!important` beats the
         // stylesheet): the tap lands on its part, not the stage, and still plays it, once.
