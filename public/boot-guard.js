@@ -25,9 +25,12 @@
 // The build id is stamped first in <head> (server/buildId.js), so it is
 // already there when this runs; a page without one is the dev server's, and
 // nothing is watched. Plain ES5 and a file, not
-// inline: the page's CSP allows only scripts from the origin. Its two strings
-// are the app's own translations, copied, because i18n has not loaded yet;
-// tools/window-start-gates.mjs keeps them equal to src/locales/*.json.
+// inline: the page's CSP allows only scripts from the origin. Its first two
+// strings are the app's own translations, copied, because i18n has not loaded
+// yet; tools/window-start-gates.mjs keeps them equal to src/locales/*.json.
+// The third (the courses and progress are safe) is the guard's own: no screen
+// of the app says it, so it has no locale key, and the gate asks for it in
+// every language the app has.
 (function () {
     'use strict';
     var KEY = 'terramentor:boot-repair';
@@ -36,26 +39,26 @@
     var PROBE_MS = 4000;
     var STEP_MS = 3000;
     var TEXT = {
-        "ar": ["تحتاج هذه الشاشة إلى إعادة تحميل", "إعادة التحميل"],
-        "de": ["Dieser Bildschirm braucht ein Neuladen", "Neu laden"],
-        "en": ["This screen needs a reload", "Reload"],
-        "es": ["Esta pantalla necesita recargarse", "Recargar"],
-        "fa": ["این صفحه نیاز به بارگذاری دوباره دارد", "بارگذاری مجدد"],
-        "fr": ["Cet écran doit être rechargé", "Recharger"],
-        "hi": ["इस स्क्रीन को रीलोड करना होगा", "रीलोड करें"],
-        "id": ["Layar ini perlu dimuat ulang", "Muat ulang"],
-        "it": ["Questa schermata richiede un ricaricamento", "Ricarica"],
-        "ja": ["この画面には再読み込みが必要です", "再読み込み"],
-        "ko": ["화면을 새로 고쳐야 해요", "새로고침"],
-        "nl": ["Dit scherm moet opnieuw geladen worden", "Herladen"],
-        "pl": ["Ten ekran wymaga odświeżenia", "Odśwież"],
-        "pt": ["Este ecrã precisa de ser recarregado", "Recarregar"],
-        "ru": ["Этот экран нужно перезагрузить", "Перезагрузить"],
-        "th": ["หน้าจอนี้ต้องโหลดใหม่", "โหลดใหม่"],
-        "tr": ["Bu ekranın yeniden yüklenmesi gerekiyor", "Yeniden yükle"],
-        "uk": ["Цей екран потребує перезавантаження", "Перезавантажити"],
-        "vi": ["Màn hình này cần được tải lại", "Tải lại"],
-        "zh": ["此屏幕需要重新加载", "重新加载"]
+        "ar": ["تحتاج هذه الشاشة إلى إعادة تحميل", "إعادة التحميل", "دوراتك وتقدّمك في أمان."],
+        "de": ["Dieser Bildschirm braucht ein Neuladen", "Neu laden", "Deine Kurse und dein Fortschritt sind sicher."],
+        "en": ["This screen needs a reload", "Reload", "Your courses and progress are safe."],
+        "es": ["Esta pantalla necesita recargarse", "Recargar", "Tus cursos y tu progreso están a salvo."],
+        "fa": ["این صفحه نیاز به بارگذاری دوباره دارد", "بارگذاری مجدد", "دوره‌ها و پیشرفت شما در امان هستند."],
+        "fr": ["Cet écran doit être rechargé", "Recharger", "Tes cours et ta progression sont en sécurité."],
+        "hi": ["इस स्क्रीन को रीलोड करना होगा", "रीलोड करें", "आपके कोर्स और प्रगति सुरक्षित हैं।"],
+        "id": ["Layar ini perlu dimuat ulang", "Muat ulang", "Kursus dan progres Anda aman."],
+        "it": ["Questa schermata richiede un ricaricamento", "Ricarica", "I tuoi corsi e i tuoi progressi sono al sicuro."],
+        "ja": ["この画面には再読み込みが必要です", "再読み込み", "コースと進捗はそのまま残っています。"],
+        "ko": ["화면을 새로 고쳐야 해요", "새로고침", "코스와 진행 기록은 안전하게 남아 있어요."],
+        "nl": ["Dit scherm moet opnieuw geladen worden", "Herladen", "Je cursussen en voortgang zijn veilig."],
+        "pl": ["Ten ekran wymaga odświeżenia", "Odśwież", "Twoje kursy i postępy są bezpieczne."],
+        "pt": ["Este ecrã precisa de ser recarregado", "Recarregar", "Os teus cursos e o teu progresso estão a salvo."],
+        "ru": ["Этот экран нужно перезагрузить", "Перезагрузить", "Ваши курсы и прогресс в сохранности."],
+        "th": ["หน้าจอนี้ต้องโหลดใหม่", "โหลดใหม่", "คอร์สและความคืบหน้าของคุณยังปลอดภัย"],
+        "tr": ["Bu ekranın yeniden yüklenmesi gerekiyor", "Yeniden yükle", "Kursların ve ilerlemen güvende."],
+        "uk": ["Цей екран потребує перезавантаження", "Перезавантажити", "Ваші курси й прогрес у безпеці."],
+        "vi": ["Màn hình này cần được tải lại", "Tải lại", "Các khóa học và tiến độ của bạn vẫn an toàn."],
+        "zh": ["此屏幕需要重新加载", "重新加载", "你的课程和进度都完好无损。"]
     };
 
     var meta = document.querySelector('meta[name="build-id"]');
@@ -181,7 +184,12 @@
         s.textAlign = 'center';
         var line = document.createElement('p');
         line.textContent = words[0];
-        line.style.margin = '0 0 1.25rem';
+        line.style.margin = '0 0 0.25rem';
+        // A blank window after an update reads as everything gone: say it is not.
+        var safe = document.createElement('p');
+        safe.textContent = words[2];
+        safe.style.margin = '0 0 1.25rem';
+        safe.style.fontSize = '1rem';
         var button = document.createElement('button');
         button.type = 'button';
         button.textContent = words[1];
@@ -229,6 +237,7 @@
             });
         });
         panel.appendChild(line);
+        panel.appendChild(safe);
         panel.appendChild(button);
         // A script that never loads holds the parser in <head>: there may be no body.
         (document.body || document.documentElement).appendChild(panel);

@@ -356,7 +356,12 @@ if (guardSource !== null) {
             return [f.replace('.json', ''), [j['This screen needs a reload'], j['Reload']]];
         }));
         const sorted = (o) => (o ? Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b))) : o);
-        check('...equal to the locale files, every language', sorted(parsed), sorted(want));
+        const copied = parsed && Object.fromEntries(Object.entries(parsed).map(([lang, words]) => [lang, words.slice(0, 2)]));
+        check('...equal to the locale files, every language', sorted(copied), sorted(want));
+        // A blank window after an update reads as everything lost; the panel
+        // says the courses and progress are safe, in every app language.
+        const missingSafe = Object.keys(want).filter((lang) => !(typeof parsed?.[lang]?.[2] === 'string' && parsed[lang][2].trim()));
+        check('...and says the courses and progress are safe in every one of them', missingSafe, []);
     }
 }
 
