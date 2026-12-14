@@ -238,10 +238,10 @@ or setting), a second check of what a suite already covers, and a browser for lo
 none (test the module itself). Add to an existing suite before starting a file.
 
 "Tests kept: none" is a normal answer. A fix in one of the areas above keeps its check, in an
-existing suite where one fits, unless a suite that stays already fails on its bug. A pull
-request that removes a check names the suite that still fails when that bug comes back, or says
-the check is dropped for good. The **Test growth** job in CI says when a pull request grows the
-gate suites by more than 150 net lines (added minus removed) or adds a gate file.
+existing suite where one fits, unless the types or a suite that stays already catch its bug. A
+pull request that removes a check names the suite that still fails when that bug comes back, or
+says the check is dropped for good. The **Test growth** job in CI says when a pull request grows
+the gate suites by more than 150 net lines (added minus removed) or adds a gate file.
 
 ### Type-checked server modules
 
