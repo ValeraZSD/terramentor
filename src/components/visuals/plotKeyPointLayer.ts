@@ -353,13 +353,14 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         return !was;
     };
 
-    const nearest = (clientX: number, clientY: number, radius: number): KeyPoint | null => {
+    const nearest = (clientX: number, clientY: number, radius: number, pins = false): KeyPoint | null => {
         const ctm = canvas.getScreenCTM();
         if (!ctm) return null;
         let best: KeyPoint | null = null, bestD = radius;
         // A pinned dot stays drawn where a crowd thins the others out, so a
-        // press there must reach it to let it go.
-        for (const { p, X, Y } of [...shown, ...pinSpots]) {
+        // press there must reach it to let it go (`pins`). A hover names only
+        // the points drawn.
+        for (const { p, X, Y } of pins ? [...shown, ...pinSpots] : shown) {
             const d = Math.hypot(ctm.a * X + ctm.c * Y + ctm.e - clientX, ctm.b * X + ctm.d * Y + ctm.f - clientY);
             if (d <= bestD) { best = p; bestD = d; }
         }
@@ -407,14 +408,14 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         if (!p || p.id !== e.pointerId || Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) return;
         if (e.pointerType === 'mouse') {
             // A click on the point the mouse names pins it; a drag was a pan.
-            const at = nearest(e.clientX, e.clientY, SNAP_MOUSE_PX);
+            const at = nearest(e.clientX, e.clientY, SNAP_MOUSE_PX, true);
             if (at) { togglePin(at); draw(); }
             return;
         }
         if (e.timeStamp - p.t > TAP_MS) return;
         // A tap shows the points and pins the one tapped, or lets it go.
         visible = true;
-        const at = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX);
+        const at = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX, true);
         active = at && togglePin(at) ? at : null;
         draw();
     };
@@ -452,7 +453,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         if (!h || e.target !== h || !keyboardFocused()) return;
         visible = true;
         draw();
-        if (reachable.length) announce(`${i18n.t('Arrow keys step through the marked points')}. ${i18n.t('Enter pins the point')}.`);
+        if (reachable.length) announce(i18n.t('Arrow keys step through the marked points. Enter pins the point.'));
     };
     // A re-render (a resize, a theme change) swaps this layer in under a
     // stage that keeps its focus, so no focusin comes: bind once it is placed.
