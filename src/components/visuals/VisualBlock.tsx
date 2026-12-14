@@ -23,6 +23,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { motionReduced } from '../../utils/accessibility';
 import { scrolledFromStart } from '../../utils/direction';
 import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
+import ScrollMeter from './ScrollMeter';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
 const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
@@ -1501,6 +1502,10 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     />
                 )}
                 {status === 'ok' && !held && playLeaving && <PlayLeaving lifted={playLeaving === 'lifted'} onDone={playGone} />}
+                {/* A drawing wider than the card says so: a phone shows no
+                    scrollbar until a finger moves it. Over the mark, so Play's
+                    disc never hides it; it takes no pointer either. */}
+                <ScrollMeter stageRef={containerRef} on={status === 'ok'} />
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
 

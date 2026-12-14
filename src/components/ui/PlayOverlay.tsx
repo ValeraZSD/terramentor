@@ -11,7 +11,7 @@ import { cx } from './vocabulary';
  * before it plays (VisualBlock `playByPress`). The mark: a play sign in a ring, drawn
  * in lines, the outline play of Apple's SF Symbols (`play.circle`), Material
  * Symbols (`play_circle`, outlined) and lucide (`CirclePlay`). The drawing
- * under it waits at 70% strength (index.css `.vb-held`), so the mark reads
+ * under it waits at 70% strength, 85% on dark paper (index.css `.vb-held`), so the mark reads
  * first and the picture is plainly not running yet. The same button comes
  * back when the reader pauses the drawing, and plays it on from there. A
  * labelled button rather than an icon alone for assistive tech (Polaris

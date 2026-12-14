@@ -1412,6 +1412,16 @@ pre:has(> .visual-block) {
   font-family: inherit;
 }
 
+/* A stage whose own scroll bar is drawn by the app (visuals/ScrollMeter, on a
+   phone or a Mac, where the browser's bar takes no room): the browser's overlay
+   bar would flash over it on every swipe. Only the bar goes; it still scrolls. */
+.visual-block-stage[data-meter] {
+  scrollbar-width: none;
+}
+.visual-block-stage[data-meter]::-webkit-scrollbar {
+  display: none;
+}
+
 .visual-block-stage svg {
   max-width: 100%;
 }
@@ -1494,9 +1504,16 @@ pre:has(> .visual-block) {
    light paper, darker on dark. Opacity alone, no filter: a sketch's frame and
    an SVG's own backdrop are painted in the paper's colour (palette.ts), and a
    filter takes that backdrop along, a faint box on a tinted theme (the
-   settings sample's `.vk-sample.vk-muted > iframe` below). */
+   settings sample's `.vk-sample.vk-muted > iframe` below). On dark paper at
+   85%: a dark theme's lines start nearer the paper, and 70% took its teal
+   line to 2.25:1 (2.75:1 at 85%), too faint to read the drawing by. A
+   variable, so the higher-contrast and forced-colours rules below still
+   outrank it by selector in either theme. */
 .visual-block-stage.vb-held > * {
-  opacity: 0.7;
+  opacity: var(--vb-held-strength, 0.7);
+}
+.dark .visual-block-stage {
+  --vb-held-strength: 0.85;
 }
 /* Held, no part of the drawing takes a pointer (its Play mark takes none
    either, ui/PlayOverlay): a tap reaches the stage, which plays it, and a
