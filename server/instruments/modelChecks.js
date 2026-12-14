@@ -15,13 +15,20 @@
 //      guess rate allows (an exact one-sided binomial test at 1%) means the
 //      item can be answered without the skill, or the alt gives it away; the
 //      test reads only the answers given, and more items with no readable
-//      answer than the allowance fail the check (the test was not done). A
-//      session's verifier reads 12 briefs and flags any that is ambiguous or
-//      cannot be done.
-//   6. Rubric calibration, for sessions. The harness splits the rubric's
-//      anchors by seed into examples the grader is shown and anchors it is
-//      scored on. A model of another family than the builder's writes cross
-//      anchors at levels the harness states. Two graders, one of each family,
+//      answer than the allowance fail the check (the test was not done). The
+//      verifier also reads the alt text beside the picture and flags one, or
+//      a question, that contradicts it. A session's verifier reads 12 briefs
+//      and flags any that is ambiguous, cannot be done or contradicts itself.
+//   6. Rubric calibration, for sessions. First a model of another family
+//      than the builder's reads the rubric against one brief and flags a
+//      level that contradicts the task or another level, two levels that say
+//      the same, a level that rewards something other than the skill, or a
+//      task that gives the skill away (flagged in two fresh calls to count).
+//      The harness splits the rubric's anchors by seed into examples the
+//      grader is shown and anchors it is scored on. The other family writes
+//      20 cross anchors at levels the harness states and grades them itself:
+//      a level it does not read back as asked is a writing slip and is left
+//      out, and too few left fail the check. Two graders, one of each family,
 //      score every held-out and cross anchor; neither is scored on anchors its
 //      own family wrote: the builder's family on the cross anchors, the other
 //      family on the builder's held-out ones, each on at least 30 criterion
@@ -74,11 +81,24 @@ export const MODEL_CHECK = Object.freeze({
     blindP: 0.01,
     // Check 6.
     scores: 30,
-    crossMin: 10,
+    // Cross anchors per check: with ten, the lower bound of a good rubric
+    // swung by 0.2 between runs of the same instrument (trial, 10 Dec 2026).
+    crossMin: 20,
+    // The share of written levels the writer's family is counted on reading
+    // back (it read about three in four on a good rubric): fewer criteria get
+    // more answers, so `scores` confirmed levels stay within reach.
+    crossConfirmShare: 0.6,
+    // Bumped when checks 5 and 6 change what they ask: an earlier report is
+    // not reused under new rules.
+    rules: 2,
     kappa: 0.7,
     kappaLower: 0.55,
     agreement: 0.6,
-    retest: 0.9,
+    // A grader asked twice about the same answer: on a good rubric Sonnet
+    // 5.5 gave the same level 363 times in 400 (0.91; trial, 14 Dec 2026), so
+    // a bar of 0.9 failed good rubrics about half the time. A grader whose
+    // levels blur (one in four changed) stays far below.
+    retest: 0.85,
     bootstrapDraws: 2000,
     // Below the proof bar: under this share of the scale on average, and no
     // criterion at its top level.
@@ -221,9 +241,11 @@ const numberIn = (text) => {
 
 // ---- what the verifier sees -----------------------------------------------------------------
 
-/** The item as text, the way the learner meets it: no key, no alt (unless
- *  blind). With the picture it adds the grading tolerance, which the learner
- *  is shown only after answering. */
+/** The item as text, the way the learner meets it: no key. With the picture
+ *  it adds the grading tolerance, which the learner is shown only after
+ *  answering, and the alt text, which a learner on a screen reader meets
+ *  instead of the picture: the verifier flags one that contradicts it. Blind,
+ *  the alt stands in for the picture. */
 export function itemView(manifest, item, { blind = false } = {}) {
     const input = item.input || {};
     const lines = [`Question: ${item.prompt}`];
@@ -242,6 +264,7 @@ export function itemView(manifest, item, { blind = false } = {}) {
         lines.push('Type a short answer.');
     }
     if (blind) lines.push('', `The picture is not shown. Its description for people who cannot see it: ${item.alt ?? '(none)'}`);
+    else if (item.alt) lines.push('', `The picture's description for people who cannot see it: ${item.alt}`);
     return lines.join('\n');
 }
 
@@ -458,13 +481,15 @@ export function crossTargets(criteria, count, baseSeed) {
     return Array.from({ length: count }, (_, i) => Object.fromEntries(criteria.map((c, k) => [c.name, columns[k][i]])));
 }
 
-/** Pairs for kappa: each criterion its own scale. */
-const pairsOf = (criteria, rows) => rows.flatMap(({ a, b }) => criteria.map((c) => ({ a: a[c.name], b: b[c.name], levels: c.levels.length, scale: c.name })));
+/** Pairs for kappa: each criterion its own scale. A level left out of `a`
+ *  (a cross anchor's level its writer's family did not confirm) is no pair. */
+const pairsOf = (criteria, rows) => rows.flatMap(({ a, b }) => criteria.filter((c) => a[c.name] !== undefined).map((c) => ({ a: a[c.name], b: b[c.name], levels: c.levels.length, scale: c.name })));
 
 function kappaWithBound(criteria, rows, rng) {
-    const kappa = quadraticKappa(pairsOf(criteria, rows));
+    const pairs = pairsOf(criteria, rows);
+    const kappa = quadraticKappa(pairs);
     const lower = bootstrapQuantile(rows, (sample) => quadraticKappa(pairsOf(criteria, sample)), { rng, draws: MODEL_CHECK.bootstrapDraws, alpha: 0.025 });
-    return { kappa: round(kappa, 3), lower: round(lower, 3), answers: rows.length, scores: rows.length * criteria.length };
+    return { kappa: round(kappa, 3), lower: round(lower, 3), answers: rows.length, scores: pairs.length };
 }
 
 // Answers to another task: the first whose subject the skill, the rubric and
@@ -516,6 +541,36 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         return { findings, stats };
     }
     const rubricOf = { criteria, shown };
+
+    // One brief for the review, the cross anchors and the controls.
+    const [made] = await make(instrument, verifyPlan(manifest, `${free.baseSeed}:cross-brief`, 1));
+    const brief = made?.item ?? null;
+    if (!brief || made.error || made.findings?.length) {
+        findings.push(finding('brief', `The brief for the cross anchors could not be made${made && (made.error || made.findings?.length) ? `: ${unfitness(made)}` : '.'}`, made));
+        return { findings, stats };
+    }
+
+    // The rubric read against its task by the other family: flagged twice,
+    // in two fresh calls, it fails before any grading is paid for.
+    const readFlag = (v) => {
+        const flag = v && Object.hasOwn(v, 'flag') ? flagOf(v.flag) : undefined;
+        return flag === undefined ? null : { flag };
+    };
+    // The second reading sees the criteria in the other order, so it is a
+    // reading of its own, not the first call's echo.
+    const review = (order) => askUntil(() => callers.review(away, { brief, skill: manifest.skill, criteria: order }), readFlag);
+    const firstReview = await review(criteria);
+    const secondReview = firstReview?.flag ? await review([...criteria].reverse()) : null;
+    stats.review = { flagged: !!firstReview?.flag, again: secondReview ? !!secondReview.flag : null, reasons: [firstReview?.flag, secondReview?.flag].filter(Boolean) };
+    if (!firstReview || (firstReview.flag && !secondReview)) {
+        findings.push(finding('grader-reply', 'The second grader gave no readable answer on the rubric\'s review.'));
+        return { findings, stats };
+    }
+    if (firstReview.flag && secondReview.flag) {
+        findings.push(finding('rubric-review', `${sameFamilyOnly ? 'A reader of the builder\'s own family (no other is on the Checks job)' : 'A reader of another family than the builder\'s'} flagged the rubric against its task twice: ${secondReview.flag}`));
+        return { findings, stats };
+    }
+
     const readLevels = (v) => {
         const levels = v?.levels;
         if (!levels || typeof levels !== 'object') return null;
@@ -555,13 +610,7 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     }
 
     // Cross anchors from the other family, scored by the builder's family.
-    const [made] = await make(instrument, verifyPlan(manifest, `${free.baseSeed}:cross-brief`, 1));
-    const brief = made?.item ?? null;
-    if (!brief || made.error || made.findings?.length) {
-        findings.push(finding('brief', `The brief for the cross anchors could not be made${made && (made.error || made.findings?.length) ? `: ${unfitness(made)}` : '.'}`, made));
-        return { findings, stats };
-    }
-    const count = Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / C));
+    const count = Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / (C * MODEL_CHECK.crossConfirmShare)));
     const targets = crossTargets(criteria, count, free.baseSeed);
     // Held out from the grader: every answer its own, none a copy of an
     // example the grader is shown (compared without case or spacing).
@@ -580,17 +629,37 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     stats.cross = cross.length;
     let homeCross = null;
     if (home) {
+        // The writer's own family grades what it wrote: a level it does not
+        // read back as the one asked for is the writer's slip, not the
+        // rubric's, and is left out of the home grader's score. Too few
+        // confirmed levels mean the levels cannot be written to.
+        const awayCross = await gradeAll(away, cross);
+        if (unread('second', awayCross)) return { findings, stats };
+        const confirmed = cross.map((x, i) => Object.fromEntries(criteria.filter((c) => awayCross[i][c.name] === x.levels[c.name]).map((c) => [c.name, x.levels[c.name]])));
+        const kept = confirmed.reduce((s, l) => s + Object.keys(l).length, 0);
+        // Per level, reported only: a level the writer missed in one run is
+        // often its batch's slip (one call writes every answer). On a good
+        // rubric one level went 0 of 7 in one run and 7, 3 and 2 of 7 in three
+        // others (trial, 14 Dec 2026), so a level read back never is no finding.
+        const byLevel = criteria.map((c) => c.levels.map((_, lv) => ({
+            asked: cross.filter((x) => x.levels[c.name] === lv).length,
+            kept: confirmed.filter((l) => l[c.name] === lv).length,
+        })));
+        stats.crossConfirmed = { kept, of: cross.length * C, byLevel: Object.fromEntries(criteria.map((c, k) => [c.name, byLevel[k].map((b) => `${b.kept}/${b.asked}`)])) };
+        if (kept < MODEL_CHECK.scores) {
+            findings.push(finding('cross-confirmed', `Of the ${cross.length * C} criterion levels the second family wrote its cross anchors to, its own grader read ${kept} back as asked; calibration needs ${MODEL_CHECK.scores}. The levels do not tell answers apart clearly enough to write an answer to them.`));
+            return { findings, stats };
+        }
         homeCross = await gradeAll(home, cross);
         if (unread('builder-family', homeCross)) return { findings, stats };
-        stats.home = kappaWithBound(criteria, cross.map((x, i) => ({ a: x.levels, b: homeCross[i] })), rng);
+        stats.home = kappaWithBound(criteria, cross.map((x, i) => ({ a: confirmed[i], b: homeCross[i] })), rng);
         if (!(stats.home.kappa >= MODEL_CHECK.kappa) || !(stats.home.lower >= MODEL_CHECK.kappaLower)) {
             findings.push(finding('kappa', `A grader of the builder's family agrees with the cross anchors at a kappa of ${stats.home.kappa} (lower bound ${stats.home.lower}); the bar is ${MODEL_CHECK.kappa} with a lower bound of ${MODEL_CHECK.kappaLower}. The rubric reads differently to another family's writer.`));
             return { findings, stats };
         }
         // The two graders on every scored answer.
         const homeHeld = await gradeAll(home, heldOut);
-        const awayCross = await gradeAll(away, cross);
-        if (unread('builder-family', homeHeld) || unread('second', awayCross)) return { findings, stats };
+        if (unread('builder-family', homeHeld)) return { findings, stats };
         const both = [...heldOut.map((_, i) => ({ a: homeHeld[i], b: awayHeld[i] })), ...cross.map((_, i) => ({ a: homeCross[i], b: awayCross[i] }))];
         stats.agreement = round(quadraticKappa(pairsOf(criteria, both)), 3);
         if (!(stats.agreement >= MODEL_CHECK.agreement)) {
@@ -602,9 +671,10 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         stats.crossed = sameFamilyOnly ? 'one family' : 'no model of the builder\'s family on the Checks job';
     }
 
-    // The same grader twice, per criterion: answers it has scored, asked
-    // again in fresh calls.
-    const retestCount = Math.ceil(MODEL_CHECK.scores / C);
+    // The same grader twice, per criterion: every answer it has scored, asked
+    // again in fresh calls. On thirty scores a steady grader (19 in 20 the
+    // same) missed the 0.9 bar about one run in sixteen (trial, 14 Dec 2026);
+    // on all of them the share is measured, not drawn.
     const sameShare = (first, again) => {
         let same = 0;
         let total = 0;
@@ -613,11 +683,14 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         });
         return round(same / total, 3);
     };
-    const awayAgain = heldOut.slice(0, retestCount);
-    stats.retest = { away: sameShare(awayHeld, await gradeAll(away, awayAgain)) };
+    // A reply it could not read is the grader's failure, never an unsteady rubric.
+    const awayAgain = await gradeAll(away, heldOut);
+    if (unread('second', awayAgain)) return { findings, stats };
+    stats.retest = { away: sameShare(awayHeld, awayAgain) };
     if (home) {
-        const homeAgain = cross.slice(0, retestCount);
-        stats.retest.home = sameShare(homeCross, await gradeAll(home, homeAgain));
+        const homeAgain = await gradeAll(home, cross);
+        if (unread('builder-family', homeAgain)) return { findings, stats };
+        stats.retest.home = sameShare(homeCross, homeAgain);
     }
     const unsteady = Object.entries(stats.retest).filter(([, share]) => !(share >= MODEL_CHECK.retest));
     if (unsteady.length) {
@@ -682,7 +755,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
     const sameFamilyOnly = !(Array.isArray(chain) ? chain : []).some((s) => s?.model && !sameFamily(s.model, builderModel));
     const checkedBy = { verifier: whoIs(roles.verifier), home: whoIs(roles.home), away: whoIs(roles.away), sameFamily: sameFamilyOnly || roles.verifierSame };
     // A cached result stands for the same version checked through the same
-    // connections and models (`pins`: hashed, so a report holds no address).
+    // connections and models, under the same rules (`MODEL_CHECK.rules`) (`pins`: hashed, so a report holds no address).
     // It keeps the seed of the sample it was drawn from (`seed`; a report
     // from before that field has its run's own): the report's `baseSeed` is
     // this run's, and replaying it would draw another sample.
@@ -690,7 +763,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
         for (const r of cached) {
             if (r?.version !== free.version) continue;
             const c = r.checks?.find((x) => x.id === id);
-            if (c && !c.skipped && JSON.stringify(c.models) === JSON.stringify(models) && JSON.stringify(c.pins) === JSON.stringify(pins)) return { ...c, seed: c.seed ?? r.baseSeed, cached: true };
+            if (c && !c.skipped && c.rules === MODEL_CHECK.rules && JSON.stringify(c.models) === JSON.stringify(models) && JSON.stringify(c.pins) === JSON.stringify(pins)) return { ...c, seed: c.seed ?? r.baseSeed, cached: true };
         }
         return null;
     };
@@ -706,7 +779,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
             const r = kind === 'item'
                 ? await verifyItems(instrument, free, { verifier: roles.verifier, callers, render, drawn })
                 : await verifyBriefs(instrument, free, { verifier: roles.verifier, callers, make });
-            c5 = { id: 5, name: NAMES[5], passed: !r.findings.length, findings: r.findings, notes: r.notes ?? [], stats: r.stats, models: models5, pins: pins5, seed: free.baseSeed, sameFamily: !!roles.verifierSame };
+            c5 = { id: 5, name: NAMES[5], passed: !r.findings.length, findings: r.findings, notes: r.notes ?? [], stats: r.stats, models: models5, pins: pins5, seed: free.baseSeed, sameFamily: !!roles.verifierSame, rules: MODEL_CHECK.rules };
         }
     }
     let c6;
@@ -718,7 +791,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
         c6 = reuse(6, models6, pins6);
         if (!c6) {
             const r = await calibrate(instrument, free, { home: roles.home, away: roles.away, sameFamilyOnly, callers, make });
-            c6 = { id: 6, name: NAMES[6], passed: !r.findings.length, findings: r.findings, stats: r.stats, models: models6, pins: pins6, seed: free.baseSeed, sameFamily: sameFamilyOnly };
+            c6 = { id: 6, name: NAMES[6], passed: !r.findings.length, findings: r.findings, stats: r.stats, models: models6, pins: pins6, seed: free.baseSeed, sameFamily: sameFamilyOnly, rules: MODEL_CHECK.rules };
         }
     }
     return done(c5, c6, { checkedBy });
@@ -730,6 +803,7 @@ const VERIFY_SYSTEM = [
     'You check a practice item before a learner sees it. You see what the learner sees: the question, the picture and, for a choice, the options.',
     'Answer it as a careful learner would, from what is shown.',
     'If it cannot be answered from what is shown, if the question can be read two ways, or if no option is right, flag it and say why in one sentence.',
+    'Flag it too when the question or the picture\'s description states something the picture contradicts, or when the question promises a different allowance than the grading rule. A description that leaves things out is not a contradiction.',
     'For a number give the number alone; for a choice the option exactly as written; for true or false the word true or false.',
     'Reply with JSON only: {"answer": "...", "flag": null}, or {"answer": "...", "flag": "why"}.',
 ].join('\n');
@@ -743,7 +817,14 @@ const BLIND_SYSTEM = [
 
 const BRIEF_SYSTEM = [
     'You check a task before a learner is given it to practise a skill.',
-    'Flag it when a capable learner could not tell what to do, when it cannot be done well within its own constraints, or when it contradicts itself. Otherwise do not flag it.',
+    'Flag it when a capable learner could not tell what to do, when it cannot be done well within its own constraints, or when it contradicts itself, including two of its parts that state the same fact or number differently. Otherwise do not flag it.',
+    'Reply with JSON only: {"flag": null}, or {"flag": "why, in one sentence"}.',
+].join('\n');
+
+const REVIEW_SYSTEM = [
+    'You check a rubric before it grades learners\' answers to a task. You see the skill practised, the task and the rubric: criteria, each with levels numbered from 0, the lowest.',
+    'Flag it when a level contradicts the task\'s own instructions or constraints, or another level of the same criterion; when two levels of one criterion say nearly the same thing, so a grader could not tell them apart; when a level rewards something other than the skill practised (length, tone, confidence, polish, the rubric\'s own words); or when the task gives the skill itself away, telling the learner the very choice the skill is about, so an answer no longer shows it. Limits on length or form in the task are not a giveaway.',
+    'Otherwise do not flag it: wording you would improve is not a flag.',
     'Reply with JSON only: {"flag": null}, or {"flag": "why, in one sentence"}.',
 ].join('\n');
 
@@ -828,6 +909,12 @@ export function modelCallers({ signal, onUsage, onUnmetered } = {}) {
             const msgs = [{ role: 'system', content: BRIEF_SYSTEM }, { role: 'user', content: `Skill practised: ${skill}\n\n${briefText(brief)}` }];
             const m = meter(msgs, entry);
             return m.read(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.brief_check', pick: pin(entry), signal, temperature: 0, ...m.heard }));
+        },
+        async review(entry, { brief, skill, criteria }) {
+            const { streamResponse } = await import('../ai.js');
+            const msgs = [{ role: 'system', content: REVIEW_SYSTEM }, { role: 'user', content: `Skill practised: ${skill}\n\n${briefText(brief)}\n\nRubric:\n${rubricText(criteria)}` }];
+            const m = meter(msgs, entry);
+            return m.read(streamResponse(msgs, '', [], { job: 'checks', operation: 'verify', callId: 'instrument.rubric_review', pick: pin(entry), signal, temperature: 0, ...m.heard }));
         },
         async crossAnchors(entry, { brief, skill, criteria, targets }) {
             const { streamResponse } = await import('../ai.js');

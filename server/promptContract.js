@@ -178,6 +178,7 @@ export const CONTRACT = Object.freeze({
     'instrument.verify': row('UTILITY', 'instruments/modelChecks.js', 8192, { vision: true }),
     'instrument.verify_blind': row('UTILITY', 'instruments/modelChecks.js', 8192),
     'instrument.brief_check': row('UTILITY', 'instruments/modelChecks.js', 8192),
+    'instrument.rubric_review': row('UTILITY', 'instruments/modelChecks.js', 8192),
     'instrument.cross_anchors': row('UTILITY', 'instruments/modelChecks.js', 16384),
     'instrument.grade': row('UTILITY', 'instruments/modelChecks.js', 32768),
 

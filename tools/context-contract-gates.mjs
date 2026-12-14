@@ -406,6 +406,7 @@ const NOT_DRIVEN = {
     'instrument.verify': 'checks one item of an instrument from what a learner sees: no topic context',
     'instrument.verify_blind': 'the same item without its picture',
     'instrument.brief_check': 'reads one session brief: no topic context',
+    'instrument.rubric_review': 'reads a rubric against one brief: no topic context',
     'instrument.cross_anchors': 'writes answers to a brief at stated levels: no topic context',
     'instrument.grade': 'grades an answer against the rubric of an instrument: no topic context',
 };

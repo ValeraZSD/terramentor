@@ -190,6 +190,26 @@ console.log('\n--- the launcher\'s data-directory choice ---');
             exists: (p) => p.replace(/\\/g, '/') === noteAt, readFile: () => '/mnt/big/Library',
         }).why === 'argument');
     check('…by choosing no directory at all', checkout.dir, null);
+
+    // The login item and the updater's relaunch pin the library with
+    // `--data-dir`. A pointer's library on a drive that is unplugged comes back
+    // through that flag, where nothing checked it was there: the start made
+    // the folder and opened an empty library in it.
+    {
+        const host = { platform: process.platform, env: { LOCALAPPDATA: join(tmpdir(), 'tm-gate-la') }, home: join(tmpdir(), 'tm-gate-home') };
+        const perUser = userDataDir(host);
+        const lib = resolve(tmpdir(), 'tm-gate-unplugged', 'Library');
+        const pinned = (dir, { note = lib, there = false, packaged = true } = {}) => chooseDataDir({
+            ...host, appRoot: resolve(tmpdir(), 'tm-gate-app'), packaged, argDataDir: dir,
+            exists: () => there,
+            readFile: (p) => { if (!String(p).endsWith(LAST_LIBRARY)) throw new Error('ENOENT'); return `${note}\n`; },
+        });
+        ok('a pinned --data-dir that is gone, the library this copy last opened, stops the start', pinned(lib).missing === true);
+        ok('…but a --data-dir somewhere new is a new library, made as before', !pinned(resolve(tmpdir(), 'tm-gate-new')).missing);
+        ok('…and one that is there opens', !pinned(lib, { there: true }).missing);
+        ok('…and a checkout keeps its own rule (no note is read)', !pinned(lib, { packaged: false }).missing);
+        ok('…and the default folder itself, gone, is made again rather than refused', !pinned(perUser, { note: perUser }).missing);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -458,6 +478,27 @@ console.log('\n--- is that server ours? ---');
 
 // ---------------------------------------------------------------------------
 console.log('\n--- when the server stops itself ---');
+{
+    // A connection that never closes (an SSE stream a browser forgot) holds
+    // `server.close` forever; the deadline exits anyway, and the library is
+    // closed on that path as well as on the clean one.
+    let stopWithin = null;
+    try { ({ stopWithin } = await import('../server/shutdown.js')); } catch (e) { console.log(`  (server/shutdown.js: ${e.message})`); }
+    ok('the server\'s stop is a module a gate can drive', typeof stopWithin === 'function');
+    if (stopWithin) {
+        const stopped = (holds) => new Promise((resolveStop) => {
+            // The deadline is unref'd, as a stopping server's must be: this
+            // keeps the gate's own process alive until it has fired.
+            const keep = setInterval(() => { }, 1000);
+            const done = (calls) => { clearInterval(keep); resolveStop(calls); };
+            const calls = [];
+            const server = { closeAllConnections: () => calls.push('connections'), close: (cb) => { if (!holds) setImmediate(cb); } };
+            stopWithin(server, { closeDatabase: () => calls.push('library'), exit: (code) => { calls.push(`exit ${code}`); setTimeout(() => done(calls), 40); }, ms: 20 });
+        });
+        check('a connection that never closes: the deadline closes the library, then exits', await stopped(true), ['connections', 'library', 'exit 0']);
+        check('a clean close: the library closed and the process exited once, the deadline adding nothing', await stopped(false), ['connections', 'library', 'exit 0']);
+    }
+}
 {
     const t0 = 1_000_000;
     const base = { startedAt: t0, lastPing: 0, everConnected: false, lastBye: 0, keepRunning: false };

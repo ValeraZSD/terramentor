@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { loadSandbox } from './sandbox.js';
 import { parseSvg } from './svg.js';
-import { drawables, boundsOf, textBoundsOf, paints, textPaints, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
+import { drawables, boundsOf, textBoundsOf, paints, textPaints, measureClaims, pictureFacts, renderPng, breathe, scaleMarks } from './render.js';
 import { REFERENCE_PALETTES } from './palette.js';
 import { registerFont, fontCoverage } from './font.js';
 import { CHECK, EXPORTS, finding, validateItem, validateBrief, validateCode, itemSeedWords, servedOptions, canonicalJson, canonicalKnobs } from './contract.js';
@@ -229,6 +229,7 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
         if (m.tree && Array.isArray(v.claims) && v.claims.length) {
             const measured = await measureFitted(m.tree, v.claims, { range });
             entry.claims = v.claims.map((c, k) => ({ claim: c, ...measured[k] }));
+            if (v.claims.some((c) => c?.type === 'position')) entry.scaleMarks = scaleMarks(m.tree, v.claims, { widthPx: CHECK.claimWidthPx, margin: CHECK.margin });
         }
         if (i < CHECK.measureSeeds && (!measureChecked || facts.hasMeasure)) {
             const asked = [];

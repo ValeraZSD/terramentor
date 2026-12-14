@@ -106,6 +106,11 @@ export const CHECK = Object.freeze({
     // What a share or position is measured to on the claim canvas, as a share
     // of the numeric range (about a pixel and a half at claimWidthPx).
     claimFloorShare: 0.005,
+    // A scale mark (render.js scaleMarks): a shape no longer than this share
+    // of the picture's longer side, within the scale's half stroke plus this
+    // gap of the scale's line.
+    scaleMarkSize: 0.1,
+    scaleMarkGap: 0.03,
     guesserPass: 0.01,
     halfKnower: Object.freeze({ p: 0.5, pass: 0.05 }),
     strongKnower: Object.freeze({ p: 0.9, pass: 0.7 }),
@@ -114,6 +119,12 @@ export const CHECK = Object.freeze({
     leakP: 0.001,
     leakMin: 5,
     leakShare: 0.05,
+    // Hints: a number printed on at least this share of the seeds is a label
+    // of the layout (a scale's end, a stated rule); one printed less often
+    // varies with the item, and a varying number the grader would accept as
+    // the answer is a hint when it does so on hintMin seeds or more.
+    hintLabelShare: 0.1,
+    hintMin: 2,
     // A run stops early after this many calls hit a limit: the check has
     // failed, and every further call could take the whole deadline.
     limitErrorsStop: 5,
