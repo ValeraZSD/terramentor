@@ -125,6 +125,40 @@ html:not(.dark)[data-page-pattern] .page-canvas {
   --c-slate-500: var(--c-slate-600);
 }
 
+/* CARDS ON THE CANVAS ARE SOLID. A card that sits straight on the canvas (a
+   feed notice, the first-steps card) had a see-through tint, so a page
+   pattern or photo showed through it behind its text. Each fill below is the
+   colour that tint made over the plain canvas, mixed solid, so a page with no
+   pattern looks exactly as before and one with a pattern shows it only around
+   and between the cards. `page-pattern-gates` keeps those cards on these. */
+:root {
+  --canvas-rgb: var(--c-slate-100);
+}
+.dark {
+  --canvas-rgb: var(--c-slate-900);
+}
+.canvas-card-accent {
+  background-color: color-mix(in srgb, rgb(var(--accent-rgb)) 5%, rgb(var(--canvas-rgb)));
+}
+.canvas-card-amber {
+  background-color: color-mix(in srgb, theme('colors.amber.50') 60%, rgb(var(--canvas-rgb)));
+}
+.dark .canvas-card-amber {
+  background-color: color-mix(in srgb, theme('colors.amber.500') 5%, rgb(var(--canvas-rgb)));
+}
+.canvas-card-warn {
+  background-color: theme('colors.amber.50');
+}
+.dark .canvas-card-warn {
+  background-color: color-mix(in srgb, theme('colors.amber.900') 20%, rgb(var(--canvas-rgb)));
+}
+.canvas-card-notice {
+  background-color: rgb(var(--c-slate-50));
+}
+.dark .canvas-card-notice {
+  background-color: color-mix(in srgb, rgb(var(--c-slate-800)) 60%, rgb(var(--canvas-rgb)));
+}
+
 /* More contrast, a forced palette and paper get the plain page. */
 html[data-page-pattern][data-contrast="more"] .page-canvas {
   background-image: none;

@@ -619,6 +619,27 @@ ok('the veils are worked out for the muted shade the canvas shows', CANVAS_MUTED
     const remap = /html:not\(\.dark\)\[data-page-pattern\] \.page-canvas\s*\{\s*--c-slate-500:\s*var\(--c-slate-(\d+)\);\s*\}/.exec(read('src/index.css'))?.[1];
     ok('css · light mode\'s muted text takes that shade on every pattern canvas, not only the photo\'s', remap === ROLE.light.muted, `remap to ${remap ?? 'nothing'}`);
 }
+// A card that sits straight on the canvas is solid, so a pattern or photo
+// shows around and between the cards, never behind their text: its outer box
+// takes a `canvas-card-*` fill (index.css, mixed solid over the canvas
+// colour) and no see-through `bg-…/NN` of its own.
+{
+    const CARDS = ['src/components/feed/AiSetupCard.tsx', 'src/components/feed/OnboardingCard.tsx', 'src/components/feed/StartHereCard.tsx',
+        'src/components/feed/LibraryNoticeCard.tsx', 'src/components/feed/NoticeCard.tsx'];
+    const css = read('src/index.css').replace(/\r/g, '');
+    const bad = [];
+    for (const rel of CARDS) {
+        const shell = /className="([^"]*\bcanvas-card-[a-z]+\b[^"]*)"/.exec(read(rel))?.[1];
+        if (!shell) { bad.push(`${rel}: no canvas-card fill`); continue; }
+        const fill = /\bcanvas-card-[a-z]+\b/.exec(shell)[0];
+        if (!css.includes(`.${fill} {`)) bad.push(`${rel}: ${fill} is not in index.css`);
+        const seeThrough = shell.split(/\s+/).filter(c => /^(dark:)?bg-[a-z0-9-]+\/\d+$/.test(c));
+        if (seeThrough.length) bad.push(`${rel}: ${seeThrough.join(' ')}`);
+    }
+    ok('a card straight on the canvas is solid: the pattern shows around it, never behind its text', bad.length === 0, bad.join('; '));
+    const fills = [...css.matchAll(/\.canvas-card-[a-z]+\s*\{\s*background-color:\s*([^;]+);/g)].map(m => m[1]);
+    ok('css · every canvas card fill is solid', fills.length >= 4 && fills.every(f => !/\/\s*[\d.]+\s*\)|transparent|rgba/.test(f)), fills.join(' | '));
+}
 
 for (const tint of TINTS) {
     for (const mode of ['light', 'dark']) {

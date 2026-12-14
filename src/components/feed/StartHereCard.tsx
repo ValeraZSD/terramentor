@@ -24,7 +24,7 @@ import { addSampleCourse } from '../../samples/sampleCourse';
 export default function StartHereCard({ writing }: { writing: string | null }) {
     const { t } = useTranslation();
     return (
-        <section aria-label={t("Start here")} className="rounded-2xl border border-accent/30 bg-accent/5 px-5 sm:px-8 py-8 text-center">
+        <section aria-label={t("Start here")} className="rounded-2xl border border-accent/30 canvas-card-accent px-5 sm:px-8 py-8 text-center">
             <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent-fg" aria-hidden="true">
                 {/* While the course is written the spinner takes the icon's place: beside
                     a centred line it hung apart from the text once the line wrapped. */}
