@@ -859,8 +859,8 @@ if (ready) {
         const t = mc.crossTargets(EXPLAIN.manifest.rubric.criteria, 10, 'x');
         return EXPLAIN.manifest.rubric.criteria.every((c) => new Set(t.map((r) => r[c.name])).size === c.levels.length);
     })());
-    check(`...${MODEL_CHECK.crossMin} of them, however few criteria (a kappa on ten answers moved with the grader's luck)`,
-        crossCalls[0]?.args.targets.length === Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / EXPLAIN.manifest.rubric.criteria.length)) && MODEL_CHECK.crossMin >= 20,
+    check(`...at least ${MODEL_CHECK.crossMin} of them (a kappa on ten answers moved with the grader's luck)`,
+        crossCalls[0]?.args.targets.length === MODEL_CHECK.crossMin && MODEL_CHECK.crossMin >= 20,
         crossCalls[0]?.args.targets.length);
 
     // The rubric is read against its task first, by the other family: a
@@ -878,6 +878,13 @@ if (ready) {
         && flagged.callers.count('review') === 2 && flagged.callers.count('grade') === 0 && flagged.callers.count('cross') === 0, short({ f: flagged.c6?.findings, n: flagged.callers.count() }));
     const onceCr = callersWith({ grade: honest(), review: (_, n) => (n === 1 ? 'Levels 1 and 2 read alike.' : null) });
     const onceR = c6of(await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: onceCr, render, make, vision }));
+    const order = flaggedCr.calls.filter((c) => c.kind === 'review').map((c) => c.args.criteria.map((x) => x.name).join('|'));
+    check('...the second reading sees the criteria in the other order, so it is not the first call\'s echo, and both reasons are kept',
+        order.length === 2 && order[1] === order[0].split('|').reverse().join('|') && order[0] !== order[1] && flagged.c6?.stats?.review?.reasons?.length === 2, short(order));
+    const sameCr = callersWith({ grade: honest(), review: () => 'Level 2 rewards confidence.' });
+    const sameR = c6of(await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: [SIBLING_E, BUILDER_E], callers: sameCr, render, make, vision }));
+    check('...and with only the builder\'s family on the Checks job the finding says so, never "another family"',
+        codes(sameR)[0] === 'rubric-review' && /builder's own family/.test(sameR.findings[0].message) && !/another family/.test(sameR.findings[0].message), short(sameR?.findings));
     check('...while one flag the second reading does not repeat passes',
         onceR?.passed === true && onceCr.count('review') === 2 && onceR.stats?.review?.flagged === true && onceR.stats.review.again === false, short(onceR?.stats?.review));
     const unreadCr = callersWith({ grade: honest() });
@@ -892,6 +899,47 @@ if (ready) {
     check('the builder\'s family is scored only on the cross-anchor levels the writer\'s family read back as asked',
         cc && cc.of === crossSet.size * EXPLAIN.manifest.rubric.criteria.length && cc.kept < cc.of && cc.kept >= MODEL_CHECK.scores && ok.c6.stats.home.scores === cc.kept,
         short({ cc, home: ok.c6?.stats?.home }));
+    // One criterion, sixty anchors: more cross answers, so the confirmed
+    // levels still reach the bar, and each level is written to often enough
+    // to tell whether it can be read back at all.
+    const oneManifest = structuredClone(EXPLAIN.manifest);
+    const crit0 = oneManifest.rubric.criteria[0];
+    oneManifest.rubric.criteria = [crit0];
+    oneManifest.rubric.anchors = [0, 1, 2].flatMap((k) => EXPLAIN.manifest.rubric.anchors.map((a) => {
+        const answer = k ? `${a.answer} (Put another way, take ${k}.)` : a.answer;
+        truth.set(answer, a.levels);
+        return { answer, levels: { [crit0.name]: a.levels[crit0.name] } };
+    }));
+    const ONE = { kind: 'session', code: EXPLAIN.code, manifest: oneManifest };
+    const freeOne = await freeOf(ONE, 'model-gate-one');
+    const one = await six({}, { instrument: ONE, free: freeOne });
+    const oneTargets = one.callers.calls.find((c) => c.kind === 'cross')?.args.targets.length;
+    check('a one-criterion rubric gets enough cross answers that a writer missing one level in four still reaches the bar, and passes',
+        freeOne.passed && oneTargets === Math.ceil(MODEL_CHECK.scores / MODEL_CHECK.crossConfirmShare) && one.c6?.passed === true, short({ oneTargets, f: codes(one.c6), cc: one.c6?.stats?.crossConfirmed }));
+    const blurCr = callersWith({ grade: (e, args, n) => {
+        const reply = honest()(e, args, n);
+        if (e.model !== OTHER || !/^Sample explanation/.test(args.answer)) return reply;
+        const v = JSON.parse(reply);
+        if (v.levels[crit0.name] === 1) v.levels[crit0.name] = 2;
+        return JSON.stringify(v);
+    } });
+    const blurR = c6of(await mc.runModelChecks(ONE, freeOne, { builderModel: BUILDER, chain: TWO, callers: blurCr, render, make, vision }));
+    check('a level the writer\'s family never reads back as itself, in many tries, fails (cross-confirmed) though the total kept is over the bar',
+        blurR?.passed === false && codes(blurR)[0] === 'cross-confirmed' && /level 1 of/.test(blurR.findings[0].message) && blurR.stats.crossConfirmed.kept >= MODEL_CHECK.scores,
+        short({ f: blurR?.findings, cc: blurR?.stats?.crossConfirmed }));
+
+    // A report made under earlier rules is checked again, never reused.
+    const first = await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: callersWith({ grade: honest() }), render, make, vision });
+    const reuseCr = callersWith({ grade: honest() });
+    await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: reuseCr, render, make, vision, cached: [first] });
+    const olderRules = structuredClone(first);
+    for (const c of olderRules.checks) if (c.id >= 5) c.rules = MODEL_CHECK.rules - 1;
+    const againCr = callersWith({ grade: honest() });
+    await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: againCr, render, make, vision, cached: [olderRules] });
+    check('a cached check 5 and 6 under the same rules is reused; one under earlier rules is run again',
+        first.passed === true && reuseCr.count('grade') === 0 && reuseCr.count('review') === 0 && againCr.count('grade') > 0 && againCr.count('review') === 1,
+        short({ reuse: reuseCr.count(), again: againCr.count() }));
+
     const missWriter = await six({}, { cross: (e, { targets }) => JSON.stringify({ answers: targets.map((_, i) => `An answer that reaches no level it was written to, number ${i + 1}.`) }) });
     check('a writer whose answers its own family cannot read back as asked fails (cross-confirmed), before the builder\'s family grades them',
         missWriter.c6?.passed === false && codes(missWriter.c6).includes('cross-confirmed') && !missWriter.callers.calls.some((c) => c.kind === 'grade' && c.model === BUILDER && /reaches no level/.test(c.args.answer)),
@@ -919,6 +967,10 @@ if (ready) {
     check('a rubric that rewards its own words fails', kw.c6?.passed === false && codes(kw.c6).includes('stuffed'), short(codes(kw.c6)));
     const shaky = await six({ unsteady: true });
     check('a grader that gives another level when asked again fails the retest', shaky.c6?.passed === false && codes(shaky.c6).includes('retest'), short(shaky.c6?.stats));
+    const homeOnCross = ok.callers.calls.filter((c) => c.kind === 'grade' && c.model === BUILDER && crossSet.has(c.args.answer)).length;
+    const awayOnHeld = ok.callers.calls.filter((c) => c.kind === 'grade' && c.model === OTHER && heldSet.has(c.args.answer)).length;
+    check('...asked of every answer each grader scored, not a sample of them (thirty scores let a steady grader miss the bar)',
+        homeOnCross === 2 * crossSet.size && awayOnHeld === 2 * heldOut.length, `${homeOnCross} ${awayOnHeld}`);
     const homeRev = await six({ reverse: (e) => e.model === BUILDER });
     check('the builder\'s family reading the cross anchors the other way fails on kappa, named as that family',
         homeRev.c6?.passed === false && codes(homeRev.c6).includes('kappa') && /builder's family/.test(homeRev.c6.findings[0].message), short(homeRev.c6?.findings));

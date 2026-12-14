@@ -84,10 +84,24 @@ export const MODEL_CHECK = Object.freeze({
     // Cross anchors per check: with ten, the lower bound of a good rubric
     // swung by 0.2 between runs of the same instrument (trial, 10 Dec 2026).
     crossMin: 20,
+    // The share of written levels the writer's family is counted on reading
+    // back (it read about three in four on a good rubric): fewer criteria get
+    // more answers, so `scores` confirmed levels stay within reach.
+    crossConfirmShare: 0.6,
+    // A level written to this many times and never read back as itself
+    // cannot be told apart from its neighbours.
+    crossLevelTries: 6,
+    // Bumped when checks 5 and 6 change what they ask: an earlier report is
+    // not reused under new rules.
+    rules: 2,
     kappa: 0.7,
     kappaLower: 0.55,
     agreement: 0.6,
-    retest: 0.9,
+    // A grader asked twice about the same answer: on a good rubric Sonnet
+    // 5.5 gave the same level 363 times in 400 (0.91; trial, 14 Dec 2026), so
+    // a bar of 0.9 failed good rubrics about half the time. A grader whose
+    // levels blur (one in four changed) stays far below.
+    retest: 0.85,
     bootstrapDraws: 2000,
     // Below the proof bar: under this share of the scale on average, and no
     // criterion at its top level.
@@ -545,16 +559,18 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         const flag = v && Object.hasOwn(v, 'flag') ? flagOf(v.flag) : undefined;
         return flag === undefined ? null : { flag };
     };
-    const review = () => askUntil(() => callers.review(away, { brief, skill: manifest.skill, criteria }), readFlag);
-    const firstReview = await review();
-    const secondReview = firstReview?.flag ? await review() : null;
-    stats.review = { flagged: !!firstReview?.flag, again: secondReview ? !!secondReview.flag : null };
+    // The second reading sees the criteria in the other order, so it is a
+    // reading of its own, not the first call's echo.
+    const review = (order) => askUntil(() => callers.review(away, { brief, skill: manifest.skill, criteria: order }), readFlag);
+    const firstReview = await review(criteria);
+    const secondReview = firstReview?.flag ? await review([...criteria].reverse()) : null;
+    stats.review = { flagged: !!firstReview?.flag, again: secondReview ? !!secondReview.flag : null, reasons: [firstReview?.flag, secondReview?.flag].filter(Boolean) };
     if (!firstReview || (firstReview.flag && !secondReview)) {
         findings.push(finding('grader-reply', 'The second grader gave no readable answer on the rubric\'s review.'));
         return { findings, stats };
     }
     if (firstReview.flag && secondReview.flag) {
-        findings.push(finding('rubric-review', `A reader of another family than the builder's flagged the rubric against its task twice: ${secondReview.flag}`));
+        findings.push(finding('rubric-review', `${sameFamilyOnly ? 'A reader of the builder\'s own family (no other is on the Checks job)' : 'A reader of another family than the builder\'s'} flagged the rubric against its task twice: ${secondReview.flag}`));
         return { findings, stats };
     }
 
@@ -597,7 +613,7 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     }
 
     // Cross anchors from the other family, scored by the builder's family.
-    const count = Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / C));
+    const count = Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / (C * MODEL_CHECK.crossConfirmShare)));
     const targets = crossTargets(criteria, count, free.baseSeed);
     // Held out from the grader: every answer its own, none a copy of an
     // example the grader is shown (compared without case or spacing).
@@ -624,9 +640,21 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         if (unread('second', awayCross)) return { findings, stats };
         const confirmed = cross.map((x, i) => Object.fromEntries(criteria.filter((c) => awayCross[i][c.name] === x.levels[c.name]).map((c) => [c.name, x.levels[c.name]])));
         const kept = confirmed.reduce((s, l) => s + Object.keys(l).length, 0);
-        stats.crossConfirmed = { kept, of: cross.length * C };
+        // Per level: a rubric whose middle levels blur could still pass on
+        // its ends alone, so every level written to often enough must be
+        // read back as itself at least once.
+        const byLevel = criteria.map((c) => c.levels.map((_, lv) => ({
+            asked: cross.filter((x) => x.levels[c.name] === lv).length,
+            kept: confirmed.filter((l) => l[c.name] === lv).length,
+        })));
+        stats.crossConfirmed = { kept, of: cross.length * C, byLevel: Object.fromEntries(criteria.map((c, k) => [c.name, byLevel[k].map((b) => `${b.kept}/${b.asked}`)])) };
         if (kept < MODEL_CHECK.scores) {
             findings.push(finding('cross-confirmed', `Of the ${cross.length * C} criterion levels the second family wrote its cross anchors to, its own grader read ${kept} back as asked; calibration needs ${MODEL_CHECK.scores}. The levels do not tell answers apart clearly enough to write an answer to them.`));
+            return { findings, stats };
+        }
+        const blurred = criteria.flatMap((c, k) => byLevel[k].map((b, lv) => ({ c, lv, ...b })).filter((b) => b.asked >= MODEL_CHECK.crossLevelTries && b.kept === 0));
+        if (blurred.length) {
+            findings.push(...blurred.slice(0, 3).map((b) => finding('cross-confirmed', `The second family wrote ${b.asked} answers to level ${b.lv} of "${b.c.name}" and its own grader read none of them back at that level: the level cannot be told apart from its neighbours.`)));
             return { findings, stats };
         }
         homeCross = await gradeAll(home, cross);
@@ -650,9 +678,10 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         stats.crossed = sameFamilyOnly ? 'one family' : 'no model of the builder\'s family on the Checks job';
     }
 
-    // The same grader twice, per criterion: answers it has scored, asked
-    // again in fresh calls.
-    const retestCount = Math.ceil(MODEL_CHECK.scores / C);
+    // The same grader twice, per criterion: every answer it has scored, asked
+    // again in fresh calls. On thirty scores a steady grader (19 in 20 the
+    // same) missed the 0.9 bar about one run in sixteen (trial, 14 Dec 2026);
+    // on all of them the share is measured, not drawn.
     const sameShare = (first, again) => {
         let same = 0;
         let total = 0;
@@ -661,12 +690,8 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         });
         return round(same / total, 3);
     };
-    const awayAgain = heldOut.slice(0, retestCount);
-    stats.retest = { away: sameShare(awayHeld, await gradeAll(away, awayAgain)) };
-    if (home) {
-        const homeAgain = cross.slice(0, retestCount);
-        stats.retest.home = sameShare(homeCross, await gradeAll(home, homeAgain));
-    }
+    stats.retest = { away: sameShare(awayHeld, await gradeAll(away, heldOut)) };
+    if (home) stats.retest.home = sameShare(homeCross, await gradeAll(home, cross));
     const unsteady = Object.entries(stats.retest).filter(([, share]) => !(share >= MODEL_CHECK.retest));
     if (unsteady.length) {
         findings.push(finding('retest', `Asked twice, a grader gave the same level per criterion ${unsteady.map(([, s]) => `${(s * 100).toFixed(0)}%`).join(' and ')} of the time; the bar is ${MODEL_CHECK.retest * 100}%. The levels are too close to tell apart.`));
@@ -730,7 +755,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
     const sameFamilyOnly = !(Array.isArray(chain) ? chain : []).some((s) => s?.model && !sameFamily(s.model, builderModel));
     const checkedBy = { verifier: whoIs(roles.verifier), home: whoIs(roles.home), away: whoIs(roles.away), sameFamily: sameFamilyOnly || roles.verifierSame };
     // A cached result stands for the same version checked through the same
-    // connections and models (`pins`: hashed, so a report holds no address).
+    // connections and models, under the same rules (`MODEL_CHECK.rules`) (`pins`: hashed, so a report holds no address).
     // It keeps the seed of the sample it was drawn from (`seed`; a report
     // from before that field has its run's own): the report's `baseSeed` is
     // this run's, and replaying it would draw another sample.
@@ -738,7 +763,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
         for (const r of cached) {
             if (r?.version !== free.version) continue;
             const c = r.checks?.find((x) => x.id === id);
-            if (c && !c.skipped && JSON.stringify(c.models) === JSON.stringify(models) && JSON.stringify(c.pins) === JSON.stringify(pins)) return { ...c, seed: c.seed ?? r.baseSeed, cached: true };
+            if (c && !c.skipped && c.rules === MODEL_CHECK.rules && JSON.stringify(c.models) === JSON.stringify(models) && JSON.stringify(c.pins) === JSON.stringify(pins)) return { ...c, seed: c.seed ?? r.baseSeed, cached: true };
         }
         return null;
     };
@@ -754,7 +779,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
             const r = kind === 'item'
                 ? await verifyItems(instrument, free, { verifier: roles.verifier, callers, render, drawn })
                 : await verifyBriefs(instrument, free, { verifier: roles.verifier, callers, make });
-            c5 = { id: 5, name: NAMES[5], passed: !r.findings.length, findings: r.findings, notes: r.notes ?? [], stats: r.stats, models: models5, pins: pins5, seed: free.baseSeed, sameFamily: !!roles.verifierSame };
+            c5 = { id: 5, name: NAMES[5], passed: !r.findings.length, findings: r.findings, notes: r.notes ?? [], stats: r.stats, models: models5, pins: pins5, seed: free.baseSeed, sameFamily: !!roles.verifierSame, rules: MODEL_CHECK.rules };
         }
     }
     let c6;
@@ -766,7 +791,7 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
         c6 = reuse(6, models6, pins6);
         if (!c6) {
             const r = await calibrate(instrument, free, { home: roles.home, away: roles.away, sameFamilyOnly, callers, make });
-            c6 = { id: 6, name: NAMES[6], passed: !r.findings.length, findings: r.findings, stats: r.stats, models: models6, pins: pins6, seed: free.baseSeed, sameFamily: sameFamilyOnly };
+            c6 = { id: 6, name: NAMES[6], passed: !r.findings.length, findings: r.findings, stats: r.stats, models: models6, pins: pins6, seed: free.baseSeed, sameFamily: sameFamilyOnly, rules: MODEL_CHECK.rules };
         }
     }
     return done(c5, c6, { checkedBy });
