@@ -184,9 +184,10 @@ function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: 
             else {
                 const lo = end(i - 1, i), hi = end(j + 1, j);
                 // A curve that only flattens onto zero touches it at one
-                // point: over a few samples, or wherever the window has both
-                // ends of it.
-                if ((lo.joins && hi.joins && j - i < 4) || (i > 0 && j < xs.length - 1 && flattens(lo.x, hi.x))) out.push((lo.x + hi.x) / 2);
+                // point, wherever the window has both ends of it. How few
+                // samples lie on it says nothing: zoomed out, max(0, |x − ½| − ½)
+                // lies on 0 from 0 to 1 over two samples.
+                if (i > 0 && j < xs.length - 1 && flattens(lo.x, hi.x)) out.push((lo.x + hi.x) / 2);
                 else stretches.push({ lo: lo.x, hi: hi.x, joins: [lo.joins, hi.joins] });
             }
             i = j;

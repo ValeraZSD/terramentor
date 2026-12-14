@@ -174,18 +174,16 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         }
     };
 
-    // The panel is told when a pan or zoom has rested on a new window.
+    // The panel is told whenever a pan or zoom has rested, back where it last
+    // rested too: the panel may have answered for a window passed on the way
+    // (a box typed in mid-pan), and it keys its answers on the window itself.
     const listeners = new Set<() => void>();
     let version = 0;
-    let windowKey = chart.meta.xScale.domain().join(',');
     let settle: ReturnType<typeof setTimeout> | undefined;
     const onDraw = () => {
         drawMarks();
         clearTimeout(settle);
         settle = setTimeout(() => {
-            const key = chart.meta.xScale.domain().join(',');
-            if (key === windowKey) return;
-            windowKey = key;
             version++;
             for (const l of listeners) l();
         }, SETTLE_MS);

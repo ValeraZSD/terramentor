@@ -113,7 +113,12 @@ function walk(node: MrNode, decimalComma: boolean): Tex {
             return functionTex(String(node.name), (node.args ?? []).map(next));
         case 'OperatorNode': {
             const args = node.args ?? [];
-            if (node.op === '!' && args.length === 1) return atom(`${fit(next(args[0]), ATOM).tex}!`, false);
+            if (node.op === '!' && args.length === 1) {
+                // (x!)! keeps its brackets: x!! is the double factorial.
+                const inner = next(args[0]);
+                const twice = args[0].type === 'OperatorNode' && args[0].op === '!';
+                return atom(`${twice ? `\\left(${inner.tex}\\right)` : fit(inner, ATOM).tex}!`, false);
+            }
             if (args.length !== 2) throw new Error('operator');
             const l = next(args[0]);
             const negative = args[1].type === 'UnaryNode' && args[1].op === '-';

@@ -140,10 +140,12 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     // Kept as found: a pinned point outside the window comes back with it.
     let pinned: KeyPoint[] = Array.isArray(keep?.get(PINS_KEEP)) ? [...keep!.get(PINS_KEEP) as KeyPoint[]] : [];
     const pinLabels = new Map<KeyPoint, ReturnType<typeof makeLabel>>();
+    // Each axis by its own measure: two minima two apart on 10⁹ + (x² − 1)²
+    // are two points, however high they stand.
     const samePoint = (a: KeyPoint, b: KeyPoint) => {
-        const xd = chart.meta.xScale.domain();
-        const near = 1e-6 * (Math.abs(xd[1] - xd[0]) + Math.abs(a.x) + Math.abs(a.y));
-        return Math.abs(a.x - b.x) <= near && Math.abs(a.y - b.y) <= near;
+        const xd = chart.meta.xScale.domain(), yd = chart.meta.yScale.domain();
+        const near = (d: number[], p: number) => 1e-6 * (Math.abs(d[1] - d[0]) + Math.abs(p));
+        return Math.abs(a.x - b.x) <= near(xd, a.x) && Math.abs(a.y - b.y) <= near(yd, a.y);
     };
     const isPinned = (p: KeyPoint) => pinned.some(q => samePoint(p, q));
 
@@ -483,6 +485,8 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
                 if (!active) return;
                 e.preventDefault();
                 e.stopPropagation();
+                // A held key pins once: its repeats would flip the pin to and fro.
+                if (e.repeat) return;
                 togglePin(active);
                 draw();
                 return;

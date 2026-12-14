@@ -292,6 +292,11 @@ section('plot — the points a graph is read for are computed, not read off the 
     check('x² − 2000x + 1000000 touches the axis at 1000', at(findKeyPoints([{ fn: 'x^2-2000*x+1000000' }], [990, 1010], evaluate), 'root').some(p => near(p.x, 1000, 1e-4)));
     const high = at(findKeyPoints([{ fn: 'x^2+1000000' }, { fn: '2*x+999999' }], [-3, 3.1], evaluate), 'intersection');
     check('…while a tangency up at a million still meets, at (1, 1000001)', high.length === 1 && near(high[0].x, 1, 1e-4) && near(high[0].y, 1000001, 1e-3), JSON.stringify(high));
+    // The allowance of a millionth of a millionth of the height is what keeps
+    // this one: e^x leaves its search a hair off the touch, past the floats'
+    // own wobble there.
+    const expTouch = at(findKeyPoints([{ fn: 'exp(x)' }, { fn: 'x+1' }], [-1, 1], evaluate), 'intersection');
+    check('…and e^x touches its tangent x + 1 at 0', expTouch.length === 1 && near(expTouch[0].x, 0, 1e-6), JSON.stringify(expTouch));
     // A curve drawn over a sliver of the window (a range) is searched over its
     // sliver: a window-wide grid can put no sample inside it.
     const sliver = at(findKeyPoints([{ fn: '10000*(x-1.001)', range: [1, 1.002] }], [-3, 3], evaluate), 'root');
@@ -475,6 +480,32 @@ section('plot — a typed number is answered on every curve');
         && coordinateValue(0.004, 0.01, dot, true) === '0.004' && coordinateValue(3e-8, 1e-6, dot) === '0.00000003', `${coordinateValue(3.162e-8, 1e-6, dot, true)} | ${coordinateValue(3e-8, 1e-6, dot)}`);
     check('a slope or an area keeps four significant digits: 5.545, 10.1, 0.0001235',
         measureValue(8 * Math.LN2, dot) === '5.545' && measureValue(7 / Math.LN2, dot) === '10.1' && measureValue(0.00012345, dot) === '0.0001235', measureValue(0.00012345, dot));
+    check('…and one past ten decimals as a power of ten, never 0: a slope of 10⁻¹² is 1 × 10⁻¹²',
+        measureValue(1e-12, dot) === '1 × 10⁻¹²' && measureValue(-2.5e-9, dot) === '−2.5 × 10⁻⁹', `${measureValue(1e-12, dot)} | ${measureValue(-2.5e-9, dot)}`);
+    // "every x" is said only where it holds past the window
+    const rootPan = xsAt({ fn: 'sqrt(x)' }, 0, [-1, 0], evaluate);
+    check('√x panned to [−1, 0] reaches 0 at 0 only, not "every x" (undefined is not on the level)', !rootPan.every && rootPan.xs.length === 1 && Math.abs(rootPan.xs[0]) < 1e-9 && !rootPan.outside, JSON.stringify(rootPan));
+    const rangedTen = xsAt({ fn: '10', range: [1, 2] }, 10, [0, 5], evaluate);
+    check('y = 10 drawn from 1 to 2 lies on 10 from 1 to 2, not every x', !rangedTen.every && rangedTen.stretches.length === 1 && near(rangedTen.stretches[0][0], 1) && near(rangedTen.stretches[0][1], 2), JSON.stringify(rangedTen));
+    const rangedTwo = xsAt({ fn: '2', range: [-2, 2] }, 2, [-1, 1], evaluate);
+    check('…and y = 2 drawn from −2 to 2, seen through [−1, 1], from −2 to 2, in view', !rangedTwo.every && rangedTwo.stretches.length === 1 && near(rangedTwo.stretches[0][0], -2) && near(rangedTwo.stretches[0][1], 2) && !rangedTwo.outside, JSON.stringify(rangedTwo));
+    const leftOfZero = xsAt({ fn: 'max(0,x)' }, 0, [-4, -1], evaluate);
+    check('max(0, x) panned to [−4, −1] lies on 0 up to 0, not every x', !leftOfZero.every && leftOfZero.stretches.some(s => near(s[1], 0)), JSON.stringify(leftOfZero));
+    check('…while y = 2 asked for 2 is still every x', xsAt({ fn: '2' }, 2, [-1, 1], evaluate).every);
+    const tooFar = xsAt({ fn: 'x^2' }, 10000, [-1, 1], evaluate);
+    check('x² = 10000 seen through [−1, 1]: nothing found, and the search says where it looked (never "no solution")',
+        tooFar.xs.length === 0 && !tooFar.every && tooFar.searched && near(tooFar.searched[0], -64) && near(tooFar.searched[1], 64), JSON.stringify(tooFar));
+    const zoomedOut = xsAt({ fn: 'max(0,abs(x-0.5)-0.5)' }, 0, [-299, 300], evaluate);
+    check('zoomed out, max(0, |x − ½| − ½) still lies on 0 from 0 to 1, not at one point', zoomedOut.stretches.length === 1 && Math.abs(zoomedOut.stretches[0][0]) < 1e-6 && Math.abs(zoomedOut.stretches[0][1] - 1) < 1e-6, JSON.stringify(zoomedOut));
+    // slopes, integrals, typing, formulas
+    check('∛x has no slope at 0 (vertical tangent), and ⅓ at 1', slopeAt({ fn: 'cbrt(x)' }, 0, evaluate) === null && near(slopeAt({ fn: 'cbrt(x)' }, 1, evaluate), 1 / 3), String(slopeAt({ fn: 'cbrt(x)' }, 0, evaluate)));
+    const aliased = areaBetween({ fn: 'cos(128*PI*x)' }, 0, 1, evaluate);
+    // 64 waves converge to 0 only past the evaluations a pole is told by: no number then, never the wrong one.
+    check('cos 128πx from 0 to 1 is 0 or no number, never the 1 an even grid samples', aliased === null || Math.abs(aliased) < 1e-6, String(aliased));
+    check('…and cos 2πx over [0, 1] still integrates to 0', Math.abs(areaBetween({ fn: 'cos(2*PI*x)' }, 0, 1, evaluate) ?? 1) < 1e-9);
+    const pasted = '1'.repeat(16000) + 'q', t0 = performance.now(), pastedRead = readTyped(pasted, evaluate), took = performance.now() - t0;
+    check(`a pasted wall of digits is no number, read at once (${took.toFixed(1)} ms)`, Number.isNaN(pastedRead) && took < 20);
+    check('(x!)! keeps its brackets: x!! is the double factorial', /\\left\(x!\\right\)!/.test(formulaTex('(x!)!') ?? '') && /x!$/.test(formulaTex('x!') ?? ''), `${formulaTex('(x!)!')} | ${formulaTex('x!')}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -81,6 +81,8 @@ export interface LevelHits {
     outside: boolean;
     /** More than LEVEL_CAP: the first ones are listed. */
     more: boolean;
+    /** Nothing found: the widest stretch of x searched, which is all it can say. */
+    searched: Domain | null;
 }
 
 /**
@@ -90,7 +92,7 @@ export interface LevelHits {
  * graph drawn from 0 to 5 rather than called impossible.
  */
 export function xsAt(datum: Datum, level: number, window: Domain, evaluate: PlotEvaluator, opts: { xLog?: boolean } = {}): LevelHits {
-    const none: LevelHits = { xs: [], stretches: [], every: false, outside: false, more: false };
+    const none: LevelHits = { xs: [], stretches: [], every: false, outside: false, more: false, searched: null };
     if (!Number.isFinite(level) || !(window[0] < window[1])) return none;
     const f = (x: number) => {
         const y = valueAt(datum, x, evaluate);
@@ -103,7 +105,11 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
         return lo < hi ? [lo, hi] : null;
     };
     const xLog = !!opts.xLog;
-    for (let round = 0; round < 4; round++) {
+    const ROUNDS = 4;
+    // The curve's own height beside the level's, for the rounding between them.
+    const size = (_x: number, y: number) => Math.max(Math.abs(level), Math.abs(y + level));
+    let searched: Domain | null = null;
+    for (let round = 0; round < ROUNDS; round++) {
         let w: Domain;
         if (round === 0) w = window;
         else if (xLog) {
@@ -116,13 +122,34 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
         }
         const part = clip(w);
         if (!part) continue;
-        // The curve's own height beside the level's, for the rounding between them.
-        const { xs, stretches, everywhere } = zerosIn(f, part, xLog, (_x, y) => Math.max(Math.abs(level), Math.abs(y + level)));
-        if (everywhere) return { ...none, every: true };
+        searched = part;
+        let { xs, stretches, everywhere } = zerosIn(f, part, xLog, size);
+        if (everywhere) {
+            // On the level all over this window, which says nothing past it:
+            // a curve drawn only over its own range lies on it across that
+            // range at most (y = 2 from −2 to 2), so the range itself is asked;
+            // any other must hold it over the widest window too, at every
+            // sample (√x panned to [−1, 0] is undefined but at 0), before it
+            // is "every x"; else the wider window finds where it leaves.
+            if (r) ({ xs, stretches, everywhere } = zerosIn(f, r, xLog, size));
+            if (r && everywhere) stretches = [r];
+            else if (r) { /* the range's own answer */ } else {
+                const n = 64, at = Array.from({ length: n + 1 }, (_, i) => part[0] + (part[1] - part[0]) * i / n);
+                const defined = at.filter(x => Number.isFinite(f(x)));
+                if (defined.length === at.length) {
+                    if (round === ROUNDS - 1) return { ...none, every: true };
+                    continue;
+                }
+                // Defined at one x only (√x through [−1, 0] at 0): that x.
+                if (defined.length === 1 && round === 0) xs = defined;
+                else continue;
+            }
+        }
         // A point is a stretch from x to the same x, so both are listed in order.
         const found = [...xs.map(x => [x, x] as Domain), ...stretches].sort((a, b) => a[0] - b[0]);
         if (!found.length) continue;
-        const outside = round > 0;
+        // Past the window when none of it is in view.
+        const outside = !found.some(s => s[1] >= window[0] && s[0] <= window[1]);
         // Past the window, the nearest ones to it; inside it, left to right.
         const mid = (window[0] + window[1]) / 2;
         const off = (s: Domain) => (s[0] > mid ? s[0] - mid : s[1] < mid ? mid - s[1] : 0);
@@ -133,9 +160,10 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
             every: false,
             outside,
             more: found.length > LEVEL_CAP,
+            searched: null,
         };
     }
-    return none;
+    return { ...none, searched };
 }
 
 /**
@@ -164,6 +192,10 @@ export function slopeAt(datum: Datum, x: number, evaluate: PlotEvaluator): numbe
     const g1 = gap(h), g2 = gap(h / 2);
     if (g1 === null || g2 === null) return null;
     if (Math.abs(g2) > 1e-6 * Math.max(1, Math.abs(d)) && Math.abs(g2) > 0.75 * Math.abs(g1)) return null;
+    // A vertical tangent with both sides alike (∛x at 0): no corner, but the
+    // centred estimates keep growing as the step shrinks. On a smooth curve
+    // they agree to about h²·f‴.
+    if (Math.abs(d2 - d1) > 1e-3 * Math.max(1, Math.abs(d))) return null;
     return Number.isFinite(d) ? d : null;
 }
 
@@ -217,10 +249,13 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
         return step(x0, x1, f0, fa, f1, left, tol / 2, depth - 1) + step(x1, x2, f1, fb, f2, right, tol / 2, depth - 1);
     };
     try {
-        // A few equal panels first, so a narrow bump between the ends is seen.
+        // A few panels first, so a narrow bump between the ends is seen. Their
+        // inner edges are set off the even grid, each by its own fraction, so
+        // a wave whose period divides the grid (cos 128πx from 0 to 1) is not
+        // sampled at the same phase everywhere and taken for a constant.
         const PANELS = 16;
         let total = 0, scale = 0;
-        const xs = Array.from({ length: PANELS + 1 }, (_, i) => lo + (hi - lo) * i / PANELS);
+        const xs = Array.from({ length: PANELS + 1 }, (_, i) => (i === 0 ? lo : i === PANELS ? hi : lo + (hi - lo) * (i + 0.3 * Math.sin(2.39996 * i)) / PANELS));
         const ys = xs.map((x, i) => (i === 0 ? L[1] : i === PANELS ? H[1] : f(x)));
         for (const y of ys) scale = Math.max(scale, Math.abs(y));
         const tol = 1e-10 * Math.max(1, scale) * (hi - lo);
@@ -277,6 +312,9 @@ export function readTyped(text: string, evaluate: PlotEvaluator): number | null 
         return d >= 0 ? String(d) : c === '⁻' ? '-' : '+';
     }).join('')})`).normalize('NFKC').trim();
     if (!t) return null;
+    // Longer than any number or sum a learner types: a paste, said to be no
+    // number (the message quotes its start) before any pattern reads it.
+    if (t.length > TYPED_MAX) return NaN;
     t = t.replace(/[−–]/g, '-').replace(/×/g, '*').replace(/÷/g, '/').replace(/π/g, 'pi');
     // The digits an Arabic or Persian number style writes (١٫٥, ۱٫۵) are typed
     // back the same way: their own decimal mark, and a thousands mark dropped.
@@ -286,7 +324,7 @@ export function readTyped(text: string, evaluate: PlotEvaluator): number | null 
     // whatever the number style shows: 0,5 and 0.5, 1.234,5 and 1 234,5.
     // Two marks in a row (1..5, 1 .5) or one before the power (5 e3) is a slip,
     // never read as a number its marks were dropped from.
-    if (/^[-+]?[\d.,\s'’_]*\d[\d.,\s'’_]*(e[-+]?\d+)?$/i.test(t)) return /[.,\s'’_]{2}|[,\s'’_]e/i.test(t) ? NaN : parseNumber(t) ?? NaN;
+    if (/^[-+]?(?=[^\d]*\d)[\d.,\s'’_]+(e[-+]?\d+)?$/i.test(t)) return /[.,\s'’_]{2}|[,\s'’_]e/i.test(t) ? NaN : parseNumber(t) ?? NaN;
     // Only numbers, π, e and the graph's functions: never a variable.
     if (/(^|[^a-z])[xy]($|[^a-z])/i.test(t) || !/^[\d\s.,+\-*/^()a-z]+$/i.test(t)) return NaN;
     // π and e beside a number too (3pi/2 is 3 × π / 2), never inside a word
@@ -305,6 +343,8 @@ export function readTyped(text: string, evaluate: PlotEvaluator): number | null 
 }
 
 const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/** The longest text a box reads. */
+export const TYPED_MAX = 100;
 /** The graph's functions of several numbers: inside their brackets a comma parts them. */
 const MANY_ARGS = /(max|min|atan2|nthRoot|hypot)\s*$/i;
 
@@ -345,6 +385,8 @@ export function coordinateValue(v: number, span: number, format: (v: number, dec
 
 /** A slope or an area: four significant digits, whatever the axes span (5.545, 10.1, 0.0001234). */
 export function measureValue(v: number, format: (v: number, decimals: number) => string): string {
+    // Past ten decimals, a power of ten, as a log axis's labels: never a 0 for a slope of 10⁻¹².
+    if (v !== 0 && Math.abs(v) < 1e-7) return powerOfTenText(v, format);
     const decimals = v === 0 ? 0 : Math.max(0, Math.min(10, 3 - Math.floor(Math.log10(Math.abs(v)))));
     return valueText(v, decimals, format);
 }
