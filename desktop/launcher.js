@@ -271,15 +271,17 @@ function fatal(message, code = 2) {
 }
 
 // --- the library has to be where it says it is ------------------------------------
-// Only a pointer file can fail this way, and only by naming somewhere that is
-// not there: an unplugged drive, a folder moved, a typo. Falling back to the
-// default would open an EMPTY library beside the real one, which is the exact
-// failure this whole area keeps producing and which reads as lost work.
+// A pointer file can fail this way, by naming somewhere that is not there: an
+// unplugged drive, a folder moved, a typo. So can the `--data-dir` a login item
+// or an update's relaunch pinned, when that was the library this copy last
+// opened (chooseDataDir). Falling back to the default, or making the folder,
+// would open an EMPTY library beside the real one, which is the exact failure
+// this whole area keeps producing and which reads as lost work.
 if (chosen.missing) {
     fatal(
         `Your library is set to "${chosen.dir}", and that folder is not there.\n\n`
-        + 'If it is on a drive that is not plugged in, plug it in and start the app again.\n\n'
-        + `To go back to the default location instead, delete this file:\n${chosen.pointer}`,
+        + 'If it is on a drive that is not plugged in, plug it in and start the app again.'
+        + (chosen.pointer ? `\n\nTo go back to the default location instead, delete this file:\n${chosen.pointer}` : ''),
         4,
     );
 }
