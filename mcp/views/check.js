@@ -1,12 +1,9 @@
 // mcp/views/check.js — a topic's mastery check, taken in the host's window.
 //
-// The same check as the app's gate dialog (MasteryGateModal): the questions
-// the app drew, one at a time with Previous and Next, then "Submit mastery
-// check" grades the whole sitting at once. The questions arrive without their
-// keys; the score, each key and each explanation arrive only in the answer to
-// the submit, and the app writes the result. A pass marks the topic completed
-// in that same write (server/masteryCheck.js), so closing the host's window
-// cannot leave it open; Continue is offered only when it did not.
+// The same check as the app's gate dialog (MasteryGateModal). Questions arrive
+// without keys; the score, keys and explanations arrive only in the submit's
+// answer. A pass marks the topic completed in that same write
+// (server/masteryCheck.js), so Continue is offered only when it did not.
 (() => {
     const { h, icon, t, mount, showError, textOf, callTool, tellModel } = TM;
 
@@ -54,7 +51,6 @@
         }).catch(showError);
     }
 
-    // ---- answers, as each format's input holds them
     const gapCount = (q) => String(q.template || '').split(/_{3,}/).length - 1;
 
     function initialAnswer(q) {
@@ -85,7 +81,6 @@
         else if (counter) counter.textContent = t('{{answeredCount}}/{{length}} answered', { answeredCount: answeredCount(), length: state.questions.length });
     }
 
-    // ---- the inputs
     function choice(q, a, options) {
         return h('div', { class: 'options', role: 'radiogroup', 'aria-label': t('Your answer') },
             options.map(([value, label], i) => h('button', {
@@ -176,7 +171,6 @@
         }
     }
 
-    // ---- the screens
     function header() {
         return h('header', { class: 'head' },
             h('p', { class: 'eyebrow' }, t('Mastery check')),

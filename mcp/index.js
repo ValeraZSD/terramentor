@@ -1,25 +1,16 @@
 #!/usr/bin/env node
-// Terramentor's MCP server: lets an agent harness (Claude Code, Claude Desktop,
-// VS Code, Cursor) read the learner's library and propose two things to it.
-// docs/MCP.md is the guide; mcp/tools.js the tools; mcp/app.js the only door
-// into the library (the running app's HTTP API — this process never opens the
-// database).
+// Terramentor's MCP server: lets an agent harness read the learner's library and
+// propose to it. Tools are in mcp/tools.js; mcp/app.js is the only door into the
+// library (the app's HTTP API; this process never opens the database). Guide:
+// docs/MCP.md.
 //
-//   node mcp/index.js                      stdio, as a harness launches it
-//   node mcp/index.js --http [--port N]    Streamable HTTP on 127.0.0.1:N/mcp
-//
-// Environment: TERRAMENTOR_URL (default http://127.0.0.1:3001) and, when the
-// library has a password, TERRAMENTOR_API_KEY (Settings → Devices & security →
-// API key).
-//
-// THE HTTP LISTENER HOLDS NO KEY OF ITS OWN. It forwards each caller's own
+// THE HTTP LISTENER HOLDS NO KEY OF ITS OWN. It forwards each caller's
 // Authorization header and ignores TERRAMENTOR_API_KEY: a listener that added
-// the key itself would hand the password-protected library to any process on
-// this computer that can open a socket, and to any web page able to reach
-// loopback. It binds loopback only, refuses to start on another address, and
-// refuses a foreign Host (DNS rebinding), a foreign Origin, a relayed request
-// and a non-loopback peer. For the same reason it never sends the owner proof
-// (mcp/owner.js) that the stdio server sends to a desktop app with no password.
+// the key would open the library to any local process or web page that can reach
+// loopback. It binds loopback only and refuses another address, a foreign Host
+// (DNS rebinding), a foreign Origin, a relayed request and a non-loopback peer.
+// For the same reason it never sends the owner proof (mcp/owner.js) that stdio
+// sends.
 
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';

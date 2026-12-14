@@ -1,10 +1,8 @@
 // mcp/views/review.js — a card review session in the host's window.
 //
-// The app's review session (ReviewSession, useReviewQueue) in a smaller frame:
-// the front, "Reveal answer" (Space), then Again / Hard / Good / Easy (1–4)
-// with what each would schedule under it, and Undo (Z). The back stays on the
-// server until the answer is revealed, a rating is the app's scheduler's, and
-// a card rated Again comes back in the same session as it does in the app.
+// The app's review session (ReviewSession, useReviewQueue) in a smaller frame.
+// The back stays on the server until the answer is revealed, ratings are the
+// app scheduler's, and a card rated Again comes back in the same session.
 (() => {
     const { h, icon, t, mount, showError, textOf, callTool, tellModel } = TM;
 

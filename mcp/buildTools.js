@@ -1,10 +1,7 @@
-// The build tools: the agent builds a topic's practice instruments, and the
-// app runs, draws, checks and saves them (server/agentBuilds.js, through
-// /api/agent/build/*). The agent's model writes each instrument's code and
-// manifest; nothing it sends runs here or in the agent's host: the app runs
-// it in its sandbox and answers with what came out. build_start's answer is
-// the brief (the guide, the contract, the topic) and the token every other
-// tool takes. tools/agent-build-gates.mjs drives them over the wire.
+// The build tools: the agent writes a topic's practice instruments; the app
+// runs, draws, checks and saves them in its sandbox (server/agentBuilds.js,
+// /api/agent/build/*). Nothing the agent sends runs here. build_start's answer
+// is the brief and the token every other tool takes.
 
 import * as z from 'zod';
 import { AppError, AppTimeout } from './app.js';
