@@ -608,8 +608,10 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     </div>
 
                     {/* Everything below is about the connection IN USE, so it
-                        waits for one. */}
-                    {activeConnection && (<>
+                        waits for one, and is not shown where the server
+                        sets the model (a connection saved before it did
+                        must not bring the pickers back). */}
+                    {activeConnection && !modelFixed && (<>
                     {/* MODEL — one picker for every connection, and the same
                         one the four other model settings use. */}
                     <Field

@@ -174,8 +174,9 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
     };
 
     if (!data) return <div className="h-24" aria-hidden="true" />;
-    // A server that sets the model itself refuses every connection, sign-in
-    // and key: it says so, and offers none of them.
+    // A server that sets the model itself (its extension refuses the provider
+    // setting): the model is not the learner's to connect, so it says so and
+    // offers no connection, sign-in or key.
     if (data.modelFixed) {
         return (
             <p className="text-sm text-slate-600 dark:text-slate-300">
