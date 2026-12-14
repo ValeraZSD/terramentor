@@ -362,6 +362,8 @@ if (guardSource !== null) {
         // says the courses and progress are safe, in every app language.
         const missingSafe = Object.keys(want).filter((lang) => !(typeof parsed?.[lang]?.[2] === 'string' && parsed[lang][2].trim()));
         check('...and says the courses and progress are safe in every one of them', missingSafe, []);
+        const leftInEnglish = Object.keys(want).filter((lang) => lang !== 'en' && parsed?.[lang]?.[2] === parsed?.en?.[2]);
+        check('...each in its own language, not the English copied', leftInEnglish, []);
     }
 }
 
