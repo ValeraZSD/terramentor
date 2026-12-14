@@ -161,6 +161,12 @@ section('a 402 that names what the account can afford is asked once more under i
     r = await run([afford(78309), afford(70000), { status: 200 }]);
     check('…once: a second 402 stands', r.error?.httpStatus === 402 && r.requests === 2, `${r.requests} requests`);
     check('…and its error keeps the key page, not the key\'s hash', !!r.error && !/ab12ab12/.test(r.error.message) && /openrouter\.ai\/workspaces\/w1\/keys/.test(r.error.message), r.error?.message);
+    // A deployment's own cap (AI_EXTRA_BODY) is what it sent before: no cap
+    // of ours may replace it with nothing on an ordinary request.
+    process.env.AI_EXTRA_BODY = JSON.stringify({ max_tokens: 1234 });
+    r = await run([{ status: 200 }]);
+    check('a deployment\'s own max_tokens still reaches the endpoint', r.content === 'ok' && capOf(hits[0]) === 1234, JSON.stringify(hits.map(capOf)));
+    delete process.env.AI_EXTRA_BODY;
     r = await run([afford(900), { status: 200 }]);
     check('an account that can afford only a few hundred tokens is not asked again: the answer would be cut short', r.error?.httpStatus === 402 && r.requests === 1, `${r.requests} requests`);
 }
