@@ -1369,6 +1369,10 @@ about ten minutes:
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   With "Let answers use the web" on (it is, in a new library), an assistant answer that looks
+   something up reaches the same search hosts, and the page or two it opens from their results,
+   for that answer only; every query it sent is listed in the answer. Pressing **Save link** on
+   a link the assistant offers opens that one page.
    Reading a link added as course material reaches that link's host (and `www.youtube.com` for
    a video, up to six requests), once per link pasted, dropped or added in the New course
    window, or per press of Create on the assistant's card. Any of
