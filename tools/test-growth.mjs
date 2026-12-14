@@ -12,8 +12,8 @@
  * and `tools/fixtures/`.
  *
  * When the net is more than NOTE_LINES, or the change adds a gate file (new
- * under the gate paths, or renamed into them from elsewhere; a new fixture
- * counts its lines but is no new gate file), it prints a
+ * under the gate paths, or renamed into them from elsewhere or from a fixture;
+ * a fixture counts its lines but is no gate file), it prints a
  * GitHub notice and a note that names the files and points at the keep bar in
  * CONTRIBUTING.md; otherwise one line with what it counted. The text goes to
  * stdout and, with --summary, is appended to that file (the job summary).
@@ -79,7 +79,9 @@ function gateChanges(base, head) {
     const parts = raw.split('\0');
     for (let i = 0; i < parts.length - 1;) {
         // Split at the first two tabs only: a path may hold a tab itself.
-        const [, a, r, p] = /^([^\t]*)\t([^\t]*)\t([\s\S]*)$/.exec(parts[i++]);
+        const m = /^([^\t]*)\t([^\t]*)\t([\s\S]*)$/.exec(parts[i++]);
+        if (!m) throw new Error(`unexpected numstat entry ${JSON.stringify(parts[i - 1])}`);
+        const [, a, r, p] = m;
         let from = null, to = p;
         if (p === '') { from = parts[i++]; to = parts[i++]; }
         const binary = a === '-';
@@ -93,7 +95,12 @@ function gateChanges(base, head) {
         } else if (from && fromGate && !toGate) {
             rows.push({ path: from, to, added: 0, removed: binary ? 0 : linesAt(mergeBase, from), isNew: false, isGone: !isFixture(from) });
         } else {
-            rows.push({ path: to, from, added, removed, isNew: st.code === 'A' && !isFixture(to), isGone: st.code === 'D' && !isFixture(to) });
+            // Within the gate paths the lines stay counted, but a rename between a
+            // fixture and a gate file still adds or removes a gate file.
+            const fileBefore = st.code !== 'A' && !isFixture(from ?? to);
+            const fileAfter = st.code !== 'D' && !isFixture(to);
+            const isGone = fileBefore && !fileAfter;
+            rows.push({ path: isGone && from ? from : to, from, added, removed, isNew: fileAfter && !fileBefore, isGone });
         }
     }
     return rows;
