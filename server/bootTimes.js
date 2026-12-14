@@ -1,16 +1,11 @@
-// Where a start's time went, as one log line.
+// Where a start's time went, as one log line. Each phase records when it ended
+// and the CPU the process had used by then; `bootLine` turns them into one
+// `[Boot]` line when the server listens. CPU far below wall time is waiting (a
+// cold disk, memory paged out), the same verdict a `[Stall]` line gives
+// (server/slowLog.js).
 //
-// A first launch of the day took 20-45 s with no log line between the
-// launcher's "Data directory" and "Serving at", so a slow start could not be
-// told apart into reading the app's files, opening the library, migrating it,
-// or a machine too busy paging to run anything. Each phase now records when it
-// ended and how much CPU the process had used by then; `bootLine` turns them
-// into one `[Boot]` line when the server listens. CPU far below the wall time
-// is waiting (a cold disk, memory paged out), the same verdict a `[Stall]`
-// line gives (server/slowLog.js).
-//
-// No imports beyond Node's own: the marks are taken while the app's modules
-// are still being evaluated.
+// No imports beyond Node's own: the marks are taken while the app's modules are
+// still being evaluated.
 
 import { performance } from 'node:perf_hooks';
 
@@ -35,9 +30,8 @@ const kindText = (wallMs, cpuMs) => {
 const sec = (ms) => `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
 
 /**
- * `[Boot] listening 33.1 s after the process started (CPU 4.2 s, mostly waiting: …):
- * launcher 0.40 s, modules 28.0 s, …` — each phase is the time since the one
- * before it, in the order they were marked; the last is the listen itself.
+ * `[Boot] listening … : launcher …, modules …` — each phase is the time since the one
+ * before it, in mark order; the last is the listen itself.
  */
 export function bootLine(list = marks) {
     if (!list.length) return null;

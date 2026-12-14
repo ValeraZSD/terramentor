@@ -1,15 +1,12 @@
-// What a course's fields may hold, as rules both sides of the wire run: the
-// icon names, the palette, and what makes a name, a description, a status, a
-// daily allowance of new cards or a topic title.
+// What a course's fields may hold, as rules both sides of the wire run: icon
+// names, palette, and what makes a name, description, status, daily allowance of
+// new cards or topic title.
 //
-// The assistant proposes changes to a course (src/utils/assistantWrites.ts) and
-// the server applies them (server/assistantEdits.js). The preview must show
-// exactly what Apply would write, and refuse exactly what Apply would refuse —
-// an icon name the model made up is not drawn as a stray word, it is named as
-// refused. One module, imported by the client too (like `iconArt.js`), is how
-// the two cannot drift. The drawings live in `src/components/ProjectIcon.tsx`
-// and the palette's tiles in `src/components/ui/ColorField.tsx`; the lists here
-// are pinned to them by `assistant-edits-gates.mjs`.
+// The assistant's preview (src/utils/assistantWrites.ts) must show exactly what
+// Apply (server/assistantEdits.js) would write, and refuse exactly what it would
+// refuse. One module, imported by the client too (like `iconArt.js`), keeps them
+// from drifting. The lists here are pinned to `src/components/ProjectIcon.tsx`
+// and `src/components/ui/ColorField.tsx` by `assistant-edits-gates.mjs`.
 import { normalizeHex } from './iconArt.js';
 
 /** A course name is a title: one line, at most this long (projectIdentity's own cap). */

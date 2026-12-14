@@ -1,39 +1,26 @@
 /**
- * Who is allowed to talk to `/api` — the browser-side half of the local-first
+ * Who is allowed to talk to `/api`: the browser-side half of the local-first
  * promise.
  *
- * `app.use(cors())` sent `Access-Control-Allow-Origin: *` on every endpoint.
- * Binding to 127.0.0.1 does not help against that: the learner's OWN browser
- * can always reach loopback, so any page they had open could read and write the
- * whole local API — every project, every private note, the vault, the settings
- * dump (which then carried `ai_openai_api_key` for anyone using a cloud provider) —
- * and could `POST /api/auth/setup` to lock the owner out of their own app,
- * because the gate ships off by default and first-run setup is necessarily
- * unauthenticated. That is a drive-by against a single-user app that never
- * needed cross-origin access in the first place: in dev, Vite proxies `/api`,
- * and in standalone the SPA is served from this very origin, so BOTH supported
- * deployments are same-origin. The wildcard bought nothing and gave away
- * everything.
+ * No CORS wildcard. Binding to 127.0.0.1 does not stop the learner's OWN browser
+ * from reaching loopback, so any open page could read and write the whole local API
+ * (the settings dump carries API keys) and `POST /api/auth/setup` to lock the owner
+ * out, since first-run setup is unauthenticated. Both supported deployments are
+ * same-origin: Vite proxies `/api` in dev, and standalone serves the SPA from this
+ * origin.
  *
- * Three headers are checked, because they answer three different questions
- * (the third, `Sec-Fetch-Site`, is explained at `isOwnFetch` below):
+ * Three headers are checked (the third, `Sec-Fetch-Site`, at `isOwnFetch`):
  *
- *   - `Origin` — "which page is asking?". Present on every cross-site request a
- *     browser makes, and on same-site writes. An unrecognised one is refused
- *     outright rather than merely denied the response body: without CORS headers
- *     a browser hides the ANSWER, but the request has already run, so a simple
- *     `POST` would still have deleted the project.
- *   - `Host` — "what name did they use to get here?". This is the DNS-rebinding
- *     guard. An attacker can point `evil.example` at 127.0.0.1, at which point
- *     their page IS same-origin with this server and the Origin check passes by
- *     construction. Names that cannot be rebound (loopback, private LAN, the
- *     Tailscale tailnet) are the ones this app is actually reached by; an mDNS
- *     `.local` name can be, by a neighbour, so it is refused on loopback.
+ *   - `Origin`: which page is asking. An unrecognised one is refused outright:
+ *     without CORS headers a browser hides the ANSWER, but the request has already
+ *     run.
+ *   - `Host`: the DNS-rebinding guard. An attacker can point `evil.example` at
+ *     127.0.0.1, making their page same-origin so the Origin check passes. Names
+ *     that cannot be rebound (loopback, private LAN, tailnet) are accepted; an mDNS
+ *     `.local` name can be rebound by a neighbour, so it is refused on loopback.
  *
- * No header means no browser — `curl`, the repo's own `tools/*.mjs` and a
- * Telegram bot send neither an `Origin` nor a foreign `Host`, and are unaffected.
- * Anything else is one env var away: `ALLOWED_ORIGINS` / `ALLOWED_HOSTS`,
- * comma-separated.
+ * No header means no browser: `curl`, `tools/*.mjs` and a Telegram bot are
+ * unaffected. Anything else: `ALLOWED_ORIGINS` / `ALLOWED_HOSTS`, comma-separated.
  */
 
 import net from 'node:net';
@@ -77,19 +64,13 @@ export function isLocalHostname(hostname) {
     if (EXTRA_HOSTS.has(h)) return true;
     if (h.endsWith('.local')) return true;          // mDNS / Bonjour
     if (h.endsWith('.ts.net')) return true;         // Tailscale tailnet (`tailscale serve`)
-    // The private-range checks below match IP LITERALS only, never DNS names.
-    // `10.evil.com` starts with "10." but is not in 10/8: whoever controls
-    // evil.com decides where it resolves, which is exactly the rebinding the
-    // Host check exists to refuse — a name the attacker chose must not pass
-    // because of the characters it happens to begin with. net.isIP() is the
+    // The private-range checks match IP LITERALS only: `10.evil.com` starts
+    // with "10." but resolves wherever the attacker says, which is the
+    // rebinding the Host check refuses. net.isIP() is the gate.
     // gate: "10.1.2.3" → 4, "10.evil.com" → 0.
     if (net.isIP(h) === 4) {
-        // 100.64.0.0/10 — the addresses Tailscale gives machines on a tailnet,
-        // and what a phone reaches this server by when the person skipped
-        // MagicDNS and typed the address. The `.ts.net` name above only covers
-        // the half who did not. Same class as the private ranges below: not
-        // un-rebindable in theory, but no more rebindable than 10/8, and it is
-        // how the app is actually reached from another device. Outbound is the
+        // 100.64.0.0/10: Tailscale addresses, how a phone reaches this server
+        // without MagicDNS. No more rebindable than 10/8. Outbound is the
         // opposite question and stays refused (server/netSafety.js).
         return /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)
             || /^127\./.test(h)                        // 127.0.0.0/8
@@ -108,9 +89,9 @@ export function isLocalHostname(hostname) {
     return h.startsWith('[fe80:') || h.startsWith('[fc') || h.startsWith('[fd');
 }
 
-// This computer's own name, as the operating system reports it. Debian and
-// Ubuntu map it to 127.0.1.1 in /etc/hosts, so `http://<name>:3001` opened on
-// the machine itself arrives on a loopback socket with that Host.
+// This computer's own name. Debian and Ubuntu map it to 127.0.1.1, so
+// `http://<name>:3001` opened locally arrives on a loopback socket with that
+// Host.
 let machineName = os.hostname();
 
 /** Gates name the machine; the real name belongs to whichever computer runs them. */
@@ -173,16 +154,12 @@ export function isAllowedOrigin(origin, req) {
     let parsed;
     try { parsed = new URL(o); } catch { return false; }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    // The origin this request arrived on — the standalone app calling itself,
-    // the Vite dev server (its proxy keeps the browser's Host, so
-    // localhost:5173 asks as localhost:5173), and a device that typed this
-    // server's address directly all land here. The WHOLE origin has to match:
-    // scheme, name and port. The name alone is not enough, because another web
-    // service on another port of this same machine is another origin with the
-    // same name, and with the auth gate off (the default) a simple POST from
-    // such a page would run before CORS hid the answer. The scheme is checked
-    // when the request can say what it was; the CORS callback cannot, and there
-    // the port still decides.
+    // The origin this request arrived on (standalone app, Vite dev proxy, a
+    // device that typed this address). Scheme, name AND port must match: another
+    // service on another port of this machine is another origin, and with the
+    // auth gate off a simple POST from it would run before CORS hid the answer.
+    // The scheme is checked only when the request can say it; the CORS callback
+    // cannot, and there the port decides.
     if (req) {
         const proto = requestProtocol(req);
         if (proto === null || proto === parsed.protocol) {
@@ -191,27 +168,16 @@ export function isAllowedOrigin(origin, req) {
         }
     }
     // A page on ANOTHER device of the local network is the drive-by this guard
-    // exists for: the victim's own browser can always reach loopback, so a page
-    // served at http://192.168.1.50:8080 can fetch http://127.0.0.1:3001 and, if
-    // "local, therefore fine" were the answer, have the response reflected with
-    // credentials.
+    // exists for: the victim's browser can reach loopback, so a page at
+    // http://192.168.1.50:8080 could fetch http://127.0.0.1:3001.
     //
-    // `tailscale serve` needs nothing below: it passes the browser's own Host
-    // (the machine's MagicDNS name) through, and X-Forwarded-Proto names the
-    // scheme the browser used, so its requests are same-origin by the check
-    // above. What is left is a reverse proxy that REWRITES Host to the
-    // upstream's address (nginx's default, for one). Such a proxy says which
-    // host the browser asked for in X-Forwarded-Host, and the origin is
-    // allowed only when it is exactly that host, under the forwarded scheme:
-    // the page the browser is on is the site the proxy serves. A proxy that
-    // rewrites Host and sends no X-Forwarded-Host gives nothing to compare
-    // against; its name goes in ALLOWED_ORIGINS.
-    //
-    // This used to accept ANY local-network origin once X-Forwarded-Proto was
-    // present, leaning on the browser's CORS preflight (the header makes a
-    // request non-simple) to stop a page forging it. Comparing the hosts keeps
-    // the decision here, so it does not silently depend on what else the cors
-    // mount or ALLOWED_ORIGINS happen to allow.
+    // `tailscale serve` passes the browser's Host and X-Forwarded-Proto through,
+    // so it is same-origin by the check above. What remains is a reverse proxy
+    // that REWRITES Host (nginx's default). Such a proxy names the browser's host
+    // in X-Forwarded-Host, and the origin is allowed only when it is exactly that
+    // host under the forwarded scheme. A proxy sending no X-Forwarded-Host goes
+    // in ALLOWED_ORIGINS. Comparing hosts keeps the decision here instead of
+    // depending on the browser's preflight.
     if (req && req.headers['x-forwarded-proto']) {
         const proto = requestProtocol(req);
         const forwarded = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
@@ -229,12 +195,10 @@ function isLoopbackSocket(req) {
 }
 
 /**
- * The desktop window's first request (server/auth.js `handleLaunch`). The
- * launcher opens the window on a page it wrote to disk, so the browser labels
- * the step from that page to here as another site's. What it carries is a
- * proof only the library's owner can make, spent once, and the answer is a
- * redirect and at most a cookie, so it is let past the page-origin check as a
- * top-level navigation, and as nothing else. The Host checks still apply.
+ * The desktop window's first request (server/auth.js `handleLaunch`) comes from
+ * a page on disk, so the browser calls it cross-site. It carries a one-use
+ * proof only the owner can make, so it passes the origin check as a top-level
+ * navigation only. Host checks still apply.
  */
 function isLaunchNavigation(req) {
     return req.method === 'GET' && req.path === '/auth/launch'
@@ -254,12 +218,11 @@ export function originGuard(req, res, next) {
             ...keyed('Requests to "{{host}}" are refused. This app answers on loopback, your LAN or your tailnet; if you front it with another name, list it in ALLOWED_HOSTS.', { host }),
         });
     }
-    // An mDNS name is answered by whichever device on the network replies
-    // first, so a `.local` name CAN be rebound by a neighbour: it answers with
-    // its own address, serves a page, then answers 127.0.0.1, and the page is
-    // same-origin with this app on a socket that counts as the owner's. Another
-    // device reaching this computer by its `.local` name arrives on a LAN
-    // socket and is unaffected; only that name on loopback is refused.
+    // An mDNS name is answered by whichever device replies first, so a neighbour
+    // can rebind a `.local` name to 127.0.0.1 and make its page same-origin on
+    // an owner-trusted socket. Other devices reaching this computer by its
+    // `.local` name arrive on a LAN socket and are unaffected; only that name on
+    // loopback is refused.
     if (host.endsWith('.local') && !EXTRA_HOSTS.has(host) && isLoopbackSocket(req)) {
         return res.status(403).json({
             ...keyed('Requests to "{{host}}" from this computer are refused. Open the app at localhost, or list the name in ALLOWED_HOSTS.', { host }),
@@ -275,18 +238,13 @@ export function originGuard(req, res, next) {
 /**
  * Did a page of this app (or the person, typing an address) cause this request?
  *
- * A GET made by an <img>, <script> or <link> on another site carries no Origin,
- * so `isAllowedOrigin` passes it as "not a browser". A GET is not always
- * harmless here: `/api/feed?nodeId=N` starts writing a lesson on the learner's
- * metered key, and a page could walk N across the whole library. Every current
- * browser labels each request with `Sec-Fetch-Site`; this app's own requests say
- * `same-origin` (the dev proxy and `tailscale serve` included, because the
- * browser judges the origin it sees) and an address typed or bookmarked says
- * `none`. A caller that sends no such header is not a browser (or a browser
- * too old to send one: Safari before 16.4, Firefox before 90) and is treated
- * as before. An embedder listed in ALLOWED_ORIGINS stays allowed for requests
- * that carry its Origin; a plain <img> of an /api address on its pages carries
- * none and is refused like anyone else's.
+ * A GET from an <img>, <script> or <link> on another site carries no Origin, so
+ * `isAllowedOrigin` passes it as non-browser, yet `/api/feed?nodeId=N` starts
+ * writing a lesson on the learner's metered key. Browsers label requests with
+ * `Sec-Fetch-Site`: this app's own say `same-origin` (dev proxy and `tailscale
+ * serve` included) and a typed address says `none`. No header means not a
+ * browser, or one too old to send it, and passes. An embedder in ALLOWED_ORIGINS
+ * stays allowed for requests carrying its Origin.
  */
 export function isOwnFetch(req) {
     const site = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();

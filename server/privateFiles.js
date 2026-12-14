@@ -1,23 +1,17 @@
 // The library is its owner's alone.
 //
-// On a computer with several accounts, a file made with the usual umask (022)
-// can be read by every one of them: the database and its WAL, every original
-// in the vault, the card media, the snapshots kept before an upgrade. Only the
-// credentials file (server/secrets.js) was made owner-only. Every place that
-// makes a directory or a file of the library comes through here, so each is
-// created 0700 / 0600 by the code that makes it, whatever umask the process
-// was started with (a tool or a gate that opens a library does not go through
-// server/index.js, which also sets an owner-only umask).
+// With the usual umask (022) a file can be read by every account on the
+// computer. Every place that makes a directory or file of the library comes
+// through here, so each is created 0700 / 0600 whatever umask the process
+// started with (tools and gates do not go through server/index.js, which also
+// sets an owner-only umask).
 //
 // A folder that already exists is never changed: DB_PATH and VAULT_ROOT may
-// name a folder the app does not own (a shared mount, a Docker volume), and
-// silently closing someone's folder is worse than saying it is open. So it is
-// said, once at start-up, with the command that closes it.
+// name a folder the app does not own (a shared mount, a Docker volume). It is
+// reported once at start-up with the command that closes it.
 //
-// Windows guards files with ACLs, not these bits: Node maps a mode there to
-// the read-only attribute and nothing else, and the per-user data folder
-// (%LOCALAPPDATA%) is already closed to other accounts. Everything here is a
-// no-op on Windows apart from creating the directory.
+// Windows uses ACLs: Node maps a mode there to the read-only attribute only.
+// Everything here is a no-op on Windows apart from creating the directory.
 
 import fs from 'node:fs';
 

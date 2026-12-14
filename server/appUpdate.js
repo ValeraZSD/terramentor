@@ -1,34 +1,22 @@
 // Getting the next version of a desktop install ready: download it, check it,
 // stage it beside the running app. Installing it is somebody else's job.
 //
-// The line this file holds is the one server/version.js drew: the server never
-// installs anything. What it may do, when the person presses "Update
-// available", is fetch the release the update check offered — only from this
-// repository's releases, only a version newer than the running one — check
-// every byte against that release's manifest, and lay it out under
-// `<app>/.update/next`. Nothing downloads without that press, and nothing
-// installs without the second one, "Restart to update", which the person
-// chooses when nothing important is running. The app's own files are not
-// touched here. The swap is desktop/updater.js, a separate process the
-// launcher starts after the app has exited, which checks the staged files
-// again before it moves anything.
+// The server never installs anything (server/version.js). On the "Update
+// available" press it fetches the release the update check offered, only from
+// this repository's releases and only a newer version, checks every byte
+// against that release's manifest, and lays it out under `<app>/.update/next`.
+// Nothing downloads without that press, and nothing installs without "Restart
+// to update". The swap is desktop/updater.js, a separate process the launcher
+// starts after the app exits; it checks the staged files again first.
 //
-// So the most a caller of these endpoints can do is make this install fetch
-// and, on "Restart to update", run the newest official release — the same
-// thing the person would get by downloading the zip by hand.
-//
-// HOW LITTLE IT DOWNLOADS. A release zip is ~125 MB, and between two releases
-// only a few MB of it usually changes (a few hundred of ~6,000 files; the Node
-// runtime and the libraries are identical). The zip's table
-// of contents sits at its end and says where each file's bytes are, so the
-// changed files are fetched with HTTP Range requests and the rest are taken
-// from the running install — after hashing them, so a damaged install is not
-// carried forward. A server that will not answer a range gets the whole zip,
-// resumed where a cut left it. GitHub sends every download on to its file
-// host, another origin, so the Range header must survive that hop
-// (netSafety.js CROSS_ORIGIN_HEADERS): without it the host answers with the
-// whole zip and every update is a full download. The `.gz`/`.br` twins of the
-// changed files are made here, not downloaded (staticTwins.js).
+// DELTA DOWNLOAD. The zip's table of contents at its end says where each file's
+// bytes are, so changed files are fetched with HTTP Range requests and the rest
+// are taken from the running install, after hashing them. A server that will
+// not answer a range gets the whole zip, resumed where a cut left it. GitHub
+// sends downloads on to another origin, so the Range header must survive that
+// hop (netSafety.js CROSS_ORIGIN_HEADERS), or every update is a full download.
+// The `.gz`/`.br` twins of changed files are made here, not downloaded
+// (staticTwins.js).
 
 import { copyFileSync, chmodSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readSync, closeSync, rmSync, statSync, statfsSync, writeFileSync, createWriteStream } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -38,9 +26,8 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Readable, Transform } from 'node:stream';
 import { appVersion, compareVersions, downloadPrefix, readBuildInfo, updateChannel, userAgent } from './version.js';
-// Every request of a download goes through the app's outbound guard: GitHub
-// answers a release download with a redirect, and each hop is vetted (and its
-// socket pinned) like any other fetch the server makes. The gates pass their
+// Every request goes through the app's outbound guard: GitHub redirects
+// downloads, and each hop is vetted and its socket pinned. The gates pass their
 // own fetch for the stand-in GitHub on loopback.
 import { safeFetch } from './netSafety.js';
 import { TWIN_SUFFIXES, twinOf } from './staticTwins.js';
@@ -73,10 +60,10 @@ let channelReader = null;
 export function setChannelReader(fn) { channelReader = typeof fn === 'function' ? fn : null; }
 export const followedChannel = () => updateChannel(channelReader ? channelReader() : 'stable');
 
-/** The channel of the staged release, as staging read it from the signed
- *  manifest. A ready.json without one was staged by a version before this
- *  rule, which staged either channel's releases: it counts as nightly, so a
- *  copy on Stable does not install it. */
+/**
+ * The channel of the staged release, from the signed manifest. A ready.json
+ * without one counts as nightly, so a copy on Stable does not install it.
+ */
 const stagedChannel = (ready) => (ready?.channel === 'stable' ? 'stable' : 'nightly');
 
 /** What a download is of, before its manifest has been read: GitHub marks a
@@ -87,15 +74,16 @@ const offeredChannel = (latest) => (latest?.prerelease ? 'nightly' : 'stable');
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const RANGE_TIMEOUT_MS = 120_000;
 const RANGE_TRIES = 3;
-/** Range reads in flight at once. Each is its own connection (netSafety keeps
- *  none alive), so a delta of fifty reads one after another spent most of its
- *  time opening connections rather than receiving bytes. */
+/**
+ * Range reads in flight at once. Each is its own connection (netSafety keeps
+ * none alive), so serial reads spend most of their time opening connections.
+ */
 const RANGE_LANES = 4;
-/** Unchanged bytes between two changed files that are read through rather
- *  than skipped with a request of their own. Measured on real releases (9 Dec
- *  2026): 256 KB read the compressed twins of nearly every changed chunk as
- *  filler, so rebuilding them saved little; at 64 KB the 1.8.0-nightly.20261204.2
- *  to 1.9.0-nightly.20261208.3 delta fell from 17.2 to 9.4 MB, in 50 reads. */
+/**
+ * Unchanged bytes between two changed files that are read through rather than
+ * skipped with a request of their own. Kept small because a larger gap reads the
+ * compressed twins of changed chunks as filler.
+ */
 const RANGE_GAP = 64 * 1024;
 /** A whole-package download that receives nothing for this long has stalled. */
 const IDLE_MS = 60_000;
@@ -153,15 +141,12 @@ export function installState({ appRoot = APP_ROOT, current = appVersion().versio
     const staging = readJson(join(updateDir(appRoot), 'ready.json'));
     const ready = staging && channelsFor(channel).includes(stagedChannel(staging)) ? staging : null;
     // A staged version a newer release has overtaken is not "ready": restarting
-    // into it would install something already out of date and offer the newer
-    // one straight after. The panel offers the newer one instead, and its
-    // download throws this staging area away (stageUpdate). Only a newer
-    // release that can be staged overtakes, and only until its download has
-    // failed: a nightly whose manifest is not attached yet, or GitHub not
-    // answering, would otherwise strand a good copy that is still on disk.
-    // That holds for a failure before the bytes come (manifest, its checks):
-    // past those, stageUpdate has removed ready.json, so the good copy is gone
-    // and the newer download is resumed by "Try again" instead.
+    // into it would install something out of date. The panel offers the newer
+    // one, and its download throws this staging area away (stageUpdate).
+    // Only a release that can be staged overtakes, and only until its download
+    // has failed, so a nightly with no manifest yet, or GitHub not answering,
+    // does not strand a good copy. Past the manifest checks stageUpdate has
+    // removed ready.json, and "Try again" resumes the newer download.
     const newerFailed = job?.phase === 'failed' && job.version === latest?.version;
     const overtaken = !!(ready && latest?.version && latest.manifestUrl && !newerFailed
         && compareVersions(latest.version, ready.version) > 0);
@@ -200,13 +185,13 @@ export function dismissResult({ appRoot = APP_ROOT } = {}) {
     rmSync(join(updateDir(appRoot), 'result.json'), { force: true });
 }
 
-/** An update that worked is news for the run it started, not for every run
- *  after it, so a server drops it when it starts, if it was written before
- *  this process began. Its time, not the order of events: a second launch
- *  made while the updated version was still starting begins before that
- *  version's result is written, and must leave it. A result with no readable
- *  time is an old one. A failure stays until it is dismissed: it asks for
- *  something. */
+/**
+ * An update that worked is news for the run it started, so a server drops it at
+ * start if it was written before this process began. Judged by its time, not
+ * event order: a second launch made while the updated version was still
+ * starting must leave it. A result with no readable time is old. A failure
+ * stays until dismissed.
+ */
 export function expireResult({ appRoot = APP_ROOT, startedAt = Date.now() - process.uptime() * 1000 } = {}) {
     const file = join(updateDir(appRoot), 'result.json');
     const result = readJson(file);
@@ -228,16 +213,15 @@ function classify(e) {
     return { kind: 'other', message: e?.message || String(e) };
 }
 
-/** One HTTP Range read, retried on a dropped connection. GitHub answers a
- *  release download with a redirect to its file host, which `fetch` follows;
- *  the bytes are checked against the manifest whatever host served them.
+/**
+ * One HTTP Range read, retried on a dropped connection. The bytes are checked
+ * against the manifest whatever host served them.
  *
- *  `source` is `{ url, direct }`: the release's own address, and the file
- *  host's address it was last sent on to. The first read follows the
- *  redirect and keeps where it landed, so the reads after it go there in one
- *  request instead of two. That address is signed and expires within minutes;
- *  one the host refuses (403 and the like) is dropped and the read asks GitHub
- *  again at once, so a slow download never turns into the whole package. */
+ * `source` is `{ url, direct }`: the release's address, and the file host's
+ * address it was last sent on to. The first read follows the redirect and keeps
+ * where it landed. That address is signed and expires; one the host refuses is
+ * dropped and the read asks GitHub again at once.
+ */
 async function rangeRead(fetchImpl, source, start, end, signal) {
     // Set once the file host refused its own address: from then on this read
     // goes to GitHub, so a host that refuses every address cannot loop it.
@@ -254,11 +238,10 @@ async function rangeRead(fetchImpl, source, start, end, signal) {
                 // A body the server already dropped rejects the cancel; the
                 // answer is still "no ranges", not a network failure.
                 await res.body?.cancel().catch(() => {});
-                // A busy file host (408, 429 or any 5xx) is a hiccup on this
-                // request: it is retried like a dropped connection and must not
-                // turn a few MB of delta into the whole package. Every other
-                // answer (a 200 that ignores Range, a 416, a 400/403/404/501
-                // that will not change) means no ranges: the whole zip.
+                // A busy file host (408, 429 or any 5xx but 501) is retried like
+                // a dropped connection and must not turn a delta into the whole
+                // package. Any other answer (a 200 ignoring Range, 416,
+                // 400/403/404/501) means no ranges: the whole zip.
                 const busy = res.status === 408 || res.status === 429 || (res.status >= 500 && res.status !== 501);
                 if (!busy && url !== source.url) {
                     // The file host's address expired: back to GitHub for a
@@ -390,11 +373,9 @@ export async function stageUpdate({
     }
     const ref = core.fileListRef(asset);
     if (!ref) throw new UpdateError('manual', 'This release was built before one-click updates, so it can only be installed by downloading it.');
-    // A macOS copy is either an app bundle with the app inside it or, built
-    // before that layout, a folder beside a thin bundle; files move between
-    // two copies of the same shape only. The jump from the folder to the
-    // bundle is one download, because the bundle is a new thing to put in
-    // Applications.
+    // A macOS copy is either an app bundle with the app inside it or an older
+    // folder beside a thin bundle; files move between copies of the same shape
+    // only. Folder to bundle is one full download.
     if (!!asset.bundle !== !!macBundleOf(appRoot)) {
         throw new UpdateError('manual', 'This release is packaged differently from this copy, so it can only be installed by downloading it.');
     }
@@ -408,8 +389,8 @@ export async function stageUpdate({
     rmSync(join(upd, 'ready.json'), { force: true });
     if (!existsSync(marker) || readFileSync(marker, 'utf8') !== latest.version) {
         rmSync(marker, { force: true });
-        // Not rmSync: an earlier version's staging area is a whole app, and
-        // deleting it held the server still for a second (measured 0.62 s).
+        // Not rmSync: a staging area is a whole app, and deleting it
+        // synchronously holds the server still.
         await rm(nextDir, { recursive: true, force: true, maxRetries: 3 });
         await rm(join(upd, 'download'), { recursive: true, force: true, maxRetries: 3 });
         mkdirSync(nextDir, { recursive: true });
@@ -676,7 +657,6 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
         throw new UpdateError('hash', 'The downloaded package does not match the release manifest, so it was deleted.');
     }
 
-    // Unpack from the local file with the same reader the delta path uses.
     const fd = openSync(part, 'r');
     try {
         const read = (start, len) => { const b = Buffer.alloc(len); readSync(fd, b, 0, len, start); return b; };
@@ -694,9 +674,9 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
         if (core.sha256(listBytes) !== ref.files.sha256) throw new UpdateError('hash', 'The package\'s file list does not match the release manifest.');
         const list = core.parseFileList(listBytes.toString('utf8'), { version });
         const want = new Map(list.files.map((f) => [f.path, f]));
-        // Thousands of files inflated and written in one go held the server
-        // still for seconds (4.1 s measured, 5,775 files): every page the
-        // person had open stopped answering. It lets other work in every 50 ms.
+        // Thousands of files inflated and written in one go hold the server
+        // still, so every open page stops answering. Let other work in every 50
+        // ms.
         let since = Date.now();
         for (const e of files) {
             if (Date.now() - since > 50) {
@@ -799,12 +779,10 @@ export function requestInstall({ appRoot = APP_ROOT, current = appVersion().vers
     installRequestedAt = now;
     const run = installer;
     // After the answer has gone out, so the page hears "restarting" before the
-    // connection drops. The updater is told which channels to take: those of
-    // the press, the ones the check above was made with. A switch in the
-    // moment before the hand-over does not take back a Restart already
-    // answered, which would leave the page waiting on a restart that never
-    // comes. The updater checks the staged release's signed channel against
-    // them before it moves anything (desktop/updater.js).
+    // connection drops. The updater is told the channels of this press: a
+    // switch just before the hand-over must not take back a Restart already
+    // answered. It checks the staged release's signed channel against them
+    // (desktop/updater.js).
     const channels = channelsFor(channel);
     setTimeout(() => run({ appRoot, version: state.version, channels }), 250);
     return { ok: true, version: state.version };

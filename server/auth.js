@@ -1,35 +1,26 @@
-// Single-user authentication gate.
+// Single-user authentication gate: one lock, no accounts or roles. With a
+// password set, the server refuses `/api` data until the caller proves it.
+// Browsers use a signed session cookie; programmatic clients use a bearer API
+// key.
 //
-// This app has exactly one owner, so we don't want multi-user accounts, roles or
-// sign-up — just ONE lock on the front door. When a password is configured the
-// server refuses to serve any `/api` data until the caller proves it knows the
-// secret; once proven, a browser stays logged in via a signed session cookie and
-// programmatic clients (e.g. a chat bot) use a bearer API key.
-//
-// Design constraints:
-//   - Zero new dependencies: hashing, signing and cookies are all built on
-//     Node's `crypto`, so we add no supply-chain surface.
-//   - Backwards compatible: with NO password set the gate is OFF and the app
-//     behaves exactly as before (pure-local users on localhost are unaffected).
-//     Binding to 127.0.0.1 (see index.js) is the always-on first layer; the
-//     password is the second layer that makes remote access (Tailscale) safe.
+// Constraints:
+//   - Only Node's `crypto`: no new dependencies.
+//   - No password: the gate is off for THIS machine only (below). Binding to
+//     127.0.0.1 (index.js) is the first layer; the password makes remote access
+//     safe.
 //   - Sessions the server can end: the cookie is an HMAC-signed token naming a
-//     row in `auth_sessions` (server/authSessions.js). Signing out deletes the
-//     row; a session lasts 14 days from its last use; rotating the signing
-//     secret and deleting every row (a password change, Sign out everywhere)
-//     ends them all. A session token is a cookie only, never a Bearer.
-//   - The three secrets live in the credentials file beside the library, not in
-//     it (server/secrets.js): a copy of the library carries no password hash to
-//     guess at offline and no secret to sign a session with. A library opened
-//     without that file has no password, which is the safe way to be wrong:
-//     with none set the app answers only its own machine (below).
+//     row in `auth_sessions` (server/authSessions.js). Rotating the signing
+//     secret and deleting every row ends them all. A session token is a cookie
+//     only, never a Bearer.
+//   - The three secrets live in the credentials file beside the library
+//     (server/secrets.js), so a copy of the library carries no hash or secret. A
+//     library opened without that file has no password.
 
 import crypto from 'crypto';
 import net from 'net';
 import { COMPACT_PENDING, MOVED_MARK, deleteSecrets, getSecret, setSecrets } from './secrets.js';
-// The hosted search backends' keys are credentials in the same sense as the
-// provider key: they belong to their own write-only routes
-// (/api/search/keys/:provider) and must never ride the settings dump.
+// Hosted search keys are credentials: write-only via
+// /api/search/keys/:provider, never in the settings dump.
 import { SECRET_SEARCH_KEYS } from './searchBackends.js';
 import { DEVICE_COOKIE, DEVICE_COOKIE_MAX_AGE_S, DEVICE_SETTING_KEYS, deviceName, remoteAccessOf } from './devices.js';
 import { SESSION_TTL_MS, createSession, endAllSessions, endSession, useSession } from './authSessions.js';
@@ -48,15 +39,11 @@ export function isAuthSettingKey(key) {
     return AUTH_KEYS.has(key);
 }
 
-// Rows the generic settings dump must never carry. The dump is readable by
-// anything that can reach the app's origin, and its shape is "every preference
-// at once" — so credentials do not belong in it. Two families sit behind their
-// own endpoints instead: the gate's secrets via /api/auth/*, and the cloud
-// provider key via /api/ai/key. The provider key is not an auth secret, but it
-// IS a credential, so it is write-only over there and security-gates.mjs keeps
-// it out of this dump. The key's ORIGIN row (which address the key may be sent
-// to, `API_KEY_ORIGIN_SETTING` in ai.js) is not secret, but it is written only
-// beside the key: a generic write to it would re-aim the key at another host.
+// Rows the generic settings dump must never carry. Credentials sit behind their
+// own endpoints: the gate's secrets via /api/auth/*, the cloud provider key
+// (write-only) via /api/ai/key, which security-gates.mjs keeps out of this
+// dump. The key's ORIGIN row is not secret, but a generic write to it would
+// re-aim the key at another host.
 export function isSecretSettingKey(key) {
     return isAuthSettingKey(key) || key === 'ai_openai_api_key' || key === 'ai_openai_api_key_origin'
         || CONNECTION_OWNED_KEYS.includes(key) || SECRET_SEARCH_KEYS.includes(key)
@@ -81,13 +68,11 @@ const COOKIE_NAME = 'sp_sid';
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 
 /**
- * The shortest NEW password (first password and changes). A password set by an
- * older version under the old minimum of 6 still signs in: the rule is checked
- * where a password is chosen, never where one is given.
+ * The shortest NEW password. Checked where a password is chosen, never where
+ * one is given, so existing shorter passwords still sign in.
  */
 export const MIN_PASSWORD_LENGTH = 10;
 
-// --- the auth secrets, in the credentials file (auth namespace only) ---
 function getRaw(key) {
     return getSecret(key) || null;
 }
@@ -98,16 +83,11 @@ function delRaw(key) {
     deleteSecrets(key);
 }
 
-// --- password hashing (scrypt, salted, versioned) ---
-//
-// scrypt runs on libuv's thread pool (`crypto.scrypt`), never on the main
-// thread: each check is ~16 MB and tens of milliseconds of work, and the sync
-// call stalled every other request — every page, every SSE stream — for as
-// long as it ran, so a burst of guesses was also a way to freeze the app.
-// At most PASSWORD_CHECKS_AT_ONCE run together, with a short queue behind them;
-// past that a check is refused as busy (code AUTH_BUSY, a 429 to the caller)
-// rather than queued without end. The thread pool is shared with file reads
-// and DNS, so two leaves it room for the rest of the app.
+// scrypt runs on libuv's thread pool, never the main thread: a sync call would
+// stall every request and SSE stream, so a burst of guesses could freeze the
+// app. At most PASSWORD_CHECKS_AT_ONCE run together, with a short queue; past
+// that a check is refused as busy (code AUTH_BUSY, a 429) instead of queuing
+// without end. The pool is shared with file reads and DNS, so two leaves room.
 const PASSWORD_CHECKS_AT_ONCE = 2;
 const PASSWORD_CHECKS_WAITING = 16;
 const passwordChecks = { running: 0, waiting: [], peak: 0 };
@@ -118,7 +98,6 @@ function scryptAsync(password, salt, keylen, opts) {
     });
 }
 
-/** Run one scrypt under the limit above. */
 async function limitedScrypt(...args) {
     if (passwordChecks.running >= PASSWORD_CHECKS_AT_ONCE) {
         if (passwordChecks.waiting.length >= PASSWORD_CHECKS_WAITING) {
@@ -171,7 +150,6 @@ async function verifyPassword(password, stored) {
     return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
-// --- session signing secret (persisted, lazily created) ---
 function sessionSecret() {
     let s = getRaw('auth_session_secret');
     if (!s) {
@@ -181,12 +159,9 @@ function sessionSecret() {
     return s;
 }
 
-// --- session tokens: `v2.<random id>.<hmac>`, each naming a row in auth_sessions ---
-//
-// The HMAC under the secret in the credentials file means a row alone (a copy
-// of the library) is no session; the row means the server can end one. A
-// `v1.` token from an older version had no row and is refused, so updating
-// signs every browser out once.
+// Token `v2.<id>.<hmac>` names a row in auth_sessions. The HMAC means a library copy's
+// row alone is no session; the row lets the server end one. Other token versions are
+// refused.
 const sign = (payload) => crypto.createHmac('sha256', sessionSecret()).update(payload).digest('hex');
 
 /** Start a session and return the token its cookie carries (never stored). */
@@ -242,7 +217,6 @@ export function endRequestSession(req) {
     if (req) req.authSession = null;
 }
 
-// --- API key for programmatic clients (bot, curl, scripts) ---
 export function getApiKey() {
     return getRaw('auth_api_key');
 }
@@ -252,22 +226,15 @@ export function regenerateApiKey() {
     return fresh;
 }
 /**
- * Withdraw the key entirely.
- *
- * Rotating is the answer to "this key leaked"; it is not the answer to "I no
- * longer run anything that needs one". Without a delete the only way to stop a
- * standing bearer credential existing was to remove the password gate, which
- * takes the lock off the whole app — the opposite of what someone tidying up
- * their credentials is trying to do. Deleting is immediate and complete: the
- * bearer check reads this row, so a request carrying the old key stops being
- * accepted the moment it is gone.
+ * Withdraw the key entirely. Rotating answers "this key leaked"; deleting
+ * answers "nothing needs one", without removing the password gate. Immediate:
+ * the bearer check reads this row.
  */
 export function deleteApiKey() {
     delRaw('auth_api_key');
     return true;
 }
 
-// --- password lifecycle ---
 export function isAuthEnabled() {
     return !!getRaw('auth_password_hash');
 }
@@ -301,7 +268,6 @@ export function clearAuth() {
     endAllSessions();
 }
 
-// --- constant-time helpers ---
 function timingEqualHex(a, b) {
     const ba = Buffer.from(String(a), 'utf8');
     const bb = Buffer.from(String(b), 'utf8');
@@ -315,7 +281,6 @@ function timingEqual(a, b) {
     return crypto.timingSafeEqual(ba, bb);
 }
 
-// --- cookies (manual, no dependency) ---
 export function parseCookies(req) {
     const out = {};
     const header = req.headers && req.headers.cookie;
@@ -457,23 +422,17 @@ export function apiKeyCredential() {
     return apiKey ? `key:${crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 32)}` : null;
 }
 
-// --- login brute-force throttle (in-memory) ---
+// Login brute-force throttle (in-memory). Every check of the password, a
+// pairing code or the setup code goes through it.
 //
-// Every check of the password, a pairing code or the setup code goes through
-// it: login, setup, pairing, and changing or removing the password.
-//
-// Counted per `req.ip`, and that address can be a claim: `trust proxy:
-// loopback` takes X-Forwarded-For from anything on a loopback socket, which is
-// `tailscale serve` but also any program on this computer and anyone behind a
-// raw TCP forward to it (`ssh -L`, socat), none of whom add the header
-// honestly. Such a caller made up a new address per guess and never met the
-// limit. So everything that arrived relayed also shares ONE budget: a proxy
-// that does fill in the header keeps its clients apart, and a made-up address
-// buys at most the shared budget. A relayed request's claimed address is kept
-// in its own namespace, so claiming `127.0.0.1` through a relay does not count
-// against this machine's own unrelayed requests: guessing through a relay that
-// sends the header cannot lock the owner out. A raw forward that sends NO
-// header arrives as this machine itself and shares its eight (SECURITY.md).
+// Counted per `req.ip`, which can be a claim: `trust proxy: loopback` takes
+// X-Forwarded-For from anything on a loopback socket (`tailscale serve`, but
+// also any local program or raw TCP forward such as `ssh -L`), none of which
+// add it honestly, so a caller could invent a new address per guess. So
+// everything that arrived relayed also shares ONE budget. A relayed request's
+// claimed address has its own namespace, so guessing through a relay cannot
+// lock the owner out. A raw forward that sends NO header arrives as this
+// machine and shares its eight (SECURITY.md).
 const attempts = new Map(); // key -> { count, first, lockUntil }
 const MAX_ATTEMPTS = 8;
 const MAX_RELAYED = 32;
@@ -488,10 +447,9 @@ function isLoopbackSocket(req) {
 const isRelayed = (req) => isLoopbackSocket(req) && !!req.headers?.['x-forwarded-for'];
 
 /**
- * The address a record is kept for. An IPv6 address is counted by its /64:
- * one connection is usually handed a whole /64, so counting each address
- * separately gave one caller billions of fresh budgets. An IPv4 address
- * written as IPv6 (`::ffff:203.0.113.5`) is the IPv4 address it names.
+ * The address a record is kept for. IPv6 is counted by its /64, since one
+ * connection usually gets a whole /64. An IPv4-mapped IPv6 address is the IPv4
+ * address it names.
  */
 export function throttleAddress(ip) {
     let a = String(ip || 'unknown').trim().toLowerCase();
@@ -521,10 +479,8 @@ function throttleKeys(req) {
 }
 
 // The record is capped: past MAX_RECORDS addresses the oldest are dropped
-// (never the shared relayed budget). Before, a spent record was dropped only
-// after its window, so addresses made up one per guess grew the map for as
-// long as the window lasted. Spent records are swept at most once a minute,
-// so a burst of failures does not walk the whole map on every one.
+// (never the shared relayed budget), so invented addresses cannot grow the map.
+// Spent records are swept at most once a minute.
 const MAX_RECORDS = 10_000;
 const SWEEP_EVERY_MS = 60 * 1000;
 let lastSweep = 0;
@@ -606,16 +562,11 @@ export function loginThrottleSize() {
     return attempts.size;
 }
 
-// --- the unlocked app, reached from another machine ---
-//
-// With no password the gate is off, which is right on this machine and wrong
-// for anyone else: an app started with HOST=0.0.0.0, or a Docker image run
-// with a bare `-p 3001:3001`, served every project and note to the whole
-// network, and the first stranger to POST /api/auth/setup chose the password
-// and locked the owner out. So "no password" means "open to THIS machine":
-// a request from anywhere else is refused until a password exists, and setting
-// the first one from elsewhere takes a one-time code printed in the server's
-// own log — which only whoever runs the server can read.
+// No password means "open to THIS machine" only. A request from elsewhere is
+// refused until a password exists, and setting the first one from elsewhere
+// takes a one-time code printed in the server's own log, which only whoever
+// runs the server can read. Otherwise HOST=0.0.0.0 or a bare Docker `-p` would
+// let a stranger set the password.
 
 const isLoopbackIp = (ip) => ip === '::1' || ip.startsWith('127.') || ip.startsWith('::ffff:127.');
 
@@ -686,27 +637,21 @@ function fromThisComputer(req) {
     return isLoopbackHost(headers.host) || isOwnMachineName(hostnameOf(headers.host));
 }
 
-// --- the owner of the library, among the accounts of this computer ----------
+// The owner of the library, among the accounts of this computer. Any account on a
+// shared computer can call http://127.0.0.1:3001/api. So when the desktop
+// launcher started this server, a loopback request counts as this computer only
+// once it proves it can read the library's key (server/instanceKey.js), a file
+// only the owning account can read:
 //
-// With no password, "this computer" was let in, and a computer can have several
-// accounts: a school or library PC, a family laptop. Any of them could call
-// http://127.0.0.1:3001/api and read or change the library of whoever started
-// the app. So when the desktop launcher started this server, a loopback request
-// counts as this computer only once it proves it can read the library's key
-// (server/instanceKey.js), a file only the owning account can read:
+//   - The app window: the launcher opens GET /api/auth/launch with a one-time
+//     proof (desktop/launcher.js `windowAddress`), swapped for an HttpOnly cookie
+//     and a redirect to a clean "/".
+//   - A program the owner runs (the MCP server on stdio) sends a fresh proof with
+//     each request, in the X-Terramentor-Proof header.
 //
-//   - The app window. The launcher opens it on GET /api/auth/launch with a
-//     one-time proof (desktop/launcher.js `windowAddress`), which this server
-//     swaps for an HttpOnly cookie and a redirect to a clean "/".
-//   - A program the owner runs (the MCP server on stdio) sends a fresh proof
-//     with each request, in the X-Terramentor-Proof header.
-//
-// The same idea as a Jupyter server's token and a VS Code server's connection
-// token. Outside the launcher (npm run dev, npm run standalone) nothing changes:
-// nothing there opens the browser with a proof, and a server run by hand is
-// run by the person at the keyboard. Docker never sees a loopback request from
-// the host (they arrive from the container's bridge), so it already asks for a
-// password from the first visit.
+// Outside the launcher (npm run dev, npm run standalone) nothing changes. Docker
+// never sees the host as loopback, so it asks for a password from the first
+// visit.
 
 /** Whether this server asks loopback callers to prove they own the library. Read per call. */
 export function ownerProofRequired() {

@@ -1,35 +1,26 @@
-// Every row of the `settings` table, named once: who may write it, what a value
-// must look like, and what it touches.
+// Every row of the `settings` table, named once: who may write it, what a value must
+// look like, and what it touches.
 //
-// `PUT /api/settings/:key` (server/routes/settings.js) used to write any key a
-// short list did not refuse, so every NEW row was client-writable by default:
-// the update check's answer, the fitted scheduler parameters, the desktop
-// switches that have their own guarded routes, the addresses the app sends the
-// learner's prompts and documents to. The writer now reads this table instead
-// and takes only what it lists as `client`, stored in the shape `validate`
-// returns; anything it does not list is refused. tools/settings-registry-gates.mjs
-// fails when the server names a row that is not here, and when the client
-// writes one that is not `client`, so a new row has to be decided on.
+// `PUT /api/settings/:key` (server/routes/settings.js) takes only keys listed here as
+// `client`, stores the value `validate` returns, and refuses the rest.
+// tools/settings-registry-gates.mjs fails when the server names a row that is not
+// here, or when the client writes one that is not `client`.
 //
 // Each entry:
-//   writable     'client' — the generic writer takes it;
-//                'server' — the app writes it itself, or a dedicated route does
-//                           (with its own checks), and the generic writer refuses it.
-//   sensitivity  'ui'       how the app looks; nothing measured or sent changes;
-//                'learning' what is scheduled, served or measured;
-//                'ai'       which model answers, and how;
-//                'network'  where the app sends requests — only from this
-//                           computer or with the password (`ownerPresent`), as
-//                           the desktop's own controls are;
-//                'desktop'  the computer's own behaviour (routes under /api/desktop);
-//                'internal' bookkeeping no person sets.
-//   validate     value → the string to store; throws a SettingValueError for a
-//                value the reader would not understand. Only on `client` rows.
-//   apiOnly      a `client` row no screen writes (an operator's knob, set through
-//                the API); the gate does not expect to find it in src/.
+//   writable 'client' the generic writer takes it; 'server' the app or a dedicated
+//   route writes it and the generic writer refuses it.
+//   sensitivity 'ui' how the app looks; 'learning' what is scheduled, served or
+//   measured; 'ai' which model answers;
+//                'network' where requests go (only from this computer or with the
+//                password, `ownerPresent`);
+//                'desktop' the computer's own behaviour (/api/desktop); 'internal'
+//                bookkeeping no person sets.
+//   validate value to the string to store; throws a SettingValueError. Only on
+//   `client` rows.
+//   apiOnly a `client` row no screen writes; the gate does not look for it in src/.
 //
-// Credentials are not here: `isSecretSettingKey` (server/auth.js) owns those
-// names, and the writer refuses them before it looks at this table.
+// Credentials are not here: `isSecretSettingKey` (server/auth.js) owns those names,
+// and the writer refuses them first.
 
 import { KeyedError, k } from './clientError.js';
 
@@ -223,7 +214,6 @@ const MODEL_ID = text(256);
 
 /** @type {Record<string, SettingSpecEntry>} */
 export const SETTINGS = {
-    // ---- How the app looks ------------------------------------------------------
     // 'system' follows the device's light or dark mode (src/store.ts resolveTheme).
     theme: client('ui', oneOf('light', 'dark', 'system')),
     theme_tint: client('ui', hex),
@@ -235,13 +225,10 @@ export const SETTINGS = {
     app_icon_radius: client('ui', int(0, 50)),
     // The drawing behind a screen's content (src/utils/pagePattern.ts PAGE_PATTERN_IDS).
     page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots', 'custom', 'photo')),
-    // Ten times the strength level, 10 to 100 (storedPatternStrength there;
-    // older libraries hold steps of 5 in the same range).
+    // Ten times the strength level, 10 to 100 (storedPatternStrength there).
     page_pattern_strength: client('ui', int(10, 100)),
-    // Its size and how close its shapes sit, as the percent of the default a
-    // slider level draws (PATTERN_SIZE_PERCENT_RANGE and _SPACING_ there; older
-    // libraries hold 75 to 140 and 90 to 125, or the step names
-    // small/medium/large and close/normal/wide, which the client reads).
+    // Its size and spacing, as the percent of the default a slider level draws
+    // (PATTERN_SIZE_PERCENT_RANGE and _SPACING there).
     page_pattern_size: client('ui', int(64, 477)),
     page_pattern_spacing: client('ui', int(90, 375)),
     // Its colour: { mode: page|solid|gradient, solid: hex, corners: [4 hex] } (clampPatternColour).
@@ -289,7 +276,6 @@ export const SETTINGS = {
     app_placement_notice_dismissed: client('ui', oneOf('', 'translocated')),
     activity_log_enabled: client('ui', bool),
 
-    // ---- What is taught, scheduled and measured -----------------------------------
     user_profile: client('learning', text(20000, { lines: true })),
     mastery_gate_mode: client('learning', oneOf('off', 'advisory', 'enforced')),
     mastery_threshold: client('learning', fraction),
@@ -327,7 +313,6 @@ export const SETTINGS = {
     // The library-wide default; a project's own number has its own route.
     deck_new_per_day: client('learning', int(0, 9999), { apiOnly: true }),
 
-    // ---- Which model answers ------------------------------------------------------
     ai_enabled: client('ai', bool),
     ai_model: client('ai', MODEL_ID),
     ai_openai_model: client('ai', MODEL_ID),
@@ -339,7 +324,6 @@ export const SETTINGS = {
     atlas_naming_model: client('ai', MODEL_ID),
     ai_web_search: client('ai', oneOf('on', 'off')),
 
-    // ---- Where requests go ----------------------------------------------------------
     ai_provider: client('network', oneOf('ollama', 'openai')),
     ai_openai_base_url: client('network', address()),
     ai_ollama_url: client('network', address()),
@@ -365,7 +349,6 @@ export const SETTINGS = {
     update_check: server('desktop'),
     update_check_asked: server('desktop'),
 
-    // ---- Written by the app itself --------------------------------------------------
     bkt_params: server('learning'),
     bkt_params_meta: server('learning'),
     fsrs_params: server('learning'),

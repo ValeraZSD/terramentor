@@ -1,48 +1,36 @@
-/* Credentials, kept BESIDE the library file and never in it.
+/*
+ * Credentials, kept BESIDE the library file and never in it.
  *
- * WHY. The library's SQLite file is the part that travels: the snapshot the
- * app takes before each upgrade (`VACUUM INTO`, the last three kept), a
- * backup, a copy handed to someone or synced. A credential stored in it goes
- * wherever it goes — the provider keys, the password hash and session secret,
- * the search engines' keys, and a ChatGPT sign-in's refresh token, which can
- * be used only once, so a restored copy would carry one OpenAI has spent.
+ * WHY. The library's SQLite file is the part that travels (pre-upgrade
+ * snapshots, backups, copies, syncs). A credential stored in it goes wherever
+ * it goes, and a ChatGPT refresh token is single-use, so a restored copy would
+ * carry a spent one. The library keeps the non-secret half (which address a key
+ * was saved for, that a sign-in exists); this file keeps the secret half. A key
+ * is sent only when both halves agree, so a library moved without this file
+ * asks for its keys again.
  *
- * So a credential is split in two. The library keeps the half that is not
- * secret — which address a key was saved for, that a sign-in exists — and
- * this file keeps the secret half. A key is sent only when both halves agree,
- * so a library moved or restored without this file says "needs its key
- * again" per connection, and sends nothing it cannot vouch for.
+ * WHY A FILE, NOT THE OS KEYCHAIN. A keychain needs a native module per
+ * platform, is absent in containers and on headless Linux (so a file fallback
+ * would be needed anyway), is per OS user rather than per library, and protects
+ * nothing against a program running as the same user. The threat here is the
+ * library file travelling; a whole data folder copied takes this file with it
+ * (SECURITY.md). The get / set / delete interface lets a keychain stand behind
+ * it later.
  *
- * WHY A FILE AND NOT THE OS KEYCHAIN. A keychain needs a native module per
- * platform (keytar, the usual one, is archived), and there is no Secret
- * Service in a container or on a headless Linux box, which are supported
- * installs here, so a file fallback would be needed anyway: two code paths,
- * as in Codex CLI's `auto` credential store. A keychain is also per OS user,
- * not per library, so it would sit outside what `paths.js` decides for a
- * process. And it protects against nothing this file does not: a program
- * running as the same user can read both. The threat here is the library FILE
- * travelling (a snapshot, a copy, a synced database); a whole data folder
- * copied or backed up takes this file with it, and SECURITY.md says so. The
- * interface is get / set / delete, so a keychain can stand behind it later
- * without a caller changing.
+ * THE FILE. `paths.js` names it (`<library>.secrets.json` beside the database,
+ * or SECRETS_PATH). JSON, written whole: to a temporary file in the same
+ * folder, flushed, then renamed over, so a crash leaves the old file or the new
+ * one. Created 0600 where modes exist. Read through a cache checked against
+ * size and time; every WRITE re-reads first, so one process does not overwrite
+ * another's save.
  *
- * THE FILE. `paths.js` names it (`<library>.secrets.json` beside the
- * database, or SECRETS_PATH). JSON, written whole: to a temporary file in the
- * same folder, flushed to disk, then renamed over the old one (and the folder
- * flushed where the system allows it), so a crash leaves the old file or the
- * new one and never half of either. Created owner-read-write only (0600) where
- * the platform has modes; on Windows it takes the access list of the folder it
- * is in. Read through a cache checked against the file's size and time; every
- * WRITE re-reads the file first, so one process does not write back over a
- * credential another just saved.
+ * FAILING. A file that exists and cannot be READ is an error, retried briefly
+ * and never cached: answering "no password" would open the gate. A file that
+ * reads but is not a credentials file is treated as empty and set aside, never
+ * written over, on the next save.
  *
- * FAILING. A file that exists and cannot be READ (locked, no permission) is an
- * error, retried briefly and never cached: answering "no password" for it
- * would open the gate. A file that reads but is not a credentials file is
- * treated as empty and set aside, never written over, on the next save.
- *
- * This is the only module that opens the file. `tools/secrets-gates.mjs`
- * holds that, and that no credential is written into the library again.
+ * This is the only module that opens the file; `tools/secrets-gates.mjs` holds
+ * that.
  */
 import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync, chmodSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -56,29 +44,30 @@ const ABOUT = 'Credentials for the Terramentor library beside this file: provide
     + 'Not part of the library, so it is not in its snapshots or exports. Keep it private; '
     + 'without it the library asks for its keys again.';
 
-/** The provider key in use, and the origin it was saved for (ai.js names the
- *  pair; the library keeps its own copy of the origin, see `activeKey` there). */
+/**
+ * The provider key in use and the origin it was saved for (see `activeKey` in
+ * ai.js).
+ */
 export const ACTIVE_KEY = 'ai_openai_api_key';
 export const ACTIVE_KEY_ORIGIN = 'ai_openai_api_key_origin';
 
-/** The settings rows that were credentials, and now live here under the same
- *  names. auth.js refuses each of them through the generic settings routes. */
+/**
+ * Settings names kept here, not in the library. auth.js refuses each through
+ * the generic settings routes.
+ */
 export const MOVED_SETTING_KEYS = [
     ACTIVE_KEY,
     'auth_password_hash', 'auth_session_secret', 'auth_api_key',
     'search_tavily_key', 'search_brave_key', 'search_jina_key',
 ];
 
-/** Where this process keeps them. */
 export function secretsFile() {
     return dataPaths().secretsPath;
 }
 
 // Backup and restore of the credentials file for a start-up extension
-// (server/extension.js): this is the only module that may name the file. A
-// credentials file that is a link is read and replaced where the link points,
-// as every other write here does (writtenPath); neither helper writes through
-// a link at the other end.
+// (server/extension.js); this is the only module that may name the file. A link
+// is read and replaced where it points (writtenPath).
 
 /** @typedef {Record<string, string>} SecretMap Credential name to its value. */
 /** @typedef {any} SqliteDb A better-sqlite3 database; the package ships no types. */
@@ -116,9 +105,8 @@ export function replaceCredentialsFrom(from) {
     if (lstatSync(from).isSymbolicLink()) throw new Error(`${from} is a link, not a backup file`);
     const to = writtenPath(secretsFile());
     const bytes = readFileSync(from);
-    // Written like the app's own writes (`write` below): a new file, owner-only
-    // from the start, flushed, then renamed over. It carries a write's
-    // temporary name, so one a killed restore leaves is swept like theirs.
+    // Written like `write`: a new owner-only file, flushed, then renamed over.
+    // Its temporary name lets the sweep remove one a killed restore leaves.
     const incoming = `${to}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
     const fd = openSync(incoming, 'wx', 0o600);
     try {
@@ -151,9 +139,8 @@ function settleRename(path) {
 /** @type {Loaded | null} */
 let cache = null;
 let warned = '';
-// Credentials a move that failed on this start left in the library: read from
-// there for this run, so a password stays a password and a key still works,
-// and refused as targets of a change until a start moves them (see below).
+// Credentials a failed move left in the library: read from there for this run,
+// and refused as targets of a change until a start moves them.
 /** @type {SecretMap | null} */
 let heldInLibrary = null;
 
@@ -226,10 +213,9 @@ function load({ fresh = false } = {}) {
  */
 export function getSecret(name) {
     if (heldInLibrary) {
-        // The move failed this start: the library's copies stand. A name the
-        // library does not hold lives only in the file, so a file that cannot
-        // be read still fails closed for it (a password moved on an earlier
-        // start must not read as unset).
+        // The move failed: the library's copies stand. A name only the file
+        // holds still fails closed if the file is unreadable (a moved password
+        // must not read as unset).
         try { return load().secrets[name] || heldInLibrary[name] || ''; } catch (e) {
             if (name in heldInLibrary) return heldInLibrary[name];
             throw e;
@@ -410,35 +396,28 @@ export const COMPACT_PENDING = 'secrets_compact_pending';
 export const MOVED_MARK = 'secrets_moved_at';
 
 /**
- * Move every credential the library file still holds into this file: the
- * settings rows above, and each saved connection's key and sign-in. Runs on
- * every start (database.js), BEFORE the pre-upgrade snapshot, so the snapshot
- * of this upgrade carries none. Once moved there is nothing left to find, so
- * a second start changes nothing.
+ * Move every credential the library still holds (the settings rows above, each
+ * connection's key and sign-in) into this file. Runs on every start
+ * (database.js), BEFORE the pre-upgrade snapshot, so the snapshot carries none.
+ * A second start changes nothing.
  *
- * The order is what makes it lossless: give each connection its `secret_ref`,
- * write this file, read every value back from DISK, and only then clear the
- * library's copy. A failure before the clear leaves the library as it was:
- * this run reads the credentials from there (a password stays a password)
- * and refuses to change any, and the next start tries again. That start's
- * snapshot, taken right after, then still holds them, as the library does.
+ * The order makes it lossless: give each connection its `secret_ref`, write
+ * this file, read every value back from DISK, only then clear the library's
+ * copy. A failure before the clear leaves the library as it was: this run reads
+ * credentials from there and refuses to change any, and the next start retries.
  *
- * WHICH COPY WINS. A library this build has opened carries `secrets_moved_at`
- * (a settings row, not secret). A credential found in such a library was
- * written by an older build AFTER this one (a downgrade and back): it is the
- * newer copy, and it wins. A library without the mark is a first move, or a
- * restored copy of a library from before this build: there this file's copy
- * of a library-wide row (the key in use, the password, the session secret, the
- * bearer key, the search keys) wins when it has one, because a backup must
- * not bring back an old password or a revoked key over the current one; the
- * library's copy is cleared and named in the log. And a restored ChatGPT
- * connection takes this file's entry for the same account when no other row
- * holds it, because a refresh token rotates: the restored one is spent.
+ * WHICH COPY WINS. A library with `secrets_moved_at` was opened by this build,
+ * so a credential found in it was written by an older build after a downgrade
+ * and back: it is newer and wins. A library without the mark is a first move or
+ * a restored older copy: this file's copy of a library-wide row wins when it
+ * has one, so a backup cannot bring back an old password or revoked key. The
+ * library's copy is cleared and named in the log. A restored ChatGPT connection
+ * takes this file's entry for the same account when no other row holds it,
+ * because a refresh token rotates and the restored one is spent.
  *
- * Clearing a row does not clear the bytes: SQLite leaves deleted content in
- * free pages and in the WAL. So the deletes run with `secure_delete`, and the
- * file is then compacted (VACUUM) and its WAL truncated, once. A compaction
- * that fails (a full disk, the WAL held open) is retried on the next start.
+ * Clearing a row does not clear the bytes (free pages, WAL), so deletes run
+ * with `secure_delete`, then the file is compacted (VACUUM) and the WAL
+ * truncated. A failed compaction is retried on the next start.
  * @param {SqliteDb} db
  */
 export function moveSecretsOutOfLibrary(db) {
@@ -503,12 +482,10 @@ export function moveSecretsOutOfLibrary(db) {
         }
         if (r.credentials) into[connectionSecret(ref, 'credentials')] = r.credentials;
     };
-    // The move did not finish: every row that holds a credential gets a ref,
-    // so this run finds its own copy in the library, and every change is
-    // refused until a start finishes. An adopted sign-in takes the ref of the
-    // file's entry it matched: the file was readable to match it, its tokens
-    // are the current ones, and with that ref the next start keeps them
-    // instead of moving the restored, spent copy over them.
+    // The move did not finish: each row holding a credential gets a ref so this
+    // run finds its copy, and changes are refused until a start finishes. An
+    // adopted sign-in takes the ref of the file's entry it matched, so the next
+    // start keeps those current tokens.
     const holdAll = () => {
         const held = { ...fromSettings };
         try {
@@ -621,8 +598,7 @@ export function assertCredentialsWritable() {
 
 /**
  * Take every credential out of a COPY of the library: the snapshot of a start
- * whose move did not finish, which is kept for three upgrades and must not
- * keep them that long. The library itself still has them, and the next start
+ * whose move did not finish. The library itself still has them; the next start
  * that can write moves them.
  * @param {SqliteDb} copy
  */

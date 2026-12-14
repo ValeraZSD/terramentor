@@ -1,16 +1,11 @@
-// What every table in a library IS, for anything that will move rows between
-// two copies of one library, and how a row is named so both copies agree.
+// Declares what every table is (its class) and how its rows are named across
+// copies of one library: a `uuid` column, or a natural key holding no integer id
+// (`settings.key`, `search_providers.id`). tools/sync-identity-gates.mjs fails on
+// an unlisted table, a synced table without its uuid column, or a row without a
+// uuid.
 //
-// Integer primary keys stay the key inside one library: every join, foreign
-// key and URL uses them. A row that may leave the library needs a name that
-// means the same row everywhere: a `uuid` column, or a natural key that holds
-// no integer id (`settings.key`, `search_providers.id`). This file declares, for
-// every table, which kind of data it holds and which of the two it uses;
-// tools/sync-identity-gates.mjs fails on a table it does not list, on a synced
-// table without its uuid column, and on a row without a uuid.
-//
-// No database import: database.js reads this while it opens the library, and
-// the gates read it without opening one.
+// No database import: database.js reads this while it opens the library, and the
+// gates read it without opening one.
 
 import { createHash } from 'node:crypto';
 
@@ -39,9 +34,8 @@ const D = (parents, at, kind = []) => ({ parents, at, kind });
 
 /** @type {Array<[string, { class: string, uuid?: boolean, natural?: string, derive?: ReturnType<typeof D>, legacy?: boolean }]>} */
 const TABLE_LIST = [
-    // ---- content -----------------------------------------------------------------
-    // The first four were given uuids before this list existed (database.js);
-    // their rows already carry the same uuid in every copy made since.
+    // The first four carry uuids assigned in database.js; their rows are never
+    // derived.
     ['projects', { class: 'content', uuid: true }],
     ['nodes', { class: 'content', uuid: true }],
     ['resources', { class: 'content', uuid: true }],
@@ -67,7 +61,6 @@ const TABLE_LIST = [
     // version is the hash of its content, so it names the row with the course.
     ['instruments', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at', ['version']) }],
 
-    // ---- history ---------------------------------------------------------------------
     ['review_log', { class: 'history', uuid: true, derive: D([['card_id', 'flashcards']], 'reviewed_at', ['rating', 'source', 'external_id']) }],
     ['mastery_evidence', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['evidence_type']) }],
     ['quiz_attempts', { class: 'history', uuid: true, derive: D([['quiz_id', 'quizzes']], 'created_at') }],
@@ -97,17 +90,15 @@ const TABLE_LIST = [
     // Keyed by (topic, hour, activity, device): each device adds to its own row.
     ['study_time', { class: 'counter', uuid: true, derive: D([['node_id', 'nodes']], null, ['hour', 'activity', 'device']) }],
 
-    // ---- settings and configuration -------------------------------------------------------
-    // A setting is named by its key; two devices that set one key set the same
-    // row, which a uuid per row would hide. Keys that named a project by its
-    // integer id are re-keyed by its uuid (settingsSchema.js PROJECT_SETTING_PREFIXES).
+    // Named by its key: two devices that set one key set the same row, which a per-row uuid
+    // would hide. Project-specific keys are re-keyed by uuid (settingsSchema.js
+    // PROJECT_SETTING_PREFIXES).
     ['settings', { class: 'settings', natural: 'key' }],
     ['ai_connections', { class: 'config', uuid: true, derive: D([], 'created_at', ['kind']) }],
     ['ai_job_routes', { class: 'config', uuid: true, derive: D([], null, ['job', 'position']) }],
     // Named by the provider's own id ('wikipedia', or the id in an added manifest).
     ['search_providers', { class: 'config', natural: 'id' }],
 
-    // ---- derived, caches, indexes ---------------------------------------------------------
     ['node_mastery', { class: 'derived' }],
     ['feed_items', { class: 'cache' }],
     ['visual_builds', { class: 'cache' }],
@@ -125,7 +116,6 @@ const TABLE_LIST = [
     ['vec_chunks', { class: 'index' }],
     ['vec_nodes', { class: 'index' }],
 
-    // ---- this computer only ---------------------------------------------------------------
     ['activity_log', { class: 'device' }],
     ['auth_devices', { class: 'device' }],
     ['auth_sessions', { class: 'device' }],
@@ -134,9 +124,8 @@ const TABLE_LIST = [
     ['visual_build_failures', { class: 'device' }],
     ['region_name_failures', { class: 'device' }],
     ['ai_job_fallbacks', { class: 'device' }],
-    // The AI tasks this process was running, so the next one can say they stopped (taskStore.js).
-    // Listed because every table is (tools/sync-identity-gates.mjs fails on one it does not
-    // know); `device` is a class isSyncedTable() refuses, so its rows never leave this library.
+    // The AI tasks this process was running (taskStore.js). `device` is a class isSyncedTable()
+    // refuses, so its rows never leave this library.
     ['ai_tasks', { class: 'device' }],
     // Which schema steps ran on THIS file (database.js): another copy has its own.
     ['schema_ledger', { class: 'device' }],
@@ -145,7 +134,7 @@ const TABLE_LIST = [
     // re-key them by the project's uuid before they could travel.
     ['course_base', { class: 'device' }],
     ['course_upstream', { class: 'device' }],
-    // Left behind in libraries made by older builds; nothing creates them now.
+    // Legacy tables; nothing creates them.
     ['generation_state', { class: 'device', legacy: true }],
     ['resource_cache', { class: 'device', legacy: true }],
 ];
@@ -204,16 +193,13 @@ export function derivedUuid(parts) {
  * Give every row of `table` that has no uuid a derived one.
  *
  * Inputs: the table's name, each parent's uuid, the row's time and its `kind`
- * columns — never an integer id, which two unrelated libraries share. Two rows
- * with identical inputs (the same card reviewed twice in one millisecond with
- * the same rating) are told apart by their order of insertion: the first takes
- * the plain name, the n-th adds `#n`. Two copies of one library inserted those
- * rows in the same order, so they still agree. A name already taken in the
- * table moves on to the next ordinal, so the UNIQUE index can never refuse it.
+ * columns, never an integer id. Rows with identical inputs are told apart by
+ * insertion order: the first takes the plain name, the n-th adds `#n`. A name
+ * already taken moves on to the next ordinal, so the UNIQUE index never refuses
+ * it.
  *
- * Only rows that existed before their table had a uuid column are named this
- * way. A row inserted later is one event on one machine and gets a random uuid
- * from the table's trigger.
+ * Only rows that predate their table's uuid column are named this way; later
+ * rows get a random uuid from the table's trigger.
  *
  * @returns {number} rows named
  */

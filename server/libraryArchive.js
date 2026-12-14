@@ -1,19 +1,12 @@
 /**
- * A whole library as ONE file: a zip of per-project `.studyvault` bundles.
- *
- * The bundle format holds exactly one project (one manifest, one `media/`
- * folder, one `blobs/` folder), and the door that reads it is the only parser
- * there is. So a library is not a second format; it is the existing bundles
- * laid side by side, with a small `library.json` saying which they are. Reading
- * one back hands each inner bundle to the very same importer, so nothing about
- * a course (its media, its uuids, its bounds) is decided twice.
+ * A whole library as ONE file: a zip of per-project `.studyvault` bundles plus a small
+ * `library.json`. Not a second format: each inner bundle goes to the same importer, so
+ * nothing about a course is decided twice.
  *
  *   library.json                       { kind, exported_at, projects: [{file, name}] }
  *   projects/001-<name>.studyvault     a complete bundle, stored (already deflated)
  *
- * The app no longer WRITES one: its export route had no caller left and was
- * removed. It still READS them, so a library exported by an earlier build
- * imports.
+ * The app only reads these; it does not write them.
  */
 export const LIBRARY_MANIFEST = 'library.json';
 export const LIBRARY_KIND = 'terramentor-library';

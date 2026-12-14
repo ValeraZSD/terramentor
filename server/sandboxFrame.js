@@ -1,22 +1,17 @@
 /**
  * The document every sketch and widget frame starts as.
  *
- * The page's policy is `script-src 'self'`. A frame built from `srcdoc` (or a
- * blob) INHERITS the policy of the page that made it, and a policy the frame
- * then declares itself can only narrow it, so under that page policy a sketch
- * or widget document could not run a single inline script — which is all it
- * is. A frame loaded from an address gets the policy of ITS OWN response
- * instead, so the frames load this shell, served with the policy below, and
- * the page posts the real document in (src/components/visuals/sandboxFrame.ts).
- * The shell writes it over itself; the document keeps the shell's policy and
- * adds its own `<meta>` policy on top, which is the one each renderer has always
- * written (renderP5.ts, renderWidget.ts).
+ * A frame built from `srcdoc` or a blob inherits the page's policy (`script-src
+ * 'self'`), and a policy the frame declares can only narrow it, so it could not
+ * run inline script. A frame loaded from an address gets the policy of ITS OWN
+ * response. So frames load this shell, served with the policy below, and the page
+ * posts the real document in (src/components/visuals/sandboxFrame.ts). The shell
+ * writes it over itself; the document keeps the shell's policy and adds its own
+ * `<meta>` policy (renderP5.ts, renderWidget.ts).
  *
- * The policy is the widest the two renderers' documents ask for and no wider:
- * inline script and style, pictures and sound from `data:`/`blob:` only, no
- * address of any kind (`default-src 'none'` covers fetch, sockets, workers and
- * frames), no `<base>`, no form, framed only by this app, and a sandbox of its
- * own, so the shell opened directly in a tab is as cut off as it is in a frame.
+ * The policy is the widest the two renderers ask for: inline script and style,
+ * pictures and sound from `data:`/`blob:` only, no address of any kind, no
+ * `<base>`, no form, framed only by this app, and a sandbox of its own.
  *
  * No imports: the client reads the path from this file too.
  */
@@ -37,15 +32,12 @@ export const SANDBOX_FRAME_CSP = [
 ].join('; ');
 
 // Takes ONE document, from its parent only, then stops listening: the page
-// re-posts when the frame reloads (an iframe moved in the page reloads), and
-// nothing a written document does can make the shell write a second one.
-// `document.open()` keeps this window and erases its listeners; the written
-// document then parses and runs as if it had been loaded.
+// re-posts when the frame reloads. `document.open()` keeps this window and
+// erases its listeners; the written document then runs as if loaded.
 //
-// It asks only once it has LOADED, and writes nothing before: opening a
-// document that is still being parsed aborts that load, and the written
-// document then never gets a load event of its own, so a sketch (p5 starts on
-// load) would never start. On a busy machine the answer can arrive that early.
+// It writes only once LOADED: opening a document still being parsed aborts that
+// load, so the written document gets no load event and a sketch (p5 starts on
+// load) never starts.
 export const SANDBOX_FRAME_HTML = `<!doctype html><html><head><meta charset="utf-8"><title></title></head><body><script>
 (function () {
     if (window.parent === window) return;
