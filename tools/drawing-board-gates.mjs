@@ -238,7 +238,7 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
         const record = name => (...args) => { log.push({ name, args, ...state }); };
         const ctx = { canvas };
         for (const k of Object.keys(state)) Object.defineProperty(ctx, k, { get: () => state[k], set: v => { state[k] = v; } });
-        for (const m of ['setTransform', 'fillRect', 'beginPath', 'moveTo', 'lineTo', 'quadraticCurveTo', 'arc', 'fill', 'stroke', 'drawImage', 'clearRect']) ctx[m] = record(m);
+        for (const m of ['setTransform', 'fillRect', 'beginPath', 'moveTo', 'lineTo', 'quadraticCurveTo', 'arc', 'fill', 'stroke', 'drawImage', 'clearRect', 'rect', 'clip']) ctx[m] = record(m);
         // No pixels here: a read answers as `pixels.ink` says (one opaque pixel, or none).
         ctx.getImageData = (x, y, w, h) => {
             pixels.reads.push({ canvas, x, y, w, h });
@@ -561,8 +561,21 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     const edgePic = exports.at(-1);
     const edgeLayer = edgePic && canvases.filter(c => c !== edgePic.canvas && c.width === edgePic.w && c.height === edgePic.h && (c.__log ?? []).some(e => e.name === 'stroke')).at(-1);
     const shift = edgeLayer?.__log.find(e => e.name === 'setTransform')?.args;
-    ok('ink along the board\'s top and sides is framed past the board\'s edge, the same margin all round',
+    ok('ink along the board\'s top and sides is framed past the board\'s edge, with paper beyond it on every side',
         !!shift && shift[4] > 0 && shift[5] > 0 && edgePic.w > 800 * 2, `${JSON.stringify(shift)} ${edgePic?.w}x${edgePic?.h}`);
+
+    // A line dragged on past the board's top edge: the part off the board was never seen.
+    await mount();
+    await openBoard();
+    await line([[300, 200], [350, 100], [400, -150]], { pointerType: 'mouse' });
+    await click(button('Add to message'));
+    await settle(30);
+    const offPic = exports.at(-1);
+    const offLayer = offPic && canvases.filter(c => c !== offPic.canvas && c.width === offPic.w && c.height === offPic.h && (c.__log ?? []).some(e => e.name === 'stroke')).at(-1);
+    const offShift = offLayer?.__log.find(e => e.name === 'setTransform')?.args;
+    const clipAt = offLayer?.__log.findIndex(e => e.name === 'clip') ?? -1;
+    ok('a line dragged off the board\'s top is framed from the board\'s edge, its unseen part left out',
+        !!offShift && offShift[5] <= 24 * 2 + 2 && clipAt >= 0 && clipAt < offLayer.__log.findIndex(e => e.name === 'stroke'), `${JSON.stringify(offShift)} clip ${clipAt}`);
 
     // On a touch screen.
     device.fine = false;

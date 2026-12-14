@@ -147,8 +147,13 @@ function inkLeft(canvas: HTMLCanvasElement, done: readonly BoardOp[], cssWidth: 
  * own first, so the eraser takes out ink and never the paper's lines.
  */
 async function pictureOf(done: readonly BoardOp[], paper: Paper): Promise<Blob | null> {
-    const bounds = inkBounds(done);
-    if (!bounds) return null;
+    const ink = inkBounds(done);
+    if (!ink) return null;
+    // A line dragged off the board's top or left edge goes on in the history,
+    // but nobody saw that part: the picture frames and shows only the ink on
+    // the board's side of those edges (the board starts there whatever its size).
+    const bounds = { ...ink, x0: Math.max(0, ink.x0), y0: Math.max(0, ink.y0) };
+    if (bounds.x1 <= bounds.x0 || bounds.y1 <= bounds.y0) return null;
     const rect = exportRect(bounds);
     const scale = exportScale(rect);
     const w = Math.max(1, Math.round((rect.x1 - rect.x0) * scale));
@@ -162,6 +167,9 @@ async function pictureOf(done: readonly BoardOp[], paper: Paper): Promise<Blob |
     if (!pctx || !lctx) return null;
     paintPaper(pctx, rect, scale, paper, PAGE_COLOURS);
     lctx.setTransform(scale, 0, 0, scale, -rect.x0 * scale, -rect.y0 * scale);
+    lctx.beginPath();
+    lctx.rect(0, 0, rect.x1, rect.y1);
+    lctx.clip();
     paintInk(lctx, done, PAGE_COLOURS);
     pctx.drawImage(layer, 0, 0);
     return new Promise(resolve => page.toBlob(b => resolve(b), 'image/png'));
