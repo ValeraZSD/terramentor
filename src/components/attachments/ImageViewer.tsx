@@ -9,12 +9,12 @@ import { usePortalAccent } from '../../hooks/usePortalAccent';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useTapGuard } from '../../hooks/useTapGuard';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { motionReduced } from '../../utils/accessibility';
 import { inlineArrow, isRtl } from '../../utils/direction';
-import { scrollRailTo } from '../../utils/scrollWithin';
 import { IconButton, IconLink } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
 import MarkedImage, { type ImageBox } from './MarkedImage';
-import { albumIndex, albumOffset, swipeStep } from './albumSwipe';
+import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } from './albumSwipe';
 
 /**
  * The pictures of one message, as large as the screen allows (never past their
@@ -26,7 +26,10 @@ import { albumIndex, albumOffset, swipeStep } from './albumSwipe';
  *    and ✕;
  *  - the picture, with the part an answer marked still boxed;
  *  - along the bottom, every picture of the message as a thumbnail, the one
- *    shown lit; a press on one shows it.
+ *    shown lit and in the middle; a press on one shows it, and scrolling the
+ *    strip shows each picture as its thumbnail passes the middle, so one
+ *    continuous swipe there looks through them all (a mouse wheel over it
+ *    turns one picture a notch).
  *
  * A finger swipes to the next or the previous picture, the picture following
  * it; at the first and the last the album stops (it gives a little and springs
@@ -97,11 +100,82 @@ function Viewer({ items, start, box, label, onClose }: {
     const [dx, setDx] = useState<number | null>(null);
     const press = useRef<Press | null>(null);
 
-    // The lit thumbnail stays in sight in a strip wider than the screen.
+    // Who moves the strip: a hand (finger, wheel, trackpad) or the viewer
+    // gliding the lit thumbnail to the middle. Only a hand's scroll picks the
+    // picture: the viewer's own glide passes the thumbnails between and must
+    // not show each of them on the way.
+    const stripBy = useRef<'hand' | 'viewer'>('viewer');
+    // The picture a hand's scroll just picked: its thumbnail is in the middle already.
+    const scrubbedTo = useRef<number | null>(null);
+    const opened = useRef(false);
+    const shown = useRef(at);
+    useEffect(() => { shown.current = at; }, [at]);
+    // The lit thumbnail sits in the middle of the strip, as in the phone galleries.
+    useEffect(() => {
+        if (scrubbedTo.current === at) { scrubbedTo.current = null; return; }
+        scrubbedTo.current = null;
+        const strip = stripRef.current;
+        const thumb = strip?.querySelector<HTMLElement>('[aria-current="true"]');
+        if (!strip || !thumb) return;
+        // Read from the two rects, so a right-to-left strip (negative scrollLeft) needs no case of its own.
+        const box = thumb.getBoundingClientRect();
+        const frame = strip.getBoundingClientRect();
+        const delta = box.left + box.width / 2 - (frame.left + frame.width / 2);
+        const first = !opened.current;
+        opened.current = true;
+        if (Math.abs(delta) < 1) return;
+        stripBy.current = 'viewer';
+        strip.scrollBy({ left: delta, behavior: first || motionReduced() ? 'auto' : 'smooth' });
+    }, [at]);
+    // A hand scrolling the strip shows the picture whose thumbnail is under its middle.
+    const onStripScroll = () => {
+        const strip = stripRef.current;
+        if (stripBy.current !== 'hand' || !strip) return;
+        const frame = strip.getBoundingClientRect();
+        const thumbs = [...strip.querySelectorAll<HTMLElement>('[data-album-thumb]')];
+        const i = nearestToCentre(thumbs.map(b => { const r = b.getBoundingClientRect(); return r.left + r.width / 2; }), frame.left + frame.width / 2);
+        // Against the last picked, not `at`: two scroll events can come before React commits the first.
+        if (i < 0 || i === shown.current) return;
+        shown.current = i;
+        scrubbedTo.current = i;
+        setView({ at: i, cut: true });
+    };
+    const takeStrip = () => { stripBy.current = 'hand'; };
+    // The strip is backdrop too: a tap beside its thumbnails closes, and a finger or button on it takes the scroll.
+    // Focus landing on a thumbnail (Tab) scrolls it into sight: that scroll is the viewer's, not a hand's.
+    const stripHand = {
+        onPointerDown: (e: React.PointerEvent) => { takeStrip(); backdrop.onPointerDown(e); },
+        onTouchStart: takeStrip,
+        onClick: backdrop.onClick,
+        onFocus: () => { stripBy.current = 'viewer'; },
+    };
+    // A mouse wheel turns the strip a picture a notch: a wheel scrolls up and
+    // down, and the strip runs sideways. A trackpad's sideways scroll is the
+    // strip's own and goes through onStripScroll.
     useEffect(() => {
         const strip = stripRef.current;
-        scrollRailTo(strip?.querySelector<HTMLElement>('[aria-current="true"]'), strip);
-    }, [at]);
+        if (!strip) return;
+        let travel = 0;
+        let last = 0;
+        const onWheel = (e: WheelEvent) => {
+            if (e.ctrlKey) return;
+            if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) { stripBy.current = 'hand'; return; }
+            e.preventDefault();
+            if (e.timeStamp - last > 300 || Math.sign(e.deltaY) !== Math.sign(travel)) travel = 0;
+            last = e.timeStamp;
+            travel += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+            if (Math.abs(travel) < WHEEL_STEP_PX) return;
+            const step = Math.sign(travel);
+            travel = 0;
+            setView(v => {
+                const from = albumIndex(v.at, count);
+                const to = albumIndex(from + step, count);
+                return to === from ? v : { at: to, cut: false };
+            });
+        };
+        strip.addEventListener('wheel', onWheel, { passive: false });
+        return () => strip.removeEventListener('wheel', onWheel);
+    }, [count]);
 
     // An arrow that went away at the end of the album took the focus with it: keep it in the viewer.
     useEffect(() => {
@@ -298,11 +372,18 @@ function Viewer({ items, start, box, label, onClose }: {
                     </div>
 
                     {many && (
-                        // Scrolls sideways when the album is wider than the
-                        // screen, centred when it fits. A tap beside the
-                        // thumbnails closes, as anywhere beside the picture.
-                        <div ref={stripRef} className="shrink-0 overflow-x-auto px-4 pb-3 pt-1 [scrollbar-width:none]" {...backdrop}>
-                            <div className="mx-auto flex w-max gap-1.5" role="group" aria-label={t("Photos in this message")}>
+                        // Scrolls sideways, the lit thumbnail in the middle: half
+                        // the strip's width of room at each end lets the first and
+                        // the last reach it, and it settles with a thumbnail there.
+                        // A tap below the thumbnails closes, as anywhere beside the picture.
+                        <div
+                            ref={stripRef}
+                            data-album-strip
+                            className="shrink-0 snap-x snap-mandatory overflow-x-auto px-4 pb-3 pt-1 [scrollbar-width:none]"
+                            onScroll={onStripScroll}
+                            {...stripHand}
+                        >
+                            <div className="flex w-max gap-1.5 px-[50%]" role="group" aria-label={t("Photos in this message")}>
                                 {items.map((a, i) => (
                                     <button
                                         key={a.id}
@@ -310,14 +391,16 @@ function Viewer({ items, start, box, label, onClose }: {
                                         data-album-thumb
                                         aria-label={a.name}
                                         aria-current={i === at ? 'true' : undefined}
-                                        onClick={() => go(i)}
+                                        // A tap is not a scroll: the strip settling under the
+                                        // finger must not pull back the picture under its middle.
+                                        onClick={() => { stripBy.current = 'viewer'; go(i); }}
                                         // Each whole at one height, as in the chat (a drawing is
                                         // never wider than twice its height); the one in view
                                         // ringed, apart from its picture by a black gap so the ring
                                         // reads on a white page too. Dimming the others made a
                                         // drawing a grey smudge.
                                         className={cx(
-                                            'block h-12 shrink-0 overflow-hidden rounded-md outline-none ring-offset-2 ring-offset-black focus-visible:ring-2 focus-visible:ring-accent',
+                                            'block h-12 shrink-0 snap-center overflow-hidden rounded-md outline-none ring-offset-2 ring-offset-black focus-visible:ring-2 focus-visible:ring-accent',
                                             i === at && 'ring-2 ring-white',
                                         )}
                                     >

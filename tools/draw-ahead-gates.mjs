@@ -93,6 +93,12 @@ setTimeout(() => {
 // and `busyFor`: whatever the mode, the next N calls answer 503 first.
 // ---------------------------------------------------------------------------
 const SVG = '<svg viewBox="0 0 100 60" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="30" r="6" fill="#0e7490"><animate attributeName="cx" values="20;80;20" dur="3s" repeatCount="indefinite"/></circle></svg>';
+// `collide`: a first drawing whose label a dashed line runs through; the
+// layout pass (its note says "words collide") gets `afterLayout`.
+const COLLIDING = '<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg"><line x1="180" y1="20" x2="180" y2="220" stroke="#111111" stroke-width="1" stroke-dasharray="4 4"/><text x="170" y="120" font-size="16" font-family="sans-serif" fill="#111111">θc = 41.8°</text><circle cx="60" cy="200" r="4" fill="#2563eb"><animate attributeName="cx" values="60;300;60" dur="6s" repeatCount="indefinite"/></circle></svg>';
+const CLEARED = COLLIDING.replace('x="170" y="120"', 'x="190" y="120"');
+const WORSE = COLLIDING.replace('</svg>', '<line x1="40" y1="60" x2="320" y2="60" stroke="#111111" stroke-width="2"/><text x="100" y="66" font-size="16" font-family="sans-serif" fill="#111111">normal</text></svg>');
+let afterLayout = CLEARED;
 let mode = 'draw';
 let holdThen = 'draw';
 let busyFor = 0;
@@ -151,7 +157,7 @@ const stub = createServer((req, res) => {
         }
         const held = mode === 'hold';
         const kindOf = held ? holdThen : mode;
-        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : SVG;
+        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : kindOf === 'collide' ? (/words collide/.test(String(user)) ? afterLayout : COLLIDING) : SVG;
         const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
         if (parsed.stream === true) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -187,7 +193,7 @@ setSetting('visual_tier', 'full');
 const { pendingVisual, drawAheadStep, drawAheadPauseAfter, resetDrawAheadPauseForTest, pauseDrawingAheadForTest, endDrawAheadWaitForTest, backOffLessonsForTest, drawingWaitsFor, askForTopicForTest, topicAskedUntilForTest, forgetTopicForTest } = await import(B + 'feedGen.js');
 const { httpStatusOf } = await import(B + 'failureFacts.js');
 const { drawAhead, drawingAhead } = await import(B + 'drawAhead.js');
-const { getCachedVisual, visualBriefHash } = await import(B + 'visualAuthor.js');
+const { getCachedVisual, visualBriefHash, authorVisual } = await import(B + 'visualAuthor.js');
 const vb = await import(B + 'visualBuilds.js');
 const { getFeedSettings } = await import(B + 'feed.js');
 const tasks = await import(B + 'tasks.js');
@@ -1038,6 +1044,49 @@ for (let i = 1; i < vb.UNASKED_BUILDS_PER_HOUR; i++) vb.claimUnaskedBuild({ hash
 check('a drawing made ahead spends one of the hour\'s unasked builds', drawCalls.length === 1 && !!getCachedVisual(CAPPED.hash) && vb.claimUnaskedBuild({ hash: 'one-more' }) === 'cap-hour', `${drawCalls.length} calls`);
 vb.resetUnaskedBuildsForTest();
 resetDrawAheadPauseForTest();
+
+section('7. words that touch lines go back to the drawer once');
+mode = 'collide';
+afterLayout = CLEARED;
+drawCalls.length = 0;
+const TOUCHING = brief('a label on a dashed normal');
+const cleared = await authorVisual({ kind: 'animation', brief: TOUCHING });
+check('a drawing whose label a line runs through is drawn once more, told where',
+    drawCalls.length === 2 && drawCalls[1].includes('touches a dashed line from (180, 20) to (180, 220)'), `${drawCalls.length} calls`);
+check('…and the redraw that clears it is the one kept',
+    cleared.spec === CLEARED && getCachedVisual(visualBriefHash('animation', TOUCHING))?.spec === CLEARED);
+afterLayout = WORSE;
+drawCalls.length = 0;
+const WORSENED = brief('a label the redraw makes worse');
+const kept = await authorVisual({ kind: 'animation', brief: WORSENED });
+check('a redraw that collides more is dropped and the first drawing stays',
+    drawCalls.length === 2 && kept.spec === COLLIDING && getCachedVisual(visualBriefHash('animation', WORSENED))?.spec === COLLIDING, `${drawCalls.length} calls`);
+// One collision before and one after: not fewer, so the first stays.
+afterLayout = COLLIDING.replace('x="170" y="120"', 'x="172" y="120"');
+const SAME = brief('a redraw that collides just as much');
+const same = await authorVisual({ kind: 'animation', brief: SAME });
+check('a redraw that collides just as much is dropped too', same.spec === COLLIDING && getCachedVisual(visualBriefHash('animation', SAME))?.spec === COLLIDING);
+// No collision left because the label is gone: fewer words is not a fix.
+afterLayout = COLLIDING.replace(/<text[^>]*>[^<]*<\/text>/, '');
+const DROPPED = brief('a redraw that deletes the label');
+const dropped = await authorVisual({ kind: 'animation', brief: DROPPED });
+check('a redraw that clears the collision by deleting the label is dropped', dropped.spec === COLLIDING && getCachedVisual(visualBriefHash('animation', DROPPED))?.spec === COLLIDING);
+// Nor by deleting the line: one of three shapes gone is more than a fifth.
+afterLayout = COLLIDING.replace(/<line[^>]*\/>/, '');
+const NO_LINE = brief('a redraw that deletes the line');
+check('a redraw that clears the collision by deleting the line is dropped', (await authorVisual({ kind: 'animation', brief: NO_LINE })).spec === COLLIDING);
+// Nor by hiding the label: a word nobody sees is gone too.
+afterLayout = COLLIDING.replace('fill="#111111">θc', 'fill="#111111" opacity="0">θc');
+const HIDDEN = brief('a redraw that hides the label');
+check('a redraw that clears the collision by hiding the label is dropped', (await authorVisual({ kind: 'animation', brief: HIDDEN })).spec === COLLIDING);
+// A redraw the check cannot read is not a fix it can vouch for.
+afterLayout = CLEARED.replace('</svg>', `${'<circle cx="5" cy="5" r="1" fill="#2563eb"/>'.repeat(5100)}</svg>`);
+const HUGE = brief('a redraw too big to check');
+check('a redraw too big to check keeps the first drawing', (await authorVisual({ kind: 'animation', brief: HUGE })).spec === COLLIDING);
+mode = 'draw';
+drawCalls.length = 0;
+await authorVisual({ kind: 'animation', brief: brief('a drawing with nothing touching') });
+check('a drawing with no collision costs one call', drawCalls.length === 1, `${drawCalls.length} calls`);
 
 db.close();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a locked WAL on Windows; the OS temp sweep takes it */ }
