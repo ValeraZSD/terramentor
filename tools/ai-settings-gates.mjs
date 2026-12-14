@@ -269,9 +269,12 @@ const stateText = () => doc.getElementById('ai-connection-state')?.textContent ?
 globalThis.__connection = null;
 await mount({ ai_enabled: 'true' });
 ok('with nothing connected, the line says "Not connected yet"', stateText().includes('Not connected yet'), stateText());
+ok('…under a "Connections" heading', [...doc.querySelectorAll('p')].some((p) => p.textContent === 'Connections' && !p.closest('.hidden')));
 globalThis.__fixed = true;
 await mount({ ai_enabled: 'true' });
 ok('with the model fixed by the server, it says nothing', !stateText().includes('Not connected yet'), stateText());
+const connectionsHeading = () => [...doc.querySelectorAll('p')].find((p) => p.textContent === 'Connections');
+ok('…and shows no "Connections" heading over nothing to connect', connectionsHeading()?.closest('.hidden') != null, connectionsHeading()?.parentElement?.className);
 // A connection saved before the server set the model must not bring the pickers back.
 globalThis.__connection = { id: 1, kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', hasKey: true, active: true };
 await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
