@@ -48,15 +48,16 @@ export default function PlayOverlay({ label, onPlay, arriving = false, entering 
             ref={ref}
             type="button"
             aria-label={label}
-            title={label}
-            onClick={() => onPlay(false)}
+            // A key with a mouse resting on the drawing: its mark had grown.
+            onClick={(e) => onPlay(e.currentTarget.parentElement?.matches(':hover') === true)}
             // No outline of its own, forced colours included (Tailwind's
             // outline-none is a transparent one, which they paint): the card
             // clips it to a stray line along the toolbar, and the mark's ring
             // already shows the focus. No pointer either: a finger or a wheel
             // on it reaches the stage under it, which scrolls a drawing wider
             // than the card and plays on a tap (VisualBlock `playByPress`).
-            // Still a button for Tab, keys and assistive tech.
+            // Still a button for Tab, keys and assistive tech; its tooltip is
+            // the stage's (VisualBlock `stillLabel`).
             className={cx(OVER, 'group pointer-events-none outline-none forced-colors:outline-0', arriving && 'vb-arrive', entering && 'vb-play-enter')}
         >
             <Mark />

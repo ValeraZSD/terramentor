@@ -1499,10 +1499,11 @@ pre:has(> .visual-block) {
   opacity: 0.7;
 }
 /* Held, no part of the drawing takes a pointer (its Play mark takes none
-   either, ui/PlayOverlay): a tap lands on the stage, which plays it, and a
+   either, ui/PlayOverlay): a tap reaches the stage, which plays it, and a
    swipe or a wheel scrolls a drawing wider than the card on the stage's own
    scroller, before Play. Every descendant and important, so a scene's own
-   `pointer-events` does not catch the tap. */
+   hover and pointer cursor stay off; a part whose inline style takes the
+   pointer back still plays, the stage asks only how the press began. */
 .visual-block-stage.vb-held {
   cursor: pointer;
 }

@@ -752,18 +752,27 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      * A tap or click on a held drawing plays it. The Play button over it takes
      * no pointer (ui/PlayOverlay), so a finger swiping a drawing wider than
      * the stage scrolls it sideways, and a wheel or a trackpad does too; a
-     * swipe never becomes a click, so only a tap gets here. The drawing's own
-     * parts take no pointer while it is held (index.css `.vb-held`), so the
-     * press lands on the stage itself. Only there: a click on a running
-     * drawing pauses it on its way up and is no Play (tools/plot-gesture-gates).
+     * swipe never becomes a click, so only a tap gets here. Only a press that
+     * went DOWN on a held drawing: the click that pauses a running one arrives
+     * here held already (the renderer pauses it on the way up) and is no Play
+     * (tools/plot-gesture-gates). Asked of the press, never of which part it
+     * hit, so a drawing whose own style takes the pointer back still plays.
      * Not on the stage's own scrollbar (under its client height), which drags
      * the drawing: Chromium sends no click from there, a browser that does
      * must not start it.
      */
+    const heldAtPress = useRef(false);
+    const notePress = () => { heldAtPress.current = held; };
     const playByPress = (e: ReactMouseEvent<HTMLDivElement>) => {
-        if (!held || e.target !== e.currentTarget || e.nativeEvent.offsetY >= e.currentTarget.clientHeight) return;
-        playStill(e.currentTarget.parentElement?.matches(':hover') === true);
+        const pressedHeld = heldAtPress.current;
+        heldAtPress.current = false;
+        const st = e.currentTarget;
+        if (!held || !pressedHeld || e.clientY - st.getBoundingClientRect().top - st.clientTop >= st.clientHeight) return;
+        playStill(st.parentElement?.matches(':hover') === true);
     };
+    // The Play button's name, and the held stage's tooltip: the button takes
+    // no pointer, so a hovering mouse meets the stage.
+    const stillLabel = kind === 'p5' ? tr("Play the simulation") : tr("Play the animation");
 
     // The rebuild itself. Shares runRepair's progress plumbing and its
     // write-back, so a revision persists exactly like a repair does — the same
@@ -1465,7 +1474,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     aria-label={twin.title ? `${label}: ${twin.title}` : label}
                     aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}
                     tabIndex={status === 'ok' ? 0 : -1}
+                    title={held ? stillLabel : undefined}
                     onKeyDown={pauseSketchByKey}
+                    onPointerDown={notePress}
                     onClick={playByPress}
                     className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''} ${held ? 'vb-held' : ''} ${held && pausedHere ? 'vb-hold-ease' : ''} ${status === 'ok' && !held && playLeaving ? 'vb-release' : ''}`}
                 />
@@ -1476,7 +1487,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     (playByPress), so a swipe can scroll a wide one first. */}
                 {status === 'ok' && held && (
                     <PlayOverlay
-                        label={kind === 'p5' ? tr("Play the simulation") : tr("Play the animation")}
+                        label={stillLabel}
                         onPlay={playStill}
                         arriving={arriving}
                         entering={!!pausedHere}

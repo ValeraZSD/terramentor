@@ -260,16 +260,18 @@ async function heldWideDrawing(browserPath) {
             const svg = st?.querySelector('svg[viewBox]');
             const play = document.querySelector('button[aria-label="Play the animation"]');
             const r = st?.getBoundingClientRect();
-            return st && svg ? { held: st.classList.contains('vb-held'), play: !!play, left: Math.round(st.scrollLeft), room: st.scrollWidth - st.clientWidth,
+            return st && svg ? { fresh: !window.__stale, held: st.classList.contains('vb-held'), play: !!play, left: Math.round(st.scrollLeft), room: st.scrollWidth - st.clientWidth, pageY: Math.round(scrollY),
                 first: svg === window.__first, paused: svg.animationsPaused(), t: svg.getCurrentTime(),
                 cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) } : null;
         })()`);
         const open = async ({ touch = true } = {}) => {
             await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 2, mobile: touch });
             await send('Emulation.setTouchEmulationEnabled', touch ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
+            // The page before this one is marked, so its last state is never read as the new one's.
+            await evaluate('window.__stale = true').catch(() => {});
             await send('Page.navigate', { url });
             let s = null;
-            for (let i = 0; i < 150 && !(s?.held && s.play); i++) { await sleep(100); s = await state().catch(() => null); }
+            for (let i = 0; i < 150 && !(s?.fresh && s.held && s.play); i++) { await sleep(100); s = await state().catch(() => null); }
             if (!s?.held) throw new Error(`the drawing did not arrive held: ${JSON.stringify(s)}`);
             // Its arrival settled (the stage and the mark lose `vb-arrive`), so what changes next is the test's doing.
             for (let i = 0; i < 50 && await evaluate(`!!document.querySelector('.vb-arrive')`); i++) await sleep(100);
@@ -280,6 +282,7 @@ async function heldWideDrawing(browserPath) {
                     .observe(st.parentElement, { childList: true, subtree: true, attributes: true });
                 return 1; })()`);
             await sleep(300);
+            await evaluate('window.__changes = []; 1');
             return state();
         };
         const finger = (type, x, y) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
@@ -324,6 +327,15 @@ async function heldWideDrawing(browserPath) {
         s1 = await state();
         check('... and Enter on it plays the drawing', !s1.held && !s1.play && s1.paused === false);
 
+        // An up or down swipe on the held drawing scrolls the lesson, as anywhere else on it.
+        s0 = await open();
+        const dy = s0.pageY >= 120 ? 160 : -160;
+        await finger('touchStart', s0.cx, s0.cy); await sleep(30);
+        for (let d = 16; d <= 160; d += 16) { await finger('touchMove', s0.cx, s0.cy + Math.sign(dy) * d); await sleep(16); }
+        await finger('touchEnd', s0.cx, s0.cy + dy); await sleep(700);
+        s1 = await state();
+        check(`a finger swiping up or down on the held drawing scrolls the lesson (moved ${Math.abs(s1.pageY - s0.pageY)}px)`, Math.abs(s1.pageY - s0.pageY) >= 80 && s1.held && s1.play);
+
         // A tap plays; a tap on the running drawing pauses it and stays paused; a tap plays on.
         s0 = await open();
         await tap(s0.cx, s0.cy);
@@ -336,6 +348,19 @@ async function heldWideDrawing(browserPath) {
         await tap(s2.cx, s2.cy);
         const s3 = await state();
         check('a tap on the paused drawing plays it on', !s3.held && s3.paused === false);
+
+        // A drawing whose own inline style takes the pointer back (`!important` beats the
+        // stylesheet): the tap lands on its part, not the stage, and still plays it, once.
+        s0 = await open();
+        const own = await evaluate(`(() => { const svg = document.querySelector('.visual-block-stage svg');
+            for (const el of [svg, ...svg.querySelectorAll('*')]) el.style.setProperty('pointer-events', 'auto', 'important');
+            return getComputedStyle(svg.querySelector('rect')).pointerEvents; })()`);
+        await tap(s0.cx, s0.cy);
+        s1 = await state();
+        await sleep(400);
+        await tap(s1.cx, s1.cy);
+        const s2b = await state();
+        check(`a tap on a part of the drawing that takes the pointer itself (${own}) plays it, and the next tap pauses it under Play`, own === 'auto' && !s1.held && s1.paused === false && s2b.held && s2b.play && s2b.paused === true);
 
         // A mouse: a click plays, as before.
         s0 = await open({ touch: false });
