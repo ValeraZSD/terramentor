@@ -1,5 +1,4 @@
-/*
- * /* A ChatGPT plan, spoken behind the OpenAI-compatible wire.
+/* A ChatGPT plan, spoken behind the OpenAI-compatible wire.
  *
  * "Continue with ChatGPT" (server/chatgptAuth.js) gives an access token that
  * spends the learner's plan only through the public Responses API, on its terms
