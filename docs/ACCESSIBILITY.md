@@ -1,6 +1,6 @@
 # Accessibility
 
-Last reviewed: 8 December 2026. This page describes the 1.8.0 release.
+Last reviewed: 14 December 2026. This page describes the 1.9.0 release.
 
 ## In short
 
@@ -171,6 +171,11 @@ Each of these is in the code on the date above.
 - Paper practice is written on paper and either photographed for marking or marked by
   yourself against the solution. There is no way to answer it on screen.
 - Card recordings have a play button, but a card has no place for a transcript.
+- Practice for a topic learned by looking asks you to name what a photo shows. Until you
+  answer, a screen reader hears only "Photo to recognise"; the photo's name and credit are
+  read after the answer. This practice, and the photo flashcards made from it, need sight.
+- In your own page background design, a tap adds a shape to the page, but moving it to where
+  you want takes a drag or the arrow keys, with no single-tap way.
 - Content a model writes is not guaranteed to be accessible: lessons, diagrams, charts,
   animations and widgets, and assistant answers. A chart or diagram has a text version; a
   p5 sketch or a widget built from code has only its name. Animations are not checked for
@@ -233,7 +238,7 @@ started by hand or when its own files change; it is not part of every build. It 
 Windows machine where a screen reader may take over the screen and the speakers for several
 minutes, which is why it runs on a CI runner and not in `npm test`.
 
-Latest result, 8 December 2026 on the 1.8.0 release, NVDA 2026.3 with Microsoft Edge (12 of
+Latest result, 14 December 2026 on the 1.9.0 release, NVDA 2026.3 with Microsoft Edge (12 of
 12 checks pass):
 
 - Card review: browse mode starts at the review itself ("Close review", the course, "1 of 6
@@ -241,7 +246,7 @@ Latest result, 8 December 2026 on the 1.8.0 release, NVDA 2026.3 with Microsoft 
   ratings with when each brings the card back, in words ("Good 10 minutes or less", "Easy 1.8
   months"). A rating is not confirmed aloud; the next question is read instead.
 - Quiz: an option is read with its text and its pressed state, and choosing one is answered
-  by "Correct" and the answer. The first option is 20 presses of Tab from the top of the page;
+  by "Correct" and the answer. The first option is 19 presses of Tab from the top of the page;
   Skip to content shortens that.
 - Maths: ten to the power minus two is read as "10 to the negative 2 power" and one
   thousandth as "1 over 1000". In a topic's own card list, Reveal answer reads the answer,
@@ -305,7 +310,7 @@ uses a screen reader.
 ## Conformance report (WCAG 2.2)
 
 **Covers:** the Terramentor web app and the desktop app, which opens the same pages in a
-browser window, in the 1.8.0 release (8 December 2026).
+browser window, in the 1.9.0 release (14 December 2026).
 
 **Does not cover:** content written by a course's author or by a model (lessons, cards,
 diagrams, charts, animations, widgets, assistant answers, imported media, and the recordings and
@@ -325,7 +330,7 @@ has nothing the criterion is about.
 
 | Criterion | Conformance level | Remarks |
 |---|---|---|
-| 1.1.1 Non-text Content | Partially supports | Card pictures and AI charts have text; outline status icons and code-built sketches do not. |
+| 1.1.1 Non-text Content | Partially supports | Card pictures and AI charts have text; outline status icons and code-built sketches do not. A photo to recognise, in *Tell them apart* or on a photo flashcard, is named only after the answer, as the criterion allows for a test. |
 | 1.2.1 Audio-only and Video-only (Prerecorded) | Partially supports | Card recordings have a play button but no place for a transcript. |
 | 1.2.2 Captions (Prerecorded) | Not applicable | The app has no video with sound of its own; linked videos play on their own site. |
 | 1.2.3 Audio Description or Media Alternative (Prerecorded) | Not applicable | The app has no prerecorded video of its own. |
@@ -338,7 +343,7 @@ has nothing the criterion is about.
 | 2.1.2 No Keyboard Trap | Supports | Dialogs keep and return focus; Escape then Tab leaves the code editor. |
 | 2.1.4 Character Key Shortcuts | Supports | Single-key shortcuts can be switched off in Settings → Accessibility. |
 | 2.2.1 Timing Adjustable | Partially supports | Drill and mock exam clocks scale or switch off; notices close after 4 to 8 seconds unless hovered or focused; in a drill a right choice moves on after a short pause. |
-| 2.2.2 Pause, Stop, Hide | Supports | Animations have a pause button and stop when Motion is Reduced. |
+| 2.2.2 Pause, Stop, Hide | Supports | A lesson animation waits under Play until pressed; animations have a pause button and stop when Motion is Reduced. |
 | 2.3.1 Three Flashes or Below Threshold | Supports | Nothing the app itself draws flashes more than three times a second. Animations a model writes are outside this report and are not checked (see Known gaps). |
 | 2.4.1 Bypass Blocks | Supports | A Skip to content link and landmarks on every screen. |
 | 2.4.2 Page Titled | Supports | Each area sets its own page title; the tabs inside a course share the course name. |
@@ -378,7 +383,7 @@ has nothing the criterion is about.
 | 2.4.6 Headings and Labels | Supports | One main heading per screen; settings rows and fields are labelled. |
 | 2.4.7 Focus Visible | Partially supports | A ring shows keyboard focus; on an accent-coloured button it is the button's own colour. |
 | 2.4.11 Focus Not Obscured (Minimum) | Not evaluated | Pop-up notices and the task dock sit over the page and can cover part of the focused control; no state has been found yet where one hides it fully. On Today the course's name stays pinned at the top on one line and what scrolls into view stops a fixed 3.25rem below the top, clear of it; this has not been checked at the widest text spacing. |
-| 2.5.7 Dragging Movements | Partially supports | Lists have Move earlier and Move later; panel resizing and photo corners need a drag. |
+| 2.5.7 Dragging Movements | Partially supports | Lists have Move earlier and Move later; panel resizing, photo corners and moving a shape in your own page background need a drag. |
 | 2.5.8 Target Size (Minimum) | Supports | axe reports no target-size failure on the scanned screens (a smaller target passes it when spaced apart). |
 | 3.1.2 Language of Parts | Partially supports | Course text carries its course's language; assistant answers do not. |
 | 3.2.3 Consistent Navigation | Supports | The header and its tabs are the same on every screen. |

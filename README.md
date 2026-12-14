@@ -83,7 +83,11 @@ the date.
 
 The home page is a stream, one course at a time: lessons in short parts, a question after each
 part, flashcards, and questions from earlier topics so you remember them. Diagrams, charts and animations are
-written by the model as code and checked before you see them. The assistant, open beside any
+written by the model as code and checked before you see them, and an animation is drawn ahead of
+time and waits under Play. Under each part you can explain it back in your own words, and an
+unclear explanation gets a question back before it is marked. A topic learned by looking, such
+as a style of building or a bird, comes with real photos from Wikimedia Commons, practice in
+telling them apart, and photo flashcards. The assistant, open beside any
 screen, teaches the topic in front of you, answers from your own files, looks at a photo or a
 document you attach, and can change a course for you, its outline included: it shows the change
 first, and Undo takes it back. On a photo or a screenshot you attach, it can highlight the part
