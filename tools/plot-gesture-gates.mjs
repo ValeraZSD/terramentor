@@ -85,9 +85,8 @@ try {
         const spec = '{"data":[{"fn":"x^2 - 1"}],"xAxis":{"domain":[-3,3]}}';
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
 const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] }, keep: new Map() };
-// ?spec= draws another graph (the readouts below); the gestures use this one.
-const spec = new URLSearchParams(location.search).get('spec') ?? ${JSON.stringify(spec)};
-r(document.getElementById('g'), spec, ctx as never).then((d) => { (window as any).__dispose = d; (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
+// #spec draws another graph (the guides and readouts below); the gestures use this one.
+r(document.getElementById('g'), location.hash ? decodeURIComponent(location.hash.slice(1)) : ${JSON.stringify(spec)}, ctx as never).then((d) => { (window as any).__dispose = d; (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
         // Only the plot renderer: the registry's other renderers are dynamic imports never taken here.
         const onlyPlot = { name: 'only-plot', setup(b) { b.onResolve({ filter: /.*/ }, (a) => (a.kind === 'dynamic-import' && a.path !== 'function-plot' ? { path: a.path, external: true } : undefined)); } };
         // The graph's key under it is React with KaTeX; its stylesheet is not what is measured here.
@@ -103,9 +102,11 @@ r(document.getElementById('g'), spec, ctx as never).then((d) => { (window as any
             await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 2, mobile: true });
             const state = `(() => { const r = document.querySelector('rect.zoom-and-drag'); const z = r.__zoom || { k: 1, x: 0, y: 0 }; const b = r.getBoundingClientRect();
                 return { scrollY: Math.round(scrollY), k: z.k, x: Math.round(z.x), y: Math.round(z.y), cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) }; })()`;
-            const open = async (spec) => {
+            const open = async (hash = '') => {
                 await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-                await page.send('Page.navigate', { url: pathToFileURL(join(scratch, 'page.html')).href + (spec ? `?spec=${encodeURIComponent(spec)}` : '') });
+                // A new hash alone would not reload the page: through about:blank first.
+                await page.send('Page.navigate', { url: 'about:blank' });
+                await page.send('Page.navigate', { url: pathToFileURL(join(scratch, 'page.html')).href + hash });
                 for (let i = 0; i < 150; i++) {
                     await sleep(100);
                     const ready = await page.evaluate('window.__ready').catch(() => undefined);
@@ -140,6 +141,42 @@ r(document.getElementById('g'), spec, ctx as never).then((d) => { (window as any
             check(`two fingers spreading on the graph zoom it (scale ${s1.k.toFixed(2)})`, s1.k > 1.5);
             check(`... and leave the page where it was (moved ${s1.scrollY - s0.scrollY}px)`, s1.scrollY === s0.scrollY);
 
+            // A tap names the point under the finger (the vertex of x² − 1).
+            const vertex = `(() => { const c = [...document.querySelectorAll('.vb-keypoint-dot')].map(d => d.getBoundingClientRect()).sort((a, b) => b.top - a.top)[0]; return { x: Math.round(c.left + c.width / 2), y: Math.round(c.top + c.height / 2) }; })()`;
+            const named = `(() => { const l = document.querySelector('.vb-keypoint-label'); return l && !l.hidden ? l.textContent : null; })()`;
+            await open();
+            let v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(40);
+            await fingers('touchEnd', []); await sleep(200);
+            const tapped = await page.evaluate(named);
+            check(`a tap on a point names it (${tapped})`, typeof tapped === 'string' && tapped.includes('(0, −1)'));
+            // A second finger landing beside the first is a pinch starting, not a
+            // tap: lifting the first at once must not name anything.
+            await open();
+            v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(30);
+            await fingers('touchStart', [[v.x, v.y], [v.x + 6, v.y]]); await sleep(30);
+            await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ x: v.x + 6, y: v.y, id: 2 }] }); await sleep(30);
+            await fingers('touchEnd', []); await sleep(200);
+            const pinched = await page.evaluate(named);
+            check(`two fingers are never read as a tap (${pinched ?? 'nothing named'})`, pinched === null);
+
+            // Sticky axes sit on the zero lines, so the guides end there, where
+            // the coordinates are read, not at the window's lower and left edges.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"(x-1)^2 - 1"}],"xAxis":{"domain":[-3,3],"position":"sticky"},"yAxis":{"domain":[-3,4],"position":"sticky"}}'));
+            v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(40);
+            await fingers('touchEnd', []); await sleep(200);
+            const ends = await page.evaluate(`(() => {
+                const at = (sel) => { const m = /translate\\(([-\\d.e]+)[ ,]+([-\\d.e]+)\\)/.exec(document.querySelector(sel)?.getAttribute('transform') ?? ''); return m ? [+m[1], +m[2]] : null; };
+                const g = [...document.querySelectorAll('.vb-keypoint-guide')].map(l => ['x1', 'y1', 'x2', 'y2'].map(a => +l.getAttribute(a)));
+                return { named: document.querySelector('.vb-keypoint-label')?.textContent ?? null, g, xAxis: at('g.x.axis'), yAxis: at('g.y.axis') };
+            })()`);
+            const down = ends.g.find(([x1, , x2]) => x1 === x2), across = ends.g.find(([, y1, , y2]) => y1 === y2);
+            check(`with sticky axes the guides end on the axes at the zero lines (${ends.named}; ${JSON.stringify(ends)})`,
+                !!down && !!across && !!ends.xAxis && !!ends.yAxis && Math.abs(down[3] - ends.xAxis[1]) < 0.5 && Math.abs(across[2] - ends.yAxis[0]) < 0.5
+                && String(ends.named).includes('(1, −1)'));
+
             // A mouse drag on a desktop still pans the graph.
             s0 = await open();
             await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
@@ -152,7 +189,7 @@ r(document.getElementById('g'), spec, ctx as never).then((d) => { (window as any
 
             // ---- 3. the key and its readouts (PlotReadoutPanel), in the same phone-wide block ----
             section('the key under the graph and its readouts, at 358px');
-            await open('{"data":[{"fn":"x^2 - 4"},{"fn":"2x + 1"}],"xAxis":{"domain":[-4,4]}}');
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x^2 - 4"},{"fn":"2x + 1"}],"xAxis":{"domain":[-4,4]}}'));
             // No stylesheet is bundled here: the table gets the rules the
             // side-by-side or stacked choice depends on (the cells' padding, no
             // wrapping, a heading's question set under its letter, small print).

@@ -62,8 +62,11 @@ export function curvesOf(data: unknown[], window: Domain): Curve[] {
 function grid(window: Domain, log: boolean): number[] {
     const [a, b] = log ? [Math.log10(window[0]), Math.log10(window[1])] : window;
     return Array.from({ length: SAMPLES }, (_, i) => {
+        // The ends exactly: 10 ** log10(lo) can land a hair outside a curve's range.
+        if (i === 0) return window[0];
+        if (i === SAMPLES - 1) return window[1];
         const t = a + (b - a) * i / (SAMPLES - 1);
-        return log ? 10 ** t : t;
+        return Math.min(window[1], Math.max(window[0], log ? 10 ** t : t));
     });
 }
 
@@ -104,9 +107,27 @@ function turn(g: (x: number) => number, a: number, b: number, sign: 1 | -1): { x
 }
 
 interface Found { x: number; y: number }
+/** A refined turn; `beside` is how far from zero g is at the samples on either side of it. */
+interface Turn extends Found { kind: 'max' | 'min'; beside: number }
 
-/** Where sampled g crosses zero, including touching it (a double root); [] for a g that is zero throughout. */
-function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Found[]): number[] {
+/** How far g's values spread over the few floats around x: the rounding its arithmetic leaves there. */
+function wobble(g: (x: number) => number, x: number): number {
+    const u = Number.EPSILON * Math.max(1, Math.abs(x));
+    let lo = Infinity, hi = -Infinity;
+    for (let k = -4; k <= 4; k++) {
+        const v = g(x + k * u);
+        if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    }
+    return hi > lo ? hi - lo : 0;
+}
+
+/**
+ * Where sampled g crosses zero, including touching it (a double root); [] for a
+ * g that is zero throughout. `size` is how large the values g is the
+ * difference of are at x (two curves' heights), for the rounding a touch
+ * leaves behind.
+ */
+function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size: (x: number) => number = () => 0): number[] {
     const finite = ys.filter(Number.isFinite);
     const span = spanOf(ys);
     if (finite.length && finite.filter(v => v === 0).length > finite.length / 2) return [];
@@ -126,9 +147,17 @@ function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: F
             if (Number.isFinite(x)) out.push(x);
         }
     }
-    // Touching without crossing: a turn of g that sits on zero.
+    // Touching without crossing: a turn of g that sits on zero. A touch leaves
+    // only the rounding of g's own arithmetic, whatever the window: what is
+    // left must be no more than g wobbles between the floats right beside the
+    // turn (x² − 2000x + 1000000 at 1000), or than the rounding of the two
+    // heights g is the difference of. A gap of 1 under x² + 11 against 10
+    // stays a gap at any zoom. `beside` covers a g with no rounding at all,
+    // where the search stops a hair from the touch.
     for (const t of turns) {
-        if (Math.abs(t.y) <= zero) out.push(t.x);
+        const a = Math.abs(t.y);
+        if (a > zero) continue;
+        if (a <= 1e-20 * t.beside || a <= 1e-12 * size(t.x) || a <= 4 * wobble(g, t.x)) out.push(t.x);
     }
     const tol = 1e-9 * Math.max(1, Math.abs(xs[xs.length - 1] - xs[0]));
     return out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol);
@@ -138,8 +167,8 @@ function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: F
  * Every interior turn of sampled g, refined; a spike (1/x² at 0) is not a turn.
  * With `nearZero`, only the turns that can land within it of zero.
  */
-function turnsOf(g: (x: number) => number, xs: number[], ys: number[], nearZero?: number): (Found & { kind: 'max' | 'min' })[] {
-    const out: (Found & { kind: 'max' | 'min' })[] = [];
+function turnsOf(g: (x: number) => number, xs: number[], ys: number[], nearZero?: number): Turn[] {
+    const out: Turn[] = [];
     for (let i = 1; i < xs.length - 1; i++) {
         const y0 = ys[i - 1], y1 = ys[i];
         if (!Number.isFinite(y0) || !Number.isFinite(y1)) continue;
@@ -164,7 +193,7 @@ function turnsOf(g: (x: number) => number, xs: number[], ys: number[], nearZero?
         const t = turn(g, xs[i - 1], xs[j + 1], kind === 'max' ? 1 : -1);
         if (!t) continue;
         if (Math.abs(t.y - y1) > slack) continue;
-        out.push({ ...t, kind });
+        out.push({ ...t, kind, beside: Math.max(Math.abs(y0), Math.abs(y2)) });
         i = j;
     }
     return out;
@@ -198,7 +227,17 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
     if (!(window[0] < window[1]) || (xLog && !(window[0] > 0))) return [];
     const curves = curvesOf(Array.isArray(data) ? data : [], window);
     if (!curves.length) return [];
-    const xs = grid(window, xLog);
+    // Each curve is sampled over the part of the window it is drawn on (a
+    // range of [1, 1.002] holds no point of a window-wide grid), and a pair
+    // over the part they share. One grid per stretch, so curves drawn across
+    // the whole window share their samples.
+    const grids = new Map<string, number[]>();
+    const gridOver = (lo: number, hi: number) => {
+        const key = `${lo} ${hi}`;
+        let xs = grids.get(key);
+        if (!xs) grids.set(key, xs = grid([lo, hi], xLog));
+        return xs;
+    };
     const fns = curves.map(c => (x: number): number => {
         if (x < c.lo || x > c.hi) return NaN;
         try {
@@ -206,8 +245,21 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
             return typeof y === 'number' ? y : NaN;
         } catch { return NaN; }
     });
-    const samples = fns.map(f => xs.map(f));
-    const ySpan = spanOf(samples.flat());
+    const grids1 = curves.map(c => gridOver(c.lo, c.hi));
+    const samples = fns.map((f, ci) => grids1[ci].map(f));
+    // How steep each curve is at x: how far a point found on it can sit in y
+    // from the same point found another way, by a few floats' error in x.
+    const fnOf = new Map(curves.map((c, ci) => [c.index, fns[ci]]));
+    const steepness = (curvesOn: number[], x: number) => {
+        const d = 1e-6 * Math.max(1, Math.abs(x));
+        let s = 0;
+        for (const c of curvesOn) {
+            const f = fnOf.get(c)!;
+            const v = Math.abs(f(x + d) - f(x - d)) / (2 * d);
+            if (Number.isFinite(v)) s = Math.max(s, v);
+        }
+        return s;
+    };
     const found: KeyPoint[] = [];
     const add = (kind: KeyPointKind, curvesOn: number[], list: Found[]) => {
         if (list.length > PER_CURVE_CAP) return;
@@ -215,7 +267,7 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
     };
 
     curves.forEach((c, ci) => {
-        const f = fns[ci], ys = samples[ci];
+        const f = fns[ci], xs = grids1[ci], ys = samples[ci];
         // A level line (y = 10) has no turn, and where it meets the y axis is
         // the line itself: the only point it has is where it crosses another.
         const finite = ys.filter(Number.isFinite);
@@ -239,30 +291,45 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
     for (let a = 0; a < curves.length; a++) {
         for (let b = a + 1; b < curves.length; b++) {
             if (xAxisLine[a] || xAxisLine[b]) continue;
+            const lo = Math.max(curves[a].lo, curves[b].lo), hi = Math.min(curves[a].hi, curves[b].hi);
+            if (!(lo < hi)) continue;
             const fa = fns[a], fb = fns[b];
+            const xs = gridOver(lo, hi);
+            const sa = xs === grids1[a] ? samples[a] : xs.map(fa);
+            const sb = xs === grids1[b] ? samples[b] : xs.map(fb);
             const g = (x: number) => fa(x) - fb(x);
-            const gs = samples[a].map((v, i) => v - samples[b][i]);
+            const gs = sa.map((v, i) => v - sb[i]);
+            const size = (x: number) => Math.max(Math.abs(fa(x)), Math.abs(fb(x)));
             add('intersection', [curves[a].index, curves[b].index],
-                zerosOf(g, xs, gs).map(x => ({ x, y: fa(x) })));
+                zerosOf(g, xs, gs, undefined, size).map(x => ({ x, y: fa(x) })));
         }
     }
 
     // Past the cap, the most telling points stay (crossings first, then
-    // turns, then intercepts), wherever along the window they are.
-    const merged = merge(found, window[1] - window[0], ySpan, xLog);
+    // turns, then intercepts), wherever along the window they are. Within one
+    // kind the sort is stable, so the left-most of that kind are the ones kept.
+    const merged = merge(found, window[1] - window[0], steepness, xLog);
     if (merged.length <= TOTAL_CAP) return merged;
     const rank = (p: KeyPoint) => KIND_ORDER.indexOf(p.kinds[0]);
     return [...merged].sort((a, b) => rank(a) - rank(b)).slice(0, TOTAL_CAP).sort((a, b) => a.x - b.x);
 }
 
-/** One point per place: a vertex on the x axis is one dot that is two things, not two dots. */
-function merge(points: KeyPoint[], xSpan: number, ySpan: number, xLog: boolean): KeyPoint[] {
+/**
+ * One point per place: a vertex on the x axis is one dot that is two things,
+ * not two dots. "The same place" in y is measured at the point itself: a
+ * ten-millionth of its height, plus what a few floats' error in x moves it on
+ * the steepest curve it lies on. So two steep lines crossing on the axis are
+ * one dot, while (0, 0) and (0, 1) stay two however steep or far-off the
+ * other curves are.
+ */
+function merge(points: KeyPoint[], xSpan: number, steepness: (curves: number[], x: number) => number, xLog: boolean): KeyPoint[] {
     const out: KeyPoint[] = [];
-    const ey = 1e-7 * ySpan;
+    const ey = (p: KeyPoint, q: KeyPoint) => 1e-7 * Math.max(1, Math.abs(p.y), Math.abs(q.y))
+        + steepness([...new Set([...p.curves, ...q.curves])], p.x) * 8 * Number.EPSILON * Math.max(1, Math.abs(p.x));
     // On a log axis "the same place" is relative: 1.00 and 1.05 are far apart on 1…10⁶.
     const ex = (x: number) => 1e-7 * (xLog ? Math.abs(x) : xSpan);
     for (const p of points.sort((a, b) => a.x - b.x)) {
-        const same = out.find(q => Math.abs(q.x - p.x) <= ex(p.x) && Math.abs(q.y - p.y) <= ey);
+        const same = out.find(q => Math.abs(q.x - p.x) <= ex(p.x) && Math.abs(q.y - p.y) <= ey(p, q));
         if (!same) { out.push({ ...p, kinds: [...p.kinds], curves: [...p.curves] }); continue; }
         for (const k of p.kinds) if (!same.kinds.includes(k)) same.kinds.push(k);
         for (const c of p.curves) if (!same.curves.includes(c)) same.curves.push(c);
@@ -287,7 +354,8 @@ export function decimalsFor(span: number): number {
  */
 export function roundForReading(v: number, decimals: number): { value: number; decimals: number } {
     const near = Math.round(v);
-    if (Math.abs(v - near) <= 1e-9 * Math.max(1, Math.abs(v))) return { value: near === 0 ? 0 : near, decimals: 0 };
+    // Not for 0: 1e-10 on a log axis is a value, and noise around 0 rounds to 0 below anyway.
+    if (near !== 0 && Math.abs(v - near) <= 1e-9 * Math.abs(v)) return { value: near, decimals: 0 };
     const f = 10 ** decimals;
     let value = Math.round(v * f) / f;
     if (Object.is(value, -0)) value = 0;
@@ -296,6 +364,10 @@ export function roundForReading(v: number, decimals: number): { value: number; d
     return { value, decimals: d };
 }
 
+const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/** −10 as "⁻¹⁰". */
+const superscript = (n: number) => (n < 0 ? '⁻' : '') + String(Math.abs(n)).replace(/\d/g, d => SUPERSCRIPT[Number(d)]);
+
 /**
  * One value rounded for reading (roundForReading), written by `format` with
  * the minus sign the axis ticks print (d3 writes U+2212), not a hyphen.
@@ -303,6 +375,17 @@ export function roundForReading(v: number, decimals: number): { value: number; d
 export function valueText(v: number, decimals: number, format: (v: number, decimals: number) => string): string {
     const r = roundForReading(v, decimals);
     return (r.value < 0 ? '−' : '') + format(Math.abs(r.value), r.decimals);
+}
+
+/**
+ * A value too small for eight decimals to hold three digits (a log axis down
+ * to 10⁻¹⁴), written as a power of ten, never as 0: "3.16 × 10⁻⁸".
+ */
+export function powerOfTenText(v: number, format: (v: number, decimals: number) => string): string {
+    let e = Math.floor(Math.log10(Math.abs(v)));
+    let m = roundForReading(Math.abs(v) / 10 ** e, 2);
+    if (m.value >= 10) m = roundForReading(Math.abs(v) / 10 ** ++e, 2);
+    return `${v < 0 ? '−' : ''}${format(m.value, m.decimals)} × 10${superscript(e)}`;
 }
 
 /**
@@ -318,10 +401,18 @@ export function coordinateText(
     // A log axis has no one span to read to: 3.7 and 370000 share it. There
     // each value keeps three significant digits of its own.
     const own = (v: number) => (v === 0 ? 0 : Math.max(0, Math.min(8, 2 - Math.floor(Math.log10(Math.abs(v))))));
+    // Below a millionth, eight decimals cannot hold three digits (a log axis
+    // down to 10⁻¹⁴): such a value is written as a power of ten, never as 0.
+    const tiny = (v: number, log?: boolean) => !!log && v !== 0 && Math.abs(v) < 1e-6;
     // One precision for the pair: (−1.449, −1.9) reads as a mistake beside a
     // calculator's −1.899, even though −1.90 is the right rounding of its axis.
-    const decimals = Math.max(axes.xLog ? own(x) : decimalsFor(xSpan), axes.yLog ? own(y) : decimalsFor(ySpan), axes.minDecimals ?? 0);
-    const [a, b] = [valueText(x, decimals, format), valueText(y, decimals, format)];
+    const decimals = Math.max(
+        axes.xLog ? (tiny(x, true) ? 0 : own(x)) : decimalsFor(xSpan),
+        axes.yLog ? (tiny(y, true) ? 0 : own(y)) : decimalsFor(ySpan),
+        axes.minDecimals ?? 0,
+    );
+    const one = (v: number, log?: boolean) => (tiny(v, log) ? powerOfTenText(v, format) : valueText(v, decimals, format));
+    const [a, b] = [one(x, axes.xLog), one(y, axes.yLog)];
     // Where the reader's style writes a decimal comma, or a number here carries
     // a grouping comma (1,234), a comma between them would misread: the pair is
     // split with a semicolon, (3,322; 10).

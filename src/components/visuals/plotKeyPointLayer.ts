@@ -49,6 +49,8 @@ const KIND_NAMES: Record<KeyPointKind, string> = {
 type Scale = ((v: number) => number) & { domain(): number[]; invert(v: number): number };
 export interface KeyPointChart {
     meta: { xScale: Scale; yScale: Scale };
+    /** function-plot's own options: a `sticky` axis is drawn on the other axis's zero line. */
+    options?: { xAxis?: { position?: unknown }; yAxis?: { position?: unknown } };
     on(event: string, listener: () => void): unknown;
     removeListener?(event: string, listener: () => void): unknown;
 }
@@ -210,8 +212,14 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         const at = active ? shown.find(s => s.p === active) : undefined;
         if (at) {
             // Guides down to the x axis and across to the y axis, where the
-            // coordinates in the label are read off the scale.
-            for (const [x2, y2] of [[at.X, ys(y0)], [xs(x0), at.Y]]) {
+            // coordinates in the label are read off the scale. A sticky axis
+            // sits on the other's zero line, held inside the window, as
+            // function-plot draws it; on a log scale that is the lower edge.
+            const onZero = (lo: number, hi: number) => Math.min(hi, Math.max(lo, 0));
+            const sticky = (a: 'xAxis' | 'yAxis') => chart.options?.[a]?.position === 'sticky';
+            const axisY = sticky('xAxis') ? onZero(y0, y1) : y0;
+            const axisX = sticky('yAxis') ? onZero(x0, x1) : x0;
+            for (const [x2, y2] of [[at.X, ys(axisY)], [xs(axisX), at.Y]]) {
                 const line = document.createElementNS(SVG_NS, 'line');
                 line.setAttribute('class', 'vb-keypoint-guide');
                 line.setAttribute('x1', String(at.X));
@@ -378,12 +386,17 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         active = null;
         draw();
     };
-    let press: { x: number; y: number; t: number } | null = null;
-    const onDown = (e: PointerEvent) => { press = { x: e.clientX, y: e.clientY, t: e.timeStamp }; };
+    // A tap is one finger, down and up again. A second finger makes it a pinch,
+    // and a touch the browser took for a scroll is cancelled: neither is a tap.
+    let press: { id: number; x: number; y: number; t: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+        press = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+    };
+    const onCancel = () => { press = null; };
     const onUp = (e: PointerEvent) => {
         const p = press;
         press = null;
-        if (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) return;
+        if (!p || p.id !== e.pointerId || Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) return;
         if (e.pointerType === 'mouse') {
             // A click on the point the mouse names pins it; a drag was a pan.
             const at = nearest(e.clientX, e.clientY, SNAP_MOUSE_PX);
@@ -487,6 +500,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     svg.addEventListener('pointerleave', onLeave);
     svg.addEventListener('pointerdown', onDown);
     svg.addEventListener('pointerup', onUp);
+    svg.addEventListener('pointercancel', onCancel);
     document.addEventListener('pointerdown', onOutside, true);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
@@ -506,6 +520,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         svg.removeEventListener('pointerleave', onLeave);
         svg.removeEventListener('pointerdown', onDown);
         svg.removeEventListener('pointerup', onUp);
+        svg.removeEventListener('pointercancel', onCancel);
         document.removeEventListener('pointerdown', onOutside, true);
         document.removeEventListener('focusin', onFocusIn);
         document.removeEventListener('focusout', onFocusOut);
