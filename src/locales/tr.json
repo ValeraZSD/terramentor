@@ -187,6 +187,8 @@
   "{{count}} months_other": "{{count}} ay",
   "{{count}} more change on GitHub_one": "GitHub'da {{count}} değişiklik daha",
   "{{count}} more change on GitHub_other": "GitHub'da {{count}} değişiklik daha",
+  "{{count}} more photos_one": "{{count}} fotoğraf daha",
+  "{{count}} more photos_other": "{{count}} fotoğraf daha",
   "{{count}} more words get a meaning written by AI, checked, then added._one": "Yapay zekânın anlam yazacağı, denetlenip eklenecek kelime sayısı: {{count}}.",
   "{{count}} more words get a meaning written by AI, checked, then added._other": "Yapay zekânın anlam yazacağı, denetlenip eklenecek kelime sayısı: {{count}}.",
   "{{count}} needs your choice_one": "{{count}} öğe için seçiminiz gerekiyor",

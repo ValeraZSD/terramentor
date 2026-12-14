@@ -83,7 +83,7 @@ function readEdges(img: HTMLImageElement, tile: number): PictureEdges | null {
 }
 
 /** One tile of a message's album: its picture, filling the tile or shown whole on its own edge colour. */
-function AlbumTile({ picture: a, wide, rest, onOpen }: { picture: ChatAttachment; wide: boolean; rest: string | null; onOpen: () => void }) {
+function AlbumTile({ picture: a, wide, rest, onOpen }: { picture: ChatAttachment; wide: boolean; rest: { text: string; label: string } | null; onOpen: () => void }) {
     const shape = wide ? 2 : 4 / 3;
     // Read once the picture is in; until then it waits unseen, so a drawing
     // never shows cut first and then whole. (The tile is keyed by its shape
@@ -98,6 +98,8 @@ function AlbumTile({ picture: a, wide, rest, onOpen }: { picture: ChatAttachment
             onClick={onOpen}
             aria-haspopup="dialog"
             title={a.name}
+            // The last tile of a long album says how many more, aloud too ("+3" read out is only "plus three").
+            aria-label={rest ? `${a.name}, ${rest.label}` : undefined}
             style={fit === 'contain' && edges ? { backgroundColor: edges.colour } : undefined}
             className={cx(
                 'group relative block overflow-hidden cursor-zoom-in bg-slate-100 dark:bg-slate-700 outline-none',
@@ -117,7 +119,7 @@ function AlbumTile({ picture: a, wide, rest, onOpen }: { picture: ChatAttachment
                 className={cx('block w-full h-full', fit === 'cover' ? 'object-cover' : 'object-contain', edges === undefined && 'opacity-0')}
             />
             {rest && (
-                <span data-album-more className="absolute inset-0 flex items-center justify-center bg-black/55 text-white text-2xl font-semibold">{rest}</span>
+                <span data-album-more className="absolute inset-0 flex items-center justify-center bg-black/55 text-white text-2xl font-semibold">{rest.text}</span>
             )}
             {/* The focus ring over the picture: on the button itself it would sit under it. */}
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 hidden group-focus-visible:block ring-2 ring-inset ring-accent" />
@@ -180,7 +182,7 @@ export default function MessageAttachments({ attachments }: { attachments: ChatA
                                 key={`${a.id}:${shown.length === 3 && i === 0}`}
                                 picture={a}
                                 wide={shown.length === 3 && i === 0}
-                                rest={i === shown.length - 1 && hidden > 0 ? `+${num(hidden)}` : null}
+                                rest={i === shown.length - 1 && hidden > 0 ? { text: `+${num(hidden)}`, label: t("{{count}} more photos", { count: hidden }) } : null}
                                 onOpen={() => setViewing(i)}
                             />
                         ))}

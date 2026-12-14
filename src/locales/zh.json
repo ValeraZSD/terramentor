@@ -133,6 +133,7 @@
   "{{count}} minutes or less_other": "{{count}} 分钟以内",
   "{{count}} months_other": "{{count}} 个月",
   "{{count}} more change on GitHub_other": "GitHub 上还有 {{count}} 项更改",
+  "{{count}} more photos_other": "还有 {{count}} 张照片",
   "{{count}} more words get a meaning written by AI, checked, then added._other": "另有 {{count}} 个词将由 AI 写释义，检查后再添加。",
   "{{count}} needs your choice_other": "{{count}} 项需要你选择",
   "{{count}} occurrences_other": "{{count}} 次出现",

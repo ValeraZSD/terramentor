@@ -133,6 +133,7 @@
   "{{count}} minutes or less_other": "{{count}} 分以内",
   "{{count}} months_other": "{{count}} か月",
   "{{count}} more change on GitHub_other": "GitHubにほかの変更が{{count}}件",
+  "{{count}} more photos_other": "ほかに{{count}}枚の写真",
   "{{count}} more words get a meaning written by AI, checked, then added._other": "さらに {{count}} 語は AI が意味を書き、確認してから追加します。",
   "{{count}} needs your choice_other": "{{count}}件はあなたの選択が必要です",
   "{{count}} occurrences_other": "{{count}}回の出現",

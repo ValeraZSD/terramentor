@@ -133,6 +133,7 @@
   "{{count}} minutes or less_other": "{{count}} นาทีหรือน้อยกว่า",
   "{{count}} months_other": "{{count}} เดือน",
   "{{count}} more change on GitHub_other": "การเปลี่ยนแปลงเพิ่มเติมอีก {{count}} รายการบน GitHub",
+  "{{count}} more photos_other": "อีก {{count}} รูป",
   "{{count}} more words get a meaning written by AI, checked, then added._other": "คำศัพท์อีก {{count}} คำจะให้ AI เขียนความหมาย ตรวจสอบ แล้วจึงเพิ่มเข้าไป",
   "{{count}} needs your choice_other": "{{count}} รายการรอให้คุณเลือก",
   "{{count}} occurrences_other": "พบ {{count}} แห่ง",

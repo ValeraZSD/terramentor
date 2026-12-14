@@ -187,6 +187,8 @@
   "{{count}} months_other": "{{count}} maanden",
   "{{count}} more change on GitHub_one": "nog {{count}} wijziging op GitHub",
   "{{count}} more change on GitHub_other": "nog {{count}} wijzigingen op GitHub",
+  "{{count}} more photos_one": "Nog {{count}} foto",
+  "{{count}} more photos_other": "Nog {{count}} foto's",
   "{{count}} more words get a meaning written by AI, checked, then added._one": "Nog {{count}} woord krijgt een betekenis van AI, wordt gecontroleerd en dan toegevoegd.",
   "{{count}} more words get a meaning written by AI, checked, then added._other": "Nog {{count}} woorden krijgen een betekenis van AI, worden gecontroleerd en dan toegevoegd.",
   "{{count}} needs your choice_one": "{{count}} wacht op jouw keuze",

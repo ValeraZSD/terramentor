@@ -187,6 +187,8 @@
   "{{count}} months_other": "{{count}} ماه",
   "{{count}} more change on GitHub_one": "{{count}} تغییر دیگر در GitHub",
   "{{count}} more change on GitHub_other": "{{count}} تغییر دیگر در GitHub",
+  "{{count}} more photos_one": "{{count}} عکس دیگر",
+  "{{count}} more photos_other": "{{count}} عکس دیگر",
   "{{count}} more words get a meaning written by AI, checked, then added._one": "برای {{count}} واژه دیگر، معنی توسط هوش مصنوعی نوشته، بررسی و سپس اضافه می‌شود.",
   "{{count}} more words get a meaning written by AI, checked, then added._other": "برای {{count}} واژه دیگر، معنی توسط هوش مصنوعی نوشته، بررسی و سپس اضافه می‌شود.",
   "{{count}} needs your choice_one": "{{count}} مورد نیازمند انتخاب شما است",
