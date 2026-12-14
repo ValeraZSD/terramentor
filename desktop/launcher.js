@@ -281,7 +281,12 @@ if (chosen.missing) {
     fatal(
         `Your library is set to "${chosen.dir}", and that folder is not there.\n\n`
         + 'If it is on a drive that is not plugged in, plug it in and start the app again.'
-        + (chosen.pointer ? `\n\nTo go back to the default location instead, delete this file:\n${chosen.pointer}` : ''),
+        + (chosen.pointer
+            ? `\n\nTo go back to the default location instead, delete this file:\n${chosen.pointer}`
+            // A folder moved or removed on purpose: a start the person makes
+            // (no --data-dir) finds the library where it is now, and the
+            // login item is written again for that one.
+            : '\n\nIf you moved or removed it on purpose, start Terramentor yourself once from the Start menu or its folder: that start opens the library where it is now.'),
         4,
     );
 }
