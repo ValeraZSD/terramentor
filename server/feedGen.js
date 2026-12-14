@@ -1103,16 +1103,6 @@ function keepAskedThroughTheWait() {
     const now = Date.now();
     for (const [nodeId, expires] of requested) if (expires >= now) requested.set(nodeId, keptThroughTheWait(nodeId, expires));
 }
-/**
- * How long the lessons wait after this many failed bursts in a row: 15 s,
- * doubling, at most 10 minutes. A refused key or an account out of credit
- * (401/402) waits the most at once: it does not mend itself in seconds, and
- * asking again every few seconds only fills the log. Try again still ends it.
- */
-export function lessonBackoffAfter(failuresInARow, err) {
-    if (refusedTheAccount(err)) return MAX_BACKOFF_MS;
-    return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (Math.max(1, failuresInARow) - 1));
-}
 /** A failed burst backs the lessons off `ms`: a drawing wait that ends inside it starts its burst after it, so the requests it holds last as long. */
 function backOffLessons(ms) {
     backoffUntil = Date.now() + ms;
@@ -2490,7 +2480,7 @@ async function runBurst() {
             return;
         }
         consecutiveFailures++;
-        backOffLessons(lessonBackoffAfter(consecutiveFailures, err));
+        backOffLessons(Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (consecutiveFailures - 1)));
         lastFailure = {
             nodeId: onTopic,
             message: String(err?.message || err).slice(0, 200),
