@@ -357,11 +357,30 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const wrong = await verdict('x');
             check(`...but once the typing rests, a box that holds no number is marked, and the alert under it quotes it (${JSON.stringify(wrong)})`,
                 wrong.invalid === 'true' && wrong.alert === 'alert' && wrong.underIt && wrong.message?.startsWith('“abc”'));
+            // A redraw mid-word (a new width, the theme) builds the panel anew:
+            // the typing carries over, so the box is still not marked at once.
+            await q(`k.querySelector('[data-readout="x"]').focus();`);
+            await type('x', 'pi/');
+            await page.evaluate('window.__redraw()'); await sleep(150);
+            const midWord = await verdict('x');
+            await sleep(1000);
+            const restedAgain = await verdict('x');
+            check(`...a redraw mid-word marks nothing at once, only once the typing rests (${JSON.stringify(midWord)} -> ${restedAgain.invalid})`,
+                midWord.invalid === null && midWord.message === null && restedAgain.invalid === 'true');
             await type('x', '1'); await type('to', 'q');
             await q(`k.querySelector('[data-readout="to"]').dispatchEvent(new FocusEvent('focusout', { bubbles: true }));`); await sleep(150);
             const wrongTo = { ...await verdict('to'), x: await q(`return k.querySelector('[data-readout="x"]').getAttribute('aria-describedby');`) };
             check(`...leaving a bad area bound says so at once, right under the row it is typed in, and the good x box points at none (${JSON.stringify(wrongTo)})`,
                 wrongTo.message?.startsWith('“q”') && wrongTo.underRow && wrongTo.x === null);
+            await type('x', '2');
+            check('...and typing in another box leaves it marked', (await verdict('to')).invalid === 'true');
+            // max(0, x) lies on 0 from the window's left edge to 0: a dot where
+            // it leaves the level, none where the window only cuts it.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"max(0,x)"}],"xAxis":{"domain":[-4,4]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
+            await type('y', '0');
+            const stretchDots = await page.evaluate(`[...document.querySelectorAll('#g g.vb-readouts circle')].map(c => Number(c.getAttribute('cx')).toFixed(0))`);
+            check(`a stretch the window cuts is marked only where the curve leaves the level (dots at ${stretchDots.join(', ')})`, stretchDots.length === 1);
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the readouts\' marks', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts').length`) === 0);
         } catch (err) {

@@ -52,7 +52,10 @@ export interface ReadoutController {
 }
 
 interface Typed { open: boolean; x: string; y: string; from: string; to: string }
+type Field = 'x' | 'y' | 'from' | 'to';
 const KEEP = 'plot-readouts';
+/** The box being typed in, so a redraw mid-word marks nothing wrong. */
+const TYPING_KEEP = 'plot-readouts-typing';
 const EMPTY: Typed = { open: false, x: '', y: '', from: '', to: '' };
 
 /** Which readouts the learner keeps on, on this device. */
@@ -114,7 +117,7 @@ function CurveLabel({ curve, decimalComma }: { curve: ReadoutCurve; decimalComma
 /** A box a coordinate is typed into as the learner writes numbers. */
 function NumberInput({ field, value, onChange, onBlur, invalid, wide, inputRef, describedBy, id, name }: {
     /** Which box: a redraw puts the typing back into the same one (plotReadoutLayer). */
-    field: 'x' | 'y' | 'from' | 'to';
+    field: Field;
     value: string;
     onChange: (v: string) => void;
     onBlur: () => void;
@@ -215,17 +218,30 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const toggleShown = (key: keyof Shown, on: boolean) => shownStore.set({ ...shownStore.get(), [key]: on });
 
     // "−", "pi/" and "1e" are on the way to a number, not wrong: a box is
-    // called wrong once its typing rests, or the learner leaves it.
-    const [rested, setRested] = useState(true);
+    // called wrong once its typing rests, or the learner leaves it. The other
+    // boxes say what is wrong with them meanwhile, and a redraw mid-word
+    // carries the typing over.
+    const [typing, setTypingNow] = useState<Field | null>(() => (controller.keep?.get(TYPING_KEEP) as Field | undefined) ?? null);
     const restTimer = useRef(0);
-    useEffect(() => () => window.clearTimeout(restTimer.current), []);
-    const edit = (patch: Partial<Typed>) => {
-        setRested(false);
+    const setTyping = (field: Field | null) => {
         window.clearTimeout(restTimer.current);
-        restTimer.current = window.setTimeout(() => setRested(true), REST_MS);
-        update(patch);
+        if (field) {
+            controller.keep?.set(TYPING_KEEP, field);
+            restTimer.current = window.setTimeout(() => setTyping(null), REST_MS);
+        } else controller.keep?.delete(TYPING_KEEP);
+        setTypingNow(field);
     };
-    const leave = () => { window.clearTimeout(restTimer.current); setRested(true); };
+    useEffect(() => {
+        // Typing a redraw carried over rests from here.
+        if (typing) restTimer.current = window.setTimeout(() => setTyping(null), REST_MS);
+        return () => window.clearTimeout(restTimer.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const edit = (field: Field, text: string) => {
+        setTyping(field);
+        update({ [field]: text });
+    };
+    const leave = () => setTyping(null);
 
     // The reader's own number style writes 3,322 and sets 0{,}5 in a formula.
     const decimalComma = num(1.5, { decimals: 1 }).includes(',');
@@ -233,7 +249,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const read = (text: string) => readTyped(text, evaluate);
     const x = read(typed.x), y = read(typed.y), from = read(typed.from), to = read(typed.to);
     const ok = (v: number | null): v is number => v !== null && Number.isFinite(v);
-    const bad = (v: number | null) => rested && v !== null && Number.isNaN(v);
+    const bad = (field: Field, v: number | null) => typing !== field && v !== null && Number.isNaN(v);
 
     const view = controller.view();
     const askX = typed.open && ok(x);
@@ -245,6 +261,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         y: askX ? valueAt(c.datum, x as number, evaluate) : null,
         slope: askSlope ? slopeAt(c.datum, x as number, evaluate) : null,
         hits: askY ? xsAt(c.datum, y as number, view.x, evaluate, { xLog: view.xLog }) : null,
+        lookedIn: view.x,
         area: askArea ? areaUnder(c.datum, from as number, to as number, evaluate) : null,
     // `settled`: a rested pan or zoom moves the window the level is looked for in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -257,8 +274,11 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             const r = rows[i];
             if (r.y !== null) marks.dots.push({ x: x as number, y: r.y, color: c.color });
             if (r.y !== null && r.slope !== null) marks.tangents.push({ datum: c.datum, x: x as number, y: r.y, slope: r.slope, color: c.color });
-            // A stretch on the level is marked at its two ends.
-            for (const hx of [...r.hits?.xs ?? [], ...(r.hits?.stretches ?? []).flat()]) marks.dots.push({ x: hx, y: y as number, color: c.color });
+            // A stretch on the level is marked at its two ends, never at the
+            // edge of the window it was looked for in, which only cuts it.
+            const [l, h] = r.lookedIn, edge = 1e-9 * Math.abs(h - l);
+            const ends = (r.hits?.stretches ?? []).flat().filter(e => Math.abs(e - l) > edge && Math.abs(e - h) > edge);
+            for (const hx of [...r.hits?.xs ?? [], ...ends]) marks.dots.push({ x: hx, y: y as number, color: c.color });
             if (r.area !== null) marks.areas.push({ datum: c.datum, a: from as number, b: to as number, color: c.color });
         });
         controller.draw(marks);
@@ -346,7 +366,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const partsDiffer = askArea && rows.some(r => r.area !== null && Math.abs(r.area.area - r.area.integral) > 1e-9 * Math.max(1, r.area.area));
     // The first box that holds no number, named by what is in it, so the
     // message points at the box without colour alone.
-    const badBox = (['x', 'y', 'from', 'to'] as const).find(f => (f === 'x' ? bad(x) : f === 'y' ? bad(y) : shown.area && bad(f === 'from' ? from : to)));
+    const badBox = (['x', 'y', 'from', 'to'] as const).find(f => (f === 'x' ? bad(f, x) : f === 'y' ? bad(f, y) : shown.area && bad(f, f === 'from' ? from : to)));
     const badText = badBox ? typed[badBox].trim() : '';
     const message = badBox && (
         // Said as it appears, to a screen reader too: it comes once the typing rests.
@@ -411,8 +431,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                     {typed.open ? (
                         <>
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <Coordinate letter="x" field="x" value={typed.x} onChange={v => edit({ x: v })} onBlur={leave} wide={wide} invalid={bad(x)} inputRef={xBox} describedBy={badBox === 'x' ? invalidId : undefined} />
-                                <Coordinate letter="y" field="y" value={typed.y} onChange={v => edit({ y: v })} onBlur={leave} wide={wide} invalid={bad(y)} describedBy={badBox === 'y' ? invalidId : undefined} />
+                                <Coordinate letter="x" field="x" value={typed.x} onChange={v => edit('x', v)} onBlur={leave} wide={wide} invalid={bad('x', x)} inputRef={xBox} describedBy={badBox === 'x' ? invalidId : undefined} />
+                                <Coordinate letter="y" field="y" value={typed.y} onChange={v => edit('y', v)} onBlur={leave} wide={wide} invalid={bad('y', y)} describedBy={badBox === 'y' ? invalidId : undefined} />
                             </div>
                             {/* Under the box it is about. */}
                             {(badBox === 'x' || badBox === 'y') && message}
@@ -458,8 +478,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                         {shown.area && <span className="inline-flex items-center gap-x-3">{fill(
                             t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } }),
                             {
-                                start: <NumberInput field="from" name={t('Area from x =')} value={typed.from} onChange={v => edit({ from: v })} onBlur={leave} wide={wide} invalid={shown.area && bad(from)} describedBy={badBox === 'from' ? invalidId : undefined} />,
-                                end: <NumberInput field="to" name={t('Area to x =')} value={typed.to} onChange={v => edit({ to: v })} onBlur={leave} wide={wide} invalid={shown.area && bad(to)} describedBy={badBox === 'to' ? invalidId : undefined} />,
+                                start: <NumberInput field="from" name={t('Area from x =')} value={typed.from} onChange={v => edit('from', v)} onBlur={leave} wide={wide} invalid={shown.area && bad('from', from)} describedBy={badBox === 'from' ? invalidId : undefined} />,
+                                end: <NumberInput field="to" name={t('Area to x =')} value={typed.to} onChange={v => edit('to', v)} onBlur={leave} wide={wide} invalid={shown.area && bad('to', to)} describedBy={badBox === 'to' ? invalidId : undefined} />,
                             },
                         )}</span>}
                     </span>
