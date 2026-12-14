@@ -232,8 +232,8 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     // Where the curves meet, cross an axis or turn, named on hover, tap or
     // the arrow keys (plotKeyPointLayer.ts). Not in a question: there the
-    // crossing may be the answer.
-    if (ctx.inQuestion) return;
+    // crossing may be the answer. Nor in a thumbnail, which nothing can reach.
+    if (ctx.inQuestion || ctx.thumbnail) return;
     const xAxis = options.xAxis && typeof options.xAxis === 'object' ? options.xAxis as Record<string, unknown> : {};
     return attachKeyPoints({
         stage,

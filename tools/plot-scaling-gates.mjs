@@ -290,7 +290,11 @@ section('plot — the points a graph is read for are computed, not read off the 
     check('VisualBlock tells the plot whether it sits in a question',
         /inQuestion:\s*isQuestionSurface\(surface\)/.test(read('../src/components/visuals/VisualBlock.tsx')));
     check('…and renderPlot attaches no key points there',
-        /if \(ctx\.inQuestion\) return;\s*[\s\S]{0,200}attachKeyPoints\(/.test(read('../src/components/visuals/renderPlot.ts')));
+        /if \(ctx\.inQuestion \|\| ctx\.thumbnail\) return;\s*[\s\S]{0,200}attachKeyPoints\(/.test(read('../src/components/visuals/renderPlot.ts')));
+    // Settings' sample graph is inert: a layer there only left its live region
+    // outside the panel's scroller, and the desktop page grew a scroll of its own.
+    check('…nor in Settings\' sample graph, which is a thumbnail',
+        /thumbnail: true/.test(read('../src/components/settings/VisualKindsPanel.tsx')));
     const layerSrc = read('../src/components/visuals/plotKeyPointLayer.ts');
     // The dots are hidden by page CSS, which a saved PNG loses (svgFrames.cloneForFile).
     check('the key-point layer is marked screen-only, so an export leaves it out', /layer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));

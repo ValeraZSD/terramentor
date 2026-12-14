@@ -122,6 +122,11 @@ export interface VisualContext {
      * keeps them to itself here, where they could be the answer.
      */
     inQuestion?: boolean;
+    /**
+     * A picture with no controls that takes no pointer or key (Settings'
+     * samples): a renderer adds nothing that waits for one.
+     */
+    thumbnail?: boolean;
 }
 
 /**
