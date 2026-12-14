@@ -221,19 +221,21 @@ a second question, and it stays only when both hold:
 2. It guards an area where a bug costs the learner: their library (data loss, backups, imports,
    migrations), their grades (what proves a topic, how an answer is recorded and graded), their
    schedule (FSRS, the review queue, the learner's day), their safety (for example origin and
-   outbound checks, sign-in, secrets, file paths, the settings writer, CSP, the code runner),
-   their access (a keyboard or screen-reader user can no longer do a task) or their updates. Or
-   the bug would break a screen most learners use every day, or change what a push to this
-   repository publishes.
+   outbound checks, sign-in, secrets, file paths, the settings writer, CSP, the code runner, a
+   model call left running on their AI key), their access (for example a keyboard or
+   screen-reader user can no longer do a task, text loses its contrast, motion ignores the
+   reduced-motion setting) or their updates. Or the bug would break a screen most learners use
+   every day, or change what a push to this repository publishes.
 
 A rule checked across every file (no server file reads a response without a size limit, every
-dialog keeps its buttons outside the scroll) is one check: one assertion per rule that names
-the files breaking it.
+dialog keeps its buttons outside the scroll) still has to clear both, and counts as one check:
+one assertion per rule that names the files breaking it. A rule of taste belongs in the
+advisory linters (`tools/style-lint.mjs`), not in `npm test`.
 
 Leave out the wording, class names and layout of one component pinned as source text, what a
-type already guarantees, a guard for a bug that can only come back if someone deletes the fix,
-a second check of what a suite already covers, and a browser for logic that needs none (test
-the module itself). Add to an existing suite before starting a file.
+type already guarantees, a check that something removed stays removed (a retired screen, file
+or setting), a second check of what a suite already covers, and a browser for logic that needs
+none (test the module itself). Add to an existing suite before starting a file.
 
 "Tests kept: none" is a normal answer. A fix in one of the areas above keeps its check, in an
 existing suite where one fits. A pull request that removes a check names the suite that still

@@ -88,6 +88,9 @@ reviews:
         report one that does not as minor, naming the regression it would need
         to catch and the fix (drop it and keep the proof in the description,
         fold it into an existing suite, or test the module without a browser).
+        A pull request that deletes a check names, in its "Tests kept" line,
+        the suite that still fails when that bug comes back, or says the check
+        is dropped for good: report a deleted check with neither.
 
 chat:
   auto_reply: true
