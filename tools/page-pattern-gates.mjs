@@ -621,24 +621,34 @@ ok('the veils are worked out for the muted shade the canvas shows', CANVAS_MUTED
 }
 // A card that sits straight on the canvas is solid, so a pattern or photo
 // shows around and between the cards, never behind their text: its outer box
-// takes a `canvas-card-*` fill (index.css, mixed solid over the canvas
-// colour) and no see-through `bg-…/NN` of its own.
+// takes a solid fill and no see-through `bg-…/NN` of its own, in any mode or
+// state. A feed card's shell is its `rounded-2xl` bordered box (every card the
+// feed puts on the canvas, a new one included); the tinted ones take a
+// `canvas-card-*` fill (index.css: the tint over a solid coat of the canvas).
 {
-    const CARDS = ['src/components/feed/AiSetupCard.tsx', 'src/components/feed/OnboardingCard.tsx', 'src/components/feed/StartHereCard.tsx',
-        'src/components/feed/LibraryNoticeCard.tsx', 'src/components/feed/NoticeCard.tsx'];
+    const feedDir = join(root, 'src/components/feed');
     const css = read('src/index.css').replace(/\r/g, '');
-    const bad = [];
-    for (const rel of CARDS) {
-        const shell = /className="([^"]*\bcanvas-card-[a-z]+\b[^"]*)"/.exec(read(rel))?.[1];
-        if (!shell) { bad.push(`${rel}: no canvas-card fill`); continue; }
-        const fill = /\bcanvas-card-[a-z]+\b/.exec(shell)[0];
-        if (!css.includes(`.${fill} {`)) bad.push(`${rel}: ${fill} is not in index.css`);
-        const seeThrough = shell.split(/\s+/).filter(c => /^(dark:)?bg-[a-z0-9-]+\/\d+$/.test(c));
-        if (seeThrough.length) bad.push(`${rel}: ${seeThrough.join(' ')}`);
+    const seeThrough = (cls) => cls.split(/\s+/).filter(c => /^([\w-]+:)*bg-\S*\/[\d.[\]]+$/.test(c));
+    const bad = [], fillsUsed = new Set();
+    let shells = 0;
+    for (const file of readdirSync(feedDir).filter(f => f.endsWith('.tsx'))) {
+        const src = read(`src/components/feed/${file}`);
+        for (const [, cls] of src.matchAll(/className="([^"]*)"/g)) {
+            const fill = /\bcanvas-card-[a-z]+\b/.exec(cls)?.[0];
+            if (fill) fillsUsed.add(fill);
+            if (!fill && !(/\brounded-2xl\b/.test(cls) && /\bborder\b/.test(cls))) continue;
+            shells++;
+            const loose = seeThrough(cls);
+            if (loose.length) bad.push(`${file}: ${loose.join(' ')}`);
+        }
     }
-    ok('a card straight on the canvas is solid: the pattern shows around it, never behind its text', bad.length === 0, bad.join('; '));
-    const fills = [...css.matchAll(/\.canvas-card-[a-z]+\s*\{\s*background-color:\s*([^;]+);/g)].map(m => m[1]);
-    ok('css · every canvas card fill is solid', fills.length >= 4 && fills.every(f => !/\/\s*[\d.]+\s*\)|transparent|rgba/.test(f)), fills.join(' | '));
+    ok('a card straight on the canvas is solid: the pattern shows around it, never behind its text', shells >= 6 && bad.length === 0,
+        `${shells} card shells; ${bad.join('; ')}`);
+    const coat = /\n([^{}\n]*\.canvas-card-[^{}\n]*)\{\s*background-color:\s*rgb\(var\(--canvas-rgb\)\);\s*background-image:\s*linear-gradient\(var\(--canvas-tint\), var\(--canvas-tint\)\);\s*\}/.exec(css)?.[1] ?? '';
+    const missing = [...fillsUsed].filter(f => !new RegExp(`\\.${f}\\b`).test(coat)
+        || !new RegExp(`\\n\\.${f} \\{\\s*--canvas-tint:`).test(css) || !new RegExp(`\\n\\.dark \\.${f} \\{\\s*--canvas-tint:`).test(css));
+    ok('css · every canvas card fill lies on a solid coat of the canvas, with a light and a dark tint', fillsUsed.size >= 4 && missing.length === 0,
+        `${fillsUsed.size} fills; missing: ${missing.join(', ')}`);
 }
 
 for (const tint of TINTS) {
