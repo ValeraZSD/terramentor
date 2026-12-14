@@ -29,7 +29,7 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
 [pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.
 
-![From an empty library to a marked answer: a short course on standing waves is drafted, the assistant draws an animated standing wave, a lesson opens, and a question is answered.](docs/screenshots/hero.webp)
+![From an empty library to a marked answer: a short course on standing waves is drafted, its first lesson opens, the lesson's standing-wave animation plays, and a question is answered and marked.](docs/screenshots/hero.webp)
 
 > "Terramentor is what I had hoped NotebookLM would be. It feels like the right way to learn
 > things through AI."
