@@ -112,9 +112,13 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
         // A feed: text above and below the graph, taller than the window.
         // UTF-8 said outright: a file page is read as Latin-1, and the bundle's Greek letters break its regexes.
         writeFileSync(join(scratch, 'page.html'), '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'
-            + '<style>body{margin:0}p{margin:16px;height:300px;background:#eef}#g{margin:16px}</style>'
+            + '<style>body{margin:0}body>p{margin:16px;height:300px;background:#eef}#g{margin:16px}#g p{margin:0}</style>'
             // The marks let the pointer through to the graph, as the app's own stylesheet says.
             + `<style>${passThrough}</style>`
+            // What the panel hides, hidden as Tailwind's utilities hide it, and
+            // the lines a row's name keeps, kept as they set them, so its words
+            // take the room they take in the app.
+            + '<style>.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0}.invisible{visibility:hidden}.block{display:block}.whitespace-nowrap{white-space:nowrap}</style>'
             // The graph's box is its block's stage, the keyboard's one tab stop, as VisualBlock makes it.
             + '<p></p><div id=g class=visual-block-stage tabindex=0></div><p></p><p></p><p></p><script src="page.js"></script>');
 
@@ -297,12 +301,24 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
                 });
                 await sleep(150);
             };
-            // A cell's number alone; the integral under an area is read on its own.
-            const cells = () => q(`return [...k.querySelectorAll('tbody td')].map(c => { const d = c.cloneNode(true); d.querySelectorAll('[data-readout="integral"]').forEach(e => e.remove()); return d.textContent.trim().replace(/\\s+/g, ' '); }).join(' | ');`);
-            // Words as read, one space between pieces however they are laid out.
-            const words = `const words = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); const out = []; while (w.nextNode()) { const s = w.currentNode.textContent.trim(); if (s) out.push(s); } return out.join(' ').replace(/\\s+/g, ' '); };`;
-            // The column headings side by side; stacked, the first curve's question lines.
-            const heads = () => q(`${words} const t = k.querySelector('table'); return [...(t.dataset.layout === 'stacked' ? t.querySelector('tbody').querySelectorAll('th[scope="row"]') : t.querySelectorAll('thead th:not(.sr-only)'))].map(words).join(' | ');`);
+            // One question's answers, curve by curve, in either layout: a row of
+            // columns, or one line per curve under the question's name.
+            const ask = (key) => q(`const t = k.querySelector('table'); const cells = t.dataset.layout === 'stacked' ? [...t.querySelectorAll('tr[data-ask-curve="${key}"] td')] : [...(t.querySelector('tr[data-ask="${key}"]')?.querySelectorAll('td') ?? [])]; return cells.map(c => c.textContent.trim().replace(/\\s+/g, ' ')).join(' | ');`);
+            // Every question asked: its answers, curve by curve.
+            const cells = () => q(`return [...k.querySelectorAll('tr[data-ask]')].map(r => r.dataset.ask).join();`)
+                .then(async keys => (await Promise.all(keys.split(',').filter(Boolean).map(async key => `${key}: ${await ask(key)}`))).join('; '));
+            // Words as a screen reader hears them, one space between pieces
+            // however they are laid out: nothing aria-hidden or unseen (this
+            // page has no stylesheet, so unseen is read from the class).
+            const words = `const words = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); const out = []; while (w.nextNode()) { if (w.currentNode.parentElement.closest('[aria-hidden="true"], .invisible')) continue; const s = w.currentNode.textContent.trim(); if (s) out.push(s); } return out.join(' ').replace(/\\s+/g, ' '); };`;
+            // Each question's name as the eye reads it, its own spaces and none
+            // added: what only a screen reader hears, and what is unseen, left out.
+            const seen = () => q(`return [...k.querySelectorAll('tr[data-ask] th')].map(e => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let s = ''; while (w.nextNode()) if (!w.currentNode.parentElement.closest('.sr-only, .invisible')) s += w.currentNode.textContent; return s.replace(/\\s+/g, ' ').trim(); }).join(' | ');`);
+            const heads = () => q(`${words} return [...k.querySelectorAll('tr[data-ask] th')].map(words).join(' | ');`);
+            // Where the y box stands: the rows under the x box keep their
+            // place, so typing an answer into being moves no box.
+            // Measured from the x box, so a scroll of the page is not a move.
+            const yBoxTop = () => q(`return Math.round(k.querySelector('[data-readout="y"]').getBoundingClientRect().top - k.querySelector('[data-readout="x"]').getBoundingClientRect().top);`);
             const marks = (what) => page.evaluate(`document.querySelectorAll('#g g.vb-readouts ${what}').length`);
             const atRest = await q(`return { items: k.querySelectorAll('li').length, open: k.querySelector('[data-readout="values"]')?.getAttribute('aria-expanded'), fields: k.querySelectorAll('input').length };`);
             check(`at rest: the key names both curves and one closed Values button, no fields (${JSON.stringify(atRest)})`,
@@ -310,68 +326,89 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
             const opened = await q(`return { open: k.querySelector('[data-readout="values"]').getAttribute('aria-expanded'), focus: document.activeElement?.dataset?.readout };`);
             check(`Values opens the boxes and puts the typing in x (${JSON.stringify(opened)})`, opened.open === 'true' && opened.focus === 'x');
+            const yBefore = await yBoxTop();
             await type('x', '1');
-            let got = await cells();
+            let got = await ask('y');
             check(`x = 1 gives y on each curve: −3 and 3 (${got})`, got === '−3 | 3');
             check('...with a dot on each curve', await marks('circle') === 2);
             got = await heads();
-            check(`...under a heading that says the question: y at x = 1 (${got})`, got === 'y at x = 1');
+            check(`...in the row the x box heads, named as the question: y at x = 1; the y box's row, asked nothing yet, keeps its place unnamed (${got})`, got === 'y at x = 1 | ');
+            check(`...and the answer coming moved no box: the y box stands where it stood (${yBefore} -> ${await yBoxTop()})`, await yBoxTop() === yBefore);
+            got = await q(`return ['y', 'x'].map(a => k.querySelector('tr[data-ask="' + a + '"]').closest('tbody').querySelector('input')?.dataset.readout).join();`);
+            check(`...each box heads the rows it answers: y under the x box, x under the y box (${got})`, got === 'x,y');
             // x spans 8 (three decimals), y about 20 (two): both are read to
             // the finer, as a named point's label reads its pair.
             await type('x', '0.1234');
-            got = await cells();
+            got = await ask('y');
             check(`...both coordinates read to one precision, as a point's label: −3.985 and 1.247, not −3.98 and 1.25 (${got})`, got === '−3.985 | 1.247');
             await type('x', '1');
             await type('y', '5');
             got = await cells();
-            check(`y = 5 gives every x each curve reaches it: −3, 3 and 2 (${got})`, got === '−3 | −3, 3 | 3 | 2');
+            check(`y = 5 gives every x each curve reaches it: −3, 3 and 2 (${got})`, got === 'y: −3 | 3; x: −3, 3 | 2');
             got = await heads();
-            check(`...headed x at y = 5, beside y at x = 1, so the letters are not read crossed (${got})`, got === 'y at x = 1 | x at y = 5');
+            check(`...named x at y = 5, under y at x = 1, so the letters are not read crossed (${got})`, got === 'y at x = 1 | x at y = 5');
             const tick = (name) => q(`[...k.querySelectorAll('label')].find(l => l.textContent.trim() === '${name}').querySelector('input').click();`).then(() => sleep(150));
             await tick('Slope');
             check(`the slope draws a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,
                 await marks('line.vb-readout-tangent') === 1);
             await tick('Area');
+            got = await q(`return k.querySelector('[data-readout="from"]').closest('tbody').querySelectorAll('tr[data-ask]').length;`);
+            check(`...Area adds its two bounds over the two rows they answer (${got} rows)`, got === 2);
             await type('from', '-2'); await type('to', '2');
             got = await cells();
-            check(`from −2 to 2 the integral is −10.67 and the area 10.67 under the parabola, 4 and 8.5 under the line, side by side (${got})`,
-                got === '−3 | 2 | −3, 3 | −10.67 | 10.67 | 3 | 2 | 2 | 4 | 8.5');
+            check(`from −2 to 2 the integral is −10.67 and the area 10.67 under the parabola, 4 and 8.5 under the line, a row each (${got})`,
+                got === 'y: −3 | 3; slope: 2 | 2; x: −3, 3 | 2; integral: −10.67 | 4; area: 10.67 | 8.5');
             got = await heads();
-            check(`...each column headed with its question: the slope the tangent's, integral and area with their bounds (${got})`,
+            check(`...each row named with its question: the slope the tangent's, integral and area with their bounds (${got})`,
                 got === 'y at x = 1 | Slope of the tangent at x = 1 | x at y = 5 | Integral from −2 to 2 | Area from −2 to 2');
+            got = await seen();
+            check(`...and on screen, the slope's shorter, the line showing the tangent (${got})`,
+                got === 'y at x = 1 | Slope at x = 1 | x at y = 5 | Integral from −2 to 2 | Area from −2 to 2');
             got = await q(`return k.querySelector('table').nextElementSibling?.textContent ?? '';`);
             check(`...and where the two part ways, one line says how each counts the parts below the axis (${got})`, got === 'Parts below the x-axis count as negative in the integral and as positive in the area.');
             check(`...its sides drawn from the axis to the curve, no guide across the plot there (guides ${await marks('line.vb-keypoint-guide')}, sides ${await marks('line.vb-readout-edge')})`,
                 await marks('line.vb-keypoint-guide') === 2 && await marks('line.vb-readout-edge') === 4);
             check('...each area hatched in its own pattern', await marks('path.vb-readout-area') === 2 && await marks('pattern') === 2);
             await type('y', '-5');
-            got = await cells();
+            got = await ask('x');
             check(`a level a curve never reaches is said in words, not a bare dash: the parabola has no solution at −5 (${got})`,
-                got === '−3 | 2 | no solution | −10.67 | 10.67 | 3 | 2 | −3 | 4 | 8.5');
+                got === 'no solution | −3');
             // "−" is on the way to −0.5: nothing is called wrong while the typing goes on.
-            const verdict = (field) => q(`const e = k.querySelector('[data-readout="${field}"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); return { invalid: e.getAttribute('aria-invalid'), message: m?.textContent ?? null, alert: m?.getAttribute('role') ?? null, underIt: !!m && e.closest('.flex-1')?.contains(m), underRow: !!m && !!m.previousElementSibling?.contains(e) };`);
+            // `inPlace`: the message stands in the box's own group, right under
+            // its row, in place of the answers it cannot give.
+            const verdict = (field) => q(`const e = k.querySelector('[data-readout="${field}"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); const row = e.closest('tr'); return { invalid: e.getAttribute('aria-invalid'), message: m?.textContent ?? null, alert: m?.getAttribute('role') ?? null, inPlace: !!m && !!row.nextElementSibling?.contains(m) && row.parentElement.querySelectorAll('tr[data-ask]').length === 0 };`);
+            const layout = () => q(`return k.querySelector('table').dataset.layout + '/' + k.querySelectorAll('tbody[data-group="x"] tr').length;`);
+            const yAnswered = await yBoxTop(), layoutBefore = await layout();
             await type('x', '−');
             const typing = await verdict('x');
             check(`a half-typed number is not marked wrong mid-word (${JSON.stringify(typing)})`, typing.invalid === null && typing.message === null);
             await type('x', 'abc'); await sleep(1000);
             const wrong = await verdict('x');
-            check(`...but once the typing rests, a box that holds no number is marked, and the alert under it quotes it (${JSON.stringify(wrong)})`,
-                wrong.invalid === 'true' && wrong.alert === 'alert' && wrong.underIt && wrong.message?.startsWith('“abc”'));
+            check(`...but once the typing rests, a box that holds no number is marked, and the alert right under it quotes it (${JSON.stringify(wrong)})`,
+                wrong.invalid === 'true' && wrong.alert === 'alert' && wrong.inPlace && wrong.message?.startsWith('“abc”'));
+            got = await yBoxTop();
+            check(`...and the rows it stands for kept as space: the y box below stays put (${yAnswered} -> ${got}; ${layoutBefore} -> ${await layout()})`, Math.abs(got - yAnswered) <= 2);
             // A redraw mid-word (a new width, the theme) builds the panel anew:
             // the typing carries over, so the box is still not marked at once.
+            // Some browsers (the CI runner's Chrome) blur a focused box as the
+            // page takes it away; this page is made to, so the check holds
+            // wherever it runs.
+            await page.evaluate(`(() => { const replace = Element.prototype.replaceWith; window.__unblur = () => { Element.prototype.replaceWith = replace; };
+                Element.prototype.replaceWith = function (...nodes) { const a = document.activeElement; if (a && this.contains(a)) { a.dispatchEvent(new FocusEvent('blur')); a.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); } return replace.apply(this, nodes); }; })()`);
             await q(`k.querySelector('[data-readout="x"]').focus();`);
             await type('x', 'pi/');
             await page.evaluate('window.__redraw()'); await sleep(150);
+            await page.evaluate('window.__unblur()');
             const midWord = await verdict('x');
             await sleep(1000);
             const restedAgain = await verdict('x');
-            check(`...a redraw mid-word marks nothing at once, only once the typing rests (${JSON.stringify(midWord)} -> ${restedAgain.invalid})`,
+            check(`...a redraw mid-word marks nothing at once, even where the old box is blurred on its way out; only once the typing rests (${JSON.stringify(midWord)} -> ${restedAgain.invalid})`,
                 midWord.invalid === null && midWord.message === null && restedAgain.invalid === 'true');
             await type('x', '1'); await type('to', 'q');
             await q(`k.querySelector('[data-readout="to"]').dispatchEvent(new FocusEvent('focusout', { bubbles: true }));`); await sleep(150);
             const wrongTo = { ...await verdict('to'), x: await q(`return k.querySelector('[data-readout="x"]').getAttribute('aria-describedby');`) };
-            check(`...leaving a bad area bound says so at once, right under the row it is typed in, and the good x box points at none (${JSON.stringify(wrongTo)})`,
-                wrongTo.message?.startsWith('“q”') && wrongTo.underRow && wrongTo.x === null);
+            check(`...leaving a bad area bound says so at once, right under its row, and the good x box points at none (${JSON.stringify(wrongTo)})`,
+                wrongTo.message?.startsWith('“q”') && wrongTo.inPlace && wrongTo.x === null);
             await type('x', '2');
             check('...and typing in another box leaves it marked', (await verdict('to')).invalid === 'true');
             // max(0, x) lies on 0 from the window's left edge to 0: a dot where

@@ -7,15 +7,17 @@
  * the questions a graphing calculator answers, asked by typing a number:
  * x gives y on every curve, y gives every x where a curve reaches it, and two
  * boxes the learner ticks add the slope at that x and the area between two x
- * values. The key then becomes the table of answers, one row per curve, so a
- * formula is written once and its numbers sit beside it (Desmos's expression
- * list, GeoGebra's Function Inspector).
+ * values. The key then heads a table of answers, one column per curve as a
+ * calculator's value table has them (Desmos, the TI-84's TABLE), one row per
+ * question as GeoGebra's Function Inspector lists them: each box heads the
+ * rows it answers, so a question is typed once, a formula written once, and
+ * every answer sits under its curve and beside its question.
  *
  * What the learner typed stays across a redraw of the same graph (the block's
  * `keep`); which of Slope and Area are on is a choice about how they read
  * graphs, so it is remembered on this device for every graph.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Crosshair } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -120,7 +122,7 @@ function NumberInput({ field, value, onChange, onBlur, invalid, wide, inputRef, 
     field: Field;
     value: string;
     onChange: (v: string) => void;
-    onBlur: () => void;
+    onBlur: (e: React.FocusEvent<HTMLInputElement>) => void;
     invalid: boolean;
     /** The panel has the room for the wider box. */
     wide: boolean;
@@ -137,10 +139,13 @@ function NumberInput({ field, value, onChange, onBlur, invalid, wide, inputRef, 
             id={id}
             ref={inputRef}
             data-readout={field}
-            size="md"
+            // The table's row height, at the table's text size; a finger
+            // still gets 44px (`touch:min-h-11`).
+            size="sm"
             // Red while the learner is still in the box too: the focus ring
-            // would otherwise hide which box the message below is about.
-            className={`tabular-nums ${invalid ? 'border-red-500 dark:border-red-400 focus-visible:!border-red-500 focus-visible:!ring-red-500 dark:focus-visible:!border-red-400 dark:focus-visible:!ring-red-400' : ''}`}
+            // would otherwise hide which box the message below is about. `!`:
+            // the field's own `border-slate-300` comes later in the stylesheet.
+            className={`text-sm tabular-nums ${invalid ? '!border-red-500 dark:!border-red-400 focus-visible:!border-red-500 focus-visible:!ring-red-500 dark:focus-visible:!border-red-400 dark:focus-visible:!ring-red-400' : ''}`}
             value={value}
             onChange={e => onChange(e.target.value)}
             onBlur={onBlur}
@@ -152,17 +157,6 @@ function NumberInput({ field, value, onChange, onBlur, invalid, wide, inputRef, 
             enterKeyHint="done"
             dir="ltr"
         />
-        </span>
-    );
-}
-
-/** "x =" and its box. */
-function Coordinate({ letter, ...input }: { letter: 'x' | 'y' } & React.ComponentProps<typeof NumberInput>) {
-    const id = useId();
-    return (
-        <span className="inline-flex items-center gap-1.5">
-            <label htmlFor={id} className="whitespace-nowrap"><Var>{letter}</Var> =</label>
-            <NumberInput id={id} {...input} />
         </span>
     );
 }
@@ -181,6 +175,26 @@ function fill(sentence: string, places: Record<string, React.ReactNode>): React.
         return piece.trim() ? <span key={i} className="whitespace-nowrap">{piece.trim()}</span> : null;
     });
 }
+
+/**
+ * `fill`'s boxes as wrap units: the words before each later box stay with it,
+ * so a narrow row breaks "[a] / to [b]", never "[a] to / [b]"; words after
+ * the last box stay with it too ("[a] から [b] まで").
+ */
+function together(parts: React.ReactNode[]): React.ReactNode[] {
+    const chunks: React.ReactNode[][] = [];
+    parts.forEach((p, i) => {
+        if (p === null) return;
+        // Odd pieces are boxes: a new unit starts at the words that lead into
+        // a later box, or at a box with no words before it.
+        const opens = !chunks.length || (i % 2 === 0 ? i + 1 < parts.length : parts[i - 1] === null);
+        if (opens) chunks.push([p]); else chunks[chunks.length - 1].push(p);
+    });
+    return chunks.map((c, k) => <span key={k} className="inline-flex items-center gap-x-2 whitespace-nowrap">{c}</span>);
+}
+
+/** `fill`'s pieces as running text, a space between each (a line of words, not a row of boxes). */
+const spaced = (parts: React.ReactNode[]) => parts.filter(Boolean).flatMap((p, i) => (i ? [' ', p] : [p]));
 
 /** "x = 1", set as maths sets it, left to right in every page. */
 const Equation = ({ letter, value }: { letter: 'x' | 'y'; value: string }) => (
@@ -201,10 +215,13 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const xBox = useRef<HTMLInputElement>(null);
     const openedHere = useRef(false);
     const invalidId = useId();
+    const xId = useId(), yId = useId();
     const rootRef = useRef<HTMLDivElement>(null);
     const tableRef = useRef<HTMLTableElement>(null);
     const width = useElementWidth(rootRef);
-    const [stackedFor, setStackedFor] = useState<string | null>(null);
+    // How far the table had to give way for what it holds now (`layoutKey`):
+    // 1 each name's context on a line under it, 2 stacked.
+    const [fit, setFit] = useState<{ key: string; step: 1 | 2 } | null>(null);
     // The wider box where the panel itself has the room (24rem, so the
     // interface's text size scales it too), never by the window's width.
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -241,7 +258,14 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         setTyping(field);
         update({ [field]: text });
     };
-    const leave = () => setTyping(null);
+    // A box a redraw takes off the page mid-word is not one the learner left:
+    // some browsers send it a blur on the way out, which would call the typing
+    // the new panel carries over wrong at once. Only a box still on the page
+    // was left.
+    const leave = (e: React.FocusEvent<HTMLInputElement>) => {
+        const box = e.currentTarget;
+        queueMicrotask(() => { if (box.isConnected) setTyping(null); });
+    };
 
     // The reader's own number style writes 3,322 and sets 0{,}5 in a formula.
     const decimalComma = num(1.5, { decimals: 1 }).includes(',');
@@ -330,66 +354,111 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                 {h.more && <span>…</span>}
             </span>
         );
+        // The note on a line of its own under the number, so the number keeps
+        // the column's edge with the others.
         return h.outside
-            ? <>{list} <span className="whitespace-nowrap text-xs font-normal text-slate-500 dark:text-slate-400">{t('off the graph')}</span></>
+            ? <>{list} <span className="block whitespace-nowrap text-xs font-normal text-slate-500 dark:text-slate-400">{t('off the graph')}</span></>
             : list;
     };
 
-    // Each heading says the question its column answers: "y at x = 1" beside
-    // "x at y = 5", so the two letters are never read the wrong way round.
+    // Each answer row says what it answers ("y at x = 1", "Integral from −2
+    // to 2"), muted after its name: the box above it heads the group, but a
+    // row read on its own, or "x" right under "y =", is easily read crossed.
+    // A screen reader hears the slope's in full ("Slope of the tangent at
+    // x = 1"), which the eye has in the dashed line.
     const xText = askX ? coordinateValue(x as number, xSpan, format, view.xLog) : '';
     const yText = askY ? coordinateValue(y as number, ySpan, format, view.yLog) : '';
     const fromText = askArea ? coordinateValue(from as number, xSpan, format, view.xLog) : '';
     const toText = askArea ? coordinateValue(to as number, xSpan, format, view.xLog) : '';
-    const atX = fill(t('at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="x" value={xText} /> });
-    const atY = fill(t('at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="y" value={yText} /> });
+    const atX = spaced(fill(t('at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="x" value={xText} /> }));
+    const atY = spaced(fill(t('at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="y" value={yText} /> }));
     // The slope is the tangent's, and saying so names the dashed line too.
-    const ofTangent = fill(t('of the tangent at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="x" value={xText} /> });
-    const between = fill(t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } }), { start: <Num>{fromText}</Num>, end: <Num>{toText}</Num> });
-    const columns: { key: string; head: React.ReactNode; sub: React.ReactNode; cell: (i: number) => React.ReactNode }[] = [];
-    if (askX) columns.push({ key: 'y', head: <Var>y</Var>, sub: atX, cell: i => (rows[i].y === null ? none : <Num>{coordinateValue(rows[i].y as number, ySpan, format, view.yLog)}</Num>) });
-    if (askSlope) columns.push({ key: 'slope', head: t('Slope'), sub: ofTangent, cell: i => (rows[i].slope === null ? none : <Num>{measureValue(rows[i].slope as number, format)}</Num>) });
-    if (askY) columns.push({ key: 'x', head: <Var>x</Var>, sub: atY, cell: i => hitsText(rows[i].hits) });
-    // The signed integral and the area between the curve and the x axis, side
-    // by side and at the same weight, as GeoGebra's Function Inspector lists
-    // them: the integral is what a lesson computes, the area what "the area
-    // under the curve" asks, and where the curve dips below the axis the two
-    // part ways (a line under the table says how).
-    if (askArea) {
-        const measured = (pick: 'integral' | 'area') => (i: number) => {
-            const r = rows[i].area;
-            return r ? <Num>{measureValue(r[pick], format)}</Num> : none;
-        };
-        columns.push({ key: 'integral', head: t('Integral'), sub: between, cell: measured('integral') });
-        columns.push({ key: 'area', head: t('Area'), sub: between, cell: measured('area') });
-    }
-    const partsDiffer = askArea && rows.some(r => r.area !== null && Math.abs(r.area.area - r.area.integral) > 1e-9 * Math.max(1, r.area.area));
+    const ofTangent = spaced(fill(t('of the tangent at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="x" value={xText} /> }));
+    const between = spaced(fill(t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } }), { start: <Num>{fromText}</Num>, end: <Num>{toText}</Num> }));
+    // The same words while a box is empty or bad, never seen: a row asked
+    // nothing yet takes the room it will take answered, so the layout and the
+    // columns are chosen once, and an answer coming moves nothing.
+    const typedOr0 = (s: string) => s.trim() || '0';
+    const atXIdle = spaced(fill(t('at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="x" value={typedOr0(typed.x)} /> }));
+    const atYIdle = spaced(fill(t('at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="y" value={typedOr0(typed.y)} /> }));
+    const betweenIdle = spaced(fill(t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } }), { start: <Num>{typedOr0(typed.from)}</Num>, end: <Num>{typedOr0(typed.to)}</Num> }));
+
     // The first box that holds no number, named by what is in it, so the
     // message points at the box without colour alone.
     const badBox = (['x', 'y', 'from', 'to'] as const).find(f => (f === 'x' ? bad(f, x) : f === 'y' ? bad(f, y) : shown.area && bad(f, f === 'from' ? from : to)));
     const badText = badBox ? typed[badBox].trim() : '';
-    const message = badBox && (
-        // Said as it appears, to a screen reader too: it comes once the typing rests.
-        <p id={invalidId} role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400">
-            {t('“{{text}}” is not a number. Type one such as {{example}} or pi/2.', {
-                text: badText.length > 16 ? `${badText.slice(0, 15)}…` : badText,
-                example: num(2.5, { decimals: 1 }),
-            })}
-        </p>
-    );
+    const described = (f: Field) => (badBox === f ? invalidId : undefined);
 
-    // Side by side (a curve's formula, then its numbers) while the block has
-    // the room for every column unwrapped; stacked (the formula, its numbers
-    // under it) where it has not, as on a phone. Measured, not guessed from a
-    // breakpoint: the formulas and the columns asked for decide the width.
-    // Each change of what the table holds tries side by side again first.
-    const layoutKey = `${width}|${columns.map(c => c.key).join()}|${typed.x}|${typed.y}|${typed.from}|${typed.to}|${settled}`;
-    const stacked = stackedFor === layoutKey;
+    // An answer is blank until its box holds a number: the row keeps its
+    // place, so typing never moves the boxes under the learner's hands.
+    const coordinate = (v: number | null, span: number, log: boolean) => (v === null ? none : <Num>{coordinateValue(v, span, format, log)}</Num>);
+    const measured = (pick: 'integral' | 'area') => (i: number) => {
+        const r = rows[i].area;
+        return r ? <Num>{measureValue(r[pick], format)}</Num> : none;
+    };
+    // The interval's sentence parts where its first box goes: the words before
+    // it ("from") name the group beside the x, so every group's first box
+    // starts on one edge; a sentence that opens with the box ("{{start}} から")
+    // names the group by the x alone.
+    const span = t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } });
+    const spanLead = span.slice(0, Math.max(0, span.indexOf(MARK))).trim();
+
+    /** `context`: what the row answers, false while its box holds no number; `seen`: a shorter one for the eye; `idle`: its unseen stand-in. */
+    interface Answer { key: string; label: React.ReactNode; context: React.ReactNode; seen?: React.ReactNode; idle: React.ReactNode; cell: (i: number) => React.ReactNode }
+    interface Group { key: string; fields: readonly Field[]; lead: React.ReactNode; boxes: React.ReactNode; answers: Answer[] }
+    const groups: Group[] = [{
+        key: 'x',
+        fields: ['x'],
+        lead: <label htmlFor={xId}><Var>x</Var> =</label>,
+        boxes: <NumberInput id={xId} field="x" value={typed.x} onChange={v => edit('x', v)} onBlur={leave} wide={wide} invalid={bad('x', x)} inputRef={xBox} describedBy={described('x')} />,
+        answers: [
+            { key: 'y', label: <Var>y</Var>, context: askX && atX, idle: atXIdle, cell: i => askX && coordinate(rows[i].y, ySpan, view.yLog) },
+            ...(shown.slope ? [{ key: 'slope', label: t('Slope'), context: askX && ofTangent, seen: askX && atX, idle: atXIdle, cell: (i: number) => askSlope && (rows[i].slope === null ? none : <Num>{measureValue(rows[i].slope as number, format)}</Num>) }] : []),
+        ],
+    }, {
+        key: 'y',
+        fields: ['y'],
+        lead: <label htmlFor={yId}><Var>y</Var> =</label>,
+        boxes: <NumberInput id={yId} field="y" value={typed.y} onChange={v => edit('y', v)} onBlur={leave} wide={wide} invalid={bad('y', y)} describedBy={described('y')} />,
+        answers: [{ key: 'x', label: <Var>x</Var>, context: askY && atY, idle: atYIdle, cell: i => askY && hitsText(rows[i].hits) }],
+    }];
+    // The signed integral and the area between the curve and the x axis, one
+    // under the other and at the same weight, as GeoGebra's Function Inspector
+    // lists them: the integral is what a lesson computes, the area what "the
+    // area under the curve" asks, and where the curve dips below the axis the
+    // two part ways (a line under the table says how).
+    if (shown.area) groups.push({
+        key: 'span',
+        fields: ['from', 'to'],
+        lead: <><Var>x</Var>{spanLead && ` ${spanLead}`}</>,
+        boxes: together(fill(span.slice(span.indexOf(MARK)), {
+            start: <NumberInput field="from" name={t('Area from x =')} value={typed.from} onChange={v => edit('from', v)} onBlur={leave} wide={wide} invalid={bad('from', from)} describedBy={described('from')} />,
+            end: <NumberInput field="to" name={t('Area to x =')} value={typed.to} onChange={v => edit('to', v)} onBlur={leave} wide={wide} invalid={bad('to', to)} describedBy={described('to')} />,
+        })),
+        answers: [
+            { key: 'integral', label: t('Integral'), context: askArea && between, idle: betweenIdle, cell: i => askArea && measured('integral')(i) },
+            { key: 'area', label: t('Area'), context: askArea && between, idle: betweenIdle, cell: i => askArea && measured('area')(i) },
+        ],
+    });
+    const partsDiffer = askArea && rows.some(r => r.area !== null && Math.abs(r.area.area - r.area.integral) > 1e-9 * Math.max(1, r.area.area));
+
+    // One curve per column while the block has the room for every column
+    // unwrapped, each row's name with what it answers ("y at x = 1"); where
+    // it has not, what each row answers moves to a line under its name, and
+    // where even that does not fit, as on a phone with four curves, each row
+    // lists the curves under its name, one line each. Measured, not guessed
+    // from a breakpoint: the formulas and the answers decide the width. Each
+    // change of what the table holds tries the widest layout again first.
+    const layoutKey = `${width}|${rem}|${i18n.language}|${decimalComma}|${shown.slope}|${shown.area}|${typed.x}|${typed.y}|${typed.from}|${typed.to}|${badBox}|${settled}`;
+    const step = fit?.key === layoutKey ? fit.step : 0;
+    const terse = step === 1, stacked = step === 2;
     useLayoutEffect(() => {
         const table = tableRef.current, root = rootRef.current;
         if (stacked || !table || !root) return;
+        // Full names are measured unwrapped; names that may break are
+        // measured as they stand, broken where they must be.
         const was = table.style.width;
-        table.style.width = 'max-content';
+        if (!terse) table.style.width = 'max-content';
         const r = table.getBoundingClientRect();
         table.style.width = was;
         // The negative margins hang the cells' outer padding past the key's
@@ -403,40 +472,108 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             const left = block.getBoundingClientRect().left + block.clientLeft, right = left + block.clientWidth;
             over = cs.direction === 'rtl' ? r.left < left - 0.5 : r.right > right + 0.5;
         }
-        if (over) setStackedFor(layoutKey);
+        if (over) setFit({ key: layoutKey, step: terse ? 2 : 1 });
     });
 
-    // The columns run in the page's direction, the formula first. A column of
-    // numbers and its heading are set left to right (`dir="ltr"`, so −3 is
-    // not 3− in Arabic) and end-aligned, so the numbers line up on their last
-    // digit in every language. Padding is the same on both sides of every
+    // The columns run in the page's direction, the questions first. A column
+    // of numbers and its formula are end-aligned, so the numbers line up on
+    // their last digit in every language, and set left to right (`dir="ltr"`,
+    // so −3 is not 3− in Arabic). Padding is the same on both sides of every
     // cell, and the table's negative margin takes the outer half back, so the
-    // gaps are the same whichever way the page reads.
-    const cellClass = 'px-3 py-1 text-end tabular-nums whitespace-nowrap font-medium text-slate-900 dark:text-slate-100';
+    // questions start on the key's edge whichever way the page reads.
+    // Proportional figures: end-aligned numbers line up on their last digit
+    // anyway, and tabular ones set a gap after the minus sign.
+    // Where the names break, the columns stand closer (the gap 1rem, the
+    // name a smaller step in), so two curves still fit a 360px phone; the
+    // outer padding stays what the table's hang takes back. These cells are
+    // `dir="ltr"`, so in a right-to-left page their outer side is the start.
+    const cellPad = !terse ? 'px-3' : i18n.dir() === 'rtl' ? 'ps-3 pe-1' : 'ps-1 pe-3';
+    const answerClass = `${cellPad} py-1 text-end whitespace-nowrap font-medium text-slate-900 dark:text-slate-100`;
+    // A row's name, a step in from its group's box: the rows under a box are its answers.
+    const nameClass = `${terse ? 'ps-4' : 'ps-6'} pe-3 py-1 text-start font-normal whitespace-nowrap text-slate-600 dark:text-slate-300`;
+    const contextClass = 'text-slate-500 dark:text-slate-400';
     const curveName = (c: ReadoutCurve) => (
         <span className="inline-flex min-w-0 items-center gap-2">
             <Swatch color={c.color} />
             <CurveLabel curve={c} decimalComma={decimalComma} />
         </span>
     );
+    const columns = stacked ? 2 : curves.length + 1;
+    const message = (
+        <tr>
+            <td colSpan={columns} className="ps-6 pe-3 py-1">
+                {/* Said as it appears, to a screen reader too: it comes once the typing rests.
+                    It runs to the key's end, past a narrow table, and the negative margin
+                    takes that width back, so it never sets the columns'. The cell starts
+                    0.75rem in from the key (its 1.5rem less the table's -0.75rem hang). */}
+                <p id={invalidId} role="alert" className="text-sm text-red-600 dark:text-red-400"
+                    style={width ? { width: `calc(${width}px - 0.75rem)`, marginInlineEnd: `calc(0.75rem - ${width}px)` } : { width: 0, minWidth: '100%' }}>
+                    {t('“{{text}}” is not a number. Type one such as {{example}} or pi/2.', {
+                        text: badText.length > 16 ? `${badText.slice(0, 15)}…` : badText,
+                        example: num(2.5, { decimals: 1 }),
+                    })}
+                </p>
+            </td>
+        </tr>
+    );
+
+    /** One question's rows; `hidden`, the same rows kept as unseen space, named as nothing. */
+    const answerRows = (a: Answer, hidden: boolean): React.ReactElement[] => {
+        const keep = hidden ? { 'aria-hidden': true, className: 'invisible align-baseline' } : { className: 'align-baseline' };
+        // What the row answers, muted after its name; where the columns have
+        // no room for both on one line, on a line of its own under every name
+        // ("from −2 to 2"), so a row is as tall answered as asked nothing and
+        // an answer coming moves no box: a bare "x" beside "−3, 3" would not
+        // say what it answers. A screen reader hears it in full.
+        const cls = `${terse ? 'block ' : ''}whitespace-nowrap ${contextClass}`;
+        const said = a.context && (
+            a.seen ? <>{' '}<span aria-hidden="true" className={cls}>{a.seen}</span><span className="sr-only"> {a.context}</span></>
+                : <>{' '}<span className={cls}>{a.context}</span></>
+        );
+        // Asked nothing yet, the row keeps its place with its name unseen (no
+        // lone "y" under an empty box), as wide and as tall as it will be.
+        const name = a.context ? <>{a.label}{said}</> : <span className="invisible">{a.label}{' '}<span className={cls}>{a.idle}</span></span>;
+        const key = `${hidden ? 'kept-' : ''}${a.key}`;
+        if (!stacked) return [
+            <tr key={key} data-ask={hidden ? undefined : a.key} {...keep}>
+                <th scope="row" className={nameClass}>{name}</th>
+                {curves.map((c, i) => <td key={c.index} dir="ltr" className={answerClass}>{a.cell(i)}</td>)}
+            </tr>,
+        ];
+        return [
+            <tr key={key} data-ask={hidden ? undefined : a.key} {...keep}>
+                <th colSpan={2} className={nameClass}>{name}</th>
+            </tr>,
+            ...curves.map((c, i) => (
+                <tr key={`${key}-${c.index}`} data-ask-curve={hidden ? undefined : a.key} {...keep}>
+                    {/* The question said with each curve: its name row holds no number. */}
+                    <th scope="row" className="ps-9 pe-3 py-0.5 text-start font-normal">{a.context && <span className="sr-only">{a.label} {a.context}, </span>}{curveName(c)}</th>
+                    <td dir="ltr" className={answerClass.replace('py-1', 'py-0.5')}>{a.cell(i)}</td>
+                </tr>
+            )),
+        ];
+    };
 
     return (
         // `relative`: the stage scrolls sideways, and an sr-only cell must be
         // placed inside it, not at the foot of the page.
         <div ref={rootRef} className="vb-plot-key relative mt-2 text-sm text-slate-700 dark:text-slate-300">
-            {/* One row whose button stays where it was pressed: the key at
-                rest, the x and y boxes once open. */}
+            {/* One line whose button stays where it was pressed: the key at
+                rest; open, the two choices of what else to read, the key
+                moving down to head its columns. */}
             <div className="flex items-start gap-x-3">
                 <div className="min-w-0 flex-1">
                     {typed.open ? (
-                        <>
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <Coordinate letter="x" field="x" value={typed.x} onChange={v => edit('x', v)} onBlur={leave} wide={wide} invalid={bad('x', x)} inputRef={xBox} describedBy={badBox === 'x' ? invalidId : undefined} />
-                                <Coordinate letter="y" field="y" value={typed.y} onChange={v => edit('y', v)} onBlur={leave} wide={wide} invalid={bad('y', y)} describedBy={badBox === 'y' ? invalidId : undefined} />
-                            </div>
-                            {/* Under the box it is about. */}
-                            {(badBox === 'x' || badBox === 'y') && message}
-                        </>
+                        <div className="flex min-h-10 touch:min-h-11 flex-wrap items-center gap-x-6">
+                            <label className="inline-flex min-h-10 touch:min-h-11 cursor-pointer items-center gap-2">
+                                <Checkbox checked={shown.slope} onChange={on => toggleShown('slope', on)} />
+                                {t('Slope')}
+                            </label>
+                            <label className="inline-flex min-h-10 touch:min-h-11 cursor-pointer items-center gap-2">
+                                <Checkbox checked={shown.area} onChange={on => toggleShown('area', on)} />
+                                {t('Area')}
+                            </label>
+                        </div>
                     ) : (
                         <ul className="flex min-h-10 touch:min-h-11 flex-wrap content-center items-center gap-x-5 gap-y-1 py-1">
                             {curves.map(c => (
@@ -463,79 +600,59 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                 </Button>
             </div>
             {typed.open && (
-                <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-2">
-                    <label className="inline-flex min-h-10 touch:min-h-11 items-center gap-2 cursor-pointer">
-                        <Checkbox checked={shown.slope} onChange={on => toggleShown('slope', on)} />
-                        {t('Slope')}
-                    </label>
-                    {/* On the narrowest phones the bounds go under the word,
-                        "from … to …" kept whole. */}
-                    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <label className="inline-flex min-h-10 touch:min-h-11 items-center gap-2 cursor-pointer">
-                            <Checkbox checked={shown.area} onChange={on => toggleShown('area', on)} />
-                            {t('Area')}
-                        </label>
-                        {shown.area && <span className="inline-flex items-center gap-x-3">{fill(
-                            t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } }),
-                            {
-                                start: <NumberInput field="from" name={t('Area from x =')} value={typed.from} onChange={v => edit('from', v)} onBlur={leave} wide={wide} invalid={shown.area && bad('from', from)} describedBy={badBox === 'from' ? invalidId : undefined} />,
-                                end: <NumberInput field="to" name={t('Area to x =')} value={typed.to} onChange={v => edit('to', v)} onBlur={leave} wide={wide} invalid={shown.area && bad('to', to)} describedBy={badBox === 'to' ? invalidId : undefined} />,
-                            },
-                        )}</span>}
-                    </span>
-                </div>
-            )}
-            {typed.open && (badBox === 'from' || badBox === 'to') && message}
-            {typed.open && (
-                // Stacked, the table fills the key and hangs into the block's
-                // padding: by a quarter rem at the end, which a phone's padding holds.
-                <table ref={tableRef} className={`-mx-3 mt-2 border-collapse ${stacked ? 'max-w-[calc(100%+1rem)]' : ''}`} data-layout={stacked ? 'stacked' : 'rows'}>
-                    {!stacked && <thead className={columns.length ? '' : 'sr-only'}>
-                        <tr className="text-slate-500 dark:text-slate-400">
-                            <th scope="col" className="sr-only">{t('Curve')}</th>
-                            {/* The question under its letter, in the page's own
-                                direction, end-aligned with the numbers. */}
-                            {columns.map(col => (
-                                <th key={col.key} scope="col" dir="ltr" className="px-3 pb-1 text-end align-bottom font-medium">
-                                    <span className="inline-flex flex-col items-end">
-                                        {col.head}
-                                        <span dir={i18n.dir()} className="inline-flex items-baseline gap-x-1 whitespace-nowrap text-xs font-normal">{col.sub}</span>
+                // Stacked, or with names that may break, the table at most fills
+                // the key and hangs into the block's padding: by a quarter rem at
+                // the end, which a phone's padding holds.
+                <table ref={tableRef} className={`-mx-3 mt-1 border-collapse ${stacked || terse ? 'max-w-[calc(100%+1rem)]' : ''}`} data-layout={stacked ? 'stacked' : 'columns'}>
+                    {!stacked && (
+                        <thead>
+                            <tr>
+                                {/* The questions' column, named for a screen reader's table navigation. */}
+                                <th scope="col" className="p-0 font-normal"><span className="sr-only">{t('Question')}</span></th>
+                                {/* Each column under its formula, underlined in
+                                    its curve's colour the width of the column:
+                                    the key's stroke, drawn as the column's own,
+                                    which also leaves a phone the room for two. */}
+                                {curves.map(c => (
+                                    // `dir="ltr"`, as its numbers: their edge on the same side in Arabic.
+                                    <th key={c.index} scope="col" dir="ltr" className={`${cellPad} pb-1 text-end align-bottom font-normal`}>
+                                        <span dir={i18n.dir()} className="inline-block"><CurveLabel curve={c} decimalComma={decimalComma} /></span>
+                                        <span aria-hidden="true" className="mt-1 block h-[3px] rounded-full" style={{ background: c.color }} />
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                    )}
+                    {/* Each box heads the rows it answers; a box that holds no
+                        number says so in their place. The box's row is the same
+                        element in both layouts, so a change of layout mid-word
+                        never takes the typing out of it. */}
+                    {groups.map((g, gi) => (
+                        <tbody key={g.key} data-group={g.key}>
+                            <tr>
+                                {/* The box right after its words, every group's
+                                    first box on one edge ("x =", "y =", "x from"). */}
+                                <th scope="rowgroup" colSpan={columns} className={`px-3 ${gi ? 'pt-3' : 'pt-1.5'} pb-1 text-start font-normal text-slate-700 dark:text-slate-200`}>
+                                    {/* `w-0 min-w-full`: the boxes take the table's width, never set the columns'.
+                                        Stacked, the one value column has no line to keep, and a table
+                                        as narrow as its values would push "to [b]" onto a line of its own. */}
+                                    <span className={`flex ${stacked ? '' : 'w-0 min-w-full '}flex-wrap items-center gap-x-2 gap-y-1`}>
+                                        <span className="min-w-[3.25em] whitespace-nowrap">{g.lead}</span>
+                                        {g.boxes}
                                     </span>
                                 </th>
-                            ))}
-                        </tr>
-                    </thead>}
-                    {/* Stacked, each curve is a short list under its formula,
-                        one line per question and its answer ("y at x = 1  −3"):
-                        it fits a phone however many questions are asked. The
-                        questions start under the formula, past the swatch. */}
-                    {stacked ? curves.map((c, i) => (
-                        <tbody key={c.index}>
-                            <tr>
-                                <th scope="rowgroup" colSpan={2} className="px-3 pt-2 text-start font-normal">{curveName(c)}</th>
                             </tr>
-                            {columns.map(col => (
-                                <tr key={col.key} className="align-baseline">
-                                    <th scope="row" className="ps-9 pe-3 py-0.5 text-start font-normal text-slate-500 dark:text-slate-400">
-                                        <span className="inline-flex flex-wrap items-baseline gap-x-1">{col.head}{col.sub}</span>
-                                    </th>
-                                    <td dir="ltr" className={cellClass.replace('py-1', 'py-0.5')}>{col.cell(i)}</td>
-                                </tr>
-                            ))}
+                            {badBox && g.fields.includes(badBox)
+                                // The message in place of the answers, the rows
+                                // it stands for kept, unseen, so no box below
+                                // moves when it comes.
+                                ? [<Fragment key="message">{message}</Fragment>, ...g.answers.flatMap(a => answerRows(a, true)).slice(1)]
+                                : g.answers.flatMap(a => answerRows(a, false))}
                         </tbody>
-                    )) : (
-                        <tbody>
-                            {curves.map((c, i) => (
-                                <tr key={c.index} className="align-baseline">
-                                    <th scope="row" className="px-3 py-1 text-start font-normal">{curveName(c)}</th>
-                                    {columns.map(col => <td key={col.key} dir="ltr" className={cellClass}>{col.cell(i)}</td>)}
-                                </tr>
-                            ))}
-                        </tbody>
-                    )}
+                    ))}
                 </table>
             )}
-            {typed.open && partsDiffer && <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t('Parts below the x-axis count as negative in the integral and as positive in the area.')}</p>}
+            {typed.open && partsDiffer && <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{t('Parts below the x-axis count as negative in the integral and as positive in the area.')}</p>}
         </div>
     );
 }
