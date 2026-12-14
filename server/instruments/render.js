@@ -450,6 +450,50 @@ export async function measureClaims(tree, claims, { widthPx, margin = 0.25, rang
     }
 }
 
+/**
+ * Marks drawn on a position claim's scale that no claim names: ticks,
+ * gridlines, a start mark (exported for the gate). A learner reads the
+ * answer against them, so one in the wrong place is as wrong as a needle in
+ * the wrong place; unclaimed, nothing measures it. A shape counts when it is
+ * small (its reach at most CHECK.scaleMarkSize of the picture's longer side)
+ * and some point of its outline comes within the scale's half stroke plus
+ * CHECK.scaleMarkGap of that side of the scale's line. Text is a label, not
+ * a mark. One `{ scale, count }` per scale.
+ */
+export function scaleMarks(tree, claims, { widthPx, margin = 0.25 }) {
+    const L = layout(tree, widthPx, margin);
+    const all = drawables(tree, L.base);
+    // A scale's own name does not hide a mark: ticks drawn inside the scale's
+    // group are still ticks. Names other claims measure do.
+    const scales = new Set(claims.filter((c) => c.type === 'position').map((c) => c.scale));
+    const claimed = new Set(claims.flatMap((c) => [c.part, c.whole, c.mark, c.scale, c.name]).filter((n) => typeof n === 'string' && !scales.has(n)));
+    const side = Math.max(L.w, L.h);
+    // Points along each segment, not only its ends: a tick centred on the
+    // line has both ends off it.
+    const along = (l) => l.flatMap(([x, y], i) => (i ? [0.25, 0.5, 0.75, 1].map((t) => [l[i - 1][0] + (x - l[i - 1][0]) * t, l[i - 1][1] + (y - l[i - 1][1]) * t]) : [[x, y]]));
+    const out = [];
+    for (const name of new Set(claims.filter((c) => c.type === 'position').map((c) => c.scale))) {
+        const scale = all.find((d) => d.names.includes(name));
+        if (!scale) continue;
+        const line = outlineOf(scale.node).map((l) => l.map(([x, y]) => apply(scale.ctm, x, y)))
+            .find((l) => l.some(([x, y], i) => i && (x !== l[i - 1][0] || y !== l[i - 1][1])));
+        if (!line) continue;
+        const m = scale.ctm;
+        const half = hasStroke(scale) ? (scale.style['stroke-width'] / 2) * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) : 0;
+        const near = half + CHECK.scaleMarkGap * side;
+        let count = 0;
+        for (const d of all) {
+            if (d === scale || d.node.name === 'text' || d.names.some((n) => claimed.has(n))) continue;
+            const b = boundsOf(d);
+            if (!b || Math.hypot(b[2] - b[0], b[3] - b[1]) > CHECK.scaleMarkSize * side) continue;
+            const points = outlineOf(d.node).flatMap((l) => along(l.map(([x, y]) => apply(d.ctm, x, y))));
+            if (points.some((p) => positionAlong(line, p).distance <= near)) count++;
+        }
+        out.push({ scale: name, count });
+    }
+    return out;
+}
+
 // ---- what a learner would see -------------------------------------------------------
 
 // The paints an element shows: colour, opacity, and whether it is a fill. A

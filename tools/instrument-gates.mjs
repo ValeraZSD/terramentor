@@ -831,6 +831,46 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     check('two runner checks without a base seed draw different seeds', c1.baseSeed !== c2.baseSeed && c1.checks[0].passed === false, short([c1.baseSeed, c2.baseSeed]));
 }
 
+section('Hints, stated tolerances and marks on a scale are read as a learner reads them');
+{
+    const { statedTolerances, hintsIn } = await import(S + 'checks.js');
+    const { scaleMarks } = await import(S + 'render.js');
+    const stated = [
+        ['What percentage is filled? An answer within 5 points counts.', '', [5]],
+        ['Read the gauge. Answers within ±2 % are accepted.', '%', [2]],
+        ['Within 1,000 points of the true score counts as right.', '', [1000]],
+        ['An answer 3 percent either way is marked correct.', '', [3]],
+        ['A team within 2 points of the leader wins a prize. How many points does it have?', '', []],
+        ['The reading is 12.5 ± 0.5 cm. What is the mean?', 'cm', []],
+        ['Poll: 52% ± 3%. What share answered no?', '%', []],
+        ['Pick a value between 0 and 100. The hand points at 3 o\'clock in 2024.', '', []],
+        ['Within 5 minutes counts.', 'm', []],
+    ];
+    const statedGot = stated.map(([p, u]) => statedTolerances(p, u));
+    check('a tolerance is read only where the prompt says what counts, never from data printed with ± or "within"',
+        stated.every(([, , want], i) => JSON.stringify(statedGot[i]) === JSON.stringify(want)), short(statedGot));
+
+    const item = (key, alt, texts = []) => ({ item: { key, alt, texts, prompt: 'Tom has 12 apples and gives 1 away. How many are left?' } });
+    const m = (unit = '', tolerance = 1) => ({ input: { kind: 'numeric', tolerance, unit } });
+    // Twenty seeds, each note its own number: on two it sits within a point.
+    const near = Array.from({ length: 20 }, (_, i) => item(2 * i, `Yesterday: ${i < 2 ? 2 * i + i : 2 * i + 41}%`));
+    check('a number printed in the alt within the tolerance of the key is a hint on that seed', hintsIn(near, m('%'), (it) => it.alt).seeds === 2);
+    const minutes = [item(20, 'Drawn 20 minutes ago'), item(35, 'Drawn 35 minutes ago'), item(50, 'Drawn 50 minutes ago')];
+    check('...with a unit, a number is read only when the unit stands as its own word ("20 minutes" is not 20 m)', hintsIn(minutes, m('m'), (it) => it.alt).seeds === 0);
+    const labels = Array.from({ length: 20 }, (_, i) => item(i % 2 ? 100 : 0, 'A scale from 0% to 100%'));
+    check('...and a number printed on most seeds is a label of the layout, never a hint', hintsIn(labels, m('%'), (it) => it.alt).seeds === 0);
+
+    const tree = (svg) => { const r = parseSvg(svg); if (r.error) throw new Error(r.error.message); return r.tree; };
+    const scaleSvg = (inner) => `<svg viewBox="0 0 200 60"><line data-name="scale" x1="10" y1="20" x2="190" y2="20" stroke="fg" stroke-width="2"/>${inner}<circle data-name="tip" cx="100" cy="20" r="3" fill="fg"/></svg>`;
+    const claims = [{ type: 'position', mark: 'tip', scale: 'scale' }];
+    const tick = '<line x1="55" y1="12" x2="55" y2="28" stroke="fg" stroke-width="2"/>';
+    const count = (svg, cl = claims) => scaleMarks(tree(svg), cl, { widthPx: 320 })[0]?.count;
+    check('a tick centred on the scale counts as a mark, though both its ends are off the line', count(scaleSvg(tick)) === 1, count(scaleSvg(tick)));
+    check('...and so does one drawn inside the scale\'s own group',
+        count(`<svg viewBox="0 0 200 60"><g data-name="scale"><line x1="10" y1="20" x2="190" y2="20" stroke="fg" stroke-width="2"/>${tick}</g><circle data-name="tip" cx="100" cy="20" r="3" fill="fg"/></svg>`) === 1);
+    check('...while a named and claimed tick is not counted', count(scaleSvg(tick.replace('<line', '<line data-name="tick-25"')), [...claims, { type: 'position', mark: 'tick-25', scale: 'scale', value: 25 }]) === 0);
+}
+
 // ---------------------------------------------------------------------------
 section('Instruments are stored by content and belong to a course');
 {
