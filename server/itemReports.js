@@ -160,6 +160,13 @@ function stampModel(stamp) {
     return typeof model === 'string' && model.trim() ? model.trim() : null;
 }
 
+/** A stamp that is a file's claim (`"via":"import"`): the learner brought the
+ *  row in, whichever model the file says wrote it, so it is theirs, not the app's. */
+function importedStamp(stamp) {
+    const v = typeof stamp === 'string' && stamp.trim().startsWith('{') ? safeParse(stamp) : stamp;
+    return !!v && typeof v === 'object' && v.via === 'import';
+}
+
 /** A row's `generated_by` as who wrote it: `{ model }`, or null when no model did (NULL = none). */
 const stampWriter = (stamp) => {
     const model = stampModel(stamp);
@@ -378,7 +385,9 @@ function liveTarget(p) {
         if (!card) return null;
         return {
             ref: `card:${card.id}`, kind: 'card', nodeId: card.node_id, projectId: projectOf(card.node_id),
-            item: { front: card.front, back: card.back }, modelWritten: card.generated_by != null, parsed: p,
+            // An imported card is parked like the learner's own, never deleted
+            // as the app's: the deck or course file they chose is its source.
+            item: { front: card.front, back: card.back }, modelWritten: card.generated_by != null && !importedStamp(card.generated_by), parsed: p,
         };
     }
     if (p.type === 'probe') {
