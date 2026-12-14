@@ -116,7 +116,23 @@ export interface VisualContext {
      * gallery) and a renderer's own pause pauses in place.
      */
     onPaused?: (resume: () => void) => void;
+    /**
+     * The visual is part of a question the learner is answering. A renderer
+     * that can name exact values on request (a graph's crossings and turns)
+     * keeps them to itself here, where they could be the answer.
+     */
+    inQuestion?: boolean;
 }
+
+/**
+ * The `surface` names (Markdown's) where a visual sits in a question being
+ * answered: a quiz, a check, a drill, a mock exam, a card's front.
+ */
+const QUESTION_SURFACES: ReadonlySet<string> = new Set([
+    'quiz', 'mastery_check', 'mastery-check', 'mock', 'placement', 'drill', 'paper',
+    'feed-question', 'feed-recall', 'feed-practice', 'review', 'sight',
+]);
+export const isQuestionSurface = (surface: string | undefined): boolean => !!surface && QUESTION_SURFACES.has(surface);
 
 /**
  * Renders `code` into `el` (a detached scratch element; the shell swaps it in

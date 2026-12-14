@@ -1,0 +1,276 @@
+/**
+ * The points a learner reads a function graph FOR: where two curves meet, where
+ * a curve crosses an axis, where it turns. Found from the expressions, never
+ * from the drawn pixels, so the coordinates are the real ones: the crossing of
+ * y = 2^x and y = 10 is (3.322, 10), where a cursor tip that follows the mouse
+ * says (3.322, 9.998).
+ *
+ * Pure: no DOM and no function-plot, only an evaluator with function-plot's
+ * signature (plotDomain.ts `PlotEvaluator`), so the maths is tested on its own
+ * (`tools/plot-scaling-gates.mjs`).
+ */
+import type { Domain, PlotEvaluator } from './plotDomain';
+
+export type KeyPointKind = 'intersection' | 'max' | 'min' | 'root' | 'yIntercept';
+
+export interface KeyPoint {
+    x: number;
+    y: number;
+    /** Everything this point is, in KIND_ORDER: a parabola's vertex on the axis is a minimum AND an x-intercept. */
+    kinds: KeyPointKind[];
+    /** The `data` indices of the curves it lies on. */
+    curves: number[];
+}
+
+/** The order a point's names are read in: what the lesson is most likely about first. */
+export const KIND_ORDER: KeyPointKind[] = ['intersection', 'max', 'min', 'root', 'yIntercept'];
+
+const SAMPLES = 600;
+/**
+ * More than this many points of one kind on one curve (or one pair) is a
+ * pattern, not a point: a sine over twenty periods would be forty dots. That
+ * curve's points of that kind are left out rather than a few kept at random.
+ */
+const PER_CURVE_CAP = 8;
+const TOTAL_CAP = 24;
+
+interface Curve { index: number; datum: Record<string, unknown>; lo: number; hi: number }
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * The curves that are functions of x: a `fn` drawn as a line (function-plot's
+ * default `linear` type). Points, parametric and polar curves, implicit
+ * shapes, text and vectors are left alone.
+ */
+function curvesOf(data: unknown[], window: Domain): Curve[] {
+    const out: Curve[] = [];
+    data.forEach((d, index) => {
+        if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+        const datum = d as Record<string, unknown>;
+        if (typeof datum.fn !== 'string') return;
+        if (datum.fnType !== undefined && datum.fnType !== 'linear') return;
+        if (datum.graphType === 'scatter' || datum.graphType === 'text') return;
+        const r = Array.isArray(datum.range) && isNum(datum.range[0]) && isNum(datum.range[1]) ? datum.range as Domain : null;
+        const lo = r ? Math.max(window[0], r[0]) : window[0];
+        const hi = r ? Math.min(window[1], r[1]) : window[1];
+        if (lo < hi) out.push({ index, datum: { ...datum }, lo, hi });
+    });
+    return out;
+}
+
+function grid(window: Domain, log: boolean): number[] {
+    const [a, b] = log ? [Math.log10(window[0]), Math.log10(window[1])] : window;
+    return Array.from({ length: SAMPLES }, (_, i) => {
+        const t = a + (b - a) * i / (SAMPLES - 1);
+        return log ? 10 ** t : t;
+    });
+}
+
+/** A sign change between a and b, narrowed to the bit; NaN when the change is a jump (1/x at 0, tan at π/2). */
+function bisect(g: (x: number) => number, a: number, b: number, ga: number, gb: number): number {
+    for (let i = 0; i < 80 && b - a > 0; i++) {
+        const m = (a + b) / 2;
+        if (m <= a || m >= b) break;
+        const gm = g(m);
+        if (!Number.isFinite(gm)) return NaN;
+        if (gm === 0) return m;
+        if ((gm < 0) === (ga < 0)) { a = m; ga = gm; } else { b = m; gb = gm; }
+    }
+    const x = Math.abs(ga) <= Math.abs(gb) ? a : b;
+    const gx = Math.min(Math.abs(ga), Math.abs(gb));
+    // A continuous crossing narrows to a value next to nothing; a jump keeps
+    // its size however far it is narrowed.
+    return gx <= 1e-6 * Math.max(Math.abs(ga) + Math.abs(gb), 1e-300) || gx < 1e-12 ? x : NaN;
+}
+
+/** Golden-section search for the turn of g inside [a, b]; `sign` 1 finds a maximum, -1 a minimum. */
+function turn(g: (x: number) => number, a: number, b: number, sign: 1 | -1): { x: number; y: number } | null {
+    const r = (Math.sqrt(5) - 1) / 2;
+    let c = b - r * (b - a), d = a + r * (b - a);
+    let gc = sign * g(c), gd = sign * g(d);
+    for (let i = 0; i < 90 && Math.abs(b - a) > 1e-15 * Math.max(1, Math.abs(a)); i++) {
+        if (!Number.isFinite(gc) || !Number.isFinite(gd)) return null;
+        if (gc > gd) { b = d; d = c; gd = gc; c = b - r * (b - a); gc = sign * g(c); }
+        else { a = c; c = d; gc = gd; d = a + r * (b - a); gd = sign * g(d); }
+    }
+    const x = (a + b) / 2;
+    const y = g(x);
+    return Number.isFinite(y) ? { x, y } : null;
+}
+
+interface Found { x: number; y: number }
+
+/** Where sampled g crosses zero, including touching it (a double root); [] for a g that is zero throughout. */
+function zerosOf(g: (x: number) => number, xs: number[], ys: number[], span: number): number[] {
+    const finite = ys.filter(Number.isFinite);
+    if (finite.length && finite.filter(v => v === 0).length > finite.length / 2) return [];
+    const out: number[] = [];
+    for (let i = 0; i < xs.length; i++) {
+        const y = ys[i];
+        if (y === 0) { out.push(xs[i]); continue; }
+        if (i === 0) continue;
+        const p = ys[i - 1];
+        if (!Number.isFinite(p) || !Number.isFinite(y) || p === 0) continue;
+        if ((p < 0) !== (y < 0)) {
+            const x = bisect(g, xs[i - 1], xs[i], p, y);
+            if (Number.isFinite(x)) out.push(x);
+        }
+    }
+    // Touching without crossing: a turn of g that sits on zero.
+    for (const t of turnsOf(g, xs, ys)) {
+        if (Math.abs(t.y) <= 1e-9 * Math.max(span, 1e-12)) out.push(t.x);
+    }
+    const tol = 1e-9 * Math.max(1, Math.abs(xs[xs.length - 1] - xs[0]));
+    return out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol);
+}
+
+/** Every interior turn of sampled g, refined; a spike (1/x² at 0) is not a turn. */
+function turnsOf(g: (x: number) => number, xs: number[], ys: number[]): (Found & { kind: 'max' | 'min' })[] {
+    const out: (Found & { kind: 'max' | 'min' })[] = [];
+    for (let i = 1; i < xs.length - 1; i++) {
+        const y0 = ys[i - 1], y1 = ys[i];
+        if (!Number.isFinite(y0) || !Number.isFinite(y1)) continue;
+        const d1 = y1 - y0;
+        if (d1 === 0) continue;
+        // The step after, past a short flat run (a peak that falls between two
+        // samples of equal height reads as up, level, down).
+        let j = i;
+        while (j < xs.length - 1 && j - i < 3 && ys[j + 1] === ys[j]) j++;
+        if (j + 1 >= xs.length) break;
+        const y2 = ys[j + 1];
+        if (!Number.isFinite(y2)) continue;
+        const d2 = y2 - ys[j];
+        if (d2 === 0 || (d1 > 0) === (d2 > 0)) continue;
+        const kind = d1 > 0 ? 'max' : 'min';
+        const t = turn(g, xs[i - 1], xs[j + 1], kind === 'max' ? 1 : -1);
+        if (!t) continue;
+        // A smooth turn overshoots the sampled peak by a fraction of a step;
+        // an asymptote between two samples runs off to infinity.
+        const step = Math.abs(d1) + Math.abs(d2);
+        if (Math.abs(t.y - y1) > 2 * step + 1e-12 * Math.max(1, Math.abs(y1))) continue;
+        out.push({ ...t, kind });
+        i = j;
+    }
+    return out;
+}
+
+function spanOf(values: number[]): number {
+    let lo = Infinity, hi = -Infinity;
+    for (const v of values) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    return hi > lo ? hi - lo : Math.max(Math.abs(hi), 1);
+}
+
+/**
+ * Every point of interest on the function curves inside the x window, sorted
+ * by x. Never throws: an expression that will not evaluate contributes nothing.
+ */
+export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEvaluator, opts: { xLog?: boolean } = {}): KeyPoint[] {
+    const xLog = !!opts.xLog;
+    if (!(window[0] < window[1]) || (xLog && !(window[0] > 0))) return [];
+    const curves = curvesOf(Array.isArray(data) ? data : [], window);
+    if (!curves.length) return [];
+    const xs = grid(window, xLog);
+    const fns = curves.map(c => (x: number): number => {
+        if (x < c.lo || x > c.hi) return NaN;
+        try {
+            const y = evaluate(c.datum, 'fn', { x });
+            return typeof y === 'number' ? y : NaN;
+        } catch { return NaN; }
+    });
+    const samples = fns.map(f => xs.map(f));
+    const ySpan = spanOf(samples.flat());
+    const found: KeyPoint[] = [];
+    const add = (kind: KeyPointKind, curvesOn: number[], list: Found[]) => {
+        if (list.length > PER_CURVE_CAP) return;
+        for (const p of list) if (Number.isFinite(p.x) && Number.isFinite(p.y)) found.push({ x: p.x, y: p.y, kinds: [kind], curves: curvesOn });
+    };
+
+    curves.forEach((c, ci) => {
+        const f = fns[ci], ys = samples[ci];
+        // A level line (y = 10) has no turn, and where it meets the y axis is
+        // the line itself: the only point it has is where it crosses another.
+        const finite = ys.filter(Number.isFinite);
+        if (finite.length && finite.every(v => v === finite[0])) return;
+        const turns = turnsOf(f, xs, ys);
+        add('max', [c.index], turns.filter(t => t.kind === 'max'));
+        add('min', [c.index], turns.filter(t => t.kind === 'min'));
+        add('root', [c.index], zerosOf(f, xs, ys, ySpan).map(x => ({ x, y: 0 })));
+        if (!xLog && c.lo <= 0 && c.hi >= 0) {
+            const y = f(0);
+            if (Number.isFinite(y)) add('yIntercept', [c.index], [{ x: 0, y }]);
+        }
+    });
+
+    // A curve that is 0 everywhere is the x axis drawn over: where another
+    // curve meets it is that curve's x-intercept, already named.
+    const xAxisLine = samples.map(ys => {
+        const finite = ys.filter(Number.isFinite);
+        return finite.length > 0 && finite.every(v => v === 0);
+    });
+    for (let a = 0; a < curves.length; a++) {
+        for (let b = a + 1; b < curves.length; b++) {
+            if (xAxisLine[a] || xAxisLine[b]) continue;
+            const fa = fns[a], fb = fns[b];
+            const g = (x: number) => fa(x) - fb(x);
+            const gs = samples[a].map((v, i) => v - samples[b][i]);
+            add('intersection', [curves[a].index, curves[b].index],
+                zerosOf(g, xs, gs, ySpan).map(x => ({ x, y: fa(x) })));
+        }
+    }
+
+    return merge(found, window[1] - window[0], ySpan).slice(0, TOTAL_CAP);
+}
+
+/** One point per place: a vertex on the x axis is one dot that is two things, not two dots. */
+function merge(points: KeyPoint[], xSpan: number, ySpan: number): KeyPoint[] {
+    const out: KeyPoint[] = [];
+    const ex = 1e-7 * xSpan, ey = 1e-7 * ySpan;
+    for (const p of points.sort((a, b) => a.x - b.x)) {
+        const same = out.find(q => Math.abs(q.x - p.x) <= ex && Math.abs(q.y - p.y) <= ey);
+        if (!same) { out.push({ ...p, kinds: [...p.kinds], curves: [...p.curves] }); continue; }
+        for (const k of p.kinds) if (!same.kinds.includes(k)) same.kinds.push(k);
+        for (const c of p.curves) if (!same.curves.includes(c)) same.curves.push(c);
+        same.kinds.sort((a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b));
+    }
+    return out;
+}
+
+/**
+ * How many decimals a coordinate is written with: enough to tell neighbouring
+ * points apart at this zoom, about three significant digits of the span.
+ */
+export function decimalsFor(span: number): number {
+    if (!(span > 0) || !Number.isFinite(span)) return 3;
+    return Math.max(0, Math.min(8, 3 - Math.floor(Math.log10(span))));
+}
+
+/**
+ * One coordinate rounded for reading, with float noise taken off first
+ * (9.999999999999998 is 10) and trailing zeros left off (10, not 10.000).
+ * Returns the value and how many decimals it needs.
+ */
+export function roundForReading(v: number, decimals: number): { value: number; decimals: number } {
+    const near = Math.round(v);
+    if (Math.abs(v - near) <= 1e-9 * Math.max(1, Math.abs(v))) return { value: near === 0 ? 0 : near, decimals: 0 };
+    const f = 10 ** decimals;
+    let value = Math.round(v * f) / f;
+    if (Object.is(value, -0)) value = 0;
+    let d = decimals;
+    while (d > 0 && Math.abs(Math.round(value * 10 ** (d - 1)) / 10 ** (d - 1) - value) < 1e-12) d--;
+    return { value, decimals: d };
+}
+
+/**
+ * "(3.322, 10)". `format` writes one number with exactly `decimals` decimals
+ * in the reader's style; where that style writes a decimal comma, the pair is
+ * split with a semicolon, as those languages write a coordinate: (3,322; 10).
+ */
+export function coordinateText(x: number, y: number, xSpan: number, ySpan: number, format: (v: number, decimals: number) => string): string {
+    const rx = roundForReading(x, decimalsFor(xSpan));
+    const ry = roundForReading(y, decimalsFor(ySpan));
+    const comma = format(1.5, 1).includes(',');
+    // The minus sign the axis ticks print (d3 writes U+2212), not a hyphen.
+    const one = (r: { value: number; decimals: number }) => (r.value < 0 ? '−' : '') + format(Math.abs(r.value), r.decimals);
+    return `(${one(rx)}${comma ? '; ' : ', '}${one(ry)})`;
+}

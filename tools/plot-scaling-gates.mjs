@@ -38,6 +38,8 @@ const { readCurve } = await load('validatePlot');
 const { rewritePow, normalizePlotOptions } = await load('sanitizePlot');
 const { planLogScales, applyLogScales } = await load('vegaScales');
 const { functionPlotParts } = await load('functionPlotModule');
+const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
+const { isQuestionSurface } = await load('registry');
 rmSync(scratch, { recursive: true, force: true });
 
 let pass = 0, fail = 0;
@@ -201,6 +203,46 @@ section('function-plot loads whichever module shape the bundler gives');
     check('renderPlot reads nothing straight off the import (`mod.default`, `mod.EvalBuiltIn`)',
         !/\bmod\.(default|EvalBuiltIn)\b/.test(src.replace(/typeof mod\.\w+/g, '')));
     check('renderPlot never destructures default straight off the import', !/const\s*\{\s*default\s*:\s*functionPlot/.test(src));
+}
+
+section('plot — the points a graph is read for are computed, not read off the cursor');
+{
+    // The lesson that asked for this: 2^x meets 10 at log2(10). A cursor tip
+    // stopped near it said (3.322, 9.998); the point is (3.3219…, 10).
+    const at = (pts, kind) => pts.filter(p => p.kinds.includes(kind));
+    const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
+    const exp = findKeyPoints([{ fn: '2^x' }, { fn: '10' }], [0, 5], evaluate);
+    const cross = at(exp, 'intersection');
+    check('2^x and 10 cross once, at (log2 10, 10) to 1e-9', cross.length === 1 && near(cross[0].x, Math.log2(10)) && near(cross[0].y, 10), JSON.stringify(cross));
+    check('…and it reads (3.322, 10), not 9.999999999999998', coordinateText(cross[0].x, cross[0].y, 5, 20, (v, d) => v.toFixed(d)) === '(3.322, 10)');
+    check('a level line has no point of its own: no y-intercept dot on y = 10', !exp.some(p => p.kinds.includes('yIntercept') && near(p.y, 10)), JSON.stringify(exp));
+
+    const pair = findKeyPoints([{ fn: 'x^2-4' }, { fn: '2*x+1' }], [-4, 4], evaluate);
+    const meets = at(pair, 'intersection');
+    check('a parabola and a line cross at 1 ± √6', meets.length === 2 && near(meets[0].x, 1 - Math.sqrt(6)) && near(meets[1].x, 1 + Math.sqrt(6)), JSON.stringify(meets));
+    check('…the roots are -2, -0.5 and 2', [-2, -0.5, 2].every(x => at(pair, 'root').some(p => near(p.x, x))) && at(pair, 'root').length === 3, JSON.stringify(at(pair, 'root')));
+    const vertex = pair.find(p => p.kinds.includes('min'));
+    check('…the vertex (0, -4) is one dot that is a minimum AND the y-intercept', vertex && near(vertex.x, 0, 1e-6) && near(vertex.y, -4, 1e-9) && vertex.kinds.includes('yIntercept'), JSON.stringify(vertex));
+
+    check('an asymptote is not a root: 1/x has none', at(findKeyPoints([{ fn: '1/x' }], [-3, 3.1], evaluate), 'root').length === 0);
+    check('…nor a turn: 1/x² has no maximum at 0', findKeyPoints([{ fn: '1/(x*x)' }], [-3, 3.1], evaluate).length === 0);
+    const tan = findKeyPoints([{ fn: 'tan(x)' }], [-3, 3], evaluate);
+    check('tan x on [-3, 3] has its one root at 0, none at ±π/2', at(tan, 'root').length === 1 && near(at(tan, 'root')[0].x, 0), JSON.stringify(tan));
+    const touch = findKeyPoints([{ fn: '(x-1)^2' }], [-3, 3], evaluate);
+    check('a curve that touches the axis without crossing it still has its root (x = 1)', at(touch, 'root').some(p => near(p.x, 1, 1e-6)), JSON.stringify(touch));
+    const cubic = findKeyPoints([{ fn: '(x-1)*(x-2)*(x-4)' }, { fn: '0' }], [-1, 5], evaluate);
+    check('a "y = 0" curve is the x axis: its meetings are x-intercepts, not intersections', at(cubic, 'intersection').length === 0 && at(cubic, 'root').length === 3, JSON.stringify(cubic));
+    check('twenty periods of a sine are a pattern, not forty dots', findKeyPoints([{ fn: 'sin(x)' }], [-50, 50], evaluate).length <= 1);
+    check('a curve drawn twice does not "intersect" itself everywhere', at(findKeyPoints([{ fn: 'x' }, { fn: 'x' }], [-2, 2], evaluate), 'intersection').length === 0);
+    check('points and parametric curves are left alone', findKeyPoints([{ fnType: 'points', points: [[1, 2]] }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }], [-3, 3], evaluate).length === 0);
+    check('an expression that throws contributes nothing and throws nothing', findKeyPoints([{ fn: 'nope(' }], [-1, 1], evaluate).length === 0);
+
+    const comma = (v, d) => v.toFixed(d).replace('.', ',');
+    check('a decimal-comma style writes (3,322; 10)', coordinateText(Math.log2(10), 10, 5, 20, comma) === '(3,322; 10)');
+    check('a negative coordinate takes the axis\'s minus sign (U+2212), not a hyphen', coordinateText(-2, -1.5, 8, 20, (v, d) => v.toFixed(d)) === '(−2, −1.5)');
+
+    check('a graph in a question the learner is answering names no exact points', ['quiz', 'mock', 'feed-question', 'mastery-check', 'drill'].every(isQuestionSurface));
+    check('…a lesson, a chat reply and a worked solution do', !['feed-lesson', 'assistant', 'lesson', 'paper-solution', undefined].some(isQuestionSurface));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
