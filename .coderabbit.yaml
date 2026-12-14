@@ -79,7 +79,7 @@ reviews:
         `CHANGELOG.md`, file paths against the repo, command examples against
         the scripts in `package.json`, and "there is no X yet" against whether
         X now exists.
-    - path: 'tools/*-gates.mjs'
+    - path: 'tools/{*-gates.mjs,*harness/**}'
       instructions: >-
         A gate assertion must not read the clock — pin the instant. A guard is
         only worth its line if it fails on the pre-fix code; say so if a new
