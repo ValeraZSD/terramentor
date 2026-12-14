@@ -37,6 +37,7 @@ await esbuild.build({
     platform: 'node',
     outfile: out,
     logLevel: 'silent',
+    loader: { '.css': 'empty' },
 });
 const { closedOptionSet, buildOptions, parseDrillSpec, answersMatch, drillBarFill, drillKeyOf, FLASHCARD_DRILL_KEY, itemSeconds, normalizeDrillTimeScale, DRILL_TIME_SCALES, drillTimeSummary } = await import(pathToFileURL(out).href);
 

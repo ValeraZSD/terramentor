@@ -62,7 +62,7 @@ const tryImport = async (p) => { try { return await import(p); } catch (e) { con
 const bundle = async (entry, name) => {
     const outfile = join(scratch, `${name}.mjs`);
     try {
-        await esbuild.build({ entryPoints: [join(ROOT, entry)], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
+        await esbuild.build({ entryPoints: [join(ROOT, entry)], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', loader: { '.css': 'empty' } });
         return await import(pathToFileURL(outfile).href);
     } catch (e) { console.log(`  (could not bundle ${entry}: ${e.message.split('\n')[0]})`); return {}; }
 };
@@ -1019,7 +1019,7 @@ const storeMod = await (async () => {
     const outfile = join(scratch, 'itemReportStore.mjs');
     try {
         await esbuild.build({
-            entryPoints: [join(ROOT, 'src/utils/itemReportStore.ts')], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent',
+            entryPoints: [join(ROOT, 'src/utils/itemReportStore.ts')], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', loader: { '.css': 'empty' },
             plugins: [{ name: 'api-stub', setup(b) {
                 b.onResolve({ filter: /^\.\.\/api$/ }, () => ({ path: 'api', namespace: 'stub' }));
                 b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ loader: 'js', contents:

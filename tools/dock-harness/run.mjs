@@ -120,7 +120,7 @@ const task = (over = {}) => ({
 
 await require('esbuild').build({
     entryPoints: [join(here, 'entry.tsx')],
-    bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic',
+    bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty' },
     outfile: join(here, 'bundle.cjs'), logLevel: 'warning',
     define: { 'process.env.NODE_ENV': '"development"' },
     plugins: [{
