@@ -208,8 +208,40 @@ still passes locally, showing `skip` instead of a count on the `tools/axe-gates.
 has an allowlist that may only go down. What NVDA itself says is recorded by the **Screen
 reader** workflow on a Windows runner ([docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)).
 
-The `tools/*-gates.mjs` scripts are the safety net; if you add a subtle invariant, add a check
-to one of them. A new `*-gates.mjs` file is picked up by `npm test` automatically.
+The `tools/*-gates.mjs` scripts are the safety net. A new `*-gates.mjs` file is picked up by
+`npm test` automatically, so what goes into one is a choice, below.
+
+### Which tests stay
+
+A fix starts with a check that fails on the code before it. That check is the fix's proof:
+the command and what it printed go in the pull request. Whether it also stays in `npm test` is
+a second question, and it stays only when both hold:
+
+1. It catches a realistic regression that the types, `node --check` and the existing suites miss.
+2. It guards an area where a bug costs the learner: their library (data loss, backups, imports,
+   migrations), their grades (what proves a topic, how an answer is recorded and graded), their
+   schedule (FSRS, the review queue, the learner's day), their safety (for example origin and
+   outbound checks, sign-in, secrets, file paths, the settings writer, CSP, the code runner, a
+   model call left running on their AI key), their access (for example a keyboard or
+   screen-reader user can no longer do a task, text loses its contrast, motion ignores the
+   reduced-motion setting) or their updates. Or the bug would break a screen most learners use
+   every day, or change what a push to this repository publishes.
+
+A rule checked across every file (no server file reads a response without a size limit, every
+dialog keeps its buttons outside the scroll) still has to clear both, and counts as one check:
+one assertion per rule that names the files breaking it. A rule of taste belongs in the
+advisory linters (`tools/style-lint.mjs`), not in `npm test`.
+
+Leave out the wording, class names and layout of one component pinned as source text, what a
+type already guarantees, a check that something removed stays removed (a retired screen, file
+or setting), a second check of what a suite already covers, and a browser for logic that needs
+none (test the module itself). Add to an existing suite before starting a file.
+
+"Tests kept: none" is a normal answer. A fix in one of the areas above keeps its check, in an
+existing suite where one fits, unless the types or a suite that stays already catch its bug. A
+pull request that removes a check names the suite that still fails when that bug comes back, or
+says the check is dropped for good. The **Test growth** job in CI says when a pull request grows
+the gate suites by more than 150 net lines (added minus removed) or adds a gate file.
 
 ### Type-checked server modules
 

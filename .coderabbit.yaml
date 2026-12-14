@@ -79,11 +79,18 @@ reviews:
         `CHANGELOG.md`, file paths against the repo, command examples against
         the scripts in `package.json`, and "there is no X yet" against whether
         X now exists.
-    - path: 'tools/*-gates.mjs'
+    - path: 'tools/{*-gates.mjs,*harness/**}'
       instructions: >-
         A gate assertion must not read the clock — pin the instant. A guard is
         only worth its line if it fails on the pre-fix code; say so if a new
-        assertion would pass either way.
+        assertion would pass either way. A new suite or check stays in CI only
+        when it clears the keep bar in CONTRIBUTING.md ("Which tests stay"):
+        report one that does not as minor, naming the regression it would need
+        to catch and the fix (drop it and keep the proof in the description,
+        fold it into an existing suite, or test the module without a browser).
+        A pull request that deletes a check names, in its "Tests kept" line,
+        the suite that still fails when that bug comes back, or says the check
+        is dropped for good: report a deleted check with neither.
 
 chat:
   auto_reply: true
