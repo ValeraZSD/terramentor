@@ -34,9 +34,11 @@ import { cx } from '../ui/vocabulary';
  * (✕, Escape, Back, a tap beside it) never throws a drawing away, so it asks
  * nothing; opening it again finds the drawing as it was left.
  *
- * The board is drawn in the theme's colours; the picture is always dark ink on
- * white paper, like a page — what a model reading handwriting reads best, and
- * what the picture looks like wherever it is shown later.
+ * The board is the theme's page: light in the light theme, dark with light ink
+ * in the dark one. The picture is that same page, as drawn: what the board
+ * shows is what is sent, what the chat shows and what a download holds (a
+ * picture flipped to dark ink on white looked nothing like the board it came
+ * from).
  */
 
 type Choice = Ink | 'eraser';
@@ -62,8 +64,6 @@ function coloursFor(paper: string, ink: string): Colours {
     };
 }
 
-/** The picture's colours, whatever the theme: a white page. */
-const PICTURE_COLOURS = coloursFor('#ffffff', '#1e293b');
 
 const TOOL_ICON = 'h-4 w-4';
 
@@ -96,19 +96,20 @@ function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, colours: Col
 
 /**
  * The paper, in DEVICE pixels so each line lands on whole pixels and stays
- * sharp: `rect` is the part of the board (CSS pixels) the canvas shows,
- * `scale` its device pixels per CSS pixel.
+ * sharp: `rect` is the part of the page (CSS pixels from the board's corner)
+ * the canvas shows, which for a picture may reach past the board's edge;
+ * `scale` is its device pixels per CSS pixel.
  */
 function paintPaper(ctx: CanvasRenderingContext2D, rect: Box, scale: number, paper: Paper, colours: Colours) {
     const w = ctx.canvas.width, h = ctx.canvas.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = colours.paper;
     ctx.fillRect(0, 0, w, h);
-    const { rows, columns } = paperLines(paper, rect.x1, rect.y1);
+    const { rows, columns } = paperLines(paper, rect);
     const lw = Math.max(1, Math.round(scale));
     ctx.fillStyle = colours.line;
-    for (const y of rows) if (y >= rect.y0) ctx.fillRect(0, Math.round((y - rect.y0) * scale) - Math.floor(lw / 2), w, lw);
-    for (const x of columns) if (x >= rect.x0) ctx.fillRect(Math.round((x - rect.x0) * scale) - Math.floor(lw / 2), 0, lw, h);
+    for (const y of rows) ctx.fillRect(0, Math.round((y - rect.y0) * scale) - Math.floor(lw / 2), w, lw);
+    for (const x of columns) ctx.fillRect(Math.round((x - rect.x0) * scale) - Math.floor(lw / 2), 0, lw, h);
 }
 
 /** Every stroke on the board onto a clear canvas whose transform is already set. */
@@ -139,15 +140,20 @@ function inkLeft(canvas: HTMLCanvasElement, done: readonly BoardOp[], cssWidth: 
 }
 
 /**
- * The drawing as a PNG: cut to the drawing with its margin (`exportRect`), at
- * twice the board's resolution unless that passes 2048 pixels, ink on white.
- * The ink is drawn on a layer of its own first, so the eraser takes out ink
- * and never the paper's lines.
+ * The drawing as a PNG: framed round the drawing with its margin
+ * (`exportRect`), at twice the board's resolution unless that passes 2048
+ * pixels, in the board's own `colours`. The ink is drawn on a layer of its
+ * own first, so the eraser takes out ink and never the paper's lines.
  */
-async function pictureOf(done: readonly BoardOp[], paper: Paper, board: { w: number; h: number }): Promise<Blob | null> {
-    const bounds = inkBounds(done);
-    if (!bounds) return null;
-    const rect = exportRect(bounds, board);
+async function pictureOf(done: readonly BoardOp[], paper: Paper, colours: Colours): Promise<Blob | null> {
+    const ink = inkBounds(done);
+    if (!ink) return null;
+    // A line dragged off the board's top or left edge goes on in the history,
+    // but nobody saw that part: the picture frames and shows only the ink on
+    // the board's side of those edges (the board starts there whatever its size).
+    const bounds = { ...ink, x0: Math.max(0, ink.x0), y0: Math.max(0, ink.y0) };
+    if (bounds.x1 <= bounds.x0 || bounds.y1 <= bounds.y0) return null;
+    const rect = exportRect(bounds);
     const scale = exportScale(rect);
     const w = Math.max(1, Math.round((rect.x1 - rect.x0) * scale));
     const h = Math.max(1, Math.round((rect.y1 - rect.y0) * scale));
@@ -158,9 +164,12 @@ async function pictureOf(done: readonly BoardOp[], paper: Paper, board: { w: num
     const pctx = page.getContext('2d');
     const lctx = layer.getContext('2d');
     if (!pctx || !lctx) return null;
-    paintPaper(pctx, rect, scale, paper, PICTURE_COLOURS);
+    paintPaper(pctx, rect, scale, paper, colours);
     lctx.setTransform(scale, 0, 0, scale, -rect.x0 * scale, -rect.y0 * scale);
-    paintInk(lctx, done, PICTURE_COLOURS);
+    lctx.beginPath();
+    lctx.rect(0, 0, rect.x1, rect.y1);
+    lctx.clip();
+    paintInk(lctx, done, colours);
     pctx.drawImage(layer, 0, 0);
     return new Promise(resolve => page.toBlob(b => resolve(b), 'image/png'));
 }
@@ -254,7 +263,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         return () => ro.disconnect();
     }, []);
 
-    // The paper: redrawn when its kind, the theme or the size changes.
+    // The paper: redrawn when its kind or the size changes.
     useLayoutEffect(() => {
         const canvas = paperRef.current;
         if (!canvas || !size.w || !size.h) return;
@@ -423,7 +432,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         if (busy || blank) return;
         setBusy(true);
         try {
-            const blob = await pictureOf(historyRef.current.done, paper, size);
+            const blob = await pictureOf(historyRef.current.done, paper, coloursRef.current);
             if (!blob) return;
             const at = new Date();
             const file = new File([blob], drawingFileName(t("Drawing"), at), { type: 'image/png', lastModified: at.getTime() });
@@ -526,7 +535,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
                             <div
                                 ref={ringRef}
                                 aria-hidden="true"
-                                className="pointer-events-none absolute hidden rounded-full border border-slate-500 dark:border-slate-400"
+                                className="pointer-events-none absolute hidden rounded-full border border-slate-500"
                                 style={{ left: -ERASER_WIDTH / 2, top: -ERASER_WIDTH / 2, width: ERASER_WIDTH, height: ERASER_WIDTH }}
                             />
                         </div>
