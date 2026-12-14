@@ -1,0 +1,40 @@
+name: Close quiet issues
+
+# An issue we have answered, or whose change has shipped, gets the
+# waiting-for-reply label by hand. Any comment takes the label off again;
+# seven days with no activity close the issue as completed, with a note that a
+# comment reopens it. Nothing is labelled automatically (days-before-issue-stale
+# -1), so only issues a maintainer labelled can close, and pull requests are
+# never touched. GitHub's own actions/stale does the counting: the seven days
+# run from the issue's last update, which the label itself sets.
+
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  actions: write # the action keeps its progress between runs in the Actions cache
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          stale-issue-label: waiting-for-reply
+          days-before-issue-stale: -1
+          days-before-issue-close: 7
+          close-issue-reason: completed
+          close-issue-message: >-
+            Closing this as done. If you have feedback or would like something to work
+            differently, comment here any time and we will reopen it.
+          remove-issue-stale-when-updated: true
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
