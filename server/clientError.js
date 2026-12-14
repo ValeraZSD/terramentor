@@ -370,6 +370,8 @@ export function publicMessage(err) {
 /**
  * Reply with `err` at its own status, else 500. A refusal a route wrote (a 4xx)
  * keeps its words; anything else is the fixed sentence (`errorBody`).
+ * @param {{ status(code: number): { json(body: unknown): unknown } }} res
+ * @param {any} err
  */
 export function sendError(res, err) {
     const status = Number(err?.status) || 500;
