@@ -324,8 +324,13 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     const layered = /@layer [\w-]+ \{\s*([^{]+)\{\s*animation-play-state: paused !important;\s*\}\s*\}/.exec(pauseRule);
     check('…stated in a cascade layer as well, so it outranks a scene rule that is `!important` too, whatever its selector', !!layered && layered[1].trim() === pausedBy, `rule "${pauseRule}"`);
     check('…and focus, which was on the picture, is on that Play', window.document.activeElement === playButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    // The Play takes no pointer, so a press reaches the paused picture, and it plays on as
+    // that Play does. This click is a screen reader's activate (no pointer, `detail` 0),
+    // asked of the drawing as it is now; taps and the stage's own scrollbar are
+    // tools/plot-gesture-gates (they need layout, which jsdom has not).
+    check('…a Play beside the picture, not in it: its press (Enter, Space or a click) never also reaches the picture\'s own click, so one press starts it once', !!playButton() && !!stage() && !stage().contains(playButton()) && playButton().parentElement === stage().parentElement);
     await click(running);
-    check('…a click that reaches the paused picture itself changes nothing (the Play covering it answers presses)', running.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true, `paused ${running.__paused}, play ${!!playButton()}`);
+    check('…a click no pointer made on the paused picture plays it on, as its Play does', running.__paused === false && !playButton(), `paused ${running.__paused}, play ${!!playButton()}`);
     await click(playButton());
     await settle(200);
     check('…and that rule lets go of the root and everything in it once Play runs it on', !!pausedBy && !running.matches(pausedBy) && !inner?.matches(pausedBy), `root ${!!pausedBy && running.matches(pausedBy)}`);
@@ -1117,10 +1122,11 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('the shell holds both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
     const css = read('src/index.css');
     const overlay = read('src/components/ui/PlayOverlay.tsx');
-    check('the fading mark keeps the size the press left it, grown under a resting pointer (no shrink as it fades)', /onPlay\(e\.currentTarget\.matches\(':hover'\)\)/.test(overlay) && /lifted && 'can-hover:motion-on:scale-105'/.test(overlay) && /hovered \? 'lifted' : 'rest'/.test(block));
+    // The mark grown under a resting pointer and keeping that size as it fades, the Play
+    // taking no pointer, its outline gone in forced colours: rendered in tools/plot-gesture-gates.
     check('the mark\'s fade is short and stops for reduced motion', /\.vb-play-leave \{\s*animation: vb-play-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-play-leave \{\s*animation: none;/.test(css));
-    check('source: the Play button sets forced-colors:outline-0 (Tailwind 3 outline-none is a transparent outline, which forced colours paint)', /'group cursor-pointer outline-none forced-colors:outline-0'/.test(overlay));
-    check('held, the drawing is at 70% strength, toward the stage paper in either theme (not brightness, which greys a light stage), by opacity alone (a filter takes the paper-coloured backdrop along: a box on a tinted theme)', /\.visual-block-stage\.vb-held > \* \{\s*opacity: 0\.7;\s*\}/.test(css) && !/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
+    // Its strength, 70% on light paper and 85% on dark, is measured rendered in tools/plot-gesture-gates.
+    check('held, the drawing fades toward the stage paper in either theme by opacity alone: not brightness, which greys a light stage, and no filter, which takes the paper-coloured backdrop along (a box on a tinted theme)', !/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
     const leave = css.match(/\.vb-play-leave \{\s*animation: vb-play-leave (\d+)ms (cubic-bezier\([^)]*\))/);
     const back = css.match(/\.visual-block-stage\.vb-release > \* \{\s*transition: opacity (\d+)ms (cubic-bezier\([^)]*\));\s*\}/);
     check('…and Play brings it back on the mark\'s own fade, the same length and ease', !!leave && !!back && back[1] === leave[1] && back[2] === leave[2], `${leave?.slice(1)} / ${back?.slice(1)}`);

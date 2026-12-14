@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, PenLine, Wrench, X } from 'lucide-react';
 import { kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
@@ -21,7 +21,9 @@ import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { motionReduced } from '../../utils/accessibility';
+import { scrolledFromStart } from '../../utils/direction';
 import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
+import ScrollMeter from './ScrollMeter';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
 const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
@@ -723,13 +725,19 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         }
         playRef.current = null;
         pausedRef.current = -1;
+        // A first Play runs the scene from its start, so the stage shows its
+        // start: a wide drawing swiped to its far end before Play would
+        // otherwise run off-screen at first. At once, before it plays: a smooth
+        // scroll back would still be on its way while the opening runs. Played
+        // on after a pause, the view stays where the reader left it.
+        const stage = containerRef.current;
+        if (!pausedHere && stage && scrolledFromStart(stage) !== 0) stage.scrollTo({ left: 0, behavior: 'instant' });
         play?.();
         setHeld(false);
         setPausedHere(null);
         setPlayLeaving(motionReduced() ? null : hovered ? 'lifted' : 'rest');
         // The button had focus and is going: an animation hands it to its pause
         // button; a sketch's controls are inside its frame, so the stage takes it.
-        const stage = containerRef.current;
         if (stage && !stage.contains(document.activeElement)) stage.focus({ preventScroll: true });
     };
 
@@ -747,6 +755,37 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         e.preventDefault();
         frame.contentWindow.postMessage({ __p5: frame.dataset.p5Token, type: 'pause' }, '*');
     };
+
+    /**
+     * A tap or click on a held drawing plays it. The Play button over it takes
+     * no pointer (ui/PlayOverlay), so a finger swiping a drawing wider than
+     * the stage scrolls it sideways, and a wheel or a trackpad does too; a
+     * swipe never becomes a click, so only a tap gets here. Only a press that
+     * went DOWN on a held drawing: the click that pauses a running one arrives
+     * here held already (the renderer pauses it on the way up) and is no Play
+     * (tools/plot-gesture-gates). Asked of the press, never of which part it
+     * hit, so a drawing whose own style takes the pointer back still plays.
+     * Not on the stage's own scrollbar (under its client height), which drags
+     * the drawing: Chromium sends no click from there, a browser that does
+     * must not start it. A click no pointer made (`detail` 0: a screen
+     * reader's, a switch's or a script's activate) has no press and no place,
+     * so it is asked of the drawing as it is now, wherever the page is
+     * scrolled, and a press left by a swipe that never clicked is not read.
+     * A pointer's click plays only after its own press went down here held.
+     */
+    const heldAtPress = useRef<boolean | null>(null);
+    const notePress = () => { heldAtPress.current = held; };
+    const playByPress = (e: ReactMouseEvent<HTMLDivElement>) => {
+        const byPointer = e.detail > 0;
+        const pressedHeld = byPointer ? heldAtPress.current === true : held;
+        heldAtPress.current = null;
+        const st = e.currentTarget;
+        if (!held || !pressedHeld || (byPointer && e.clientY - st.getBoundingClientRect().top - st.clientTop >= st.clientHeight)) return;
+        playStill(st.parentElement?.matches(':hover') === true);
+    };
+    // The Play button's name, and the held stage's tooltip: the button takes
+    // no pointer, so a hovering mouse meets the stage.
+    const stillLabel = kind === 'p5' ? tr("Play the simulation") : tr("Play the animation");
 
     // The rebuild itself. Shares runRepair's progress plumbing and its
     // write-back, so a revision persists exactly like a repair does — the same
@@ -1437,25 +1476,31 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 holding controls is a group instead. Focusable, because a wide
                 one scrolls sideways on a phone. Wrapped so a still drawing's
                 Play button can cover exactly the stage. Space or Enter on it
-                pauses a running sketch, as a click in it does. */}
-            <div className="relative">
-                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the stage is the picture; its keys pause a sketch as a click does, and Play is the control */}
+                pauses a running sketch, as a click in it does. Held, a tap on
+                it plays and a swipe scrolls it (playByPress); `group/still`
+                lifts the Play mark under a hovering pointer. */}
+            <div className="relative group/still">
+                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the stage is the picture; its keys pause a sketch as a click does, a tap on it held plays as its Play button does, and Play is the control */}
                 <div
                     ref={containerRef}
                     role={INTERACTIVE_KINDS.has(kind) ? 'group' : 'img'}
                     aria-label={twin.title ? `${label}: ${twin.title}` : label}
                     aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}
                     tabIndex={status === 'ok' ? 0 : -1}
+                    title={held ? stillLabel : undefined}
                     onKeyDown={pauseSketchByKey}
+                    onPointerDown={notePress}
+                    onClick={playByPress}
                     className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''} ${held ? 'vb-held' : ''} ${held && pausedHere ? 'vb-hold-ease' : ''} ${status === 'ok' && !held && playLeaving ? 'vb-release' : ''}`}
                 />
                 {/* A drawing that moves arrives still, and this is its start
                     (STILL_KINDS), and again when the reader pauses it. Over
                     the stage only: the toolbar above stays usable while it
-                    is held. */}
+                    is held. It takes no pointer: a press on the stage plays
+                    (playByPress), so a swipe can scroll a wide one first. */}
                 {status === 'ok' && held && (
                     <PlayOverlay
-                        label={kind === 'p5' ? tr("Play the simulation") : tr("Play the animation")}
+                        label={stillLabel}
                         onPlay={playStill}
                         arriving={arriving}
                         entering={!!pausedHere}
@@ -1463,6 +1508,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     />
                 )}
                 {status === 'ok' && !held && playLeaving && <PlayLeaving lifted={playLeaving === 'lifted'} onDone={playGone} />}
+                {/* A drawing wider than the card says so: a phone shows no
+                    scrollbar until a finger moves it. In the stage's bottom
+                    padding, under the drawing, and after the mark in the
+                    stack; it takes no pointer either. */}
+                <ScrollMeter stageRef={containerRef} on={status === 'ok'} />
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
 

@@ -5,11 +5,13 @@ import { cx } from './vocabulary';
  * The Play button over a drawing that arrived still (an animation, a p5
  * sketch: VisualBlock's `STILL_KINDS`).
  *
- * One button the size of the picture, so a tap anywhere on it plays, with one
- * mark in the middle that says what the tap does: a play sign in a ring, drawn
+ * One button the size of the picture, with one mark in the middle that says
+ * what a tap anywhere on it does. The tap itself is the stage's: the button
+ * takes no pointer, so a swipe on a drawing wider than the card scrolls it
+ * before it plays (VisualBlock `playByPress`). The mark: a play sign in a ring, drawn
  * in lines, the outline play of Apple's SF Symbols (`play.circle`), Material
  * Symbols (`play_circle`, outlined) and lucide (`CirclePlay`). The drawing
- * under it waits at 70% strength (index.css `.vb-held`), so the mark reads
+ * under it waits at 70% strength, 85% on dark paper (index.css `.vb-held`), so the mark reads
  * first and the picture is plainly not running yet. The same button comes
  * back when the reader pauses the drawing, and plays it on from there. A
  * labelled button rather than an icon alone for assistive tech (Polaris
@@ -46,13 +48,17 @@ export default function PlayOverlay({ label, onPlay, arriving = false, entering 
             ref={ref}
             type="button"
             aria-label={label}
-            title={label}
-            onClick={(e) => onPlay(e.currentTarget.matches(':hover'))}
+            // A key with a mouse resting on the drawing: its mark had grown.
+            onClick={(e) => onPlay(e.currentTarget.parentElement?.matches(':hover') === true)}
             // No outline of its own, forced colours included (Tailwind's
             // outline-none is a transparent one, which they paint): the card
             // clips it to a stray line along the toolbar, and the mark's ring
-            // already shows the focus.
-            className={cx(OVER, 'group cursor-pointer outline-none forced-colors:outline-0', arriving && 'vb-arrive', entering && 'vb-play-enter')}
+            // already shows the focus. No pointer either: a finger or a wheel
+            // on it reaches the stage under it, which scrolls a drawing wider
+            // than the card and plays on a tap (VisualBlock `playByPress`).
+            // Still a button for Tab, keys and assistive tech; its tooltip is
+            // the stage's (VisualBlock `stillLabel`).
+            className={cx(OVER, 'group pointer-events-none outline-none forced-colors:outline-0', arriving && 'vb-arrive', entering && 'vb-play-enter')}
         >
             <Mark />
         </button>
@@ -112,7 +118,9 @@ function Mark({ lifted }: { lifted?: boolean }) {
                 // more class, `.dark`) outrank them.
                 'forced-colors:!bg-[ButtonFace] forced-colors:!text-[ButtonText]',
                 live && 'group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 ring-offset-white dark:ring-offset-slate-900',
-                live && 'motion-on:transition-transform motion-on:duration-150 can-hover:motion-on:group-hover:scale-105',
+                // Grows under a pointer resting on the stage (VisualBlock's
+                // `group/still`): the button itself takes no pointer.
+                live && 'motion-on:transition-transform motion-on:duration-150 can-hover:motion-on:group-hover/still:scale-105',
                 // Forced colours drop the ring (a shadow): focus is an outline there.
                 live && 'forced-colors:group-focus-visible:outline forced-colors:group-focus-visible:outline-2 forced-colors:group-focus-visible:outline-offset-2 forced-colors:group-focus-visible:outline-[Highlight]',
                 lifted && 'can-hover:motion-on:scale-105',
