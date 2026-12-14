@@ -1498,6 +1498,17 @@ pre:has(> .visual-block) {
 .visual-block-stage.vb-held > * {
   opacity: 0.7;
 }
+/* Held, no part of the drawing takes a pointer (its Play mark takes none
+   either, ui/PlayOverlay): a tap lands on the stage, which plays it, and a
+   swipe or a wheel scrolls a drawing wider than the card on the stage's own
+   scroller, before Play. Every descendant and important, so a scene's own
+   `pointer-events` does not catch the tap. */
+.visual-block-stage.vb-held {
+  cursor: pointer;
+}
+.visual-block-stage.vb-held * {
+  pointer-events: none !important;
+}
 /* Paused by the reader (a click on the running drawing, or its own pause):
    the dim eases in and the mark fades in, as long as Play's fade out and
    easing out, so the pause answers the press rather than blinking. */

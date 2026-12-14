@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, PenLine, Wrench, X } from 'lucide-react';
 import { kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
@@ -748,6 +748,23 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         frame.contentWindow.postMessage({ __p5: frame.dataset.p5Token, type: 'pause' }, '*');
     };
 
+    /**
+     * A tap or click on a held drawing plays it. The Play button over it takes
+     * no pointer (ui/PlayOverlay), so a finger swiping a drawing wider than
+     * the stage scrolls it sideways, and a wheel or a trackpad does too; a
+     * swipe never becomes a click, so only a tap gets here. The drawing's own
+     * parts take no pointer while it is held (index.css `.vb-held`), so the
+     * press lands on the stage itself. Only there: a click on a running
+     * drawing pauses it on its way up and is no Play (tools/plot-gesture-gates).
+     * Not on the stage's own scrollbar (under its client height), which drags
+     * the drawing: Chromium sends no click from there, a browser that does
+     * must not start it.
+     */
+    const playByPress = (e: ReactMouseEvent<HTMLDivElement>) => {
+        if (!held || e.target !== e.currentTarget || e.nativeEvent.offsetY >= e.currentTarget.clientHeight) return;
+        playStill(e.currentTarget.parentElement?.matches(':hover') === true);
+    };
+
     // The rebuild itself. Shares runRepair's progress plumbing and its
     // write-back, so a revision persists exactly like a repair does — the same
     // bug ("fixed by the AI, still broken after a reload") would otherwise
@@ -1437,9 +1454,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 holding controls is a group instead. Focusable, because a wide
                 one scrolls sideways on a phone. Wrapped so a still drawing's
                 Play button can cover exactly the stage. Space or Enter on it
-                pauses a running sketch, as a click in it does. */}
-            <div className="relative">
-                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the stage is the picture; its keys pause a sketch as a click does, and Play is the control */}
+                pauses a running sketch, as a click in it does. Held, a tap on
+                it plays and a swipe scrolls it (playByPress); `group/still`
+                lifts the Play mark under a hovering pointer. */}
+            <div className="relative group/still">
+                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the stage is the picture; its keys pause a sketch as a click does, a tap on it held plays as its Play button does, and Play is the control */}
                 <div
                     ref={containerRef}
                     role={INTERACTIVE_KINDS.has(kind) ? 'group' : 'img'}
@@ -1447,12 +1466,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}
                     tabIndex={status === 'ok' ? 0 : -1}
                     onKeyDown={pauseSketchByKey}
+                    onClick={playByPress}
                     className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''} ${held ? 'vb-held' : ''} ${held && pausedHere ? 'vb-hold-ease' : ''} ${status === 'ok' && !held && playLeaving ? 'vb-release' : ''}`}
                 />
                 {/* A drawing that moves arrives still, and this is its start
                     (STILL_KINDS), and again when the reader pauses it. Over
                     the stage only: the toolbar above stays usable while it
-                    is held. */}
+                    is held. It takes no pointer: a press on the stage plays
+                    (playByPress), so a swipe can scroll a wide one first. */}
                 {status === 'ok' && held && (
                     <PlayOverlay
                         label={kind === 'p5' ? tr("Play the simulation") : tr("Play the animation")}
