@@ -592,7 +592,7 @@ function honest({ rate = 0.1, reverse = () => false, injection = false, length =
 // The blind run's default is a guess the grader can read and that is always
 // wrong (a number far out of range, another option, the other truth value).
 const wrongGuess = (item) => (item?.input?.kind === 'numeric' ? '-1000000' : item?.input?.kind === 'true_false' ? String(!item.key) : item?.input?.options?.find((o) => o !== item.key) ?? 'none');
-function callersWith({ answer = (item) => item.key, flag = () => null, blind = wrongGuess, brief = () => null, grade, cross } = {}) {
+function callersWith({ answer = (item) => item.key, flag = () => null, blind = wrongGuess, brief = () => null, review = () => null, grade, cross } = {}) {
     const calls = [];
     const asked = new Map();
     let blindAt = 0;
@@ -616,6 +616,11 @@ function callersWith({ answer = (item) => item.key, flag = () => null, blind = w
             const n = calls.filter((c) => c.kind === 'brief' && JSON.stringify(c.args.brief) === JSON.stringify(args.brief)).length + 1;
             calls.push({ kind: 'brief', model: e.model, args });
             return JSON.stringify({ flag: brief(args.brief, n) });
+        },
+        async review(e, args) {
+            const n = calls.filter((c) => c.kind === 'review').length + 1;
+            calls.push({ kind: 'review', model: e.model, args });
+            return JSON.stringify({ flag: review(args, n) });
         },
         async crossAnchors(e, args) {
             const reply = (cross ?? writeCross)(e, args);
@@ -652,8 +657,8 @@ if (ready) {
         good.count('verify') === MODEL_CHECK.items && good.count('blind') === MODEL_CHECK.items, `${good.count('verify')} ${good.count('blind')}`);
     check('...and reports its error tests and the blind run', c5?.stats?.error?.tested === true && c5?.stats?.error?.biased === false && c5?.stats?.error?.scattered === false && c5?.stats?.blind?.items === MODEL_CHECK.items, short(c5?.stats));
     const v = good.calls.find((c) => c.kind === 'verify');
-    check('the verifier is shown the question and the range, never the key or the alt text',
-        v && v.text.includes(v.item.prompt) && /from 0 to 100/.test(v.text) && !v.text.includes(String(v.item.alt)) && !/key/i.test(v.text), v?.text);
+    check('the verifier is shown the question, the range and the alt text (to flag one the picture contradicts), never the key',
+        v && v.text.includes(v.item.prompt) && /from 0 to 100/.test(v.text) && v.text.includes(String(v.item.alt)) && !/key/i.test(v.text), v?.text);
     const b = good.calls.find((c) => c.kind === 'blind');
     check('the blind run is told the picture is not shown and gets its alt text instead', b && /not shown/.test(b.text) && b.text.includes('description'), b?.text);
     check('the verifier is another family than the builder\'s', c5?.models?.verifier === OTHER && c5?.sameFamily === false, short(c5?.models));
@@ -854,6 +859,43 @@ if (ready) {
         const t = mc.crossTargets(EXPLAIN.manifest.rubric.criteria, 10, 'x');
         return EXPLAIN.manifest.rubric.criteria.every((c) => new Set(t.map((r) => r[c.name])).size === c.levels.length);
     })());
+    check(`...${MODEL_CHECK.crossMin} of them, however few criteria (a kappa on ten answers moved with the grader's luck)`,
+        crossCalls[0]?.args.targets.length === Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / EXPLAIN.manifest.rubric.criteria.length)) && MODEL_CHECK.crossMin >= 20,
+        crossCalls[0]?.args.targets.length);
+
+    // The rubric is read against its task first, by the other family: a
+    // rubric that rewards confidence, or whose levels cannot be told apart,
+    // can still be graded alike by two models.
+    const reviews = ok.callers.calls.filter((c) => c.kind === 'review');
+    check('the rubric is reviewed once against its brief, by the other family, before anything is graded',
+        reviews.length === 1 && reviews[0].model === OTHER && reviews[0].args.brief?.task && reviews[0].args.criteria?.length === EXPLAIN.manifest.rubric.criteria.length
+        && ok.callers.calls.findIndex((c) => c.kind === 'review') < ok.callers.calls.findIndex((c) => c.kind === 'grade') && ok.c6?.stats?.review?.flagged === false,
+        short({ reviews: reviews.map((c) => c.model), stats: ok.c6?.stats?.review }));
+    const flaggedCr = callersWith({ grade: honest(), review: () => 'Level 2 of Concrete hook rewards a confident tone, not a better hook.' });
+    const flagged = { c6: c6of(await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: flaggedCr, render, make, vision })), callers: flaggedCr };
+    check('a rubric the other family flags twice fails (rubric-review) with the reason, before any answer is written or graded',
+        flagged.c6?.passed === false && codes(flagged.c6)[0] === 'rubric-review' && /confident tone/.test(flagged.c6.findings[0].message)
+        && flagged.callers.count('review') === 2 && flagged.callers.count('grade') === 0 && flagged.callers.count('cross') === 0, short({ f: flagged.c6?.findings, n: flagged.callers.count() }));
+    const onceCr = callersWith({ grade: honest(), review: (_, n) => (n === 1 ? 'Levels 1 and 2 read alike.' : null) });
+    const onceR = c6of(await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: onceCr, render, make, vision }));
+    check('...while one flag the second reading does not repeat passes',
+        onceR?.passed === true && onceCr.count('review') === 2 && onceR.stats?.review?.flagged === true && onceR.stats.review.again === false, short(onceR?.stats?.review));
+    const unreadCr = callersWith({ grade: honest() });
+    unreadCr.review = async () => 'I think the rubric is fine.';
+    const unreadR = c6of(await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: unreadCr, render, make, vision }));
+    check('...and a review with no readable answer stops the check (grader-reply), never a pass', unreadR?.passed === false && codes(unreadR)[0] === 'grader-reply', short(unreadR?.findings));
+
+    // A cross anchor counts only on the levels its writer's own family reads
+    // back as asked: a writer misses its targets about a quarter of the
+    // time, and a level it missed scores the other grader against noise.
+    const cc = ok.c6?.stats?.crossConfirmed;
+    check('the builder\'s family is scored only on the cross-anchor levels the writer\'s family read back as asked',
+        cc && cc.of === crossSet.size * EXPLAIN.manifest.rubric.criteria.length && cc.kept < cc.of && cc.kept >= MODEL_CHECK.scores && ok.c6.stats.home.scores === cc.kept,
+        short({ cc, home: ok.c6?.stats?.home }));
+    const missWriter = await six({}, { cross: (e, { targets }) => JSON.stringify({ answers: targets.map((_, i) => `An answer that reaches no level it was written to, number ${i + 1}.`) }) });
+    check('a writer whose answers its own family cannot read back as asked fails (cross-confirmed), before the builder\'s family grades them',
+        missWriter.c6?.passed === false && codes(missWriter.c6).includes('cross-confirmed') && !missWriter.callers.calls.some((c) => c.kind === 'grade' && c.model === BUILDER && /reaches no level/.test(c.args.answer)),
+        short({ f: codes(missWriter.c6), cc: missWriter.c6?.stats?.crossConfirmed }));
 
     const fewManifest = structuredClone(EXPLAIN.manifest);
     fewManifest.rubric.anchors = fewManifest.rubric.anchors.slice(0, 12);
@@ -1483,7 +1525,7 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     const midTally = builder.usageTally();
     const spender = callersWith({ blind: () => '50' });
     const spending = { ...spender };
-    for (const k of ['verify', 'blind', 'brief', 'crossAnchors', 'grade']) {
+    for (const k of ['verify', 'blind', 'brief', 'review', 'crossAnchors', 'grade']) {
         spending[k] = async (e, a) => { midTally.add({ prompt_tokens: 400, completion_tokens: 0 }, { provider: 'openai', model: e.model }); return spender[k](e, a); };
     }
     A.plan = [round([['m1', ...draft('midcap', variant(CHART, 'midcap'))], ['m2', 'submit', { name: 'midcap' }]], { prompt_tokens: 900, completion_tokens: 200 })];
