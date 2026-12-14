@@ -1,20 +1,13 @@
 /**
  * Deterministic arithmetic checks on taught prose.
  *
- * Its own module with NO imports, for the same reason as questionOptions.js: the
- * generator's gate (feedQuality.js) and the read-only auditor
- * (tools/feed-audit.mjs) must apply the identical rule, and the auditor cannot
- * import feedQuality.js without dragging database.js — which opens the DB
- * read-write and runs migrations — into a tool whose whole promise is that it is
- * safe to run against a live database.
+ * No imports on purpose: the generator's gate (feedQuality.js) and the read-only
+ * auditor (tools/feed-audit.mjs) must apply the identical rule, and the auditor
+ * cannot import feedQuality.js without pulling in database.js, which opens the DB
+ * read-write and runs migrations.
  *
- * The point of doing this mechanically at all, when a model audit also runs: the
- * project's standing preference is the mechanical layer over a model round-trip
- * wherever one is possible (parseLooseJson over a repair call, sanitizeSvgAnim
- * over a rerender). This catches one narrow but very common shape for free, on
- * every lesson, with no model, no latency and no chance of the checker itself
- * being wrong — and it keeps working when the model audit is unavailable, which
- * is the state the whole AI layer is required to degrade into.
+ * A mechanical check beats a model round-trip here: no latency, no chance of the
+ * checker being wrong, and it keeps working when the model audit is unavailable.
  */
 
 /** The Greek macros kept as symbols; all of them (and λ) fall in α-ω. */
@@ -37,19 +30,14 @@ function normalizeMath(text) {
         // Each Greek letter is its own quantity, so each keeps its own symbol:
         // folding them into one would read "θ = 2φ" as "γ = 2γ".
         .replace(/\\(alpha|beta|gamma|delta|theta|phi|omega|mu|nu|rho|sigma|tau)(?![A-Za-z])/g, (_, name) => GREEK[name])
-        // EVERY remaining macro becomes a BREAK, never whitespace. Deleting them
-        // is what welds two separate equations into one false chain: "$L =
-        // \lambda_1/4 \implies \lambda_1 = 4L$" is two correct statements, and
-        // stripping \implies turns it into "L = … = 4L", which then reports that
-        // L is not 4L. Same class of bug as the words "so" and "therefore",
-        // arriving through LaTeX instead of prose.
+        // EVERY remaining macro becomes a BREAK, never whitespace: deleting them
+        // welds two separate equations into one false chain ("$L = \lambda_1/4
+        // \implies \lambda_1 = 4L$" would read "L = … = 4L").
         //
-        // A following single ASCII letter is swallowed with it, because the
-        // macro was almost certainly qualifying that letter (\Delta x, \vec v,
-        // \bar x, \hat p) and reading the bare letter afterwards silently
-        // changes which quantity is being talked about — "\Delta x = x - x_0"
-        // would otherwise be evaluated as though \Delta x and x were one thing.
-        // Losing a checkable equation is the cheap direction to be wrong in.
+        // A following single ASCII letter is swallowed with it, because the macro
+        // qualifies that letter (\Delta x, \vec v), and reading the bare letter
+        // changes which quantity is meant. Losing a checkable equation is the
+        // cheap direction to be wrong in.
         .replace(/\\[a-zA-Z]+\s*[A-Za-z]?/g, ' § ')
         // \frac leaves "(L)/(3)"; a parenthesis around a lone token is noise.
         .replace(/\(\s*([A-Za-z0-9α-ω_.]+)\s*\)/g, '$1')
@@ -59,12 +47,10 @@ function normalizeMath(text) {
 /**
  * Is this whitespace-delimited token part of an equation rather than prose?
  *
- * The load-bearing clause is the ban on two consecutive ASCII letters. Without
- * it, an equation chain scanned by character class runs straight through the
- * words between two SEPARATE equations — "$L = \lambda_1/4$ so $\lambda_1 = 4L$"
- * reads as one chain "L = … = 4L" and reports a fault in a passage that is
- * entirely correct. Variables are single letters; anything longer is a word (or
- * a unit, which also has no place in the shape checked here).
+ * The load-bearing clause bans two consecutive ASCII letters. Without it, a chain
+ * scanned by character class runs through the words between two SEPARATE
+ * equations ("$L = \lambda_1/4$ so $\lambda_1 = 4L$"). Variables are single
+ * letters; anything longer is a word or a unit.
  */
 function isMathToken(token) {
     if (!/^[0-9A-Za-zα-ω_{}().\/*+\-=]+$/.test(token)) return false;
@@ -92,12 +78,10 @@ function equationRuns(normalized) {
 }
 
 // One additive term in a single symbol: an optional numeric coefficient, the
-// symbol, and an optional numeric denominator. "3λ/4", "λ/2", "2L", "L".
+// symbol, an optional numeric denominator. "3λ/4", "λ/2", "2L".
 //
-// A SUBSCRIPT IS PART OF THE SYMBOL'S IDENTITY, not decoration to be discarded:
-// x and x_0 are two different quantities, so "x = x - x_0" is a definition of
-// displacement and not the claim that x equals zero. Dropping the subscript made
-// it the latter, and the checker duly reported a fault in correct teaching.
+// A SUBSCRIPT IS PART OF THE SYMBOL'S IDENTITY: x and x_0 are different
+// quantities, so "x = x - x_0" defines displacement and does not claim x is zero.
 const TERM = /^\s*([+-]?)\s*(\d+(?:\.\d+)?)?\s*\*?\s*([A-Za-zα-ω](?:_\{?\w+\}?)?)\s*(?:\/\s*(\d+(?:\.\d+)?))?\s*$/;
 
 /**
@@ -130,22 +114,15 @@ const TOLERANCE = 1e-9;
 
 /**
  * Faults in equations of the form "aX + bX + … = cX", where every term is a
- * multiple of one symbol.
+ * multiple of one symbol: the shape where a model hand-sums and slips (segments,
+ * fractions of a whole, series terms).
  *
- * This is the shape a lesson uses when it adds up the pieces of something — the
- * segments of a standing wave, the fractions of a whole, the terms of a series,
- * shares of a budget — and it is exactly where a model hand-sums and slips. A
- * live card taught "L = λ/4 + λ/2 + λ/2 = 3λ/4" (it is 5λ/4) and then drew the
- * wrong conclusion from its own wrong total; the sentence reads perfectly, the
- * arithmetic is one line, and nothing in the pipeline added it up.
- *
- * A chain with more than one "=" is checked segment by segment: only segments
- * that resolve to the SAME symbol are compared, so "L = λ/4 + λ/2" is skipped
- * (L and λ are different quantities and the equation is a definition, not a sum)
- * while the two λ segments of the chain above are compared and caught.
+ * A chain with several "=" is checked segment by segment, comparing only segments
+ * of the SAME symbol: "L = λ/4 + λ/2" is skipped (a definition), while two λ
+ * segments are compared.
  *
  * Returns [{ statement, left, right, expected }]; empty means nothing checkable
- * was found, which is by far the common case and is not a pass or a fail.
+ * was found, which is neither a pass nor a fail.
  */
 export function linearCombinationFaults(text) {
     const faults = [];

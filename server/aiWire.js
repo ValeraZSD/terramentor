@@ -78,8 +78,6 @@ export function wireOf(settings) {
 /** Wires that take a `provider` routing object (a router, or something that may be one). */
 export const routesProviders = (wire) => wire === 'openrouter' || wire === 'generic';
 
-// ── effort levels ─────────────────────────────────────────────────────────
-
 /** Every level any provider names, weakest first. */
 export const EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -167,8 +165,6 @@ async function readCatalogue(base, have, fetchImpl) {
 /** For the gate. */
 export function resetWireState() { catalogues.clear(); reading.clear(); }
 
-// ── the fetch per wire ────────────────────────────────────────────────────
-
 /** A fetch that rewrites the JSON body of a chat request with `fix`; anything
  *  else (the model list, a body that is not JSON) goes as it was. */
 function bodyFetch(fetchImpl, fix) {
@@ -220,8 +216,6 @@ function labFetch(fetchImpl, rules) {
     });
 }
 
-// ── what every request to a model endpoint is held to ─────────────────────
-
 const originOf = (url) => { try { return new URL(String(url)).origin; } catch { return 'the endpoint'; } };
 
 function errorResponse(status, body, from) {
@@ -234,28 +228,21 @@ function errorResponse(status, body, from) {
 /**
  * The fetch underneath every wire, holding each request to three rules.
  *
- * NO REDIRECTS. A model request carries the learner's key in a header and
- * their material in the body, and `fetch` following a redirect would send both
- * on: Node drops `Authorization` on a hop to another origin, but not Anthropic's
- * `x-api-key` or Google's `x-goog-api-key`, a 307 replays the body, and an https
- * address may hand over to plain http. A model endpoint has no reason to
- * redirect a POST, so the 3xx comes back as a failure that names where it
- * pointed, which is also the readable answer for the common case (an address
- * typed with http:// that moved to https://).
+ * NO REDIRECTS. A request carries the learner's key and material, and following a
+ * redirect would send both on: Node drops `Authorization` across origins but not
+ * `x-api-key` or `x-goog-api-key`, a 307 replays the body, and https may hand over
+ * to http. The 3xx comes back as a failure naming where it pointed.
  *
- * BOUNDED BODIES. A reply is read whole or by stream; either way `boundedResponse`
- * caps it (httpBody.js), so an endpoint that never stops sending cannot take
- * the process down with it.
+ * BOUNDED BODIES. `boundedResponse` caps every reply (httpBody.js).
  *
- * ERRORS SAY WHY AND NO MORE. A failed call's body is reduced to the endpoint's
- * own error fields (`errorSummary`) before anything above reads it, because the
- * callers put it into messages the page shows; what was cut is logged here.
+ * ERRORS SAY WHY AND NO MORE. A failed call's body is reduced to the endpoint's own
+ * error fields (`errorSummary`), because callers put it into messages the page
+ * shows.
  *
- * And before any of it, the address is checked against the cloud metadata
- * ranges (`assertNotMetadata`): an owner may point the app at a local server,
- * never at the machine's own credentials. Names are resolved for that check
- * only when the fetch underneath is the real one; a gate's stand-in opens no
- * socket.
+ * First, the address is checked against the cloud metadata ranges
+ * (`assertNotMetadata`): an owner may point the app at a local server, never at the
+ * machine's own credentials. Names are resolved only when the fetch underneath is
+ * the real one.
  */
 export function modelFetch(fetchImpl = fetch) {
     const resolveNames = fetchImpl === fetch;

@@ -1,28 +1,15 @@
-// server/vectors.js — the arithmetic both atlas layouts are built on.
-//
-// Split out of `atlas.js` when the globe arrived, because the sphere needs the
-// same four things the plane does — a dot product, a normaliser, a
-// deterministic power iteration and a nearest-neighbour list — and the
-// alternative was either a second copy of each (which drifts) or `globe.js`
-// importing `atlas.js` back (which is a cycle, and one `node --check` cannot
-// see). Nothing here knows about regions, topics or screens: it takes arrays of
-// numbers and returns arrays of numbers, which is also what makes it checkable
-// from a gate without a database.
+// server/vectors.js — the arithmetic both atlas layouts (plane and globe) share:
+// dot product, normaliser, deterministic power iteration, nearest neighbours.
+// It takes arrays of numbers and returns arrays of numbers, so a gate can check
+// it without a database.
 
-// Both sides are unit vectors (nodeEmbeddings normalises on write), so the dot
-// product IS the cosine. Nothing here re-normalises; if that ever changes, this
-// is the assumption that breaks.
+// `dot` and `nearestNeighbours` assume unit vectors (nodeEmbeddings normalises
+// on write), so the dot product is the cosine. Nothing here re-normalises.
 /**
- * The layout's tuned constants, shared by both surfaces.
- *
- * The plane and the sphere run the same refinement — the same neighbour count,
- * the same tether back to the projection, the same iteration budget — and each
- * had its own copy asserting in a comment that it matched the other's. A
- * measurement that was taken once belongs in one place: re-tuning `NEIGHBOURS`
- * means re-running the neighbourhood-score measurement (it is not monotone: k=8
- * collapses the flat map into two clumps and scores 0.10 against k=3's 0.31), and
- * the budget exists because the pass is O(n² · iterations) on the request path,
- * in the process that also serves every SSE stream.
+ * The layout's tuned constants, shared by the plane and the sphere. Re-tuning
+ * `NEIGHBOURS` means re-running the neighbourhood-score measurement: the score is
+ * not monotone in k. The budget exists because the pass is O(n² · iterations) on
+ * the request path, in the process that also serves every SSE stream.
  */
 export const LAYOUT_NEIGHBOURS = 3;
 export const LAYOUT_ANCHOR = 0.12;
@@ -30,11 +17,9 @@ export const LAYOUT_BUDGET = 3e6;
 export const LAYOUT_MIN_ITERATIONS = 40;
 export const LAYOUT_MAX_ITERATIONS = 220;
 /**
- * How much of the drawing the regions together cover — a share of the canvas on
- * the sheet, of the whole sphere on the globe. Enough that it reads as a map
- * rather than a scatter plot, little enough that the relaxation has somewhere to
- * put things. A reader sees half a sphere at a time, so a third of the sphere is
- * a third of what is in front of them, which is how the flat number transfers.
+ * Share of the drawing the regions together cover (canvas on the sheet, whole
+ * sphere on the globe): enough to read as a map, little enough to leave the
+ * relaxation room.
  */
 export const INK_SHARE = 0.32;
 
@@ -53,10 +38,9 @@ export function normalizeInto(v) {
     return true;
 }
 
-// Deterministic pseudo-random start vector. A basis vector (e.g. [1,0,0…]) can
-// sit exactly in the null space of the covariance and stall power iteration, so
-// the start is spread across every dimension — but it must be the SAME spread
-// on every build, or the map would rotate between page loads.
+// Deterministic start vector, spread across every dimension: a basis vector can
+// sit in the covariance's null space and stall iteration. It must be the same on
+// every build, or the map rotates between page loads.
 export function seededVector(dim) {
     const v = new Float64Array(dim);
     let s = 42;
@@ -93,8 +77,8 @@ export function powerIteration(rows, dim, iterations = 64) {
 }
 
 /**
- * Deflate `rows` along `v` so the next component found is genuinely orthogonal
- * to it. Mutates in place, which is what both callers want.
+ * Deflate `rows` along `v` so the next component is orthogonal to it. Mutates
+ * in place.
  */
 export function deflate(rows, v, dim) {
     for (const row of rows) {
@@ -105,11 +89,8 @@ export function deflate(rows, v, dim) {
 }
 
 /**
- * Each item's `k` nearest others by cosine, most similar first.
- *
- * Stable: ties break on index, so a layout built on this cannot depend on sort
- * implementation details — which is half of what makes the atlas draw the same
- * picture every visit.
+ * Each item's `k` nearest others by cosine, most similar first. Ties break on
+ * index, so the layout does not depend on sort implementation details.
  */
 export function nearestNeighbours(items, k, key = 'centroid') {
     const n = items.length;

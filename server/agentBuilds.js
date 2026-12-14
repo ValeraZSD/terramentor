@@ -1,36 +1,28 @@
-// server/agentBuilds.js — practice instruments built by an outside agent (the
-// learner's own Claude Code, Codex or another MCP host) through the MCP
-// server's build tools (mcp/tools.js, served by /api/agent/build/*).
+// server/agentBuilds.js — practice instruments built by an outside agent
+// through the MCP build tools (mcp/tools.js, /api/agent/build/*).
 //
-// The agent writes; the app runs, checks and saves. A build here is the
-// builder's own session (instruments/builder.js `buildSession`): the same
-// tools, the same sandbox and the same six checks as the app's own builder,
-// on the same caps. What differs is who drives the tools and who pays for the
-// writing: the agent, on its own plan. So:
+// The agent writes; the app runs, checks and saves. A build is the builder's
+// own session (instruments/builder.js `buildSession`): same tools, sandbox, six
+// checks and caps as the app's own builder.
 //
-//   - Every draft the agent sends runs only in the instrument runner's child
-//     process and its QuickJS sandbox (instruments/runner.js); this module
-//     evaluates nothing itself.
-//   - Checks 5 and 6 run on the app's own connection, the Checks job, on a
-//     model of another family than the one the agent says it is (the family
-//     rule, instruments/modelChecks.js). With no model there, a submit runs
-//     checks 1-4, says what it needs and does not count.
-//   - The agent's model is what the agent says it is: each saved instrument
-//     names it, marked as self-reported. A false name can only make the
-//     checks pick a model of the agent's own family, and the report then says
-//     "checked by the same family" when the app can tell.
-//   - One build per topic, whichever way it was started: an open build here
-//     refuses the app's own builder on that topic, and a build the app is
-//     running refuses one here.
+//   - Every draft runs only in the instrument runner's child process and
+//     QuickJS sandbox (instruments/runner.js); this module evaluates nothing.
+//   - Checks 5 and 6 run on the app's own Checks-job connection, on a model of
+//     another family than the agent's (instruments/modelChecks.js). With no
+//     model, a submit runs checks 1-4, says what it needs and does not count.
+//   - The agent's model name is self-reported and marked so. A false name can
+//     only make the checks pick its own family; the report then says "checked
+//     by the same family" when the app can tell.
+//   - One build per topic, however started: an open build here refuses the
+//     app's builder on that topic, and the reverse.
 //
-// A build lives in this process, named by a random token the agent passes on
-// every call. It ends with build_finish, or after AGENT_BUILD_LIMITS.idleMs
-// without a call, and either way its drafts are saved (unchecked unless
-// submitted), as the app's own builder saves them when it stops. A restart
-// ends it with its drafts unsaved, as it ends the app's own builds.
+// A build lives in this process, named by a random token passed on every call.
+// It ends with build_finish or after AGENT_BUILD_LIMITS.idleMs without a call;
+// its drafts are saved either way (unchecked unless submitted). A restart ends
+// it with its drafts unsaved.
 //
-// A tool call answers within `waitMs`: a check that takes longer answers
-// "still running", and calling the same tool again waits on the same run.
+// A tool call answers within `waitMs`; a longer check answers "still running",
+// and calling again waits on the same run.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { chainFor, jobReady } from './aiJobs.js';

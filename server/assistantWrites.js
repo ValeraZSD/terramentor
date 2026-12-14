@@ -57,14 +57,12 @@ export function addAssistantCard({ nodeId, front, back, extra = null, byLearner 
 }
 
 /**
- * The Undo under an added card. Undo exists for "I did not mean to add that",
- * so it removes the card only while that is still what it is: a card nobody
- * has studied. Once the learner has reviewed it, the card has a history the
- * scheduler and the topic's evidence are built on, and a button labelled Undo
- * next to a chat message is not where that should be thrown away — the card is
- * KEPT and the answer says why; deleting it is the card editor's job, like any
- * other card. Returns `{ removed }`, `{ kept, reviews }`, or `{ gone }` when the
- * card was already deleted elsewhere.
+ * The Undo under an added card exists for "I did not mean to add that", so it
+ * removes the card only while nobody has studied it. A reviewed card has history
+ * the scheduler and the topic's evidence rest on: it is KEPT and the answer says
+ * why; deleting it is the card editor's job.
+ * Returns `{ removed }`, `{ kept, reviews }`, or `{ gone }` when the card was
+ * already deleted.
  */
 export function undoAssistantCard(cardId) {
     const id = Number(cardId);

@@ -141,9 +141,8 @@ export function readSettable(getSetting) {
         return [key, values.includes(raw) ? raw : values[0]];
     }));
     return {
-        // `warm` and `black` were themes before a theme became a mode and a
-        // tint; a library that never re-saved still carries the name. No row
-        // at all follows the system.
+        // A library that never re-saved may still hold `warm` or `black`. No
+        // row at all follows the system.
         theme: theme === 'dark' || theme === 'black' ? 'dark' : !theme || theme === 'system' ? 'system' : 'light',
         theme_tint: !tint || tint === NO_TINT ? 'none' : tint,
         accent_color: accentOrDefault(getSetting('accent_color', null)),

@@ -41,9 +41,8 @@ function isPictureRefusal(err) {
 
 /**
  * A stored message on its way to the client: the `actions` column is JSON and
- * the client wants a list. A row written by an older build (or by hand) has
- * null, and a row that somehow holds something else is treated as none — a
- * conversation must render, whatever is in one column of it.
+ * the client wants a list. Null or anything that is not a non-empty array
+ * becomes null, because a conversation must render whatever one column holds.
  */
 function withActions(row) {
     let actions = null;
@@ -55,23 +54,19 @@ function withActions(row) {
 }
 
 /**
- * Assemble everything one turn may cite: the learner's own vault (up to `limit`
- * chunks, hybrid FTS5 + sqlite-vec retrieval, keyword-only when embeddings are
- * off — hence async: embedding the query is a network call), then whatever
- * the model asked to look up before answering (server/aiTools.js — the live
- * web, gated; a search of the learner's own library, local and free).
+ * Assemble everything one turn may cite: the learner's vault (up to `limit`
+ * chunks, hybrid FTS5 + sqlite-vec, keyword-only when embeddings are off; async
+ * because embedding the query is a network call), then whatever the model asked
+ * to look up (server/aiTools.js).
  *
- * The vault is retrieved unconditionally from the learner's own wording, which
- * costs nothing and needs no permission. Everything after it is the model's
- * decision, and `calls` carries what it decided so the answer can say so.
+ * The vault is retrieved unconditionally from the learner's own wording.
+ * Everything after it is the model's decision, and `calls` carries what it
+ * decided.
  *
- * Returns the prompt block AND the numbered source list behind it: the answer
- * cites by number (`[[src:2]]`) and the app resolves those markers into real
- * titles (and, for a web page, a real link) afterwards, so a claim taken from
- * the learner's notes or from a page says which. See server/citations.js.
- *
- * The vault is searched first and listed first: it is the learner's own
- * material, and a model reads the top of a long context best.
+ * Returns the prompt block and the numbered source list behind it: the answer
+ * cites by number (`[[src:2]]`) and the app resolves markers into titles and
+ * links (server/citations.js). The vault is listed first: a model reads the top
+ * of a long context best.
  */
 async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageContext = '', history = [], emit, signal, native = false, extraTools = [] } = {}) {
     let chunks = [];
@@ -99,19 +94,15 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // Sources line under the answer opens the document where the answer read it.
     const items = chunks.map(c => ({ title: passageTitle(c), content: c.content }));
 
-    // Whether a lookup is on the wire is the SETTING and nothing else: the model
-    // decides mid-answer whether it needs the web at all. Every library tool is
-    // always on — listing, reading and searching the learner's own documents and
-    // topics is local, free and needs no permission, so there is no switch for
-    // it (the tutor's "Use docs" was one, and it only ever took answers away).
-    // Plus the per-conversation ones: find_in_chats (every other conversation)
-    // and open_attachment, when this one holds files.
+    // Whether a web lookup is on the wire is the setting alone; the model decides
+    // mid-answer whether it needs it. Library tools are always on: local, free,
+    // no permission. Per-conversation tools (find_in_chats, and open_attachment
+    // when this one holds files) come in through `extraTools`.
     const tools = [...chatTools({ web: webSearchEnabled(), library: true }), ...extraTools];
 
-    // The excerpts are three PASSAGES ranked by the question's wording, and a
-    // model handed them unlabelled reads them as the whole vault ("the only
-    // file I have access to is one"). Said beside them, where the model reads
-    // them.
+    // The excerpts are a few passages ranked by the question's wording.
+    // Unlabelled, a model reads them as the whole vault, so this note says what
+    // they are.
     const excerptNote = chunks.length
         ? `\n\nSources 1–${chunks.length} above are EXCERPTS of the learner's documents, picked by how well they match this question — a few passages, never a list of what the vault holds. ${hasDocumentTools(tools)
             ? 'What documents exist comes from list_documents, and a document is read in full with read_document; never say a document does not exist, or that you can only see excerpts, on the strength of these.'
@@ -119,12 +110,10 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
         : '';
 
     // Native mode: the tools ride to the ANSWER call and the model decides
-    // there, round by round (server/aiTools.js runNativeAgentTurn). The
-    // pre-answer decision pass would only spend a model round answering the
-    // question the loop is about to answer for itself — and on a single-slot
-    // local server that round is the learner's first seconds of the turn.
-    // The vault still comes from here (local, fast, listed first); the loop's
-    // own results join the same numbered list mid-answer, so every
+    // there, round by round (server/aiTools.js runNativeAgentTurn). A
+    // pre-answer decision pass would spend a model round, and on a single-slot
+    // local server that is the learner's first seconds. The vault still comes
+    // from here; the loop's results join the same numbered list, so every
     // `[[src:N]]` stays true.
     if (native) {
         const { text, sources } = formatSourceContext(items);
@@ -135,10 +124,9 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     }
 
     // What the model wants looked up, in its own words. Runs even with the
-    // vault empty — a question about the live web has nothing to do with
-    // whether this learner keeps documents. `history` rides along because the
-    // latest question may be a short follow-up ("так уже включён") that only
-    // makes sense against the exchange it belongs to.
+    // vault empty: a web question has nothing to do with whether the learner
+    // keeps documents. `history` rides along because a short follow-up only
+    // makes sense against its exchange.
     const { items: found, context: looked, calls, images = [] } = await runToolRounds({
         question: message,
         tools,
@@ -149,22 +137,17 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     });
     items.push(...found);
 
-    // What a lookup found that is not a CITABLE source — the learner's own
-    // filing. It goes in as plain context: it must reach the answer, and it
-    // must never end up numbered, because an answer signed "Sources: Your
-    // library" cites nothing anyone can go and check.
-    // It is also someone else's text when the course was imported, so it carries
+    // What a lookup found that is not a CITABLE source (the learner's own filing)
+    // goes in as plain context and is never numbered: a "Sources: Your library"
+    // line cites nothing anyone can check. It may be imported text, so it carries
     // the same boundary as a numbered source.
     const looking = looked.length ? `\n\n${looked.join('\n\n')}\n\n${LIBRARY_TEXT_BOUNDARY}` : '';
 
     const { text, sources } = formatSourceContext(items);
-    // A lookup that came back with NOTHING has to reach the answer, or the
-    // turn's two halves contradict each other: the answer confidently states
-    // the thing from memory, and the line underneath it says the web was
-    // searched for exactly that. The model decided it could not be sure — an
-    // empty result is the answer to that, not a reason to forget the doubt.
-    // The old-chats lookup is left out: its own empty result already says what
-    // to do, and "answer from what you know" is wrong for "what did we say".
+    // A lookup that came back with NOTHING must reach the answer, or the answer
+    // states the thing from memory while the line beneath says the web was
+    // searched for it. The old-chats lookup is left out: its own empty result
+    // says what to do.
     const empty = calls.filter(c => !c.failed && c.tool !== 'find_in_chats'
         && (!c.summary || /^(no results|nothing)$/.test(c.summary)));
     const broke = calls.filter(c => c.failed);
@@ -190,23 +173,17 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
 }
 
 /**
- * The lookups a finished reply asked for, run, and the one pass that finishes
- * the answer with them (server/aiTools.js — extractToolTail). Shared by the
- * streaming turn and the plain one: the same per-turn cap, the same dedupe as
- * the pass before the answer, and late sources numbered to CONTINUE the same
- * list, so every `[[src:N]]` the reply already wrote stays true.
+ * The lookups a finished reply asked for, run, and the one pass that finishes the
+ * answer with them (extractToolTail). Shared by the streaming and the plain turn:
+ * same per-turn cap, same dedupe, late sources numbered to CONTINUE the same list.
  *
- * `tail` is the caller's own extractToolTail result — the caller has already
- * taken the request lines off its stored text. `answer(user, history)` writes
- * the continuation and returns its text; the streaming path runs its own tail
- * guard inside, so a continuation that ends by asking for yet another lookup
- * is dropped rather than shown or stored — one continuation per turn, and the
- * prompt says so too.
+ * `tail` is the caller's extractToolTail result, its request lines already off the
+ * stored text. `answer(user, history)` writes the continuation and returns its text;
+ * the streaming path guards its tail, so a continuation asking for yet another
+ * lookup is dropped (one continuation per turn).
  *
- * An abort propagates: the caller's envelope saves the partial the same way it
- * would have without this. Any other failure is logged and the reply stands
- * without its continuation — the same "fewer sources, never a failed answer"
- * rule the lookup loop itself follows.
+ * An abort propagates so the caller saves the partial. Any other failure is logged
+ * and the reply stands without its continuation.
  *
  * @returns {Promise<string>} what the continuation added ('' when it wrote nothing)
  */
@@ -236,15 +213,13 @@ async function runLateLookups({ tail, tools, calls, items, context, message, sys
         resultsBlock = lateResultsBlock({ addedItems: added, lateContext: context, offset, failed })
             + (dropped.length ? `\n\n${picturesLeftOutNote(dropped)}` : '');
     } else {
-        // The turn already spent its allowance. The honest version of that,
-        // not a silent pretend-nothing-was-asked.
+        // Allowance spent: say so, never pretend nothing was asked.
         resultsBlock = 'The reply asked for further lookups, but this turn has already spent its lookup budget, so they were not run. Finish the answer from what you have and say plainly what you could not check.';
     }
 
     const cont = AI_PROMPTS.continue_answer({ resultsBlock });
-    // The model's own partial answer rides as the assistant turn before this
-    // one — "continue from where you stopped" has to have something to
-    // continue from.
+    // The model's partial answer rides as the assistant turn, so "continue" has
+    // something to continue from.
     const contHistory = [...history, { role: 'user', content: message }, { role: 'assistant', content: tail.head }];
     try {
         return await answer(cont.user, contHistory);
@@ -257,16 +232,14 @@ async function runLateLookups({ tail, tools, calls, items, context, message, sys
 
 // Endpoints that refused native tools, for the process lifetime (keyed
 // provider|baseUrl|model). A 4xx blaming the `tools` field is a capability
-// verdict that does not change mid-session; remembering it means the fallback
-// to the text protocol is decided before the turn's first model call instead
-// of costing the learner a failed request on every turn. A restart re-probes,
-// so an endpoint that gained tool support is picked up when the app restarts.
+// verdict, so remembering it decides the text-protocol fallback before the
+// turn's first call. A restart re-probes.
 const nativeToolsRefused = new Set();
 
 /**
  * The assistant's own last few setting changes, newest first, with what each
- * replaced (`chat_messages.settings_before`) — so "undo" is something it can
- * do. A day back at most: a change older than that is not what "undo" means.
+ * replaced (`chat_messages.settings_before`), so "undo" is possible. A day back
+ * at most.
  */
 function recentSettingChanges() {
     // Across every conversation: the settings are the app's, not a thread's.
@@ -287,18 +260,15 @@ function recentSettingChanges() {
 }
 
 /**
- * Everything AI that is running or queued on this machine right now, for the
- * chat prompt (server/chatContext.js turns it into lines). The task registry is
- * the source: every generation registers there — the queue's own tasks, and
- * the self-managed ones (project creation, study-material runs, feed
- * preparation, indexing) as external tasks. Two additions, both tolerant of the
- * shape changing under them:
+ * Everything AI that is running or queued on this machine, for the chat prompt
+ * (server/chatContext.js turns it into lines). The task registry is the source.
+ * Two additions, both tolerant of the shape changing:
  *   - a creation's live run in `activeGenerations`, for an estimate the
- *     registry's mirror does not carry (read only if the run reports one);
- *   - a project flagged `ai_generating` that no task accounts for (a run the
- *     registry lost track of), so "is it still being made" has one answer.
- * `skip(task)` drops the turn's own task — it is running, and not news to it.
- * Never throws: the chat must answer even if this cannot.
+ *     registry's mirror does not carry;
+ *   - a project flagged `ai_generating` that no task accounts for, so "is it
+ *     still being made" has one answer.
+ * `skip(task)` drops the turn's own task. Never throws: the chat must answer
+ * even if this cannot.
  */
 function collectRunningWork(skip = null) {
     try {
@@ -323,22 +293,18 @@ function collectRunningWork(skip = null) {
     }
 }
 
-// The assistant's sampling temperature. Low because it teaches as well as plans:
-// it emits fenced visual specs (p5/vega-lite/mermaid) inline, and a model's spec
-// accuracy degrades sharply with temperature. 0.35 keeps the prose warm while
-// making the machine-readable blocks far more reliable.
+// The assistant's sampling temperature. Low because it emits fenced visual specs
+// (p5/vega-lite/mermaid) inline, and a model's spec accuracy degrades sharply
+// with temperature.
 const CHAT_TEMPERATURE = 0.35;
 
-// One assistant turn as a background task: reads the conversation's history,
-// saves the user turn up-front (so a reload mid-generation already shows the
-// question), streams the model, then persists the assistant turn WITH its
-// reasoning trace. On cancel it persists whatever partial answer/reasoning
-// exists and resolves { cancelled: true } so the queue moves on.
+// One assistant turn as a background task: saves the user turn up-front (so a
+// reload mid-generation shows the question), streams the model, then persists
+// the assistant turn WITH its reasoning trace. On cancel it persists the
+// partial and resolves { cancelled: true } so the queue moves on.
 //
 // `page` is where the learner is standing (server/pageContext.js): its text
-// goes into the prompt and its ids scope the first vault search. With a topic
-// open, that text carries the topic's whole context — which is all the old
-// per-topic tutor had that this did not.
+// goes into the prompt and its ids scope the first vault search.
 async function runChatTurn({ conversationId, message, page = {}, attachments = [], untyped = null, emit: emitFrame, signal, timeZone = undefined }) {
     // Said first, before anything can be slow: a turn that started a new
     // conversation has to tell the device that asked which one it is in.
@@ -497,33 +463,24 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // but bounded — a runaway reasoning loop must not bloat the DB.
     const REASONING_SAVE_CAP = 120000;
 
-    // The assistant row's DB id is returned in the terminal event so the
-    // client can map its provisional message id to the persisted row (visual
-    // repair write-back).
+    // The assistant row's DB id is returned in the terminal event so the client
+    // can map its provisional message id to the persisted row (visual repair
+    // write-back).
     //
-    // A turn that produced NOTHING — not an answer, not a line of reasoning —
-    // did not happen, and its question is taken back out with it. The question
-    // is written up-front on purpose, so that a reload mid-generation already
-    // shows what was asked; the cost of that is an orphan row whenever the turn
-    // then fails, and the client's own rule for the same case has always been
-    // to drop the optimistic bubble, because an unanswered question left on
-    // screen looks asked. It read as a duplicate rather than as an orphan: a
-    // failure hands the text back for a retry, each retry writes another
-    // question row, and the DEVICE THAT RETRIED never saw them (it renders its
-    // own optimistic list) while a second device reading the same conversation
-    // out of the database opened on three identical bubbles and no answer.
+    // A turn that produced NOTHING (no answer, no reasoning) did not happen, and
+    // its question is taken back out. The question is written up-front so a
+    // reload shows it; without this, every failed retry would leave an orphan
+    // question row, and a second device reading the database would see identical
+    // bubbles and no answer.
     //
-    // Citations are resolved HERE, at the moment the answer becomes a stored
-    // message: `[[src:2]]` out, the document it named in. The streamed text
-    // still carries the raw markers (they are written token by token, long
-    // before the turn knows it is finished), so the terminal event hands the
-    // client this resolved text to replace what it rendered — and the client
-    // strips any marker on its own while streaming, so none is ever read.
+    // Citations are resolved HERE, when the answer becomes a stored message. The
+    // streamed text still carries raw markers, so the terminal event hands the
+    // client this resolved text to replace what it rendered. The client strips
+    // markers itself while streaming.
     let finalContent = '';
     // The lookup rows as stored, their positions moved into the stored text.
-    // Handed back on the terminal frame WITH the stored content: a client that
-    // swaps in the resolved answer must swap in positions measured in it too,
-    // or it cuts the text a few characters off where the rows belong.
+    // Handed back on the terminal frame with the stored content: a client that
+    // swaps in the resolved answer needs positions measured in it too.
     let finalActions = null;
     const saveAssistant = () => {
         if (!fullResponse.trim() && !thinkingText.trim()) {
@@ -540,12 +497,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         finalActions = toolCalls.length
             ? storedActions(toolCalls, { raw: fullResponse, stored: finalContent, reasoning: keptReasoning || '' })
             : null;
-        // What the turn DID, stored beside what it said. Same argument the
-        // reasoning column already made: a record that only exists while the
-        // answer streams is a record the learner cannot go back to, and this
-        // one is the app's disclosure of what left the machine.
-        // And what its setting markers are about to replace — read NOW, before
-        // the client applies them at settle, so the next turn can put them back.
+        // The settings its markers are about to replace, read NOW, before the
+        // client applies them at settle, so the next turn can put them back.
         const before = settingsBefore(finalContent, getSetting);
         const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(conversationId, 'assistant', finalContent,
@@ -572,10 +525,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 if (part.type === 'content' && part.content) {
                     chunkText = part.content;
                 } else if (part.type === 'thinking' && part.content) {
-                    // Stream a running reasoning-character count AND the raw delta
-                    // text, so the UI can show both a live "Thinking (N chars)…"
-                    // progress indicator and the actual reasoning content in a
-                    // collapsible panel (not just its length).
+                    // Emit the running reasoning count and the raw delta, for the
+                    // live counter and the collapsible panel.
                     thinkingChars += part.content.length;
                     thinkingText += part.content;
                     emit({ thinking: thinkingChars, thinkingChunk: part.content });
@@ -590,11 +541,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         return { tailLength: ended.tailCalls.length ? ended.tailLength : 0 };
     };
 
-    // One pass over the model's stream. `think` is a parameter because the
-    // pass may run twice: a model that loops in its reasoning (see
-    // reasoningLoopDetected in ai.js) is stopped and asked once more WITHOUT
-    // extended reasoning — the loop lives in the thinking channel, and a
-    // direct answer is what the learner wanted anyway.
+    // `think` is a parameter because the pass may run twice: a model that loops
+    // in its reasoning (reasoningLoopDetected in ai.js) is stopped and asked
+    // once more WITHOUT extended reasoning.
     const attempt = async (think) => {
         // think:true lets a reasoning-capable model (qwen3, deepseek-r1, …) process
         // the injected context and teaching scaffold BEFORE answering, instead of
@@ -618,12 +567,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     let spentBeforeRetry = 0;
     let nativeRefusedNow = false;
     for (;;) try {
-        // Native mode first: the model decides by itself whether to look
-        // things up, round by round, over the wire's own `tool_calls` — no
-        // pre-answer decision pass (the loop answers that question itself for
-        // free), no tail parsing (calls arrive structured, never as prose).
-        // The text protocol below stays: for the Ollama provider, for an
-        // endpoint that refused, and for any turn without tools.
+        // Native mode first: the model decides by itself, round by round, over
+        // the wire's own `tool_calls`. There is no pre-answer decision pass and
+        // no tail parsing. The text protocol below stays for the Ollama
+        // provider, for an endpoint that refused, and for any turn without
+        // tools.
         let nativeHandled = false;
         // Not again after a refusal this turn: a picture retry loops back here.
         if (tryNativeTools && !nativeRefusedNow && ragTools.length) {
@@ -718,9 +666,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                         // parts are ignored — this pass is bounded by design.
                         const guard = createTailGuard({ tools: ragTools, onChunk: t => emit({ chunk: t }) });
                         let text = '';
-                        // Its first words open a new paragraph: a second message
-                        // glued onto the first read as one line ("…for
-                        // files:You're right — here are…"), live and stored.
+                        // Its first words open a new paragraph, live and stored,
+                        // or the two messages read as one line.
                         let opening = true;
                         for await (const part of streamResponse(contUser, system, contHistory, { temperature: CHAT_TEMPERATURE, think: false, signal, images, job: 'conversation', callId: 'assistant.continue' })) {
                             let chunkText = '';

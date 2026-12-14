@@ -1,35 +1,15 @@
-// What a chat turn may go and LOOK UP before it answers.
+// Lookups a chat turn may run before it answers. A short decision pass lists up
+// to three lookups, and runs again after seeing results. The answer is then
+// written once: pages and documents are numbered into the citable block
+// (server/citations.js) and carry `[[src:N]]`; the learner's own filing goes in
+// as plain context, because a citation exists so a claim can be checked.
 //
-// Retrieval fixed in advance (the vault chunks that match the learner's wording,
-// plus one web search on that same wording) cannot follow a question. "Is that
-// still the rule this year, and what changed?" is two searches; "what does my
-// textbook call this, and is there a project of mine on it already?" is a
-// search of a different KIND; and a question that needs nothing at all would
-// still pay for a search engine round trip.
+// Two protocols, one budget (MAX_CALLS_PER_TURN). OpenAI-compatible endpoints use
+// native `tools`/`tool_calls` (`runNativeAgentTurn`). An endpoint that refuses
+// them is remembered and served the text protocol, one line per lookup
+// (`runToolRounds`), as is Ollama. A malformed line is nothing, not an error.
 //
-// So the model asks. Before the answer streams, it gets one short, cheap turn
-// whose entire output is a list of lookups it wants — none, or up to three —
-// and it gets that turn again after seeing what came back, so a result can
-// change the next query. Then the answer is written once, with what it found:
-// a page or a document is numbered into the same citable block the vault
-// already fills (server/citations.js) and carries a `[[src:N]]` marker, while
-// the learner's own filing goes in as plain context, because a citation exists
-// so a claim can be CHECKED somewhere and their own project list is not that.
-//
-// TWO PROTOCOLS, ONE BUDGET. On an OpenAI-compatible endpoint the turn uses
-// native `tools`/`tool_calls` (`runNativeAgentTurn`, up to NATIVE_MAX_ROUNDS).
-// Tool calling is the least uniformly implemented part of that API (it needs a
-// chat template with the right special tokens), so an endpoint that refuses it
-// is remembered and served the TEXT protocol instead (`runToolRounds`: a line
-// per lookup, parsed here), as is Ollama. The text protocol is the same bet as
-// the `[[open:p:n]]`/`[[set:k:v]]`/`[[src:N]]` markers: plain text parses on
-// every endpoint, and a malformed line is nothing rather than an error. Both
-// spend from MAX_CALLS_PER_TURN.
-//
-// WHAT A TOOL MAY BE. Everything here READS. A tool that wrote would be a model
-// changing the learner's library on a misread, and the app's answer to that is
-// that the assistant proposes and the learner presses. What is safe to do
-// unattended is look.
+// Every tool only READS. The assistant proposes and the learner presses.
 
 import { generateResponse, AI_PROMPTS } from './ai.js';
 import { searchWebSources } from './webContext.js';
@@ -45,12 +25,9 @@ import { pastMistakes } from './pastMistakes.js';
 /** Lookups one turn may ask for in a single round. */
 const MAX_CALLS_PER_ROUND = 3;
 /**
- * Lookups one turn may ask for in total, across every round. 12 because the
- * native loop spends its budget in SMALL calls (one query at a time, several
- * rounds) — the text protocol asks one round for three at a time, so 6 covers
- * two rounds; an agentic turn asking 4 sequential questions ("find X, then
- * check Y against Z") would hit 6 and stop mid-thought. Shared by both
- * protocols so a turn costs the same however it is spoken.
+ * Lookups one turn may ask for in total, across every round, shared by both
+ * protocols. The native loop spends it in small calls over several rounds, so
+ * it is higher than one text round's three.
  */
 export const MAX_CALLS_PER_TURN = 12;
 /** How many times the model is asked "anything else?" — 2 means one refinement. */
@@ -58,42 +35,17 @@ const MAX_ROUNDS = 2;
 /** How many saved links one library lookup may add, deduped by address. */
 const MAX_RESOURCE_HITS = 2;
 /**
- * How long the decision pass may take before the turn gives up and answers.
- *
- * Its output is a list of at most three short lines, so this is generous for
- * the work; what it really bounds is WAITING. A local server with one slot
- * puts this question behind whatever background lesson is already generating,
- * and a 60s limit leaves the learner in front of "Thinking..." for a full
- * minute before a turn that then runs no lookups at all.
- *
- * Not much lower either: this is the FIRST call of a turn, so on a cold local
- * endpoint it pays the model load (tens of seconds for a large model) that the
- * answer would have paid anyway. Timing out there saves the learner nothing -
- * the answer pass then waits for the same load - and it silently costs every
- * lookup on the first question after a restart.
+ * How long the decision pass may take before the turn gives up and answers. It
+ * bounds waiting behind a busy local server, but is not low: this is the first
+ * call of a turn, and a cold local endpoint pays the model load here. Timing
+ * out would skip every lookup.
  */
 const DECISION_TIMEOUT_MS = 45000;
 
-/* ── the tools ──────────────────────────────────────────────────────────── */
-
 /**
- * Search the live web.
- *
- * The only tool that sends the learner's words off the machine, which is why it
- * exists behind two gates the others do not have (see webContext.js) and why
- * the query it ran is shown in the conversation as it happens and kept there: a
- * claim you can click is half of it, and watching what gets typed into a search
- * engine on your behalf is the other half.
- */
-/**
- * What a web search says it did, in the three words the answer prompt and the
- * screen both read.
- *
- * Three outcomes, not two: a search that ran and found nothing is a real
- * answer ("no results"), but an engine that REFUSED the request — DuckDuckGo
- * throttles by IP, a 202 with an empty body — is a check that never happened,
- * and the two must not share a word (the gap line in chatTurn.js keys on the
- * exact string "the search failed").
+ * What a web search says it did. A search that found nothing ('no results') and
+ * one the engine refused ('the search failed') must not share a word: the gap
+ * line in chatTurn.js keys on that exact string.
  */
 export function searchSummary(count, failed = false) {
     if (failed) return 'the search failed';
@@ -104,10 +56,10 @@ export function searchSummary(count, failed = false) {
  *  document reader that broke says nothing about what the document holds. */
 export const LOOKUP_FAILED = 'the lookup failed';
 
-/** What the prompt is told about a lookup that threw. It rides in the turn's
- *  context, which reaches every prompt after it — the answer, the
- *  continuation, the native tool result — so none of them can read the
- *  missing result as an empty one. */
+/**
+ * The note a prompt gets about a lookup that threw. It rides in the turn's
+ * context, so no later prompt reads the missing result as empty.
+ */
 function failedLookupNote(call) {
     return `The lookup ${call.tool} “${call.arg}” FAILED — it broke before it could answer, so nothing was checked. This is not an empty result: do not conclude that what it looked for is missing. Say plainly that you could not check it.`;
 }
@@ -118,15 +70,11 @@ const searchWebTool = {
     why: 'facts that change — this year\'s rules, a current version, a price, a date, recent news — or anything you would otherwise have to guess at',
     note: (q) => `Searching the web: “${q}”`,
     async run(query) {
-        // The search itself, its result caps and its own fail-closed reading of
-        // the setting stay in webContext.js — this tool is the model's handle
-        // on it, not a second copy of it.
+        // Result caps and the fail-closed setting check live in webContext.js.
         const { items, failed } = await searchWebSources(query);
         return {
             items,
-            // `summary` is for the model's second round (English, like every
-            // other server-written string); `count` is for the screen, where
-            // the sentence around it is the learner's own language.
+            // `summary` is for the model (English); `count` is for the screen.
             count: items.length,
             summary: searchSummary(items.length, failed),
         };
@@ -134,46 +82,13 @@ const searchWebTool = {
 };
 
 /**
- * Search the learner's OWN library — projects, topics, documents.
+ * The projects a lookup should have found. `searchAll` scores by how much of the
+ * whole query a row matches, so a multi-word query can miss a project that
+ * carries only one of the words. When no project matches, each word is tried
+ * alone and the project hits are merged. Only for projects, and only as a
+ * fallback: widening every search would drown a precise question.
  *
- * The assistant's snapshot is today's cross-project state — it is not, and
- * should not become, a dump of every topic in the library — so without this
- * tool a question about a project the learner is not currently behind on is
- * unanswerable by construction, and "you have no such project" would be a
- * claim about what the assistant cannot SEE.
- *
- * This is the cheapest tool here by a wide margin: a local ranked search over
- * rows already in SQLite, no network and no model. It also returns the ids the
- * assistant's `[[open:p:n]]` marker needs, so "open that topic for me" does not
- * depend on the topic happening to be in today's snapshot.
- *
- * IT IS CONTEXT, NOT A SOURCE. What comes back is the learner's own filing —
- * their project names, their topic titles — and numbering that into the citable
- * list would produce answers signed `Sources: Your library — nothing matches
- * "…"`, which is a citation of the app telling itself something. A citation
- * exists so a claim can be CHECKED somewhere: a web page and a vault document
- * both have somewhere. A list of their own project names does not, and the
- * learner is the authority on it anyway.
- */
-/**
- * The projects a lookup should have found, which is not always what one search
- * returns.
- *
- * `searchAll` scores a row by how much of the QUERY it matches, so a
- * two-word question is answered best by whatever contains both words — and a
- * learner's project rarely does. A course whose title carries "driving" but not
- * "theory" is missed by the query "driving theory" when a saved link's title
- * happens to contain both words, and the assistant then says there is no such
- * project, which is exactly the sentence this tool exists to stop it from
- * saying.
- *
- * So when a multi-word lookup finds no project, each word is tried on its own
- * and the project hits are merged. Deliberately only for PROJECTS, and only as
- * a fallback: widening every search by token would drown a precise question in
- * everything that shares one common word with it.
- *
- * `options` reach each word's search (`{ notes: false }` from the agent's
- * find, so its retries do not search private notes either).
+ * `options` reach each word's search.
  */
 export function projectsFor(query, res, options = {}) {
     if (res.projects.length) return res.projects;
@@ -207,10 +122,8 @@ const findInLibraryTool = {
         for (const d of res.documents) {
             lines.push(`Document "${d.title || 'Untitled'}" in the vault${d.projectName ? ` (project "${d.projectName}")` : ''}${d.snippet ? `: ${d.snippet}` : ''}`);
         }
-        // Saved links come last and sparingly. A project's topics carry dozens
-        // of them and a common word matches the same site several times.
-        // Deduped by address and capped, so the answer to "have I got a project
-        // on this" is not buried under a link list.
+        // Saved links come last, deduped by address and capped, so they do not
+        // bury the answer.
         const seenUrls = new Set();
         for (const r of res.resources) {
             if (r.url && seenUrls.has(r.url)) continue;
@@ -219,9 +132,8 @@ const findInLibraryTool = {
             lines.push(`Saved link "${r.title}"${r.url ? ` (${r.url})` : ''}${r.nodeTitle ? ` on topic "${r.nodeTitle}"` : ''}`);
         }
         if (!lines.length) {
-            // An empty result is a REAL answer, and the only tool result worth
-            // stating as one: it is the difference between "I cannot see
-            // whether you have a project on this" and "you have not got one".
+            // An empty result is a real answer: it separates 'I cannot see'
+            // from 'you have none'.
             return {
                 context: `A search of every project name, topic title, saved link and vault document for "${query}" found NO match. This search covers the whole library, so you may say plainly that there is nothing on this — it is not a gap in what you can see.`,
                 count: 0,
@@ -229,10 +141,9 @@ const findInLibraryTool = {
             };
         }
         return {
-            // The ids are here so the assistant can POINT at a row. Without the
-            // second sentence a model writes "(projectId 2)" into the answer
-            // and invents `[[open:2:root]]` for a project that has no node id
-            // in the list at all.
+            // The ids are for `[[open:...]]` markers only. The second sentence
+            // stops the model writing an id into the answer or inventing a node
+            // id for a project line.
             context: `In the learner's own library, matching "${query}":\n${lines.join('\n')}\n`
                 + 'The ids above are real. Use one ONLY inside an [[open:projectId:nodeId]] marker, never in a sentence the learner reads, and never invent one for a row that does not carry it — a project line has no node id, so it cannot be opened this way.',
             count: lines.length,
@@ -243,8 +154,7 @@ const findInLibraryTool = {
 
 /**
  * One project in depth (server/projectState.js). The row shows the project's
- * NAME rather than whatever the model typed — usually an id, which reads as
- * nothing to the learner watching the row.
+ * name, not the id the model typed.
  */
 const projectStateTool = {
     name: 'project_state',
@@ -270,11 +180,9 @@ const projectStateTool = {
 };
 
 /**
- * Every document in a project or in the whole vault — a LISTING, complete and
- * unranked (server/libraryReads.js). The retrieved excerpts a turn starts with
- * are a relevance-ranked handful of passages, and read as a list they produced
- * "the only file I have access to is one" about a project holding forty. This
- * is the tool that makes a sentence about what exists answerable.
+ * Every document in a project or the whole vault: a complete, unranked listing
+ * (server/libraryReads.js). Retrieved excerpts are a relevance-ranked handful,
+ * never the list.
  */
 const listDocumentsTool = {
     name: 'list_documents',
@@ -289,9 +197,9 @@ const listDocumentsTool = {
 };
 
 /**
- * One document, read in order a window at a time — by its pages for a PDF.
- * What comes back is the learner's own document, so it is a CITABLE source,
- * numbered into the same list the vault's excerpts are and cited the same way.
+ * One document, read a window at a time (by pages for a PDF). It is the
+ * learner's own document, so it is a citable source numbered like vault
+ * excerpts.
  */
 const readDocumentTool = (budget = readBudget()) => ({
     name: 'read_document',
@@ -325,9 +233,8 @@ const readDocumentTool = (budget = readBudget()) => ({
 });
 
 /**
- * One topic's own text: Overview, Material, the lesson written for it, the
- * learner's notes, and the topics under a section. project_state names every topic; this one quotes
- * them, so "what does my course say about X" is not answered from a snippet.
+ * One topic's own text: Overview, Material, lesson, notes, and the topics under a section.
+ * project_state names topics; this quotes them.
  */
 const readTopicTool = (budget = readBudget()) => ({
     name: 'read_topic',
@@ -342,10 +249,8 @@ const readTopicTool = (budget = readBudget()) => ({
 });
 
 /**
- * Exact arithmetic (server/calculator.js). It reads nothing of the learner's
- * and sends nothing anywhere: it is here because a model slips digits, and an
- * answer key it "checked" in its head, or a worked example with a wrong figure
- * in it, is something the learner copies.
+ * Exact arithmetic (server/calculator.js). It reads and sends nothing of the
+ * learner's; a model slips digits and the learner copies the figure.
  */
 const calculateTool = {
     name: 'calculate_exact',
@@ -380,15 +285,11 @@ const pastMistakesTool = {
 };
 
 /**
- * The tools this turn may use.
+ * The tools this turn may use. `web` is the per-turn allowance. `library` is
+ * the assistant's reach into the learner's library; the assistant always asks
+ * for it, and the flag lets a test build a web-only or library-only set.
  *
- * `web` is the per-turn allowance (the setting). `library` is the assistant's
- * reach into the learner's own library — searching it, one project's state,
- * the vault's documents listed and read, a topic's text. The assistant always
- * asks for it; the flag stays so a test can build a web-only or a library-only
- * set.
- *
- * Every read in a turn spends ONE reading allowance (`readBudget`), created
+ * Every read in a turn spends one reading allowance (`readBudget`) created
  * here, so the tools are built per turn.
  */
 export function chatTools({ web = false, library = false } = {}) {
@@ -408,43 +309,31 @@ export function hasDocumentTools(tools = []) {
 }
 
 /**
- * Of everything this turn looked up, what actually LEFT THE MACHINE.
- *
- * The answer's trailer names these and nothing else (server/citations.js), so
- * the test is a single one and it lives here, beside the tool that opens the
- * socket, rather than as a tool name typed out at the call site.
+ * Of everything looked up, what left the machine. The answer's trailer names
+ * these only (server/citations.js); the test lives beside the tool that opens
+ * the socket.
  */
 export function webQueries(calls = []) {
     return calls.filter(c => c.tool === searchWebTool.name).map(c => c.arg);
 }
 
 /**
- * Does this turn carry a live web lookup?
- *
- * The answer prompt has to SAY so (server/ai.js appIdentity): a model that
- * holds the tool and has been told the app does the searching apologises
- * instead of using it, and a model with no tool invents a reason it has no
- * internet. Both are one boolean, and it is read from the turn's own tool list
- * rather than from the setting — the setting, the composer switch and the
- * endpoint's capabilities have all already been folded into that list, and a
- * second reading of any of them is a second chance to disagree with it.
+ * Does this turn carry a live web lookup? The answer prompt must say so
+ * (server/ai.js appIdentity). It is read from the turn's own tool list, which
+ * already folds in the setting, the composer switch and the endpoint's
+ * capabilities; a second reading could disagree.
  */
 export function hasWebTool(tools = []) {
     return tools.some(t => t.name === searchWebTool.name);
 }
 
-/* ── lookups asked for MID-ANSWER ────────────────────────────────────────── */
-//
-// The pass before the answer decides from the QUESTION alone; the model writing
-// the answer is the one that actually finds out what it is missing. So the
-// answer itself gets one escape hatch: it may END with lookup lines, the app
-// runs them, and the model gets exactly one more pass to finish. Bounded —
-// the turn cap shared with the native loop, one continuation, and the lines
-// are the request, never part of the answer the learner keeps.
+// The answer itself may END with lookup lines. The app runs them and gives the
+// model one more pass to finish. Bounded by the shared turn cap and one
+// continuation; the lines are never part of the answer the learner keeps.
 
 /**
- * The instruction that offers the answer pass that hatch. Empty when the turn
- * has no tools — a prompt that offers nothing must not ask for lines.
+ * Offers the answer pass the lookup-lines hatch. Empty when the turn has no
+ * tools.
  */
 export function toolTailRule(tools = []) {
     if (!tools.length) return '';
@@ -465,14 +354,11 @@ function parseCallLine(line, byName) {
 /**
  * Split a finished reply into its answer and a trailing block of lookup lines.
  *
- * The tail is a run of AT LEAST ONE trailing line that each parse as a call for
- * a tool this turn has; the first line that does not parse stops the walk, so a
- * lookup line in the MIDDLE of prose is content and stays. Lines inside an
- * unclosed code fence never count — a code sample that mentions `search_web`
- * is text, and a spec half-delivered into a fence is where an answer often
- * legitimately ends. Deliberately conservative: a miss only means a turn that
- * answers as before, while a false hit would run searches the model never asked
- * for and rewrite an answer it had already finished.
+ * The tail is the run of trailing lines that each parse as a call for a tool
+ * this turn has. The first line that does not parse stops the walk, so a lookup
+ * line mid-prose stays content. Lines inside an unclosed code fence never count.
+ * Deliberately conservative: a miss answers as before, while a false hit would
+ * run searches the model never asked for.
  *
  * @returns {{head: string, calls: {tool: string, arg: string}[]}}
  */
@@ -498,29 +384,23 @@ export function extractToolTail(text, tools = []) {
 }
 
 /**
- * Hold a streaming answer's trailing lines back until they can no longer grow
- * into a lookup request.
+ * Hold a streaming answer's trailing lines back until they can no longer grow into a lookup
+ * request.
  *
- * The tail is only KNOWN to be one when the reply ends, but the learner is
- * reading token by token: emitted tool lines would have to be un-said once the
- * lookups run. So every chunk is screened before it is shown — the last line is
- * held whenever it could still become a call (it starts like a tool name, or
- * could be growing into one), and released the moment its own text rules that
- * out (`couldBecomeCall`) or a following line makes it ordinary prose. At
- * stream end the held block either parses as lookups (the caller runs them and
- * continues from `head`) or is flushed as the content it turned out to be. The
- * cost is a wait only on a line that still looks like a tool call; the benefit
- * is that scaffolding is never on the screen and never in the stored text.
+ * Every chunk is screened: the last line is held while it could still become a call, and
+ * released when its own text rules that out (`couldBecomeCall`) or a following line makes
+ * it prose. At stream end the held block either parses as lookups (the caller runs them and
+ * continues from `head`) or is flushed as content. Scaffolding is never shown and never
+ * stored.
  *
  * @param {{tools: object[], onChunk: (text: string) => void}} opts
  * @returns {{feed(chunk: string): void, end(): {tailCalls: object[], tailLength: number}}}
  */
 export function createTailGuard({ tools = [], onChunk }) {
-    // The same line shape parseCallLine accepts, asked of a line that is still
-    // being written: can ANY continuation of it parse as a call for a tool
-    // this turn has? False is final (no extension rescues it), so the line is
-    // prose and can be shown as it streams. Unsure means true: a held line only
-    // costs latency, a shown request line would have to be un-said.
+    // Can any continuation of this still-streaming line parse as a call for a
+    // tool this turn has? False is final: the line is prose. Unsure means true,
+    // since a held line costs latency but a shown request line would have to be
+    // un-said.
     const couldBecomeCall = (partial) => {
         const rest = partial.trim().replace(/^[-*\d.)\s]*/, '');
         if (!rest) return true;
@@ -563,12 +443,11 @@ export function createTailGuard({ tools = [], onChunk }) {
             buffer += chunk;
             scan();
             // A trailing run of call-shaped lines stays held until a line that
-            // cannot be one follows it — then the run was prose and is released.
+            // cannot be one follows it.
             flush(safeEnd);
-            // A last line that cannot become a request is prose already, and
-            // so is any run of call-shaped lines before it (a tail is the
-            // trailing run, and this line ends it). Only a line that still
-            // could be one waits for its newline.
+            // A last line that cannot become a request is prose, and so is any
+            // call-shaped run before it. Only a line that still could be one
+            // waits for its newline.
             if (!couldBecomeCall(buffer.slice(scanned))) flush(buffer.length);
         },
         end() {
@@ -584,32 +463,21 @@ export function createTailGuard({ tools = [], onChunk }) {
     };
 }
 
-/* ── the loop ───────────────────────────────────────────────────────────── */
-
 /** One line of the model's answer: `tool_name: argument`. */
 const CALL_RE = /^\s*[-*\d.)\s]*([a-z_]+)\s*[:(]\s*(.+?)\s*\)?\s*$/i;
 
 /**
- * Parse the tool pass's output into calls we are willing to make.
- *
- * Deliberately forgiving about SHAPE and merciless about CONTENT: a small model
- * writes `- search_web: ...` or `1. search_web("...")` as often as the bare
- * form, and none of that is worth a failed lookup. But a tool that is not on
- * this turn's list, a name it invented, or an empty argument produces nothing —
- * the same contract as an invented node id.
- */
-/**
  * A query that is the schema's own word rather than the model's question.
- * A model can call search_web with {"query":"placeholder"}, the search runs,
- * and the learner watches a row say the web was searched for "placeholder".
- * Whole-string only — "placeholder text in html" is a question.
+ * Whole-string only: 'placeholder text in html' is a question.
  */
 const PLACEHOLDER_QUERIES = new Set([
     'placeholder', 'query', 'search', 'search query', 'your query', 'your query here', 'query here',
     'string', 'text', 'example', 'test', 'todo', 'none', 'null', 'undefined', 'n/a', 'argument', 'arg', 'input', '',
 ]);
-/** The shortest argument a tool accepts: two characters for a search, whose
- *  one-letter query is noise; fewer where a tool says so (an id). */
+/**
+ * The shortest argument a tool accepts: two characters, fewer where a tool says
+ * so (an id).
+ */
 const argFloor = (tool) => tool?.minArg ?? 2;
 /** The longest argument a tool accepts: a search query is a line, a calculation a few statements. */
 const argCeiling = (tool) => tool?.maxArg ?? 200;
@@ -642,8 +510,8 @@ export function parseToolCalls(text, tools) {
         if (!m) continue;
         const tool = byName.get(m[1].toLowerCase());
         if (!tool) continue;
-        // Quotes around the argument are the model quoting a query, not part of
-        // one; a trailing full stop is prose habit. Both would be searched for.
+        // Quotes around the argument are the model quoting a query; a trailing
+        // full stop is prose habit.
         const arg = m[2].replace(/^["“'`]+|["”'`.]+$/g, '').trim();
         if (arg.length < argFloor(tool) || arg.length > argCeiling(tool) || isPlaceholderArg(tool, arg)) continue;
         if (calls.some(c => c.tool === tool.name && c.arg.toLowerCase() === arg.toLowerCase())) continue;
@@ -657,31 +525,24 @@ export function parseToolCalls(text, tools) {
 const sameCall = (a, b) => a.tool === b.tool && a.arg.toLowerCase() === b.arg.toLowerCase();
 
 /**
- * Run a batch of already-vetted calls against the turn's tools: announce them,
- * run them, fold what came back into the turn's `items`/`context`, mark the
- * call rows done. Shared by the pass before the answer (runToolRounds), the
- * mid-answer continuation (server/chatTurn.js) and the native loop — so the
- * screen, the caps and the dedupe behave identically wherever a lookup runs
- * from.
+ * Run a batch of vetted calls: announce them, run them, fold what came back into the turn's `items`
+ * and `context` (appended to, like `calls`), and mark the rows done. Shared by the pre-answer pass,
+ * the mid-answer continuation and the native loop.
  *
- * The per-call split (`perCall`) is what the native loop needs: each
- * `role:"tool"` result message carries only THAT call's findings, numbered as
- * a contiguous slice of the turn's list — a wire-valid loop hands every
- * `tool_call_id` its own result.
+ * `perCall` gives each call only its own findings, as a contiguous slice of the numbered list, so
+ * each native `tool_call_id` gets its own result.
  *
- * @param {{tool: string, arg: string}[]} wanted calls to run (already capped and deduped)
- * @param {object[]} tools this turn's tools
- * @param {{tool, arg, state, summary?, count?}[]} calls the turn's running record — appended to
- * @param {{title, content, url?}[]} items the turn's citable sources — appended to
- * @param {string[]} context the turn's non-citable context — appended to
+ * `at` is how much reasoning and answer text existed when the lookups were announced. It is stored
+ * on each row so the stream and the stored turn draw them in place (src/utils/turnTimeline.ts); a
+ * row without it is drawn under the reasoning panel.
+ *
+ * @param {{tool: string, arg: string}[]} wanted
+ * @param {object[]} tools
+ * @param {{tool, arg, state, summary?, count?}[]} calls
+ * @param {{title, content, url?}[]} items
+ * @param {string[]} context
  * @param {(frame: {actions: object[]}) => void} [emit]
- * @param {{reasoning: number, content: number}} [at] WHERE in the turn these
- *   lookups happened: how much reasoning and how much answer text the turn had
- *   produced when they were announced. Stored on each row, so the stream and
- *   the stored turn can draw them in their place — inside the reasoning when
- *   the answer had not begun, between its paragraphs when it had
- *   (src/utils/turnTimeline.ts). A row without it is drawn in one block
- *   under the reasoning panel, above the answer.
+ * @param {{reasoning: number, content: number}} [at]
  * @returns {Promise<{added: object[], perCall: {items: object[], context: string[], failed: boolean, summary: string}[]}>}
  */
 export async function runToolCalls({ wanted, tools, calls, items, context, emit, at, images = [] }) {
@@ -689,14 +550,11 @@ export async function runToolCalls({ wanted, tools, calls, items, context, emit,
     const position = at && Number.isFinite(at.reasoning) && Number.isFinite(at.content)
         ? { reasoning: Math.max(0, Math.round(at.reasoning)), content: Math.max(0, Math.round(at.content)) }
         : null;
-    // Every lookup is announced BEFORE it runs and updated when it lands, so
-    // the learner watches it happen rather than reading afterwards that it
-    // did. The whole list goes out each time — six items at most, and the
-    // client then never has to merge anything.
-    // A lookup line a reply repeats runs once: `first[i]` is the earliest
-    // identical call, and only that one gets a row and a run. Each row is kept
-    // by reference, so a repeat can never leave a row spinning that nothing
-    // will ever update.
+    // Every lookup is announced before it runs and updated when it lands; the
+    // whole list goes out each time, so the client never merges. A repeated
+    // lookup line runs once: `first[i]` is the earliest identical call and
+    // alone gets a row and a run. Rows are kept by reference, so none is left
+    // spinning.
     const first = wanted.map(c => wanted.findIndex(d => sameCall(d, c)));
     const rows = wanted.map((c, i) => first[i] === i
         ? { ...c, state: 'running', ...(position ? { at: { ...position } } : {}) }
@@ -717,8 +575,7 @@ export async function runToolCalls({ wanted, tools, calls, items, context, emit,
         if (threw) console.error(`[tools] ${call.tool} failed:`, r.reason?.message);
         call.state = 'done';
         call.summary = threw ? LOOKUP_FAILED : (value?.summary || 'nothing');
-        // On the stored row too, so the screen can draw a failure rather than
-        // a tick: an engine that refused, or a tool that threw.
+        // Stored on the row so the screen can draw a failure.
         if (threw || call.summary === 'the search failed') call.failed = true;
         call.count = Number.isFinite(value?.count) ? value.count : 0;
         // What the tool actually looked at, when the argument is not it (an id).
@@ -763,15 +620,11 @@ export async function runToolCalls({ wanted, tools, calls, items, context, emit,
 }
 
 /**
- * The turn's lookup rows as they are STORED.
- *
- * A row's position (`at`, see runToolCalls) is counted in the text as it
- * streams; the stored answer has its `[[src:N]]` markers resolved out, and the
- * stored reasoning is capped. Each position is moved into the stored text
- * (server/citations.js `resolvedOffset`) and clamped to the reasoning that was
- * kept, so the reopened turn — on this device or another — cuts its text at the
- * same places the live one did. A row with no position is returned as it is and
- * drawn under the reasoning.
+ * The turn's lookup rows as stored. A row's position (`at`) counts streamed
+ * text, but the stored answer has its `[[src:N]]` markers resolved out and the
+ * reasoning capped. So each position is moved into the stored text
+ * (`resolvedOffset`) and clamped to the kept reasoning. A row with no position
+ * is returned as is.
  */
 export function storedActions(calls = [], { raw = '', stored = '', reasoning = '' } = {}) {
     const keptReasoning = String(reasoning ?? '').length;
@@ -789,12 +642,10 @@ export function storedActions(calls = [], { raw = '', stored = '', reasoning = '
 }
 
 /**
- * The prompt block carrying a MID-ANSWER lookup's results to the continuation
- * pass. Sources append to the turn's numbered list (the caller passes the
- * offset); the learner's own filing rides as plain context exactly as it does
- * before the answer; and when nothing usable came back, an engine that
- * REFUSED says so — "no results" for a search that never ran is the lie this
- * whole mechanism exists to prevent.
+ * The prompt block carrying a mid-answer lookup's results to the continuation pass. Sources append
+ * to the turn's numbered list at `offset`; the learner's own filing rides as plain context. When
+ * nothing usable came back, an engine that refused says so: 'no results' for a search that never
+ * ran is a lie.
  *
  * @param {{addedItems?: object[], lateContext?: string[], offset?: number, failed?: boolean}} opts
  * @returns {string}
@@ -835,17 +686,13 @@ export function lateResultsBlock({ addedItems = [], lateContext = [], offset = 0
         : 'The lookups the reply asked for ran and found nothing usable. Say plainly that nothing came back, and answer from what you have.';
 }
 
-/* ── the native agent loop ───────────────────────────────────────────────── */
-
 /** Agentic rounds one native turn may spend before a forced final answer. */
 export const NATIVE_MAX_ROUNDS = 6;
 
 /**
- * The turn's tools as OpenAI function schemas — the wire shape every
- * OpenAI-compatible surface (llama-server --jinja, OpenRouter, vLLM) accepts.
- * The internal descriptors carry `arg` (what a query looks like) and `why`
- * (when the tool exists at all); those become the parameter and function
- * descriptions, because that is all the wire can carry.
+ * The turn's tools as OpenAI function schemas, the wire shape OpenAI-compatible
+ * surfaces accept. `arg` and `why` become the parameter and function
+ * descriptions, which is all the wire can carry.
  */
 export function wireTools(tools = []) {
     return tools.map(t => ({
@@ -853,10 +700,9 @@ export function wireTools(tools = []) {
         function: {
             name: t.name,
             description: (t.why || `Use ${t.name} when the answer needs it.`).trim(),
-            // A tool may name its own fields (read_document's document + pages);
-            // everything else takes one string, called what it IS — a search a
-            // `query`, a listing a `project` — because a model fills a field
-            // named for its meaning more reliably than a generic one.
+            // A tool may name its own fields. Everything else takes one string
+            // named for what it is, since models fill a meaningful name more
+            // reliably.
             parameters: t.params
                 ? { type: 'object', ...t.params, additionalProperties: false }
                 : {
@@ -872,13 +718,9 @@ export function wireTools(tools = []) {
 }
 
 /**
- * A native call's arguments to the query string the internal tools run on.
- * Tolerant about shape, merciless about content — the same rule the text
- * parser lives by, for the same reason: the endpoint is whatever the learner
- * configured, and the measured failure is a model that emits the SHAPE
- * correctly with nothing usable in it. No usable query returns '' and the
- * loop answers that with a recovery note, never with a search for garbage and
- * never with a crash.
+ * A native call's arguments to the query string the tools run on. Tolerant
+ * about shape, strict about content. No usable query returns '' and the loop
+ * answers with a recovery note, never a search for garbage or a crash.
  */
 export function parseToolArgs(raw, tool = null) {
     const s = String(raw ?? '').trim();
@@ -917,12 +759,10 @@ export function parseToolArgs(raw, tool = null) {
 }
 
 /**
- * The system-prompt addition native mode needs over the text protocol's: the
- * model decides by itself when to call, so the prompt must tell it that
- * calling is normal and that small calls across rounds are the intended
- * shape — a model told only "tools exist" calls once or never. The citation
- * rule rides along because tool results arrive as numbered blocks whose
- * numbering continues the prompt's list.
+ * The system-prompt addition native mode needs: the model decides when to call,
+ * so it must be told that calling is normal and that small calls across rounds
+ * are intended. The citation rule rides along because tool results arrive as
+ * numbered blocks continuing the prompt's list.
  */
 export function nativeToolRule(tools = []) {
     if (!tools.length) return '';
@@ -936,12 +776,8 @@ export function nativeToolRule(tools = []) {
 
 /**
  * Did the endpoint refuse native tools? A 4xx whose body blames the `tools`
- * field — OpenRouter 400s with a "tools" message for models that cannot,
- * llama-server without --jinja refuses the request outright. A 5xx is never
- * counted: that is transient, not a capability verdict. The verdict is cached
- * for the process lifetime by the caller — the endpoint does not un-learn it
- * mid-session, and re-probing costs a failed request at the start of every
- * turn.
+ * field. A 5xx is never counted: it is transient, not a capability verdict. The
+ * caller caches the verdict for the process lifetime.
  */
 export function isToolRefusalError(err) {
     const status = err?.httpStatus;
@@ -968,43 +804,32 @@ export function paragraphBreak(sofar, piece) {
 }
 
 /**
- * The native multi-turn loop: the model decides by itself when to look
- * something up, the app executes the calls and hands the results back as
- * `role:"tool"` messages, and the model keeps going until it has an answer it
- * is willing to write. This is the shape the wire defines — assistant message
- * carrying `tool_calls`, one tool message per `tool_call_id` — not a text
- * protocol smuggled through it.
+ * The native multi-turn loop: the model decides when to look something up, the app runs the calls
+ * and returns `role:"tool"` messages, until the model writes an answer.
  *
- * Termination is bounded three ways: a plain answer round ends the loop, the
- * round budget (`NATIVE_MAX_ROUNDS`) forces a tools-free final round, and the
- * call budget (`MAX_CALLS_PER_TURN`, shared with the text protocol) does the
- * same the moment it is spent — the model is TOLD the budget is gone rather
- * than left guessing why the tools vanished.
+ * Bounded three ways: a plain answer ends the loop; `NATIVE_MAX_ROUNDS` forces a tools-free final
+ * round; `MAX_CALLS_PER_TURN` (shared with the text protocol) does the same, and the model is told
+ * the budget is gone.
  *
- * Wire-validity is the whole discipline here: every call the model emitted is
- * echoed verbatim in the assistant message, and every one of their ids gets
- * exactly one `role:"tool"` reply — a malformed one says its arguments did
- * not parse, an unknown name says what the real tools are, a duplicate points
- * at the results already in hand, an over-budget one says the turn is out of
- * room. Strict endpoints refuse the round over a single missing id, so a gap
- * here is not a cosmetic detail.
+ * Wire validity: every emitted call is echoed in the assistant message and every id gets exactly
+ * one `role:"tool"` reply. Malformed, unknown, duplicate and over-budget calls each get an
+ * explanatory one. Strict endpoints refuse the round over a single missing id.
+ *
+ * `spent` counts lookups an earlier, refused attempt of this turn already ran; they are not in
+ * `calls` but still use the turn's one budget.
  *
  * @param {object} opts
- * @param {string} opts.system the turn's system prompt (nativeToolRule is appended here)
- * @param {object[]} opts.history prior conversation turns (already sized)
- * @param {string} opts.message the learner's message
- * @param {object[]} opts.tools this turn's internal tool descriptors
- * @param {object[]} opts.items the turn's citable sources — appended to (shared with the caller)
- * @param {string[]} opts.context the turn's non-citable context — appended to
- * @param {object[]} opts.calls the turn's call record — appended to (drives the chips and the cap)
+ * @param {string} opts.system
+ * @param {object[]} opts.history
+ * @param {string} opts.message
+ * @param {object[]} opts.tools
+ * @param {object[]} opts.items
+ * @param {string[]} opts.context
+ * @param {object[]} opts.calls
  * @param {(messages: object[], withTools: boolean) => AsyncIterable} opts.startRound
- *   one model request: the caller binds streaming, temperature and the abort signal
- * @param {(frame: object) => void} [opts.emit] SSE frames (chips, chunks, thinking)
+ * @param {(frame: object) => void} [opts.emit]
  * @param {AbortSignal} [opts.signal]
- * @param {number} [opts.spent] lookups this turn already ran that are NOT in
- *   `calls` — an attempt the endpoint refused and the turn answered again, whose
- *   record was rolled back so its results could be fetched afresh. They still
- *   count against the cap: a turn has one budget however many times it is sent.
+ * @param {number} [opts.spent]
  * @returns {Promise<{fullText: string, thinkingText: string, thinkingChars: number, calls: object[]}>}
  */
 export async function runNativeAgentTurn({
@@ -1022,15 +847,10 @@ export async function runNativeAgentTurn({
     let thinkingText = '';
     let thinkingChars = 0;
     let budgetTold = false;
-    // Each round is its own message, and the model starts every one afresh —
-    // "Let me search the library again for files:" then, a round later,
-    // "You're right — here are…". Concatenated as they arrived, the two read as
-    // ONE line on the screen, in the stored answer and in a paste, and the same
-    // happened to the reasoning ("…Let me search for it.The learner shared…").
-    // So the first thing a round writes after a round that called tools opens a
-    // new paragraph, in whichever channel it writes (`paragraphBreak`), and it
-    // is EMITTED like any other text: the live screen, the replay a second
-    // device gets and the stored row all carry the same characters.
+    // The model starts every round afresh, so concatenated rounds read as one
+    // line. The first text a round writes after a tool round opens a new
+    // paragraph (`paragraphBreak`), in whichever channel, and is emitted like
+    // other text so the live screen, the replay and the stored row match.
     let afterLookups = { thinking: false, content: false };
     for (let round = 0; round <= NATIVE_MAX_ROUNDS; round++) {
         if (signal?.aborted) break;
@@ -1072,10 +892,8 @@ export async function runNativeAgentTurn({
         // round is over and the next one starts a new paragraph.
         afterLookups = { thinking: true, content: true };
 
-        // Normalise first: every emitted call gets an id (some endpoints
-        // stream none), and the SAME value goes into the assistant message and
-        // the tool result, so id matching never depends on the endpoint having
-        // been generous.
+        // Every emitted call gets an id (some endpoints stream none); the same
+        // value goes into the assistant message and the tool result.
         roundCalls.forEach((rc, i) => { if (!rc.id) rc.id = `call_${round}_${i}`; });
 
         const wanted = [];
@@ -1102,10 +920,9 @@ export async function runNativeAgentTurn({
             wanted.push({ tool: tool.name, arg, id: rc.id });
         }
 
-        // The cap is shared with the text protocol: a round that asks for more
-        // than the turn has left runs only what fits, and the rest are told
-        // why they were not run — never a silent drop, which the model would
-        // read as the search having failed.
+        // The cap is shared with the text protocol. Calls beyond what the turn
+        // has left are told why, never silently dropped, which the model would
+        // read as failure.
         const room = Math.max(0, MAX_CALLS_PER_TURN - spent - calls.length);
         const overrun = wanted.slice(room);
         const runnable = wanted.slice(0, room);
@@ -1119,8 +936,6 @@ export async function runNativeAgentTurn({
             const offset = items.length;
             const { perCall } = await runToolCalls({
                 wanted: runnable, tools, calls, items, context, emit,
-                // Where in the turn this happened: what the learner had been
-                // shown of the reasoning and of the answer when the rows appeared.
                 at: { reasoning: thinkingText.length, content: fullText.length },
                 images: opened,
             });
@@ -1146,8 +961,7 @@ export async function runNativeAgentTurn({
                 },
             })),
             // DeepSeek and Kimi refuse the next round without the thinking that
-            // chose these calls; the transport drops it for every endpoint that
-            // did not ask for it (aiWire.js).
+            // chose these calls; aiWire.js drops it for other endpoints.
             ...(roundThinking.trim() ? { reasoning_content: roundThinking.trim() } : {}),
         });
         for (const rc of roundCalls) {
@@ -1155,10 +969,8 @@ export async function runNativeAgentTurn({
                 ?? 'Nothing usable came back from that lookup. Say plainly that nothing came back, and answer from what you have.';
             msgs.push({ role: 'tool', tool_call_id: rc.id, content: block });
         }
-        // Pictures a tool opened, attached to a message of their own after the
-        // tool results (a tool message carries text only on these endpoints) —
-        // only as many as the request still has room for: every round resends
-        // the whole conversation, pictures included.
+        // Opened pictures go in a message of their own (tool messages carry
+        // text only), as many as still fit: every round resends them.
         if (opened.length) {
             const carried = msgs.reduce((n, m) => n + (Array.isArray(m?.images) ? m.images.length : 0), 0);
             const fit = opened.slice(0, Math.max(0, pictureCap - carried));
@@ -1179,18 +991,12 @@ export async function runNativeAgentTurn({
 /**
  * Let the model look things up, then hand back what it found.
  *
- * Never throws. A dead network, an endpoint that went away mid-decision, a
- * model that answers the tool pass with a paragraph of prose — all of them are
- * a turn with fewer sources, never a failed answer. That is what makes this
- * safe to put in front of every turn: the worst case is an answer without
- * lookups.
+ * Never throws: a dead network, a vanished endpoint or a prose reply to the tool pass gives a turn
+ * with fewer sources, never a failed answer.
  *
- * Two kinds of result come back, and the difference matters at the other end:
- * `items` are CITABLE sources (a web page, a document) that get numbered and
- * can carry a `[[src:N]]` marker, while `context` is everything the model
- * should know but nobody can check by following a link — the learner's own
- * filing. Numbering the second kind would produce answers signed "Sources: Your
- * library".
+ * `items` are citable sources (a web page, a document), numbered and cited with `[[src:N]]`.
+ * `context` is everything else, such as the learner's own filing, which nobody can check by
+ * following a link.
  *
  * @returns {Promise<{items: {title, content, url?}[], context: string[], calls: {tool, arg, summary}[]}>}
  */
@@ -1222,9 +1028,8 @@ export async function runToolRounds({ question, tools = [], pageContext = '', hi
                 decision = await generateResponse(user, system, [], {
                     callId: 'assistant.lookup_decision',
                     temperature: 0.1,
-                    // The decision is a list, not an argument. Reasoning here
-                    // buys nothing and costs the learner the seconds before
-                    // their answer starts.
+                    // The decision is a list; reasoning buys nothing and delays
+                    // the answer.
                     think: false,
                     operation: 'summary',
                     // It reads the conversation: it goes where the
@@ -1235,38 +1040,32 @@ export async function runToolRounds({ question, tools = [], pageContext = '', hi
                 });
             } catch (e) {
                 if (signal?.aborted) break;
-                // An EMPTY reply is not "nothing needed" — it is an endpoint
-                // that could not answer the question, and the two must not look
-                // the same in a log. A reasoning-first model served over the
-                // OpenAI path can spend the whole budget on the reasoning
-                // channel and return empty `content`, which would silently skip
-                // every lookup on a turn that looks completely normal. `ai.js`
-                // asks unattended work for a brief budget and reports an empty
-                // reply as one, so this arrives as an error with its own reason
-                // rather than as an indistinguishable blank.
+                // An empty reply is not 'nothing needed': it is an endpoint that
+                // could not answer, and logs must tell the two apart. A
+                // reasoning-first model can spend its whole budget on reasoning
+                // and return empty content. ai.js reports that as an error with
+                // `emptyReply`.
                 console.error(`[tools] ${e.emptyReply ? 'no decision — ' : 'decision failed: '}${e.message}`);
                 break;
             }
 
             const wanted = parseToolCalls(decision, tools)
                 .slice(0, MAX_CALLS_PER_TURN - calls.length)
-                // A model asked twice in one turn will ask twice for the same
-                // thing; running it again would cost a round trip to learn
-                // nothing and would list the same page as two sources.
+                // A model asked twice will ask for the same thing twice;
+                // rerunning wastes a round trip and lists the page as two
+                // sources.
                 .filter(c => !calls.some(d => sameCall(d, c)));
             if (!wanted.length) break;
 
-            // Before the answer has begun, and before any of its reasoning:
-            // these rows stand at the very top of the turn.
+            // Position 0/0: these rows stand at the very top of the turn.
             await runToolCalls({ wanted, tools, calls, items, context, emit, at: { reasoning: 0, content: 0 }, images });
         }
     } catch (e) {
         // The loop itself broke. Whatever it had already found is still good.
         console.error('[tools] loop failed:', e.message);
     }
-    // Nothing is left mid-flight in the record: a lookup the loop abandoned
-    // (cancelled, or the endpoint went away between deciding and running) is
-    // reported as what it is, never as a row that spins for ever.
+    // Nothing is left mid-flight: an abandoned lookup is reported as stopped,
+    // never as a row that spins forever.
     for (const c of calls) {
         if (c.state !== 'done') { c.state = 'done'; c.summary = c.summary || 'stopped'; }
     }

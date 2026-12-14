@@ -1,32 +1,26 @@
-/* Saved AI connections: every way this library has connected a model, one of
- * them in use.
+/*
+ * Saved AI connections: every way this library has connected a model, one in
+ * use.
  *
- * WHY A KEYRING AND NOT A NEW SOURCE OF TRUTH. Every model call reads the
- * `ai_*` settings rows through `getAISettings()` (server/ai.js), and so do the
- * welcome screen and some fifteen gates that point the app at a stub. Those
- * rows stay the ACTIVE configuration. A row in `ai_connections` is a saved
- * connection; using one writes its fields into the active rows in one
- * transaction, and `reconcile()` makes the keyring follow anything that wrote
- * the active rows directly (the welcome screen, OpenRouter's sign-in, a gate),
- * so the two never disagree about which connection is in use.
+ * The `ai_*` settings rows (read via `getAISettings()`, server/ai.js) stay the
+ * ACTIVE configuration. A row in `ai_connections` is a saved connection; using
+ * one writes its fields into the active rows in one transaction, and
+ * `reconcile()` makes the keyring follow anything that wrote the active rows
+ * directly.
  *
- * ONE IN USE AT A TIME, for everything — lessons, questions, checks, the
- * assistant. A later per-job choice is a settings object per job, not a new
- * transport: `settingsForConnection(id, { model })` builds exactly what
- * `getAISettings()` returns, for any saved connection, and every model call
- * already takes one.
+ * One connection is in use at a time. `settingsForConnection(id, { model })`
+ * builds what `getAISettings()` returns for any saved connection.
  *
  * Keys never leave the server: the list answers whether a key is saved and its
- * last four characters. A key is bound to the ORIGIN it was typed for, as the
- * active row's key is (`apiKeyOriginOf`), so editing an address cannot carry a
- * key to another host.
+ * last four characters. A key is bound to the ORIGIN it was typed for
+ * (`apiKeyOriginOf`), so editing an address cannot carry a key to another host.
  *
- * Keys and sign-ins are not in this table: they are in the credentials file
- * beside the library (server/secrets.js), under the row's random `secret_ref`.
- * The row keeps `key_origin`, the half that is not secret, and a key is used
- * only when the file's copy of the origin agrees with it. A row whose origin
- * names a key the file does not hold `keyMissing`: the library was moved or
- * restored without its credentials, and the connection asks for its key again.
+ * Keys and sign-ins live in the credentials file beside the library
+ * (server/secrets.js) under the row's random `secret_ref`. The row keeps
+ * `key_origin`, and a key is used only when the file's copy of the origin
+ * agrees. A row whose origin names a key the file lacks is `keyMissing`: the
+ * library was moved without its credentials, and the connection asks for its
+ * key again.
  */
 import { createHmac } from 'node:crypto';
 import db from './database.js';
@@ -50,11 +44,9 @@ export const CONNECTION_KINDS = {
     openai: { baseUrl: 'https://api.openai.com/v1', key: 'required', keyUrl: 'https://platform.openai.com/api-keys' },
     gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', key: 'required', keyUrl: 'https://aistudio.google.com/apikey' },
     chatgpt: { baseUrl: 'https://api.openai.com/v1', key: 'none', format: 'chatgpt' },
-    // The labs. `typedModel`: the form
-    // takes the model too, because Z.ai and Qwen document no model list and a
-    // short reply from a named model is then the only proof a key works. A
-    // region is a separate account with its own keys, so each has its own page;
-    // `modelsUrl` is the lab's own page of model names, for whoever has to type one.
+    // The labs. `typedModel`: the form takes the model too, since Z.ai and Qwen
+    // publish no model list and a reply from a named model is the only proof a key
+    // works. Each region is a separate account; `modelsUrl` lists model names.
     deepseek: { baseUrl: 'https://api.deepseek.com/v1', key: 'required', keyUrl: 'https://platform.deepseek.com/api_keys', modelsUrl: 'https://api-docs.deepseek.com/quick_start/pricing' },
     zai: {
         key: 'required', typedModel: true, regions: {
@@ -62,8 +54,7 @@ export const CONNECTION_KINDS = {
             china: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', keyUrl: 'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys', modelsUrl: 'https://docs.bigmodel.cn/cn/guide/start/model-overview' },
         },
     },
-    // Alibaba prefers a host per WORKSPACE; the region hosts below remain
-    // available and need no id typed.
+    // The region hosts need no workspace id typed.
     qwen: {
         key: 'required', typedModel: true, regions: {
             singapore: { baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', keyUrl: 'https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key', modelsUrl: 'https://www.alibabacloud.com/help/en/model-studio/models' },
@@ -146,12 +137,10 @@ export function activeKeyOrigin() {
 }
 
 /**
- * Has this library connected a model at all? Read off what `getAISettings()`
- * returns, env overrides included. A new install's rows say `ollama` with no
- * model only because that is the default, so naming Ollama to the learner, or
- * telling them to choose a model from a server they never picked, describes a
- * choice nobody made. A saved connection in use counts even with no model yet:
- * that one really is "choose a model".
+ * Has this library connected a model at all? Read from `getAISettings()` (env
+ * overrides included). A new install's rows say `ollama` with no model only as
+ * defaults, so naming Ollama to the learner describes a choice nobody made. A
+ * saved connection in use counts even with no model yet.
  */
 export function aiConnected(settings) {
     return !!settings.connectionId || settings.provider === 'openai' || !!settings.model;
@@ -170,8 +159,6 @@ function matches(row, ident) {
 
 const getRow = (id) => (id ? db.prepare('SELECT * FROM ai_connections WHERE id = ?').get(id) : undefined);
 const allRows = () => db.prepare('SELECT * FROM ai_connections ORDER BY id').all();
-
-// ── a connection's credentials, in the file beside the library ────────────
 
 /** The row's key: handed out only when the file's copy of its origin agrees
  *  with the row's. `stored`: the file holds a key for this row at all. */
@@ -221,9 +208,8 @@ function storeKey(row, key, origin) {
         db.prepare("UPDATE ai_connections SET key_origin = '' WHERE id = ?").run(row.id);
         deleteSecrets(...names);
     }
-    // Every key a connection holds is written here, the one in use included
-    // (`reconcile` copies a key saved through /api/ai/key into its row), so
-    // this is the one place a change is logged.
+    // Every key write passes here (`reconcile` copies keys saved via
+    // /api/ai/key), so changes are logged only here.
     logKeyChange({ before, after: key, detail: keyDetail(row) });
 }
 
@@ -284,10 +270,9 @@ export function reconcile() {
     const model = ident.kind === 'ollama' ? (rows.ai_model || '') : (rows.ai_openai_model || '');
     if (model !== row.model) db.prepare('UPDATE ai_connections SET model = ? WHERE id = ?').run(model, row.id);
     if (CONNECTION_KINDS[row.kind]?.key !== 'none') {
-        // Only a key the active rows can vouch for, or none at all, is news.
-        // A key they name and the credentials file lacks is MISSING, not
-        // cleared: copied over, it would turn "needs its key again" into "has
-        // no key" and the connection would stop asking for it.
+        // Only a key the active rows can vouch for, or none, is news. A key the
+        // credentials file lacks is MISSING, not cleared: copying that over
+        // would stop the connection asking for it.
         const active = activeKey();
         if (!active.missing && (active.key || !active.stored)) {
             const key = active.key && active.origin === apiKeyOriginOf(row.base_url) ? active.key : '';
@@ -299,11 +284,11 @@ export function reconcile() {
     return row.id;
 }
 
-/** Write one saved connection into the active rows: from now on it answers.
- *  `keepCurrent` first saves the connection in use's latest model and key into
- *  its row — off when the caller has just changed or removed that row itself,
- *  or the stale rows would be read back over the change (and a removed
- *  connection re-created from them). */
+/**
+ * Make a saved connection the active one. `keepCurrent` first saves the current
+ * connection's model and key into its row; turn it off after changing or
+ * removing that row, or stale rows overwrite the change.
+ */
 export function useConnection(id, { keepCurrent = true } = {}) {
     if (keepCurrent) reconcile();
     const row = getRow(id);
@@ -475,12 +460,9 @@ export function markPlanNoticeSeen(id) {
     db.prepare('UPDATE ai_connections SET plan_notice_seen = 1 WHERE id = ?').run(id);
 }
 
-// ── testing a connection ──────────────────────────────────────────────────
-
 /**
- * Why a test failed, as a reason code the client words in the learner's
- * language, plus what the sentence needs. Pure: the gate walks it through the
- * shapes each provider sends.
+ * Why a test failed, as a reason code the client words, plus what the sentence
+ * needs. Pure.
  */
 export function describeConnectionFailure({ status, body = '', message = '', causeCode = '', name = '' } = {}) {
     const text = `${body} ${message}`;
@@ -490,15 +472,12 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
     }
     if (/subscription_sharing_usage_limit_exceeded|limit for this app is used up/i.test(text)) return { reason: 'plan_limit' };
     if (/subscription_sharing_user_not_eligible|cannot use its plan/i.test(text)) return { reason: 'plan_not_eligible' };
-    // A limit the learner set at the provider is spent: OpenRouter's key,
-    // guardrail or workspace limit (a 403 naming its `limit_source`), OpenAI's project or
-    // organization limit (a 429, typed insufficient_quota), Anthropic's
-    // workspace limit (a 400). Read before "credit" and "key", which would
-    // send the learner to top up or re-paste a key that is fine.
+    // A limit the learner set at the provider is spent (OpenRouter, OpenAI, Anthropic each
+    // phrase it differently). Checked before "credit" and "key", which would send the
+    // learner to fix what is fine.
     if (SPEND_LIMIT_RE.test(text)) return { reason: 'spend_limit' };
-    // The labs' shapes: Z.ai says "no
-    // balance" and "your plan lacks that model" with a 429, Qwen says arrears
-    // with a 400, DeepSeek a missing model with a 400 "Model Not Exist".
+    // Lab shapes: Z.ai 429 (no balance, plan lacks model), Qwen 400 (arrears),
+    // DeepSeek 400 ("Model Not Exist").
     if (status === 402 || /credit balance|billing|out of credits|payment required/i.test(text) || NO_BALANCE_RE.test(text)) return { reason: 'credit' };
     if (status === 401 || status === 403 || /invalid.{0,20}(api.?key|x-api-key)|authentication_error|unauthori[sz]ed|incorrect api key/i.test(text)) return { reason: 'key' };
     if (/model.{0,40}(not.?found|not.?exist|not available)|not_found_error|unknown model|does not yet include access/i.test(text)) return { reason: 'model' };
@@ -590,10 +569,9 @@ export async function modelsForConnection(id) {
 }
 
 /**
- * Which thinking levels the control may offer for one model on one settings
- * object: a list (weakest first), or `null` when the provider publishes none
- * — then the control is not drawn and the automatic level is sent, clamped by
- * the transport where the provider says how.
+ * Which thinking levels the control may offer for one model: a list (weakest
+ * first), or `null` when the provider publishes none; then no control is drawn
+ * and the automatic level is sent.
  */
 export async function effortChoices(settings, model = settings.model) {
     const wire = wireOf(settings);
@@ -615,13 +593,11 @@ export async function effortChoices(settings, model = settings.model) {
 }
 
 /**
- * What the per-job screen shows beside one model: its reasoning levels, its
- * price where the provider publishes one (OpenRouter's catalogue; null
- * elsewhere, never a guess), and, when `pictures` is asked, whether it reads
- * them (`visionAvailability`: yes | listed | no | maybe). Pictures are asked
- * only of the two that publish it, OpenRouter and Ollama, and a probe that
- * FAILED (Ollama stopped, the model not pulled) is 'maybe', never 'no': the
- * screen warns only on a model that said it cannot see.
+ * What the per-job screen shows beside a model: reasoning levels, price where
+ * the provider publishes one (OpenRouter; null elsewhere, never a guess), and
+ * with `pictures`, whether it reads them (`visionAvailability`). Pictures are
+ * asked only of OpenRouter and Ollama, and a FAILED probe is 'maybe', never
+ * 'no': the screen warns only on a model that said it cannot see.
  */
 export async function modelFacts(settings, model = settings.model, { pictures = false } = {}) {
     const wire = wireOf(settings);

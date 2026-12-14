@@ -1,24 +1,20 @@
-/* A ChatGPT plan, spoken behind the OpenAI-compatible wire.
+/*
+ * /* A ChatGPT plan, spoken behind the OpenAI-compatible wire.
  *
- * "Continue with ChatGPT" (server/chatgptAuth.js) gives the app an access
- * token that spends the learner's own ChatGPT plan — but only through the
- * public Responses API, and only on its terms (developers.openai.com/siwc,
- * "Preview limitations"): every request `store: false` and
- * `stream: true`, no `temperature`/`top_p`/`max_output_tokens`, no
+ * "Continue with ChatGPT" (server/chatgptAuth.js) gives an access token that
+ * spends the learner's plan only through the public Responses API, on its terms
+ * (developers.openai.com/siwc, "Preview limitations"): every request `store:
+ * false` and `stream: true`, no `temperature`/`top_p`/`max_output_tokens`, no
  * system-role items (`instructions` and developer messages instead), the
- * history sent whole each time. Like anthropicWire.js this translates at the
- * transport, so the rest of the app keeps its one chat-completions shape.
+ * history sent whole. Like anthropicWire.js this translates at the transport.
  *
- * Native tool calls are refused here with a 400 that names tools: the route
- * wants function tools grouped in namespaces, which is a format of its own,
- * and the assistant already has a proven text protocol it falls back to on
- * exactly that answer (`isToolRefusalError`). One protocol fewer to keep
- * working, at the price of the lookups being the text kind on this connection.
+ * Native tool calls are refused with a 400 that names tools: the route wants
+ * namespaced function tools, a format of its own. The assistant falls back to
+ * its text protocol on exactly that answer (`isToolRefusalError`).
  *
- * A usage limit is NOT retried. OpenAI's guidance is to pause and send the
- * learner to ChatGPT → Settings → Usage; the app's retry layer would otherwise
- * try twice more on a 429 that will not change for hours. So it arrives as a
- * 402 with a sentence saying where the limit is managed.
+ * A usage limit is NOT retried: OpenAI's guidance is to pause and send the
+ * learner to ChatGPT → Settings → Usage, and a 429 will not change for hours.
+ * It arrives as a 402 saying where the limit is managed.
  */
 
 const NO_TOOLS = 'This connection (a ChatGPT plan) does not take native tool calls; the lookups use the text protocol instead.';
@@ -83,12 +79,10 @@ export function toResponsesRequest(body) {
     }
     const req = { model: body.model, input, store: false, stream: true };
     if (instructions.length) req.instructions = instructions.join('\n\n');
-    // The one stored level belongs to whichever connection it was chosen on, and
-    // Settings draws no thinking control for a plan (no list is published), so
-    // a level the Responses API does not name, `max` from a Claude connection,
-    // would be a 400 on every call with nothing on screen to reset it. It is
-    // sent as the nearest one, `high`, so the heaviest work does not fall back
-    // to the API's default.
+    // The stored level belongs to whichever connection it was chosen on, and
+    // Settings draws no thinking control for a plan. A level the Responses API
+    // does not name (`max` from a Claude connection) would be a 400 on every call
+    // with nothing to reset it, so it is sent as the nearest, `high`.
     const asked = body.reasoning?.effort || body.reasoning_effort;
     const effort = asked === 'xhigh' || asked === 'max' ? 'high' : asked;
     if (RESPONSES_EFFORTS.includes(effort)) req.reasoning = { effort };

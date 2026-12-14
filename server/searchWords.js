@@ -1,31 +1,18 @@
-// The words a course's search links put in front of a topic's title.
+// The words a course's search links put in front of a topic's title, so a bare
+// title is not searched worldwide. Written once by the model from the course's
+// name, goal and topic titles; editable by the learner.
 //
-// A topic title is written for its place in ONE course, so "Watch on YouTube"
-// searching it alone searches the whole world: "Alphabet" in a Dutch course
-// finds every language's alphabet, "Ownership" in a Rust course finds property
-// law, "Value and Light" in a drawing course finds anything. Appending the
-// course's NAME was the old answer, and it fails the other way: a name is a
-// sentence ("Нидерландский язык: с нуля до C1", "Learn Linux security from
-// the ground up") that buries the topic. So each course gets a few words of
-// its own, written once by the model from the course's name, goal and topic
-// titles, and editable by the learner:
-//
-//   - NULL means not written yet; '' is an answer ("nothing to add", a course
-//     that mixes unrelated subjects), and is never asked again.
-//   - The learner's own words are stamped 'user' and no sweep touches them.
-//   - Model-written words are cleared when the course's name or goal changes
-//     (`courseRenamed`, from the edit route and the assistant's edits), so
-//     they are written again for what the course now says it is. An answer
-//     that comes back after such a change is dropped: it was written for the
-//     name the call was sent with (`store` compares it).
-//   - FAILURES ARE RECORDED per model (`search_words_tries`, the model in
-//     `search_words_by`), three each, as `regionNaming.js` does: a model that
-//     cannot do the job is not re-asked on every start, and a different model
-//     gets a clean slate.
-//   - Runs on the ONE shared background chain (`enqueueVectorJob`), behind
-//     whatever else a single-slot local model is doing.
-//   - Every answer is MECHANICALLY VALIDATED (`validateSearchWords`, pure,
-//     asserted by `tools/search-words-gates.mjs`).
+//   - NULL means not written yet; '' is an answer (nothing to add) and is not
+//     asked again.
+//   - The learner's words are stamped 'user' and no sweep touches them.
+//   - Model words are cleared when the name or goal changes (`courseRenamed`).
+//     An answer for the old name is dropped (`store` compares).
+//   - Failures are recorded per model (`search_words_tries`,
+//     `search_words_by`), three each, so a model that cannot do the job is not
+//     re-asked on every start.
+//   - Runs on the shared background chain (`enqueueVectorJob`).
+//   - Every answer is validated by `validateSearchWords` (pure;
+//     tools/search-words-gates.mjs).
 //
 // The client half is `buildQuery` in src/utils/searchProviders.ts.
 
@@ -53,9 +40,8 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 const SWEEP_DELAY_MS = 4000;
 
 /**
- * Words that say nothing about a subject: a search finds these anyway. The
- * prompt asks for the titles' language, so the commonest of the app's
- * languages are here too; an answer made ONLY of these is refused.
+ * Words a search finds anyway, including the app's commonest languages. An
+ * answer made only of these is refused.
  */
 const FILLER = new Set([
     'course', 'courses', 'tutorial', 'tutorials', 'lesson', 'lessons', 'video', 'videos',
@@ -67,9 +53,8 @@ const FILLER = new Set([
 ]);
 
 /**
- * A word that makes an answer a refusal ("Not applicable", "No specific
- * subject", "I cannot determine"): a few words with no punctuation pass every
- * other check, and would then go in front of every search in the course.
+ * Words that make an answer a refusal ("Not applicable", "I cannot determine"):
+ * such a few-word answer passes every other check.
  */
 const REFUSAL = new Set([
     'not', 'no', 'cannot', "can't", 'unable', 'unclear', 'unknown', 'sorry', 'applicable', 'determine',
@@ -105,7 +90,6 @@ export function readWordsReply(raw) {
 }
 
 /**
- * Are these usable as a model's search words?
  * @returns {{ok: true, words: string} | {ok: false, reason: string}}
  */
 export function validateSearchWords(raw) {

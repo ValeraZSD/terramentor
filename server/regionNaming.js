@@ -63,11 +63,9 @@ const NAMING_MODEL_SETTING = 'atlas_naming_model';
 export const USER_MODEL = 'user';
 
 /**
- * Which model names regions: the small tasks job's own first model when that
- * job has a list (the call goes there, aiJobs.js), else its own setting, else
- * the chat model; null while that list's connections are all removed. A
- * reasoning-first model tends to spend the timeout
- * deliberating on a four-word answer.
+ * Which model names regions: the small tasks job's first model when it has a
+ * list (aiJobs.js), else its own setting, else the chat model; null when that
+ * list's connections are all removed.
  */
 export function namingModel() {
     let configured = '';
@@ -77,10 +75,9 @@ export function namingModel() {
     try {
         return chainFor('small', { model: configured || null })[0].model;
     } catch (err) {
-        // Every connection in the small tasks' list was removed: each call
-        // would be refused, so nothing names regions until the list is fixed
-        // (and no failure is counted against a model that was never asked).
-        // No model connected at all: the same, until one is.
+        // Every connection in the small tasks' list was removed, or none is
+        // connected: calls would be refused, so nothing names regions and no
+        // failure is counted against a model never asked.
         if (err?.jobRouteGone || err?.noModel) return null;
     }
     return configured || getAISettings().model;
@@ -99,9 +96,8 @@ const GENERIC_NAMES = new Set([
 ]);
 
 /**
- * Not a name at all: words for "nothing here". A model answering
- * `{"name": "undefined"}` clears every other rule, and the member-set cache would
- * keep it on the map permanently.
+ * Words for "nothing here". A model answering `{"name": "undefined"}` passes every
+ * other rule, and the cache would keep it.
  */
 const PLACEHOLDER_NAMES = new Set([
     'undefined', 'null', 'nil', 'none', 'nan', 'n/a', 'na', 'nothing', 'empty',
@@ -109,15 +105,10 @@ const PLACEHOLDER_NAMES = new Set([
     'string', 'todo', 'tbd', 'placeholder', 'error', 'value',
 ]);
 
-// ---- cache ------------------------------------------------------------------
-
 /**
- * A region's identity is its member set alone: not the region index (regions
- * renumber) and not the naming model (see the header; unlike `node_embeddings`,
- * a name from another model is still valid).
- *
- * The `\0` separator is written as the escape, never a literal control byte, which
- * makes grep treat this file as binary.
+ * A region's identity is its member set alone, not its index or the naming model.
+ * The `\0` separator is the escape, never a literal control byte, which makes grep
+ * treat the file as binary.
  */
 export function regionSignature(memberIds) {
     const ids = [...memberIds].map(Number).sort((a, b) => a - b).join(',');
@@ -162,8 +153,8 @@ function knownNamingModels() {
 }
 
 /**
- * Re-key one region's name from the legacy hash, once, on first read. The old row
- * stays (a few hundred bytes) so a downgrade keeps its names.
+ * Re-key a region's legacy-hash name on first read. The old row stays for
+ * downgrades.
  */
 function adoptLegacyName(ids, signature, models) {
     for (const model of models) {
@@ -203,14 +194,10 @@ export function cachedNamesFor(regions) {
 }
 
 /**
- * Re-judge a cached name against the CURRENT rules and evict it if it fails.
- *
- * A named region is never queued again, so without this a validator change would
- * never reach names already cached (the same trap as `feed_items`/`widget_builds`).
- * Evicting puts the region back in the queue; its failure record is cleared too, so
- * the model gets fresh attempts under the new rule.
- *
- * A name the LEARNER typed is never re-judged: `validateUserName` is looser.
+ * Re-judge a cached name against the current rules and evict it if it fails. A named
+ * region is never queued again, so a validator change would otherwise never reach
+ * cached names. Eviction requeues the region and clears its failure record. A name
+ * the learner typed is never re-judged (`validateUserName` is looser).
  */
 function keepCachedName(signature, label) {
     try {
@@ -224,8 +211,6 @@ function keepCachedName(signature, label) {
         return true;
     }
 }
-
-// ---- failures ---------------------------------------------------------------
 
 /**
  * Has this model already had its chances at this region? Per model: some models
@@ -258,8 +243,6 @@ function recordFailure(signature, model, reason) {
 function clearFailure(signature) {
     try { db.prepare('DELETE FROM region_name_failures WHERE signature = ?').run(signature); } catch (_) { }
 }
-
-// ---- the learner's own name -------------------------------------------------
 
 /**
  * A name the learner typed, stored under the same member-set key with
@@ -294,15 +277,10 @@ export function clearRegionName(signature) {
 }
 
 /**
- * Two places on one map may not share a name. Each region is named alone (the key
- * is its own member set), so nothing else prevents a duplicate.
- *
- * Resolved at READ time, independent of sweep order: the LARGEST region keeps the
- * name, the others fall back to their medoid, ties by region index. Case-insensitive
- * EXACT matches only: a near-match rule would also merge genuinely different
- * neighbours ("Japanese Language" / "Japanese Language Learning").
- *
- * Pure, so `tools/atlas-gates.mjs` asserts it.
+ * Two places on one map may not share a name. Resolved at read time, independent of
+ * sweep order: the largest region keeps it, the others fall back to their medoid,
+ * ties by region index. Exact case-insensitive matches only, since a near-match rule
+ * would merge different neighbours. Pure, asserted by `tools/atlas-gates.mjs`.
  */
 export function resolveNameCollisions(names, sizes) {
     const claimants = new Map();
@@ -329,8 +307,6 @@ export function resolveNameCollisions(names, sizes) {
     }
     return out;
 }
-
-// ---- validation -------------------------------------------------------------
 
 /**
  * Is this string usable as the name of a place on the map?
@@ -378,15 +354,10 @@ export function validateName(raw) {
     return { ok: true, label: s };
 }
 
-// ---- naming -----------------------------------------------------------------
-
 /**
- * The language a region should be named in.
- *
- * Members can span projects, so the DOMINANT project's language, as the
- * language object `languageDirective` reads; null (unset or unknown) = follow
- * the material. Only the course language: a region name is a heading in the
- * language the course is written in, so the language a course teaches stays out.
+ * The language a region is named in: the dominant project's course language (as
+ * `languageDirective` reads it); null = follow the material. Never the language a
+ * course teaches.
  */
 function regionLanguage(region) {
     const counts = new Map();
@@ -488,10 +459,8 @@ export function stripJsonName(raw) {
     const keyed = text.match(/"(?:name|label|region)"\s*:\s*"([^"]{1,80})"/);
     if (keyed) return keyed[1];
 
-    // A DECAPITATED object, seen from a hosted model:
-    //     `": "Physics"}`                  (lost `{"name`)
-    //     `name": "Driving Manoeuvres"}`   (lost `{"`)
-    // Anchored on the closing brace so it cannot fire on quoted prose.
+    // An object missing its opening (`": "Physics"}`). Anchored on the closing
+    // brace so it cannot fire on quoted prose.
     if (text.endsWith('}')) {
         const tail = text.match(/:\s*"([^"]{1,80})"\s*,?\s*\}?\s*$/);
         if (tail) return tail[1];
@@ -501,13 +470,10 @@ export function stripJsonName(raw) {
     return text.split('\n')[0];
 }
 
-// ---- the sweep --------------------------------------------------------------
-
 /**
- * Name every region that has no cached name, on the shared background chain.
- *
- * Fire-and-forget: the atlas request has already answered with medoid labels, and
- * the names appear on the NEXT build, so no request waits on model calls.
+ * Name every unnamed region on the shared background chain. Fire-and-forget: the
+ * atlas request already answered with medoid labels; names appear on the next
+ * build.
  */
 export function scheduleRegionNaming(regions, { onNamed = null } = {}) {
     const settings = getAISettings();
@@ -590,26 +556,14 @@ async function runNamingSweep(pending, model, onNamed) {
 
 /**
  * `givenUp` is what Settings → AI & Models reports beside the naming model:
- * regions ON THE MAP that still wear their central topic's title because the
- * naming model ran out of tries. A failure row outlives its region (a region's
- * member set changes as topics are added or a project is deleted, and the old
- * signature's row stays) and outlives a name the learner then gave it, so
- * counting the table would ask the learner to rename regions that no longer
- * exist or that they already named. So it is counted over `drawn`, the
- * signatures of the regions on the last map built (atlas.js
- * `drawnRegionSignatures`), less those with a stored name of any kind: a name
- * the learner gave or a sweep earned after that map was built is on the next
- * one. With no map built since the server started (Settings never builds one)
- * the table cannot tell live regions from gone ones, so `givenUp` is null and
- * Settings says nothing. The list is as old as that map: a project archived or
- * deleted since still counts its regions until the atlas is opened again,
- * which rebuilds it. That errs toward a notice one map late, never a region
- * the learner already named.
- *
- * Only rows the CURRENT naming model used up count, the test `exhausted()`
- * applies: the notice says "could not be named by <model>", and a row
- * another model exhausted is one the current model has not tried yet (its
- * next sweep will, and resets the row on its first failure).
+ * regions ON THE MAP that still wear their medoid title because the naming
+ * model ran out of tries. Counted over `drawn` (signatures of the last map
+ * built, atlas.js `drawnRegionSignatures`), not the failure table, whose rows
+ * outlive their regions and outlive a name the learner later gave. Regions with
+ * a stored name of any kind are excluded. With no map built since startup,
+ * `givenUp` is null. The list is as old as that map.
+ * Only rows the CURRENT naming model exhausted count (as `exhausted()` tests),
+ * since another model's row is one the current model has not tried yet.
  */
 export function regionNameStats(drawn = null) {
     try {

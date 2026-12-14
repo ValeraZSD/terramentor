@@ -1,29 +1,24 @@
-/* Which model does each kind of AI work, and what answers when it fails.
+/*
+ * Which model does each kind of AI work, and what answers when it fails.
  *
- * SIX JOBS, NAMED BY WHAT THE LEARNER SEES. Planning a course and writing its
- * lessons are one job: both are making the course, and a list per half would
- * be one more choice for almost nobody. An operation (`structure`,
- * `verify`, ...) says how hard to think and how long to wait; a JOB says which
- * model. They stay separate so routing a job never changes the wire a call
- * sends: the effort and the timeout still follow the operation.
+ * SIX JOBS, named by what the learner sees. Planning a course and writing its
+ * lessons are one job. An operation (`structure`, `verify`, ...) says how hard
+ * to think and how long to wait; a JOB says which model, so routing a job never
+ * changes the wire a call sends.
  *
- * A JOB'S LIST is its own models, tried in order: the next one only when the
- * one before it failed in a way another model could fix (`fallsOver`). A job
- * with no list uses the main model (the connection in use, `getAISettings()`)
- * and then the `backups` list. A job with a list uses ONLY that list: a
- * learner who sent their questions to the model on this computer has said
- * where that text may go, and the backups must not carry it elsewhere. For
- * the same reason a list whose connections were all removed stops the job
- * with a message instead of handing it to the main model.
+ * A JOB'S LIST is tried in order; the next model only when the previous failed
+ * in a way another model could fix (`fallsOver`). A job with no list uses the
+ * main model (`getAISettings()`) then the `backups`. A job with a list uses
+ * ONLY that list: a learner who sent questions to a local model has said where
+ * that text may go, so backups must not carry it elsewhere. For the same reason
+ * a list whose connections were all removed stops the job with a message
+ * instead of using the main model.
  *
- * NOTHING CHANGES UNTIL A CHOICE IS MADE. With no rows the chain is exactly
- * `[getAISettings()]`, the same object every call read before this file
- * existed, so a library that never opened the per-job screen sends the same
- * bytes to the same place.
+ * With no rows the chain is exactly `[getAISettings()]`.
  *
  * A batch tool's env override (AI_PROVIDER / AI_BASE_URL / AI_MODEL) wins over
  * every list: a sweep pointed at a local engine must never reach the learner's
- * cloud keys through a job's route.
+ * cloud keys.
  */
 import db, { NOW_ISO } from './database.js';
 import { aiEnvOverride, getAISettings, NO_BALANCE_RE, noModelError, nothingConnected, REASONING_EFFORTS, SPEND_LIMIT_RE } from './ai.js';
@@ -71,11 +66,9 @@ let stmts = null;
 const q = () => stmts ||= {
     all: db.prepare('SELECT job, connection_id, model, effort FROM ai_job_routes ORDER BY job, position'),
     conn: db.prepare('SELECT model FROM ai_connections WHERE id = ?'),
-    // A place in a list is the row named by (job, position) (a row from before
-    // uuids existed gets its uuid derived from them, server/syncTables.js; a
-    // new row gets a random one), so a save rewrites each place in place and
-    // keeps its uuid: a delete and re-insert would give every place a new
-    // identity on every save, with nothing changed.
+    // A place is the row named by (job, position): a save rewrites it in place
+    // and keeps its uuid (derived for older rows, server/syncTables.js); delete
+    // and re-insert would renew every identity on every save.
     put: db.prepare(`INSERT INTO ai_job_routes (job, position, connection_id, model, effort) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(job, position) DO UPDATE SET connection_id = excluded.connection_id,
         model = excluded.model, effort = excluded.effort`),
@@ -144,21 +137,18 @@ export function clearJobRoutes() {
     for (const j of [...AI_JOBS, BACKUPS]) timesSet[j] = (timesSet[j] ?? 0) + 1;
 }
 
-// How many times each list was saved. A chain carries the count of the lists
-// it was built from (its job's, and the backups' when it runs on the main
-// model), so a call that started on a list and fails after that list was
-// saved again leaves no note on the new one (a vision call can run for two
-// minutes). A save to some other job's list is no reason to drop the note.
+// Times each list was saved. A chain carries the counts of the lists it was
+// built from, so a call that fails after its list was saved again leaves no
+// note on the new one. A save to another job's list does not drop the note.
 const timesSet = {};
 const listsSetOf = (job, own) => `${timesSet[job] ?? 0}${own ? '' : `/${timesSet[BACKUPS] ?? 0}`}`;
 const stamped = (chain, job, own) => Object.defineProperty(chain, 'listsSet', { value: { job, own, at: listsSetOf(job, own) }, enumerable: false });
 
 /**
  * Remember that `job` moved on from place `index` (0-based) of its list. One
- * row per job, kept until that job's list (or, for a job on the main model,
- * the backups) is set again. `chainSet` is the chain's `listsSet`; the lists
- * it was built from saved since then means the note would be about a list
- * that is gone. Never throws: a note is not worth a failed call.
+ * row per job, kept until that job's list (or the backups, for a job on the
+ * main model) is set again. `chainSet` is the chain's `listsSet`; if its lists
+ * were saved since, the note is dropped. Never throws.
  */
 export function noteFallback(job, index, err, model = '', chainSet = null) {
     try {
@@ -198,14 +188,11 @@ function entrySettings(entry) {
 }
 
 /**
- * The settings objects a call tries, in order. `model` is the caller's own
- * override for this one call (an atlas naming model, a vision model), which
- * applies to the main model the way it always has; a job's own list wins
- * over it, since that is the newer and more specific choice.
+ * The settings objects a call tries, in order. `model` is the caller's override
+ * for this call, applied to the main model; a job's own list wins over it.
  *
- * Throws when the job has a list and every connection on it was removed:
- * the learner kept that work off the main model, and only they can say
- * where it goes now.
+ * Throws when the job has a list and every connection on it was removed: only
+ * the learner can say where that work goes now.
  *
  * An extension has the last word (server/extension.js `modelChain`): it may
  * change the list, or throw.
@@ -221,9 +208,8 @@ export function chainFor(job, options = {}) {
     // It may replace the chain, but a list of the defaults nobody chose (the
     // chain handed back as it came, with nothing connected) has no model to ask.
     if (changed.every((s) => nothingConnected(s))) throw noModelError();
-    // A list of the module's own (chain.map, a frozen constant) carries this
-    // chain's route stamp on a copy, so a fallback is still noted against the
-    // lists that were set (noteFallback).
+    // Copy with the chain's route stamp, so a fallback is still noted
+    // (noteFallback).
     if (changed === chain) return chain;
     return Object.defineProperty([...changed], 'listsSet', { value: chain.listsSet, enumerable: false });
 }
@@ -260,13 +246,11 @@ function chainOf(job, { model = null } = {}, extended = false) {
 }
 
 /**
- * Whether a call for `job` would find a model to ask, read without side
- * effects: the status route asks it on every poll, so it files no connection
- * (`reconcile`) and runs no extension hook. A panel greys its sends on a false,
- * so a false is only what the call would refuse as "no model": AI turned off,
- * or no list of the job's own, no backups and no main model. With an
- * extension deciding the chain, or a list of the job's own, the call speaks
- * for itself.
+ * Whether a call for `job` would find a model to ask, read without side effects
+ * (the status route polls it): it files no connection and runs no extension
+ * hook. A false is only what the call would refuse as "no model". With an
+ * extension deciding the chain, or a list of the job's own, the call speaks for
+ * itself.
  */
 export function jobReady(job) {
     const main = getAISettings();
@@ -304,12 +288,10 @@ const TRANSPORT = /^(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|
 
 /**
  * Whether the next model in the list may take this call over. Yes for what
- * another model could fix: a status the endpoint answered with (busy after the
- * retries, down, out of credit, a refused key, an unknown model), an endpoint
- * that could not be reached, a non-streamed empty reply. Never for a cancel or
- * a timeout (the caller's own deadline, already spent), a reasoning loop, or
- * an error nobody recognises — those are answers about the call, and sending
- * it again elsewhere would spend twice for the same result.
+ * another model could fix: an HTTP error status, an unreachable endpoint, a
+ * non-streamed empty reply. Never for a cancel or timeout (the caller's own
+ * spent deadline), a reasoning loop, or an unrecognised error: sending those
+ * elsewhere spends twice for the same result.
  */
 export function fallsOver(err, signal) {
     if (!err || typeof err !== 'object') return false;
