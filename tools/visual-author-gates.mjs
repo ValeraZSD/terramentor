@@ -417,10 +417,12 @@ check('a label on the dashed normal is reported, with the line',
 check('the same label moved clear of it is not', layoutProblems(scene(label(190, 120, 'θc = 41.8°'))).length === 0);
 check('a subscript in the label is one line, not two labels on top of each other',
     layoutProblems(scene(label(190, 120, 'θ<tspan dy="4">1</tspan><tspan dy="-4"> = 30°</tspan>'))).length === 0);
-check('a label inside a moving group is left to the clock',
-    layoutProblems(scene(`<g>${label(170, 120, 'pulse')}<animateTransform attributeName="transform" type="translate" values="0 0;100 0" dur="4s" repeatCount="indefinite"/></g>`)).length === 0);
-check('a tint under a label is a fill, not a line',
-    layoutProblems(scene(`<rect x="0" y="0" width="360" height="120" fill="#2563eb" fill-opacity="0.18"/>${label(20, 60, 'glass')}`)).length === 0);
+const moving = layoutProblems(scene(`<g>${label(170, 120, 'pulse')}<animateTransform attributeName="transform" type="translate" values="0 0;100 0" dur="4s" repeatCount="indefinite"/></g>${label(170, 160, 'still')}`));
+check('a label inside a moving group is left to the clock, while a still one beside it is read',
+    moving.length === 1 && moving[0].label === 'still', JSON.stringify(moving));
+const tinted = layoutProblems(scene(`<rect x="0" y="0" width="360" height="120" fill="#2563eb" fill-opacity="0.18"/>${label(20, 60, 'glass')}${label(170, 200, 'air')}`));
+check('a tint under a label is a fill, not a line (the normal through "air" still counts)',
+    tinted.length === 1 && tinted[0].label === 'air', JSON.stringify(tinted));
 check('a caption box too small for its words is reported',
     layoutProblems(scene(`<rect x="10" y="200" width="60" height="30" fill="none" stroke="#111111"/>${label(16, 220, 'refracts out')}`)).some(p => /edge of a box/.test(p.message)));
 const fade = (from, to) => `<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;${from};${from + 0.02};${to - 0.02};${to};1" dur="6s" repeatCount="indefinite"/>`;
@@ -430,6 +432,48 @@ const crossfade = layoutProblems(swap([0, 0.55], [0.45, 0.95]));
 check('two captions shown at once in one place do, and say when',
     crossfade.length === 1 && crossfade[0].kind === 'label' && /from about 2\.\d s to 3\.\d s/.test(crossfade[0].when), JSON.stringify(crossfade));
 check('a source that is not a drawing reads as no problems', layoutProblems('not an svg').length === 0 && layoutProblems('').length === 0);
+
+section('…and a drawing it cannot read costs nothing');
+const plain = (body) => `<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+const far = label(250, 200, 'far away');
+let started = Date.now();
+check('a number after Z is skipped, not read forever',
+    layoutProblems(plain(`<path d="M0 0 L10 10 Z 5" stroke="#111111"/>${far}`)).length === 0 && Date.now() - started < 2000);
+check('a path or point list with a missing number touches no label far from it',
+    layoutProblems(plain(`<path d="M10 10 L 20 20 30" stroke="#111111" fill="none"/>${far}`)).length === 0
+    && layoutProblems(plain(`<polyline points="10,10 20,abc 30,30" stroke="#111111" fill="none"/>${far}`)).length === 0);
+check('an unreadable transform touches no label either',
+    layoutProblems(plain(`<line x1="10" y1="10" x2="30" y2="30" stroke="#111111" transform="scale(abc)"/>${far}`)).length === 0);
+started = Date.now();
+let deep = 'threw';
+try { deep = layoutProblems(plain(`${'<g>'.repeat(20000)}${label(170, 120, 'deep')}${'</g>'.repeat(20000)}`)).length; } catch { /* reported below */ }
+check('twenty thousand nested groups neither throw nor stall', deep === 0 && Date.now() - started < 3000, String(deep));
+const curve = layoutProblems(plain(`<path d="M20 200 Q 100 20 180 200" stroke="#111111" fill="none"/>${label(80, 116, 'apex')}`));
+const near = /passes \((\d+), (\d+)\)/.exec(curve[0]?.message || '');
+check('a curve is named where it touches the label, not by its two ends',
+    curve.length === 1 && near && Math.abs(near[1] - 97) < 25 && Math.abs(near[2] - 112) < 15, JSON.stringify(curve));
+const bent = layoutProblems(plain(`<polyline points="20,20 340,20 340,220" stroke="#111111" fill="none"/>${label(330, 120, 'side')}`));
+check('a bent line is named by the piece that touches',
+    bent.length === 1 && /from \(340, 20\) to \(340, 220\)/.test(bent[0].message), JSON.stringify(bent));
+check('an arc with its flags written together is read where it is drawn',
+    layoutProblems(plain(`<path d="M100 100 a50 50 0 01100 0" stroke="#111111" fill="none"/>${label(135, 56, 'top')}`)).length === 1
+    && layoutProblems(plain(`<path d="M100 100 a50 50 0 01100 0" stroke="#111111" fill="none"/>${label(135, 156, 'below')}`)).length === 0);
+const meter = (fill) => plain(`<line x1="40" y1="70" x2="320" y2="70" stroke="#111111" stroke-width="2"/><circle cx="180" cy="70" r="15" fill="${fill}" stroke="#111111"/><text x="180" y="76" font-size="16" text-anchor="middle">A</text>`);
+check('a label on a filled disc painted over its wire (a meter) sits on the disc, not the wire',
+    layoutProblems(meter('#ffffff')).length === 0);
+check('…but an unfilled ring leaves the wire through the label',
+    layoutProblems(meter('none')).length === 1);
+check('a caption on a solid box painted over a guide line is clear of it; under a see-through tint it is not',
+    layoutProblems(plain(`<line x1="20" y1="20" x2="20" y2="220" stroke="#111111"/><rect x="10" y="40" width="120" height="30" fill="#ffffff"/>${label(14, 60, 'on a backing')}`)).length === 0
+    && layoutProblems(plain(`<line x1="20" y1="20" x2="20" y2="220" stroke="#111111"/><rect x="10" y="40" width="120" height="30" fill="#2563eb" fill-opacity="0.2"/>${label(14, 60, 'on a tint')}`)).length === 1);
+check('a solid shape painted BEFORE the line does not hide it',
+    layoutProblems(plain(`<circle cx="180" cy="70" r="15" fill="#ffffff"/><line x1="40" y1="70" x2="320" y2="70" stroke="#111111"/><text x="180" y="76" font-size="16" text-anchor="middle">A</text>`)).length === 1);
+check('a halo drawn under a label (the same words, the same place) is not a second label',
+    layoutProblems(plain(`${label(20, 50, 'hello', ' stroke="#ffffff" stroke-width="3"')}${label(20, 50, 'hello')}`)).length === 0);
+check('a size in em is a share of the size around it',
+    layoutProblems(plain(`<g font-size="10"><line x1="0" y1="45" x2="360" y2="45" stroke="#111111"/><text x="20" y="50" font-size="1.2em">em words</text></g>`)).length === 1);
+check('a size in % is too, not that many units',
+    layoutProblems(plain(`<g font-size="20"><line x1="0" y1="20" x2="360" y2="20" stroke="#111111"/><text x="20" y="60" font-size="80%">small words</text></g>`)).length === 0);
 
 // ai.js opened the scratch database at import; Windows refuses to delete an
 // open file, so close it first and treat a leftover temp dir as cosmetic.

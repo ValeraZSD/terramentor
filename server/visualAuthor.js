@@ -12,7 +12,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
-import { layoutError, layoutProblems } from './svgLayout.js';
+import { drawingCensus, layoutError, layoutProblems } from './svgLayout.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 import { expandDetailsTags } from '../src/utils/details.ts';
 import { expandTimelineTags } from '../src/utils/timeline.ts';
@@ -210,15 +210,21 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         // Words that collide with lines render without an error, so the
         // drawing goes back once with where they collide, the way a reader's
         // "Fix this" note does (server/svgLayout.js). The redraw is kept only
-        // if it collides less; a failed or cancelled redraw keeps the first.
+        // if it collides less AND keeps its words and nearly all its shapes:
+        // deleting the label that collides is not a fix. A failed or cancelled
+        // redraw keeps the first drawing, which is already saved and is what
+        // a cancelled caller finds in the cache.
         const problems = kind === 'animation' ? layoutProblems(spec) : [];
         if (problems.length) {
             drawnBefore += raw.length;
             try {
                 const redrawn = await draw({ readerNote: layoutError(problems), previousSpec: spec, theme });
-                if (redrawn !== null && layoutProblems(redrawn).length < problems.length) {
+                const before = drawingCensus(spec);
+                const after = redrawn === null ? null : drawingCensus(redrawn);
+                if (after && layoutProblems(redrawn).length < problems.length
+                    && after.words >= before.words && after.shapes >= Math.floor(before.shapes * 0.8)) {
+                    save(redrawn);
                     spec = redrawn;
-                    save(spec);
                 }
             } catch (err) {
                 if (!signal?.aborted) console.warn(`Visual author: the layout pass failed, keeping the first drawing: ${err.message}`);

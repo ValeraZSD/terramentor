@@ -1061,6 +1061,16 @@ const WORSENED = brief('a label the redraw makes worse');
 const kept = await authorVisual({ kind: 'animation', brief: WORSENED });
 check('a redraw that collides more is dropped and the first drawing stays',
     drawCalls.length === 2 && kept.spec === COLLIDING && getCachedVisual(visualBriefHash('animation', WORSENED))?.spec === COLLIDING, `${drawCalls.length} calls`);
+// One collision before and one after: not fewer, so the first stays.
+afterLayout = COLLIDING.replace('x="170" y="120"', 'x="172" y="120"');
+const SAME = brief('a redraw that collides just as much');
+const same = await authorVisual({ kind: 'animation', brief: SAME });
+check('a redraw that collides just as much is dropped too', same.spec === COLLIDING && getCachedVisual(visualBriefHash('animation', SAME))?.spec === COLLIDING);
+// No collision left because the label is gone: fewer words is not a fix.
+afterLayout = COLLIDING.replace(/<text[^>]*>[^<]*<\/text>/, '');
+const DROPPED = brief('a redraw that deletes the label');
+const dropped = await authorVisual({ kind: 'animation', brief: DROPPED });
+check('a redraw that clears the collision by deleting the label is dropped', dropped.spec === COLLIDING && getCachedVisual(visualBriefHash('animation', DROPPED))?.spec === COLLIDING);
 mode = 'draw';
 drawCalls.length = 0;
 await authorVisual({ kind: 'animation', brief: brief('a drawing with nothing touching') });

@@ -63,12 +63,25 @@ function decode(s) {
         .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 }
 
-const flat = (n) => [n, ...n.children.flatMap(flat)];
+/** Every node under `root`, in document order (iterative: nesting can be deep). */
+function flat(root) {
+    const out = [];
+    const stack = [root];
+    while (stack.length) {
+        const n = stack.pop();
+        out.push(n);
+        for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i]);
+    }
+    return out;
+}
 const num = (s, d = NaN) => { const v = parseFloat(s); return Number.isFinite(v) ? v : d; };
+const finite = (p) => Number.isFinite(p[0]) && Number.isFinite(p[1]);
+/** Past this many elements a drawing is not judged: real scenes hold a few hundred. */
+const MAX_NODES = 5000;
 
 // ---- style: attributes, inline style and simple class rules -----------------
 
-const INHERITED = new Set(['font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline', 'stroke', 'stroke-width', 'visibility']);
+const INHERITED = new Set(['font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline', 'stroke', 'stroke-width', 'visibility', 'fill', 'fill-opacity']);
 
 function classRules(svg) {
     const rules = new Map();
@@ -77,9 +90,12 @@ function classRules(svg) {
         for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
             const decls = declarations(m[2]);
             for (const sel of m[1].split(',')) {
+                // `.name` / `text.name` are keyed ".name"; a bare type (`text`) by itself.
                 const cls = /^\s*(?:[a-z]+)?\.([\w-]+)\s*$/i.exec(sel);
-                if (!cls) continue;
-                rules.set(cls[1], { ...(rules.get(cls[1]) || {}), ...decls });
+                const type = /^\s*([a-z][\w-]*)\s*$/i.exec(sel);
+                const key = cls ? `.${cls[1]}` : type ? type[1] : null;
+                if (!key) continue;
+                rules.set(key, { ...(rules.get(key) || {}), ...decls });
             }
         }
     }
@@ -95,11 +111,15 @@ function declarations(text) {
     return out;
 }
 
-/** The element's own declared properties: class rules, then attributes, then inline style. */
+/**
+ * The element's own declared properties, in CSS's order: presentation
+ * attributes lose to any style rule (type, then class), and inline style wins.
+ */
 function ownProps(node, rules) {
     const out = {};
-    for (const c of String(node.attrs.class || '').split(/\s+/).filter(Boolean)) Object.assign(out, rules.get(c) || {});
     for (const [k, v] of Object.entries(node.attrs)) if (k !== 'style' && k !== 'class') out[k] = v;
+    Object.assign(out, rules.get(node.name) || {});
+    for (const c of String(node.attrs.class || '').split(/\s+/).filter(Boolean)) Object.assign(out, rules.get(`.${c}`) || {});
     Object.assign(out, declarations(node.attrs.style));
     if (out.font) {
         const size = /([\d.]+)(px)?\s+[^\d]/.exec(out.font);
@@ -131,7 +151,8 @@ const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[
 function parseTransform(text) {
     let m = IDENTITY;
     for (const t of String(text || '').matchAll(/(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g)) {
-        const a = t[2].split(/[\s,]+/).filter(Boolean).map(Number);
+        // parseFloat, so a CSS transform's "20px" or "30deg" reads as its number.
+        const a = t[2].split(/[\s,]+/).filter(Boolean).map(parseFloat);
         let k = IDENTITY;
         if (t[1] === 'matrix' && a.length === 6) k = a;
         else if (t[1] === 'translate') k = [1, 0, 0, 1, a[0] || 0, a[1] || 0];
@@ -276,7 +297,7 @@ function labelsOf(svg, rules) {
         if (!m) continue;
         // Only translations and uniform scales keep a box a box.
         if (Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6 || Math.abs(m[0] - m[3]) > 1e-6 || m[0] <= 0) continue;
-        const size = num(inherited(node, rules, 'font-size'), 16);
+        const size = fontSize(node, rules);
         if (!(size > 0)) continue;
         const bold = /bold|[6-9]00/.test(String(inherited(node, rules, 'font-weight') || ''));
         const anchor = String(inherited(node, rules, 'text-anchor') || 'start');
@@ -311,12 +332,35 @@ function labelsOf(svg, rules) {
             let bottom = line.y + (/[gjpqy,;()[\]{}|]/.test(line.text) ? 0.2 : 0.02) * size + line.down;
             if (/middle|central/.test(baseline)) { top += 0.36 * size; bottom += 0.36 * size; }
             else if (/hanging|text-before-edge/.test(baseline)) { top += 0.72 * size; bottom += 0.72 * size; }
-            const [ax, ay] = apply(m, x0, top);
-            const [bx, by] = apply(m, x0 + w, bottom);
-            out.push({ node, text: line.text, box: [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)] });
+            const a = apply(m, x0, top);
+            const b = apply(m, x0 + w, bottom);
+            if (!finite(a) || !finite(b)) continue;
+            out.push({ node, text: line.text, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] });
         }
     }
     return out;
+}
+
+/**
+ * A text's font size in frame units: a bare number or px as written, em and %
+ * of the parent's size, pt and rem converted; NaN for a unit it cannot read
+ * (vw, a keyword), so the label is skipped rather than guessed.
+ */
+function fontSize(node, rules) {
+    const chain = [];
+    for (let n = node; n && n.name !== '#root'; n = n.parent) {
+        const v = ownProps(n, rules)['font-size'];
+        if (v !== undefined && v !== 'inherit') chain.push(String(v).trim());
+    }
+    let size = 16;
+    for (const v of chain.reverse()) {
+        const m = /^(-?[\d.]+)\s*(px|em|%|pt|rem)?$/i.exec(v);
+        if (!m) return NaN;
+        const n = parseFloat(m[1]);
+        const unit = (m[2] || '').toLowerCase();
+        size = unit === 'em' ? n * size : unit === '%' ? n / 100 * size : unit === 'pt' ? n * 4 / 3 : unit === 'rem' ? n * 16 : n;
+    }
+    return size;
 }
 
 function dyUnits(dy, size) {
@@ -357,9 +401,18 @@ function strokesOf(svg, rules) {
             parts = [Array.from({ length: 49 }, (_, k) => [cx + rx * Math.cos(k * Math.PI / 24), cy + ry * Math.sin(k * Math.PI / 24)])];
         } else parts = pathPolylines(a.d || '');
         const dashed = !!inherited(node, rules, 'stroke-dasharray') && inherited(node, rules, 'stroke-dasharray') !== 'none';
+        // A path with curves or arcs is sampled, so its points are not corners.
+        const curved = node.name === 'path' && /[QqTtCcSsAa]/.test(String(a.d || ''));
         for (const pts of parts) {
-            if (pts.length < 2) continue;
-            out.push({ node, dashed, pts: pts.map(([x, y]) => apply(m, x, y)) });
+            // A point that is not a number (a malformed list, an unreadable
+            // transform) breaks the line there instead of joining across it.
+            let run = [];
+            for (const p of pts.map(([x, y]) => apply(m, x, y))) {
+                if (finite(p)) { run.push(p); continue; }
+                if (run.length > 1) out.push({ node, dashed, curved, pts: run });
+                run = [];
+            }
+            if (run.length > 1) out.push({ node, dashed, curved, pts: run });
         }
     }
     return out;
@@ -372,10 +425,18 @@ function pathPolylines(d) {
     let pts = [];
     let i = 0, cmd = '', x = 0, y = 0, sx = 0, sy = 0, lastCtrl = null;
     const next = () => Number(tokens[i++]);
-    const more = () => i < tokens.length && !/[a-zA-Z]/.test(tokens[i]);
+    // An arc's two flags may be written run together with what follows
+    // ("a50 50 0 01100 0" is flags 0 and 1, then 100 0).
+    const flag = () => {
+        const t = tokens[i];
+        if (typeof t === 'string' && t.length > 1 && /^[01]/.test(t)) { tokens[i] = t.slice(1); return Number(t[0]); }
+        i++;
+        return Number(t);
+    };
     const push = (px, py) => { pts.push([px, py]); x = px; y = py; };
     const flush = () => { if (pts.length > 1) out.push(pts); pts = []; };
     while (i < tokens.length) {
+        const at = i;
         if (/[a-zA-Z]/.test(tokens[i])) cmd = tokens[i++];
         else if (!cmd) { i++; continue; }
         const rel = cmd === cmd.toLowerCase();
@@ -390,7 +451,9 @@ function pathPolylines(d) {
         } else if (C === 'L') { push(next() + ox, next() + oy); lastCtrl = null; }
         else if (C === 'H') { push(next() + ox, y); lastCtrl = null; }
         else if (C === 'V') { push(x, next() + oy); lastCtrl = null; }
-        else if (C === 'Z') { push(sx, sy); flush(); pts = [[sx, sy]]; lastCtrl = null; if (!more()) continue; }
+        // Z takes no numbers: one after it is skipped (by the `!cmd` branch),
+        // never read again as another Z.
+        else if (C === 'Z') { push(sx, sy); flush(); pts = [[sx, sy]]; lastCtrl = null; cmd = ''; }
         else if (C === 'Q' || C === 'T') {
             let cx, cy;
             if (C === 'Q') { cx = next() + ox; cy = next() + oy; }
@@ -415,11 +478,13 @@ function pathPolylines(d) {
             }
             lastCtrl = [c2x, c2y];
         } else if (C === 'A') {
-            const rx = Math.abs(next()), ry = Math.abs(next()), rot = next(), large = next(), sweep = next();
+            const rx = Math.abs(next()), ry = Math.abs(next()), rot = next(), large = flag(), sweep = flag();
             const ex = next() + ox, ey = next() + oy;
             for (const p of arcPoints(x, y, rx, ry, rot, large, sweep, ex, ey)) push(p[0], p[1]);
             lastCtrl = null;
         } else { i++; }
+        // Every pass reads at least one token, so no input can loop forever.
+        if (i === at) i++;
     }
     flush();
     return out;
@@ -456,6 +521,8 @@ function arcPoints(x1, y1, rx, ry, rotDeg, large, sweep, x2, y2) {
 
 /** Does segment (p, q) touch the box [x0, y0, x1, y1]? Liang-Barsky clipping. */
 function segmentHitsBox(p, q, b) {
+    // NaN fails every comparison below, which would read as a hit.
+    if (!finite(p) || !finite(q) || !b.every(Number.isFinite)) return false;
     let t0 = 0, t1 = 1;
     const dx = q[0] - p[0], dy = q[1] - p[1];
     const edges = [[-dx, p[0] - b[0]], [dx, b[2] - p[0]], [-dy, p[1] - b[1]], [dy, b[3] - p[1]]];
@@ -472,7 +539,12 @@ const overlap = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[
 const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
 const r = (v) => Math.round(v);
 
-function describeStroke(s) {
+/**
+ * The stroke in words, at the piece `k` (pts[k] to pts[k + 1]) that touched
+ * the label: a bent line names its touching segment, a curve the point it
+ * passes there, so the drawer moves the label away from where the contact is.
+ */
+function describeStroke(s, k = 0) {
     const [p, q] = [s.pts[0], s.pts[s.pts.length - 1]];
     const closed = Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.5;
     if (s.node.name === 'rect' || closed) {
@@ -480,7 +552,16 @@ function describeStroke(s) {
         const what = s.node.name === 'rect' ? 'the edge of a box' : /circle|ellipse/.test(s.node.name) ? 'the outline of a circle' : 'the outline of a shape';
         return `${what} spanning x ${r(Math.min(...xs))}-${r(Math.max(...xs))}, y ${r(Math.min(...ys))}-${r(Math.max(...ys))}`;
     }
-    return `${s.dashed ? 'a dashed' : 'a'} line from (${r(p[0])}, ${r(p[1])}) to (${r(q[0])}, ${r(q[1])})`;
+    const dashed = s.dashed ? 'a dashed' : 'a';
+    if (s.curved) {
+        const [a, b] = [s.pts[k], s.pts[k + 1] || s.pts[k]];
+        return `${dashed} curve where it passes (${r((a[0] + b[0]) / 2)}, ${r((a[1] + b[1]) / 2)})`;
+    }
+    if (s.pts.length > 2) {
+        const [a, b] = [s.pts[k], s.pts[k + 1]];
+        return `${dashed} line's piece from (${r(a[0])}, ${r(a[1])}) to (${r(b[0])}, ${r(b[1])})`;
+    }
+    return `${dashed} line from (${r(p[0])}, ${r(p[1])}) to (${r(q[0])}, ${r(q[1])})`;
 }
 
 function span(times, hits, loop) {
@@ -495,14 +576,55 @@ function span(times, hits, loop) {
  * An empty list when nothing collides or the source cannot be read.
  */
 export function layoutProblems(source) {
-    let svg;
-    try { svg = parse(String(source || '')); } catch { return []; }
-    if (!svg) return [];
+    // A drawing it cannot read is a drawing with no problems it can name: the
+    // check must never cost the learner a drawing that renders.
+    try { return problemsIn(source); } catch { return []; }
+}
+
+/** At least this opaque, a filled shape hides what is painted under it. */
+const SOLID = 0.9;
+
+/**
+ * Static filled boxes, discs and ovals, each with `holds(box)`: whether the
+ * box lies wholly inside it. Only translations and uniform scales, like labels.
+ */
+function coversOf(svg, rules) {
+    const out = [];
+    for (const node of flat(svg)) {
+        if (!/^(rect|circle|ellipse)$/.test(node.name)) continue;
+        // SVG fills black when nothing says otherwise.
+        const fill = String(inherited(node, rules, 'fill') ?? '#000').trim();
+        if (fill === 'none' || fill === 'transparent') continue;
+        if (num(inherited(node, rules, 'fill-opacity'), 1) < SOLID) continue;
+        const m = staticMatrix(node, rules);
+        if (!m || Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6 || Math.abs(m[0] - m[3]) > 1e-6 || m[0] <= 0) continue;
+        const a = node.attrs;
+        if (node.name === 'rect') {
+            const p = apply(m, num(a.x, 0), num(a.y, 0));
+            const q = apply(m, num(a.x, 0) + num(a.width, 0), num(a.y, 0) + num(a.height, 0));
+            if (!finite(p) || !finite(q)) continue;
+            out.push({ node, holds: (b) => b[0] >= p[0] && b[1] >= p[1] && b[2] <= q[0] && b[3] <= q[1] });
+        } else {
+            const [cx, cy] = apply(m, num(a.cx, 0), num(a.cy, 0));
+            const rx = num(node.name === 'circle' ? a.r : a.rx, 0) * m[0], ry = num(node.name === 'circle' ? a.r : a.ry, 0) * m[0];
+            if (!(rx > 0 && ry > 0) || !Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+            const inside = (x, y) => ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1;
+            out.push({ node, holds: (b) => inside(b[0], b[1]) && inside(b[2], b[1]) && inside(b[0], b[3]) && inside(b[2], b[3]) });
+        }
+    }
+    return out;
+}
+
+function problemsIn(source) {
+    const svg = parse(String(source || ''));
+    if (!svg || flat(svg).length > MAX_NODES) return [];
     const rules = classRules(svg);
     const loop = loopSeconds(svg);
     const times = Array.from({ length: SAMPLES }, (_, i) => (i * loop) / SAMPLES);
     const labels = labelsOf(svg, rules).map(l => ({ ...l, seen: times.map(t => opacityAt(l.node, rules, t, 'fill') > VISIBLE) }));
     const strokes = strokesOf(svg, rules).map(s => ({ ...s, seen: times.map(t => opacityAt(s.node, rules, t, 'stroke') > VISIBLE) }));
+    const order = new Map(flat(svg).map((n, i) => [n, i]));
+    const covers = coversOf(svg, rules).map(c => ({ ...c, solid: times.map(t => opacityAt(c.node, rules, t, 'fill') >= SOLID) }));
     const problems = [];
     for (const l of labels) {
         if (!l.seen.some(Boolean)) continue;
@@ -512,14 +634,19 @@ export function layoutProblems(source) {
             if (crossed.has(s.node)) continue;
             const both = times.map((_, i) => l.seen[i] && s.seen[i]);
             if (!both.some(Boolean)) continue;
-            let hit = false;
-            for (let k = 0; k + 1 < s.pts.length && !hit; k++) hit = segmentHitsBox(s.pts[k], s.pts[k + 1], box);
-            if (!hit) continue;
+            let k = 0;
+            while (k + 1 < s.pts.length && !segmentHitsBox(s.pts[k], s.pts[k + 1], box)) k++;
+            if (k + 1 >= s.pts.length) continue;
+            // A solid shape painted over the line around the whole label (a
+            // meter's disc on its wire, a caption's backing box) hides the
+            // line there: the label sits on the shape, not on the line.
+            if (covers.some(c => order.get(c.node) > order.get(s.node) && c.holds(box) && both.every((on, i) => !on || c.solid[i]))) continue;
             crossed.add(s.node);
             const when = span(times, both, loop);
+            const other = describeStroke(s, k);
             problems.push({
-                kind: 'stroke', label: l.text, other: describeStroke(s), when,
-                message: `The label "${l.text}" (about x ${r(l.box[0])}-${r(l.box[2])}, y ${r(l.box[1])}-${r(l.box[3])}) touches ${describeStroke(s)}, ${when}.`,
+                kind: 'stroke', label: l.text, other, when,
+                message: `The label "${l.text}" (about x ${r(l.box[0])}-${r(l.box[2])}, y ${r(l.box[1])}-${r(l.box[3])}) touches ${other}, ${when}.`,
             });
         }
     }
@@ -527,6 +654,10 @@ export function layoutProblems(source) {
         for (let b = a + 1; b < labels.length; b++) {
             const [la, lb] = [labels[a], labels[b]];
             if (!overlap(la.box, lb.box)) continue;
+            // Two lines of one text set their own spacing; the same words
+            // drawn twice in one place are a halo behind the label, not a clash.
+            if (la.node === lb.node) continue;
+            if (la.text === lb.text && la.box.every((v, i) => Math.abs(v - lb.box[i]) < 2)) continue;
             const both = times.map((_, i) => la.seen[i] && lb.seen[i]);
             if (!both.some(Boolean)) continue;
             const when = span(times, both, loop);
@@ -537,6 +668,32 @@ export function layoutProblems(source) {
         }
     }
     return problems;
+}
+
+const SHAPES = /^(line|polyline|polygon|path|rect|circle|ellipse|text|image|use)$/;
+
+/**
+ * How much a drawing holds: `words` (texts with something in them) and
+ * `shapes` (every drawn element, texts included), outside defs and markers.
+ * A redraw that clears its collisions by dropping words is not a fix.
+ */
+export function drawingCensus(source) {
+    try {
+        const svg = parse(String(source || ''));
+        if (!svg) return { words: 0, shapes: 0 };
+        let words = 0, shapes = 0;
+        for (const n of flat(svg)) {
+            if (!SHAPES.test(n.name)) continue;
+            let hidden = false;
+            for (let p = n.parent; p && !hidden; p = p.parent) hidden = HIDDEN_CONTAINERS.has(p.name);
+            if (hidden) continue;
+            shapes++;
+            if (n.name === 'text' && textOf(n)) words++;
+        }
+        return { words, shapes };
+    } catch {
+        return { words: 0, shapes: 0 };
+    }
 }
 
 /** The fix-pass error for a list of problems (at most `max` of them named). */
