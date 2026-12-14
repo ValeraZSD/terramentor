@@ -75,7 +75,7 @@ let mod;
 try {
     mod = await bundleTs('src/utils/pagePattern.ts', scratch, {
         what: 'page patterns',
-        needs: ['PAGE_PATTERN_IDS', 'PAGE_PATTERNS', 'TILE', 'LANE_VEIL', 'layoutPattern', 'computeLayout', 'patternSvg', 'patternInk', 'svgDataUrl', 'pagePatternImage',
+        needs: ['PAGE_PATTERN_IDS', 'PAGE_PATTERNS', 'TILE', 'LANE_VEIL', 'CANVAS_MUTED', 'layoutPattern', 'computeLayout', 'patternSvg', 'patternInk', 'svgDataUrl', 'pagePatternImage',
             'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'DEFAULT_PATTERN_STRENGTH', 'clampPatternStrength', 'narrowVeil', 'NARROW_VEIL_FLOOR',
             'MIN_PATTERN_SIZE', 'MAX_PATTERN_SIZE', 'PATTERN_SIZE_STEP', 'DEFAULT_PATTERN_SIZE',
             'MIN_PATTERN_SPACING', 'MAX_PATTERN_SPACING', 'PATTERN_SPACING_STEP', 'DEFAULT_PATTERN_SPACING',
@@ -91,7 +91,7 @@ try {
     try { rmSync(scratch, { recursive: true, force: true }); } catch { }
 }
 if (!mod) process.exit(0);
-const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, computeLayout, patternSvg, patternInk, svgDataUrl, pagePatternImage,
+const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, CANVAS_MUTED, layoutPattern, computeLayout, patternSvg, patternInk, svgDataUrl, pagePatternImage,
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_STRENGTH, clampPatternStrength, narrowVeil, NARROW_VEIL_FLOOR,
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
@@ -610,7 +610,15 @@ const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const FIELD_SRC = read('src/components/ui/ColorField.tsx');
 const TINTS = [...(/export const THEME_TINTS = \[([\s\S]*?)\n\];/.exec(FIELD_SRC)?.[1] ?? '').matchAll(/'(#[0-9a-f]{6})'/g)].map((m) => m[1]);
 ok('the tint shortlist is readable from the source', TINTS.length >= 8, `found ${TINTS.length}`);
-const ROLE = { light: { canvas: '100', muted: '500' }, dark: { canvas: '900', muted: '400' } };
+// Muted text on a pattern canvas: dark mode's own shade, light mode's one
+// darker (index.css puts it on the canvas), which has the room dark's has.
+const ROLE = { light: { canvas: '100', muted: '600' }, dark: { canvas: '900', muted: '400' } };
+ok('the veils are worked out for the muted shade the canvas shows', CANVAS_MUTED.light === ROLE.light.muted && CANVAS_MUTED.dark === ROLE.dark.muted,
+    `CANVAS_MUTED ${JSON.stringify(CANVAS_MUTED)}`);
+{
+    const remap = /html:not\(\.dark\)\[data-page-pattern\] \.page-canvas\s*\{\s*--c-slate-500:\s*var\(--c-slate-(\d+)\);\s*\}/.exec(read('src/index.css'))?.[1];
+    ok('css · light mode\'s muted text takes that shade on every pattern canvas, not only the photo\'s', remap === ROLE.light.muted, `remap to ${remap ?? 'nothing'}`);
+}
 
 for (const tint of TINTS) {
     for (const mode of ['light', 'dark']) {
@@ -642,6 +650,39 @@ for (const tint of TINTS) {
         const seen = ratio(mix(page, hexToRgb(faint.ink), faint.opacity), page);
         ok(`${mode} · ${tint} · the faintest strength still draws something`, seen >= 1.02, `${seen.toFixed(3)}:1 against the page`);
     }
+}
+
+// The same Strength shows about alike in light and dark: how far a stroke
+// stands off the page under each veil (its contrast past 1:1), per tint,
+// strength and width. Light mode once showed 2-3% of the drawing on a phone
+// at EVERY strength (white tint, 1.03:1 at 1 and at 10) while dark showed up
+// to 1.40:1: up to 16 times apart. A Strength step also shows more in both.
+{
+    const shows = (mode, tint, s, veil) => {
+        const page = hexToRgb(themeRamp(mode, tint)[ROLE[mode].canvas]);
+        const p = patternInk(mode, tint, s);
+        return ratio(mix(mix(page, hexToRgb(p.ink), p.opacity), page, veil(mode, tint, s)), page) - 1;
+    };
+    const apart = [], flat = [];
+    let worst = 1;
+    for (const tint of TINTS) {
+        for (const [where, veil] of [['narrow', narrowVeil], ['column', laneVeil]]) {
+            for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += PATTERN_STRENGTH_STEP) {
+                const light = shows('light', tint, s, veil), dark = shows('dark', tint, s, veil);
+                const gap = Math.max(light, dark) / Math.min(light, dark);
+                worst = Math.max(worst, gap);
+                // White is the untinted page: there the two match closely.
+                if (gap > (tint === '#ffffff' ? 1.25 : 2.5)) apart.push(`${tint} ${where} ${s}: light ${light.toFixed(3)}, dark ${dark.toFixed(3)}`);
+            }
+            for (const mode of ['light', 'dark']) {
+                const low = shows(mode, tint, MIN_PATTERN_STRENGTH, veil), high = shows(mode, tint, MAX_PATTERN_STRENGTH, veil);
+                if (high < low * 3) flat.push(`${mode} ${tint} ${where}: ${low.toFixed(3)} at the weakest, ${high.toFixed(3)} at the strongest`);
+            }
+        }
+    }
+    ok('a Strength shows about alike in light and dark (within 1.25x on the plain white page, 2.5x in any tint)', apart.length === 0,
+        `${apart.length} apart, first: ${apart.slice(0, 3).join('; ')} (worst ${worst.toFixed(2)}x)`);
+    ok('the strongest Strength shows at least 3 times what the weakest does, in both modes and widths', flat.length === 0, flat.slice(0, 3).join('; '));
 }
 
 // A colour of the learner's own can be far lighter or darker than the page's

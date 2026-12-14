@@ -48,10 +48,10 @@ html.dark {
    reading column so text sits on a page that is almost plain: the column is
    `--lane` either side of the middle (each canvas sets its own), and the veil
    fades out over 8rem past it, leaving the margins the whole drawing.
-   LANE_VEIL in pagePattern.ts is the 0.95 and 0.8 here, and says why they
-   differ. A canvas with no room beside the column (a phone) gets one even,
-   lighter veil instead, so the drawing shows faintly behind the cards and
-   text (`narrowVeil` in pagePattern.ts picks how light). */
+   LANE_VEIL in pagePattern.ts is the 0.8 here, the same in both modes. A
+   canvas with no room beside the column (a phone) gets one even, lighter veil
+   instead, so the drawing shows faintly behind the cards and text
+   (`narrowVeil` in pagePattern.ts picks how light). */
 .page-canvas {
   background-color: rgb(var(--c-slate-100));
 }
@@ -61,8 +61,8 @@ html.dark {
 }
 
 html[data-page-pattern] .page-canvas {
-  --page-veil: rgb(var(--c-slate-100) / var(--page-veil-lane, 0.95));
-  --page-veil-all: rgb(var(--c-slate-100) / var(--page-veil-narrow, 0.95));
+  --page-veil: rgb(var(--c-slate-100) / var(--page-veil-lane, 0.8));
+  --page-veil-all: rgb(var(--c-slate-100) / var(--page-veil-narrow, 0.8));
   /* The two veils as layers, and their sizes (below), named once for this
      rule and the photo's. */
   --page-veil-layers:
@@ -118,10 +118,10 @@ html.dark[data-page-pattern="photo"] .page-canvas {
   --page-photo-veil: rgb(var(--c-slate-900) / var(--page-photo-hide, 0.7));
 }
 
-/* In light mode the canvas's muted text takes the next shade while a photo is
-   behind it (pagePattern.ts `PHOTO_MUTED`): the veils are worked out for that
-   shade, which has the room dark mode's muted text has. */
-html:not(.dark)[data-page-pattern="photo"] .page-canvas {
+/* In light mode the canvas's muted text takes the next shade while a pattern
+   or a photo is behind it (pagePattern.ts `CANVAS_MUTED`): the veils are
+   worked out for that shade, which has the room dark mode's muted text has. */
+html:not(.dark)[data-page-pattern] .page-canvas {
   --c-slate-500: var(--c-slate-600);
 }
 
