@@ -1267,6 +1267,13 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
     ok('a picture already in when its tile mounts is read and seen, with no load event',
         tiles().every(b => !b.querySelector('img').classList.contains('opacity-0') && b.getAttribute('data-fit') === 'cover'),
         tiles().map(b => `${b.getAttribute('data-fit')} ${b.querySelector('img').className}`).join(' | '));
+    // One already broken when its tile mounts: complete, with no size, and no error event to come.
+    Object.defineProperty(imgProto, 'naturalWidth', { get: () => 0, configurable: true });
+    Object.defineProperty(imgProto, 'naturalHeight', { get: () => 0, configurable: true });
+    await mount([shaped(77, 1600, 1200), shaped(78, 1600, 1200)]);
+    ok('a picture already broken when its tile mounts does not stay unseen, with no error event',
+        tiles().every(b => !b.querySelector('img').classList.contains('opacity-0')),
+        tiles().map(b => b.querySelector('img').className).join(' | '));
     for (const [k, d] of Object.entries(realDesc)) {
         if (d) Object.defineProperty(imgProto, k, d); else delete imgProto[k];
     }

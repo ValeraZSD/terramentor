@@ -112,8 +112,9 @@ function AlbumTile({ picture: a, wide, rest, onOpen }: { picture: ChatAttachment
                 loading="lazy"
                 width={a.width ?? undefined}
                 height={a.height ?? undefined}
-                // A picture already complete when the tile mounts is read at once, without waiting on its load event.
-                ref={img => { if (edges === undefined && img?.complete && img.naturalWidth) setEdges(readEdges(img, shape)); }}
+                // A picture already complete when the tile mounts is read at once, without waiting on its
+                // load event; one already broken (complete, no size) is shown as onError would.
+                ref={img => { if (edges === undefined && img?.complete) setEdges(img.naturalWidth ? readEdges(img, shape) : null); }}
                 onLoad={e => setEdges(readEdges(e.currentTarget, shape))}
                 onError={() => setEdges(null)}
                 className={cx('block w-full h-full', fit === 'cover' ? 'object-cover' : 'object-contain', edges === undefined && 'opacity-0')}
