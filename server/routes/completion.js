@@ -23,9 +23,8 @@ app.get('/api/projects/:projectId/completion', (req, res) => {
     }
 });
 
-// "I have seen this." Stops the summary opening itself again — and nothing
-// else: the project's status is changed through the ordinary PUT, because
-// moving a project to Completed is a decision and closing a dialog is not.
+// "I have seen this." Stops the summary opening itself again and nothing else:
+// moving a project to Completed is a decision, closing a dialog is not.
 app.post('/api/projects/:projectId/completion/seen', (req, res) => {
     const { projectId } = req.params;
     if (!requireProject(req, res)) return;

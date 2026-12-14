@@ -84,11 +84,10 @@ app.post('/api/agent/claims', (req, res) => {
     }
 });
 
-// A mastery check and a card review drawn in the host's own window, or a
-// check asked as one form (server/agentSittings.js). The token names a
-// sitting; it reaches the view in a tool result's `_meta` (a form round in
-// its `requestState`) and comes back on every call. Keys and answers never
-// leave here before the check is submitted.
+// A mastery check and a card review drawn in the host's window, or a check
+// asked as one form (server/agentSittings.js). The token names a sitting and
+// comes back on every call. Keys and answers never leave here before the check
+// is submitted.
 function sitting(res, run) {
     Promise.resolve()
         .then(run)

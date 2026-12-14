@@ -50,12 +50,10 @@ app.post('/api/page-photo', handleUpload, wrap(async (req, res) => {
     }
 }));
 
-// A look drawn for a width, a mode and an ink. The URL names all of it, and
-// `v` the drawing's version (pagePhoto.js LOOKS_VERSION), which the server
-// does not read: a tab still asking for an older `v` is given the drawing of
-// now, and asks for the new address once it reloads. So the answer for an
-// address does not change: a year in the browser's cache, `private` because
-// it is the learner's own photo behind the password gate.
+// A look drawn for a width, mode and ink, all named in the URL. `v` is the
+// drawing's version (pagePhoto.js LOOKS_VERSION) and the server ignores it: an
+// older `v` gets the current drawing. Cached a year, `private`: the learner's
+// photo behind the password gate.
 app.get('/api/page-photo/:id/:look', wrap(async (req, res) => {
     const { w, dark, ink, page } = req.query;
     const request = renderRequest({ id: req.params.id, look: req.params.look, w, dark, ink, page });
@@ -77,9 +75,8 @@ app.get('/api/page-photo/:id/:look', wrap(async (req, res) => {
     });
 }));
 
-// Remove: the photo and its renders leave the disk. The setting that named it
-// is the client's to write first (it goes back to no pattern, or to another
-// one); a photo the setting still names stays, and `removed` is false.
+// Removes the photo and its renders. The client updates the setting first; a
+// photo it still names stays and `removed` is false.
 app.delete('/api/page-photo/:id', wrap(async (req, res) => {
     if (!PHOTO_ID_RE.test(req.params.id)) return res.status(400).json(keyed('No such photo'));
     // Anything else not in use goes with it (an upload the setting never named).

@@ -17,27 +17,23 @@ import { k, keyed } from '../clientError.js';
 
 const app = routeTable('auth');
 
-// --- Single-user auth gate ---------------------------------------------------
 // Public auth endpoints are registered BEFORE requireAuth so they stay reachable
-// while the app is locked. Everything mounted after requireAuth is protected
-// (no-op when no password is configured — see server/auth.js).
+// while the app is locked.
 
-// Unauthenticated-safe: tells the client whether a gate exists and whether this
-// caller is already past it, so the UI can decide to show the login screen.
+// Safe without auth: says whether a gate exists and whether the caller is past
+// it.
 app.get('/api/auth/status', async (req, res) => {
     // An extension that signs people in itself answers for them (server/extension.js `authenticate`).
     const ext = extensionAuth(req);
     if (ext) return res.json({ ...ext.fields, enabled: true, authenticated: ext.signedIn });
     const enabled = isAuthEnabled();
-    // Another machine reaching an app with no password meets a gate too: the
-    // screen it is shown says how to connect it (server/devices.js), with the
-    // code from the server's log kept for a server nobody can sit at.
-    // `enabled` is true for it because, for that device, the app IS locked.
+    // No password but another machine: it meets a gate whose screen says how to
+    // connect (server/devices.js).
+    // `enabled` is true because the app is locked for that device.
     if (remoteSetupRequired(req)) {
-        // A browser on this computer that the app did not open (another
-        // account's, or the owner's own other browser) is shown how to get in:
-        // the window from the app's icon, or a password. Not the setup code,
-        // whose log belongs to the account that started the app.
+        // A browser on this computer that the app did not open is shown how to
+        // get in (the app icon's window, or a password), not the setup code,
+        // whose log belongs to the starting account.
         if (launchRequired(req)) return res.json({ enabled: true, authenticated: false, setupRequired: true, launchRequired: true });
         announceSetupCode();
         return res.json({ enabled: true, authenticated: false, setupRequired: true, tailscale: await tailscaleHint(req) });
@@ -48,16 +44,11 @@ app.get('/api/auth/status', async (req, res) => {
     // The status is the first request a page makes, so a session in use is
     // renewed here as well as behind the gate.
     if (enabled && authenticated) renewSessionCookie(req, res);
-    // `exposed`: no password, and the app is set up to be reachable from
-    // other machines (auth.js exposedWithoutPassword). The page says so until
-    // a password is set.
-    // `elsewhere`: no password, and this request is not from the computer (a
-    // connected phone, the owner's Tailscale). The first password is set on
-    // the computer (a phone that set it would make itself the owner and sign
-    // the computer out), so its settings say where instead of offering a form.
-    // Any request from another machine counts (a stranger let in under
-    // AUTH_ALLOW_OPEN_REMOTE too), and the code is announced now so the log
-    // holds it by the time the form points there.
+    // `exposed`: no password, and the app is reachable from other machines.
+    // `elsewhere`: no password, and the request is not from the computer. The
+    // first password is set on the computer (a phone setting it would become
+    // owner and sign the computer out), so settings point there.
+    // The setup code is announced now so the log holds it.
     const elsewhere = !enabled && !isLocalRequest(req);
     if (elsewhere) announceSetupCode();
     res.json({
@@ -87,20 +78,18 @@ async function tailscaleHint(req) {
     return claim.login.toLowerCase() !== owner.toLowerCase() ? 'other-account' : undefined;
 }
 
-// The app window's way in on a computer several accounts share: the desktop
-// launcher opens it here with a one-time proof that it can read the library's
-// key, and it leaves with a cookie (server/auth.js `handleLaunch`). A request
-// the extension refused is turned away before the proof is read or spent.
+// Desktop launcher entry on a shared computer: a one-time proof, then a cookie
+// (server/auth.js `handleLaunch`). A request the extension refused is turned
+// away before the proof is spent.
 app.get('/api/auth/launch', (req, res) => {
     if (extensionRefused(req, res)) return;
     handleLaunch(req, res);
 });
 
 /**
- * A request an extension's `authenticate` hook refused (server/extension.js) is
- * refused here too, answered as the gate answers it, and true. Its verdict is
- * final on these public routes as everywhere: no device key, first password or
- * ended sessions for a request it turned away. Signing out stays open.
+ * True, after answering as the gate does, when an extension's `authenticate`
+ * hook refused the request (server/extension.js). Its verdict is final on these
+ * public routes. Signing out stays open.
  */
 function extensionRefused(req, res) {
     const ext = extensionAuth(req);
@@ -109,9 +98,8 @@ function extensionRefused(req, res) {
     return true;
 }
 
-// A device that scanned the QR code in Settings (server/devices.js). The code
-// is one-time and ten minutes long; a wrong one costs a login attempt, so it
-// shares the password's throttle.
+// QR pairing (server/devices.js): the code is one-time and ten minutes long;
+// wrong codes share the password throttle.
 app.post('/api/auth/pair', (req, res) => {
     // Before the code is looked at, so a refused request does not spend it.
     if (extensionRefused(req, res)) return;
@@ -145,15 +133,12 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 /**
- * Sign out everywhere: every password session ends (a new signing secret, every
- * session record gone) and every connected device is removed, without changing
- * the password. The browser that asked is signed back in with a fresh session,
- * and a connected device that asked keeps its own key. The API key is a
- * separate credential with its own Regenerate and Delete, and is left alone.
+ * Sign out everywhere: ends every password session and removes every connected
+ * device, without changing the password. The requesting browser gets a fresh
+ * session; a requesting device keeps its key. The API key is left alone.
  *
- * With a password set it takes the password again, through the login throttle:
- * being signed in is not knowing it. With none, only this computer may end the
- * connected devices.
+ * With a password set it asks for it again through the login throttle (being
+ * signed in is not knowing it). With none, only this computer may end devices.
  */
 app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
     if (extensionRefused(req, res)) return;
@@ -173,12 +158,9 @@ app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
     res.json({ ok: true });
 }));
 
-// First-run: set the initial password. Allowed only while no password exists yet;
-// once set, use /change (which requires the current password).
-//
-// From another machine it also takes the one-time code in the server's log:
-// otherwise whoever reaches an unlocked app first chooses its password. The
-// code attempts share the login throttle.
+// Only while no password exists. From another machine it also needs the one-time
+// setup code from the server log, so whoever arrives first cannot choose the
+// password; attempts share the login throttle.
 let firstPasswordPending = false;
 app.post('/api/auth/setup', wrap(async (req, res) => {
     if (extensionRefused(req, res)) return;
@@ -194,30 +176,28 @@ app.post('/api/auth/setup', wrap(async (req, res) => {
         }
         recordLoginSuccess(req);
     }
-    // The minimum is checked where a password is CHOSEN; one set under the old
-    // minimum of 6 still signs in.
+    // The minimum applies when a password is chosen; shorter existing ones
+    // still sign in.
     if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
         return res.status(400).json(keyed('Password must be at least {{count}} characters', { count: MIN_PASSWORD_LENGTH }));
     }
-    // Hashing is asynchronous now, so a second setup could pass the "no
-    // password yet" check while the first is still hashing, and replace it.
-    // The first one in holds the door until it has written.
+    // Hashing is async: without this flag a second setup could pass the
+    // no-password check and replace the first.
     if (firstPasswordPending) return res.status(409).json(keyed('A password is already being set'));
     firstPasswordPending = true;
     try { await setPassword(password); } finally { firstPasswordPending = false; }
     clearSetupCode();
-    // A first password says "lock it", often after a phone went missing: the
-    // devices connected without one are ended too, except the one setting it.
+    // A first password says "lock it": devices connected without one are ended,
+    // except the one setting it.
     removeDevicesExcept(req.device?.id);
-    setSessionCookie(res, issueToken(req), isSecureRequest(req)); // log the setter in
+    setSessionCookie(res, issueToken(req), isSecureRequest(req));
     res.json({ ok: true });
 }));
 
 /**
- * The current password, asked again to change or remove it. Being signed in
- * is not knowing it: a connected phone's 400-day key, or a session left open,
- * would otherwise guess with no limit, so wrong answers share the login
- * throttle. True when it has answered the request.
+ * The current password, asked again to change or remove it: being signed in is
+ * not knowing it, so wrong answers share the login throttle. True when it has
+ * answered the request.
  */
 async function currentPasswordRefused(req, res, given, error) {
     const check = await passwordThroughThrottle(req, given);
@@ -227,9 +207,9 @@ async function currentPasswordRefused(req, res, given, error) {
 }
 
 /**
- * The password again, before a change server/reauth.js keeps behind it: an AI
- * key, or where the model's calls go. A right answer opens a short window for
- * this session (or this API key); wrong answers share the login throttle.
+ * The password again, before a change server/reauth.js keeps behind it. A right
+ * answer opens a short window for this session (or API key); wrong answers
+ * share the login throttle.
  */
 app.post('/api/auth/confirm', wrap(async (req, res) => {
     if (extensionRefused(req, res)) return;
@@ -256,14 +236,13 @@ app.post('/api/auth/change', wrap(async (req, res) => {
     // A new secret, every session ended → logs out other devices. The API key
     // outlives a password change; its window does not, even if this throws part-way.
     try { await setPassword(newPassword); } finally { forgetConfirmations(); }
-    // …and ends every connected device but this one: a changed password is
-    // the answer to "something leaked", and a device key is a credential too.
+    // ...and ends every connected device but this one: a device key is a
+    // credential too.
     removeDevicesExcept(req.device?.id);
-    setSessionCookie(res, issueToken(req), isSecureRequest(req)); // keep THIS device logged in
+    setSessionCookie(res, issueToken(req), isSecureRequest(req));
     res.json({ ok: true });
 }));
 
-// Remove the gate entirely (requires the current password).
 app.post('/api/auth/disable', wrap(async (req, res) => {
     if (!isAuthEnabled()) return res.json({ ok: true });
     if (!isRequestAuthenticated(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
@@ -273,13 +252,12 @@ app.post('/api/auth/disable', wrap(async (req, res) => {
     res.json({ ok: true });
 }));
 
-// API key for programmatic clients (bot / curl / scripts). Requires the
-// PASSWORD (a session or a bearer), not merely a way in: a connected device
-// must not be able to turn itself into a bearer credential that works from
-// anywhere. Refused with 403 and no `authRequired`, which would lock the page.
+// Needs the PASSWORD (session or bearer), not merely a way in: a connected
+// device must not mint a bearer credential. Refused with 403 and no
+// `authRequired`, which would lock the page.
 function apiKeyRefused(req, res) {
     // An extension that signs people in itself stands for the password here
-    // too (server/extension.js), with or without a password of the app's own.
+    // (server/extension.js).
     if (extensionRefused(req, res)) return true;
     const ext = extensionAuth(req);
     if ((!ext && !isAuthEnabled()) || !isRequestAuthenticated(req)) {
@@ -304,9 +282,8 @@ app.post('/api/auth/apikey/regenerate', (req, res) => {
     if (apiKeyRefused(req, res)) return;
     res.json({ apiKey: regenerateApiKey() });
 });
-// Withdraw the key. Regenerating answers "it leaked"; this answers "nothing
-// uses one any more", and without it the only way to stop a standing bearer
-// credential existing was to take the password off the whole app.
+// Withdraw the key: regenerating answers "it leaked", this answers "nothing
+// uses one".
 app.delete('/api/auth/apikey', (req, res) => {
     if (apiKeyRefused(req, res)) return;
     deleteApiKey();

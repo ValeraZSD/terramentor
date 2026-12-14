@@ -9,10 +9,8 @@ import { errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('embeddings');
 
-// EMBEDDINGS / SEMANTIC SEARCH (Vault)
-
-// Config + index stats + a live probe of whether an embedding model answers.
-// Powers the Settings → "Semantic search" panel; the probe is cached server-side.
+// Config, index stats and a live probe of whether an embedding model answers
+// (probe cached server-side).
 app.get('/api/embeddings/status', async (req, res) => {
     try {
         const config = getEmbeddingConfig();
@@ -25,14 +23,12 @@ app.get('/api/embeddings/status', async (req, res) => {
     }
 });
 
-// The embedding models the endpoint serving embeddings offers (see
-// `listEmbeddingModels`) — the picker's list, never the chat list.
+// The embedding endpoint's models, never the chat list (`listEmbeddingModels`).
 app.get('/api/embeddings/models', async (req, res) => {
     res.json(await listEmbeddingModels());
 });
 
-// Toggle the feature on/off, set the embedding model name, and pick which
-// provider serves embeddings ('auto' = follow the chat provider).
+// `provider` 'auto' follows the chat provider.
 app.post('/api/embeddings/settings', (req, res) => {
     const { enabled, model, provider } = req.body || {};
     const { reindexQueued } = setEmbeddingSettings({ enabled, model, provider });
@@ -46,11 +42,8 @@ app.post('/api/embeddings/reindex', (req, res) => {
     res.json(reindexAll());
 });
 
-// TOPIC EMBEDDINGS (the curriculum itself, not the vault)
-
-// How much of the curriculum is mapped into the shared topic space. Same shape
-// of answer as /api/embeddings/status, minus the probe — one embedding model
-// serves both, so probing twice would just swap a llama-swap model for nothing.
+// Same shape as /api/embeddings/status without the probe: one model serves both,
+// so probing twice would only swap models.
 app.get('/api/node-embeddings/status', (req, res) => {
     try {
         res.json({ config: getEmbeddingConfig(), stats: nodeEmbeddingStats() });

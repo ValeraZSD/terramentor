@@ -12,13 +12,11 @@ import { errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('optimizers');
 
-// SPACED-REPETITION TUNING — the review log and the FSRS parameter fit.
-// (server/reviewLog.js, server/fsrsOptimizer.js; the client scheduler in
-// src/utils/srs.ts reads `fsrs_params` on every settings load.)
+// FSRS tuning: server/reviewLog.js, server/fsrsOptimizer.js; the client
+// scheduler (src/utils/srs.ts) reads `fsrs_params` on every settings load.
 
-// The stored fit (`readStoredFit` in server/fsrsOptimizer.js). A stale FSRS-6
-// row is left alone: the next accepted fit overwrites it, and Reset, which the
-// panel offers for it, deletes it.
+// A stale row is left alone: the next accepted fit overwrites it; Reset deletes
+// it.
 function readFsrsMeta() {
     try {
         const raw = getSetting('fsrs_params_meta', null);
@@ -60,9 +58,8 @@ app.post('/api/srs/optimize', async (req, res) => {
             predicted, minReviews: MIN_FIT_REVIEWS,
         });
     }
-    // Off the request thread: a fit is seconds of pure arithmetic, and the
-    // server is single-threaded with a synchronous database — see
-    // server/fsrsOptimizerWorker.js.
+    // Off the request thread: the server is single-threaded with a synchronous
+    // database (fsrsOptimizerWorker.js).
     let cancelled = false;
     const worker = new Worker(new URL('../fsrsOptimizerWorker.js', import.meta.url), {
         workerData: { sequences, options: { steps: 200 } },
@@ -105,9 +102,8 @@ app.delete('/api/srs/params', (req, res) => {
     res.json({ ok: true });
 });
 
-// MASTERY MODEL TUNING — the learner's own BKT rates (server/bktOptimizer.js).
-// A grid over two bounded rates on a few hundred attempts is milliseconds, so
-// unlike the FSRS fit it runs on the request thread.
+// BKT tuning of the learner's own rates (server/bktOptimizer.js). A small grid
+// fit, so it runs on the request thread unlike FSRS.
 app.get('/api/mastery/model', (req, res) => {
     try {
         const sequences = loadAttemptSequences();

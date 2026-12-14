@@ -9,9 +9,8 @@ import { apiError, errorFields, keyed } from '../clientError.js';
 
 const app = routeTable('catalog');
 
-// The catalog the project form's language picker is built from, so the list
-// lives in exactly one place (server/language.js) rather than being duplicated
-// into the client and drifting.
+// The project form's language picker is built from this list, so it lives only
+// in server/language.js.
 app.get('/api/languages', (req, res) => {
     res.json(LANGUAGES.map(l => ({ code: l.code, name: l.name, endonym: l.endonym })));
 });

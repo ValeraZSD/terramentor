@@ -24,13 +24,9 @@ import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage }
 
 const app = routeTable('providers');
 
-// A SearXNG instance is deliberately exempt from `netSafety` — a private or
-// loopback address is the normal case for one, so this is the one endpoint that
-// fetches a private host on purpose. What it must NOT be is a general prober:
-// the reply distinguishes reachable from refused from timed out, so without a
-// scheme check and `redirect: 'manual'` it answers "is there something on this
-// address" for any protocol the runtime speaks and any address a redirect
-// points at. Both are cheap, and neither costs a real instance anything.
+// A SearXNG instance is exempt from `netSafety`: a private address is its normal
+// case. It must not become a general prober, so the scheme is checked and
+// redirects are not followed.
 app.post('/api/searxng/test', async (req, res) => {
     const { url } = req.body;
     if (!url || typeof url !== 'string' || url.length > MAX_URL_LENGTH) {
@@ -73,8 +69,6 @@ app.post('/api/searxng/test', async (req, res) => {
     }
 });
 
-// AI / OLLAMA
-
 app.get('/api/ai/status', wrap(async (req, res) => {
     // Never echo the API key (it may come from .env, not just the settings the
     // client already knows) — expose only whether one is configured.
@@ -84,14 +78,13 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     // A ChatGPT plan has a sign-in, not a key; to everything that asks "can
     // this app reach a hosted model", the two are the same answer.
     const hasApiKey = !!apiKey || (settings.apiFormat === 'chatgpt' && hasPlanSignIn(settings.connectionId));
-    // Whether the assistant's turn and a course run would find a model: read
-    // from each job's own list (aiJobs.js `jobReady`), never the main model
-    // alone, since a job can have a model of its own while that one is unset.
+    // Whether the assistant's turn and a course run would find a model is read
+    // from each job's own list (aiJobs.js `jobReady`), since a job can have its
+    // own model.
     // A deployment that sets the model itself refuses the provider setting
-    // (server/extension.js `settingRefusal`): asked the same way the settings
-    // writer asks, so the first-run screens skip a setup that would be refused.
-    // A hook that throws fails the write it was asked about, never the status
-    // every model screen reads: here it counts as "not fixed".
+    // (server/extension.js `settingRefusal`); asked the same way the settings
+    // writer asks. A hook that throws counts as "not fixed", never failing the
+    // status.
     let modelFixed = false;
     try {
         modelFixed = !!extension().settingRefusal?.(settingSpec('ai_provider'), 'ai_provider');
@@ -104,16 +97,12 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     });
 }));
 
-// The provider key's own write route, beside the status endpoint that reports
-// whether one exists. Write-only from the client's side: the panel types a
-// replacement and never reads the old value back, and the generic settings
-// dump stopped carrying the key for the same reason (isSecretSettingKey).
-// An empty PUT and the DELETE both mean "no key" — the Clear button's word.
-//
-// A saved key is BOUND to the origin it was entered for (getAISettings sends it
-// nowhere else). The panel passes the base URL it is showing, because the URL
-// field autosaves on a debounce and can still be in flight when the key field
-// blurs; an env AI_BASE_URL wins, since that is where calls will go.
+// The provider key's own write route. Write-only from the client: the panel
+// never reads the old value back, and the generic settings dump omits it
+// (isSecretSettingKey). An empty PUT and the DELETE both mean "no key".
+// A saved key is bound to the origin it was entered for (getAISettings sends it
+// nowhere else). The panel passes the base URL it shows, because the URL
+// autosave may still be in flight; an env AI_BASE_URL wins.
 app.put('/api/ai/key', (req, res) => {
     const { apiKey, baseUrl } = req.body || {};
     if (typeof apiKey !== 'string') return res.status(400).json(apiError('apiKey must be a string'));
@@ -145,34 +134,18 @@ app.delete('/api/ai/key', (req, res) => {
     res.json({ success: true, hasApiKey: false });
 });
 
-// CONNECT OPENROUTER — a key without copying one.
-//
-// A stranger's first problem with a hosted model is not choosing one, it is the
-// key: make an account, find the keys page, create one, copy it, paste it into
-// a field they have never seen. OpenRouter's OAuth PKCE flow does that in one
-// press: the browser goes to openrouter.ai, the learner signs in and approves,
-// and openrouter.ai sends it back here with a one-time code, which this server
-// trades for a key the learner owns (and can revoke, or cap, on their site).
-//
-// The verifier never leaves this process: `start` makes it and hands out only
-// its hash; `finish` spends it. ONE attempt is pending at a time — a single-user
-// app has one person connecting — and it lapses with OpenRouter's own code, ten
-// minutes after it was made. Nothing is fetched until `finish`, and then only
-// the fixed exchange URL below, so the inventory in SECURITY.md gains one host
-// that is only ever reached when the learner presses the button.
-//
-// A `state` rides along too: a random value made with the verifier, which
-// openrouter.ai hands back unchanged on the return. Only a return that carries
-// it spends the verifier, so a code this app did not ask for (a link that lands
-// on /connect/openrouter with someone else's `?code=`) is turned away without
-// costing the learner the attempt they actually started.
+// CONNECT OPENROUTER via OAuth PKCE, so the learner needs no copied key. `start`
+// makes the verifier and hands out only its hash; `finish` trades the one-time
+// code for a key. One attempt is pending at a time and lapses with OpenRouter's
+// code (ten minutes). Nothing is fetched until `finish`, and then only the fixed
+// exchange URL.
+// A random `state` comes back unchanged; only a return carrying it spends the
+// verifier, so a foreign `?code=` does not cost the learner's own attempt.
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const OPENROUTER_CONNECT_TTL_MS = 10 * 60 * 1000;
-// The approval form on openrouter.ai starts with this credit limit, in US
-// dollars, and this label on the key it makes. The learner sees both there and
-// may change or clear the limit before approving; the app enforces nothing
-// itself. A leaked key then costs at most its limit. Without `limit` the form's
-// default is no limit at all.
+// The approval form on openrouter.ai starts with this credit limit (US dollars)
+// and key label. The learner may change the limit; the app enforces nothing.
+// Without `limit` the default is no limit.
 const OPENROUTER_KEY_LIMIT_USD = '10';
 const OPENROUTER_KEY_LABEL = 'Terramentor';
 let openRouterPending = null;   // { verifier, state, at }
@@ -261,12 +234,11 @@ app.post('/api/ai/openrouter/finish', wrap(async (req, res) => {
     res.json({ success: true, hasApiKey: true, baseUrl: OPENROUTER_BASE_URL });
 }));
 
-// The hosted search backends' keys, on the same pattern as /api/ai/key:
-// write-only, one route family, the status endpoint answers only WHETHER a key
-// is saved. Saving one adds that engine's host to the outbound set (the model
-// will send it search terms) — that trade is named in SECURITY.md, which is
-// why the generic settings dump and the generic writer refuse these rows
-// (isSecretSettingKey covers them).
+// The hosted search backends' keys follow the pattern of /api/ai/key:
+// write-only, and the status endpoint answers only whether a key is saved.
+// Saving one adds that engine's host to the outbound set (named in
+// SECURITY.md), which is why the generic settings dump and writer refuse these
+// rows (isSecretSettingKey).
 app.get('/api/search/keys', (req, res) => {
     res.json(searchKeysStatus());
 });
@@ -286,10 +258,9 @@ app.delete('/api/search/keys/:provider', (req, res) => {
     setSearchBackendKey(req.params.provider, '');
     res.json({ success: true, hasKey: false });
 });
-// Whether the saved key WORKS, which "a key is saved" does not answer — a
-// mistyped key looks identical until an answer quietly arrives with no sources.
-// POST, not GET: it spends one search against the learner's own quota, so it
-// happens when they ask for it and never on a page load.
+// Whether the saved key works, which "a key is saved" does not answer. POST, not
+// GET: it spends one search of the learner's quota, so it never runs on a page
+// load.
 app.post('/api/search/keys/:provider/test', wrap(async (req, res) => {
     if (!Object.hasOwn(SEARCH_BACKENDS, req.params.provider)) {
         return res.status(400).json(keyed('Unknown search backend'));
@@ -302,20 +273,13 @@ app.get('/api/ai/models', wrap(async (req, res) => {
     res.json(result);
 }));
 
-/* Who can actually serve the chosen model.
- *
- * A model id on a router is a list of machines, not one: they can differ by a
- * factor of five in speed, in quantisation, and in how much the model thinks
- * before it answers. This is what fills the provider list in Settings so the
- * choice is made from what the endpoint reports rather than from a static table.
- *
- * It asks THE ENDPOINT THE LEARNER CONFIGURED and nowhere else — the path is
- * built from their own base URL — so this adds no outbound host to the
- * inventory in SECURITY.md. An endpoint that does not publish the route (every
- * local engine, OpenAI itself) says so with `available:false`, which is an
- * answer: the panel hides the control rather than showing an empty list.
- * The path is built by `modelEndpointPath` (ai.js), which the vision probe
- * shares.
+/*
+ * Who can serve the chosen model. A model id on a router is several machines that
+ * differ in speed and quantisation.
+ * It asks only the endpoint the learner configured (path built from their base
+ * URL), so it adds no outbound host to SECURITY.md's inventory. An endpoint
+ * without the route answers `available:false`, and the panel hides the control.
+ * The path comes from `modelEndpointPath` (ai.js), shared with the vision probe.
  */
 
 app.get('/api/ai/endpoints', wrap(async (req, res) => {

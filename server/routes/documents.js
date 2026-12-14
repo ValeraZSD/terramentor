@@ -24,13 +24,10 @@ import { citedDocumentReadings, inertTitle } from '../citations.js';
 
 const app = routeTable('documents');
 
-// Uploads wait on disk, in the library's own folder, and are read one at a
-// time: a batch of large files held in memory together is what the old 25 MB
-// limit was guarding against. Each is removed once it is read, and its
-// request's leftovers when the request ends; what a crash left is swept at
-// start and by later uploads once it is an hour old (never a file a live
-// request still holds, nor one another server on the same library is still
-// receiving).
+// Uploads wait on disk and are read one at a time, never held in memory
+// together. Each is removed once read, and a request's leftovers when it ends.
+// Leftovers of a crash are swept once an hour old, never a file a live request
+// holds or another server on the same library is receiving.
 const INCOMING = path.join(dataPaths().vaultRoot, 'incoming');
 const INCOMING_STALE_MS = 60 * 60 * 1000;
 /** Uploads a live request holds, waiting their turn to be read. */
@@ -57,10 +54,9 @@ function sweepIncoming() {
 }
 sweepIncoming();
 
-// One file read at a time across every upload request: reading a PDF takes
-// about three times its size in memory, and the New course window sends its
-// batches together, so ten 300 MB files read side by side would need ~9 GB.
-// The reading is CPU work on this one thread anyway, so nothing is slower.
+// One file read at a time across all upload requests: reading a PDF takes a
+// multiple of its size in memory, and parallel batches would multiply that. The
+// work is CPU-bound on this thread anyway.
 let reading = Promise.resolve();
 function oneAtATime(work) {
     const run = reading.then(work, work);
@@ -80,10 +76,9 @@ async function readUploaded(file) {
 }
 
 /**
- * Run an upload request's handler over its files, then remove whatever it did
- * not read: an early refusal, a throw, or a client that went away. A client
- * gone stops the reading at the next file, so the files waiting their turn
- * are not read for nobody (nor recorded as failed when they are found gone).
+ * Run an upload handler over its files, then remove whatever it did not read
+ * (early refusal, throw, client gone). A gone client stops reading at the next
+ * file, so waiting files are not read for nobody nor recorded as failed.
  */
 async function withUploads(req, res, handle) {
     let gone = false;
@@ -93,7 +88,6 @@ async function withUploads(req, res, handle) {
 }
 
 
-// MIME type for inline viewing of an original by its logical kind/extension.
 const MIME_BY_KIND = {
     pdf: 'application/pdf',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -106,18 +100,14 @@ const MIME_BY_KIND = {
 };
 const IMAGE_KINDS = ['jpg', 'png', 'webp'];
 
-// DOCUMENTS
-
-// Who a new document belongs to: a project, a topic, or a topic AND the
-// project it is in (what the vault sends). Both ids were stored as
-// sent, so a topic of one course could be filed under another course too:
-// both courses' exports then shipped it, and deleting the wrong course
-// cascaded it away from the topic it hung on. A missing owner was a 500 from
-// the foreign key. Returns `{ status, error }` or null.
+// Who a new document belongs to: a project, a topic, or a topic AND the project
+// it is in (what the vault sends). The topic must be in that project, or
+// exports and course deletes would hit the wrong course. Returns `{ status,
+// error }` or null.
 function documentOwnerError(projectId, nodeId) {
     if (!projectId && !nodeId) return { status: 400, ...apiError('projectId or nodeId is required') };
-    // An object here reached better-sqlite3 as named bindings and threw, and a
-    // boolean (`Number(true)` is 1) failed the bind the same way.
+    // Objects and booleans (`Number(true)` is 1) must not reach better-sqlite3:
+    // the bind throws.
     const notAnId = (v) => !!v && !((typeof v === 'number' || typeof v === 'string') && Number.isSafeInteger(Number(v)) && Number(v) > 0);
     if (notAnId(projectId) || notAnId(nodeId)) return { status: 400, ...apiError('projectId and nodeId must be whole numbers') };
     if (projectId && !db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) {
@@ -142,8 +132,8 @@ app.post('/api/documents', (req, res) => {
     if (owner) return res.status(owner.status).json(errorFields(owner));
     const chunks = chunkText(content);
     const insertChunk = db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, ?, ?)');
-    // The row and its chunks together: a document whose chunks failed to
-    // write was a title with nothing to search.
+    // Row and chunks in one transaction: a document without chunks has nothing
+    // to search.
     const docId = db.transaction(() => {
         const id = db.prepare('INSERT INTO documents (node_id, project_id, title, content, file_type) VALUES (?, ?, ?, ?, ?)')
             .run(nodeId || null, projectId || null, title, content, fileType).lastInsertRowid;
@@ -154,20 +144,17 @@ app.post('/api/documents', (req, res) => {
     res.json({ id: docId, chunks: chunks.length });
 });
 
-// Upload one or more original files into a project/node vault. Each file is
-// type-validated (magic bytes), text-extracted, its original stored in the
-// content-addressed blob store, and indexed for RAG. A file that fails to parse
-// is recorded with status='failed' + error so the user sees why — it never
-// aborts the batch or crashes the server.
+// Each file is type-validated (magic bytes), text-extracted, stored in the
+// content-addressed blob store and indexed. A file that fails to parse is
+// recorded with status='failed' and its error; it never aborts the batch.
 const handleVaultUpload = (req, res, next) =>
-    // One request carries at most one largest file (the margin is the form
-    // around it): the window sends files in batches, and the disk the uploads
-    // wait on is the learner's.
+    // A request carries at most one largest file plus a margin for the form;
+    // larger bodies are refused before touching disk.
     rejectOversizedBody(MAX_TEXT_ONLY_BYTES + 64 * 1024)(req, res, () => {
         sweepIncoming();
         vaultUpload.array('files')(req, res, (err) => {
-            // multer removes what it wrote when it fails; on success the
-            // request holds its files until withUploads lets them go.
+            // multer removes its files on failure; on success withUploads
+            // releases them.
             if (err) {
                 const body = err.code === 'LIMIT_FILE_SIZE'
                     ? keyed('File exceeds the {{mb}} MB limit', { mb: Math.round(MAX_TEXT_ONLY_BYTES / 1024 / 1024) })
@@ -184,10 +171,9 @@ const handleVaultUpload = (req, res, next) =>
 app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUploads(req, res, async (isGone) => {
     const projectId = req.body.projectId ? Number(req.body.projectId) : null;
     const nodeId = req.body.nodeId ? Number(req.body.nodeId) : null;
-    // Checked before any file is read: a missing owner fails the documents
-    // row's foreign key, and the per-file catch below then tried to record the
-    // failure with the SAME foreign key — the second throw left the async
-    // handler and the request was never answered.
+    // Checked before any file is read: a missing owner fails the foreign key,
+    // and the per-file catch would then fail recording it with the same key,
+    // leaving the request unanswered.
     const owner = documentOwnerError(projectId, nodeId);
     if (owner) return res.status(owner.status).json(errorFields(owner));
 
@@ -208,8 +194,8 @@ app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUplo
                 const refusal = keep ? null : textOnlyRefusal(text);
                 if (refusal) throw new KeyedError(refusal.messageKey, refusal.params);
                 const { hash, size } = keep ? vaultStorage.put(buffer) : { hash: null, size: buffer.length };
-                // The row, its chunks, the background index and (for a PDF) math
-                // recovery — shared with a claim from the New project dialog.
+                // Row, chunks, background index and PDF math recovery; shared
+                // with the staged claim.
                 const { docId, chunkCount } = persistDocument({
                     nodeId, projectId, title, text, kind, filename: file.originalname, hash, size, pageCount: meta.pageCount ?? null,
                 });
@@ -221,9 +207,8 @@ app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUplo
             if (!result) break; // the client went away
             results.push(result);
         } catch (err) {
-            // Shown in the vault beside the file, now and on every later visit,
-            // so the stored reason is the learner's version of it too, kept
-            // with its key to be said in their language (storedReason).
+            // Stored and shown beside the file on every visit, with its key so
+            // it can be said in the learner's language (storedReason).
             const why = keptBody(err, keyed('Extraction failed'));
             const r = db.prepare(`INSERT INTO documents
                 (node_id, project_id, title, content, file_type, original_filename, status, error, error_key, error_params)
@@ -235,17 +220,15 @@ app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUplo
     res.json({ documents: results });
 })));
 
-// Files dropped into the New project dialog, read before the project exists
-// (server/stagedDocuments.js): an AI creation builds its outline from them, so
-// they have to be extracted and mapped before its first model call. Each comes
-// back with what the dialog shows — pages, characters, the contents found — or
-// with why it cannot be used.
+// Files from the New project dialog, read before the project exists
+// (server/stagedDocuments.js) because an AI creation builds its outline from
+// them. Each returns what the dialog shows, or why it cannot be used.
 app.post('/api/documents/staged', handleVaultUpload, wrap((req, res) => withUploads(req, res, async (isGone) => {
     const files = req.files || [];
     if (files.length === 0) return res.status(400).json(keyed('No files uploaded'));
     const documents = [];
-    // Each file's language is read with the interface language as its hint,
-    // exactly as the creation reads the files (stagedDocuments.js filesLanguage).
+    // Language hint matches the creation's own reading (stagedDocuments.js
+    // filesLanguage).
     const hint = getUiLanguage() || languageFromAcceptHeader(req.headers['accept-language']);
     for (const file of files) {
         const staged = await oneAtATime(async () => (isGone() ? null : stageFile(await readUploaded(file), file.originalname, Date.now(), { hint })));
@@ -271,9 +254,8 @@ app.delete('/api/documents/staged/:id', (req, res) => {
 });
 
 /**
- * A row with its could-not-read reason as a body `serverText` reads: the
- * English `error`, and `messageKey` + `params` from the columns that keep them
- * (a row from before them has the English only).
+ * A row with its could-not-read reason as `serverText` reads it: English
+ * `error`, plus `messageKey` and `params` when stored.
  */
 function storedReason({ error_key: key, error_params: values, ...row }) {
     if (!key) return row;
@@ -284,8 +266,8 @@ function storedReason({ error_key: key, error_params: values, ...row }) {
 
 app.get('/api/documents', (req, res) => {
     const { nodeId, projectId } = req.query;
-    // char_count exposes how much text was extracted per file (shown in the vault
-    // list, e.g. "12,340 chars"). LENGTH() counts characters on a TEXT column.
+    // char_count: characters extracted per file; LENGTH() counts characters on
+    // TEXT.
     let sql = `SELECT id, node_id, project_id, title, file_type, original_filename,
                       file_hash, file_size, status, error, error_key, error_params, page_count, embedding_status,
                       recovery_status, recovery_meta, created_at,
@@ -303,17 +285,13 @@ app.get('/api/documents', (req, res) => {
     res.json(documents.map(storedReason));
 });
 
-// Which documents the entries of an answer's Sources line name, so the line can
-// open them. The line names a document by its title (server/citations.js), as
-// every stored answer since the first one did, so the title is matched exactly,
-// as written there, never loosely: opening a different file than the one the
-// answer read would be worse than opening none. The file's NAME stands in only
-// for a document with no title, as read_document names one (libraryReads.js
-// `readDocument`). A title two different files share opens neither
-// (`shared: true`); the same file filed twice (one `file_hash`) is one file.
-// A failed import is not a file here at all: it has no text, so no answer
-// read it, and its row must not make the retry that worked look shared.
-// One request per answer, for every entry on its line.
+// Which documents an answer's Sources entries name, so the line can open them. A
+// title is matched exactly, never loosely: opening the wrong file is worse than
+// none. The file's NAME stands in only for a document with no title (as
+// read_document, libraryReads.js `readDocument`). A title shared by two
+// different files opens neither (`shared: true`); the same file filed twice (one
+// `file_hash`) is one file. Failed imports are skipped: they have no text, so no
+// answer read them. One request per answer.
 const CITED_MAX_ENTRIES = 20;
 const CITED_MAX_CHARS = 500;
 let citedDocs;
@@ -348,8 +326,7 @@ app.get('/api/documents/cited', (req, res) => {
                 title: d.name,
                 page: page && (!d.page_count || page <= d.page_count) ? page : null,
                 original,
-                // Opened in the browser (a PDF at its page, a picture, plain
-                // text) rather than downloaded: the kinds /original serves inline.
+                // Kinds /original serves inline rather than as a download.
                 inline: original && (d.file_type === 'pdf' || d.file_type === 'text' || IMAGE_KINDS.includes(d.file_type)),
             };
         }
@@ -357,8 +334,8 @@ app.get('/api/documents/cited', (req, res) => {
     }));
 });
 
-// Return the full extracted text of one document, for the "view extracted text"
-// preview in the vault. Capped so a huge file can't blow up the response.
+// Full extracted text of one document, for the vault's "view extracted text"
+// preview.
 app.get('/api/documents/:id/text', (req, res) => {
     const doc = db.prepare('SELECT title, content, status, error, error_key, error_params FROM live_documents documents WHERE id = ?').get(req.params.id);
     if (!doc) return res.status(404).json(keyed('Document not found'));
@@ -374,25 +351,23 @@ app.get('/api/documents/:id/text', (req, res) => {
     });
 });
 
-// Re-run math recovery for one PDF. Used after the user connects a vision model
-// (recovery doesn't self-heal — a doc that fell back to OCR, or ran with no
-// vision model, won't retry on its own). `force` bypasses the settings gate and
-// the "already recovered" guard so this always re-reads the original.
+// Re-run math recovery for one PDF; recovery does not retry on its own after a
+// vision model is connected. `force` bypasses the settings gate and the "already
+// recovered" guard.
 app.post('/api/documents/:id/recover', (req, res) => {
     const doc = db.prepare('SELECT id, file_type, file_hash, status FROM live_documents documents WHERE id = ?').get(req.params.id);
     if (!doc) return res.status(404).json(keyed('Document not found'));
     if (doc.file_type !== 'pdf') return res.status(400).json(keyed('Math recovery only applies to PDFs'));
     if (!doc.file_hash) return res.status(400).json(keyed('No original stored for this document'));
-    // Same eligibility the vault UI applies: a doc whose extraction failed has no
-    // text layer to improve on — re-upload is the fix, not recovery.
+    // A failed extraction has no text layer to improve: re-upload instead.
     if (doc.status === 'failed') return res.status(400).json(keyed('Document extraction failed — re-upload it instead'));
     db.prepare('UPDATE documents SET recovery_status = ? WHERE id = ?').run('pending', doc.id);
     queueRecovery(doc.id, { force: true });
     res.json({ ok: true, recovery_status: 'pending' });
 });
 
-// Stream the stored original for "open original". Served inline so PDFs/images
-// open in the browser; falls back to download for office formats.
+// Streams the stored original: inline for PDFs, text and images, download
+// otherwise.
 app.get('/api/documents/:id/original', (req, res) => {
     const doc = db.prepare('SELECT title, file_type, file_hash, original_filename FROM live_documents documents WHERE id = ?').get(req.params.id);
     if (!doc) return res.status(404).json(keyed('Document not found'));
@@ -403,8 +378,8 @@ app.get('/api/documents/:id/original', (req, res) => {
     } catch {
         return res.status(404).json(keyed('Original file is missing from the vault'));
     }
-    // The same header trap as /api/media: a vault original stored under a
-    // non-Latin-1 filename would have thrown here too.
+    // contentDisposition handles non-Latin-1 filenames, which a raw header
+    // would throw on.
     const inline = doc.file_type === 'pdf' || doc.file_type === 'text' || IMAGE_KINDS.includes(doc.file_type);
     res.setHeader('Content-Type', MIME_BY_KIND[doc.file_type] || 'application/octet-stream');
     res.setHeader('Content-Disposition', contentDisposition(doc.original_filename || doc.title, { inline }));

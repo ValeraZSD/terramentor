@@ -13,25 +13,19 @@ import { errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('authoring');
 
-// --- Authoring with an external model ------------------------------------
+// Two prompts and one merge (the split is explained in `authoringBrief.js`).
+// Pass two lands on an existing project, which `POST /api/import` never does.
 //
-// Two prompts and one merge. The reasoning for the split is in
-// `authoringBrief.js`; what matters here is that pass two lands on a project
-// that already exists, which `POST /api/import` deliberately never does.
-//
-// Nothing on these routes calls a model. The learner runs the prompt in
-// whatever chat they already pay for (or don't) and brings the reply back — so
-// the privacy cost is paid in that chat, and the app stays local.
+// Nothing here calls a model: the learner runs the prompt elsewhere and brings
+// the reply back.
 
-/** The outline prompt, with the learner's brief filled in. */
 app.post('/api/authoring/outline-brief', (req, res) => {
     res.json({ prompt: buildOutlineBrief(req.body || {}) });
 });
 
 /**
  * A project's phases, with the leaf count and how much of each is already
- * written. This is what makes "deepen phase 3 next month" answerable without
- * the learner keeping track themselves.
+ * written.
  */
 app.get('/api/projects/:projectId/authoring/phases', (req, res) => {
     const projectId = Number(req.params.projectId);
@@ -72,7 +66,6 @@ app.get('/api/projects/:projectId/authoring/phases', (req, res) => {
     });
 });
 
-/** The material prompt for one phase, carrying that phase's exact leaf titles. */
 app.get('/api/projects/:projectId/authoring/material-brief', (req, res) => {
     const projectId = Number(req.params.projectId);
     const project = db.prepare('SELECT id, name, description, content_language FROM live_projects projects WHERE id = ?').get(projectId);
@@ -120,13 +113,10 @@ app.get('/api/projects/:projectId/authoring/material-brief', (req, res) => {
 /**
  * Merge one pass-two reply into the project.
  *
- * Writes each matched leaf's reading into its Overview (`overview`) and, for
- * the rare separable extra, adds `is_note` children (`material`). Nothing
- * else changes — no renames, no reordering, no scheduling, no status. A topic
- * that already has material (an attached reading, or an Overview past
- * MATERIAL_MIN_CHARS) is REPORTED and skipped unless `replace` is set: this
- * endpoint is meant to be run several times against the same project, so the
- * safe outcome for a repeated file is that it does nothing twice.
+ * Writes each matched leaf's reading into its Overview (`overview`) and adds
+ * `is_note` children for separable extras (`material`). Nothing else changes. A
+ * topic that already has material is REPORTED and skipped unless `replace` is
+ * set, so a repeated file does nothing twice.
  */
 app.post('/api/projects/:projectId/authoring/material', (req, res) => {
     const projectId = Number(req.params.projectId);
@@ -187,9 +177,8 @@ app.post('/api/projects/:projectId/authoring/material', (req, res) => {
     });
     transaction();
 
-    // A note is material, not structure, so no leaf became a non-leaf and no
-    // count moved — but the topic space keys on description text, and these
-    // nodes are new rows.
+    // Notes add no structure, but the topic space keys on description text and
+    // these are new rows.
     scheduleNodeSync();
 
     res.json({
