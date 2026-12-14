@@ -4,7 +4,7 @@ import { Ollama } from './ollamaClient.js';
 import { ollamaContextFor } from './ollamaContext.js';
 import db from './database.js';
 import { safeFetch, localEndpointFetch } from './netSafety.js';
-import { readCappedJson, readCappedText, withoutSecret } from './httpBody.js';
+import { readCappedJson, readCappedText, withoutKeyLinks, withoutSecret } from './httpBody.js';
 import { textTag } from './logText.js';
 // The keyed hosted engines. searchBackends takes nothing from here — its
 // parsers are pure and the merge below does the URL vetting — so this is a
@@ -516,7 +516,25 @@ export function normalizeOpenAIBaseUrl(raw) {
 /** A provider may echo the key it refused. What it said is shown to the learner
  *  and kept on the failed task, so the key is cut out where the body is read. */
 export function withoutKey(text, settings) {
-    return withoutSecret(text, settings?.apiKey);
+    return withoutKeyLinks(withoutSecret(text, settings?.apiKey));
+}
+
+/* ── an account that can afford a smaller answer ──────────────────────────
+ *
+ * A request that names no `max_tokens` is reserved credit for the model's
+ * whole output limit, and OpenRouter refuses it (402) when the key's limit or
+ * balance is below that: "You requested up to 131072 tokens, but can only
+ * afford 78309." A lesson needs a few thousand. So that refusal is asked once
+ * more with `max_tokens` just under what it can afford; below AFFORD_FLOOR the
+ * answer would be cut short, and the 402 stands. A refusal that names no
+ * number, or a request that already named a cap, is not asked again. */
+const AFFORD_FLOOR = 4096;
+export function affordableMaxTokens(status, body) {
+    if (status !== 402) return null;
+    const n = Number(/can only afford (\d+)/i.exec(String(body || ''))?.[1]);
+    if (!Number.isFinite(n)) return null;
+    const cap = Math.floor(n * 0.9);
+    return cap >= AFFORD_FLOOR ? cap : null;
 }
 
 function openAIHeaders(settings) {
@@ -791,18 +809,25 @@ function emptyReplyError(settings, shape, extra = {}) {
     );
 }
 
-async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage } = {}) {
+async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens } = {}) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     await routingReady(settings);
+    // Only when set: `undefined` would outrank a deployment's own (openAIBody).
+    const cap = maxTokens ? { max_tokens: maxTokens } : {};
     const res = await aiFetchWithRetry(`${base}/chat/completions`, {
         method: 'POST',
         headers: openAIHeaders(settings),
-        body: openAIBody({ model: settings.model, messages, stream: false, temperature, top_p }, aiRouting(settings, { operation })),
+        body: openAIBody({ model: settings.model, messages, stream: false, temperature, top_p, ...cap }, aiRouting(settings, { operation })),
         signal,
     }, { signal, label: `chat ${settings.model}`, fetchImpl: wireFetch(settings) });
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
+        const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
+        if (affordable) {
+            console.log(`[AI] chat ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
+            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens: affordable });
+        }
         throw tagAIError(
             new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
@@ -852,7 +877,7 @@ export const USAGE_WAIT = { ms: 1000 };
  *  loopback wire; nothing else writes it. */
 export const USAGE_AFTER_FINISH = new Set(['openrouter']);
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false, usageRefused = false } = {}, priorAttempts = 0) {
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false, usageRefused = false, maxTokens } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
@@ -867,6 +892,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // (AI_EXTRA_BODY): `undefined` outranks it in openAIBody and is dropped
     // from the JSON.
     if (countsTokens && usageRefused) toolFields.stream_options = undefined;
+    if (maxTokens) toolFields.max_tokens = maxTokens;
     // Retried only up to here: once the first token has been yielded it is on
     // the learner's screen and in the caller's accumulated response, so a second
     // attempt would splice two different answers together.
@@ -884,7 +910,13 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // call: asked once more without it, still reading on after the
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
+            return;
+        }
+        const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
+        if (affordable) {
+            console.log(`[AI] chat stream ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens: affordable }, attempts);
             return;
         }
         throw tagAIError(

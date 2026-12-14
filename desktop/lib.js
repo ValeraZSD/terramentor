@@ -59,7 +59,24 @@ export const DEFAULT_WINDOW_MODE = 'maximized';
  *                             repo opens the same library `npm run dev` does.
  */
 export function chooseDataDir({ argDataDir, envDataDir, appRoot, packaged, platform, env, home, exists = existsSync, readFile = readFileSync }) {
-    if (argDataDir) return { dir: resolve(argDataDir), why: 'argument' };
+    if (argDataDir) {
+        const dir = resolve(argDataDir);
+        // The login item and the updater's relaunch pin the library with this
+        // flag, so a pointer's library on a drive that is not plugged in comes
+        // back here, and starting would make a new empty library in its place.
+        // A packaged copy stops instead when the folder is gone and it is the
+        // one this copy last opened (the launcher's own note); any other
+        // folder is someone asking for a new library, which is made as before.
+        if (packaged && !exists(dir)) {
+            const perUser = userDataDir({ platform, env, home });
+            let last = null;
+            try { last = String(readFile(join(perUser, LAST_LIBRARY), 'utf8')).trim() || null; } catch { /* no note */ }
+            if (last && sameLibrary(last, dir, platform) && !sameLibrary(perUser, dir, platform)) {
+                return { dir, why: 'argument', missing: true };
+            }
+        }
+        return { dir, why: 'argument' };
+    }
     if (envDataDir) return { dir: resolve(envDataDir), why: 'environment' };
     const portable = macBundleOf(appRoot) ? null : join(appRoot, 'data');
     if (portable && exists(portable)) return { dir: portable, why: 'portable' };
