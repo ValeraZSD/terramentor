@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, PenLine, Wrench, X } from 'lucide-react';
-import { kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
+import { isQuestionSurface, kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason } from './resolveBrief';
 import { buildSignal, buildWatchChange, NOTHING_WATCHED, type BuildWatched } from './buildWatch';
@@ -1005,6 +1005,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 const heldBy: { play: ((opts?: { focus?: boolean }) => void) | null } = { play: null };
                 cleanup = await render(scratch, activeCode, {
                     still,
+                    inQuestion: isQuestionSurface(surface),
                     onStill: (play) => { heldBy.play = play; },
                     // Paused by the reader after Play: held again where it
                     // stopped, under the same Play, which runs it on. Only its

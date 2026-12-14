@@ -1784,6 +1784,84 @@ body > div[id^="dvisual-mermaid-"] {
   stroke: var(--vb-muted);
 }
 
+/* A graph's points of interest (plotKeyPointLayer.ts): hidden until the
+   learner reaches for the graph, then a dot on each, and the one reached for
+   named in a label beside it. The cursor's own readout steps aside while a
+   point is named, so there is one set of coordinates on screen. */
+.visual-block-stage .vb-keypoints {
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+  pointer-events: none;
+}
+.visual-block-stage .vb-keypoints.is-visible {
+  opacity: 1;
+}
+.visual-block-stage .vb-keypoint-dot {
+  stroke-width: 1.5px;
+}
+.visual-block-stage .vb-keypoint-halo {
+  opacity: 0.22;
+}
+/* A curve colour at a fifth of its strength all but vanishes on a dark page. */
+.dark .visual-block-stage .vb-keypoint-halo {
+  opacity: 0.38;
+}
+.visual-block-stage .vb-kp-snapped .function-plot g.tip {
+  visibility: hidden;
+}
+.visual-block-stage .vb-keypoint-guide {
+  stroke: var(--vb-muted);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+/* The cursor's own readout is a hollow ring, so it never passes for one of
+   the filled dots that mark a point worth reading: the cursor can stop
+   anywhere on a curve, the dots only where something happens. */
+.visual-block-stage .function-plot g.tip circle {
+  fill: none;
+  stroke: var(--vb-muted);
+  stroke-width: 1.5px;
+  r: 4px;
+}
+.vb-keypoint-label {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgb(var(--c-slate-200));
+  background: rgb(var(--c-white));
+  color: rgb(var(--c-slate-900));
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.12);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.dark .vb-keypoint-label {
+  border-color: rgb(var(--c-slate-600));
+  background: rgb(var(--c-slate-800));
+  color: rgb(var(--c-slate-100));
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+}
+.vb-keypoint-label[hidden] {
+  display: none;
+}
+.vb-keypoint-kind {
+  font-size: 0.75rem;
+  color: rgb(var(--c-slate-500));
+}
+.dark .vb-keypoint-kind {
+  color: rgb(var(--c-slate-400));
+}
+.vb-keypoint-xy {
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Furigana. `ruby-align: center` keeps a word whose reading is wider than it is
    INTACT — the CSS default (`space-around`) spends the surplus width between
    the base characters, which printed 本当 as 本 当 on every sentence card in a

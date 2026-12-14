@@ -16,12 +16,25 @@
 import { parseClockSeconds, parseViewBox } from './svgLabelFit';
 
 /**
+ * Marks a part of a live drawing that only answers a pointer or a key (the
+ * graph's key-point dots): it is hidden by page CSS, which a saved file loses.
+ */
+export const SCREEN_ONLY_ATTR = 'data-screen-only';
+
+/** A copy of the drawing for a file, without its screen-only parts. */
+export function cloneForFile(svg: SVGSVGElement): SVGSVGElement {
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    for (const el of Array.from(clone.querySelectorAll(`[${SCREEN_ONLY_ATTR}]`))) el.remove();
+    return clone;
+}
+
+/**
  * The scene as it stands `t` seconds into its loop, as a standalone SVG
  * document string. An `indefinite` or event/syncbase begin is left alone
  * (nothing here starts those, so the scene never shows them either).
  */
 export function svgDocumentAtTime(svg: SVGSVGElement, t: number, width: number, height: number): string {
-    const clone = svg.cloneNode(true) as SVGSVGElement;
+    const clone = cloneForFile(svg);
     for (const a of Array.from(clone.querySelectorAll('animate, animateTransform, animateMotion, set'))) {
         const raw = a.getAttribute('begin');
         const parts = String(raw ?? '0s').split(';').map(s => s.trim()).filter(Boolean);
