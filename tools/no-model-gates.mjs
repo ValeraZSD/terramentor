@@ -237,7 +237,9 @@ const saysNoModel = (b) => b?.messageKey === NO_MODEL || b?.error === NO_MODEL;
 const namesOllama = (b) => /ollama|11434/i.test(words(b));
 
 try {
-    check('the scratch library has no AI rows at all', db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\'").get().n === 0);
+    // `ai_web_search` is the one row a new library is given: a permission to
+    // search, which names no model and no address.
+    check('the scratch library has no AI rows at all', db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\' AND key <> 'ai_web_search'").get().n === 0);
 
     console.log('\n--- the gate\'s own stream reader ---');
     {

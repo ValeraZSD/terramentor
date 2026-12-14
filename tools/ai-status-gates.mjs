@@ -93,7 +93,9 @@ const CONNECT_HEADLINE = 'Connect an AI model to start learning';
 
 console.log('\n--- a fresh library, nothing connected ---');
 let s = await status();
-check('the scratch library has no AI rows at all', db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\'").get().n === 0);
+// `ai_web_search` is the one row a new library is given: a permission to
+// search, which names no model and no address.
+check('the scratch library has no AI rows at all', db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\' AND key <> 'ai_web_search'").get().n === 0);
 check('…and the default Ollama address answers (the reviewers\' machine)', s.available === true, JSON.stringify({ available: s.available, error: s.error }));
 let v = shown(s);
 check('the server says nothing is connected', s.connected === false, `connected = ${JSON.stringify(s.connected)}`);

@@ -31,6 +31,11 @@ const __dirname = dirname(__filename);
 // checkout that sets nothing finds its library exactly where it always was.
 const DB_FILE = dataPaths().dbPath;
 const db = new Database(DB_FILE);
+// Is this start CREATING the library? Read before anything below makes a table:
+// a library any earlier build opened already has `settings`. The few defaults
+// that differ between a new library and an upgraded one read this (answering
+// with the web, below), never a guess from what the library happens to hold.
+const LIBRARY_IS_NEW = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
 // Owner-only (privateFiles.js), before WAL mode is switched on below: SQLite
 // gives the -wal and -shm files the database's own mode when it makes them, so
 // tightening the database first makes them private as they are created. A
@@ -2125,6 +2130,24 @@ try {
   if (changed) console.log('[Migration] Web answering is now one switch (ai_web_search: on | off)');
 } catch (e) {
   console.error('[Migration] Failed to normalise ai_web_search (non-fatal):', e.message);
+}
+
+// Answering with the web starts ON in a library this build creates, whatever
+// model or provider it later connects: the switch is a permission, the model
+// decides per question whether to search, and every search an answer makes is
+// shown in it. A library an older build made keeps what it had. It has a row
+// only if the learner moved the switch, and no row read as off, so it is given
+// an explicit `off` here: an upgrade switches on nothing. Written only when the
+// row is absent, so a learner's own choice is never touched, and
+// `webSearchEnabled()` still opens a socket only for the literal `on`.
+// tools/ai-tools-gates.mjs boots both kinds of library.
+try {
+  const stored = db.prepare("SELECT 1 FROM settings WHERE key = 'ai_web_search'").get();
+  if (!stored) {
+    db.prepare("INSERT INTO settings (key, value) VALUES ('ai_web_search', ?)").run(LIBRARY_IS_NEW ? 'on' : 'off');
+  }
+} catch (e) {
+  console.error('[Migration] Failed to store the web answering default (non-fatal):', e.message);
 }
 
 // A note holds no topics: the API refuses one, and an import turns such a note
