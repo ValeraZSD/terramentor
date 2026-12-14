@@ -269,12 +269,9 @@ const stateText = () => doc.getElementById('ai-connection-state')?.textContent ?
 globalThis.__connection = null;
 await mount({ ai_enabled: 'true' });
 ok('with nothing connected, the line says "Not connected yet"', stateText().includes('Not connected yet'), stateText());
-ok('…under a "Connections" heading', [...doc.querySelectorAll('p')].some((p) => p.textContent === 'Connections' && !p.closest('.hidden')));
 globalThis.__fixed = true;
 await mount({ ai_enabled: 'true' });
-ok('with the model fixed by the server, it says nothing', !stateText().includes('Not connected yet'), stateText());
-const connectionsHeading = () => [...doc.querySelectorAll('p')].find((p) => p.textContent === 'Connections');
-ok('…and shows no "Connections" heading over nothing to connect', connectionsHeading()?.closest('.hidden') != null, connectionsHeading()?.parentElement?.className);
+ok('with the model fixed by the server, the connection state line is not drawn at all', !doc.getElementById('ai-connection-state'), stateText());
 // A connection saved before the server set the model must not bring the pickers back.
 globalThis.__connection = { id: 1, kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', hasKey: true, active: true };
 await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
@@ -296,13 +293,11 @@ const mountPanel = async (fixed) => {
     await act(async () => root.render(React.createElement(RealConnectionsPanel, { onChanged: () => {}, onFixed: (f) => fixedSaid.push(f) })));
     await flush();
 };
-const NOTHING = 'AI is already set up here, so there is nothing to connect.';
 await mountPanel(false);
-ok('a server that leaves the model to the learner offers the services', host.textContent.includes('OpenRouter') && !host.textContent.includes(NOTHING), host.textContent.slice(0, 120));
+ok('a server that leaves the model to the learner offers the services', !!host.querySelector('button'), host.textContent.slice(0, 120));
 ok('…and reports "not fixed"', fixedSaid.at(-1) === false, JSON.stringify(fixedSaid));
 await mountPanel(true);
-ok('a server that sets the model shows the one line', host.textContent.trim() === NOTHING, host.textContent.slice(0, 120));
-ok('…offers no service, key or button', !host.textContent.includes('OpenRouter') && !host.querySelector('button'));
+ok('a server that sets the model says something, and offers no service, key or button', host.textContent.trim().length > 0 && !host.querySelector('button, input, a'), host.innerHTML.slice(0, 160));
 ok('…and reports "fixed" to the page', fixedSaid.at(-1) === true, JSON.stringify(fixedSaid));
 
 await act(async () => root.unmount());

@@ -591,10 +591,11 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                             ticked does not say "nothing yet". Where the server
                             sets the model there is nothing to head: the
                             panel's one line stands alone. */}
-                        <div className={modelFixed ? 'hidden' : 'mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1'}>
+                        {!modelFixed && (
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             <p className="font-medium text-slate-900 dark:text-white">{tr("Connections")}</p>
                             <span id="ai-connection-state" role="status">
-                                {modelFixed ? null : activeConnection === null ? (
+                                {activeConnection === null ? (
                                     <StatusDot tone="idle">{tr("Not connected yet")}</StatusDot>
                                 ) : activeConnection === undefined || connectionStatus === null ? null
                                     : connectionStatus === 'checking' ? (
@@ -606,6 +607,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                     )}
                             </span>
                         </div>
+                        )}
                         <ConnectionsPanel onChanged={() => void connectionChanged()} onActive={setActiveConnection} onFixed={setModelFixed} />
                     </div>
 
