@@ -316,7 +316,7 @@ try {
     client = await bundleTs('src/utils/pagePattern.ts', bundleDir, {
         what: 'page photo',
         needs: ['PHOTO_LOOKS', 'INK_LOOKS', 'PHOTO_LOOK_NAMES', 'NO_PAGE_PHOTO', 'clampPagePhoto', 'storedPagePhoto', 'photoShown', 'photoHide',
-            'photoWidthFor', 'pagePhotoUrl', 'photoVeils', 'PHOTO_MUTED', 'PHOTO_LOOKS_VERSION', 'DEFAULT_PATTERN_COLOUR', 'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'PATTERN_STRENGTH_STEP'],
+            'photoWidthFor', 'pagePhotoUrl', 'photoVeils', 'CANVAS_MUTED', 'PHOTO_LOOKS_VERSION', 'DEFAULT_PATTERN_COLOUR', 'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'PATTERN_STRENGTH_STEP'],
         plugins: [{
             name: 'stubs',
             setup(b) {
@@ -436,16 +436,16 @@ if (client) {
     const plainAt = CSS.search(/html\[data-page-pattern\]\[data-contrast="more"\] \.page-canvas/);
     ok('css · more contrast still clears the photo (its rule comes after)', photoAt >= 0 && plainAt > photoAt, `photo at ${photoAt}, contrast at ${plainAt}`);
     // Light mode's muted text over a photo is the shade its veils are worked
-    // out for; dark mode keeps its own.
-    const muted = /html:not\(\.dark\)\[data-page-pattern="photo"\] \.page-canvas\s*\{\s*--c-slate-500:\s*var\(--c-slate-(\d+)\);\s*\}/.exec(CSS)?.[1];
+    // out for (the rule every pattern canvas shares); dark mode keeps its own.
+    const muted = /html:not\(\.dark\)\[data-page-pattern(?:="photo")?\] \.page-canvas\s*\{\s*--c-slate-500:\s*var\(--c-slate-(\d+)\);\s*\}/.exec(CSS)?.[1];
     ok('css · light mode\'s muted text over the photo is the shade its veils are worked out for, dark mode keeps its own',
-        Boolean(client) && muted === client.PHOTO_MUTED.light && client.PHOTO_MUTED.dark === '400', `css ${muted}, veils ${client?.PHOTO_MUTED?.light}/${client?.PHOTO_MUTED?.dark}`);
+        Boolean(client) && muted === client.CANVAS_MUTED.light && client.CANVAS_MUTED.dark === '400', `css ${muted}, veils ${client?.CANVAS_MUTED?.light}/${client?.CANVAS_MUTED?.dark}`);
 }
 
 // ---- 5. text stays readable ------------------------------------------------------
 console.log('\n5. text stays readable over the photo');
 if (client) {
-    const { PHOTO_LOOKS, INK_LOOKS, PHOTO_MUTED, photoShown, photoVeils, pagePhotoUrl, MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP } = client;
+    const { PHOTO_LOOKS, INK_LOOKS, CANVAS_MUTED, photoShown, photoVeils, pagePhotoUrl, MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP } = client;
     const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const lum = (rgb) => {
         const [r, g, b] = rgb.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
@@ -461,7 +461,7 @@ if (client) {
         const ramp = themeRamp(mode, tint);
         const page = hexToRgb(ramp[mode === 'dark' ? '900' : '100']);
         // The canvas's muted text while a photo is behind it (index.css, checked in 4).
-        const muted = hexToRgb(ramp[PHOTO_MUTED[mode]]);
+        const muted = hexToRgb(ramp[CANVAS_MUTED[mode]]);
         const plain = ratio(muted, page);
         const need = plain >= 4.5 ? 4.5 : plain * 0.97;
         for (const look of PHOTO_LOOKS) for (const colour of (INK_LOOKS.includes(look) ? COLOURS : COLOURS.slice(0, 1))) {

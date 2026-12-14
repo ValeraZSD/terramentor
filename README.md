@@ -29,7 +29,7 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
 [pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.
 
-![From an empty library to a marked answer: a short course on standing waves is drafted, the assistant draws an animated standing wave, a lesson opens, and a question is answered.](docs/screenshots/hero.webp)
+![From an empty library to a marked answer: a short course on standing waves is drafted, its first lesson opens, the lesson's standing-wave animation plays, and a question is answered and marked.](docs/screenshots/hero.webp)
 
 > "Terramentor is what I had hoped NotebookLM would be. It feels like the right way to learn
 > things through AI."
@@ -83,7 +83,11 @@ the date.
 
 The home page is a stream, one course at a time: lessons in short parts, a question after each
 part, flashcards, and questions from earlier topics so you remember them. Diagrams, charts and animations are
-written by the model as code and checked before you see them. The assistant, open beside any
+written by the model as code and checked before you see them, and an animation is drawn ahead of
+time and waits under Play. Under each part you can explain it back in your own words, and an
+unclear explanation gets a question back before it is marked. A topic learned by looking, such
+as a style of building or a bird, comes with real photos from Wikimedia Commons, practice in
+telling them apart, and photo flashcards. The assistant, open beside any
 screen, teaches the topic in front of you, answers from your own files, looks at a photo or a
 document you attach, and can change a course for you, its outline included: it shows the change
 first, and Undo takes it back. On a photo or a screenshot you attach, it can highlight the part
@@ -199,7 +203,8 @@ media. Nothing reports back to this project. What leaves the machine is what a l
 answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
-switches in Settings → AI & Models). [SECURITY.md](SECURITY.md) lists every outbound connection.
+switches in Settings → AI & Models), and the search terms the assistant writes when an answer
+needs something looked up (on in a new library, one switch in Settings → Web & research). [SECURITY.md](SECURITY.md) lists every outbound connection.
 
 ## Accessibility
 

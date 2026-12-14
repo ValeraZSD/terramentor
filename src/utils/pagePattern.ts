@@ -886,13 +886,21 @@ function inksOf(mode: ThemeMode, tint: string, colour: PatternColour, custom?: C
     return { rgb: [page], tone: true };
 }
 
+/** The muted text's shade on a canvas with a pattern or a photo behind it, per
+ *  mode (index.css puts light mode's on the canvas). Light mode's own muted
+ *  shade (500) has almost no room: 4.64:1 on the white tint's page, so a veil
+ *  that keeps it at AA over the drawing hides nearly all of it, and Strength
+ *  barely changes what shows. One shade darker (600, 6.89:1 there) has the
+ *  room dark mode's 400 has (7.02:1 on its page), so the same Strength shows
+ *  alike in both modes. */
+export const CANVAS_MUTED = { light: '600', dark: '400' } as const satisfies Record<ThemeMode, Rung>;
+
 /** Share of the pattern the veil over a reading column hides, per mode
  *  (`index.css` `.page-canvas`, kept in step by `page-pattern-gates`). Set by
- *  the text it lies under: muted text on the page keeps AA over the strongest
- *  stroke in every shipped tint. Light mode has almost no room (the white tint's
- *  muted text is 4.64:1 on the plain page), so its column is nearly plain; dark
- *  mode's muted text has room to spare and lets more of the drawing through. */
-export const LANE_VEIL = { light: 0.95, dark: 0.8 } as const;
+ *  the text it lies under: muted text (`CANVAS_MUTED`) keeps AA over the
+ *  strongest stroke in every shipped tint, with room to spare in both modes,
+ *  so both columns let the same share of the drawing through. */
+export const LANE_VEIL = { light: 0.8, dark: 0.8 } as const;
 
 /** The least share of the pattern hidden on a NARROW canvas: one with no room
  *  beside its column, as on a phone, where the drawing shows behind the cards
@@ -915,8 +923,9 @@ const mixRgb = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i
  *  from NARROW_VEIL_FLOOR up to the column's LANE_VEIL (up to all of it for a
  *  chosen colour), that keeps muted text
  *  readable over the strongest stroke (AA, or within 3% of what it has on the
- *  plain page when that is under AA). A dark page needs little, a pale tinted
- *  one about half, white nearly all of it. */
+ *  plain page when that is under AA). Muted text has the room for it on most
+ *  pages, so the veil stays at or near the floor; a pale coloured tint at a
+ *  high Strength needs a little more. */
 export function narrowVeil(
     mode: ThemeMode, tint: string, strength: number, colour: PatternColour = DEFAULT_PATTERN_COLOUR, custom?: CustomDesign,
 ): number {
@@ -936,14 +945,11 @@ export function laneVeil(
  *  strongest stroke of every ink the choice draws with, at `opacity` (AA, or
  *  within 3% of what it has on the plain page when that is under AA). Tone on
  *  tone stops at the column's LANE_VEIL, as it always has; a chosen colour may
- *  need more. `mutedRung` is the muted text's shade (a photo's is darker). */
-function veilFrom(
-    mode: ThemeMode, tint: string, opacity: number, inks: InkSet, floor: number,
-    mutedRung: Rung = mode === 'dark' ? '400' : '500',
-): number {
+ *  need more. The muted text is the shade the canvas shows (`CANVAS_MUTED`). */
+function veilFrom(mode: ThemeMode, tint: string, opacity: number, inks: InkSet, floor: number): number {
     const ramp = themeRamp(mode, tint);
     const page = rgbOf(ramp[mode === 'dark' ? '900' : '100']);
-    const muted = rgbOf(ramp[mutedRung]);
+    const muted = rgbOf(ramp[CANVAS_MUTED[mode]]);
     const strokes = inks.rgb.map(ink => mixRgb(page, ink, opacity));
     const plain = contrastOf(muted, page);
     const top = Math.round((inks.tone ? LANE_VEIL[mode] : 1) * 100);
@@ -1202,16 +1208,8 @@ export function pagePhotoUrl(photo: PagePhoto, mode: ThemeMode, tint: string, co
  *  lightness stands near enough for every colour of it. */
 const PHOTO_GREYS: number[][] = Array.from({ length: 18 }, (_, i) => [i * 15, i * 15, i * 15]);
 
-/** The muted text's shade on the canvas while a photo is behind it, per mode
- *  (index.css puts light mode's on the canvas). Light mode's own muted shade
- *  (500) has almost no room: 4.64:1 on the white tint's page, so a veil that
- *  keeps it at AA over a black part of the photo hides all but about 1% of the
- *  photo, at every strength. One shade darker (600, 6.89:1) has the room dark
- *  mode's 400 has (7.02:1), so the same Strength shows the photo alike in both. */
-export const PHOTO_MUTED = { light: '600', dark: '400' } as const satisfies Record<ThemeMode, Rung>;
-
-/** The least share of the photo hidden behind a wide canvas's reading column,
- *  the same in both modes (patterns keep LANE_VEIL, which is per mode). */
+/** The least share of the photo hidden behind a wide canvas's reading column:
+ *  the pattern's, the same in both modes. */
 export const PHOTO_LANE_VEIL = LANE_VEIL.dark;
 
 /** The narrow canvas's veil and the reading column's over a photo, by the
@@ -1225,7 +1223,7 @@ export function photoVeils(
         ? { rgb: inksOf(mode, tint, colour).rgb, tone: false }
         : { rgb: PHOTO_GREYS, tone: false };
     return {
-        narrow: veilFrom(mode, tint, shown, inks, NARROW_VEIL_FLOOR, PHOTO_MUTED[mode]),
-        lane: veilFrom(mode, tint, shown, inks, PHOTO_LANE_VEIL, PHOTO_MUTED[mode]),
+        narrow: veilFrom(mode, tint, shown, inks, NARROW_VEIL_FLOOR),
+        lane: veilFrom(mode, tint, shown, inks, PHOTO_LANE_VEIL),
     };
 }

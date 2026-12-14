@@ -5,6 +5,7 @@ import { api, type OllamaModel } from '../../api';
 import type { AIStatus } from '../../types';
 import { connectOpenRouter } from '../../utils/openRouterConnect';
 import { serverText } from '../../utils/serverText';
+import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { Field, PasswordInput, TextInput } from '../ui/Field';
 import Radio from '../ui/Radio';
@@ -49,6 +50,9 @@ export default function ConnectModel({ onStatus }: {
     onStatus: (s: { ready: boolean; model: string; provider: string }) => void;
 }) {
     const { t } = useTranslation();
+    // Answering with the web is on in a new library, so the note says what that
+    // sends: it is the one thing that leaves even with a model on this computer.
+    const webOn = useStore(s => s.aiWebSearch);
     const [status, setStatus] = useState<AIStatus | null>(null);
     const [loaded, setLoaded] = useState(false);
     const [way, setWay] = useState<Way>('openrouter');
@@ -350,8 +354,12 @@ export default function ConnectModel({ onStatus }: {
 
             <PrivacyNote>
                 {way === 'local'
-                    ? t("With a model on this computer, your studying does not leave it.")
-                    : t("Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms, and nowhere else.")}
+                    ? (webOn
+                        ? t("With a model on this computer, lessons and answers are written here.")
+                        : t("With a model on this computer, your studying does not leave it."))
+                    : t("Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.")}
+                {/* Its own line, so it is not read as more of the same. */}
+                {webOn && <span className="block mt-1.5">{t("When an answer needs something looked up, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub. If you prefer, you can switch this off at any time in Settings → Web & research.")}</span>}
             </PrivacyNote>
         </div>
     );
