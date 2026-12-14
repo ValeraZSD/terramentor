@@ -586,6 +586,7 @@
   "AI generating…": "AI กำลังสร้าง…",
   "AI generation in progress": "AI กำลังดำเนินการสร้าง",
   "AI gets better, so do you.": "AI เก่งขึ้น คุณก็เก่งขึ้นเช่นกัน",
+  "AI is already set up here, so there is nothing to connect.": "AI ตั้งค่าไว้ที่นี่แล้ว จึงไม่ต้องเชื่อมต่ออะไร",
   "AI is off or no model is selected.": "AI ปิดอยู่หรือยังไม่ได้เลือกโมเดล",
   "AI is off, so a new one cannot be written now.": "AI ปิดอยู่ จึงยังไม่สามารถสร้างรายการใหม่ได้ตอนนี้",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "AI ปิดอยู่: ฟีดจะแสดงเฉพาะบทเรียนที่เขียนไว้แล้ว โน้ตของคุณ คำถามที่บันทึกไว้ และการทบทวน เปิดใช้งานได้ใน การตั้งค่า → AI และโมเดล เพื่อสร้างบทเรียนใหม่",

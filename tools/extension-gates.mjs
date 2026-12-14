@@ -437,20 +437,26 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     // server would refuse.
     const free = await call('/api/ai/status');
     ok('the model status says the library chooses its own model when the module allows it', free.status === 200 && free.json?.modelFixed === false, JSON.stringify(free.json?.modelFixed));
-    let fixed, fixedWrite, refusalThrew;
+    const freeList = await call('/api/ai/connections');
+    ok('...and so does the connections list Settings draws', freeList.status === 200 && freeList.json?.modelFixed === false && Array.isArray(freeList.json?.connections), JSON.stringify(freeList.json?.modelFixed));
+    let fixed, fixedList, fixedWrite, refusalThrew, threwList;
     try {
         globalThis.__fixedModel = true;
         fixed = await call('/api/ai/status');
+        fixedList = await call('/api/ai/connections');
         fixedWrite = await call('/api/settings/ai_provider', { method: 'PUT', body: { value: 'ollama' } });
         globalThis.__fixedModel = false;
         globalThis.__refusalThrows = true;
         refusalThrew = await call('/api/ai/status');
+        threwList = await call('/api/ai/connections');
     } finally {
         globalThis.__fixedModel = false;
         globalThis.__refusalThrows = false;
     }
     ok('...and fixed when the module refuses the provider setting, as that write is', fixed.status === 200 && fixed.json?.modelFixed === true && fixedWrite.status === 403, `${JSON.stringify(fixed.json?.modelFixed)} ${fixedWrite.status}`);
     ok('...and a refusal hook that throws leaves the status answering, as not fixed', refusalThrew.status === 200 && refusalThrew.json?.modelFixed === false, `${refusalThrew.status} ${JSON.stringify(refusalThrew.json?.modelFixed)}`);
+    ok('...the connections list says fixed too, so Settings offers no connection the server would refuse', fixedList.status === 200 && fixedList.json?.modelFixed === true, `${fixedList.status} ${JSON.stringify(fixedList.json?.modelFixed)}`);
+    ok('...and lists them as not fixed when the hook throws', threwList.status === 200 && threwList.json?.modelFixed === false, `${threwList.status} ${JSON.stringify(threwList.json?.modelFixed)}`);
 
     const updates = await call('/api/updates');
     ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));

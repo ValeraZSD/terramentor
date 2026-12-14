@@ -63,8 +63,8 @@ const stubs = {
     'nothing': `export default function Stub() { return null; }`,
     // The connection in use, reported the way the real list reports it.
     'connections': `import { useEffect } from 'react';
-        export default function ConnectionsPanel({ onActive }) {
-            useEffect(() => { onActive?.(globalThis.__connection); }, []);
+        export default function ConnectionsPanel({ onActive, onFixed }) {
+            useEffect(() => { onActive?.(globalThis.__connection); onFixed?.(!!globalThis.__fixed); }, []);
             return null;
         }`,
     // What the panel hands the picker: the chosen id, and a button per way to change it.
@@ -254,6 +254,17 @@ ok('removing another model keeps the choice and writes nothing', chosen() === 'm
 await click(doc.querySelector('.del[data-model="m1:latest"]'));
 ok('removing the one in use clears it on screen', chosen() === '', JSON.stringify(chosen()));
 ok('…and saves the empty choice, so no call names a model that is gone', writes.some(([k, v]) => k === 'ai_model' && v === ''), JSON.stringify(writes));
+
+// ── a server that sets the model itself ───────────────────────────────────
+console.log('\na model the server sets itself shows no connection state');
+const stateText = () => doc.getElementById('ai-connection-state')?.textContent ?? '';
+globalThis.__connection = null;
+await mount({ ai_enabled: 'true' });
+ok('with nothing connected, the line says "Not connected yet"', stateText().includes('Not connected yet'), stateText());
+globalThis.__fixed = true;
+await mount({ ai_enabled: 'true' });
+ok('with the model fixed by the server, it says nothing', !stateText().includes('Not connected yet'), stateText());
+globalThis.__fixed = false;
 
 await act(async () => root.unmount());
 rmSync(scratch, { recursive: true, force: true });

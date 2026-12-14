@@ -91,6 +91,7 @@
 import path from 'node:path';
 import express from 'express';
 import { pathToFileURL } from 'node:url';
+import { settingSpec } from './settingsSchema.js';
 
 /** Every hook and the type its value must have. */
 const HOOK_TYPES = Object.freeze({
@@ -115,6 +116,23 @@ let loaded = Object.freeze({});
 /** The loaded module's hooks; an empty object when none was named. */
 export function extension() {
     return loaded;
+}
+
+/**
+ * Whether this deployment sets the model itself: its `settingRefusal` refuses
+ * the provider setting, asked the same way the settings writer asks. Every
+ * screen that offers to connect a model reads it (the AI status for the first
+ * run, the connections list for Settings), so none offers a setup that would
+ * be refused. A hook that throws counts as "not fixed": it fails the write it
+ * was asked about, never a screen that only reads.
+ */
+export function modelFixed() {
+    try {
+        return !!loaded.settingRefusal?.(settingSpec('ai_provider'), 'ai_provider');
+    } catch (err) {
+        console.error('[extension] settingRefusal threw:', err?.message || err);
+        return false;
+    }
 }
 
 /**

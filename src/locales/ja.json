@@ -586,6 +586,7 @@
   "AI generating…": "AI生成中…",
   "AI generation in progress": "AI生成処理中",
   "AI gets better, so do you.": "AIが進化すれば、あなたも進化します。",
+  "AI is already set up here, so there is nothing to connect.": "ここでは AI はすでに設定済みなので、接続するものはありません。",
   "AI is off or no model is selected.": "AI がオフになっているか、モデルが選択されていません。",
   "AI is off, so a new one cannot be written now.": "AI がオフのため、今は新しく作成できません。",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "AI はオフです。フィードには作成済みのレッスン、メモ、保存した問題、復習が表示されます。新しいレッスンを作るには、設定 → AIとモデルでオンにしてください。",

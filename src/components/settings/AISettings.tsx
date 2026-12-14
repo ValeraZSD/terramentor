@@ -98,6 +98,9 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     // undefined until the list has been read: the line above the list must not
     // say "Not connected yet" while it is still being asked.
     const [activeConnection, setActiveConnection] = useState<SavedConnection | null | undefined>(undefined);
+    // The server sets the model itself (ConnectionsPanel reports it): no
+    // "Not connected yet" over a panel that offers nothing to connect.
+    const [modelFixed, setModelFixed] = useState(false);
     const connectionName = activeConnection
         ? (activeConnection.kind === 'custom' ? hostOfUrl(activeConnection.baseUrl) : providerOf(activeConnection.kind).name)
         : '';
@@ -589,7 +592,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             <p className="font-medium text-slate-900 dark:text-white">{tr("Connections")}</p>
                             <span id="ai-connection-state" role="status">
-                                {activeConnection === null ? (
+                                {modelFixed ? null : activeConnection === null ? (
                                     <StatusDot tone="idle">{tr("Not connected yet")}</StatusDot>
                                 ) : activeConnection === undefined || connectionStatus === null ? null
                                     : connectionStatus === 'checking' ? (
@@ -601,7 +604,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                     )}
                             </span>
                         </div>
-                        <ConnectionsPanel onChanged={() => void connectionChanged()} onActive={setActiveConnection} />
+                        <ConnectionsPanel onChanged={() => void connectionChanged()} onActive={setActiveConnection} onFixed={setModelFixed} />
                     </div>
 
                     {/* Everything below is about the connection IN USE, so it
