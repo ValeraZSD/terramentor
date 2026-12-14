@@ -550,6 +550,33 @@ section('4c. placement');
     m.done();
 }
 
+section('4d. a placement answer the server does not save');
+{
+    const question = { index: 0, nodeId: 5, nodeTitle: 'Light reactions', phaseTitle: 'Plants', type: 'short_answer', question: 'Where does the first stage happen?', verified: true, answered: false, correct: null };
+    const probe = { id: 9, projectId: 1, state: 'ready', error: null, total: 2, answeredCount: 0, questions: [question, { ...question, index: 1, question: 'And the second?' }] };
+    let calls = 0;
+    globalThis.__api = {
+        getPlacement: async () => ({ available: true, probe, summary: null }),
+        answerPlacement: async () => {
+            if (++calls === 1) throw new Error('The server dropped the answer');
+            return { correct: true, explanation: 'Right.', correctAnswer: KEY, probe: { ...probe, answeredCount: 1, questions: [{ ...question, answered: true, correct: true }, probe.questions[1]] } };
+        },
+    };
+    const m = mount(h(PlacementModal, { isOpen: true, onClose() { }, projectId: 1, projectName: 'Plants' }));
+    await settle();
+    const send = async () => {
+        const box = m.host.querySelector('textarea');
+        if (box) await typeInto(box, 'in the stroma');
+        await act(async () => { buttons(m.host, 'Answer')[0]?.click(); });
+        await settle();
+    };
+    await send();
+    check('an answer that is not saved says why', m.host.textContent.includes('The server dropped the answer'), m.host.textContent.slice(0, 300));
+    await send();
+    check('...and it is gone after the next try', calls === 2 && !m.host.textContent.includes('The server dropped the answer'), m.host.textContent.slice(0, 300));
+    m.done();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 stub.close();
 process.exit(fail ? 1 : 0);

@@ -33,6 +33,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { EventEmitter } from 'node:events';
 import { serverFiles, readServer } from './lib/serverSource.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'outbound-hygiene-gates-'));
@@ -41,6 +42,9 @@ process.env.VAULT_ROOT = join(scratch, 'vault');
 // safeFetch refuses loopback unless told otherwise, and the stubs below are
 // loopback. Read at module load, so set first.
 process.env.ALLOW_PRIVATE_FETCH = '1';
+// slowLog.js reads its threshold once, at load (app.js imports it): pin it, so
+// a SLOW_REQUEST_MS in the shell cannot move the [Slow] check in section 8.
+process.env.SLOW_REQUEST_MS = '1000';
 for (const k of ['AI_EXTRA_BODY', 'AI_PROVIDER', 'AI_BASE_URL', 'AI_MODEL', 'AI_API_KEY', 'OPENAI_API_KEY', 'CHATGPT_API_BASE']) delete process.env[k];
 
 // Every request to anywhere but this machine is refused and written down.
@@ -493,6 +497,30 @@ try {
             });
         }
         check('no log line prints a search query or topic title verbatim', printing.length === 0, printing.join(', '));
+
+        // A query string is search text, a filter, a topic's words: the [Slow]
+        // line names the request by its path only.
+        const { slowRequestLog } = await import('../server/slowLog.js');
+        const realClock = process.hrtime.bigint;
+        const realWarn = console.warn;
+        const lines = [];
+        let now = 0n;
+        process.hrtime.bigint = () => now;
+        console.warn = (...a) => { lines.push(a.join(' ')); };
+        try {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            res.getHeader = () => 'application/json';
+            const url = '/api/search?q=words+typed+by+the+learner';
+            slowRequestLog()({ method: 'GET', originalUrl: url, url }, res, () => { });
+            now = 5_000_000_000n;
+            res.emit('finish');
+        } finally {
+            process.hrtime.bigint = realClock;
+            console.warn = realWarn;
+        }
+        check('a slow request is logged once, by its path without the query',
+            lines.length === 1 && / 5000ms GET \/api\/search -> 200$/.test(lines[0]) && !lines[0].includes('learner'), lines.join(' | '));
     }
 
     // ── 9. pdf.js ───────────────────────────────────────────────────────────
