@@ -98,6 +98,9 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     // undefined until the list has been read: the line above the list must not
     // say "Not connected yet" while it is still being asked.
     const [activeConnection, setActiveConnection] = useState<SavedConnection | null | undefined>(undefined);
+    // The server sets the model itself (ConnectionsPanel reports it): no
+    // "Not connected yet" over a panel that offers nothing to connect.
+    const [modelFixed, setModelFixed] = useState(false);
     const connectionName = activeConnection
         ? (activeConnection.kind === 'custom' ? hostOfUrl(activeConnection.baseUrl) : providerOf(activeConnection.kind).name)
         : '';
@@ -585,7 +588,10 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         {/* WHETHER ANY AI ANSWERS, at a glance: the switch
                             above reads ON on a fresh install with nothing
                             connected, and a list of ten providers with none
-                            ticked does not say "nothing yet". */}
+                            ticked does not say "nothing yet". Where the server
+                            sets the model there is nothing to head: the
+                            panel's one line stands alone. */}
+                        {!modelFixed && (
                         <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             <p className="font-medium text-slate-900 dark:text-white">{tr("Connections")}</p>
                             <span id="ai-connection-state" role="status">
@@ -601,12 +607,15 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                     )}
                             </span>
                         </div>
-                        <ConnectionsPanel onChanged={() => void connectionChanged()} onActive={setActiveConnection} />
+                        )}
+                        <ConnectionsPanel onChanged={() => void connectionChanged()} onActive={setActiveConnection} onFixed={setModelFixed} />
                     </div>
 
                     {/* Everything below is about the connection IN USE, so it
-                        waits for one. */}
-                    {activeConnection && (<>
+                        waits for one, and is not shown where the server
+                        sets the model (a connection saved before it did
+                        must not bring the pickers back). */}
+                    {activeConnection && !modelFixed && (<>
                     {/* MODEL — one picker for every connection, and the same
                         one the four other model settings use. */}
                     <Field
