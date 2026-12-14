@@ -8,12 +8,10 @@ import { keyed } from './clientError.js';
 const currentChannel = () => updateChannel(getSetting('update_channel', 'stable'));
 
 /**
- * The last check's failure as a body (`error`, and `messageKey` + `params` for
- * the screen's language). server/version.js may import Node built-ins only
- * (the release tool loads it alone), so its English is keyed here, where it is
- * read, and a row stored before this reads the same way. The transport's own
- * words (a timeout, a name that did not resolve) carry no key: the panel says
- * those as "could not reach GitHub" (updateView.ts isOfflineError).
+ * The last check's failure as a body (`error`, plus `messageKey` + `params`).
+ * server/version.js may import Node built-ins only, so its English is keyed
+ * here. The transport's own words (timeout, unresolved name) carry no key; the
+ * panel shows those as offline (updateView.ts isOfflineError).
  */
 export function updateErrorBody(text) {
     if (!text) return { error: null };
@@ -24,17 +22,17 @@ export function updateErrorBody(text) {
     return { error: text };
 }
 
-/** What the automatic check's schedule needs to know, in this process only:
- *  a new process asks once at startup anyway. Times are wall-clock ms. */
+/**
+ * The automatic check's schedule, in this process only. Times are wall-clock
+ * ms.
+ */
 const schedule = { lastAttemptAt: 0, lastSuccessAt: 0, failures: 0, lastTickAt: 0, askAt: 0 };
 
 /** Fold the stored check into a status the UI can render. Pure read. */
 function readUpdateState() {
     const channel = currentChannel();
-    // A stored answer is to the question its channel asked. One written before
-    // channels existed was stable's, and an answer for the other channel (the
-    // setting changed by some path that did not clear it) reads as "not
-    // checked", never as this channel's answer.
+    // A stored answer belongs to the channel that asked it. One for another
+    // channel reads as "not checked".
     const answered = updateChannel(getSetting('update_answer_channel', 'stable')) === channel;
     let latest = null;
     try {
@@ -51,7 +49,6 @@ function readUpdateState() {
             error: failed.error,
             channel,
         }),
-        // The error's key, for the panel's language (updateErrorBody).
         errorKey: failed.messageKey ?? null,
         errorParams: failed.params ?? null,
         repoUrl: REPO_URL,
@@ -67,9 +64,8 @@ let heard = null;
 
 /**
  * The release a Download or Restart may act on: the stored answer, only while
- * it is the one this process received itself. A row it did not receive (left
- * by an older version, or written by any path but the check) is no offer;
- * `freshUpdateState` asks GitHub instead of trusting it.
+ * it is the one this process received itself. Any other row is no offer;
+ * `freshUpdateState` asks GitHub instead.
  */
 function heardLatest() {
     const raw = getSetting('update_latest', null) || '';
@@ -79,25 +75,16 @@ function heardLatest() {
 }
 
 /**
- * Perform a check and persist the result.
- *
- * A FAILURE MUST NOT ERASE THE LAST GOOD ANSWER. One dropped request would
- * otherwise wipe a known-available update and report "up to date", which is the
- * vision-probe trap in a third costume: cache an answer, never the absence of
- * one. The error is recorded beside the answer so the panel can say the check
- * failed while still showing what it knew.
+ * Perform a check and persist the result. A failure must not erase the last good
+ * answer: the error is recorded beside it so the panel shows both.
  */
 async function runUpdateCheck() {
     const channel = currentChannel();
     const result = await fetchLatestRelease(undefined, { channel });
-    // Switched while this one was in flight: its answer is to a question
-    // nobody is asking any more, and writing it would overwrite the new
-    // channel's (or leave the panel blank until the next check). Nor does it count
-    // for the schedule: a success here would push the new channel's retry
-    // four hours out.
+    // Channel switched while this was in flight: its answer is to a question nobody
+    // asks any more. Drop it, and do not count it for the schedule.
     if (currentChannel() !== channel) return readUpdateState();
-    // Every check counts for the schedule, a press of Check now included, so a
-    // pressed check is not followed by a scheduled one a minute later.
+    // Every check counts for the schedule, Check now included.
     const at = Date.now();
     schedule.lastAttemptAt = at;
     schedule.askAt = 0;
@@ -109,10 +96,9 @@ async function runUpdateCheck() {
         setSettingValue('update_last_error', '');
         setSettingValue('update_answer_channel', channel);
     } else {
-        // The stored answer may be the other channel's (the channel changed by
-        // a path that did not clear it). A failure on this channel then takes
-        // the slot over, so the error is shown, and retried, instead of being
-        // read as "not checked".
+        // The stored answer may be the other channel's. A failure here takes
+        // the slot over, so the error shows and is retried instead of reading
+        // as "not checked".
         if (updateChannel(getSetting('update_answer_channel', 'stable')) !== channel) {
             setSettingValue('update_latest', '');
             setSettingValue('update_last_check', '');
@@ -123,34 +109,28 @@ async function runUpdateCheck() {
     return readUpdateState();
 }
 
-/** When a press last made `freshUpdateState` ask, so that a button pressed
- *  over and over while offline (where no answer is stored) asks once a minute;
- *  and the ask under way, which a second press joins rather than reading the
- *  old answer beside it. */
+/**
+ * When a press last made `freshUpdateState` ask (repeated presses offline ask
+ * once a minute), and the ask under way, which a second press joins.
+ */
 let lastFreshAsk = 0;
 let freshAsk = null;
 
 /**
- * The answer a press acts on: Download, and Restart to update. The stored one
- * can be hours old (the automatic check asks every few hours, Check now only
- * when pressed), and a nightly comes out every few hours. Acting on it
- * downloaded a version that was already superseded, then offered the newer
- * one straight after the restart (seen on 22 and 26 Oct 2026). So the press
- * asks again first, unless the answer is under a minute old. It is the
- * person pressing, the same consent as Check now, and the same single
- * request. A failed ask keeps the stored answer (runUpdateCheck), so the
- * press still works offline with what this process heard (`heardLatest`);
- * after a restart it has heard nothing until one check succeeds, while a
- * version already staged still installs.
+ * The answer a press acts on (Download, Restart to update). The stored one can
+ * be hours old and nightlies come out every few hours, so the press asks again
+ * first unless the answer is under a minute old. A failed ask keeps the stored
+ * answer (runUpdateCheck), so offline the press works with what this process
+ * heard (`heardLatest`); after a restart it has heard nothing until one check
+ * succeeds, while a staged version still installs.
  */
 async function freshUpdateState({ now = Date.now(), maxAgeMs = 60_000 } = {}) {
     if (freshAsk) return freshAsk;
     const state = readUpdateState();
     const checked = Date.parse(state.checkedAt || '') || 0;
-    // Two separate tests. The last ask throttles on its own: offline, the
-    // stored answer never gets fresher, and with it dated ahead (the clock
-    // set back) a combined age would be negative on every press. An answer
-    // dated ahead counts as old, not as fresh forever.
+    // Two separate tests. The last ask throttles on its own: offline the stored
+    // answer never gets fresher, and an answer dated ahead (clock set back)
+    // counts as old, not fresh forever.
     const sinceAsk = now - lastFreshAsk;
     if (sinceAsk >= 0 && sinceAsk < maxAgeMs) return state;
     const age = now - checked;
@@ -161,17 +141,12 @@ async function freshUpdateState({ now = Date.now(), maxAgeMs = 60_000 } = {}) {
 }
 
 /**
- * Switch between the stable and nightly channels.
- *
- * The stored answer was to the other channel's question, so it goes; keeping
- * it would show a nightly as "available" to an install that just chose stable.
- * Nothing is downgraded either way: a nightly install switched to stable is
- * offered nothing until a stable release is newer than it (updateStatus).
- *
- * With the automatic check on, the switch asks once straight away, the same single
- * request turning the check on makes; `checkNow: false` is the caller's rate
- * limit. With it off, nothing reaches the network (startUpdatePoll returns
- * without asking): the switch only changes what "Check now" will ask.
+ * Switch between the stable and nightly channels. The stored answer was to the
+ * other channel's question, so it goes.
+ * Nothing is downgraded: a nightly switched to stable is offered nothing until a
+ * stable release is newer (updateStatus).
+ * With the automatic check on, the switch asks once; `checkNow: false` is the
+ * caller's rate limit. With it off, nothing reaches the network.
  */
 async function setUpdateChannel(channel, { checkNow = true } = {}) {
     const next = updateChannel(channel);
@@ -181,30 +156,25 @@ async function setUpdateChannel(channel, { checkNow = true } = {}) {
     setSettingValue('update_last_error', '');
     setSettingValue('update_answer_channel', next);
     if (checkNow) return startUpdatePoll({ checkNow: true });
-    // Not now (the caller's one-a-minute limit), but the new channel has no
-    // answer at all: the poll asks for it once that minute has passed, instead
-    // of the panel saying "not checked" for hours. A minute from NOW, not from
-    // the last ask: the ask that spent the minute may still be on the wire, so
-    // flipping back and forth stays at one request a minute.
+    // Held back by the caller's limit, but the new channel has no answer: ask a
+    // minute from NOW, not from the last ask (it may be on the wire), so
+    // flipping stays at one request a minute.
     schedule.askAt = Date.now() + 60_000;
     return readUpdateState();
 }
 
 /**
- * Whether the automatic check should ask now. Pure, so a gate can walk it
- * through hours, failures and a sleep without a clock (`now` is passed in).
+ * Whether the automatic check should ask now. Pure: `now` is passed in.
  *
- * - Never asked in this process: due (the startup check).
- * - After a failure: due once the back-off step for that failure has passed
- *   (RETRY_DELAYS_MS), then every CHECK_INTERVAL_MS while it keeps failing.
+ * - Never asked in this process: due.
+ * - After a failure: due once the back-off step (RETRY_DELAYS_MS) has passed, then
+ *   every CHECK_INTERVAL_MS.
  * - After a success: due CHECK_INTERVAL_MS later.
- * - Back from sleep (`now` is more than three ticks past the last tick): due if
- *   the last answer is older than WAKE_RECHECK_MS. While checks are failing, a
- *   wake still waits out the first back-off step: a laptop that sleeps and wakes
- *   often would otherwise ask on every wake and burn through the back-off.
+ * - Back from sleep (more than three ticks past the last tick): due if the last
+ *   answer is older than WAKE_RECHECK_MS. While failing, a wake still waits out
+ *   the first back-off step.
  * - A channel switch held back by the minute limit (`askAt`): due once it passes.
- * - The clock set back behind the last ask: due, rather than silent until the
- *   clock catches up again.
+ * - Clock set back behind the last ask: due.
  */
 function checkIsDue({ now, lastAttemptAt, lastSuccessAt, failures, lastTickAt, askAt = 0 }) {
     if (askAt > 0 && now >= askAt) return true;
@@ -219,9 +189,8 @@ function checkIsDue({ now, lastAttemptAt, lastSuccessAt, failures, lastTickAt, a
 let pollTimer = null;
 let startTimer = null;
 let scheduledCheck = null;
-// Which poll is current. A tick of a poll that was stopped (checks turned off,
-// or restarted by a channel switch) must not ask: that would be a request after
-// the learner said no.
+// Which poll is current. A tick of a stopped poll must not ask: that would be a
+// request after the learner said no.
 let pollGeneration = 0;
 
 function stopUpdatePoll() {
@@ -232,16 +201,14 @@ function stopUpdatePoll() {
 
 /**
  * The opt-in automatic check: once at startup, then every CHECK_INTERVAL_MS,
- * with back-off retries after a failure and a prompt ask after the computer
- * wakes from sleep (checkIsDue).
+ * with back-off retries and a prompt ask after wake (checkIsDue).
  *
- * Driven by the WALL clock, looked at once a minute, never by one long timer:
- * a 24-hour setInterval does not count the hours a laptop sleeps, so a copy
- * that slept every night could go days without asking. A look is a comparison
- * and makes no request.
+ * Driven by the wall clock, looked at once a minute, not one long timer: a long
+ * setInterval does not count the hours a laptop sleeps. A look makes no
+ * request.
  *
- * `unref()` on both timers so a pending check can never be the reason the
- * process refuses to exit — a background convenience must not outrank Ctrl-C.
+ * Both timers are `unref()`'d so a pending check never keeps the process from
+ * exiting.
  */
 function startUpdatePoll({ checkNow = false } = {}) {
     stopUpdatePoll();
@@ -260,12 +227,11 @@ function startUpdatePoll({ checkNow = false } = {}) {
     };
     pollTimer = setInterval(tick, DUE_TICK_MS);
     pollTimer.unref?.();
-    // Switched on by the learner: check now, and that check is the answer. Not
-    // joined to a scheduled one in flight: after a channel switch that one
-    // asked the old channel's question and its answer is dropped.
+    // Switched on by the learner: check now. Not joined to a scheduled check in
+    // flight, which after a channel switch asked the old channel's question.
     if (checkNow) { schedule.lastTickAt = Date.now(); return runUpdateCheck(); }
-    // At startup, not at t=0: it is already the busiest moment in the
-    // process, and nothing about this answer is needed in the first seconds.
+    // Delayed at startup: the busiest moment, and nothing needs this answer in
+    // the first seconds.
     startTimer = setTimeout(() => { startTimer = null; tick(); }, 15_000);
     startTimer.unref?.();
     return Promise.resolve(readUpdateState());

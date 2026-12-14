@@ -1,25 +1,15 @@
-// Compression — large API answers and the built bundle are hundreds of
-// kilobytes of JSON and JavaScript. On loopback that is invisible; over
-// `tailscale serve` to a phone it is the whole wait, and even locally it is
-// bytes the browser would not have to parse.
+// Compression for large API answers and the built bundle.
 //
-// Two halves, because the two kinds of body want opposite things:
+//   `compressJson` — RUNTIME bodies. Wraps `res.json`, not the write/end pair
+//   (where hand-rolled compressors break SSE). Gzip, not brotli: a fresh answer
+//   is compressed on the request's own clock.
 //
-//   `compressJson` — RUNTIME bodies. Every large answer goes out through
-//   `res.json`, so wrapping that one method covers them all without patching
-//   the write/end stream pair (which is where a hand-rolled compressor breaks
-//   SSE). Gzip, not brotli: a fresh answer is compressed on the request's own
-//   clock, and gzip at the default level is several times faster for a ratio
-//   within a few percent on JSON.
+//   `precompressedStatic` — BUILT files, compressed once at build time
+//   (`tools/precompress.mjs`); this only picks the right file. Brotli is worth
+//   it there.
 //
-//   `precompressedStatic` — BUILT files. Those never change between requests,
-//   so they are compressed once at build time (`tools/precompress.mjs`, run by
-//   the Vite build) and this only picks the right file. Brotli is worth it
-//   there: the cost is paid once, by the build.
-//
-// Both set `Vary: Accept-Encoding` whether or not they compress — a response
-// that varies by encoding and does not say so is what poisons a shared cache.
-// Neither ever touches a body that already carries a `Content-Encoding`.
+// Both set `Vary: Accept-Encoding` whether or not they compress, and neither
+// touches a body that already carries a `Content-Encoding`.
 
 import { gzip } from 'node:zlib';
 import { existsSync, statSync } from 'node:fs';
@@ -42,9 +32,7 @@ function acceptedEncodings(req) {
 /**
  * Gzip every JSON answer over the threshold.
  *
- * Wraps `res.json` rather than the response stream: `res.json` is where every
- * large body in this server is produced, and leaving `write`/`end` alone means
- * the SSE endpoints — which never call `res.json` — cannot be affected at all.
+ * Wraps `res.json`, so the SSE endpoints, which never call it, are unaffected.
  */
 export function compressJson() {
     return function compressJsonMiddleware(req, res, next) {
@@ -99,8 +87,7 @@ const TYPES = {
 
 /**
  * Serve `foo.js.br` / `foo.js.gz` when the caller accepts it and the build
- * produced one. Falls through to the ordinary static handler otherwise, so a
- * checkout that has never run the precompress step behaves exactly as before.
+ * produced one; otherwise fall through to the ordinary static handler.
  */
 export function precompressedStatic(distDir) {
     const root = normalize(distDir + sep);
@@ -125,10 +112,9 @@ export function precompressedStatic(distDir) {
         res.vary('Accept-Encoding');
         if (!candidate) return next();
 
-        // The hashed bundles are immutable; index.html and the worker must be
-        // revalidated on every load or a rebuild is invisible. Same rule as the
-        // plain static handler this stands in front of — stated twice because
-        // this branch never reaches it.
+        // Hashed bundles are immutable; index.html and the worker must be
+        // revalidated or a rebuild is invisible. Same rule as the static
+        // handler, which this branch never reaches.
         res.setHeader('Cache-Control', req.path.includes('/assets/')
             ? 'public, max-age=31536000, immutable'
             : 'no-cache');

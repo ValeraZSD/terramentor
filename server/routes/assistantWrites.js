@@ -11,13 +11,10 @@ import { errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('assistantWrites');
 
-// A card the assistant proposed, added because the learner pressed Add under
-// its preview (server/assistantWrites.js). Undo removes it only while it has
-// never been reviewed; a studied card is kept and the answer says so.
-//
-// The card is CHECKED first (server/assistantChecks.js) — the preview asked
-// already, so this is normally a stored verdict — and a back a second model
-// disputes is not added, whatever the button said.
+// Add the card the learner pressed Add on (server/assistantWrites.js). Undo
+// removes it only while never reviewed. The card is CHECKED first
+// (assistantChecks.js, normally a stored verdict); a disputed back is not
+// added, whatever the button said.
 app.post('/api/assistant/cards', async (req, res) => {
     const { nodeId, front, back, extra } = req.body || {};
     // A back the learner typed is theirs to get wrong: no model checks it and
@@ -35,11 +32,10 @@ app.post('/api/assistant/cards', async (req, res) => {
     }
 });
 
-// The checks behind the previews: a verdict per card and per link, run once
-// per content and kept (server/assistantChecks.js). Bounded like the blocks
-// themselves — a message proposes at most three cards and three links. A link
-// is only PEEKED at here (a refused address, or what an earlier Save found):
-// its page is opened by the Save press below, never by a preview being drawn.
+// The checks behind the previews: a verdict per card and per link, once per
+// content and kept (server/assistantChecks.js). Bounded to three cards and
+// three links, like the blocks. A link is only PEEKED at here; its page is
+// opened by Save, never by drawing a preview.
 app.post('/api/assistant/checks', async (req, res) => {
     const cards = Array.isArray(req.body?.cards) ? req.body.cards.slice(0, 3) : [];
     const links = Array.isArray(req.body?.links) ? req.body.links.slice(0, 3) : [];
@@ -55,11 +51,10 @@ app.post('/api/assistant/checks', async (req, res) => {
     }
 });
 
-// A change the assistant prepared, applied on the learner's press, and its
-// Undo (server/assistantEdits.js — every value judged there, compare-and-set
-// both ways). `current` is what a preview shows as BEFORE; Apply must name
-// the values it was shown (`expect`), so a field changed since is not
-// overwritten unseen.
+// Apply a prepared change on the learner's press, and Undo it
+// (server/assistantEdits.js judges every value, compare-and-set both ways).
+// Apply names the values it was shown (`expect`), so a field changed since is
+// not overwritten unseen.
 const sendEditError = (res, e) => {
     if (e instanceof EditError) {
         const { status, messageKey, params, ...extra } = e;

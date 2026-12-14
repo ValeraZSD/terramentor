@@ -1,17 +1,8 @@
 // The assistant's calculator (the `calculate_exact` lookup in server/aiTools.js).
 //
-// A model does algebra well and arithmetic badly: it writes the right steps and
-// slips a digit in the middle of them, and the learner copies the slip. The
-// item report flow asks it to "work the question out" before it agrees that a
-// key is wrong, and a worked example it gives is something the learner will
-// trust. So the turn gets a calculator, and the prompt says to use it for any
-// number it would otherwise compute in its head.
-//
-// What it is: a small expression language read by its own parser, never by
-// `eval` or `Function`. Numbers stay EXACT while they can (0.1 + 0.2 is 3/10,
-// 7/12 + 5/18 is 31/36, 2^100 every digit) as fractions of BigInts, and become
-// floating point only when a function makes them irrational (ln, sin, a square
-// root that is not a perfect square). Three things a statement can be:
+// A small expression language read by its own parser, never `eval` or `Function`.
+// Numbers stay exact while they can (fractions of BigInts) and become floating point
+// only when a function makes them irrational. A statement is one of:
 //
 //   x = 1                         a value for a name, used by what follows
 //   log2(x + 3) - log2(x)         a value: exact when it is, else 15 digits
@@ -20,19 +11,15 @@
 //   7^x = 150                     an equation with ONE unknown: solved
 //   x in [0, 10]                  where to look for that unknown
 //
-// Solving is numeric: the unknown is swept across a range (by default -1000 to
-// 1000, finest near zero). Every change of sign is narrowed to a root, every
-// dip of one side down to the other is searched for a touch (x^2 - 2x + 1 = 0),
-// the roots nearest 0 come first, and a root that is a small fraction is
-// checked exactly. An equation that holds at every point tried is called an
-// identity rather than solved. What it cannot promise is said in the answer: a
-// root outside the range can be missed.
+// Solving is numeric: the unknown is swept across a range (default -1000 to 1000,
+// finest near zero). Sign changes are narrowed to roots, dips are searched for a
+// touch, roots nearest 0 come first, and a small-fraction root is checked exactly.
+// An equation that holds at every point tried is an identity. A root outside the
+// range can be missed, and the answer says so.
 //
-// A leaf: no imports, no database, no clock, so tools/assistant-calculate-gates.mjs
-// can hold every line of it to its answer. Every input is bounded (characters,
-// statements, digits, factorial size, nesting, sweep points, and a budget of
-// evaluation steps), so no statement a model writes can hold the server's one
-// thread.
+// A leaf: no imports, database or clock, so tools/assistant-calculate-gates.mjs can
+// check every line. Every input is bounded, so no statement a model writes can hold
+// the server's one thread.
 
 /** The longest input read; a model's statement list is a line or two. */
 export const CALC_INPUT_MAX = 1000;
@@ -52,7 +39,7 @@ const MAX_STEPS = 3_000_000;
 const ZERO_TOL = 5e-14;
 /** Two rounded results agree to about 12 significant digits... */
 const REL_TOL = 1e-12;
-/** ...plus what a cancellation leaves of the largest number it subtracted: 1e10 + sqrt(2) - 1e10 is off by 4e-7. */
+/** ...plus what a cancellation leaves of the largest number it subtracted. */
 const CANCEL_TOL = 1e-13;
 const GOLD = (Math.sqrt(5) - 1) / 2;
 
@@ -69,8 +56,6 @@ function tick(n = 1) {
         throw new BudgetError('this needs more work than one calculation may do: give the unknown a smaller range (like "x in [0, 10]") or split the calculation up');
     }
 }
-
-/* ── numbers: exact fractions of BigInts, or floating point ─────────────── */
 
 const babs = (a) => (a < 0n ? -a : a);
 function bgcd(a, b) {
@@ -111,8 +96,7 @@ function bigRatio(n, d) {
 }
 /**
  * Each exact value's float, worked out once: a solve meets the same folded
- * constant at every point, and (10^1400 + 1)/10^1400 is two 1,400-digit
- * conversions each time.
+ * constant at every point.
  */
 const floats = new WeakMap();
 function num(v) {
@@ -135,9 +119,9 @@ function lnOf(v) {
 }
 
 /**
- * The largest operand a floating-point sum or difference has seen since it was
- * last reset: what "equal" is measured against, since that is where the
- * rounding error of a cancellation comes from (sqrt(2)^2 - 2 is 4e-16, not 0).
+ * The largest operand a floating-point sum or difference has seen since the
+ * last reset: what "equal" is measured against, since cancellation error scales
+ * with it.
  */
 let cancelScale = 0;
 
@@ -426,8 +410,6 @@ const RESERVED = new Set([...Object.keys(FUNCTIONS), ...Object.keys(CONSTANTS), 
 const fnOf = (name) => (Object.hasOwn(FUNCTIONS, name) ? FUNCTIONS[name] : null);
 const constOf = (name) => (Object.hasOwn(CONSTANTS, name) ? CONSTANTS[name] : null);
 
-/* ── reading: the text a model writes, into tokens ──────────────────────── */
-
 const SUPERSCRIPT = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-' };
 
 /** Common LaTeX and typography, into the plain form the tokenizer reads. */
@@ -481,8 +463,6 @@ function tokenize(text) {
     }
     return tokens;
 }
-
-/* ── parsing: tokens into a tree ────────────────────────────────────────── */
 
 function parseExpression(tokens) {
     let pos = 0;
@@ -548,7 +528,7 @@ function parseExpression(tokens) {
         if (isOp('^')) {
             take();
             deeper();
-            const exponent = unary(); // right-associative, and 2^-1 reads
+            const exponent = unary(); // right-associative
             depth--;
             return { k: 'bin', op: '^', a: base, b: exponent };
         }
@@ -658,9 +638,8 @@ function evaluate(node, env) {
 
 /**
  * The parts of a tree that do not use `name`, worked out once: a solve
- * evaluates the rest thousands of times, and binom(1000, 500) need not be
- * multiplied out at every point. A part that cannot be worked out fails the
- * whole equation, as it would at every point.
+ * evaluates the rest thousands of times. A part that cannot be worked out fails
+ * the whole equation.
  */
 function fold(node, name, env) {
     if (!freeNames(node).has(name)) {
@@ -676,8 +655,6 @@ function fold(node, name, env) {
     if (node.k === 'call') return { ...node, args: node.args.map(a => fold(a, name, env)) };
     return node;
 }
-
-/* ── writing a value back ───────────────────────────────────────────────── */
 
 /** A float in at most 15 significant digits, without trailing zeros. */
 export function formatFloat(f) {
@@ -728,14 +705,10 @@ export function formatValue(v) {
     return `≈ ${formatFloat(v.f)}`;
 }
 
-/* ── equations ──────────────────────────────────────────────────────────── */
-
 /**
- * Two values equal: exactly when both are, else to about 12 significant digits
- * of the two, plus what rounding a cancellation (`scale`, the largest number
- * it subtracted) can leave: 1e10 + sqrt(2) - 1e10 = sqrt(2) holds, and
- * 1e10 + sqrt(2) - 1e10 = 5 does not. No absolute floor: exp(-25) = 0 and
- * sin(1e-10) = 0 are false, however small.
+ * Two values equal: exactly when both are exact, else to about 12 significant
+ * digits plus what a cancellation (`scale`, the largest number it subtracted)
+ * can leave. No absolute floor: exp(-25) = 0 is false, however small.
  */
 function sameValue(a, b, scale = 0) {
     if (isRat(a) && isRat(b)) return a.n === b.n && a.d === b.d;
@@ -770,14 +743,14 @@ function nearFraction(x, tol = 1e-12) {
 }
 
 /**
- * Solve left = right for `name` by sweeping it. Every change of sign is
- * narrowed to a root; every dip of |left - right| that stays on one side is
- * searched for a touch; a run of exact zeros is a stretch where it holds; and
- * an equation that holds at every point tried is an identity. Candidates are
- * worked nearest 0 first, so "the 12 nearest to 0" is what is listed.
+ * Solve left = right for `name` by sweeping it. Sign changes are narrowed to roots, one-sided dips
+ * are searched for a touch, a run of exact zeros is a stretch where it holds, and an equation that
+ * holds at every point is an identity. Candidates are worked nearest 0 first, so the nearest
+ * MAX_ROOTS are listed.
  *
  * @returns {{ identity?: { tried: number, misses: number, skipped: number },
- *   items?: Array<{ x?: number, exact?: object, touch?: boolean, rough?: boolean, from?: number, to?: number }>,
+ *   items?: Array<{ x?: number, exact?: object, touch?: boolean, rough?: boolean, from?: number,
+ *   to?: number }>,
  *   more?: boolean }}
  */
 function solve(leftTree, rightTree, name, env, range) {
@@ -991,8 +964,6 @@ function solve(leftTree, rightTree, name, env, range) {
     return { items, more };
 }
 
-/* ── statements ─────────────────────────────────────────────────────────── */
-
 /** Split on ";" and new lines, but never inside brackets ("max(1; 2)" is no statement break). */
 function statementsOf(text) {
     const out = [];
@@ -1082,7 +1053,6 @@ export function calculate(input) {
             if (tokens.some(t => t.t === 'id' && t.v === 'log') && /\blog\s*\(/.test(statement) && !/\blog\s*\([^()]*,/.test(statement)) notes.add('log(x) is base 10 here; ln(x) is the natural logarithm');
             if (tokens.some(t => t.t === 'id' && ['sin', 'cos', 'tan', 'cot', 'sec', 'csc'].includes(t.v)) && !tokens.some(t => t.t === 'id' && t.v === 'deg')) notes.add('angles are in radians; write "30 deg" for degrees');
 
-            // x in [a, b]: where to look for x.
             if (tokens.length >= 2 && tokens[0].t === 'id' && tokens[1].t === 'id' && tokens[1].v === 'in') {
                 const inner = tokens.slice(2);
                 if (inner[0]?.v !== '[' || inner.at(-1)?.v !== ']') fail('write a range as "x in [0, 10]"');

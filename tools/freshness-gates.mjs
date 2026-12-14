@@ -1,37 +1,22 @@
 #!/usr/bin/env node
 /**
- * tools/freshness-gates.mjs — the machinery that stops the app running a build
- * it no longer is, and the compression that carries that build to the browser.
+ * tools/freshness-gates.mjs — gates for what stops the app running a build it no
+ * longer is, and the compression that carries that build to the browser.
  *
  * Run:  node tools/freshness-gates.mjs
  *
- * Why these particular things are asserted rather than eyeballed:
- *
- *  * THE SERVICE WORKER'S PLACEHOLDERS. `dist/sw.js` is `src/sw-template.js`
- *    with two strings substituted, and a substitution that misses fails in the
- *    quietest possible way: the worker installs, the cache is literally named
- *    `terramentor-__BUILD__`, every build shares it, and the app serves whatever
- *    is in it. The first version of the template DID miss, because the
- *    placeholder was spelled in a comment above the constant and a plain
- *    `.replace` takes the first match. So: no placeholder may survive.
- *
- *  * THE BUILD ID MOVES WITH THE BUILD AND ONLY WITH THE BUILD. The whole
- *    auto-reload rests on it. If it changed on a restart the app would reload
- *    itself in a loop; if it did not change on a rebuild we are back to the bug.
- *
- *  * A BUILD'S CACHE NAME IS ITS OWN. Two different bundles must produce two
- *    different worker caches, and the same bundle must produce the same one —
- *    otherwise either the stale cache survives, or every start of an unchanged
- *    app throws its cache away.
- *
- *  * COMPRESSION MUST NOT REACH SSE. The response stream is untouched on
- *    purpose: only `res.json` is wrapped. A future refactor that patches
- *    `write`/`end` instead would buffer every token of every streamed answer,
- *    and the symptom — the tutor typing nothing for a minute and then
- *    everything at once — looks like a model problem, not a middleware one.
- *
- *  * THE PRE-COMPRESSED STATIC HANDLER TAKES A PATH FROM THE REQUEST. `..` in
- *    it must not reach a file outside the build.
+ *  * No placeholder survives into dist/sw.js. A missed substitution leaves every
+ *    build sharing one cache name, and the app serves stale files. A plain
+ *    `.replace` takes the first match, so each placeholder appears once in the
+ *    template.
+ *  * The build id moves with the build and only with it: a change on restart
+ *    reloads in a loop; no change on rebuild keeps the stale app.
+ *  * The same bundle gives the same worker cache name; a different bundle gives
+ *    a different one.
+ *  * Compression must not reach SSE: only `res.json` is wrapped. Patching
+ *    `write`/`end` would buffer every streamed token.
+ *  * The pre-compressed static handler takes a path from the request; `..` must
+ *    not reach a file outside the build.
  *
  * No model, no network, no database.
  */
@@ -85,15 +70,14 @@ console.log('\n--- build identity ----------------------------------------------
     const next = buildId(html);
     ok('and moves on when the rebuild finishes', next !== id);
 
-    // Truncated to nothing mid-write: still the last build that worked.
     writeFileSync(html, '<p>no script here</p>');
     utimesSync(html, new Date(Date.now() + 6000), new Date(Date.now() + 6000));
     check('a document naming no entry is not a new build', buildId(html), next);
 }
 
 {
-    // Two finished builds, side by side: the document AND the chunk it names,
-    // because a build with no chunks is not a build (see the block above).
+    // Two finished builds: the document AND the chunk it names, since a build
+    // with no chunks is not a build.
     mkdirSync(join(scratch, 'assets'), { recursive: true });
     for (const tag of ['AAAA', 'BBBB', 'CCCC']) {
         writeFileSync(join(scratch, 'assets', `index-${tag}.js`), `console.log("${tag}")`);
@@ -109,8 +93,8 @@ console.log('\n--- build identity ----------------------------------------------
     ok('a different build has a different id', buildId(b) !== idA);
     check('no build at all is null, not a throw', buildId(join(scratch, 'nope.html')), null);
 
-    // A rebuild: same path, new bytes, new mtime. This is the case the whole
-    // feature exists for, and the cache in front of it is what could break it.
+    // A rebuild: same path, new bytes, new mtime. The cache in front of the id
+    // is what could break it.
     writeFileSync(a, '<script src="/assets/index-CCCC.js"></script>');
     utimesSync(a, new Date(Date.now() + 2000), new Date(Date.now() + 2000));
     ok('a rebuild in place changes the id', buildId(a) !== idA);
@@ -149,9 +133,8 @@ let stampedPage = '';
 
 {
     // `standalone:watch` reloads open pages onto each rebuild, but the server
-    // decides once, at start, whether it serves dist/ (server/app.js). Started
-    // beside the first watch build on a clean checkout, it found no build and
-    // stayed API-only for good, so a build has to exist before it starts.
+    // decides once, at start, whether it serves dist/ (server/app.js). With no
+    // build it stays API-only, so a build must exist before it starts.
     const watch = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).scripts['standalone:watch'];
     ok('standalone:watch builds once before it starts the server', /^vite build && concurrently\b/.test(watch), watch);
     ok('...and that server serves the build (not the API-only dev server)',
@@ -172,7 +155,6 @@ console.log('\n--- the service worker is a build artefact ----------------------
         !existsSync(join(repoRoot, 'public', 'sw.js')),
         'a file there is copied verbatim and wins, unstamped');
 
-    // Drive the plugin against a bundle shaped like Vite's.
     const bundleOf = (entryName) => ({
         [entryName]: {
             type: 'chunk', isEntry: true, imports: ['assets/vendor-react-1.js'],
@@ -219,9 +201,6 @@ console.log('\n--- the service worker is a build artefact ----------------------
     };
     ok('an edit to the theme boot script alone emits a different worker', withBoot('/* a */') !== withBoot('/* b */'));
 
-    // The navigation branch keeps what the network answered as the offline
-    // shell. Run the emitted worker for real, against stub `self`/`caches`/
-    // `fetch`, and navigate once per kind of answer.
     const { runInNewContext } = await import('node:vm');
     const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' } } = {}) => {
         const puts = [];
@@ -249,20 +228,18 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('...but the page still sees the answer the network gave', bad.got === bad.res);
         check('nor is a page reached by a redirect', (await navigate({ redirected: true })).puts, []);
         check('nor a page that says it is not the app\'s own', (await navigate({ headers: { 'content-type': 'text/html', 'X-Not-App-Shell': '1' } })).puts, []);
-        // A file opened as a page (the icon, a script typed into the address
-        // bar) is not the shell: kept under '/', it would be what an offline
-        // launch shows instead of the app.
+        // A file opened as a page is not the shell: kept under '/', it would be
+        // what an offline launch shows instead of the app.
         check('nor a file that is not a page', (await navigate({ headers: { 'content-type': 'image/svg+xml' } })).puts, []);
         check('nor an answer that does not say what it is', (await navigate({ headers: {} })).puts, []);
     }
 
-    // Install precaches the shell, and the same holds there: '/' redirected to
-    // a maintenance page must not go in as the document. The stub cache's
-    // `add` behaves as the real one does (fetch, follow, store if ok), so code
-    // still calling it is caught.
+    // Install precaches the shell too: '/' redirected to a maintenance page
+    // must not go in as the document. The stub cache's `add` behaves like the
+    // real one (fetch, follow, store if ok).
     {
-        // '/lang-boot.js' answered by the page, as an older server's fallback
-        // did for a file it did not have: never kept under the script's name.
+        // '/lang-boot.js' answered by the page (a fallback for a missing file)
+        // is never kept under the script's name.
         const typed = (type) => ({ headers: new Headers({ 'content-type': type }) });
         const install = async (root) => {
             const puts = [];
@@ -297,16 +274,14 @@ console.log('\n--- the service worker is a build artefact ----------------------
     }
 
     // The boot guard (public/boot-guard.js) is part of the shell: precached,
-    // and the first script index.html runs, so it is there before anything
-    // that could fail to load.
+    // and the first script index.html runs.
     ok('the boot guard is precached', precache.includes('/boot-guard.js'));
     {
         const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
         const firstScript = html.match(/<script\b[^>]*>/)?.[0] ?? '';
         ok('index.html runs the boot guard before any other script', /\bsrc="\/boot-guard\.js"/.test(firstScript), firstScript);
-        // Read as attributes: a module, deferred or async script runs after
-        // the parser has moved on, when a boot script after it may already
-        // have failed or hung.
+        // Read as attributes: a module, deferred or async script runs after the
+        // parser has moved on.
         const plain = (tag) => {
             const attrs = [...tag.replace(/^<script\b|\/?>$/gi, '').matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g)]
                 .map((m) => [m[1].toLowerCase(), (m[2] ?? m[3] ?? m[4] ?? '').toLowerCase()]);
@@ -318,12 +293,11 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('...as a plain script, so it runs before the module graph starts', plain(firstScript), firstScript);
     }
 
-    // A window whose browser profile has a cache storage that hangs or fails
-    // must still get the app: the page comes from the network without waiting
-    // on the cache, the cache is the offline fallback, and every cache call on
-    // the way to an answer is bounded. Names that never change (the boot
-    // scripts, icons) come from the network first, so a worker cannot pin an
-    // old copy of them; hashed assets stay cache-first.
+    // A browser profile whose cache storage hangs or fails must still get the
+    // app: the page comes from the network without waiting on the cache, and
+    // every cache call on the way to an answer is bounded. Names that never
+    // change (boot scripts, icons) are network-first; hashed assets stay
+    // cache-first.
     {
         const runWorker = ({ open, fetchImpl }) => {
             const listeners = {};
@@ -343,15 +317,12 @@ console.log('\n--- the service worker is a build artefact ----------------------
             };
         };
         const answer = (body) => ({ ok: true, status: 200, redirected: false, type: 'basic', headers: new Headers(), body, clone() { return this; } });
-        // What a real server sends: a page for a navigation, a script for a
-        // file (the worker keeps a navigation only when it is a page).
         const network = (body) => async (req) => ({ ...answer(body), headers: new Headers({ 'content-type': req?.mode === 'navigate' ? 'text/html; charset=utf-8' : 'text/javascript' }) });
         const offline = async () => { throw new TypeError('Failed to fetch'); };
         const within = (p, ms) => Promise.race([Promise.resolve(p).catch((e) => `REJECTED ${e?.message}`), new Promise((r) => setTimeout(() => r('HUNG'), ms))]);
         const never = () => new Promise(() => { });
         const kept = { match: async () => answer('kept'), put: async () => { } };
 
-        // Counted, so a navigation is seen to reach the cache it must not wait on.
         const opened = { hanging: 0, failing: 0 };
         const hanging = runWorker({ open: () => { opened.hanging++; return never(); }, fetchImpl: network('fresh') });
         check('a navigation answers from the network while cache storage hangs',
@@ -389,9 +360,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
         check('...and a 404 from the server is not covered up by an old copy',
             (await within(runWorker({ open: async () => kept, fetchImpl: status(404, 'gone') })('/theme-boot.js'), 1500))?.body ?? 'no answer', 'gone');
 
-        // A file the server does not have came back as the app's page (a 200
-        // from the page fallback, before it answered 404). Kept under the
-        // file's name, that page was what every later start ran as a script.
+        // A missing file answered with the app's page (a 200): kept under the
+        // file's name, every later start would run it as a script.
         const stored = [];
         const recording = { match: async () => undefined, put: async (key) => { stored.push(String(key?.url ?? key)); } };
         const typed = (body, type) => ({ ...answer(body), headers: new Headers({ 'content-type': type }) });
@@ -429,8 +399,8 @@ function fakeRes() {
 }
 const fakeReq = (encoding) => ({ method: 'GET', headers: encoding ? { 'accept-encoding': encoding } : {}, path: '/' });
 
-// Gzip runs off the main thread, so the answer is sent a moment after `json()`.
-// Waits for that send (up to 10 s), not a fixed 30 ms a loaded runner can miss.
+// Gzip runs off the main thread, so the answer arrives after `json()`. Waits
+// for the send (up to 10 s), not a fixed delay.
 const settle = async (res) => {
     for (let waited = 0; waited < 10_000 && res.sent === null; waited += 10) await new Promise((r) => setTimeout(r, 10));
 };
@@ -528,21 +498,14 @@ console.log('\n--- pre-compressed static ---------------------------------------
 console.log('\n--- installing a new build (the handover) --------------------------');
 
 /**
- * The client half, driven against a fake browser whose one rule is the browser's
- * own: A PLAIN RELOAD DOES NOT ACTIVATE A WAITING SERVICE WORKER. Only
- * `skipWaiting()` or closing every tab does.
+ * The client half, driven against a fake browser with the browser's own rule: A
+ * PLAIN RELOAD DOES NOT ACTIVATE A WAITING SERVICE WORKER. Only `skipWaiting()`
+ * or closing every tab does.
  *
- * That rule is the whole reason this section exists. The automatic path reloaded
- * without asking for the handover, so the page came back controlled by the same
- * old worker with the same new one waiting, decided it was out of date again,
- * and reloaded again — the app never finished updating, and each round purged
- * the cache and re-downloaded the bundle. Nothing in a green suite noticed,
- * because every piece was individually right.
- *
- * So what is asserted is the SEQUENCE across reloads, not the pieces: a reload
- * for an update is preceded by a handover request, a successful handover leaves
- * the new worker in charge, and a handover that never lands stops after one
- * reload and shows the banner instead of going round again.
+ * Asserted is the SEQUENCE across reloads: a reload for an update is preceded by
+ * a handover request, a successful handover leaves the new worker in charge, and
+ * a handover that never lands stops after one reload and shows the banner
+ * instead of looping.
  */
 {
     const { buildSync } = await import('esbuild');
@@ -607,7 +570,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 }
                 if (msg?.type !== 'SKIP_WAITING') return;
                 tab.handoversAsked++;
-                if (!handoverWorks) return;          // the message that never arrives
+                if (!handoverWorks) return;
                 // A worker is another thread: the message lands after the caller
                 // has finished, never inside postMessage. Modelled, because the
                 // page uses that gap to arm its fallback.
@@ -623,7 +586,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         };
 
         const first = worker('activated', '/assets/index-old.js');
-        tab.pageEntry = '/assets/index-old.js';     // the build this page loaded
+        tab.pageEntry = '/assets/index-old.js';
         registration.active = first;
         container.controller = first;
 
@@ -631,7 +594,6 @@ console.log('\n--- installing a new build (the handover) -----------------------
         tab.container = container;
         tab.worker = worker;
 
-        /** A page load: fresh module state, the same browser underneath. */
         tab.load = async () => {
             const win = emitter();
             globalThis.window = Object.assign(win, {
@@ -658,7 +620,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
 
             const mod = await import(`${bundleUrl}?load=${Math.random()}`);
             tab.bannered = false;
-            const stale = () => {                      // exactly UpdatePrompt's effect
+            const stale = () => {
                 if (mod.shouldInstallNow()) mod.installNewBuild();
                 else tab.bannered = true;
             };
@@ -668,10 +630,9 @@ console.log('\n--- installing a new build (the handover) -----------------------
             window.fire('load');
             await new Promise((r) => setTimeout(r, 20));
             tab.grace = mod.HANDOVER_GRACE_MS;
-            tab.reconnect = mod.noteServerReconnected;   // a stream came back: check now
+            tab.reconnect = mod.noteServerReconnected;
         };
 
-        /** A new build: the browser installs a second worker, which WAITS. */
         tab.newBuildArrives = async (entry, answers) => {
             const next = worker('installing', entry, answers);
             registration.installing = next;
@@ -680,9 +641,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
             registration.waiting = next;
             next.fire('statechange');
             // The page asks the new worker which build it is before acting, so
-            // wait for what it then does (the worker taken over, or the banner)
-            // rather than a fixed sleep a busy machine can overrun. A handover
-            // that never lands simply reaches the deadline.
+            // wait for what it does (handover or banner) rather than a fixed
+            // sleep.
             for (let step = 0; step < 150 && registration.waiting === next && !tab.bannered; step++) {
                 await new Promise((r) => setTimeout(r, 10));
             }
@@ -739,10 +699,10 @@ console.log('\n--- installing a new build (the handover) -----------------------
         // purged the cache). One reload is the budget.
         const tab = openTab({ handoverWorks: true });
         await tab.load();
-        tab.unnoticed = tab.worker('installing');    // installed on demand, not before
-        tab.buildId = 'two-builds';                  // what the server now serves
+        tab.unnoticed = tab.worker('installing');
+        tab.buildId = 'two-builds';
 
-        tab.reconnect();                             // a stream reconnected
+        tab.reconnect();
         await tab.settle();
         ok('a build the browser has not seen yet is looked for', tab.updateChecks >= 1);
         check('...and handed over to, not reloaded past', tab.handoversAsked, 1);
@@ -751,14 +711,12 @@ console.log('\n--- installing a new build (the handover) -----------------------
     }
 
     {
-        // After "Restart to update" (and in a desktop window the launcher opens
-        // on the new version) the page has ALREADY loaded the new build: a
-        // navigation goes to the network first. The browser then installs the new
-        // build's worker, which waits behind the old one. Reloading to hand over
-        // to it reloads onto the page that is already showing, flashing white
-        // for exactly that second load.
+        // The page has ALREADY loaded the new build (after "Restart to update",
+        // or a desktop window opened on the new version). The new worker waits
+        // behind the old one; reloading to hand over would flash white for a
+        // second load.
         const tab = openTab({ handoverWorks: true });
-        tab.pageEntry = '/assets/index-new.js';      // this load came from the new server
+        tab.pageEntry = '/assets/index-new.js';
         await tab.load();
         const next = await tab.newBuildArrives('/assets/index-new.js');
         await tab.settle();
@@ -774,7 +732,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         // must keep reloading onto the new one, or the check above could pass by
         // never reloading anything.
         const tab = openTab({ handoverWorks: true });
-        await tab.load();                            // page on index-old
+        await tab.load();
         await tab.newBuildArrives('/assets/index-new.js');
         await tab.settle();
         ok('a page on the old build asks the worker first', (tab.holdsAsked ?? 0) >= 1);
@@ -783,8 +741,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
     }
 
     {
-        // A waiting worker that does not answer (a build from before the question,
-        // e.g. an update put back) is treated as a new build, as before.
+        // A waiting worker that does not answer (a build older than the question)
+        // is treated as a new build.
         const tab = openTab({ handoverWorks: true });
         tab.pageEntry = '/assets/index-new.js';
         await tab.load();
@@ -858,8 +816,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const mod = await import(`${freshUrl}?watch=${Math.random()}`);
         const calls = { first: 0, second: 0 };
         mod.watchFreshness(() => { calls.first++; });
-        await new Promise((r) => setTimeout(r, 20));          // the baseline read
-        mod.watchFreshness(() => { calls.second++; });         // the prompt mounted again
+        await new Promise((r) => setTimeout(r, 20));
+        mod.watchFreshness(() => { calls.second++; });
         serverBuild = 'build-b';
         await mod.checkFreshness(true);
         check('a handler from a mount that is gone is not called', calls.first, 0);
@@ -868,17 +826,16 @@ console.log('\n--- installing a new build (the handover) -----------------------
         check('...once per build', calls.second, 1);
 
         // The build changes WHILE the prompt is unmounted (the lock screen is
-        // up; /api/build is public, so the check still runs). Nobody can be told
-        // then, and the mismatch is not raised again once it has been noted, so
-        // it has to be held until the prompt mounts again.
+        // up; /api/build is public). Nobody can be told, and the mismatch is not
+        // raised again, so it is held until the prompt mounts.
         const gone = { calls: 0 };
         const unmount = mod.watchFreshness(() => { gone.calls++; });
-        unmount?.();                                           // the app locks
+        unmount?.();
         serverBuild = 'build-c';
         await mod.checkFreshness(true);
         check('a build that changes while the prompt is unmounted calls nobody', gone.calls, 0);
         const remounted = { calls: 0 };
-        mod.watchFreshness(() => { remounted.calls++; });      // the login: it mounts again
+        mod.watchFreshness(() => { remounted.calls++; });
         check('...the prompt that mounts next is told at once', remounted.calls, 1);
         const later = { calls: 0 };
         mod.watchFreshness(() => { later.calls++; });
@@ -969,19 +926,12 @@ console.log('\n--- the container build can reach the plugins -------------------
 
 /*
  * The image builds the frontend INSIDE Docker (`RUN npm run build`), so every
- * file vite.config.ts imports has to survive .dockerignore. Excluding `tools/`
- * as "local tooling" breaks this one path and nothing else: the config imports
- * three files out of it, and the release dies with
+ * file vite.config.ts imports must survive .dockerignore. Excluding `tools/`
+ * breaks only this path, with a "Could not resolve" error that reads like a
+ * broken dependency.
  *
- *     vite.config.ts:5:36: ERROR: Could not resolve "./tools/vite-plugin-sw.mjs"
- *
- * which reads as a broken dependency rather than as a build-context problem —
- * `npm run build` on a checkout has the whole repo, so the suite, the desktop
- * packages and every local build stay green while the one install path the
- * README leads with is broken.
- *
- * Asserted from the CONFIG rather than a list of filenames, so a fourth plugin
- * is covered the day it is added — which is the way this breaks a second time.
+ * Asserted from the CONFIG, not a list of filenames, so a new plugin is covered
+ * when added.
  */
 {
     const viteConfig = readFileSync(join(repoRoot, 'vite.config.ts'), 'utf8');
@@ -1032,8 +982,6 @@ console.log('\n--- the container build can reach the plugins -------------------
         ok(`${rel} survives .dockerignore`, !excluded(rel));
     }
 }
-
-// ---------------------------------------------------------------------------
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle */ }
 

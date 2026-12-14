@@ -2,18 +2,14 @@
 // owner (server/auth.js `ownerProofRequired`, server/instanceKey.js
 // `ownerProof`).
 //
-// The desktop app's server answers a loopback request without a password only
-// when the request proves it can read `instance.key` beside the library: every
-// account on a computer reaches 127.0.0.1, and only the account that owns the
-// library can read that file. A harness starts this MCP server on stdio as the
-// person who uses it, so the server can read the key the way the app's own
-// launcher does, and sign a fresh proof for each request.
+// The desktop app answers a loopback request without a password only when the
+// request proves it can read `instance.key` beside the library. A harness
+// starts this server as the user, so it can read the key and sign a fresh proof
+// per request. The key is only read, never made: a library with no key has no
+// server that asks for a proof.
 //
-// The key is only READ here, never made: a library with no key has never been
-// opened by the desktop app, and so has no server that asks for a proof.
-//
-// The HTTP listener never sends a proof (mcp/index.js): it answers any process
-// on this computer, so a proof added there would let every account in.
+// The HTTP listener never sends a proof (mcp/index.js): it answers any local
+// process.
 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,11 +21,10 @@ import { resolveDataPaths } from '../server/paths.js';
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 /**
- * The folder of the library the desktop app opens from this copy, by the
- * launcher's own rule (desktop/lib.js `chooseDataDir`): DATA_DIR when set, a
- * `data` folder beside the app, the per-user folder of an installed copy, or a
- * checkout's `server/`. desktop/ is not in the Docker image, whose server never
- * asks for a proof; there only DATA_DIR or the checkout's default is read.
+ * The library folder the desktop app opens from this copy, by the launcher's
+ * rule (desktop/lib.js `chooseDataDir`). Without desktop/ (the Docker image,
+ * whose server never asks for a proof) only DATA_DIR or the checkout's default
+ * is read.
  */
 export async function libraryDirFor({ env = process.env, appRoot = APP_ROOT } = {}) {
     let chooseDataDir = null;

@@ -1,35 +1,21 @@
 // The app's mark, as a function of the three things the learner can choose.
 //
-// ONE copy of the geometry, because there are now three places that draw it and
-// they must draw the same picture: `tools/brand.mjs` (the files a build ships),
-// `server/appIcon.js` (the PNGs and the manifest an installed app fetches) and
-// `src/utils/appIcon.ts` (the live preview in Settings and the favicon the tab
-// shows). A mark drawn in three files is a mark that is three marks by the end
-// of the year. The small cut the UI strokes — `src/components/BrandMark.tsx` —
-// is the `currentColor` copy (`tools/brand.mjs` records why it exists); its
-// hollow pages cull the globe through the same `CULL_BOX`/`pageHoles` the real
-// mark clips with, and are drawn from the holes so the two cannot drift.
+// ONE copy of the geometry, drawn by `tools/brand.mjs`, `server/appIcon.js` and
+// `src/utils/appIcon.ts` (the Settings preview and the favicon). The small UI
+// cut `src/components/BrandMark.tsx` is the `currentColor` copy; its hollow
+// pages cull the globe through the same `CULL_BOX`/`pageHoles` the real mark
+// clips with.
 //
-// It lives under `server/` rather than in `tools/` because the Docker image
-// ships `server`, `dist` and `public` and nothing else — the runtime half has
-// to be reachable from a container that has no `tools/` directory. The client
-// imports it through `src/utils/appIcon.ts`; it has no dependencies and touches
-// no DOM and no filesystem, so both sides can.
+// It lives under `server/` because the Docker image ships only `server`, `dist`
+// and `public`. It has no dependencies and touches no DOM or filesystem, so the
+// client imports it too.
 //
-// The artwork is an open book inside a wireframe globe — terra + mentor, the
-// thing the app does drawn as the thing it is about. It is vector, in its own
-// coordinates, placed into a 64-unit viewBox, so every output is the same
-// geometry at the weight its container can actually show.
+// The artwork is an open book inside a wireframe globe: vector, in its own
+// coordinates, placed into a 64-unit viewBox.
 //
-// THE BOOK OCCLUDES THE GLOBE, and that is geometry, not paint. The globe and
-// its grid are clipped to everything outside the two pages (`markArt`), so the
-// book sits in front whatever `paper` is — including `none`.
-//
-// Filling the pages with the TILE's colour would occlude on a tile and nowhere
-// else: a mark drawn with `paper: 'none'` (`brand/terramentor-wordmark.svg`,
-// the mono stencil) would show the grid running straight through the pages and
-// read as a transparent wireframe ball with ears. A fill cannot be the
-// occlusion, because half the outputs have no tile to match.
+// THE BOOK OCCLUDES THE GLOBE by geometry, not paint: the globe and its grid are
+// clipped to everything outside the two pages (`markArt`). A page fill would
+// occlude only where there is a tile, and `paper: 'none'` has none.
 
 /** The default tile: black, the palette's own "Ink" chip. */
 export const DEFAULT_BACKGROUND = '#000000';
@@ -41,23 +27,18 @@ export const INK_DARK = '#0b1220';
 /**
  * Which cut of the mark.
  *
- *   full     the globe's grid kept — the richest version, and the one the
- *            192/512 tiles can actually show
- *   simple   no grid, heavier line — and what the full cut has to become at
- *            16px anyway, where the grid is mud (see `gridFloor` below)
+ *   full     the globe's grid kept
+ *   simple no grid, heavier line: what the full cut has to become at 16px anyway
+ *   (see `gridFloor` below)
  *
- * TWO, not three: a hollow "outline" cut would be a third control over one
- * picture that earns nothing the tile colour does not already give. Hollow
- * survives as `brand/terramentor-mono.svg`, a stencil for print. Anything stored
- * that names another cut falls back to the default here.
+ * Anything stored that names another cut falls back to the default.
  */
 export const ICON_STYLES = ['full', 'simple'];
 export const DEFAULT_STYLE = 'full';
 
 /**
- * How round the tile is, as a percentage of its width. 0 is a square, 50 is a
- * circle, and the default reproduces the corner the shipped icon has always had
- * (rx 13 on a 57-unit tile = 22.8%).
+ * How round the tile is, as a percentage of its width: 0 is a square, 50 a
+ * circle.
  */
 export const MIN_RADIUS = 0;
 export const MAX_RADIUS = 50;
@@ -70,10 +51,8 @@ export const ICON_SETTING_KEYS = {
     radius: 'app_icon_radius',
 };
 
-// --------------------------------------------------------------- artwork ----
 // The source drawing, in its own units. Its UNSTROKED bounds are x 5..368.02 and
-// y 8.09..371.11 — exactly 363.02 square — which is what everything below scales
-// from. Numbers are the export's own; nothing here is retyped by eye.
+// y 8.09..371.11, exactly 363.02 square; everything below scales from that.
 export const ART = {
     x0: 5, y0: 8.09, span: 363.02,
     globe: '<circle cx="186.51" cy="189.6" r="181.51"/>',
@@ -89,36 +68,12 @@ export const ART = {
 const f = (n) => (Math.round(n * 1000) / 1000).toString();
 
 /**
- * The mark placed in the 64-unit box.
+ * The clip's id is derived from the parameters, not random: two marks on one
+ * page must not share an id, and identical marks must produce byte-identical
+ * output (a gate compares a shipped PNG against a fresh render).
  *
- * `d` is the diameter it should occupy and `stroke` its weight, both in those
- * 64 units — so the caller reasons in the coordinates it can see, and the scale
- * back into the artwork's own units happens here. A `scale()` transform scales
- * the stroke with everything else, which is why the width is divided rather
- * than passed through.
- */
-/**
- * The book HIDES the globe behind it, by geometry rather than by paint.
- *
- * A page fill in the tile's colour occludes on a tile and nowhere else: a mark
- * drawn with `paper: 'none'` — the wordmark in the README, the mono stencil —
- * would show the grid running straight through the pages and read as a
- * transparent wireframe ball rather than a book in front of a planet. The
- * occlusion is a job that belongs to the drawing.
- *
- * So the globe and its grid are CLIPPED to everything outside the two page
- * quadrilaterals: an outer box with the pages punched out of it as holes,
- * `clip-rule="evenodd"`. Now the occlusion survives any fill, including none.
- *
- * `<clipPath>`, NOT `<mask>`: in the rasteriser this project ships
- * (`@napi-rs/canvas`) a masked group renders as NOTHING AT ALL, so a mask here
- * would silently delete the globe from every PNG while the browser showed it
- * correctly. `clip-rule="evenodd"` holes are honoured.
- *
- * The id is derived from the parameters rather than random, because two marks
- * on one page (the icon panel draws several at once) must not share an id, and
- * two identical marks must still produce byte-identical output — a gate
- * compares a shipped PNG against a fresh render.
+ * `<clipPath>`, NOT `<mask>`: in `@napi-rs/canvas` a masked group renders as
+ * NOTHING AT ALL, while `clip-rule="evenodd"` holes are honoured.
  */
 const cullId = (parts) => {
     let h = 0x811c9dc5;
@@ -132,16 +87,13 @@ const cullId = (parts) => {
 /**
  * HOW THE BOOK SITS ON THE PLANET.
  *
- * It doesn't sit beside or in front of it at a different size — THE MARK IS ONE
- * DRAWING. At the export's own placement the book spans the globe's full width:
- * the planet's crown rises in the V between the two page tops, its gridded
- * hemisphere hangs below the pages, and the pages themselves cut the middle
- * band out of the globe. That integration — not a small book floating on a
- * ball — is the real logo. A smaller book dropped to the globe's chin loses the
- * crown and reads as a badge, not the mark.
+ * THE MARK IS ONE DRAWING. At the export's own placement the book spans the
+ * globe's full width: the crown rises in the V between the page tops, the
+ * gridded hemisphere hangs below, and the pages cut the middle band out of the
+ * globe. A smaller book loses the crown and reads as a badge.
  *
- * The parameters remain because the culling holes and the spine are derived
- * from the placed pages — but the placement itself is the export's own.
+ * The parameters remain because the culling holes and the spine are derived from
+ * the placed pages.
  */
 export const BOOK = { scale: 1, cy: 144.225 };
 
@@ -209,8 +161,6 @@ export const svgDoc = (body, size = 64, title = 'Terramentor') =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="${size}" height="${size}"`
     + ` role="img" aria-label="${title}">${body}</svg>`;
 
-// ------------------------------------------------------------- the choice ----
-
 /** `#abc` and `#AABBCC` are one colour; anything else is not a colour at all. */
 export function normalizeHex(input) {
     if (typeof input !== 'string') return null;
@@ -222,10 +172,9 @@ export function normalizeHex(input) {
 }
 
 export function clampRadius(value) {
-    // `Number(null)` and `Number('')` are both 0, not NaN — so an ABSENT row read
-    // straight through this returned a square tile, and a fresh install's
-    // generated icon stopped matching the one it ships with. An unset setting is
-    // the default, and only something that reads as a number is a number.
+    // `Number(null)` and `Number('')` are 0, not NaN, so an ABSENT row would read
+    // as a square tile. An unset setting is the default; only something that reads
+    // as a number is a number.
     if (value === null || value === undefined || value === '') return DEFAULT_RADIUS;
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return DEFAULT_RADIUS;
@@ -235,10 +184,8 @@ export function clampRadius(value) {
 /**
  * Whatever is in the settings table, turned into something drawable.
  *
- * Every field falls back rather than throwing, and the colour is the reason
- * this function is not optional: the value lands inside `fill="…"` in a
- * document the browser parses. A hex pattern is the whole validation — the
- * colour is never passed through as typed.
+ * Every field falls back rather than throwing. The colour lands inside
+ * `fill="…"`, so a hex pattern is the whole validation.
  */
 export function normalizeAppIcon(raw) {
     const r = raw || {};
@@ -277,14 +224,9 @@ export function contrastRatio(a, b) {
 /**
  * The ink for a chosen background.
  *
- * Not a setting: a fourth control over one picture, whose only correct answers
- * are the two this function picks between. The learner chooses a tile colour
- * and the drawing stays legible on it — the same bargain `adjustForContrast`
- * makes for the accent (a colour is not painted as chosen when painting it as
- * chosen produces something unreadable).
- *
- * Two near-extreme inks, so the worst case is a mid-grey tile, which no shipped
- * swatch is; `iconContrast` is what the UI warns on for a typed-in one.
+ * Not a setting: its only correct answers are the two this function picks
+ * between. Two near-extreme inks, so the worst case is a mid-grey tile;
+ * `iconContrast` is what the UI warns on for a typed-in one.
  */
 export function inkFor(background) {
     const bg = normalizeHex(background) || DEFAULT_BACKGROUND;
@@ -298,16 +240,13 @@ export function iconContrast(background) {
 
 /**
  * A short stable name for one icon, so a URL can be cached forever and still
- * change the moment any of the three choices does.
+ * change when any of the three choices does.
  *
- * FNV-1a over the normalised triple — not a cryptographic hash and not trying
- * to be: it is a cache key whose only job is to differ when the picture differs.
- * The drawing is part of what it hashes: the URL is cached for a year, so an
- * update that redraws the mark under the same three choices has to change the
- * URL too, or an installed app keeps the old picture. The mark itself, as
- * `markArt` draws it, stands for the art data, the book's placement and the
- * rounding; the variants' geometry, the two inks and the no-grid line weight
- * are the other inputs `appIconSvg` adds to it.
+ * FNV-1a over the normalised triple: a cache key, not a cryptographic hash. The
+ * drawing is part of it: the URL is cached for a year, so a redraw under the same
+ * choices must change the URL too. `markArt()` stands for the art data, the
+ * book's placement and the rounding; the variants' geometry, the two inks and the
+ * no-grid line weight are the other inputs.
  */
 export function appIconHash(icon) {
     const { style, background, radius } = normalizeAppIcon(icon);
@@ -321,21 +260,16 @@ export function appIconHash(icon) {
     return h.toString(36).padStart(7, '0');
 }
 
-// --------------------------------------------------------------- variants ----
 /**
  * What each output actually is.
  *
- *   favicon    full bleed, rounded, and the heavier line. A tab draws this at
- *              16–32px, where a transparent margin is a pixel off each side and
- *              ink blots: measured by `brand.mjs --check`, a grid line turns 46%
- *              of the pixels it touches into ink at 16px against 66% at 64px, so
- *              at 16px it is a smudge more often than a line. The chosen cut is
- *              kept from 20px up and dropped
- *              below it — see `gridFloor`.
+ *   favicon full bleed, rounded, heavier line. A tab draws it at 16–32px, where a
+ *   transparent margin costs a pixel off each side and ink blots. The chosen cut
+ *   is kept from 20px up and dropped below it (`gridFloor`).
  *   tile       the `any` icon: a margin, because Windows and macOS want one.
- *   maskable   full bleed and NEVER rounded — Android's mask does the corner,
- *              and iOS composites `apple-touch-icon` on an opaque background
- *              itself. Rounding here would be rounded twice, unevenly.
+ *   maskable full bleed and NEVER rounded: Android's mask does the corner, and
+ *   iOS composites `apple-touch-icon` on an opaque background itself. Rounding
+ *   here would round twice, unevenly.
  */
 export const ICON_VARIANTS = ['favicon', 'tile', 'maskable'];
 
@@ -352,14 +286,10 @@ const VARIANT_GEOMETRY = {
  * One icon, as an SVG document.
  *
  * `gridFloor` is the size BELOW which the grid is dropped whatever was chosen.
- * Were the cut a flag on the variant, the favicon would carry the variant's
- * cut rather than the chosen one, and "Detailed / Simple" would be a control
- * that changes nothing where anybody looks: the tab. At every tab size the two
- * cuts are plainly different pictures from 20px up and the same grey mush at
- * 16, so the floor is a SIZE, and only the
- * one raster we know is 16px (`favicon-16.png`) gives the choice up. The tab's
- * own SVG is written at 64 and rasterised by the browser at whatever the screen
- * asks for, so it follows the choice.
+ * As a flag on the variant, the favicon would ignore the chosen cut and
+ * "Detailed / Simple" would change nothing in the tab. The floor is a SIZE, so
+ * only the 16px raster (`favicon-16.png`) gives the choice up; the tab's own SVG
+ * is rasterised by the browser and follows it.
  */
 export function appIconSvg(icon, variant = 'tile', size = 64) {
     const { style, background, radius } = normalizeAppIcon(icon);

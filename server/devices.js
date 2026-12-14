@@ -1,34 +1,25 @@
-// Other devices: how a phone gets into an app that answers only its own machine.
+// Other devices: how a phone gets into an app that answers only its own machine
+// when no password is set (auth.js). Two ways in carry the proof:
 //
-// With no password the app answers only the computer it runs on (auth.js). A
-// password was the one way past that, and setting the first one from a phone
-// took a code printed in the server's log — a log a desktop user never sees.
-// Two ways in now carry the proof instead:
+//   - A CONNECTED DEVICE. The phone that scans the Settings QR code within ten
+//     minutes gets its own long-lived key and is listed with a Remove button. The
+//     library keeps only a SHA-256 of each key (32 random bytes), so a copy of
+//     the library lets nobody in.
 //
-//   - A CONNECTED DEVICE. Settings shows a QR code; the phone that scans it
-//     within ten minutes is given its own long-lived key and listed, with a
-//     Remove button. Seeing this computer's screen is the proof. The library
-//     keeps only a SHA-256 of each key: the key is 32 random bytes, so the hash
-//     cannot be turned back into it, and a copy of the library lets nobody in.
+//   - THE COMPUTER'S OWN TAILSCALE ACCOUNT. `tailscale serve` sends
+//     `Tailscale-User-Login`, strips any incoming copy, and adds none for tagged
+//     devices or Funnel. A request relayed for the account this computer is
+//     signed in with is the owner on another device, let in with no password. One
+//     switch in Settings, and ONLY while no password is set (remoteAccessOf).
 //
-//   - THE COMPUTER'S OWN TAILSCALE ACCOUNT. `tailscale serve` tells the app who
-//     is connecting (`Tailscale-User-Login`), strips that header from anything
-//     arriving with one already, and adds none for tagged devices or Funnel. A
-//     request it relays for the account this computer is signed in to Tailscale
-//     with is the owner on another of their devices, so it is let in with no
-//     password and no code — which is what works from a hotel with nobody at
-//     the computer. On by default, one switch in Settings, and ONLY while no
-//     password is set (see remoteAccessOf).
-//
-// What the second one rests on: the header is believed only on a request that
-// looks exactly like `tailscale serve` relaying to this computer
-// (tailscaleLoginOf). Any program on this machine could send the same thing,
-// so it is worth what a request from this machine is worth, and no more. In
-// the desktop app a request from this machine is worth the owner proof, which
-// serve cannot add, so there the Tailscale daemon itself must hold the other
-// end of the connection and the relayed device must not be this computer
-// (openedByTailscale, below). A local reverse proxy that forwards a client's
-// headers unchanged and keeps the tailnet Host would defeat it, as it would any
+// The header is believed only on a request that looks exactly like `tailscale
+// serve` relaying to this computer (tailscaleLoginOf). Any program on this
+// machine could send the same thing, so it is worth what a request from this
+// machine is worth. In the desktop app that is the owner proof, which serve
+// cannot add, so there the Tailscale daemon itself must hold the other end of the
+// connection and the relayed device must not be this computer
+// (openedByTailscale). A local reverse proxy that forwards client headers
+// unchanged and keeps the tailnet Host would defeat it, as it would any
 // proxy-asserted identity.
 
 import crypto from 'crypto';
@@ -73,8 +64,6 @@ function q() {
     }
     return stmts;
 }
-
-// --- connected devices -------------------------------------------------------
 
 const lastTouched = new Map(); // device id -> ms, so a busy phone writes "last used" once per 10 minutes
 
@@ -153,8 +142,6 @@ export function deviceName(userAgent) {
     return browser || system || 'Device';
 }
 
-// --- the QR code's one-time offer ----------------------------------------------
-
 let offer = null; // { code, expires } — one at a time; showing a new code retires the old one
 
 export function createPairingOffer() {
@@ -172,8 +159,6 @@ export function claimPairingOffer(code) {
     offer = null;
     return true;
 }
-
-// --- Tailscale ----------------------------------------------------------------
 
 /**
  * Where the CLI lives. The installed path FIRST: a bare name is looked up on
@@ -244,10 +229,9 @@ let runTailscale = runTailscaleCli;
 const stdoutOf = (result) => (typeof result === 'string' ? result : null);
 
 /**
- * For the gates: stand in for the CLI (`fn(args)` → stdout, null, or a
- * failure as runTailscaleCli gives one). A gate must never reach the
- * machine's real Tailscale: with a guard mutated away, "Turn it on" really
- * ran `tailscale serve` for a test server's port.
+ * For the gates: stand in for the CLI (`fn(args)` → stdout, null, or a failure
+ * as runTailscaleCli gives one). A gate must never reach the machine's real
+ * Tailscale.
  */
 export function setTailscaleRunnerForTest(fn) {
     runTailscale = fn || runTailscaleCli;
@@ -271,14 +255,11 @@ function firstLineOf(text) {
 }
 
 /**
- * Why `tailscale serve --bg` did not share the app, from what the CLI said
- * (a failure from runTailscaleCli, or the stdout of a run that served
- * nothing): `{ kind, link?, reason? }`. `kind` is a closed vocabulary, the one
- * thing the activity log keeps: `enable` (Serve is not turned on for this
- * tailnet: `link` turns it on), `denied` (the CLI was not allowed: `reason` is
- * its own first line), `signed-out`, `not-running`, `timeout`, `other`
- * (`reason`, when it said anything). Texts measured in tailscale/tailscale
- * cmd/tailscale/cli (serve_v2.go, cli.go, diag.go) and client/local.
+ * Why `tailscale serve --bg` did not share the app, from what the CLI said: `{
+ * kind, link?, reason? }`. `kind` is a closed vocabulary, the one thing the
+ * activity log keeps: `enable` (Serve is not turned on for this tailnet: `link`
+ * turns it on), `denied` (`reason` is its first line), `signed-out`,
+ * `not-running`, `timeout`, `other` (`reason`, if it said anything).
  */
 export function serveProblemOf(result) {
     const r = typeof result === 'string' ? { stdout: result, stderr: '' } : (result || {});
@@ -461,17 +442,15 @@ export function setTailscalePeersForTest(map) {
 }
 
 /**
- * How a request from another device is let in without the password:
- * 'device' (a connected device's key), 'tailscale' (the computer's own
- * Tailscale account), or null. Stored on `req.remoteAccess` by
- * `identifyRemoteAccess`, which runs before every /api route.
+ * How a request from another device is let in without the password: 'device' (a
+ * connected device's key), 'tailscale' (the computer's own Tailscale account),
+ * or null. Stored on `req.remoteAccess` by `identifyRemoteAccess`, which runs
+ * before every /api route.
  *
- * Tailscale counts only once the owner turned it on, and only while NO
- * password is set. The header it rests on is
- * one any program on this computer could also send, so it is exactly as
- * trustworthy as a request from this computer — which is let in without a
- * password and stopped by one. A password set means the owner does not trust
- * everything on this machine, and then neither does this.
+ * Tailscale counts only once the owner turned it on, and only while NO password
+ * is set: its header is one any program on this computer could send, so it is
+ * exactly as trustworthy as a request from this computer, which a password
+ * stops.
  */
 export async function remoteAccessOf(req, cookies, { passwordSet = false, ownerProof = false } = {}) {
     const device = deviceForToken(cookies[DEVICE_COOKIE]);
@@ -724,8 +703,6 @@ export function openedByTailscale(socket) {
     return asked;
 }
 
-// --- where a phone can reach this app ----------------------------------------
-
 const isLoopbackHost = (h) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(h);
 
 /**
@@ -749,9 +726,8 @@ export async function phoneAddress(req) {
     if (isLoopbackHost(bind)) return null;
     // Bound to one address: that is the one a phone can reach.
     if (bind !== '0.0.0.0' && bind !== '::' && net.isIP(bind)) return `${scheme}://${net.isIPv6(bind) ? `[${bind}]` : bind}:${port}`;
-    // Bound to every address: the first private one on a real adapter. WSL,
-    // Hyper-V, Docker and VM adapters carry private addresses too, and often
-    // come first, which put a QR on a network no phone is on.
+    // Skip virtual adapters (WSL, Hyper-V, Docker, VMs): their private
+    // addresses are on no phone's network.
     const VIRTUAL = /vEthernet|WSL|docker|veth|^br-|virbr|VirtualBox|VMware|Hyper-V/i;
     for (const [name, list] of Object.entries(os.networkInterfaces())) {
         if (VIRTUAL.test(name)) continue;

@@ -1,48 +1,32 @@
 // server/linkReader.js — what a link holds, read as course material.
-//
-// The learner adds a link to a new course's material in the New course
-// window (or the assistant prepares one for a short course), and the course
-// is built from what is behind it. This module reads it and does
-// nothing else: it writes nothing and asks no model. (It does import the
-// entity decoder from lessonSources.js, and loading that file loads the
-// database module and the model layer too; the reader itself never uses them.)
+// It only reads: it writes nothing and asks no model.
 // Three kinds of link:
-//
-//   - a web page: its MAIN text, headings and paragraphs of the article, never
-//     the menus, cookie banner, sidebar, footer or scripts around it. Written
-//     here rather than taken from a package: a tolerant tag walk is enough to
-//     find an article, and the app reads untrusted pages without a DOM;
-//   - a file behind a link (a PDF, a Word document): its bytes, which go
-//     through the same door as a dropped file (stagedDocuments.js stageFile);
-//   - a YouTube video: its captions. YouTube's web caption URLs answer an empty
-//     body to anything that is not a browser holding a proof-of-origin token
-//     (checked 3 Nov 2026), so the captions are asked of its player API as the
-//     app clients ask, each client tried in turn. No cookie, no account, and
-//     no caption address off youtube.com is ever fetched.
-//
-// Every request goes through netSafety.js (`safeFetch`): an address on this
-// machine or the local network is refused before a connection is opened, and
-// every redirect is vetted again.
-//
-// A link that cannot be read comes back as `{ ok: false, reason, fix }`, and
-// `fix` names the way on the screen offers: 'file' (save the page and drop it),
-// 'retry', 'transcript' (paste it), 'topic' (write the course from the video's
-// title alone, the one case a course is built without its source) or null (nothing
-// the app can do). Unreadable is never quietly turned into a course built from
-// a title.
+//   - a web page: its main text (headings and paragraphs), never the menus,
+//     banners, sidebars, footers or scripts around it. A tolerant tag walk, not a
+//     DOM: pages are untrusted.
+//   - a file behind a link (a PDF, a Word document): its bytes, which go through
+//     the same door as a dropped file (stagedDocuments.js stageFile).
+//   - a YouTube video: its captions. The web caption URLs answer an empty body
+//     without a browser proof-of-origin token, so captions are asked of the player
+//     API as the app clients do, each client in turn. No cookie, no account, and no
+//     caption address off youtube.com is fetched.
+// Every request goes through netSafety.js `safeFetch`: local and private addresses
+// are refused before a connection opens, and every redirect is vetted again.
+// An unreadable link comes back as `{ ok: false, reason, fix }`. `fix` is the way
+// on the screen offers: 'file' (save the page and drop it), 'retry', 'transcript'
+// (paste it), 'topic' (write the course from the video's title alone, the one case
+// a course is built without its source) or null. Unreadable is never quietly turned
+// into a course built from a title.
 
 import { safeFetch } from './netSafety.js';
 import { readCappedText, decodeText } from './httpBody.js';
 import { decodeEntities } from './lessonSources.js';
 
-/** How much of a web page is read before it is cut. */
 const PAGE_BYTES = 3 * 1024 * 1024;
 /** How much of a file at a link is downloaded, into memory, before it is refused
  *  (SECURITY.md names this limit). */
 export const LINK_MAX_BYTES = 25 * 1024 * 1024;
-/** One answer of YouTube's player API (a long video's is ~300 KB). */
 const PLAYER_BYTES = 4 * 1024 * 1024;
-/** One caption track as JSON (a three-hour talk is ~2 MB). */
 const CAPTION_BYTES = 8 * 1024 * 1024;
 /** One request, headers and body together. */
 const FETCH_TIMEOUT_MS = 20_000;
@@ -52,7 +36,6 @@ const MAX_DEPTH = 300;
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
-/** The way on for each reason a link could not be read. */
 const FIX = {
     not_a_link: null,
     refused: null,
@@ -82,8 +65,6 @@ let fetchImpl = safeFetch;
 export function setReaderFetchForTest(fn) {
     fetchImpl = fn ?? safeFetch;
 }
-
-// ---- what a link is ------------------------------------------------------------------
 
 const YT_HOST = /^(?:www\.|m\.|music\.)?youtube\.com$|^(?:www\.)?youtube-nocookie\.com$/i;
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -140,7 +121,6 @@ const fail = (link, reason, { kind = link.kind || 'page', title = '' } = {}) => 
     ok: false, kind, url: link.url ?? null, host: link.host ?? null, title: title || '', reason, fix: FIX[reason] ?? null,
 });
 
-/** The caller's signal and the request's own deadline, whichever comes first. */
 const deadline = (signal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]) : AbortSignal.timeout(FETCH_TIMEOUT_MS));
 
 /** A thrown fetch as a reason the screen can say. `page` is a web page read:
@@ -154,9 +134,8 @@ function thrownReason(err, signal, { page = false } = {}) {
     if (/too many redirects/i.test(msg)) return 'site_error';
     if (/larger than \d+ bytes/i.test(msg)) return 'too_large';
     if (/could not resolve|ENOTFOUND/i.test(msg) || err?.cause?.code === 'ENOTFOUND') return 'no_such_site';
-    // An expired or self-signed certificate, or a name the certificate does
-    // not cover, fails the same way on every try: "try again" is wrong for it,
-    // and the way on is the one for a site that will not let the app in.
+    // A bad certificate fails the same on every try, so 'retry' is wrong: it
+    // takes the blocked way on.
     if (page && /^(?:CERT_|ERR_TLS_|UNABLE_TO_|DEPTH_ZERO|SELF_SIGNED)/.test(String(err?.cause?.code || err?.code || ''))) return 'blocked';
     return 'network';
 }
@@ -180,8 +159,6 @@ export async function readLink(raw, { lang = 'en', signal } = {}) {
     if (!link.ok) return link;
     return link.video ? readVideo(link, { lang, signal }) : readPage(link, { lang, signal });
 }
-
-// ---- a page or a file ---------------------------------------------------------------------
 
 const isPdf = (buf) => !!buf && buf.subarray(0, 1024).indexOf('%PDF-') !== -1;
 const READABLE_FILE = /\.(?:pdf|docx|pptx|xlsx|txt|md|markdown)$/i;
@@ -290,10 +267,9 @@ export function wordCount(text) {
  */
 function looksScripted(html, text) {
     if (wordCount(text) >= 120) return false;
-    // Every pattern over the page is linear: a tag's attributes stop at the
-    // next `<` and are bounded, and a closing tag is found once, forward. A
-    // lazy `[\s\S]*?` up to a closer the page never writes runs to the end
-    // from EVERY opener, and a 3 MB page of openers held the server for hours.
+    // Patterns here stay linear: attributes are bounded and stop at the next
+    // `<`, and a closing tag is found once, forward. A lazy `[\s\S]*?` to a
+    // closer the page never writes rescans to the end from every opener.
     let scriptBytes = 0;
     const open = /<script\b[^<>]{0,2000}>/gi;
     for (let m = open.exec(html); m; m = open.exec(html)) {
@@ -320,8 +296,6 @@ function pageResult(link, html) {
     if (!page.text.trim()) return fail(link, 'no_text', { title: page.title });
     return { ok: true, kind: 'page', url: link.url, host: link.host, title: page.title || link.host, text: page.text };
 }
-
-// ---- a page's main text -------------------------------------------------------------------
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 /** Elements whose content is never prose: skipped whole, at the tag. */
@@ -374,14 +348,12 @@ function parseHtml(html) {
             if (n && n !== root) cur = n.parent;
             continue;
         }
-        // `<svg ... />` and `<math ... />` close themselves (foreign elements
-        // honour the slash, where a `<script ... />` does not): there is no
-        // `</svg` to look for, and the next one belongs to some other icon.
+        // Foreign elements honour a self-closing slash (a `<script />` does
+        // not): no `</svg` follows.
         if (FOREIGN.has(tag) && /\/\s*$/.test(m[3])) continue;
         if (RAW.has(tag)) {
-            // Searched in the page itself: a lower-cased copy is not the same
-            // length when the page holds an "İ", and its offsets then cut
-            // into the text after the tag.
+            // Searched in the page itself: a lower-cased copy changes length on
+            // an "İ", shifting the offsets.
             const end = closingTag(html, tag, last);
             const close = end === -1 ? -1 : html.indexOf('>', end);
             last = close === -1 ? html.length : close + 1;
@@ -601,13 +573,10 @@ export function mainText(html, { host = '' } = {}) {
     return { title: pageTitle(s, host), text };
 }
 
-// ---- a YouTube video -----------------------------------------------------------------------
-
 const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 /**
- * The app clients asked, in order (values as YouTube's own apps send them,
- * checked 3 Nov 2026). A client that answers with an empty caption body or a
- * "not a bot" check is followed by the next.
+ * App clients in the order asked; one that answers an empty caption body or a
+ * bot check is followed by the next.
  */
 const YT_CLIENTS = [
     {
@@ -743,10 +712,8 @@ async function readVideo(link, { lang, signal }) {
         try {
             player = await playerOf(id, client, lang, signal);
         } catch (err) {
-            // Too many requests or refused: YouTube is keeping this machine
-            // out, the token wall by another name. "No connection, try
-            // again" would send the learner back to the same wall. So is an
-            // answer far past any real player's size: asking again gets it again.
+            // 429, 403 or an absurdly large answer: YouTube is keeping this
+            // machine out (the token wall), and retrying meets it again.
             const why = thrownReason(err, signal);
             if (err?.status === 429 || err?.status === 403 || why === 'too_large') {
                 verdicts.push('token_wall');

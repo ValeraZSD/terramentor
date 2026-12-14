@@ -1,17 +1,11 @@
 // Updating an installed course from a newer file of the same course.
 //
-// The import doors (routes/importExport.js, routes/bundle.js) always make a NEW
-// project. These routes instead bring a newer edition INTO the course already
-// in the library, updating its rows in place so every id survives and the
-// learner's mastery, evidence and card schedule follow without being moved:
+// Unlike the import doors (routes/importExport.js, routes/bundle.js), which always make a
+// NEW project, these update the existing rows in place, so every id survives and the
+// learner's mastery, evidence and card schedule follow.
 //
-//   POST /api/course-updates/inspect    what the file would change (nothing written)
-//   POST /api/course-updates/commit     apply it, with the learner's choice per conflict
-//   GET  /api/course-updates/:id/undo   whether the last update can be taken back
-//   POST /api/course-updates/:id/undo   take it back
-//
-// The decisions are courseMerge.js (pure, no database); the reading and writing
-// is courseUpdate.js.
+// The decisions are courseMerge.js (pure, no database); the reading and writing is
+// courseUpdate.js.
 import multer from 'multer';
 import JSZip from 'jszip';
 import db from '../database.js';
@@ -92,10 +86,8 @@ async function readUpload(file, { withMedia = false } = {}) {
     }
 }
 
-/** The installed course this file is a newer edition of, by the course's id. */
 const twinOf = (project) => (project.uuid ? db.prepare('SELECT id, name, version FROM live_projects projects WHERE uuid = ?').get(project.uuid) : null) || null;
 
-/** Plan the update of `twin` from the read file. */
 function plan(twin, read, choices = {}) {
     const local = readInstalledCourse(twin.id);
     const upstream = readFileCourse(read.project, read.nodes, { exportedAt: read.exportedAt, withMedia: read.bundle });

@@ -20,8 +20,6 @@ import { markLearnerEdit } from '../courseUpdate.js';
 
 const app = routeTable('projects');
 
-// PROJECTS
-
 app.get('/api/projects', (req, res) => {
     try {
         res.json(loadProjectSummaries());
@@ -49,16 +47,13 @@ app.put('/api/projects/reorder', (req, res) => {
         projectIds.forEach((id, index) => { place.run(index, id); });
     });
     transaction();
-    // Same shape as GET /api/projects — a degraded row set here would corrupt
-    // the grid if a client ever replaces its state with this response. Sharing
-    // the query is what keeps that true.
+    // Same shape as GET /api/projects: both share the query.
     res.json(loadProjectSummaries());
 });
 
 app.get('/api/projects/:id', (req, res) => {
-    // `baseline_schedule` is deliberately absent: server/scheduling.js reads the
-    // snapshot from the row itself, no client has ever read it, and selecting it
-    // here made one archived project's detail 133 kB of a 134 kB reply.
+    // `baseline_schedule` is left out: server/scheduling.js reads it from the
+    // row, no client does, and it can be very large.
     const project = db.prepare(`
         SELECT id, name, description, summary, color, icon, position, ai_generating,
                start_date, deadline, deadline_fixed, paused, study_days, status,
@@ -77,8 +72,7 @@ app.post('/api/projects', (req, res) => {
     const result = db.prepare('INSERT INTO projects (name, description, color, icon, position, content_language) VALUES (?, ?, ?, ?, ?, ?)')
         .run(name, description || '', color || '#3B82F6', icon || 'folder', nextProjectPosition(), lang);
     const project = db.prepare('SELECT * FROM live_projects projects WHERE id = ?').get(result.lastInsertRowid);
-    // The id, not the name: the name is the learner's, and the id is what every
-    // later row in this log will refer to.
+    // The id, not the name: the name is the learner's.
     logActivity({ area: 'project', event: 'project.created', projectId: project.id });
     res.json(project);
 });
@@ -111,11 +105,9 @@ app.put('/api/projects/:id', (req, res) => {
     if (status !== undefined && ['active', 'completed', 'archived'].includes(status)) {
         updates.push('status = ?'); values.push(status);
     }
-    // The window is checked as the pair it will BE after this write: every
-    // schedule reader walks it a day at a time, so an unchecked deadline in the
-    // year 99999 blocked the server for half a minute on the next read.
-    // Order is not judged here — two edits in a row may pass through an
-    // out-of-order pair, and scheduling refuses one — but the SPAN is.
+    // The window is checked as the pair it will be after this write: schedule
+    // readers walk it a day at a time, so an unbounded deadline would block the
+    // server. Order is not judged here (scheduling refuses it), but the span is.
     if (start_date !== undefined || deadline !== undefined) {
         const isSet = v => v !== undefined && v !== null && v !== '';
         for (const [label, v] of [['start_date', start_date], ['deadline', deadline]]) {
@@ -138,8 +130,7 @@ app.put('/api/projects/:id', (req, res) => {
     }
     const lockError = lockedDeadlineError(req.params.id, deadline, deadline_fixed);
     if (lockError) return res.status(400).json(keyed(lockError));
-    // A lock is on a date: none without one, and clearing the date clears it
-    // (a lock left on an empty date refused every later date).
+    // A lock is on a date: none without one, and clearing the date clears it.
     const nextDeadline = deadline !== undefined ? deadline : before.deadline;
     if (deadline_fixed === true && !isScheduleDate(nextDeadline)) {
         return res.status(400).json(keyed('Only a project with a deadline can mark it as fixed.'));
@@ -154,18 +145,15 @@ app.put('/api/projects/:id', (req, res) => {
     else if (deadline === null || deadline === '') updates.push('deadline_fixed = 0');
     if (start_date !== undefined) { updates.push('start_date = ?'); values.push(start_date); }
     if (deadline !== undefined) { updates.push('deadline = ?'); values.push(deadline); }
-    // Normalised on the way IN, not just on the way out. Storing a client
-    // string verbatim would let one hand-crafted request persist anything at
-    // all, and every reader downstream (`scheduling.js` included) would have to
-    // survive it. `readStudyDays` is the same reader the app uses, so what
-    // is stored is what will be read back.
+    // Normalised on the way in with `readStudyDays`, so what is stored is what
+    // is read back.
     if (study_days !== undefined) {
         updates.push('study_days = ?');
         values.push(JSON.stringify(readStudyDays(typeof study_days === 'string' ? study_days : JSON.stringify(study_days))));
     }
-    // '' is a valid value ("follow the material"), so the guard is membership in
-    // the catalog, not truthiness. An unknown code is ignored rather than stored:
-    // a bogus one would be handed to every authoring prompt as an instruction.
+    // '' is valid ("follow the material"), so the guard is membership in the
+    // catalog. An unknown code is ignored: it would reach every authoring prompt
+    // as an instruction.
     if (content_language !== undefined && isSupportedLanguage(content_language)) {
         updates.push('content_language = ?'); values.push(content_language || '');
     }
@@ -176,17 +164,15 @@ app.put('/api/projects/:id', (req, res) => {
     // Compared as text, so a stray space is not a new course.
     const differs = (next, prev) => next !== undefined && String(next ?? '').trim() !== String(prev ?? '').trim();
     const renamed = differs(name, before.name) || differs(description, before.description);
-    // The edit and its search words commit together, the words AFTER the
-    // row (courseRenamed's contract): written first, a rename the UPDATE then
-    // refused had already replaced or cleared the course's words.
+    // The edit and its search words commit together, the words after the row
+    // (courseRenamed's contract).
     const apply = db.transaction(() => {
         if (updates.length) {
             db.prepare(`UPDATE projects SET ${[...updates, 'updated_at = CURRENT_TIMESTAMP'].join(', ')} WHERE id = ?`)
                 .run(...values, id);
         }
-        // A window added, changed or removed: the dates an older build stored
-        // on open topics would read as overdue once no window derives them. An
-        // unchanged window resent (an empty one included) keeps them.
+        // A window added, changed or removed clears the dates stored on open
+        // topics. An unchanged window resent keeps them.
         const asDate = (v) => v || null;
         if (asDate(start_date !== undefined ? start_date : before.start_date) !== asDate(before.start_date)
             || asDate(deadline !== undefined ? deadline : before.deadline) !== asDate(before.deadline)) {
@@ -199,9 +185,8 @@ app.put('/api/projects/:id', (req, res) => {
         if (renamed && searchWords === undefined) courseRenamed(id);
     });
     apply();
-    // The language is cached per project for the life of the process, and it
-    // steers every authoring prompt — a stale entry would keep writing lessons
-    // in the old language after the learner switched.
+    // The language is cached per project and steers every authoring prompt, so
+    // a change must invalidate it.
     if (updates.length) invalidateProjectLanguage(id);
     const project = db.prepare('SELECT * FROM live_projects projects WHERE id = ?').get(id);
     // A person renamed or re-described the course: an update that also changes

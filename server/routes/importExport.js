@@ -35,11 +35,11 @@ app.get('/api/export/:projectId', (req, res) => {
                     status: includeProgress === 'true' ? n.status : undefined,
                     completed_at: includeProgress === 'true' && n.status === 'completed' && n.completed_at ? n.completed_at : undefined,
                     is_note: n.is_note ? true : undefined,
-                    // Only when it is not a topic: a re-imported deck's stage
-                    // must not come back as something to teach.
+                    // Not exported for topics; a deck's stage must not
+                    // re-import as teachable.
                     role: n.role && n.role !== 'topic' ? n.role : undefined,
-                    // The model that wrote the topic's title and Overview, as
-                    // its questions and cards name theirs (courseFiles.js).
+                    // The model that wrote the title and Overview
+                    // (courseFiles.js).
                     generated_by: provenanceModel(n.generated_by) || undefined,
                     questions: exportedQuestions(n.id),
                     flashcards: exportedFlashcards(n.id),
@@ -65,20 +65,13 @@ app.get('/api/export/:projectId', (req, res) => {
                 return node;
             });
     };
-    // No top-level `version`. It read "2.0" for years, nothing ever parsed it,
-    // and there was never a v1 to branch on — a format version that no reader
-    // consults is decoration that invites people to bump it. If the container
-    // ever does change incompatibly, the *absence* of a marker is the signal
-    // that a file is one of these, and a marker can be added then, by a reader
-    // that actually exists.
+    // No top-level `version`: no reader would consult it.
     res.json({
         exported_at: new Date().toISOString(),
-        // uuid and content_language travel with the curriculum. The language,
-        // because a shared course that imports as "follow the material"
-        // has its lessons authored in whatever the importer's model guesses from
-        // the titles. The uuid, because it is the only thing that makes "is this
-        // the course I already have, or a different one?" answerable at all —
-        // and `version` is the author's answer to "which edition?".
+        // uuid and content_language travel with the curriculum: the language so
+        // an importer's lessons are not authored in a model's guess from titles;
+        // the uuid so "is this the course I already have?" is answerable;
+        // `version` is the author's edition.
         project: {
             name: project.name,
             uuid: project.uuid || undefined,
@@ -87,17 +80,15 @@ app.get('/api/export/:projectId', (req, res) => {
             color: project.color,
             icon: project.icon,
             content_language: project.content_language || undefined,
-            // The language the course teaches, when it is not the one it is
-            // explained in: a copy without it would translate the taught language away.
+            // The taught language, if different; without it a copy would translate it
+            // away.
             learning_language: project.learning_language || undefined,
-            // The learner's own search words ('' = none); a model's are not
-            // exported, the importing app's model writes its own.
+            // Learner's search words ('' = none); a model's are not exported.
             search_words: learnersSearchWords(project),
-            // The same author's dial the bundle carries, or a deck that goes
-            // out and back as JSON studies at the importer's default pace.
+            // The author's new-cards dial, as the bundle carries it.
             new_per_day: newPerDaySetting(project.id),
-            // The EFFECTIVE switch, so a copy teaches exactly when this one
-            // does, whatever the importing machine would have defaulted to.
+            // The effective switch, so a copy teaches exactly when this one
+            // does.
             teaches: projectTeaches(project.id),
         },
         nodes: buildExportTree(null)
@@ -119,9 +110,8 @@ app.post('/api/import', (req, res) => {
     }
 
     const { project, nodes, questionCount, cardCount, warnings } = normalized;
-    // The plain JSON door carries no bytes, so a card's media can only ever be
-    // a name here. Said once, up front, rather than silently importing a
-    // listening course as text cards.
+    // Plain JSON carries no media bytes, only names; warn up front rather than
+    // silently import a listening course as text cards.
     let namedMedia = 0;
     const countMedia = (list) => list.forEach(n => {
         for (const c of n.flashcards) if (c.media) namedMedia += (c.media.front?.length || 0) + (c.media.back?.length || 0);
@@ -130,11 +120,9 @@ app.post('/api/import', (req, res) => {
     countMedia(nodes);
     if (namedMedia) warnings.push(`${namedMedia} card media file(s) were named but a plain JSON file carries no media — import the course as a .studyvault bundle to bring them.`);
 
-    // Importing always creates a NEW project — merging an updated edition into a
-    // curriculum the learner has already made progress against is a different
-    // feature, and doing it implicitly would be the wrong default. But staying
-    // silent about it means quietly ending up with two copies of the same
-    // course, so it is reported.
+    // Importing always creates a NEW project; merging an edition into a
+    // progressed curriculum is a different feature. A same-uuid twin is reported
+    // so the second copy is not silent.
     const twin = project.uuid ? db.prepare('SELECT id, name, version FROM live_projects projects WHERE uuid = ?').get(project.uuid) : null;
     if (twin) {
         const editions = project.version && twin.version && project.version !== twin.version
@@ -144,9 +132,8 @@ app.post('/api/import', (req, res) => {
     }
 
     const transaction = db.transaction(() => {
-        // `creation_finished` 1: no run of this library writes an imported
-        // course, so "Continue creating" never plans around its outline
-        // (creationState.js).
+        // `creation_finished` 1: "Continue creating" must not plan around an
+        // imported outline (creationState.js).
         const projectResult = db.prepare(`
             INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, version, uuid, creation_finished)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
@@ -182,8 +169,7 @@ app.post('/api/import', (req, res) => {
         res.json({ ...newProject, questionCount, cardCount, warnings });
     } catch (err) {
         console.error('Import error:', err);
-        // The tree was validated above, so what fails here is the write: the
-        // server's fault, not the file's.
+        // The tree was validated above, so this failure is the server's.
         res.status(500).json(errorBody(err));
     }
 });

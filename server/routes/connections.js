@@ -11,7 +11,7 @@ import { AI_JOBS, BACKUPS, MAX_ROUTE, getJobRoutes, getFallbackNotes, setJobRout
 import { isLocalBrowser, startSignIn } from '../chatgptAuth.js';
 import { isLocalNetworkUrl } from '../netSafety.js';
 // A model connected or changed: courses still without search words are asked
-// now (debounced), not at the next start.
+// now (debounced).
 import { scheduleSearchWords } from '../searchWords.js';
 import { scheduleWordListResume } from '../wordListDeck.js';
 import { apiError, endpointBody, errorBody, keyed } from '../clientError.js';
@@ -63,7 +63,6 @@ app.post('/api/ai/connections', wrap(async (req, res) => {
     if (k.key === 'required' && !apiKey.trim()) return res.status(400).json(keyed('This connection needs an API key'));
     let base;
     try { base = baseUrlOf(kind, { baseUrl, region }); } catch (err) { return fail(res, err); }
-    // Always tested: there is no way to save an untested connection.
     let result = null;
     {
         const isOllama = kind === 'ollama';
@@ -164,7 +163,6 @@ app.get('/api/ai/jobs', (req, res) => {
     res.json({ jobs: AI_JOBS, backups: BACKUPS, maxRoute: MAX_ROUTE, routes: getJobRoutes(), fallbacks: getFallbackNotes() });
 });
 
-/* Every job back on the main model and no backups, in one write. */
 app.delete('/api/ai/jobs', (req, res) => {
     clearJobRoutes();
     // The word-list jobs are back on the main model: words that waited are asked for again.

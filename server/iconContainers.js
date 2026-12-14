@@ -1,24 +1,16 @@
-// Platform icon containers from the app's PNGs — no dependency, because both
-// formats are a header, a table, and the PNG bytes.
+// Platform icon containers from the app's PNGs, with no dependency: both formats
+// are a header, a table and the image bytes.
 //
-// Under `server/` rather than `tools/` for the same reason `iconArt.js` is: the
-// packaged desktop folder ships `dist`, `server`, `desktop` and `node_modules`,
-// and the Docker image ships less than that. This is no longer only a BUILD
-// step — a running app rewrites its own `Terramentor.ico` when the learner
-// changes the icon (`desktopIcon.js`), and a module the package does not
-// contain cannot do that. `tools/lib/icons.mjs` re-exports it so the build and
-// its gate keep their old import.
+// Under `server/` because a running app rewrites its own `Terramentor.ico` when
+// the learner changes the icon (`desktopIcon.js`), and the packaged folder and the
+// Docker image ship `server`. `tools/lib/icons.mjs` re-exports it for the build
+// and its gate.
 //
-//   ICO  the Windows launcher's embedded icon and the Start Menu shortcut's.
-//        Every entry here is a classic 32-bit DIB rather than an embedded PNG:
-//        Vista+ reads PNG entries, but the C# compiler's `/win32icon` and the
-//        shell's shortcut icon reader are pickier, and a DIB is what every reader
-//        since Windows 95 understands. Sizes 16/24/32/48/64/128/256.
-//   ICNS macOS reads PNG data inside the container directly (since 10.7), so
-//        the entries ARE the PNGs, typed by size.
-//
-// `@napi-rs/canvas` is already a dependency (PDF recovery renders pages with
-// it), so decoding and resizing costs nothing new.
+//   ICO every entry is a classic 32-bit DIB rather than an embedded PNG: the C#
+//   compiler's `/win32icon` and the shell's shortcut icon reader are pickier than
+//   Vista+ icon readers.
+//   ICNS macOS reads PNG data inside the container directly, so the entries ARE
+//   the PNGs, typed by size.
 
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 

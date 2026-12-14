@@ -1,28 +1,22 @@
-// server/pagePhotoLooks.js — what "Your photo" looks like behind the page.
+// server/pagePhotoLooks.js — what "Your photo" looks like behind the page (chosen in
+// src/components/settings/PageBackground.tsx).
 //
-// The learner's own photo can be the page background (Settings → General →
-// Appearance → Background → Your photo, src/components/settings/PageBackground.tsx).
-// A photo is louder than the line drawings beside it, so it is offered in a few
-// LOOKS that make any photo sit in the app's quiet style, and this module turns
-// the photo's pixels into each of them. Pure functions on plain arrays, so the
-// gates run them without a canvas; server/pagePhoto.js reads and writes the files.
+// A photo is louder than the line drawings beside it, so it is offered in a few LOOKS
+// that make any photo sit in the app's quiet style. Pure functions on plain arrays,
+// so the gates run them without a canvas; server/pagePhoto.js reads and writes the
+// files.
 //
 //   original  the photo itself.
-//   soft      the photo out of focus: its colours and light, none of its detail,
-//             the way a messenger blurs a wallpaper. Any photo looks calm in it.
+//   soft      the photo out of focus: its colours and light, none of its detail.
 //   tinted    the photo in two colours, the page's and the ink's, by how light
 //             each part is (a duotone).
-//   lines     the photo drawn as pen lines along its edges, in the ink, like
-//             the line-icon patterns.
+//   lines     the photo drawn as pen lines along its edges, in the ink.
 //
-// TINTED AND LINES ARE INK ON THE PAGE. Each pixel is the page's colour with
-// some share of the ink over it, so the drawing reads as the page's own
-// texture; the client names both colours (they follow the theme and its tint)
-// and the mode. The file is opaque: drawn as ink with an alpha channel, a
-// 1280 tint of the test photos took twice as long and five to twelve times the
-// bytes (370 to 650 kB against 30 to 140). Strength is not drawn into it at all: it
-// is a veil of the page colour over the picture (index.css), so the slider
-// changes a CSS variable, never the file.
+// TINTED AND LINES ARE INK ON THE PAGE. Each pixel is the page's colour with some
+// share of the ink over it; the client names both colours and the mode. The file is
+// opaque: drawn as ink with an alpha channel it is slower and many times larger.
+// Strength is not drawn into the file: it is a veil of the page colour over the
+// picture (index.css), so the slider changes a CSS variable, never the file.
 
 /** The looks, in the order the picker shows them. */
 export const PHOTO_LOOKS = Object.freeze(['original', 'soft', 'tinted', 'lines']);
@@ -83,9 +77,8 @@ function boxPass(src, dst, w, h, r, vertical) {
 }
 
 /**
- * A Gaussian blur of one channel, by three box averages each way: the cost
- * is the same for any radius, which is what lets a whole photo be blurred in a
- * few tens of milliseconds.
+ * A Gaussian blur of one channel, by three box averages each way: the cost is
+ * the same for any radius.
  * @param {Float32Array} values
  * @param {number} w
  * @param {number} h
@@ -105,19 +98,16 @@ export function blur(values, w, h, sigma) {
 }
 
 /**
- * Lines: an extended difference of Gaussians (Winnemöller, 2012), the
- * standard way to draw a photo as ink. Two blurs of the photo's lightness are
- * subtracted; where the finer one is darker than the coarser one, the photo
- * has an edge's dark side, and that becomes ink. A soft threshold (`phi`)
- * gives the lines a pen's tapering ends instead of a jagged cut.
+ * Lines: an extended difference of Gaussians (Winnemöller, 2012). Two blurs of
+ * the photo's lightness are subtracted; where the finer one is darker, the
+ * photo has an edge's dark side, and that becomes ink. A soft threshold (`phi`)
+ * tapers the line ends like a pen.
  *
- * `sigma` is the line's scale in pixels of THIS picture, so a small preview
- * and the full page draw the same lines at their own size. A busy photo
- * (grass, gravel, foliage) makes a dense scribble at any threshold, so the
- * threshold is raised until at most `maxInk` of the picture is ink: sparse
- * lines read as a drawing, dense ones as noise. What is left of the noise is
- * specks, strokes too small to be a line of anything (a blade of grass, a
- * pebble), and they are wiped (`minSpeck`, a share of the picture's area).
+ * `sigma` is the line's scale in pixels of THIS picture, so a preview and the
+ * full page draw the same lines at their own size. A busy photo makes a dense
+ * scribble at any threshold, so the threshold is raised until at most `maxInk`
+ * of the picture is ink. Specks, strokes too small to be a line of anything,
+ * are wiped (`minSpeck`, a share of the picture's area).
  * @returns {Float32Array} the ink's opacity per pixel, 0 to 1
  */
 export function linesAlpha(lum, w, h, { sigma = 1.4, k = 1.6, tau = 0.985, phi = 120, maxInk = 0.12, minSpeck = 3e-5 } = {}) {
@@ -196,12 +186,10 @@ function wipeSpecks(alpha, w, h, minArea) {
 }
 
 /**
- * Tinted: how much ink each pixel takes. On a light page the photo's dark
- * parts take the ink and its light parts are the page; on a dark page the
- * light parts take the ink (a lighter shade there) and the dark ones are the
- * page, so the picture keeps its light and dark the right way round in both.
- * A gentle S-curve keeps the middle tones apart, and a slight blur keeps a
- * photo's grain from reading as a filter's speckle.
+ * Tinted: how much ink each pixel takes. On a light page the photo's dark parts
+ * take the ink; on a dark page the light parts do, so the picture keeps its
+ * light and dark the right way round in both. A gentle S-curve keeps the middle
+ * tones apart, and a slight blur keeps grain from reading as speckle.
  * @returns {Float32Array}
  */
 export function tintAlpha(lum, w, h, dark, sigma = 0.8) {

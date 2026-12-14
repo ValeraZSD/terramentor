@@ -234,14 +234,11 @@ function runInChild(modulePath, input, { heapMb, timeoutMs, replyMb = DEFAULT_RE
     });
 }
 
-// The child's own guard, on a thread of its own so it still runs while the
-// main thread is stuck in a synchronous loop (a SQLite query, a regular
-// expression). It ends the process at its deadline, and as soon as the server
-// that started it is gone: the server's timer died with the server, and on
+// The child's own guard, on a thread of its own so it still runs while the main
+// thread is stuck in a synchronous loop (a SQLite query, a regular expression).
+// It ends the process at its deadline, and as soon as the server is gone: on
 // Linux and macOS a child outlives its parent (Windows ends it with the
-// parent's job), so without this a reader stuck when the server stopped would
-// spin on one core until the machine restarts. EPERM means the parent is there
-// and merely not ours to signal.
+// parent's job). EPERM means the parent is there and merely not ours to signal.
 const WATCHDOG = `
 const { workerData: { parent, deadlineMs } } = require('node:worker_threads');
 const end = () => process.kill(process.pid, 'SIGKILL');

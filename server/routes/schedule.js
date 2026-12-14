@@ -27,24 +27,15 @@ const openTopicStmt = () => (openTopic ??= db.prepare(`
 
 const app = routeTable('schedule');
 
-// SCHEDULING ROUTES
-
 /**
- * Cross-project scheduling overview — one row per project for the schedule
- * board, where every project shares ONE horizontal time axis.
+ * Cross-project scheduling overview: one row per project for the schedule
+ * board, which shares one time axis.
  *
- * The board's whole point is seeing which projects overlap and where the
- * crunch is, so it needs three things the projects list alone cannot answer:
- * how many open leaves a drag would reschedule (the confirm dialog quotes it,
- * and a number the learner can check is what makes an irreversible-feeling
- * action safe to accept), and the ACTUAL extent of the scheduled topics.
- *
- * That extent is the honest half. `projects.start_date` / `deadline` are the
- * declared window; the topics inside it carry their own dates and the two can
- * disagree — after a manual node edit, or a window moved without rescheduling.
- * A board that drew only the declared window would render that disagreement
- * invisible, which is exactly the lie the drag-then-confirm flow exists to
- * avoid. So both are returned and the client draws the drift.
+ * It returns how many open leaves a drag would reschedule (the confirm dialog
+ * quotes it) and the actual extent of the scheduled topics.
+ * `projects.start_date` / `deadline` are the declared window, and the topics'
+ * own dates can disagree with it (after a manual node edit, or a window moved
+ * without rescheduling). Both are returned so the client draws the drift.
  */
 app.get('/api/schedule/overview', (req, res) => {
     try {
@@ -56,8 +47,6 @@ app.get('/api/schedule/overview', (req, res) => {
             ORDER BY position ASC, id ASC
         `).all();
 
-        // Leaf counts and true scheduled extent, per project, in two grouped
-        // passes rather than a query per project.
         const openCounts = new Map(db.prepare(`
             SELECT n.project_id AS pid, COUNT(*) AS c
             FROM live_nodes n WHERE ${OPEN_WORK_LEAF} GROUP BY n.project_id
@@ -79,12 +68,10 @@ app.get('/api/schedule/overview', (req, res) => {
             GROUP BY n.project_id
         `).all().map(r => [r.pid, r]));
 
-        // Cards, and how many have stopped being strangers — the same pair, by
-        // the same rule, as `PROJECT_SUMMARY_SQL` (server/projectSummary.js).
-        // A collection of cards has no topics to count, so a board that knows
-        // only about topics says "0 / 1 topic done" about 300 cards, while the
-        // Projects grid beside it says how many are met. Grouped in one pass
-        // rather than joined row-wise: nodes × flashcards fans out.
+        // Cards, and how many have been met: the same pair, by the same rule,
+        // as `PROJECT_SUMMARY_SQL` (server/projectSummary.js). A card
+        // collection has no topics to count. Grouped in one pass: nodes ×
+        // flashcards fans out when joined.
         const cardCounts = new Map(db.prepare(`
             SELECT n.project_id AS pid,
                    COUNT(*) AS cards,
@@ -103,14 +90,11 @@ app.get('/api/schedule/overview', (req, res) => {
 
         const rows = projects.map(p => {
             const ext = extents.get(p.id) || {};
-            // Pace — how far through the plan says you should be against how
-            // far you are. `calculatePace` is the SAME function the project
-            // card, the study dashboard and the phase bars read, so this board
-            // cannot print a different number for the same project; its
-            // `message` is deliberately dropped, because server-written text
-            // stays English and the client builds the sentence from these
-            // fields through i18n. Only asked of a project that HAS a window:
-            // without one it returns `no_schedule` after a single lookup.
+            // Pace uses `calculatePace`, the same function the project card,
+            // the study dashboard and the phase bars read. Its `message` is
+            // dropped: server text stays English and the client builds the
+            // sentence through i18n. Only asked of a project with a window;
+            // without one it returns `no_schedule`.
             let pace = null;
             if (p.start_date && p.deadline) {
                 try {
@@ -134,10 +118,8 @@ app.get('/api/schedule/overview', (req, res) => {
                 lastScheduledEnd: ext.last_end || null,
                 cardCount: cc.cards || 0,
                 seenCardCount: cc.seen || 0,
-                // Whether its topics may be taught, which is half of "is this
-                // measured in topics or in cards" — the other half is having no
-                // topics at all. Two indexed lookups per project, the same call
-                // the grid's row makes.
+                // Whether its topics may be taught: half of "measured in topics
+                // or in cards"; the other half is having no topics.
                 teaches: projectTeaches(p.id),
                 pace,
                 // The date judged against the learner's own pace: needed,
@@ -163,9 +145,8 @@ app.get('/api/schedule/overview', (req, res) => {
 
 app.post('/api/projects/:id/schedule', (req, res) => {
     const { id } = req.params;
-    // `hoursPerDay` is deliberately not read. It was a project column and a
-    // slider, and it cancelled itself out of the allocator's arithmetic — an
-    // older client may still send it, and it is ignored rather than rejected.
+    // `hoursPerDay` is not read; an older client may still send it and it is
+    // ignored.
     const { startDate, deadline, studyDays, deadlineFixed } = req.body;
 
     if (!startDate || !deadline) return res.status(400).json(keyed('Start date and deadline are required.'));
@@ -198,10 +179,9 @@ app.post('/api/projects/:id/schedule', (req, res) => {
             res.json({ success: true, project: updatedProject, nodes, ...extra });
         };
 
-        // Only the mark changes (the same window and study days): it is written
-        // alone. Laying the topics out again on the way had nothing to change,
-        // and refused the mark outright when no study day was left before the
-        // date (an exam tomorrow, a Saturday).
+        // Only the mark changes (same window and study days): it is written
+        // alone, since laying the topics out again would refuse when no study
+        // day is left before the date.
         const stored = db.prepare('SELECT start_date, deadline, study_days, deadline_fixed FROM live_projects projects WHERE id = ?').get(id);
         if (deadlineFixed !== undefined && stored
             && stored.start_date === startDate && stored.deadline === deadline
@@ -221,10 +201,9 @@ app.post('/api/projects/:id/schedule', (req, res) => {
             return res.status(400).json(keyed('No valid study days remaining between today and deadline.'));
         }
 
-        // The ONE write path for a window: the window, the study week and the
-        // lock. No topic date is written; every reader derives them from this
-        // row and the record (server/topicDates.js), so a course under way has
-        // its open topics from today and a missed week never reads as overdue.
+        // The one write path for a window: window, study week and lock. No
+        // topic date is written; readers derive them from this row and the
+        // record (server/topicDates.js).
         db.transaction(() => {
             persistSchedule(id, result.assignments, result.baselineSnapshot, {
                 startDate, deadline, studyDays: days,

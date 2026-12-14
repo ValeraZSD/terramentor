@@ -1,20 +1,13 @@
-// server/instruments/facts.js — runs an instrument and gathers what checks
-// 1-4 judge, and renders the items a learner is shown.
-//
-// This is the half that touches model-written code and pictures, so it runs
-// in the instrument child process (checkProcess.js), never in the server: the
-// QuickJS sandbox, the SVG parser, the renderer. It returns plain facts (items,
-// measured claims, pixel counts, contrasts); the server judges them with the
-// app's own graders (checks.js), which this process never loads.
-//
-// One check run, in phases, each stopping the run once its check has surely
-// failed (the server would not judge what comes after):
-//   sample       a few seeds over the knob corners; any contract finding stops
-//   behaviour    the behaviour seeds: make, validate, parse the picture,
-//                measure its claims; measure() on the first seeds; then the
-//                first seeds again, in reverse order, for determinism
-//   pool         the seeds the blind guessers are scored on (keys and options)
-//   render       the seeds whose pictures are drawn in both reference themes
+// Runs an instrument, gathers what checks 1-4 judge, and renders learner items.
+// Runs only in the instrument child (checkProcess.js): it holds the QuickJS
+// sandbox, SVG parser and renderer, and returns plain facts for the server to
+// judge (checks.js).
+// Phases, each ending the run when its check has surely failed:
+//   sample     a few seeds over the knob corners
+//   behaviour make, validate, parse, measure claims; measure() on the first
+//   seeds; then the first seeds again in reverse for determinism
+//   pool       seeds the blind guessers are scored on
+//   render     pictures drawn in both reference themes
 
 import { createHash } from 'node:crypto';
 import { loadSandbox } from './sandbox.js';
@@ -40,7 +33,6 @@ function errorFinding(name, error, at) {
     }
 }
 
-/** Every text a picture shows, in drawing order. */
 function textsOf(tree) {
     const out = [];
     const visit = (n) => { if (n.name === 'text' && n.text) out.push(n.text); n.children.forEach(visit); };
@@ -193,7 +185,6 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
         return finish('sample');
     }
 
-    // ---- sample: the contract on a few corners --------------------------------------
     let t = Date.now();
     for (const at of plan.sample) {
         const m = await make(at);
@@ -203,7 +194,6 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
     facts.ms.sample = Date.now() - t;
     if (facts.sample.some((s) => s.findings.length)) return finish('sample');
 
-    // ---- behaviour --------------------------------------------------------------------
     t = Date.now();
     let measureChecked = false;
     for (let i = 0; i < plan.behaviour.length; i++) {
@@ -257,7 +247,6 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
     if (kind === 'session') return finish(null);
     if (facts.behaviour.some((e) => e.findings.length) || facts.measureError) return finish('behaviour');
 
-    // ---- the pool the blind guessers are scored on ---------------------------------------
     t = Date.now();
     for (const at of plan.pool) {
         const r = await call(exportName, [canonicalKnobs(at.knobs)], itemSeedWords(at.seed, at.knobs));

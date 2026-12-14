@@ -1,27 +1,18 @@
-// server/sourceMap.js — what a document is MADE OF: its sections, in reading
-// order, each with the pages (or the stretch of text) it covers.
-//
-// A course built from a book has to follow the book, and the book already says
-// how it is organised. Three readings, best first:
-//
-//   1. bookmarks — the PDF's own outline. Exact: every entry names the page it
-//      opens on, and pdf.js resolves it. A typeset book almost always has one.
-//   2. contents  — the printed Contents page, for a PDF without bookmarks: lines
-//      that end in a page number, at the front of the book, mapped from the
-//      PRINTED page number to the physical page through the PDF's page labels or,
-//      without labels, through where the titles are actually found.
-//   3. headings  — numbered headings in the running text ("2.3 Pointers"),
-//      kept only while their numbers count up, so a numbered list in a paragraph
-//      does not become a chapter. Also Markdown headings, slides and sheets.
-//
-// Anything else is a document with no map; it still counts as one section, the
-// whole document, and is read from excerpts.
-//
-// Everything here is bounded: entries walked, sections kept, title length.
-// Titles come from whoever made the file, so they are flattened to one line
-// here and quoted as data wherever they reach a prompt (sourceMaterial.js).
+// server/sourceMap.js — what a document is made of: its sections in reading order,
+// each with the pages (or stretch of text) it covers.
+// Three readings, best first:
+//   1. bookmarks — the PDF's own outline; exact.
+//   2. contents — the printed Contents page, for a PDF without bookmarks: printed
+//      page numbers are mapped to physical pages through the page labels or,
+//      without labels, where the titles are found.
+//   3. headings — numbered headings in the running text, kept only while their
+//      numbers count up so a numbered list is not a chapter. Also Markdown
+//      headings, slides and sheets.
+// Otherwise the document is one section, read from excerpts.
+// Everything is bounded. Titles come from whoever made the file: flattened to one
+// line here, quoted as data wherever they reach a prompt (sourceMaterial.js).
 
-/** Sections a map keeps. A 600-page reference book has a few hundred. */
+/** Sections a map keeps. */
 export const MAX_SECTIONS = 400;
 /** Outline entries walked before giving up on the rest (a hostile file can hold millions). */
 const MAX_OUTLINE_WALK = 2000;
@@ -38,8 +29,6 @@ export function cleanTitle(raw) {
         .trim()
         .slice(0, TITLE_MAX);
 }
-
-// ---- pages ----------------------------------------------------------------------
 
 /**
  * Where each page sits in a PDF's extracted text. pdf-parse joins pages with
@@ -74,7 +63,6 @@ export function pageAt(spans, offset) {
     return spans[lo].page;
 }
 
-/** The text of one page without its mark, or ''. */
 const pageText = (text, span) => (span ? String(text).slice(span.start, span.end) : '');
 
 /** Text with the page marks taken out, for an excerpt a person reads. */
@@ -82,12 +70,9 @@ export function withoutPageMarks(text) {
     return String(text || '').replace(/(?:^|\n)-- \d+ of \d+ --(?=\n|$)/g, '\n');
 }
 
-// ---- 1. bookmarks ---------------------------------------------------------------
-
 /**
- * The outline and title a parsed PDF carries. `parser` is a pdf-parse PDFParse
- * whose document is already loaded (extract.js calls this after getText, so the
- * file is parsed once). Never throws; a PDF with nothing returns empties.
+ * The outline and title of a parsed PDF; `parser` already has its document loaded. Never throws: a
+ * PDF with nothing returns empties.
  *
  * @returns {Promise<{ title: string, outline: {depth:number, title:string, page:number|null}[], labels: string[]|null }>}
  */
@@ -124,8 +109,6 @@ export async function readPdfStructure(parser) {
 function metadataTitle(metadata) {
     try { return metadata?.get?.('dc:title') || ''; } catch { return ''; }
 }
-
-// ---- 2. a printed Contents page -------------------------------------------------
 
 // The heading a Contents page opens with, in the catalog's languages.
 const CONTENTS_HEADING = /^(?:table of contents|contents|brief contents|inhoud(?:sopgave|stafel)?|inhaltsverzeichnis|inhalt|table des mati[eè]res|sommaire|[ií]ndice(?: general)?|sum[aá]rio|spis tre[sś]ci|obsah|cuprins|sis[aä]llys|inneh[aå]ll|innhold|indholdsfortegnelse|i[cç]indekiler|содержание|оглавление|зм[іi]ст|περιεχόμενα|目次|目录|目錄|차례|목차)$/i;
@@ -260,8 +243,6 @@ function printedToPhysical(sections, { text, spans, labels, after }) {
     });
 }
 
-// ---- 3. headings in the text ----------------------------------------------------
-
 const HEADING_LINE = /^(\d{1,2}(?:\.\d{1,2}){0,2})\.?\s+(\p{Lu}[^\n]{1,88})$/u;
 
 /** Does `next` follow `prev` in a heading numbering? (1 → 2, 1 → 1.1, 1.2 → 2, 2.3 → 2.4) */
@@ -329,8 +310,6 @@ export function textHeadings(text, kind = 'text') {
     }
     return out.length >= 2 ? out : [];
 }
-
-// ---- the map ---------------------------------------------------------------------
 
 /**
  * A plain, suggestable title for a document: its own metadata title when that

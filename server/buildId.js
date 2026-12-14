@@ -1,33 +1,21 @@
-// Which build is on disk — the one fact the running page needs to know whether
-// it is out of date.
+// Which build is on disk: the fact the running page needs to know whether it is
+// out of date. An open window keeps the JavaScript it loaded, and restarting the
+// server does not reload it.
 //
-// The problem this answers: `npm run build` replaces `dist/`, but a window that
-// is already open keeps running the JavaScript it loaded, and there is nothing
-// in the app that would ever tell it otherwise. Restarting the server does not
-// help — the window never reloads. So the app "worked but was a build behind"
-// until someone knew to press Ctrl+Shift+R, which is not a feature.
+// The identity is a hash of `dist/index.html`. Every code and style change
+// reaches the page through a hashed filename NAMED IN THAT FILE, so its bytes
+// change if and only if the app the browser would load changes. A restart on an
+// unchanged build gives the same id and no reload.
 //
-// The identity is a hash of `dist/index.html`, and that is exactly right rather
-// than merely convenient: every code and style change reaches the page through
-// a hashed filename NAMED IN THAT FILE, so the file's bytes change if and only
-// if the app the browser would load has changed. A server restart on an
-// unchanged build produces the same id and no reload — which is the point; a
-// restart is not news, a new build is.
+// Recomputed when the file's mtime/size moves, so a rebuild while the server
+// runs is picked up.
 //
-// Recomputed when the file's mtime/size moves, so a rebuild while the server is
-// running (`npm run build` in another terminal, the usual way of working here)
-// is picked up without a restart.
-//
-// The build also writes its id INTO that file, as `<meta name="build-id">`
+// The build also stamps its id into the file as `<meta name="build-id">`
 // (tools/vite-plugin-build-id.mjs), and this reports the stamped id when there
-// is one. That gives the page its own id to start from: without it the page
-// took whatever its first /api/build answered as "mine", so a page loaded from
-// an old cached shell whose first answer was already the new build never saw
-// itself as behind. The stamp is the hash of the document BEFORE the stamp went
-// in, so it moves exactly when the hash above would; a document with no stamp
-// (an older build) is hashed as before. The flip side: a hand edit to a
-// stamped `index.html` after the build does not move the id, so only a build
-// is news.
+// is one, giving the page its own id to start from. The stamp is the hash of the
+// document BEFORE stamping, so it moves exactly when the hash would. An
+// unstamped document is hashed directly. A hand edit to a stamped file after the
+// build does not move the id.
 
 import { createHash } from 'node:crypto';
 import { statSync, readFileSync, existsSync } from 'node:fs';
@@ -75,14 +63,11 @@ export function stampedBuildId(html) {
 }
 
 /**
- * Write the document's id into it, first thing in `<head>`. Called by the
- * build on the finished `index.html` (asset tags in), so the id is the hash
- * of the same bytes the unstamped document would have been reported by.
+ * Write the document's id into it, first thing in `<head>`. Called by the build
+ * on the finished `index.html`.
  *
- * First, not last: the boot guard (public/boot-guard.js) runs while the
- * parser is still in the head and reads the id to know it watches a built
- * page. Stamped after the boot scripts, it was not there yet when one of
- * them failed or hung, and the guard took the page for the dev server's.
+ * First, not last: the boot guard (public/boot-guard.js) runs while the parser
+ * is still in the head and reads the id to know it watches a built page.
  */
 export function stampBuildId(html) {
     if (stampedBuildId(html) !== null) return html;
@@ -95,11 +80,9 @@ export function stampBuildId(html) {
 /**
  * Is this build finished?
  *
- * A watching build (`npm run standalone:watch`) empties `dist/assets` and writes
- * `index.html` before the chunks it names are back. Announcing that id would send every open page to reload itself
- * into a document whose only script is a 404, which is a worse failure than the
- * staleness this whole mechanism exists to fix. So a build is only news once the
- * files it points at are actually there.
+ * A watching build (`npm run standalone:watch`) empties `dist/assets` and writes `index.html`
+ * before the chunks it names are back. Announcing that id would send open pages to reload into a
+ * document whose only script is a 404. A build is only news once the files it points at exist.
  */
 function scriptsExist(html, distDir) {
     const srcs = [...html.matchAll(/<script[^>]+src="\/([^"]+)"/g)].map((m) => m[1]);

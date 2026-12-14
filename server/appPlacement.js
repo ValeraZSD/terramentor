@@ -1,23 +1,20 @@
-// Where a packaged copy runs from, and whether that place lets it behave as an
+// Where a packaged copy runs from, and whether that place lets it act as an
 // installed app.
 //
-// On macOS the package is an app bundle and the app lives INSIDE it, at
-// `Terramentor.app/Contents/Resources/app` (tools/build-desktop.mjs puts it
-// there, desktop/wrappers/app-bundle-main.sh starts it from there). Two places
-// a bundle can be opened from are not somewhere it can stay:
+// On macOS the app lives INSIDE the bundle, at
+// `Terramentor.app/Contents/Resources/app`. Two places a bundle cannot stay:
 //
-//   * a TRANSLOCATED copy. A downloaded app opened where it was unpacked is run
-//     by macOS from a read-only copy at a random path under
-//     /private/var/folders/…/AppTranslocation/<id>/d/, which disappears when
-//     the app quits. Nothing written there survives, a login item naming that
-//     path stops working at the next restart, and an update cannot be staged.
-//     Moving the app with the Finder (into Applications) ends it.
-//   * a bundle in a folder this account cannot write to: a disk image, a
-//     shared Applications folder on an account that is not an administrator.
+//   * a TRANSLOCATED copy: a downloaded app opened where it was unpacked runs
+//     from a read-only copy under
+//     /private/var/folders/…/AppTranslocation/<id>/d/ that disappears on quit.
+//     Nothing written survives, a login item naming it breaks, and an update
+//     cannot be staged.
+//   * a bundle in a folder this account cannot write to (a disk image, a shared
+//     Applications folder).
 //
-// The server reads this for the update panel (server/appUpdate.js) and the
-// desktop info (server/desktop.js); the launcher reads it to decide whether a
-// login item can name this copy. Node built-ins only, no side effects.
+// Read by the update panel (server/appUpdate.js), the desktop info
+// (server/desktop.js) and the launcher (login item). Node built-ins only, no
+// side effects.
 
 import { accessSync, constants } from 'node:fs';
 
@@ -39,11 +36,11 @@ export function isTranslocated(path) {
     return /\/AppTranslocation\/[^/]+\//.test(String(path || '').replace(/\\/g, '/'));
 }
 
-/** Whether this account may write into `dir`, asked of the permissions alone.
- *  Never by writing: inside an app bundle a write by the app itself can be
- *  refused by macOS's App Management protection, and a probe that raised that
- *  refusal every time the update panel opened would put a system notice on
- *  screen for nothing. The first real write is the download the person asked for. */
+/**
+ * Whether this account may write into `dir`, asked of the permissions alone. Never by
+ * writing: inside an app bundle a write can be refused by macOS's App Management
+ * protection, raising a system notice every time the update panel opened.
+ */
 export function mayWrite(dir) {
     try { accessSync(dir, constants.W_OK); return true; } catch { return false; }
 }

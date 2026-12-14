@@ -21,19 +21,16 @@ const app = routeTable('settings');
 /** The settings that decide which model answers (`getAISettings`). */
 const AI_MODEL_KEYS = ['ai_enabled', 'ai_provider', 'ai_model', 'ai_openai_model', 'ai_openai_base_url', 'ai_ollama_url'];
 
-// Settings (wrapped)
 app.get('/api/settings', (req, res) => {
     try {
         // A word list's work left (up to 5,000 words) is the server's own
         // queue; no screen reads it, so it is not read or sent on every load.
         const settings = db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'word_list_pending_*'").all();
         const result = {};
-        // Never expose secrets through the generic settings dump — it is
-        // readable by anything that can reach the app's origin, so it carries
-        // preferences and nothing credential-shaped: the auth rows are managed
-        // via /api/auth/*, and the cloud provider key via /api/ai/key (the AI
-        // panel learns whether a key is saved from /api/ai/status, never its
-        // value).
+        // Never expose secrets through the generic dump, which anything
+        // reaching the app's origin can read. Auth rows are managed via
+        // /api/auth/*, the provider key via /api/ai/key (/api/ai/status says
+        // only whether one is saved).
         settings.forEach(s => { if (!isSecretSettingKey(s.key)) result[s.key] = s.value; });
         res.json(result);
     } catch (err) {
@@ -50,10 +47,8 @@ app.put('/api/settings/:key', (req, res) => {
         return res.status(403).json(keyed('This setting is managed via the security or AI settings'));
     }
     // Only what server/settingsSchema.js lists as the client's, in the shape its
-    // reader expects. A name it does not know is refused rather than stored:
-    // a new row the server reads must be decided on there, never inherit "any
-    // client may write it" by being forgotten (the update check's answer, the
-    // fitted scheduler parameters and the desktop switches all did).
+    // reader expects. An unknown name is refused, so a new row the server reads
+    // must be decided there, never inherit "any client may write it".
     const spec = settingSpec(req.params.key);
     if (!spec) return res.status(400).json(keyed('No such setting'));
     if (spec.writable !== 'client') {
@@ -90,24 +85,19 @@ app.put('/api/settings/:key', (req, res) => {
     // that the last model gave up on) are asked now, not at the next start.
     // Word lists that waited for a model get their meanings and sentences.
     if (AI_MODEL_KEYS.includes(req.params.key)) { scheduleSearchWords(); scheduleWordListResume(); }
-    // The three icon rows also own a FILE: on a packaged Windows install the
-    // tray and every shortcut draw `<install>/Terramentor.ico`, so changing the
-    // icon here has to rewrite it or the app looks like one thing in its tab and
-    // another everywhere Windows draws it. Not awaited — a few milliseconds of
-    // rasterising must not sit between a press and its answer — and it cannot
-    // throw (`desktopIcon.js` returns its failures).
+    // The three icon rows also own a file: on a packaged Windows install the tray
+    // and shortcuts draw `<install>/Terramentor.ico`, so changing the icon must
+    // rewrite it. Not awaited, so rasterising does not delay the answer; it
+    // cannot throw (`desktopIcon.js` returns its failures).
     if (Object.values(ICON_SETTING_KEYS).includes(req.params.key)) {
         void refreshDesktopIcon(currentAppIcon());
     }
     res.json({ success: true });
 });
 
-// THE LOCAL ACTIVITY LOG
-//
-// Read, export, clear. Nothing here reaches the network — the export is a file
-// the person downloads and decides what to do with, in the same spirit as the
-// bug-report block (src/utils/report.ts): the app assembles the facts, the
-// person presses send, somewhere else.
+// THE LOCAL ACTIVITY LOG: read, export, clear. Nothing here reaches the
+// network; the export is a file the person downloads and decides what to do
+// with.
 
 app.get('/api/activity', (req, res) => {
     const { limit, level, area, before } = req.query;

@@ -36,8 +36,7 @@ import { readCappedJson } from './httpBody.js';
 import { holdOpen, releaseHold } from './signInHold.js';
 import { KeyedError } from './clientError.js';
 
-// A discovery document, a key set and a token answer are each a few kilobytes;
-// none has a reason to weigh a megabyte (httpBody.js).
+// None of these bodies has a reason to weigh a megabyte (httpBody.js).
 const AUTH_BODY_BYTES = 1024 * 1024;
 
 const AUTH_BASE = () => (process.env.CHATGPT_AUTH_BASE || 'https://auth.openai.com').replace(/\/+$/, '');
@@ -139,13 +138,11 @@ export function verifyIdToken(idToken, { jwks, issuer, clientId, nonce, nowSec =
     if (!claims || typeof claims !== 'object') { claims = null; throw refuse('not_jwt', 'The ID token is not a JWT'); }
     const jwk = (jwks?.keys || []).find(k => k.kid === header?.kid) || (jwks?.keys?.length === 1 ? jwks.keys[0] : null);
     if (!jwk) throw refuse('unknown_key', 'The ID token was signed with a key OpenAI does not publish');
-    // The algorithm named in the token's header is the token's own claim, so it
-    // is held against the KEY: an RS256 token is checked only with an RSA key
-    // and an ES256 one only with a P-256 key, a key the publisher pinned to an
-    // algorithm (`alg`) is used for that algorithm only, and an encryption key
-    // (`use: "enc"`) never verifies a signature. Without this the header picks
-    // how a published key is used, which is the mix-up these checks exist to
-    // stop.
+    // The algorithm in the token's header is the token's own claim, so it is
+    // held against the KEY: RS256 only with an RSA key, ES256 only with a P-256
+    // key, a key pinned to an `alg` only for that algorithm, and an encryption
+    // key (`use: "enc"`) never verifies. Otherwise the header picks how a
+    // published key is used.
     const algs = {
         RS256: { digest: 'RSA-SHA256', opts: {}, kty: 'RSA' },
         ES256: { digest: 'SHA256', opts: { dsaEncoding: 'ieee-p1363' }, kty: 'EC', crv: 'P-256' },
@@ -356,12 +353,10 @@ async function finishAttempt(attempt, q, res) {
             : oauthCode(err?.cause?.code || err?.name);
         // OpenAI's sign-in guide: when the exchange returns invalid_grant,
         // discard the code and start a fresh authorization with the client id
-        // issued for this attempt. Only for a first sign-in, so only once: the
-        // fresh attempt already carries the issued id, as a returning sign-in
-        // does. The browser goes straight to OpenAI again, which knows the id
-        // now and shows its account picker, not the consent screen. A sign-in
-        // started anew meanwhile wins over the retry, even one that has
-        // already finished: it closed this attempt's listener.
+        // issued for this attempt. Only for a first sign-in, so only once. The
+        // browser goes straight to OpenAI again, which now shows its account
+        // picker, not the consent screen. A sign-in started anew meanwhile wins
+        // over the retry: it closed this attempt's listener.
         if (code === 'invalid_grant' && attempt.clientId === 'dynamic_agent_client' && attempt.signIn === signIns) {
             console.log(`[chatgpt] code exchange refused (invalid_grant); starting again with the issued client id (${words(err?.message)})`);
             const url = openAttempt({ server: attempt.server, clientId, connectionId: attempt.connectionId, returnUrl: attempt.returnUrl, signIn: attempt.signIn });

@@ -1,43 +1,27 @@
-// server/wordListDeck.js — a pasted or opened word list becomes a deck.
+// server/wordListDeck.js — a pasted or opened word list becomes a deck
+// (`projects.kind = 'deck'`).
 //
-// Language learners and their teachers start from word lists: a column in a
-// spreadsheet, a page of a course book, a list an exam publishes. This makes
-// one into a card project (`projects.kind = 'deck'`) in one step.
+// The learner's own words are written at once, in one transaction: every row
+// with a translation becomes a card. This needs no model.
 //
-// ## What is written when
+// A model adds, afterwards as a background task and only once checked: an
+// example sentence for each card that has none, and a translation for each row
+// that gave only a word (it becomes a card only when its translation passes).
+// Both go through `checkItemKeys` (server/feedQuality.js): a translation is
+// answered cold from the word alone; an example is read with its word in bold
+// and the checker says what the word means THERE. An item needs a verdict from
+// a check whose passes all ran, and must pass: no verdict is not a pass, so an
+// unchecked model line is never shown.
 //
-// The learner's own words are written AT ONCE, in one transaction: every row
-// with a translation becomes a card (front = the word, back = the
-// translation, `extra` = the list's own example sentence when it has one).
-// That part needs no model, so it works on an install with none.
-//
-// What a model adds comes after, as a background task, and only once it has
-// been checked:
-//   - an example sentence for each card that has none, shown under the answer;
-//   - a translation for each row that gave only a word (a card needs an
-//     answer, so such a row becomes a card only when its translation passes).
-// Both go through `checkItemKeys` (server/feedQuality.js), the cold check
-// every generated card already takes: a translation is answered from the word
-// alone, twice; an example sentence is read with its word in bold and the
-// checker says what that word means THERE, which catches a sentence that uses
-// the word in another sense. Each item must get a verdict from a check whose
-// passes all ran, and pass: no verdict is not a pass, so a model-written line
-// that could not be checked is never shown. Grammar polish is not judged by
-// this check.
-//
-// ## Surviving a restart, and never losing a word
-//
-// The work still to do lives in a per-project settings row
+// The work left lives in a per-project settings row
 // (`word_list_pending_<uuid>`), rewritten in the same transaction as each
-// batch's cards, so a restart resumes it (`resumeWordListWork`, called at
-// boot and when a model is connected) and never writes a card twice. A word
-// whose meaning got no verdict, or a disputed one, in MAX_TRIES rounds stays
-// in that row for the next run; after MAX_RUNS runs it is parked there, kept
-// but no longer asked for. Only an example sentence for a card that exists
-// is given up on. Cancelling the task pauses the row (running or queued):
-// nothing resumes it by itself. The deck page lists what waits
-// (`wordListStatus`) and its Continue button (`continueWordList`) unparks and
-// unpauses everything and starts again.
+// batch's cards, so a restart resumes it (`resumeWordListWork`) and never
+// writes a card twice. A word with no verdict, or disputed, in MAX_TRIES rounds
+// stays in the row for the next run; after MAX_RUNS runs it is parked: kept,
+// not asked for. Only an example sentence for an existing card is given up on.
+// Cancelling pauses the row, and only the deck page's Continue
+// (`continueWordList`) resumes it, unparking everything. `wordListStatus` lists
+// what waits.
 
 import db from './database.js';
 import { aiProvenance, generateResponse } from './ai.js';
@@ -100,10 +84,9 @@ export function pendingCount(projectId) {
 }
 
 /**
- * What the deck page says about a word list's work left, or null when none:
- * `words` with no meaning yet (no card), `sentences` owed to existing cards,
- * whether a run is on (`running`), and whether it waits for the learner
- * (`held`: cancelled, or every item parked) rather than for a model.
+ * What the deck page says about work left, or null: `words` with no meaning yet
+ * (no card), `sentences` owed to cards, `running`, and `held` (cancelled or all
+ * parked: waits for the learner, not a model).
  */
 export function wordListStatus(projectId) {
     const p = readPending(projectId);
@@ -124,12 +107,9 @@ function pauseWordList(projectId) {
 }
 
 /**
- * Make a deck from a word list. Returns what was written and what waits.
- *
- * `translateTo`: the language a written translation is in (a catalog code;
- * the learner's interface language). `wordLanguage`: the list's own language,
- * when known (the dialog asks). `examples`: write
- * an example sentence for each card.
+ * Make a deck from a word list; returns what was written and what waits.
+ * `translateTo`: catalog code for written translations. `wordLanguage`: the
+ * list's own language, when known. `examples`: write a sentence per card.
  */
 export function createWordListDeck({
     name, text, color = '#3B82F6', wordLanguage = null, translateTo = 'en', examples = true,
@@ -146,8 +126,8 @@ export function createWordListDeck({
     const target = getLanguage(translateTo)?.code ?? 'en';
     const withExamples = examples !== false;
 
-    // Card order is list order: the stages cut it into runs the way an Anki
-    // deck's new-card order is cut (server/deckStructure.js).
+    // Card order is list order; stages cut it into runs
+    // (server/deckStructure.js).
     const cards = parsed.rows.map((row, i) => ({ ...row, order: i }));
 
     const insertProject = stmt('insertProject',
@@ -365,7 +345,6 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     // to the check as an answer that repeats its question.
     const wordOf = (it) => (source ? `${it.word} (${source})` : `the word "${it.word}"`);
 
-    // Draft per item: the translation to use and the example to check.
     const drafts = batch.map((it, k) => {
         const r = byN.get(k + 1);
         const wrote = !it.translation ? usableTranslation(r?.translation) : null;
@@ -375,7 +354,6 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
         return { it, translation: it.translation || wrote, wroteTranslation: !!wrote, wantsExample, example };
     });
 
-    // 1. Written translations, answered cold from the word alone.
     const tCheck = drafts.filter(d => d.wroteTranslation);
     const tPassed = new Set();
     const tLeft = new Set();
@@ -393,7 +371,6 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
             });
         }
     }
-    // Deleted while the model worked: no more calls are made for it.
     if (!liveProject().get(projectId)) return { projectGone: true };
     const hasTranslation = (d) => !!d.it.translation || tPassed.has(d);
 
@@ -541,7 +518,6 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
                     writePending(projectId, { ...pending, items: [...next.queue, ...next.later, ...next.kept, ...parked] });
                 },
             });
-            // Deleted while the model worked: nothing more is asked for it.
             if (c.projectGone || !next) return result;
             result.cards += c.cards;
             result.examples += c.examples;

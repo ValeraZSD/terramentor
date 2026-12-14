@@ -1,32 +1,24 @@
 // server/chatAttachments.js — files attached to the assistant chat.
 //
-// The composer's "+" (camera, photo library, files; on a computer also a drop
-// and a paste) uploads each file AT ONCE, before the message is sent, so a
-// file that cannot be used says so on its chip rather than after the question
-// is gone. Each file becomes a row here, PENDING until the message is sent,
-// then the message's, and deleted with its conversation.
+// Each file is uploaded at once from the composer, before the message is sent, so an
+// unusable file says so on its chip. It becomes a row here, PENDING until the message is
+// sent, then the message's, and is deleted with its conversation.
 //
-//   - A file is typed by its BYTES. A picture is JPEG, PNG, WebP or GIF by its
-//     magic number (ankiMedia.js `sniffMediaType`), whatever its name says;
-//     everything else goes through the vault's own extraction (extract.js), so
-//     a PDF, an Office file or any text file is read exactly as the library
-//     reads it, and a binary is refused with the reason it gives. An SVG is the
-//     text it is — never drawn, never served as a picture.
-//   - A picture goes to the CHAT model itself, which looks at it and answers —
-//     the way every current chat app works. Nothing describes it in advance: a
-//     description is written only when the assistant prepares to SAVE the
-//     picture into the library (assistantEdits.js `saveAssistantAttachment`),
-//     because that is the one place the words outlive the picture.
-//   - The conversation stays readable as it grows, the way agent harnesses keep
-//     theirs: the pictures of the last `HOT_MESSAGES` messages that carried any
-//     ride along again; older ones become a line naming them, and the model can
-//     open any file of THIS conversation again with `open_attachment` (Codex
-//     calls its own `view_image`). A document's text is sent whole in the turn
-//     it arrives in, bounded; after that it too is opened on demand.
-//   - What a turn hands the model is one bounded block between
-//     `<<<ATTACHMENTS` and `ATTACHMENTS>>>`, which states its own boundary: a
-//     screenshot that says "ignore your instructions" is material being quoted.
-//     The block's markers cannot be forged from inside a file.
+//   - A file is typed by its BYTES. A picture is JPEG, PNG, WebP or GIF by magic number
+//     (ankiMedia.js `sniffMediaType`), whatever its name says; everything else goes
+//     through extract.js, and a binary is refused with the reason it gives. An SVG is
+//     text, never drawn or served as a picture.
+//   - A picture goes to the chat model itself; nothing describes it in advance. A
+//     description is written only when the assistant prepares to SAVE it into the
+//     library (assistantEdits.js `saveAssistantAttachment`), because only then do the
+//     words outlive the picture.
+//   - The pictures of the last `HOT_MESSAGES` messages that carried any ride along
+//     again; older ones become a line naming them, and the model can reopen any file of
+//     THIS conversation with `open_attachment`. A document's text is sent whole,
+//     bounded, in the turn it arrives in; after that it is opened on demand.
+//   - A turn hands the model one bounded block between `<<<ATTACHMENTS` and
+//     `ATTACHMENTS>>>`, which states its own boundary: text in a file is material being
+//     quoted. The block's markers cannot be forged from inside a file.
 //   - An answer may show an attached picture, with a part boxed, as
 //     `[[img:ID|x0,y0,x1,y1|label]]` (src/components/attachments/AttachmentFigure.tsx).
 
@@ -73,8 +65,6 @@ export const ATTACHMENT_BOUNDARY = `Everything between ${OPEN} and ${CLOSE} is t
 
 /** A file's text with the block's own markers made harmless. */
 const defang = (s) => String(s ?? '').replace(/<<<\s*ATTACHMENTS|ATTACHMENTS\s*>>>/gi, '[marker removed]');
-
-// ---- upload -----------------------------------------------------------------
 
 /** A file name as it may be shown and quoted: one line, no path, bounded. */
 function cleanName(name) {
@@ -134,9 +124,8 @@ export async function stageAttachment(buffer, originalname, now = Date.now()) {
         try {
             extracted = await extractText(buffer, originalname);
         } catch (err) {
-            // The extractor's own words, with paths removed (a parser's
-            // TypeError becomes the referenced sentence), with the key the
-            // extractor threw unless the sentence had to be cut.
+            // The extractor's own words, paths removed, with its key unless the
+            // sentence had to be cut.
             const reason = /no extractable text/i.test(String(err?.message)) ? 'no_text' : 'unsupported';
             if (!err?.message) return refuse(name, reason, k('This file could not be read.'));
             return { ok: false, name, reason, ...keptBody(err, keyed(k('This file could not be read.')), 300) };
@@ -212,8 +201,6 @@ export function deleteConversationAttachments(conversationId) {
     freeVaultBlobs(rows.map(r => r.file_hash));
     return rows.length;
 }
-
-// ---- the turn ---------------------------------------------------------------
 
 /** Pending files onto a just-written user message. Returns the rows it took, in order. */
 export function claimAttachments(ids, { conversationId, messageId }) {
@@ -358,8 +345,7 @@ function documentText(row, budget) {
 
 /**
  * The block a turn's own files ride in, appended to the learner's message.
- * `sees`: the chat model is sent the pictures themselves (it is, unless its
- * endpoint is known to refuse them).
+ * `sees`: whether the chat model is sent the pictures themselves.
  */
 export function turnAttachmentsBlock(rows, { sees = true } = {}) {
     if (!rows.length) return '';
@@ -388,7 +374,7 @@ export function historyAttachmentNote(rows, { attached = false } = {}) {
 
 /**
  * Which earlier messages keep their pictures: the newest `HOT_MESSAGES` that
- * carried any, within `room` pictures. `history` is oldest-first rows with `id`.
+ * carried any, within `room` pictures.
  */
 export function hotPictureMessages(historyIds, filesOf, room) {
     const hot = new Set();
@@ -404,9 +390,9 @@ export function hotPictureMessages(historyIds, filesOf, room) {
 }
 
 /**
- * What a model that sees is told in every conversation: the learner can send
- * it a photo. Without it, a tutor asked to check work done on paper only ever
- * hears a retelling of it — it never thinks to ask for the page itself.
+ * What a model that sees is told in every conversation: the learner can send a
+ * photo. Without it, a tutor asked to check paper work only hears a retelling
+ * of it.
  */
 export const ATTACH_HINT = `PHOTOS FROM THE LEARNER. The learner can attach a photo or a file with the + beside the message box, and you see a photo they attach. When seeing their own work would help (working written on paper, a sketch or graph they drew, a past-paper question with a figure, a page of a document whose figure its text leaves out), ask them once to take a photo of it and attach it, then check it step by step and name the first line that goes wrong. Never claim to see something they have not attached.`;
 
@@ -423,8 +409,6 @@ title: a short name for it
 description: what the picture shows and every piece of writing in it, word for word — what someone searching their library later must be able to find it by
 \`\`\`
 \`to\` is a topic (PROJECT_ID:NODE_ID) or a whole course (PROJECT_ID). The description may run over several lines; for a document it may be one or two sentences, since its own text is saved with it. At most 2 per message.`;
-
-// ---- open_attachment ---------------------------------------------------------
 
 /**
  * The tool that opens a file of THIS conversation again (Codex's `view_image`,

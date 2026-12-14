@@ -1,12 +1,9 @@
 // The MCP server's one way into the library: the running app's own HTTP API.
 //
-// Nothing here opens the database. Terramentor is one process over one SQLite
-// file (WAL, a background task queue, a write-capable startup sweep), and a
-// second process opening the same file would race the first; so the MCP server
-// is a thin client of the app that is already running, and every read and
-// write is the app's own route behind its own password check
-// (server/routes/agent.js). tools/mcp-gates.mjs fails if
-// anything mcp/ loads reaches server/database.js, however indirectly.
+// Nothing here opens the database: a second process on the same SQLite file
+// would race the app. Every call is the app's own route behind its own password
+// check (server/routes/agent.js). tools/mcp-gates.mjs fails if anything mcp/
+// loads reaches server/database.js.
 
 /** Where the app listens by default (`npm run standalone`, the desktop app). */
 export const DEFAULT_URL = 'http://127.0.0.1:3001';
@@ -33,9 +30,8 @@ export const isLoopbackHost = (hostname) => LOOPBACK_HOSTS.has(String(hostname).
 export function appOrigin(raw = DEFAULT_URL) {
     const value = String(raw || DEFAULT_URL).trim();
     let url;
-    // The value is not echoed: it may carry a user:password@ that the URL
-    // parser never got far enough to strip, and this text reaches the log and
-    // the agent's model.
+    // The value is not echoed: it may carry user:password@, and this text
+    // reaches the log and the agent's model.
     try { url = new URL(value); } catch { throw new AppError('TERRAMENTOR_URL is not an address: check its host and port (it looks like http://127.0.0.1:3001).'); }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
         throw new AppError(`TERRAMENTOR_URL must start with http:// or https://, not ${url.protocol}`);
@@ -49,13 +45,11 @@ export function appOrigin(raw = DEFAULT_URL) {
 /**
  * A client of one app for one caller.
  *
- * `authorization` is the whole Authorization header the app is sent, or null.
- * On stdio it is built from TERRAMENTOR_API_KEY; on the HTTP listener it is
- * the caller's own header, passed through, never the environment's
- * (mcp/index.js says why). `keyHint` words the "where to put the key" half of
- * the 401 message for that transport. `ownerHeaders`, on stdio only, returns
- * the headers that prove this process runs as the library's owner
- * (mcp/owner.js), signed afresh for each request.
+ * `authorization` is the whole Authorization header sent, or null. On stdio it
+ * comes from TERRAMENTOR_API_KEY; on the HTTP listener it is the caller's own
+ * header, never the environment's (mcp/index.js). `keyHint` words the 401
+ * message per transport. `ownerHeaders` (stdio only, mcp/owner.js) returns
+ * fresh owner-proof headers for each request.
  */
 export function appClient({ origin, authorization = null, keyHint, clientName = () => null, timeZone = null, ownerHeaders = null }) {
     async function request(method, path, { query = null, body = null, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
@@ -76,9 +70,7 @@ export function appClient({ origin, authorization = null, keyHint, clientName = 
             res = await fetch(url, {
                 method, headers,
                 body: body ? JSON.stringify(body) : undefined,
-                // The key rides on the request, so a redirect is not followed:
-                // 'manual' hands the 3xx back, and it is named below rather than
-                // read as "not running".
+                // Redirects are not followed: the key would go with them.
                 redirect: 'manual',
                 signal: AbortSignal.timeout(timeoutMs),
             });

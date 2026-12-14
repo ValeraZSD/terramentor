@@ -24,7 +24,6 @@ import { refreshTopicDates } from './topicDates.js';
  */
 export function generateDailyPlan(projectId, decayDays = 14, today = studyToday()) {
 
-    // 1. Get overdue tasks (scheduled end < today, not completed)
     const gate = getGateConfig();
     refreshTopicDates({ today });
     const overdueTasks = db.prepare(`
@@ -40,7 +39,6 @@ export function generateDailyPlan(projectId, decayDays = 14, today = studyToday(
         // which of them they already know (server/readyToProve.js).
         .map(t => ({ ...t, readyToProve: isReadyToProve(t, today, gate) }));
 
-    // 2. Get today's scheduled tasks
     const todayTasks = db.prepare(`
         SELECT n.id, n.title, n.scheduled_start, n.scheduled_end, ${LEAF_STATUS} AS status
         FROM plan_nodes n
@@ -52,11 +50,10 @@ export function generateDailyPlan(projectId, decayDays = 14, today = studyToday(
         ORDER BY n.position ASC
     `).all(projectId, today, today);
 
-    // 3. Get decaying nodes (Ghost Questions source)
     const decayingNodes = getDecayingNodes(projectId, decayDays);
 
-    // 4. The next few open leaves in curriculum order — `position` is the whole
-    // ordering; knowledge is settled by evidence, not by edges between nodes.
+    // `position` is the whole ordering; knowledge is settled by evidence, not by
+    // edges between nodes.
     const nextUnlocked = db.prepare(`
         SELECT n.id, n.title, n.parent_id
         FROM live_nodes n
@@ -67,7 +64,6 @@ export function generateDailyPlan(projectId, decayDays = 14, today = studyToday(
         LIMIT 5
     `).all(projectId);
 
-    // 5. Get mastery stats for the project
     const masteryStats = db.prepare(`
         SELECT
             nm.node_id,
@@ -80,7 +76,6 @@ export function generateDailyPlan(projectId, decayDays = 14, today = studyToday(
         LIMIT 5
     `).all(projectId);
 
-    // 6. Get due flashcards count
     const dueFlashcards = db.prepare(`
         SELECT COUNT(*) as count
         FROM live_flashcards f
@@ -102,7 +97,6 @@ export function generateDailyPlan(projectId, decayDays = 14, today = studyToday(
         LIMIT 5
     `).all(projectId);
 
-    // Build the recommendations
     const recommendations = [];
 
     if (overdueTasks.length > 0) {
@@ -163,16 +157,15 @@ export function generateDailyPlan(projectId, decayDays = 14, today = studyToday(
 }
 
 /**
- * Recall ("ghost") questions from a project's fading topics, oldest-faded
- * first: up to `maxTopics` topics that have a question to ask, up to
- * `perTopic` questions each, in the order `recallOrder` (questionLog.js) puts
- * them, which is by difficulty and the same on every read.
+ * Recall ("ghost") questions from a project's fading topics, oldest-faded first:
+ * up to `maxTopics` topics that have a question to ask, up to `perTopic` each,
+ * in the order `recallOrder` (questionLog.js) gives, which is by difficulty and
+ * stable.
  *
  * Through `bankOf`, so every quiz row of the topic counts, a ghost copy a
- * practice quiz absorbed from another topic never does (its answer would
- * credit this topic with evidence about that one), and a NULL or legacy
- * `questions` row is skipped rather than failing the whole read: one bad row
- * once stopped every recall card in the library.
+ * practice quiz absorbed from another topic never does (its answer would credit
+ * this topic with evidence about that one), and a NULL or legacy `questions` row
+ * is skipped rather than failing the read.
  *
  * @param {number} projectId
  * @param {number} maxTopics - How many fading topics to take

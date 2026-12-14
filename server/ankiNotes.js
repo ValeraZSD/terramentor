@@ -1,12 +1,10 @@
 // server/ankiNotes.js — an Anki collection's notes become flashcards.
 //
-// Everything here reads text somebody else wrote, with regular expressions,
-// so it runs where the collection is read: in the reader's own process
-// (`ankiCollectionProcess.js`), under its memory ceiling and time limit, never
-// on the server's thread. A field built to make a pattern backtrack costs
-// that process its time, not the server. `ankiImport.js` re-exports the
-// helpers, and staging carries each card's links, so the commit never parses
-// a deck's text again.
+// This runs regexes over text somebody else wrote, so it runs in the reader's
+// own process (`ankiCollectionProcess.js`), under its memory ceiling and time
+// limit, never on the server's thread. `ankiImport.js` re-exports the helpers,
+// and staging carries each card's links so the commit never parses deck text
+// again.
 //
 // This module must never import `database.js` (the child would open the
 // learner's library).
@@ -27,8 +25,6 @@ export const SKIP_REASONS = {
     UNSUPPORTED: 'unsupported note type',
 };
 
-// ---- text ------------------------------------------------------------------
-
 const ENTITIES = {
     '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"',
     '&#39;': "'", '&apos;': "'", '&mdash;': '—', '&ndash;': '–', '&hellip;': '…',
@@ -44,9 +40,8 @@ function decodeNumericEntity(_, digits) {
     try { return String.fromCodePoint(code); } catch { return _; }
 }
 
-// ONE pass over the text. Decoding one entity after another would turn the
-// `&amp;lt;` of a literal `&lt;` (a web-development deck) into `&lt;` and then
-// into `<`: text the author never wrote.
+// One pass over the text: decoding entity by entity would turn a literal
+// `&amp;lt;` into `&lt;` and then `<`.
 const ENTITY_RE = /&(?:#(x[0-9a-f]+|\d+)|[a-z]+);/gi;
 function decodeEntity(whole, digits) {
     return digits ? decodeNumericEntity(whole, digits) : (ENTITIES[whole] ?? whole);
@@ -83,20 +78,16 @@ function linkTarget(href) {
     return checked.url.replace(/\s/g, '%20').replace(/\)/g, '%29');
 }
 
-/** Every `[label](url)` in a card's text, in order. */
 export function cardLinks(text) {
     return [...String(text ?? '').matchAll(/\[([^\]\n]*)\]\((https?:\/\/[^)\s]+)\)/g)]
         .map(m => ({ label: m[1].trim(), url: m[2] }));
 }
 
 /**
- * The links the card TEMPLATE writes, with the note's own fields filled in.
- *
- * A template's `<a href>` carries information, built from the fields (e.g.
- * `...?search={{Language}} language`). `parseTemplate` ignores field references
- * inside tags as CONTENT; here they fill the URL they were written for. Each field
- * is URL-encoded from its plain text, a link with an empty field is skipped, and
- * `linkTarget` guards the result.
+ * The links the card TEMPLATE writes, with the note's own fields filled in
+ * (`parseTemplate` ignores references inside tags). Each field is URL-encoded from
+ * its plain text, a link with an empty field is skipped, and `linkTarget` guards
+ * the result.
  */
 export function templateLinkLines(afmt, fieldNames, textOf) {
     const out = [];
@@ -122,7 +113,6 @@ export function templateLinkLines(afmt, fieldNames, textOf) {
     return out;
 }
 
-/** The four columns that hold a card's words. */
 const CARD_TEXT = ['front', 'back', 'extra', 'extraFront'];
 
 /** One card's links, deduplicated by URL, first label wins. */
@@ -137,10 +127,8 @@ export function linksOfCard(card) {
 }
 
 /**
- * Which kind of resource a link is, from the words the author wrapped it in.
- *
- * The LABEL knows what the host cannot ("Khan Academy Video" vs "…Article").
- * Unrecognised is an article, as in `normalizeResourceType`.
+ * Which kind of resource a link is. The label comes first, since the host
+ * cannot tell a video from an article. Unrecognised is an article.
  */
 const VIDEO_HOST = /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|bilibili\.com|dailymotion\.com)$/i;
 export function linkResourceType({ label, url }) {
@@ -150,25 +138,20 @@ export function linkResourceType({ label, url }) {
     return 'article';
 }
 
-// Bounds on links turned into resources; far above what a deck's busiest topic
-// carries.
+// Bounds on links turned into resources.
 export const MAX_LINKS_PER_NODE = 60;
 export const MAX_LINKS_TOTAL = 5000;
 
-/** One attribute out of a tag, quoted or not, with entities decoded. */
 function attr(tag, name) {
     const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag);
     return m ? decodeEntities(m[1] ?? m[2] ?? m[3] ?? '') : '';
 }
 
 /**
- * Anki fields are HTML. Turn one into the plain text a flashcard front/back is,
- * and collect the media it referenced.
- *
- * References are the filenames Anki wrote (`<img src="cat.jpg">`, `[sound:neko.mp3]`),
- * resolved later against the media index (ankiMedia.js); an unresolved name is
- * counted, never guessed. The author's `alt` is kept: a human description outranks a
- * generated one, and screen readers read it.
+ * Turn one Anki HTML field into plain card text and collect the media it references.
+ * References are the filenames Anki wrote, resolved later against the media index
+ * (ankiMedia.js); an unresolved name is counted, never guessed. The author's `alt` is
+ * kept.
  */
 export function stripAnkiHtml(html) {
     if (typeof html !== 'string') return { text: '', images: [], sounds: [] };
@@ -190,16 +173,14 @@ export function stripAnkiHtml(html) {
     let soundIndex = 0;
     s = s.replace(/\[sound:([^\]]*)\]/gi, (_, f) => (decodeEntities(f).trim() ? `\u0002${soundIndex++}\u0002` : ' '));
     s = s.replace(IMG_RE, ' ');
-    // **A link is content** (a field is often nothing but links). Kept as
-    // `[text](url)`, rendered by `src/utils/cardText.ts`; `stripCardMarkup` reduces
-    // it to the label for search, the tutor and text-to-speech.
+    // A link is content. Kept as `[text](url)`, rendered by `src/utils/cardText.ts`;
+    // `stripCardMarkup` reduces it to the label.
     s = s.replace(A_RE, (whole, inner) => {
         const url = linkTarget(attr(whole, 'href'));
         // An unusable target keeps the words: a label is still information.
         if (!url) return inner;
-        // The label and the target were decoded once already; the decode that
-        // runs over the whole field below would decode them again, so a literal
-        // `&lt;` or `&amp;` in either must go back in as `&amp;lt;` / `&amp;amp;`.
+        // Label and target are already decoded and the whole-field decode below
+        // would decode them again, so `&` goes back in as `&amp;`.
         return `[${keepEntities(linkLabel(inner))}](${keepEntities(url)})`;
     });
     // The bolded target word in an example sentence, kept as `**…**` for
@@ -216,7 +197,6 @@ export function stripAnkiHtml(html) {
 
     s = decodeEntities(s);
 
-    // Collapse the whitespace HTML leaves behind, but keep paragraph breaks.
     s = s.replace(/[ \t ]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
     // Emphasis over the whole field (many decks bold the entire answer) marks nothing.
     const whole = /^\*\*([\s\S]+)\*\*$/.exec(s);
@@ -231,7 +211,6 @@ export function stripAnkiHtml(html) {
                 const ref = sounds[Number(m[1])];
                 if (ref && clean) ref.at = clean;
             }
-            // A line that was nothing but a clip is not a line of text.
             if (!clean && marks.length) continue;
             lines.push(clean);
         }
@@ -248,7 +227,6 @@ export function stripAnkiHtml(html) {
 
 const CLOZE_RE = /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/gs;
 
-/** Which cloze numbers appear in a note's text, ascending. */
 export function clozeOrdinals(text) {
     const found = new Set();
     for (const m of String(text ?? '').matchAll(CLOZE_RE)) found.add(Number(m[1]));
@@ -272,13 +250,10 @@ export function expandCloze(text, ordinal) {
     return { front: render(false), back: answers.join(', ') || render(true) };
 }
 
-// ---- mapping ----------------------------------------------------------------
-
 /**
- * Pick the question and answer fields for a non-cloze note when no template
- * resolves: by field NAMES (ankiFields.js), else by position — first non-empty
- * field is the question, the next the answer. The UI offers a one-toggle swap,
- * since a reversed pair is the only error this makes and it shows on a sample card.
+ * Pick question and answer fields for a non-cloze note when no template resolves: by
+ * field NAMES (ankiFields.js), else by position. The UI offers a swap, since a
+ * reversed pair is the only error this makes.
  */
 function pickFrontBack(values, names = []) {
     const mapped = mapNoteFields(values, names);
@@ -301,9 +276,8 @@ const refsOf = (v) => [...(v?.images ?? []), ...(v?.sounds ?? [])];
 const hasContent = (v) => !!(v?.text || refsOf(v).length);
 
 /**
- * Every note of a collection (`readCollection`) as the flashcards it becomes,
- * with each refusal counted under its reason and the media filenames the
- * cards reference. Runs in the reader's process.
+ * Every note of a collection (`readCollection`) as flashcards, with each
+ * refusal counted under its reason and the media filenames the cards reference.
  */
 export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRows }) {
     const cardsByNote = new Map();
@@ -387,12 +361,10 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
             .flatMap(refsOf);
 
         if (ordinals.length > 0) {
-            // Cloze: the deletions live in whichever field holds them.
             const sourceIdx = rawValues.findIndex(v => clozeOrdinals(v).length);
             const source = sourceIdx >= 0 ? rawValues[sourceIdx] : joined;
             if (sourceIdx >= 0) usedFields.add(sourceIdx);
 
-            // A cloze note type has one template (one card per deletion).
             const clozeTmpl = (cardTemplates.get(Number(note.mid)) ?? [])[0];
             const clozeSides = templateSides(
                 clozeTmpl, model?.fields ?? [],
@@ -495,10 +467,8 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
             // every media file.
             const spareRefs = values.flatMap((v, i) => (i === front || i === back ? [] : refsOf(v)));
 
-            // The supporting lines (reading, example sentence, translation),
-            // in their own column since they are not the answer, then the
-            // template's own links (`templateLinkLines`), last as the author
-            // placed them.
+            // Supporting lines go in their own column, then the template's own
+            // links (`templateLinkLines`).
             const templateLinks = (sides && !sides.cloze)
                 ? templateLinkLines(tmpl?.afmt, model?.fields ?? [], (i) => values[i]?.text ?? '')
                 : [];

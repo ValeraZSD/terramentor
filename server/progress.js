@@ -1,25 +1,21 @@
 // server/progress.js — how much of a project is done.
 //
-// Not a count of ticked topics: nobody ticks off a topic whose content IS cards.
 // A topic is worth a fraction of itself:
 //
 //   closed (completed | skipped) → 1, whatever its cards say
 //   otherwise, with cards        → cards met / cards
 //   otherwise                    → 0
 //
-// "Met" (reviewed at least once) is the deck screen's own "met so far". A weak bar
-// on purpose: this answers "how far through am I"; `node_mastery` answers "what do
-// I know".
+// 'Met' (reviewed at least once) is the deck screen's 'met so far'. A weak bar on
+// purpose: this answers 'how far through am I'; `node_mastery` answers 'what do I
+// know'.
 //
-// A project is its topics' fractions weighted by CARDS (a topic with none weighs 1,
-// so a written course is a plain count), so a deck's ring agrees with its "cards
-// met" caption. Exception: a TAUGHT topic (`TAUGHT_SQL`: overview of reading
-// length, a note child, or a question bank) weighs one unit however many cards it
-// carries, so sixty listening clips do not outweigh a course's grammar.
+// A project is its topics' fractions weighted by CARDS (a topic with none weighs 1),
+// so a deck's ring agrees with its 'cards met' caption. A TAUGHT topic
+// (`TAUGHT_SQL`) weighs one unit however many cards it carries.
 //
-// One function behind the project card, study dashboard, phase bars and
-// `calculatePace`, so one project never shows two numbers. `topicFraction` is the
-// rule over a row already in hand.
+// One function behind every progress display, so one project never shows two
+// numbers. `topicFraction` is the rule over a row already in hand.
 
 import db from './database.js';
 import { WORK_LEAF } from './today.js';
@@ -27,12 +23,11 @@ import { MATERIAL_MIN_CHARS } from './curriculumSchema.js';
 import { projectTeaches } from './nodeRole.js';
 
 /**
- * Is this project measured in CARDS MET rather than topics closed? The Projects
- * grid card's rule, written once for the server (its client mirror is
- * `countsInCards` in src/utils/projectShape.ts, and the two are held to one table
- * by tools/deck-gates.mjs): nothing teaches it — its switch is off, or it has no
- * topics — and it holds cards. Everything that asks "what is this project's
- * plan made of" asks this: its schedule, its pace, and which surface Study opens.
+ * Is this project measured in CARDS MET rather than topics closed? Nothing teaches
+ * it (its switch is off, or it has no topics) and it holds cards. Client mirror:
+ * `countsInCards` in src/utils/projectShape.ts, held to one table by
+ * tools/deck-gates.mjs. Its schedule, pace and the surface Study opens all ask
+ * this.
  */
 export function countsInCards({ teaches, topics, cards }) {
     return (teaches === false || !(Number(topics) > 0)) && Number(cards) > 0;
@@ -88,8 +83,7 @@ function statements() {
         // The project filter goes INSIDE the grouping. Outside it, as
         // `SELECT * FROM (…) WHERE projectId = ?`, SQLite does not push it into
         // the aggregate: every call grouped every leaf of the library and threw
-        // all but one project away (357 ms for 26 projects on a 5,000-topic
-        // library; 22 ms inside, the same rows — tools/progress-scope-gates.mjs).
+        // all but one project away. See tools/progress-scope-gates.mjs.
         one: db.prepare(rows(' AND n.project_id = ?')),
     };
     return stmts;

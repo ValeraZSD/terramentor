@@ -1,17 +1,11 @@
 // What one sitting of a mastery check or a quiz looked like to the learner, kept
-// so its result can be opened afterwards: each question as it was asked, the
-// learner's answer, whether it was right, and the explanation they were shown.
+// so its result can be opened later: each question as asked, the learner's
+// answer, whether it was right, and the explanation shown. Stored in
+// `sitting_reviews` beside the evidence row, never inside its metadata.
 //
-// The day's ledger said "8 of 9 correct" and nothing on the server could say
-// WHICH one: a mastery check stored its questions and no answers, a quiz stored
-// answers keyed by position in a sitting whose questions it did not record. So
-// the screen that graded the sitting sends what it showed, and it is stored
-// beside the evidence row (`sitting_reviews`), never inside its metadata.
-//
-// This is a RECORD for the learner to read back, not evidence: nothing here is
-// counted, and the evidence row beside it was written from the server's own
-// numbers. The client's copy is cut to the fields a question renders with and
-// to fixed sizes, so a submission cannot grow the library without bound.
+// This is a RECORD to read back, not evidence: nothing here is counted. The
+// client's copy is cut to the fields a question renders with and to fixed sizes,
+// so a submission cannot grow the library without bound.
 import db from './database.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 
@@ -26,11 +20,9 @@ const list = (v, cap = TEXT_CAP) => (Array.isArray(v)
     : undefined);
 
 /**
- * Whether an entry of a kept record is this question as it was asked. A
- * record older than rows naming their items holds no uuid, so the question
- * is known by its stem AND its key: two questions can share a stem ("Which
- * is larger?", a bank written again), never a stem and a key. Where either
- * side has no key (a sequence) the items to order stand in for it.
+ * Whether a kept entry is this question as asked. Records without a uuid match
+ * by stem AND key (a stem alone can repeat). Where either side has no key (a
+ * sequence), the items to order stand in.
  */
 export function askedAs(entry, question) {
     const q = entry?.question;

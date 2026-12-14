@@ -1,20 +1,16 @@
-// A mastery check as ONE form the host asks its user to fill in (MCP
-// elicitation, form mode), for a host that takes input from its user and draws
-// no views: a terminal agent. The questions come from the app's own draw with
-// no key (`publicQuestion`, server/agentSittings.js), the answers go back to
-// the app's own grading, and the check counts as any other: it is the
-// learner's answers, not the model's.
+// A mastery check as one elicitation form (form mode), for a host that takes
+// input from its user but draws no views. Questions come from the app's keyless
+// draw (`publicQuestion`, server/agentSittings.js); answers go to the app's own
+// grading.
 //
-// A form field is a flat string, a choice from a list, or a number: no field
-// nests and none is multi-line. So:
-//   - a choice and a true/false are a list of the question's own options;
+// A form field is a flat string, a list choice or a number, so:
+//   - a choice and a true/false are a list of the question's options;
 //   - an ordering is one field per position, each a list of its items;
 //   - an assembly is one field per gap, each a list of its pieces;
 //   - a number, a gap word and a short answer are a line of text;
 //   - a code question is never drawn into a form (`startCheck({ form })`).
-// Fields are `q<n>`, or `q<n>_<k>` for a question's k-th position or gap, and
-// none is required: a blank counts as wrong, as an untouched input does in the
-// app.
+// Fields are `q<n>`, or `q<n>_<k>` for the k-th position or gap. None is
+// required: a blank counts as wrong.
 
 const GAP = /_{3,}/;
 const FIELD = /^q(\d+)(?:_(\d+))?$/;

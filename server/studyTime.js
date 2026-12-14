@@ -1,29 +1,24 @@
 // server/studyTime.js — the record of time actually spent studying.
 //
-// The page counts it (src/utils/studyTime.ts, the rule is there) and sends it
-// here every half minute and when the learner leaves, as entries of
-// "this topic, this activity, this UTC hour, this many milliseconds". This
-// module keeps them in `study_time`, one row per (topic, hour, activity), and
-// answers the questions the screens ask: how long on this topic, on this
-// project, on this day.
+// The page counts it (src/utils/studyTime.ts, the rule is there) and sends
+// entries of "this topic, this activity, this UTC hour, this many milliseconds"
+// every half minute and when the learner leaves. This module keeps them in
+// `study_time`, one row per (topic, hour, activity), and answers how long on a
+// topic, a project or a day.
 //
-// **By the hour, not the day.** A day is a time-zone question; an hour can be
-// put into whichever local day a reader is in, a day cannot be split again.
-// Readings here bucket by the learner's own day (server/studyDay.js), like the
-// feed and the day's ledger, so a day's minutes and the same day's ledger
-// agree. An hour counts on the day that holds most of it: the same day as
-// every minute in it wherever the offset is whole hours, the later one for
-// 23:30–00:30 in India.
+// **By the hour, not the day.** An hour can be put into whichever local day a
+// reader is in; a day cannot be split again. Readings bucket by the learner's
+// own day (server/studyDay.js), and an hour counts on the day that holds its
+// middle.
 //
 // **A flush is written once.** The page names each flush and resends a failed
-// one under the same name; the name is remembered for a few days
-// (`study_time_flushes`) and a replay writes nothing — a lost response must not
-// count the same half hour twice.
+// one under the same name; the name is remembered (`study_time_flushes`) and a
+// replay writes nothing.
 //
-// **Bounded, never trusted.** An entry is refused (and counted) unless its
-// topic exists, its activity is one of five, its hour is a real hour no later
-// than the next one and no older than a week, and its milliseconds are whole
-// and fit in an hour. A row is capped at the hour it is in.
+// **Bounded, never trusted.** An entry is refused (and counted) unless its topic
+// exists, its activity is in STUDY_ACTIVITIES, its hour is real, no later than
+// the next one and no older than OLDEST_MS, and its milliseconds are whole and
+// fit in an hour. A row is capped at the hour it is in.
 
 import db from './database.js';
 import { dayBounds, learnerTimeZone, localDate, studyDay, studyToday } from './studyDay.js';
@@ -228,9 +223,8 @@ export function recentDays(endDay, n) {
 
 /**
  * One of the learner's days across the library: the total, what it was spent doing, and
- * every topic it went to. The split is what answers "59 minutes, and nothing
- * done?" on a day spent reading — the day's counters only count what was
- * FINISHED.
+ * every topic it went to. The split matters because the day's counters only count what
+ * was finished.
  */
 export function dayStudyTime(day) {
     const [from, to] = dayRange(day);

@@ -15,11 +15,9 @@ import { apiError, errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('mastery');
 
-// MASTERY ROUTES
-
 app.get('/api/nodes/:nodeId/mastery', (req, res) => {
-    // Asked first: reading a node's mastery creates its row, and a row for a
-    // node that does not exist fails the foreign key.
+    // Checked first: reading mastery creates a row, which needs the node to
+    // exist.
     if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(req.params.nodeId)) {
         return res.status(404).json(keyed('Node not found'));
     }
@@ -55,26 +53,20 @@ app.get('/api/projects/:projectId/mastery', (req, res) => {
     }
 });
 
-// Practice-drill round. Recorded under its own `drill` evidence type:
-// updateMasteryFromAttempt applies BKT for any type, so a round sharpens the
-// retention estimate and refreshes the decay timer — but checkMasteryEligibility
-// reads the estimate with drills and cards taken out and its raw-score clause
-// honours only `quiz`/`mastery_check`/`paper`, so a drill can never clear the
-// completion gate. Practice tunes the estimate; proving needs an assessment.
+// Practice-drill round, recorded as `drill` evidence: it sharpens the estimate
+// and refreshes the decay timer, but the completion gate ignores drills, so a
+// drill can never clear it.
 /**
- * Which drill on a topic a round was played on: `drillKeyOf` in
- * `src/components/drills/parseDrill.ts` (an 8-hex-digit hash of the fence) or
- * the one flashcard drill. Anything else is dropped rather than stored, so the
- * evidence row carries nothing a client made up.
+ * A drill's key: `drillKeyOf` in `src/components/drills/parseDrill.ts` (an
+ * 8-hex-digit hash of the fence) or the flashcard drill. Anything else is
+ * dropped, never stored.
  */
 const DRILL_KEY = /^(?:f[0-9a-f]{8}|cards)$/;
 
 /**
- * The round's items, `[{ k, c }]` (`drillItemKey` in parseDrill.ts: a hash of
- * the prompt and its key, or a card's id), so a reported item can be taken out
- * of the rounds it was played in (server/itemReports.js). Kept only when they
- * agree with the round's own score and total; anything else is dropped rather
- * than stored half-true.
+ * The round's items `[{ k, c }]` (`drillItemKey` in parseDrill.ts), so a
+ * reported item can be dropped from rounds (server/itemReports.js). Kept only
+ * when they match the round's score and total.
  */
 const DRILL_ITEM = /^(?:i[0-9a-f]{8}|c\d{1,12})$/;
 class NodeGoneError extends Error {}
@@ -94,23 +86,21 @@ app.post('/api/nodes/:nodeId/mastery/drill', (req, res) => {
     const { score, total } = attempt;
     const drillKey = typeof req.body?.drillKey === 'string' && DRILL_KEY.test(req.body.drillKey) ? req.body.drillKey : null;
     const items = drillKey ? readDrillItems(req.body?.items, score, total) : null;
-    // A round kept on a phone while the computer was gone is sent again with
-    // the id it first carried: written once (`recordOnce`), however often sent.
+    // A round resent with its first attemptId is written once (`recordOnce`).
     const attemptId = readAttemptId(req.body?.attemptId);
     if (attemptId === undefined) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
     try {
         const { outcome } = recordOnce('drill', attemptId, () => {
-            // A round kept for a topic deleted meanwhile is refused for good
-            // (and let go by the phone), not failed on the foreign key as a 500
-            // it would retry. Checked inside the write, so a round already
-            // recorded before the topic went still answers with its outcome.
+            // A round for a since-deleted topic is refused (404), not a retried
+            // 500 on the foreign key. Checked inside the write, so an already
+            // recorded round still returns its outcome.
             if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(req.params.nodeId)) throw new NodeGoneError();
             const result = updateMasteryFromAttempt(req.params.nodeId, score, total, 'drill', {
                 source: 'drill', ...(drillKey ? { drillKey } : {}), ...(items ? { items } : {}),
             });
             // Each item's answer on its own row (server/answerLog.js), named by
-            // the ref its flag sends. A round that does not say which items it
-            // played (an older client) says nothing per answer to record.
+            // the ref its flag sends. Rounds without items log nothing per
+            // answer.
             if (items) {
                 const responses = Array.isArray(req.body?.responses) ? req.body.responses : [];
                 const timings = Array.isArray(req.body?.timings) ? req.body.timings : [];
@@ -135,10 +125,9 @@ app.post('/api/nodes/:nodeId/mastery/drill', (req, res) => {
 });
 
 /**
- * A widget's own attempt (renderWidget.ts: the build calls `attempt(response,
- * measures)` and the host sends it here). Practice the harness did not mark:
- * a row with verdict `not_marked`, the widget's own measures, and never
- * evidence. Written once per `attemptId`, which the host issues per message.
+ * A widget's own attempt, sent by the host (renderWidget.ts `attempt(response,
+ * measures)`). Unmarked practice: verdict `not_marked`, the widget's measures,
+ * never evidence. Written once per `attemptId`.
  */
 const WIDGET_BUILD = /^[0-9a-f]{8,64}$/;
 app.post('/api/answer-log/widget', (req, res) => {
@@ -168,9 +157,8 @@ app.post('/api/answer-log/widget', (req, res) => {
 });
 
 /**
- * The last FULL round of each drill on a topic, keyed by drill. Read off the
- * evidence the rounds already wrote — a drill's score is not a second record
- * that could disagree with the one the topic's estimate was built from.
+ * The last full round of each drill on a topic, read off the evidence rows so
+ * there is no second record to disagree.
  */
 app.get('/api/nodes/:nodeId/drill-scores', (req, res) => {
     const nodeId = Number(req.params.nodeId);
@@ -187,11 +175,9 @@ app.get('/api/nodes/:nodeId/drill-scores', (req, res) => {
     res.json(out);
 });
 
-// A flashcard's evidence has no endpoint: it is written on the rating path
-// itself (server/cardEvidence.js), so every review surface produces it without
-// having to remember to. A route taking one card's correct/total from a client
-// would count only what the client chose to send, and a surface that forgot to
-// call it would silently produce no evidence at all.
+// No endpoint for flashcard evidence: it is written on the rating path
+// (server/cardEvidence.js), so every review surface produces it and nothing
+// depends on a client reporting it.
 
 app.post('/api/projects/:projectId/mastery/mastery-check', (req, res) => {
     const { nodeId, questions, asked } = req.body || {};
@@ -206,8 +192,8 @@ app.post('/api/projects/:projectId/mastery/mastery-check', (req, res) => {
     const target = masteryCheckTarget(nodeId);
     if (target.refused) return res.status(target.httpStatus).json({ ...keyed(target.refused), code: target.code });
     try {
-        // The write itself is server/masteryCheck.js, shared with the check an
-        // agent host draws in its own window.
+        // Write logic is in server/masteryCheck.js, shared with the agent
+        // host's check.
         const { duplicate, outcome } = recordMasteryCheck({
             nodeId, score, total, questions, asked, attemptId, review: req.body.review, unscored: req.body.unscored,
         });
@@ -217,8 +203,6 @@ app.post('/api/projects/:projectId/mastery/mastery-check', (req, res) => {
         res.status(500).json(errorBody(err));
     }
 });
-
-// DAILY PLAN / INTERVENTION ENGINE
 
 app.get('/api/projects/:projectId/daily-plan', (req, res) => {
     try {
@@ -233,8 +217,8 @@ app.get('/api/projects/:projectId/ghost-questions', (req, res) => {
     const max = parseInt(req.query.max) || 2;
     try {
         const ghosts = getGhostQuestions(req.params.projectId, max, getGateConfig().decayDays);
-        // Each question with its own row: a topic's picks can come from two
-        // of its quiz rows, and `quizIndex` means nothing without the row.
+        // Each question carries its quiz row: picks can span two quizzes and
+        // `quizIndex` needs its row.
         res.json(ghosts.map(({ picks, ...ghost }) => ({
             ...ghost,
             questions: picks.map(p => ({ ...p.question, quizId: p.quizId, quizIndex: p.index })),

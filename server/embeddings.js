@@ -1,28 +1,14 @@
-// server/embeddings.js — the shared vector plumbing, plus the Vault's own layer.
-//
-// Turns document chunks into embeddings and stores them in a sqlite-vec `vec0`
-// virtual table so the tutor's RAG retrieval can find chunks by *meaning*, not
-// just keyword overlap. This module owns:
-//   - the embedding provider call (Ollama /api/embed or any OpenAI-compatible
-//     /v1/embeddings endpoint — it follows the app's configured AI provider),
-//   - the vec table lifecycle (created lazily once we know the model's
-//     dimension; rebuilt if the model — and therefore the dimension — changes),
-//   - the single background chain every embedding job runs on, and
-//   - background indexing of a document's chunks + the KNN query used by
-//     hybrid search in server/ai.js.
-//
-// The provider call, the table lifecycle and the chain are shared with
-// server/nodeEmbeddings.js (topics rather than chunks) — deliberately, because
-// all three are properties of *the embedding model*, not of what is being
-// embedded. In particular there is ONE chain: a local model is usually
-// single-slot, so a second chain would not add throughput, it would just
-// interleave a curriculum sweep into the middle of a big PDF upload.
-//
-// EVERYTHING here degrades gracefully: if sqlite-vec didn't load, or no
-// embedding model is reachable, indexing marks docs 'unavailable' and
-// `semanticSearch` returns [] — the caller (searchDocuments) then falls back to
-// pure FTS5 keyword search. Semantic search is an enhancement, never a
-// dependency.
+// The shared vector plumbing, plus the Vault's own layer: the embedding provider
+// call (Ollama /api/embed or an OpenAI-compatible /v1/embeddings), the vec0 table
+// lifecycle, the single background chain every embedding job runs on, document
+// indexing, and the KNN query used by hybrid search in server/ai.js.
+// The provider call, table lifecycle and chain are shared with
+// server/nodeEmbeddings.js because they belong to the embedding model. There is
+// ONE chain: a local model is usually single-slot, so a second chain would only
+// interleave jobs.
+// Everything degrades gracefully: without sqlite-vec or a reachable model, docs
+// are marked 'unavailable' and semanticSearch returns [] so callers fall back to
+// FTS5.
 
 import db, { vecAvailable } from './database.js';
 import { getAISettings, NO_MODEL, normalizeOpenAIBaseUrl, nothingConnected, openAIBody, withoutKey } from './ai.js';
@@ -30,35 +16,21 @@ import { keyed } from './clientError.js';
 import { wireFetch, wireOf } from './aiWire.js';
 import * as tasks from './tasks.js';
 
-// The model used when the learner has not chosen one. These are the only two
-// model names in the app, and both are FUNCTIONAL defaults, not recommendations:
-// without one the feature does nothing at all.
-//
-// Ollama and any other endpoint: `nomic-embed-text`, the most-pulled embedding
-// model on Ollama and a 274 MB download — a compatibility default.
+// The model used when the learner has not chosen one. A functional default, not a
+// recommendation: without one the feature does nothing.
+// Ollama and any other endpoint: `nomic-embed-text`.
 const DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text';
-// OpenRouter: it serves no Ollama name, so the Ollama default would leave the
-// atlas undrawn with nothing saying why. Picked from the router's catalogue of
-// embedding models: the highest MMTEB (Multilingual) mean of any entry with a
-// published score (70.58; Gemini Embedding 2 69.9 at twenty times the price),
-// in the cheapest paid tier ($0.01 per million tokens — embedding a
-// 4,600-topic library costs under one cent), 32k context, and every one of its
-// serving providers accepts zero-data-retention routing. The free entries are
-// ruled out on that last point: they keep requests for training. Re-check the
-// catalogue before changing it, and know that a change re-embeds every library
-// that never chose a model.
+// OpenRouter serves no Ollama name, so the Ollama default would leave the atlas
+// undrawn with nothing saying why. This model is cheap, and every one of its
+// serving providers accepts zero-data-retention routing; the free entries keep
+// requests for training. Re-check the catalogue before changing it: a change
+// re-embeds every library that never chose a model.
 export const HOSTED_EMBEDDING_DEFAULT = 'qwen/qwen3-embedding-8b';
 const EMBED_BATCH = 32;          // chunks per embedding request
 const DEFAULT_TOPK = 5;
 
-// ---- settings helpers -------------------------------------------------------
-
-// Guarded like the copies in paper.js / settingsStore.js — this module is
-// the one that must never throw (it runs on a background chain, and semantic
-// search is an enhancement, never a dependency), yet it was the one copy of
-// this helper with no try/catch. Every call site below already treats null as
-// "unset", so a busy or locked DB degrades to defaults instead of killing the
-// indexing chain.
+// Guarded so a busy or locked DB reads as unset: this module runs on a
+// background chain and must never throw.
 function getSetting(key) {
     try {
         return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
@@ -73,7 +45,6 @@ function setSetting(key, value) {
 
 const EMBEDDING_PROVIDERS = ['auto', 'ollama', 'openai'];
 
-/** OpenRouter, recognised by the host of the endpoint embeddings go to. */
 function isOpenRouter(baseUrl) {
     try {
         const host = new URL(normalizeOpenAIBaseUrl(baseUrl)).hostname.toLowerCase();
@@ -87,23 +58,21 @@ function defaultEmbeddingModel(provider) {
         const ai = getAISettings();
         const resolved = provider === 'auto' ? ai.provider : provider;
         if (resolved === 'openai' && isOpenRouter(ai.baseUrl)) return HOSTED_EMBEDDING_DEFAULT;
-    } catch { /* settings unreadable: the compatibility default, as before */ }
+    } catch { /* settings unreadable: the compatibility default */ }
     return DEFAULT_EMBEDDING_MODEL;
 }
 
 export function getEmbeddingConfig() {
     const enabledRaw = getSetting('embedding_enabled');
     const providerRaw = getSetting('embedding_provider');
-    // Embeddings can run on a different provider than chat (e.g. chat on an
-    // OpenAI-compatible endpoint, embeddings on Ollama). 'auto' follows the
-    // chat provider — the original behaviour and the default.
+    // Embeddings may run on a different provider than chat; 'auto' follows the
+    // chat provider.
     const provider = EMBEDDING_PROVIDERS.includes(providerRaw) ? providerRaw : 'auto';
     // A stored model is the learner's choice and always wins. The default is
     // never written back, so an unchosen library follows the default.
     const chosen = getSetting('embedding_model');
     return {
-        // Feature is opt-out: on by default, but useless (and silently inert)
-        // until an embedding model is actually reachable.
+        // Opt-out: on by default, inert until a model is reachable.
         enabled: enabledRaw === null ? true : enabledRaw === 'true',
         model: chosen || defaultEmbeddingModel(provider),
         modelIsDefault: !chosen,
@@ -118,27 +87,18 @@ export function embeddingReady() {
     return vecAvailable && getEmbeddingConfig().enabled;
 }
 
-// ---- provider call ----------------------------------------------------------
-
 /**
- * Where OpenAI-shaped embeddings may go, as the settings object to send them
- * with, or `{ refused }` saying why they go nowhere.
+ * Code on the error thrown when embeddings go nowhere; callers read it as "no
+ * embeddings available".
  *
- * Embeddings carry chunks of the learner's own documents, so they go only to
- * an endpoint someone actually chose. Three cases used to send them elsewhere:
- *
- *   - no OpenAI-compatible address stored at all (a fresh library, or one whose
- *     connection was removed): `getAISettings` still answers with its built-in
- *     default, api.openai.com, and the chunks went there with no key;
- *   - an Anthropic connection: Anthropic has no embeddings route, and the key
- *     rode along to ask;
- *   - a ChatGPT sign-in: a plan covers chat, not embeddings, and the address
- *     its rows name is api.openai.com.
- *
- * Every request also goes through `wireFetch`, the same door as a chat call,
- * so it is held to the same rules (no redirects, bounded bodies, no metadata
- * address). A refusal is a thrown error to `embedBatch`'s callers, who already
- * read any failure as "no embeddings available"; nothing here throws past them.
+ * openAIEmbeddingTarget returns where OpenAI-shaped embeddings may go, as the
+ * settings to send them with, or `{ refused }` saying why. Chunks of the
+ * learner's own documents go only to an endpoint someone chose. It refuses when
+ * no OpenAI-compatible address is stored (getAISettings would still answer
+ * api.openai.com), for an Anthropic connection (no embeddings route), and for a
+ * ChatGPT sign-in (a plan covers chat only). Requests go through `wireFetch`
+ * like a chat call, so they get the same rules (no redirects, bounded bodies, no
+ * metadata address).
  */
 const NO_EMBEDDINGS = 'NO_EMBEDDINGS';
 
@@ -154,9 +114,8 @@ function openAIEmbeddingTarget(ai) {
     return { settings, base: normalizeOpenAIBaseUrl(settings.baseUrl) };
 }
 
-// Embed a batch of strings → array of number[]. Throws on any failure (missing
-// model, unreachable endpoint, shape mismatch) so callers can distinguish
-// "no embeddings available" from "zero results".
+// Embed strings → number[][]. Throws on any failure so callers can tell "no
+// embeddings available" from "zero results".
 export async function embedBatch(texts) {
     const ai = getAISettings();
     const cfg = getEmbeddingConfig();
@@ -175,10 +134,9 @@ export async function embedBatch(texts) {
                 'Content-Type': 'application/json',
                 ...(ai.apiKey ? { Authorization: `Bearer ${ai.apiKey}` } : {}),
             },
-            // Chunks of the learner's own documents are the payload here, so
-            // this path needs the endpoint's privacy fields every bit as much
-            // as a chat turn does. The Ollama branch below is a local engine
-            // and takes none of them.
+            // The payload is the learner's documents, so this path needs the
+            // endpoint's privacy fields as a chat turn does. The Ollama branch
+            // is local and takes none.
             body: openAIBody({ model, input: texts }),
             signal: AbortSignal.timeout(60000),
         });
@@ -189,9 +147,8 @@ export async function embedBatch(texts) {
         const json = await res.json();
         const data = Array.isArray(json?.data) ? json.data : [];
         if (data.length !== texts.length) throw new Error(`embeddings returned ${data.length} vectors for ${texts.length} inputs`);
-        // The spec orders `data` by its `index` field, not by position — most
-        // servers happen to return them in input order, but a vector filed
-        // under the wrong chunk is a silent retrieval bug, so sort explicitly.
+        // The spec orders `data` by its `index` field, not by position; sort
+        // explicitly so no vector is filed under the wrong chunk.
         const ordered = data.every(d => Number.isInteger(d?.index))
             ? [...data].sort((a, b) => a.index - b.index)
             : data;
@@ -199,15 +156,13 @@ export async function embedBatch(texts) {
         return ordered.map(d => d.embedding);
     }
 
-    // Following a chat model nobody connected: the Ollama address is only the
-    // default, so nothing is sent to it (a choice of "Ollama" for embeddings
-    // alone is a choice, and is sent).
+    // Following a chat model nobody connected sends nothing to the default
+    // Ollama address; an explicit "Ollama" choice for embeddings is sent.
     if (cfg.provider === 'auto' && nothingConnected(ai)) {
         throw Object.assign(new Error('no AI model is connected'), { code: NO_EMBEDDINGS, noModel: true });
     }
 
-    // Ollama (default provider). /api/embed accepts a batch and returns
-    // { embeddings: number[][] }. Through `wireFetch` too, for its rules.
+    // Ollama: /api/embed takes a batch and returns { embeddings: number[][] }.
     const res = await wireFetch({ ...ai, provider: 'ollama' })(`${ai.ollamaUrl.replace(/\/+$/, '')}/api/embed`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -231,19 +186,14 @@ export function toBlob(vec) {
     return Buffer.from(new Float32Array(vec).buffer);
 }
 
-// ---- vec table lifecycle ----------------------------------------------------
-
-// Every vec0 table in the app, with the bookkeeping that has to be reset when
-// its vectors are thrown away. `embedding_dim` is a single global setting
-// because all of them are written by the same model — so a model swap
-// invalidates ALL of them, and a rebuild that only remembered `vec_chunks`
-// would leave the others holding vectors from the previous model's space,
-// silently comparable to nothing.
+// Every vec0 table, with the state to reset when its vectors are dropped.
+// `embedding_dim` is one global setting, so a model swap invalidates ALL of
+// them.
 const VEC_TABLES = {
     vec_chunks: () => {
         db.prepare(`UPDATE documents SET embedding_status = NULL WHERE embedding_status IS NOT NULL`).run();
-        // The documents lost their vectors, and the reset can come from a TOPIC
-        // sweep (a model change found there), where nothing re-queues them.
+        // The reset can come from a topic sweep, where nothing re-queues the
+        // documents.
         healWanted = true;
         enqueueVectorJob(() => healDocuments());
     },
@@ -254,18 +204,11 @@ export function vecTableExists(table = 'vec_chunks') {
     return !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table);
 }
 
-// Ensure `table` exists with the given embedding dimension. If the stored
-// dimension differs (the user switched embedding models), every stored vector
-// is meaningless — drop them all, reset the index state that claimed they were
-// current, and recreate. Returns false if vectors can't be stored at all.
-//
-// The dimension is only half of "which space are these in": two models can both
-// write 768 numbers and mean nothing alike by them, and a same-size swap left
-// every stored vector compared against queries from the new model — search
-// that returns confidently wrong passages. So the MODEL is recorded beside the
-// dimension (`embedding_space`) and a change in either is the same event. A
-// library from before the record adopts the current model without a rebuild:
-// what wrote its vectors is not knowable after the fact.
+// Ensure `table` exists with this dimension. If the stored dimension or the
+// model (`embedding_space`) differs, every stored vector is meaningless: drop
+// them all, reset the index state, recreate. A same-size swap is still a
+// different space. A library with no recorded space adopts the current model
+// without a rebuild. Returns false if vectors can't be stored.
 export function ensureVecTable(dim, table = 'vec_chunks') {
     if (!vecAvailable) return false;
     const storedDim = getSetting('embedding_dim') ? Number(getSetting('embedding_dim')) : null;
@@ -306,13 +249,9 @@ export function storedSpaceIsStale() {
     return stored !== null && stored !== embeddingSpace();
 }
 
-// ---- indexing (background, serialized) --------------------------------------
-
-// A single-file mistake — routing embed jobs through the shared tutor queue,
-// which runs one task at a time — would freeze chat behind a big upload, so
-// indexing has its own serial chain. It's mirrored into the TaskDock
-// (registerExternal) purely for visibility, running ALONGSIDE the chat queue,
-// not through it.
+// Indexing has its own serial chain: routing embed jobs through the shared
+// tutor queue (one task at a time) would freeze chat behind a big upload. It is
+// mirrored into the TaskDock (registerExternal) for visibility only.
 let indexChain = Promise.resolve();
 
 // The one chain, shared with server/nodeEmbeddings.js. Fire-and-forget: a job
@@ -333,13 +272,9 @@ export function isUnavailable(err) {
     // document: the document waits to be healed.
     if (err?.final === true) return true;
     const m = String(err?.message || '').toLowerCase();
-    // The NAME first, because the message cannot be trusted for a cancellation:
-    // an undici abort says "This operation was aborted", but ai.js throws its own
-    // `Error('Request was cancelled')` for a signal that was already aborted, and
-    // 'Cancelled' from the vision path — neither matches any string below. An
-    // abort says nothing about the request, so `regionNaming` was recording
-    // "call-failed: Request was cancelled" against a region and spending one of
-    // its three attempts on it. AbortSignal.timeout() reports TimeoutError.
+    // The NAME first: a cancellation's message cannot be trusted (ai.js throws its
+    // own 'Request was cancelled', the vision path 'Cancelled'), and an abort says
+    // nothing about the request. AbortSignal.timeout() reports TimeoutError.
     if (err?.name === 'AbortError' || err?.name === 'TimeoutError') return true;
     // A connection with no embeddings route (Anthropic, a ChatGPT plan, or no
     // endpoint at all) is refused before any request: no model, not a fault.
@@ -348,20 +283,14 @@ export function isUnavailable(err) {
         || m.includes('econnrefused') || m.includes('fetch failed')
         || m.includes('timeout') || m.includes('timed out')
         || m.includes('aborted') || m.includes('cancelled') || m.includes('canceled')
-        // The model server ANSWERED, and what it said was that it died. Ollama
-        // and llama-swap both report a crashed or non-starting `llama-server`
-        // this way ("llama-server process has terminated: exit status
-        // 0xc0000409", "llama-server startup failed after projector CPU offload
-        // retry"), and neither string matches anything above — so a crashed
-        // backend read as a per-item failure and every batch caller burned its
-        // whole run against a dead endpoint one item at a time instead of
-        // stopping and retrying later.
+        // The server answered that it died (Ollama and llama-swap report a
+        // crashed llama-server this way): stop and retry later instead of
+        // failing item by item.
         || m.includes('process has terminated') || m.includes('startup failed')
         || m.includes('exit status')
-        // Momentarily out of capacity is still "not now": a single-slot local
-        // server refuses while another consumer holds it, and a hosted free
-        // tier rate-limits. Callers already distinguish a transient refusal
-        // from a dead endpoint by counting CONSECUTIVE failures.
+        // Momentarily out of capacity is "not now" (a busy single-slot server,
+        // a rate limit). Callers tell a transient refusal from a dead endpoint
+        // by counting CONSECUTIVE failures.
         || m.includes('econnreset') || m.includes('socket hang up')
         || m.includes('429') || m.includes('502') || m.includes('503');
 }
@@ -385,8 +314,8 @@ async function runIndex(documentId) {
     markDoc(documentId, 'pending');
     const doc = db.prepare('SELECT title, project_id, node_id FROM documents /* with deleted */ WHERE id = ?').get(documentId);
     const label = (doc?.title || 'document').slice(0, 40);
-    // Nobody pressed anything: a document was added and the app indexes it.
-    // The ids say where it was added, so the record can go back there.
+    // App-initiated; the ids let the record go back to where the document was
+    // added.
     const indexOrigin = { surface: 'app', job: 'index_document', projectId: doc?.project_id, nodeId: doc?.node_id };
     const handle = tasks.registerExternal({
         kind: 'embed', label: `Indexing "${label}"`, cancel: () => { },
@@ -461,22 +390,18 @@ export function indexDocument(documentId) {
     });
 }
 
-// ---- self-healing -----------------------------------------------------------
-//
-// A document indexed while no model answered is marked 'unavailable', and one
-// whose run a restart cut short stays 'pending'. The first embedding call that
-// SUCCEEDS (a topic sweep, a search, the Settings probe, another document)
-// queues them. No timer and no call of its own: the evidence that a model is
-// back is a call that already went out. 'error' is left alone: that was the
-// model answering with a fault, and the same request would fail the same way.
+// A document indexed while no model answered is 'unavailable', and one a restart
+// cut short stays 'pending'. The first embedding call that SUCCEEDS queues them:
+// no timer, since a call that already went out is the evidence a model is back.
+// 'error' is left alone: the model answered with a fault and the same request
+// would fail the same way.
 
 // Is there anything to heal? True at start, since the last run may have left
 // documents behind; set again whenever a document misses its model.
 let healWanted = true;
-// A model that answers every other call but keeps refusing one document (a
-// busy single-slot server, a rate limit that one large document keeps hitting)
-// would otherwise be asked about it after every success for the whole session.
-// Reset by a successful index, by "Re-index all" and by a restart.
+// Caps retries: a model that answers other calls but keeps refusing one
+// document would be asked about it after every success. Reset by a successful
+// index, "Re-index all" and a restart.
 const MAX_HEAL_ATTEMPTS = 3;
 const healAttempts = new Map();
 
@@ -485,7 +410,6 @@ function noteEmbeddingWorks() {
     try { healDocuments(); } catch { /* never let healing break the call that succeeded */ }
 }
 
-/** Queue every ready document left unindexed by a missing model. */
 export function healDocuments() {
     if (!embeddingReady()) return { queued: 0 };
     healWanted = false;
@@ -509,17 +433,13 @@ export function removeChunkVectors(chunkIds) {
     db.transaction(() => { chunkIds.forEach(id => del.run(id)); })();
 }
 
-// ---- query ------------------------------------------------------------------
-
 // KNN over the vault, scoped to a node and/or project. Returns chunk rows with
-// a `distance` (smaller = closer). Empty array whenever semantic search can't
-// run — the caller falls back to keyword search.
+// a `distance` (smaller = closer), or [] whenever semantic search can't run, so
+// the caller falls back to keyword search.
 //
 // `projectWide` widens a project scope to every document the course holds:
-// the ones filed on the project itself AND the ones filed on any of its topics
-// (an upload to a topic, or an imported course's documents, carries a node_id
-// and a NULL project_id). The chat scopes stay as they were; the lesson writer
-// (server/lessonSources.js) asks for the whole course.
+// those filed on the project and those filed on any of its topics (a node_id
+// and a NULL project_id).
 export async function semanticSearch(query, { nodeId = null, projectId = null, projectWide = false } = {}, limit = DEFAULT_TOPK) {
     if (!embeddingReady() || !vecTableExists() || !query?.trim()) return [];
     // A query from one model measured against another model's vectors ranks
@@ -574,10 +494,7 @@ export async function semanticSearch(query, { nodeId = null, projectId = null, p
         .slice(0, limit);
 }
 
-// ---- settings / status / maintenance API ------------------------------------
-
-// Probe whether an embedding model actually answers (used by the settings UI).
-// Cached briefly so the Settings panel doesn't spam the model.
+// Probe whether an embedding model answers (settings UI). Cached briefly.
 let probeCache = { at: 0, result: null };
 export async function probeEmbedding({ force = false } = {}) {
     const now = Date.now();
@@ -622,16 +539,11 @@ export function embeddingModelIds(json, { dedicated = false } = {}) {
 }
 
 /**
- * What the embedding picker should offer: the models the endpoint that serves
- * EMBEDDINGS says can embed.
- *
- * The chat provider's list would be hundreds of chat models on a hosted router
- * and not one embedding model, so the field would keep the built-in default,
- * an Ollama name no router serves, and the atlas would stay undrawn with
- * nothing on screen saying why. It asks THE CONFIGURED ENDPOINT and nowhere
- * else, so it adds no host to SECURITY.md's inventory.
- * `available: false` is an answer — an endpoint that publishes neither shape
- * (a local engine, OpenAI itself) leaves the picker on the general list.
+ * What the embedding picker offers: the models the endpoint that serves
+ * EMBEDDINGS says can embed. The chat provider's list would hold chat models
+ * and no embedding model. It asks only the configured endpoint, so it adds no
+ * host to SECURITY.md's inventory. `available: false` is an answer: an endpoint
+ * that publishes neither shape leaves the picker on the general list.
  */
 export async function listEmbeddingModels() {
     const ai = getAISettings();
@@ -678,8 +590,7 @@ export function setEmbeddingSettings({ enabled, model, provider }) {
     if (typeof provider === 'string' && EMBEDDING_PROVIDERS.includes(provider)) setSetting('embedding_provider', provider);
     probeCache = { at: 0, result: null };
     // A new model makes every stored document vector unusable (see
-    // ensureVecTable), so the documents are queued again now rather than left
-    // for the learner to find "Re-index all".
+    // ensureVecTable), so documents are re-queued now.
     if (storedSpaceIsStale() && getEmbeddingConfig().enabled) {
         const indexed = db.prepare(`SELECT COUNT(*) AS c FROM documents /* with deleted */ WHERE status = 'ready' AND embedding_status = 'indexed'`).get().c;
         if (indexed > 0) return { reindexQueued: reindexAll().queued };
@@ -687,9 +598,9 @@ export function setEmbeddingSettings({ enabled, model, provider }) {
     return {};
 }
 
-// Re-embed every ready document (e.g. after enabling the feature or pulling a
-// model). Clears prior index state so the badges reflect the fresh run. A file
-// of a deleted course or topic is cleared too but not sent: its Restore heals it.
+// Re-embed every ready document. Clears index state so the badges reflect the
+// fresh run. A file of a deleted course or topic is cleared but not sent: its
+// Restore heals it.
 export function reindexAll() {
     healAttempts.clear();
     const docs = db.prepare(`SELECT id FROM live_documents documents WHERE status = 'ready'`).all();

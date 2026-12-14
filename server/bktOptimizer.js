@@ -1,31 +1,26 @@
-// server/bktOptimizer.js — fit the learner's own BKT rates to their evidence.
+// Fit the learner's own BKT rates to their evidence.
 //
 // `p_T` (how much one attempt teaches) and `p_S` (how often a known thing is
-// still answered wrong) are constants in mastery.js, hand-set for nobody in
-// particular. The guess floors stay per FORMAT (they are a property of the
-// item, not the learner); these two are properties of the learner, and the
-// evidence table is a record of exactly the observations they predict — so
-// they can be fitted, the same way the FSRS parameters are (fsrsOptimizer.js):
+// still answered wrong) are hand-set constants in mastery.js. The guess floors
+// stay per FORMAT (a property of the item). The evidence table records exactly
+// the observations these two predict, so they can be fitted, as the FSRS
+// parameters are (fsrsOptimizer.js):
 //
-//   * the objective is the log-likelihood of every recorded attempt given the
-//     estimate the engine held just before it, replaying each topic's history
-//     with the SAME update rules the app uses (mastery.js exports them, with
-//     rate overrides, so nothing is re-implemented here);
-//   * the search is a grid, not a gradient — two bounded parameters, a few
-//     hundred attempts: 400 evaluations cost milliseconds and cannot get stuck;
+//   * objective: the log-likelihood of every recorded attempt given the estimate
+//     held just before it, replaying each topic with the SAME update rules the
+//     app uses (mastery.js exports them with rate overrides);
+//   * search: a grid, not a gradient: two bounded parameters, so it cannot get
+//     stuck;
 //   * a fit is ACCEPTED only when it beats the defaults on the latest 20% of
-//     attempts by date, which it never saw. One learner's evidence is small
-//     and a fit that merely memorises it would make the estimate worse.
+//     attempts by date, which it never saw. One learner's evidence is small, and
+//     a fit that memorises it would worsen the estimate.
 //
-// The combinatorial factor of a batch attempt (C(n,k)) is dropped from the
-// likelihood: it does not depend on the parameters, so it cancels in every
-// comparison this module makes. The "loss" is therefore comparable between
-// parameter sets on the same data and not across data sets.
+// The combinatorial factor C(n,k) of a batch attempt is dropped: it does not
+// depend on the parameters. Losses compare across parameter sets on the same
+// data, not across data sets.
 //
-// Seeded priors (transfer, placement) are not replayed: the replay starts every
-// topic cold. That understates the prior on a handful of topics and is the
-// honest simplification — the alternative is reconstructing what the
-// neighbour-space looked like at each moment in the past.
+// Seeded priors (transfer, placement) are not replayed: every topic starts cold,
+// which understates the prior on a few topics.
 
 import db from './database.js';
 import {
@@ -137,7 +132,6 @@ export function fit(sequences, { minAttempts = MIN_FIT_ATTEMPTS } = {}) {
         if (loss < best.loss - 1e-9) best = { params: { p_T, p_S }, loss };
     };
     for (const p_T of grid(tLo, tHi, 0.02)) for (const p_S of grid(sLo, sHi, 0.02)) consider(p_T, p_S);
-    // Refine around the coarse optimum.
     const c = best.params;
     for (const p_T of grid(Math.max(tLo, c.p_T - 0.02), Math.min(tHi, c.p_T + 0.02), 0.005)) {
         for (const p_S of grid(Math.max(sLo, c.p_S - 0.02), Math.min(sHi, c.p_S + 0.02), 0.005)) consider(p_T, p_S);

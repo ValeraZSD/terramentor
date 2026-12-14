@@ -1,42 +1,28 @@
 // Grounding citations: saying WHICH of the learner's own documents an answer
 // came from.
 //
-// The tutor and the assistant already retrieve from the vault (hybrid FTS5 +
-// sqlite-vec, see searchDocuments) and paste the winning chunks into the
-// prompt — but the answer that came back named nothing, so a claim built on
-// the learner's own lecture notes was indistinguishable from a claim the model
-// invented. That is the one thing retrieval is supposed to buy, and it was
-// being thrown away at the last step.
+// The model writes `[[src:2]]` after a sentence it took from source 2, and the
+// app, never the model, turns that into readable text (the marker convention of
+// `[[open:p:n]]` and `[[set:key:value]]`). Rules:
 //
-// The mechanism is the marker convention this app already uses for everything
-// a model says that the APP has to act on (`[[open:p:n]]` for a topic,
-// `[[set:key:value]]` for a setting): the model writes `[[src:2]]` after a
-// sentence it took from source 2, and the app — never the model — turns that
-// into readable text. Three rules follow from the ones those markers taught:
-//
-//   - A marker must never survive into the text. Leaked into the message it is
-//     scaffolding the learner has to read past; leaked into a Copy it is
-//     nonsense in someone else's document.
-//   - A marker naming a source that was not retrieved produces NOTHING. Not a
-//     guess, not the nearest document: the same contract an invented node id
-//     has. A model that cites source 7 when three were offered is inventing a
-//     provenance, which is worse than offering none.
-//   - The resolved form is part of the message TEXT, not a side-channel. It is
-//     what gets stored, so a conversation reopened next week still says where
-//     its answer came from, on every surface, with no extra plumbing.
+//   - A marker never survives into the text: it is scaffolding in the message
+//     and nonsense in a Copy.
+//   - A marker naming a source that was not retrieved produces NOTHING: no
+//     guess, no nearest document. Citing source 7 when three were offered
+//     invents a provenance.
+//   - The resolved form is part of the message TEXT, so it is stored and a
+//     reopened conversation still says where its answer came from, on every
+//     surface.
 
 /**
- * `[[src:N]]` — the model's claim that this sentence came from source N — in
- * every spelling a model actually writes: a list or a range (`[[src:1,2]]`,
- * `[[src:1-3]]`), capitals and padding (`[[ SRC : 2 ]]`), a closing bracket
- * short, or cut off at the very end of a stopped answer. Everything between
- * `src` and the brackets is the body, and `citedIn` reads the numbers out of
- * it; a body naming nothing (`[[src:]]`, `[[src:abc]]`) is removed like a
- * marker naming a source that was not retrieved, so no `[[src…` fragment is
- * ever left in the text. Shared by the chat and the lesson writer
- * (lessonSources.js). The client strips the same shape while an answer
- * streams (src/utils/citations.ts); tools/citation-gates.mjs runs one table of
- * spellings through both.
+ * `[[src:N]]` in every spelling a model writes: a list or a range
+ * (`[[src:1,2]]`, `[[src:1-3]]`), capitals and padding, a closing bracket
+ * short, or cut off at the end of a stopped answer. Everything between `src`
+ * and the brackets is the body, read by `citedIn`; a body naming nothing is
+ * removed like an unretrieved source, so no `[[src…` fragment is left. Shared
+ * by the chat and lessonSources.js. The client strips the same shape while
+ * streaming (src/utils/citations.ts); tools/citation-gates.mjs runs one table
+ * of spellings through both.
  */
 const CITATION_MARKER = /\s*\[\[\s*src(?![a-z])([^[\]\n]*)(?:\]\]?|$)/gi;
 /** Is there anything marker-shaped in the text at all? */
@@ -186,15 +172,13 @@ function isOwnSourcesTail(text, sources) {
 }
 
 /**
- * Strip every citation marker out of `text` and, for the ones that named a
- * real source, append a compact line of what was actually cited.
+ * Strip every citation marker out of `text` and append a compact line of what was
+ * actually cited.
  *
- * A vault document is named in plain text (with ", page N" where the answer
- * read a page): the screen that draws the line finds the document again by
- * that text (`GET /api/documents/cited`) and opens it, because a link to an
- * `/api/` address is one an answer's markdown is never allowed to carry. A WEB
- * source is written as a markdown link, because the whole point of citing a
- * page is that the claim can be checked at it.
+ * A vault document is named in plain text (with ", page N" where a page was read): the
+ * screen finds it again by that text (`GET /api/documents/cited`), because an answer's
+ * markdown may not carry an `/api/` link. A WEB source is a markdown link, so the claim
+ * can be checked at the page.
  *
  * @param {string} text the model's answer, markers included
  * @param {{n: number, title: string, url?: string}[]} sources what this turn retrieved
@@ -202,11 +186,10 @@ function isOwnSourcesTail(text, sources) {
  */
 export function resolveCitations(text, sources = []) {
     const body = String(text ?? '').replace(/\r\n?/g, '\n');
-    // The Sources line is the app's account of what it retrieved, so a ruled
-    // "Sources:" line the MODEL wrote is not one: every such line goes, at the
-    // end or not, whether or not the answer cites anything, and the app writes
-    // its own below from what was really cited. A plain line that happens to
-    // begin "Sources: " (a history lesson can well have one) is not that shape.
+    // The Sources line is the app's account of what it retrieved, so every ruled
+    // "Sources:" line the MODEL wrote goes, at the end or not, and the app
+    // writes its own from what was really cited. A plain line beginning
+    // "Sources: " is not that shape.
     if (!MARKER_HINT.test(body)) {
         // Idempotent: text this function already resolved has no markers left
         // and ends in its line, every entry on it a source this turn retrieved
@@ -241,14 +224,12 @@ export function resolveCitations(text, sources = []) {
 /**
  * Where a position in the STREAMED answer lands in the STORED one.
  *
- * A lookup row records how much answer text the turn had produced when it
- * ran (server/aiTools.js `runToolCalls` `at.content`) — counted in the text as
- * it streamed, markers included. The stored answer is that text with every
- * `[[src:N]]` resolved out (above), so each position moves back by the marker
- * characters before it. Stripping the prefix measures exactly that, because a
- * marker never spans a lookup: the rows are announced between rounds, when
- * every marker the round wrote is complete. Clamped to the stored text, whose
- * trailing whitespace `resolveCitations` trims.
+ * A lookup row records how much answer text the turn had produced when it ran
+ * (server/aiTools.js `runToolCalls` `at.content`), counted as streamed, markers
+ * included. The stored answer has every `[[src:N]]` resolved out, so each
+ * position moves back by the marker characters before it. Stripping the prefix
+ * measures that exactly, because a marker never spans a lookup. Clamped to the
+ * stored text, whose trailing whitespace `resolveCitations` trims.
  *
  * @param {string} raw the answer as it streamed
  * @param {number} offset a position in `raw`
@@ -263,15 +244,13 @@ export function resolvedOffset(raw, offset, storedLength = Infinity) {
 }
 
 /**
- * Format everything retrieved for one turn as the prompt's source block,
- * numbered so the model has something to cite. Returns '' for no sources, which
- * is what keeps a turn that found nothing free of any mention of sources at all.
+ * Format everything retrieved for one turn as the prompt's numbered source block.
+ * Returns '' for no sources, so a turn that found nothing never mentions sources.
  *
- * ONE numbered list whatever the sources are — a chunk of the learner's own
- * lecture notes and a page found on the web are cited the same way, and the
- * difference shows up only where it matters, in what the resolved line links
- * to. Vault documents come first because they are the learner's own material
- * and a model reads the top of a long context best.
+ * ONE numbered list whatever the sources are: a vault chunk and a web page are
+ * cited the same way, and the difference shows only in what the resolved line
+ * links to. Vault documents come first: they are the learner's own material, and
+ * a model reads the top of a long context best.
  *
  * @param {{title: string, content: string, url?: string}[]} items
  * @param {{offset?: number}} [opts] number the list from `offset + 1` — an

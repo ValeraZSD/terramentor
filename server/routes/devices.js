@@ -16,8 +16,8 @@ const app = routeTable('devices');
 app.get('/api/devices', wrap(async (req, res) => {
     res.json({
         devices: listDevices().map(d => ({ ...d, current: req.device?.id === d.id })),
-        // `served`: whether the app is reachable through Tailscale at all; the
-        // switch alone said "on" while no device could get to it.
+        // `served`: reachable through Tailscale at all; the switch alone does
+        // not tell.
         tailscale: await (async () => {
             const login = await tailscaleOwner();
             return { login, on: tailscaleTrustOn(), served: login ? !!(await servedHere(req)) : false };
@@ -26,14 +26,12 @@ app.get('/api/devices', wrap(async (req, res) => {
 }));
 
 // A fresh one-time code and the address it opens. `url` is null when no phone
-// could reach this app (no Tailscale site and only loopback), which the panel
-// says in words instead of showing a code that leads nowhere.
-// `tailscale: true` beside a null url: Tailscale runs here but passes nothing
-// to this app yet, which one press can fix (below).
-// With no password yet, a code comes from this computer or from a device it
-// already let in. A machine reaching an app left open to the network
-// (AUTH_ALLOW_OPEN_REMOTE) gets none, from either route that makes one: the
-// key of a device it paired would outlast the opening.
+// could reach this app; `tailscale: true` beside a null url means Tailscale
+// runs here but serves nothing yet (one press fixes it, below).
+// With no password, a code comes only from this computer or a device it already
+// let in. A machine reaching an app left open to the network
+// (AUTH_ALLOW_OPEN_REMOTE) gets none: the key of a device it paired would
+// outlast the opening.
 const noCodeForStrangers = (req) => !isAuthEnabled() && !isLocalRequest(req) && !req.remoteAccess;
 
 app.post('/api/devices/pair', wrap(async (req, res) => {

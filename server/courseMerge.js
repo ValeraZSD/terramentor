@@ -3,32 +3,25 @@
  * arithmetic over three snapshots.
  *
  * - `upstream`: the course as the newer file writes it.
- * - `local`:    the course as it stands in this library now.
- * - `base`:     what each author-owned field held when the course was installed
- *               or last updated (a hash per field), whether the learner has
- *               edited that field since (set only by the routes a person edits
- *               through), and the `exported_at` of that file.
+ * - `local`:    the course as it stands in this library.
+ * - `base`: a hash per author-owned field as of install or last update, whether
+ *   the learner has edited it since (set only by the routes a person edits
+ *   through), and the file's `exported_at`.
  *
- * The rule per field is the three-way one package managers use for config
- * files: the file did not change it, keep the local value; the file changed it
- * and the local value is the base one, or was changed by the app itself (a
- * repaired visual, a model-written Overview), take the file's; the file changed
- * it AND the learner edited it, a conflict, which keeps the learner's version
- * unless they choose otherwise. A field with no base (a course installed before
- * the base was recorded) that differs is a conflict too: nothing says who
- * changed it.
+ * Per field, the three-way rule: file unchanged, keep local; file changed and
+ * local is the base value (or was changed by the app itself), take the file's;
+ * file changed AND learner edited, a conflict, which keeps the learner's version
+ * unless they choose otherwise. A differing field with no base is a conflict
+ * too.
  *
  * Per item: new in the file, inserted; moved, moved (the row keeps its id, so
- * mastery, evidence and the review history follow it); gone from the file,
- * deleted only when nothing of the learner's hangs on it, otherwise kept and
- * reported. A question the author rewrote loses its ask-record, so it counts as
- * never asked; evidence is aggregate and stays.
+ * mastery and review history follow); gone from the file, deleted only when
+ * nothing of the learner's hangs on it, else kept and reported. A rewritten
+ * question loses its ask-record; evidence stays.
  *
- * The learner's state never appears here: every write this plan asks for is to
- * an author-owned field or to a row nothing of the learner's hangs on. The
- * plan is deterministic, so running it again after it was applied plans
- * nothing; and nothing here reads the database or a file, which is what lets
- * `tools/course-update-gates.mjs` assert the rules on bare objects.
+ * The learner's state never appears here. The plan is deterministic (re-running
+ * it after applying plans nothing) and reads no database or file, so
+ * `tools/course-update-gates.mjs` can assert the rules on bare objects.
  */
 import { createHash } from 'node:crypto';
 
@@ -81,10 +74,11 @@ const fallbackKey = (e) => {
 // A card's speech marks follow its text, so they do not make it another card.
 const contentHash = (e) => fieldHash(Object.fromEntries(ENTITY_FIELDS[e.kind]
     .filter(f => f !== 'parent' && f !== 'media' && f !== 'say').map(f => [f, e.fields[f] ?? null])));
-/** A field newer than the bases recorded before it: an older base holds no row
- *  for it, and the value it had then was none. Without this every marked card
- *  in an edition after an older install would ask the learner to choose. The
- *  learner never writes it, so a card with no base at all is read the same way. */
+/**
+ * Fields newer than the recorded bases: an older base has no row for them, so their
+ * value then was none (else every marked card would ask the learner to choose). The
+ * learner never writes them.
+ */
 const LATER_FIELDS = new Set(['say']);
 
 /**
@@ -114,7 +108,6 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     const ups = upstream.entities.map((e, i) => ({ ...e, ref: e.ref ?? e.uuid ?? `#${i}` }));
     const upByRef = new Map(ups.map(e => [e.ref, e]));
 
-    // ---- matching ---------------------------------------------------------------
     /** upstream ref -> the local entity it is. */
     const matched = new Map();
     const claimed = new Set();
@@ -144,12 +137,11 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             const l = u.uuid ? localByKey.get(key(kind, upKey(u))) : null;
             if (l && !claimed.has(l)) { matched.set(u.ref, l); claimed.add(l); }
         }
-        // Files that predate item ids: an item the file names by no id is
-        // matched by its text, within its topic, among the local items no id in
-        // the file claimed. (An item the file DOES name by an id it does not
-        // share with any local one is new: matching it by text would be a guess.
-        // A course installed from such a file has ids minted here, which no file
-        // will ever name, so the base rows under them do not stop the match.)
+        // Files that predate item ids: an item with no id is matched by text,
+        // within its topic, among local items no id claimed. An item whose id
+        // matches no local one is new: matching it by text would be a guess. (Ids
+        // minted locally are never named by a file, so their base rows do not
+        // block the match.)
         const candidates = local.entities.filter(e => e.kind === kind && !claimed.has(e));
         const sameOwner = (u, l) => (localParentOf(u.parentRef) ?? null) === (l.parentUuid ?? null);
         const left = mine.filter(u => !matched.has(u.ref) && !u.uuid);
@@ -192,7 +184,6 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         }
     }
 
-    // ---- per field ----------------------------------------------------------------
     const ops = [];
     const conflicts = [];
     const newBase = [];
@@ -270,7 +261,6 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         newBase.push(baseEntry(u.kind, l.uuid, baseFields, upFields.parent));
     }
 
-    // ---- new in the file, or deleted here ----------------------------------------------
     for (const u of ups) {
         if (matched.has(u.ref) || ambiguous.has(u.ref)) continue;
         const parent = localParentOf(u.parentRef);
@@ -324,7 +314,6 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         if (nb?.fields.parent) nb.fields.parent.edited = 1;
     }
 
-    // ---- gone from the file ---------------------------------------------------------------
     // Under a topic that could not be matched, nothing is known to be gone.
     const protectedTopics = new Set([...protectedLocal].filter(l => l.kind === 'node').map(l => l.uuid));
     const underProtected = (e) => {
@@ -366,7 +355,6 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             clearAsked: op === 'delete' && l.kind === 'question', withTopic: !!topic });
     }
 
-    // ---- the course itself ---------------------------------------------------------------
     const projectTake = {};
     const projectBase = {};
     for (const f of PROJECT_FIELDS) {
@@ -421,7 +409,6 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         if (result.filter(x => here.has(x)).join('\n') !== now.join('\n')) reorderedGroups++;
     }
 
-    // ---- what the learner is shown ----------------------------------------------------------
     const labelled = (o) => ({ kind: o.kind, label: o.label ?? '', where: o.where ?? null });
     const updates = ops.filter(o => o.op === 'update');
     const contentChanged = updates.filter(o => Object.keys(o.fields).some(f => f !== 'parent'));

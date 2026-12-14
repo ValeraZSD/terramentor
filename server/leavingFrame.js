@@ -1,13 +1,11 @@
 /**
- * Code that tries to leave its frame in a way a reader would recognise: a
- * navigation through `location`, a peer connection, a beacon, a new window, a
- * nested document of its own. One list for both sides: `finalizeWidgetHtml`
- * (server/ai.js) refuses a widget build that names one, `leavesTheFrame` in
- * renderP5.ts a sketch, so either goes to the repair loop instead of running.
+ * Code that tries to leave its frame in a recognisable way. One list for both
+ * sides: `finalizeWidgetHtml` (server/ai.js) and `leavesTheFrame` in renderP5.ts
+ * send a match to the repair loop.
  *
- * Not the boundary: the app's `frame-src` and the frame's first script
- * (src/components/visuals/sandboxLockdown.ts) stop each of these in the browser
- * however the code spells it. This only catches the plain spellings early.
+ * Not the boundary: `frame-src` and the frame's first script
+ * (src/components/visuals/sandboxLockdown.ts) stop these in the browser. This
+ * catches plain spellings early.
  */
 export const LEAVING_FRAME = [
     [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)location\s*=(?!=)/,

@@ -1,26 +1,19 @@
-// server/creationState.js — is the app still writing this course in phases,
-// and does the course have any phase at all.
+// server/creationState.js — is the app still writing this course in phases, and
+// does it have a phase at all.
 //
-// A creation in phases writes `projects.creation_finished` 0 when it starts (a
-// new run with its INSERT, a continued one as it resumes) and 1 when it
-// completes (routes/createProject.js). A course written in one call
-// (shortCourses.js `writeCourse`) gets 1 with its topics, and so does an
-// imported course (no run of this library writes it). So 0, and nothing
-// else, means a run in phases started on this course and has not finished: it
-// is being written now, or it stopped (failed, cancelled, the app closed) and
-// "Continue creating" can finish it. Its phases and sections are childless
+// `projects.creation_finished` is 0 when a run in phases starts or resumes and 1
+// when it completes (routes/createProject.js). A course written in one call
+// (shortCourses.js `writeCourse`) or imported gets 1. So 0 alone means a run in
+// phases started and has not finished: it is being written now, or it stopped
+// and "Continue creating" can finish it. Its phases and sections are childless
 // only because their children are not written yet.
 //
-// Two other flags look like this one and are not:
-//  - `ai_generating` says a run of either kind is writing the course at this
-//    moment. A course written in one call is never in phases, and has no rows
-//    at all until its call is answered.
-//  - `made_from` says where a course came from. That is provenance only: a
-//    short course the learner gave a phase keeps it, and is a course in phases.
-// NULL is a course no run has finished or started since the column came: one
-// the learner made, a card project, a course written in one call whose call
-// failed (it keeps its Retry), or an older course. The continue offer reads
-// such a course from its outline (createProject.js `creationUnfinished`).
+// Not the same as:
+//  - `ai_generating`: a run of either kind is writing the course right now.
+//  - `made_from`: provenance only.
+// NULL: no run has finished or started (learner-made, card project, one-call
+// course whose call failed, older course). The continue offer reads its outline
+// (createProject.js `creationUnfinished`).
 //
 // Imports nothing, so database.js and every route can use it. Mirrored by
 // `isWrittenInPhases` in src/utils/tree.ts.

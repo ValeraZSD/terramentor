@@ -1,20 +1,16 @@
-// How a route file registers its routes without owning the app.
+// How a route file registers routes without owning the app.
 //
 // Each file in server/routes/ starts with `const app = routeTable('<name>')` and
-// then registers exactly as it would on an Express app (`app.get(...)`,
-// `app.post(...)`), at the top level of the module. Nothing is registered on a
-// real app yet: the calls are RECORDED, and `app.takeRoutes()` closes the
-// recorded calls into a block that the file exports. createApp() in
-// server/app.js mounts every block on the real app in one list, which is the
-// only place the order is decided.
+// registers as on an Express app, at module top level. The calls are recorded,
+// and `app.takeRoutes()` closes them into a block the file exports. createApp()
+// in server/app.js mounts every block in one list, the only place order is
+// decided.
 //
 // Why a recorder and not express.Router: Express matches in registration order,
-// so the server's order is part of its behaviour, and a Router is a layer of its
-// own that answers OPTIONS from its own routes only. Replaying the recorded
-// calls onto the app gives one stack in one order, the same one the server had
-// when every route lived in a single file. tools/route-table-gates.mjs checks
-// it: every route file mounted, the routes before the password check, and no
-// route that an earlier one answers first.
+// and a Router answers OPTIONS from its own routes only. Replaying onto the app
+// gives one stack in one order. tools/route-table-gates.mjs checks: every route
+// file mounted, the routes before the password check, and no route that an
+// earlier one answers first.
 
 const METHODS = ['get', 'post', 'put', 'delete', 'patch', 'all', 'use', 'set'];
 const tables = [];

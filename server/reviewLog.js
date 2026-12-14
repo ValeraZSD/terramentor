@@ -1,30 +1,22 @@
-// server/reviewLog.js — the per-review history the scheduler never kept.
+// The per-review history the scheduler never kept.
 //
-// Every review surface writes a card's NEW state (stability, difficulty,
-// next_review) over its old one, so the card row alone says what a card's
-// schedule IS and never what happened to it: no rating, no elapsed time, no
-// "before". Two things need the history and neither can be built without it:
+// Every review surface overwrites a card's state, so the card row says what the schedule is, never
+// what happened: no rating, no elapsed time, no "before". Two things need the history:
 //
-//   * fitting FSRS parameters to THIS learner (server/fsrsOptimizer.js) — the
-//     published defaults are a population average, and the benchmark that
-//     ships them reports per-user optimisation beating them in 84% of
-//     collections, but only once a few hundred reviews exist to fit on;
-//   * measuring retention — "share of studied cards never forgotten", the only
-//     number the deck screen could report, is not retention; the share of
-//     REVIEWS answered correctly at their predicted recall probability is.
+//   * fitting FSRS parameters to THIS learner (server/fsrsOptimizer.js), once a few hundred reviews
+//     exist;
+//   * measuring retention: the share of REVIEWS answered correctly at their predicted recall
+//     probability.
 //
-// One row per review, appended by PUT /api/ai/flashcards/:id when the request
-// carries a `rating`, and removed again by the same endpoint when the request
-// carries `undo_review` — undo is a restore of the card row (src/utils/srs.ts,
-// `srsSnapshot`), and a review that was taken back must not stay in the log as
-// if it happened. An undo names its review by the `last_reviewed` stamp the
-// rating wrote (`undo_of`), so it can never take back a newer one. Anki imports bring their own history (`revlog`), tagged
-// `source='anki'` and keyed by Anki's id so a re-import cannot duplicate it.
+// One row per review, appended by PUT /api/ai/flashcards/:id when the request carries a `rating`,
+// and removed by the same endpoint on `undo_review` (a restore of the card row, src/utils/srs.ts
+// `srsSnapshot`; a taken-back review must not stay logged). An undo names its review by the
+// `last_reviewed` stamp the rating wrote (`undo_of`), so it never takes back a newer one. Anki
+// imports bring their own history (`revlog`), tagged `source='anki'` and keyed by Anki's id so a
+// re-import cannot duplicate it.
 //
-// Schema note: `stability_before`/`difficulty_before` are NULL for a card
-// reviewed before it had an FSRS state (migrated SM-2 card, Anki row) — the
-// optimiser recomputes state from the sequence anyway, so these columns are
-// evidence for a human reading the row, not inputs to the fit.
+// `stability_before`/`difficulty_before` are NULL for a card reviewed before it had an FSRS state;
+// the optimiser recomputes state from the sequence, so they are not inputs to the fit.
 
 import db from './database.js';
 
@@ -44,14 +36,12 @@ const insertStmt = db.prepare(`
                             stability_fast_before, stability_fast_after, source, external_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
-// A review an earlier import brought in for a card whose whole deck is now
-// deleted: the deck was deleted and imported again, so the review follows the
-// new card (as the deck's uuids do, softDelete.js releaseUuid). A card deleted
-// inside a live deck keeps its reviews for its own restore. The review keeps
-// the card it came from, so a purge of the new card (Undo of the import) hands
-// it back (database.js, flashcards_reclaimed_reviews_back). Taken again by a
-// third import, it keeps the first card while that card is still kept, so a
-// later purge of the copy in between does not take the review with it.
+// A review an earlier import brought in for a card whose whole deck is deleted
+// follows the new card when the deck is imported again. A card deleted inside a
+// live deck keeps its reviews for its own restore. The review remembers the
+// card it came from, so purging the new card (Undo of the import) hands it back
+// (database.js, flashcards_reclaimed_reviews_back). A third import keeps the
+// first card while it is still kept.
 const reclaimStmt = db.prepare(`
     UPDATE review_log SET card_id = ?,
         reclaimed_from = CASE WHEN reclaimed_from IS NOT NULL
@@ -202,15 +192,12 @@ const utcDay = (ms) => Math.floor(ms / DAY_MS);
  * `elapsed` in fractional days since the one before it, and `firstOfDay` on the
  * first review of each UTC day.
  *
- * FSRS-7 models same-day memory (its fast trace), so the ten-minute step after
- * an Again is evidence and the fit carries the card's state through it; FSRS-6
- * could not, and these sequences used to drop every same-day row. What is
- * SCORED is still the first review of each day (server/fsrsOptimizer.js): a
- * card rated three times in one sitting is one observation of forgetting, the
- * ladder steps are fixed rather than chosen by the model
- * (`allowModelOverride: false` in src/utils/srs.ts), and this is the day-level
- * comparison the published benchmark reports for FSRS-7, so a loss computed
- * here is comparable in kind (not in scale — one learner, not ten thousand).
+ * FSRS-7 models same-day memory, so same-day steps are evidence and the fit
+ * carries state through them. What is SCORED is still the first review of each
+ * day (server/fsrsOptimizer.js): a card rated three times in one sitting is one
+ * observation of forgetting, the ladder steps are fixed (`allowModelOverride:
+ * false` in src/utils/srs.ts), and this is the day-level comparison the
+ * published benchmark reports.
  *
  * @param rows `{ card_id, reviewed_at, rating }`, any order
  */

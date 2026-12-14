@@ -6,19 +6,16 @@
 
 export function parseJsonWithRepair(text) {
     if (!text || !text.trim()) return null;
-    // A reply's own fence goes; a fence INSIDE a string is content. A question
-    // stem carries its graph as ```plot … ```, and stripping every fence left
-    // the spec printed as text under the question.
+    // A reply's own fence goes; a fence INSIDE a string is content (a question
+    // stem carries its graph as ```plot … ```).
     const at = text.search(/[[{]/);
     const dropFences = (s) => s.replace(/```json/gi, '').replace(/```/g, '');
     let cleaned = (at > 0 ? dropFences(text.slice(0, at)) + outsideStrings(text.slice(at), dropFences)
         : at === 0 ? outsideStrings(text, dropFences) : dropFences(text)).trim();
 
-    // 1. Try native parse first (best case, if AI returned perfectly valid JSON)
     try {
         return JSON.parse(cleaned);
     } catch (e) {
-        // continue to repair
     }
 
     // The repairs stay out of the strings: inside one, `}{` is TeX
@@ -38,7 +35,6 @@ export function parseJsonWithRepair(text) {
     const objStart = cleaned.indexOf('{');
     const arrStart = cleaned.indexOf('[');
 
-    // 2. Determine which bracket opens the JSON structure first
     const isArrFirst = arrStart !== -1 && (objStart === -1 || arrStart < objStart);
     const isObjFirst = objStart !== -1 && (arrStart === -1 || objStart < arrStart);
 
@@ -60,23 +56,13 @@ export function parseJsonWithRepair(text) {
 
 /**
  * The JSON object a model's reply holds, or null.
- *
- * A reply that works its answer out first writes TeX before the JSON
- * (`$\dfrac{f'(h)}{h}$ … {"verdict": "ok"}`), and the old slice from the first
- * `{` to the last `}` began inside the TeX, so a verifier that agreed with the
- * key read as "returned nothing usable" and the question was served as
- * practice only. So the reply's top-level `{…}`
- * spans and its ```json fenced objects are read in reply order, and the LAST
- * that parses as a non-empty object the caller `accept`s wins: a format example echoed before
- * the answer, or a draft the model then corrected, comes earlier. `{}` (TeX's
- * `{}^{14}C`) never counts. An object inside another is never a candidate of
- * its own; an opening `{"` (or `{'k':`, `{k:`) that never closes (a cut-off reply) is repaired
- * whole and ends the scan, so its inner objects cannot win either. Nothing
- * found: the old slice and repair, as before.
- *
- * `prepare` runs on each slice before it is parsed (the TeX-safe escaping
- * lives in agentic.js, which imports this module). `accept(obj)` names the
- * reply's shape (`o => 'verdict' in o`); the default takes any object.
+ * The reply's top-level `{…}` spans and ```json fenced objects are read in reply order, and the
+ * LAST that parses as a non-empty object `accept` takes wins: a format example or a draft comes
+ * earlier. `{}` (TeX's `{}^{14}C`) never counts. An object inside another is never a candidate;
+ * an opening that never closes (a cut-off reply) is repaired whole and ends the scan. Nothing
+ * found: the greedy slice and repair.
+ * `prepare` runs on each slice before it is parsed (the TeX-safe escaping lives in agentic.js).
+ * `accept(obj)` names the reply's shape (`o => 'verdict' in o`); the default takes any object.
  */
 // Opens like an object (`{"k"`, `{'k':`, `{k:`), not a TeX group (`{f'(h)}`).
 const OBJECT_OPENING = /^\{\s*(?:"|'[^'\n]*'\s*:|[A-Za-z_]\w*\s*:)/;
@@ -89,8 +75,7 @@ export function readReplyObject(text, prepare = (s) => s, accept = () => true) {
         let prepared;
         try { prepared = prepare(slice); } catch { return null; }
         try { const v = JSON.parse(prepared); if (usable(v)) return v; } catch { /* repair below */ }
-        // Repaired only when it opens like an object (`{"k"`, `{'k':`, `{k:`):
-        // a TeX group such as `{f'(h)}` is never rewritten into one.
+        // A TeX group such as `{f'(h)}` is never rewritten into an object.
         if (repairable && OBJECT_OPENING.test(slice)) {
             const v = parseJsonWithRepair(prepared);
             if (usable(v)) return v;

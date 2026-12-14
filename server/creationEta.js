@@ -1,27 +1,23 @@
 /**
  * Where an AI project creation run is, and how long it has left.
  *
- * Pure: no database, no clock of its own (every method takes `now`), so the
- * arithmetic is gated by `tools/generation-eta-gates.mjs` without a server.
+ * Pure: no database, no clock of its own (every method takes `now`), so
+ * `tools/generation-eta-gates.mjs` gates it without a server.
  *
- * WHY THE TIME IS COUNTED IN CALLS. A creation run is a fixed recipe of model
- * calls whose COUNTS become known as it goes and whose DURATIONS differ by an
- * order of magnitude: the phase list is one call, each phase's sections one
- * call, each section's topics one call (or one batched call for the whole
- * phase), and each topic's link hunt a web search plus two more calls. So the
- * time left is Σ (calls of each kind still to make) × (how long that kind takes
- * here) — measured in THIS run once it has timed one, seeded from earlier runs
- * (`creation_avg_ms_*`, `durationAverages.js`) until then.
+ * TIME IS COUNTED IN CALLS. A run is a recipe of model calls whose counts become
+ * known as it goes and whose durations differ by an order of magnitude: the phase
+ * list, each phase's sections, each section's topics (or one batched call per
+ * phase), each topic's link hunt (a web search plus two calls). Time left is Σ
+ * (calls of each kind still to make) × (how long that kind takes), measured in
+ * THIS run once it has timed one, seeded from earlier runs (`creation_avg_ms_*`,
+ * durationAverages.js) until then.
  *
- * The run never PREDICTS before it starts (a wall-clock promise would be wrong):
- * `snapshot().etaMs` is null until the shape is known — the phase count, one
- * phase's sections and one section's topics, so the ratios used for the parts
- * not yet planned are this run's own — and every kind still to run has an
- * average. The client says "estimating" for a null.
+ * `snapshot().etaMs` is null until the shape is known (phase count, one phase's
+ * sections, one section's topics) and every kind still to run has an average. The
+ * client says 'estimating' for a null.
  *
- * Vocabulary, the app's own: a PHASE is a top-level section, a
- * SECTION is a node with children, a TOPIC is a leaf — what the learner studies.
- * The server's older names are category / element / sub-element.
+ * Vocabulary: a PHASE is a top-level section, a SECTION is a node with children,
+ * a TOPIC is a leaf. Server names: category / element / sub-element.
  */
 
 /** Every kind of timed call, in pipeline order. */
@@ -43,8 +39,7 @@ const batches = (sections) => sections >= BATCH_MIN && sections <= BATCH_MAX;
 
 /**
  * Which stage a pipeline phase belongs to. An UNKNOWN phase keeps the stage the
- * run is already in — a new step added early in the run (a name check, say)
- * must not throw the stepper back to the start or forward to the build.
+ * run is in, so a new early step cannot throw the stepper back or forward.
  */
 export function stageOf(phase, prev = 'think') {
     switch (phase) {
@@ -73,11 +68,9 @@ export function stageOf(phase, prev = 'think') {
 }
 
 /**
- * The timed call a frame ANNOUNCES, or null. The route sends "starting X"
- * before it makes the call, so without this the frame's snapshot would have no
- * call in flight — its floor would equal its estimate, and the client's
- * countdown (which may not go under the floor) would stand still for the whole
- * of the call it is waiting on.
+ * The timed call a frame ANNOUNCES, or null. The route announces before
+ * calling; without this the snapshot has no call in flight, the floor equals
+ * the estimate, and the client's countdown stands still for the whole call.
  */
 export function callAnnouncedBy(frame) {
     switch (frame?.phase) {
@@ -211,9 +204,10 @@ export function createCreationTracker({ seeds = {}, curate = true } = {}) {
         },
         /** Drop the current call without timing it (an abort, a failure). */
         abandon() { current = null; },
-        /** Start the stage clocks over (the time spent waiting for a slot is
-         *  kept): a short course whose answer was unusable goes on in phases,
-         *  and its stages must not keep the failed attempt's times. */
+        /**
+         * Start the stage clocks over, keeping the queue wait: a short course
+         * that fell back to phases must not keep the failed attempt's times.
+         */
         restartStages() {
             for (const key of Object.keys(stageTimes)) if (key !== 'queued') delete stageTimes[key];
             stage = null;

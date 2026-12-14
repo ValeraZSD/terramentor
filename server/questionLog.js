@@ -1,26 +1,13 @@
-// server/questionLog.js — which of a topic's saved questions have been asked,
-// and which to ask next.
-//
-// Three surfaces read a topic's bank — the feed, the mastery check and the
-// practice quiz — and without one memory between them each reads it its own
-// way: the head of the newest row forever, a shuffle of the whole bank with no
-// record of the last draw, or the entire row in one sitting (112 questions on
-// a real imported topic). All three draw through one rule here and write to
-// one log, so a bank of sixty is a resource the learner works through, never
-// a lottery and never a marathon.
-//
-// The rule: NEVER-ASKED first, then LEAST-RECENTLY asked, random within a
-// tier. A question answered wrong is not moved up — the estimate that decides
-// whether a topic is proven is BKT's, and a bank that re-asked misses would be
-// a second scheduler quietly disagreeing with it.
-//
-// Two readers weigh right and wrong, and neither decides whether a topic is
-// proven: a RECALL (`recallOrder`) picks which question best asks whether a
-// fading one stuck, and `shakyQuestions` lists the ones missed lately for the
-// learner to look at (a pointer, not a draw).
-//
-// Ghost (review) questions embedded in a saved practice quiz belong to OTHER
-// topics and are never drawn here.
+// Which of a topic's saved questions have been asked, and which to ask next.
+// The feed, the mastery check and the practice quiz all draw through one rule
+// here and write to one log.
+// The rule: NEVER-ASKED first, then LEAST-RECENTLY asked, random within a tier.
+// A wrong answer does not move a question up: BKT decides whether a topic is
+// proven, and a bank that re-asked misses would be a second scheduler.
+// `recallOrder` picks the question that best tests whether a fading topic
+// stuck; `shakyQuestions` lists recent misses as a pointer, not a draw.
+// Ghost (review) questions in a saved practice quiz belong to other topics and
+// are never drawn here.
 
 import db from './database.js';
 import { NOW_ISO } from './database.js';
@@ -36,9 +23,8 @@ export const MAX_CHECK_SIZE = 30;
 export const PRACTICE_SESSION_SIZE = 15;
 
 /**
- * The size a mastery check draws, from the setting — bounded, because a check
- * of two questions cannot be a binomial observation worth writing and a check
- * of sixty is the sitting this module exists to end.
+ * The size a mastery check draws, from the setting. Bounded: too few is not a
+ * worthwhile observation, too many is a marathon.
  */
 export function masteryCheckSize(readSetting) {
     const n = Number.parseInt(readSetting('mastery_check_size', String(DEFAULT_CHECK_SIZE)), 10);
@@ -49,11 +35,9 @@ export function masteryCheckSize(readSetting) {
 const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 /**
- * A question this module may hand out: the topic's own (never a ghost), and
- * gradeable. A stored key the grader cannot read is skipped rather than served,
- * so it is never marked wrong against a correct answer and never counted in a
- * score's total. `index` stays the storage position, so the ask-record is
- * unaffected by what was skipped.
+ * The topic's own (never a ghost), gradeable questions. One with a key the
+ * grader cannot read is skipped, so it is never marked wrong or counted in a
+ * total. `index` stays the storage position.
  */
 const servable = (q) => !!q && typeof q === 'object' && !q.isGhost && hasUsableKey(q);
 
@@ -111,11 +95,9 @@ export function bankOfQuiz(quizId) {
 }
 
 /**
- * Who a bank entry IS, for the ask-record: its uuid (stamped by database.js on
- * every question a topic owns), falling back to its position only for a row
- * that has none. A position is not an identity — the answer check deletes
- * vetoed questions from a bank, which moved "asked" onto the next question
- * along — so the log is read and written by uuid.
+ * Who a bank entry is, for the ask-record: its uuid, falling back to position
+ * only for a row without one. A position is not an identity: the answer check
+ * deletes vetoed questions, shifting positions.
  */
 const askKey = (b) => b.question?.uuid || `${b.quizId}:${b.index}`;
 const LOG_KEY = `COALESCE(question_uuid, quiz_id || ':' || question_index)`;
@@ -155,23 +137,16 @@ export function orderForAsking(bank, { exclude = null } = {}) {
 }
 
 /**
- * A DRAW asks for proof, so it never hands out a question a verifier was asked
- * about and could not confirm (server/questionTrust.js): every surface that
- * draws — the mastery check, a practice sitting, the feed's bank questions —
- * writes evidence from the answers. Such a question is still in the bank and
- * still counted by `bankOf`; it is only held back from the draw until the
- * background chain confirms it, and a draw that had to skip one tells the
- * listeners (feedGen subscribes, and asks again soon — never here, on the
- * request path). `bankSize` is what a draw could ask; `unverified` is what it
+ * A draw asks for proof, so it never hands out a question a verifier could not
+ * confirm (questionTrust.js). Such a question stays in the bank and in
+ * `bankOf`; it is held back until the background chain confirms it, and a draw
+ * that skipped one tells the listeners (feedGen subscribes), never on the
+ * request path. `bankSize` is what a draw could ask; `unverified` is what it
  * held back.
- *
- * One draw is not asking for proof: a PRACTICE sitting from a saved quiz
- * (`practice: true`). A sitting of fifteen or fewer is the whole row, stamped
- * questions included, marked on screen and left out of the evidence
- * (`provenSitting`); a sampled sitting from a bigger row treats them the same
- * way. Held back instead, a row whose bank is all stamped would have an empty
- * sitting and nothing for the page to show. `unverified` then counts the
- * stamped questions the sitting MAY ask.
+ * A practice sitting (`practice: true`) is the exception: stamped questions
+ * stay in, marked on screen and left out of the evidence (`provenSitting`),
+ * since holding them back could leave an empty sitting. `unverified` then
+ * counts the stamped questions the sitting may ask.
  */
 const unverifiedListeners = new Set();
 
@@ -195,10 +170,8 @@ function proofDraw(nodeId, bank, size, { practice = false, ...opts } = {}) {
 
 /**
  * The lesson part a bank question waits for: after part i the feed asks only
- * questions whose part is ≤ i. The map is the plan's `bankParts.map`
- * (uuid → part, written by feedGen's `bank-map` step); a question it does not
- * name — no map yet, a failed map, a question added since — waits for the LAST
- * part, when the whole topic has been taught.
+ * questions with part ≤ i. Looked up in the plan's `bankParts.map` (uuid →
+ * part); an unnamed question waits for the last part.
  */
 export function bankPartLookup(planMeta, partCount) {
     const map = planMeta?.bankParts?.map;
@@ -214,12 +187,10 @@ export function drawFromNode(nodeId, size, opts = {}) {
 }
 
 /**
- * Draw a topic's MASTERY CHECK: its own bank, or for a topic that compares
- * others (comparisonTopics.js) the mixed practice: its own bank and every
- * compared topic's, each in the draw's order, taken in turn. `bankSize` and
- * `unverified` count every bank drawn from. A comparison topic with no bank of
- * its own draws only that (nothing), so its check writes the comparison
- * questions first rather than passing on the compared topics' alone.
+ * Draw a topic's mastery check: its own bank, or for a comparison topic
+ * (comparisonTopics.js) its own bank plus each compared topic's, interleaved.
+ * Counts cover every bank drawn from. A comparison topic with no bank of its
+ * own draws nothing, so its check writes comparison questions first.
  */
 export function drawForCheck(nodeId, size, opts = {}) {
     const ids = checkNodeIds(nodeId);
@@ -240,40 +211,23 @@ export function drawFromQuiz(quizId, size, opts = {}) {
 }
 
 /**
- * A fading topic's questions in the order a RECALL asks them, by difficulty.
- *
- * A recall asks whether what was learned here stuck, so the question is chosen
- * from this log's record of every answer to it, on every surface:
- *   1. the questions the learner has got right before, hardest first (the
- *      larger share of its graded answers missed): still answering the hardest
- *      thing once known is the strongest sign the topic stuck;
- *   2. then the questions with no graded answer yet, the format a guess cannot
- *      pass first (`GUESS_BY_FORMAT`): a recall answer is written as evidence,
- *      and a lucky true/false says little;
- *   3. then the questions only ever missed: never got right, they say nothing
- *      about forgetting.
- * Before all three: a question missed on a look back or a mock while its topic
- * slips (fading.js SLIPPED_TOPIC: an earlier learner day, at most four weeks,
- * nothing on the topic right since), so the recall card that says it comes from the look back asks
- * the question the learner missed there.
- * Within a tier and the same share of misses, the format a guess cannot pass
- * first in EVERY tier (a correct calculation known twice says more than a
- * correct true/false known twice), then the least recently asked, then
- * storage order, so the pick is the same on every read (no lottery). The question the topic's
- * previous recall asked goes last, so two reviews in a row never repeat one.
- *
- * Only what a draw could hand out: the topic's own questions with a usable key
- * (`bankOf`), and never one a verifier has not confirmed, since its answer
- * would record nothing. Returns `{ quizId, index, question }` entries.
+ * A fading topic's questions in the order a recall asks them, from this log's record of every
+ * answer on every surface:
+ * 1. questions answered right before, hardest first (larger share of misses);
+ * 2. questions with no graded answer yet, the format a guess cannot pass first (`GUESS_BY_FORMAT`);
+ * 3. questions only ever missed.
+ * A question missed on a look back or mock while its topic slips (fading.js SLIPPED_TOPIC) goes
+ * before all three. Ties break by the harder format, then least recently asked, then storage order,
+ * so the pick is stable. The previous recall's question goes last.
+ * Only confirmed, usable questions from `bankOf`. Returns `{ quizId, index, question }` entries.
  */
 export function recallOrder(nodeId, now = new Date()) {
     const bank = bankOf(nodeId).filter(b => !isUnverified(b.question));
     if (!bank.length) return [];
     const quizIds = [...new Set(bank.map(b => b.quizId))];
     const marks = quizIds.map(() => '?').join(',');
-    // A copy of one of these questions answered inside another topic's
-    // practice quiz is logged under THAT quiz, by the uuid the copy keeps:
-    // the same question answered, so it counts here too.
+    // A copy answered in another topic's practice quiz is logged under that
+    // quiz with the same uuid, so it counts here too.
     const uuids = [...new Set(bank.map(b => b.question.uuid).filter(u => typeof u === 'string' && u))];
     const byUuid = uuids.length ? ` OR question_uuid IN (${uuids.map(() => '?').join(',')})` : '';
     // A slip is the slip rule's (fading.js SLIPPED_TOPIC): a mock miss on an
@@ -300,9 +254,8 @@ export function recallOrder(nodeId, now = new Date()) {
         const r = record.get(askKey(b));
         const hits = r?.hits || 0;
         const misses = r?.misses || 0;
-        // Missed on a look back or a mock, and nothing on the topic answered
-        // right since (from a minute after, as SLIPPED_TOPIC counts): the
-        // question the slip is about, asked first.
+        // Missed on a look back or mock, no right answer on the topic since (a
+        // minute after, as SLIPPED_TOPIC counts): asked first.
         const slipped = !!r?.mockMissPlus && !(topicHit > r.mockMissPlus);
         return {
             b, position, slipped,
@@ -328,24 +281,16 @@ export function recallOrder(nodeId, now = new Date()) {
 export const SHAKY_MISSES = 2;
 
 /**
- * A topic's STILL SHAKY questions: its own, confirmed questions whose newest
- * graded answers, on any surface, are SHAKY_MISSES or more misses in a row.
- * A right answer ends the run; an ask with no grade (a whole-row sitting that
- * named no result) is skipped, not counted either way.
- *
- * A pointer for the learner, never evidence: the estimate is BKT's, and this
- * list changes nothing it reads (see the draw's rule at the top). Only what
- * the bank still holds and no verifier holds back (no `unverified` stamp): a
- * question reported out is gone, and a miss of one whose key nobody confirmed
- * says nothing about the learner. Once a verifier confirms it, only the
- * answers from then on count (`verifiedAt`, as in questionTrust.js).
- *
- * A copy answered in another topic's practice quiz counts by the uuid it
- * keeps, as in `recallOrder`, but only from this course: a second import of
- * the same course carries the same uuids, and its answers are another
- * course's.
- *
- * Returns `{ uuid, stem, misses, last }`, most misses first, then the newest.
+ * A topic's still-shaky questions: its own confirmed questions whose newest
+ * graded answers, on any surface, are SHAKY_MISSES or more misses in a row. A
+ * right answer ends the run; an ungraded ask is skipped.
+ * A pointer for the learner, never evidence: it changes nothing BKT reads. Only
+ * questions the bank still holds and no verifier holds back; after a
+ * confirmation only answers from `verifiedAt` on count.
+ * A copy answered in another topic's practice quiz counts by uuid as in
+ * `recallOrder`, but only from this course: a second import carries the same
+ * uuids.
+ * Returns `{ uuid, stem, misses, last }`, most misses first, then newest.
  */
 export function shakyQuestions(nodeId) {
     const bank = bankOf(nodeId).filter(b => !isUnverified(b.question));
@@ -353,9 +298,8 @@ export function shakyQuestions(nodeId) {
     const quizIds = [...new Set(bank.map(b => b.quizId))];
     const uuids = [...new Set(bank.map(b => b.question.uuid).filter(u => typeof u === 'string' && u))];
     const byUuid = uuids.length ? ` OR question_uuid IN (${uuids.map(() => '?').join(',')})` : '';
-    // Newest first, so a question's run of misses is read from its head. A row
-    // whose quiz sits in another course is that course's answer; one whose
-    // quiz was deleted since still counts.
+    // Newest first. Rows from another course's quiz are excluded; rows of a
+    // deleted quiz still count.
     const graded = db.prepare(`
         SELECT ${LOG_KEY} AS k, correct, asked_at AS at
         FROM question_log
@@ -405,16 +349,12 @@ const insertStmt = () => db.prepare(`
 `);
 
 /**
- * Record that questions were asked. `entries` carry
- * `{quizId, index, uuid?, stem?, correct?}`; anything that does not name a
- * question a real quiz row still holds is ignored — a client cannot log a
- * question that does not exist. `surface` is where it was asked
- * (`feed` | `recall` | `mastery_check` | `quiz`), kept for the record; only the
- * recall pick reads it, to never ask a topic's previous recall question next.
- *
- * The question is found by its uuid when the entry sends one, and only
- * otherwise at its position (`locateAsked`): a veto in the background splices
- * the bank, and the position the client drew moves onto the next question.
+ * Record that questions were asked. `entries` carry `{quizId, index, uuid?,
+ * stem?, correct?}`; one that does not name a question a real quiz row holds is
+ * ignored. `surface` is `feed` | `recall` | `mastery_check` | `quiz`; only the
+ * recall pick reads it.
+ * Found by uuid when sent, else by position (`locateAsked`): a background veto
+ * splices the bank and moves positions.
  */
 export function logAsked(entries, surface) {
     if (!Array.isArray(entries) || !entries.length) return 0;

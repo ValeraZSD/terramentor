@@ -1,31 +1,18 @@
 // server/activityLog.js — the local record of what the app did.
 //
-// Every model call, background job and migration is also narrated to the
-// console, which is a terminal nobody has open. Without a record, the only way
-// to answer "what happened before it broke" is to make it happen again — which,
-// for the two things worth diagnosing (an intermittent stall, a model that
-// started refusing), cannot be done on demand.
+// Model calls, background jobs and migrations are appended as rows; Settings → Library &
+// about shows the tail and offers the file.
 //
-// So the same events are appended here as rows, and Settings → Library & about shows the
-// tail of them and offers the file. Three uses, in the order they matter:
-// looking at what just happened, handing a developer a file that says what the
-// app did rather than what the reporter remembers, and giving a coding agent
-// something to read.
+// No learner content, ever (see the table comment in database.js). Writers pass an area,
+// a verb, an optional duration and a short technical `detail`; ids travel as ids.
+// `sanitizeDetail` is the backstop, not the policy.
 //
-// **No learner content, ever** — see the table comment in database.js. Every
-// writer here passes an area, a verb, an optional duration and a short
-// technical `detail`; ids travel as ids. `sanitizeDetail` is the backstop, not
-// the policy: the policy is that call sites do not have the content to give.
-//
-// Writing is synchronous (better-sqlite3) and wrapped so a logging failure can
-// never take down the thing being logged: a log that can break the app is worse
-// than no log. Retention is a row cap, trimmed amortised — the table is a
-// ring buffer, not an archive, because an unbounded log on a local disk is a
-// bug that shows up months later as a database nobody can back up.
+// Writing is synchronous and wrapped so a logging failure never takes down what is being
+// logged. Retention is a row cap, trimmed amortised: the table is a ring buffer, not an
+// archive.
 
 import db from './database.js';
 
-/** Rows kept. At ~120 bytes a row this is a couple of megabytes at the cap. */
 export const MAX_ROWS = Number(process.env.ACTIVITY_LOG_MAX) || 20000;
 
 /** Trim every N inserts rather than on each one: a DELETE with a subquery per
@@ -62,12 +49,9 @@ export function activityLogEnabled() {
 }
 
 /**
- * Last-line defence for `detail`: one line, bounded, no control bytes.
- *
- * It cannot tell a topic title from a model id, and is not trying to — the
- * guarantee comes from the call sites. What it does stop is a multi-kilobyte
- * provider error or a stack trace turning one row into the size of the rest of
- * the table, and a stray newline making the exported file unparseable per line.
+ * Last-line defence for `detail`: one line, bounded, no control bytes. It cannot
+ * tell a title from a model id; the guarantee comes from the call sites. It
+ * stops huge error bodies and stray newlines breaking the per-line export.
  */
 export function sanitizeDetail(value) {
     if (value == null) return null;
@@ -122,12 +106,9 @@ export function logActivity(e) {
 
 /**
  * One row when a saved key changes: `key.added`, `key.replaced` or
- * `key.removed`. The two values are compared here and go no further; the row
- * carries only the verb and the caller's `detail`, which names WHICH key from a
- * closed set (`connection=3 kind=openrouter`, `search=brave`) and never any
- * part of it. Nothing is written when the key did not change. The callers are
- * a connection's key (aiConnections.js) and a search key (searchBackends.js);
- * the app's own access key and a ChatGPT sign-in are not logged here.
+ * `key.removed`. The values are compared here and go no further; `detail` names
+ * WHICH key from a closed set (`connection=3 kind=openrouter`, `search=brave`),
+ * never any part of it. Nothing is written when the key did not change.
  *
  * @param {{ before: string, after: string, detail: string }} change
  */
@@ -150,10 +131,9 @@ export function trimActivityLog() {
 /**
  * The tail, newest first, for the panel.
  *
- * `project_id` is resolved to a name HERE, on the way to the screen, and never
- * stored — the reader is looking at their own machine, the file they might send
- * is not. A project that has since been deleted resolves to nothing, which is
- * itself the answer to "what happened to it".
+ * `project_id` is resolved to a name here, on the way to the screen, and never
+ * stored: the file a user might send must not carry it. A deleted project
+ * resolves to nothing.
  */
 export function readActivity({ limit = 50, level = null, area = null, before = null } = {}) {
     const where = [];
@@ -186,7 +166,6 @@ export function readActivity({ limit = 50, level = null, area = null, before = n
     }));
 }
 
-/** How many rows there are, and how far back they go. */
 export function activityStats() {
     try {
         const row = db.prepare(`
@@ -208,15 +187,10 @@ export function activityStats() {
 }
 
 /**
- * The whole log as text, oldest first, one event per line.
- *
- * Plain text rather than JSON because of who reads it: a person scanning for
- * the minute something went wrong, and a coding agent being handed the file in
- * a prompt. Both do better with `12:04:11 warn  ai  ai.request  …` than with
- * 20,000 objects. The columns are fixed-width so a diff of two runs lines up.
- *
- * Streamed in pages: the export of a full table must not build a 20k-element
- * string array in memory on a machine that is already the constraint.
+ * The whole log as text, oldest first, one event per line. Plain text, not
+ * JSON, because people and coding agents read it; columns are fixed-width so
+ * diffs line up. Streamed in pages so a full table is not built into one array
+ * in memory.
  */
 export function* streamActivityLog({ pageSize = 1000, now = Date.now(), preamble = [] } = {}) {
     const stats = activityStats();

@@ -1,16 +1,13 @@
 /**
  * Authoring one topic's study material — quizzes and flashcards.
  *
- * Lifted out of index.js so the per-node endpoints and the BULK generator
- * (server/bulkGen.js) run the *same* code: a quiz made for twenty topics at
- * once must be indistinguishable from the one the mastery check makes for one, or
- * "generate for the whole phase" quietly becomes a second-class path with its
- * own bugs. Prompt building, parsing, the honesty filters and the DB write all
- * live here; the callers only decide when to run them and who watches.
+ * The per-node endpoints and the bulk generator (server/bulkGen.js) run this same
+ * code, so a bulk quiz is indistinguishable from the one the mastery check makes.
+ * Prompt building, parsing, the honesty filters and the DB write live here;
+ * callers decide when to run them.
  *
- * Nothing here talks to Express, and nothing here decides scheduling policy —
- * `decayDays` is passed in (the setting is read at the edge) so this module
- * stays a pure authoring library.
+ * Nothing here talks to Express or decides scheduling policy: `decayDays` is
+ * passed in.
  */
 import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
@@ -34,20 +31,11 @@ import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms, 
 const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 /**
- * What a saved bank is CALLED in the library.
+ * What a saved bank is called in the library: its topic's title (as an imported
+ * course's banks are), or 'Mastery check' when the node is gone.
  *
- * Never a word plus the day it was made: "Quiz" is not this app's word for a
- * node's saved questions (they are its mastery check bank, and the Tests tab
- * lists them), a bare `toLocaleDateString()` follows the OPERATING SYSTEM's
- * regional settings rather than the interface language and, unlike a rendered
- * date, a title is STORED, so one machine's format would be frozen into the
- * library for good. And a date names nothing: banks that differ only by the
- * day cannot be told apart on the screen.
- *
- * An imported course already titles each bank after the topic it belongs to, so
- * generated banks now read the same way and the two paths are indistinguishable
- * on the screen. The fallback keeps a title on a node that has since been
- * deleted, in English like every other server-written string.
+ * Never a word plus the date: a stored title would freeze one machine's date
+ * format into the library, and a date names nothing.
  */
 export function bankTitle(nodeId) {
     try {
@@ -251,14 +239,11 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
     // for it by name. Locally graded formats are always welcome.
     const allow = (format, id) => format.grading === 'local' || id === questionType;
 
-    // Normalize, and DROP any question we can't grade honestly. Fabricating
-    // placeholder options, or silently declaring option A the answer whenever
-    // correct_answer doesn't string-match an option, would poison the mastery
-    // gate with wrong keys. The format registry tolerant-matches
-    // the intended answer to a real option and shuffles the options (local
-    // models put the key first far too often; every grader matches by string
-    // VALUE, so reordering cannot desync the key); if no key can be identified
-    // it returns null and the question is discarded.
+    // Normalize, and drop any question that cannot be graded honestly: no
+    // placeholder options, no guessed key. The format registry matches the
+    // intended answer to a real option and shuffles the options (every grader
+    // matches by string value). With no key it returns null and the question is
+    // discarded.
     let gateDropped = false;
     questions = questions.reduce((acc, raw) => {
         if (!raw || typeof raw !== 'object') return acc;
@@ -270,13 +255,10 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
         // survive beside the honest ones and be trusted by the verifier.
         const q = { question: raw.question, type: raw.type, ...shaped };
 
-        // The same mechanical gate the feed applies, on the path that matters
-        // MORE: this quiz can be a mastery check. It catches two options that are
-        // the same value written two ways ($1.5$ vs $\frac{3}{2}$), an empty
-        // explanation (a wrong answer that teaches nothing), and a true/false
-        // phrased as a question. Cheap, deterministic, no model call — and a
-        // dropped question is always better than an unanswerable one, because
-        // the count is a request and the honesty is not.
+        // The feed's mechanical gate, here because this quiz can be a mastery
+        // check: it catches duplicate options written two ways, an empty
+        // explanation and a true/false phrased as a question. Deterministic, no
+        // model call; a dropped question beats an unanswerable one.
         const defects = questionDefects(q, nodeId);
         if (defects.length) {
             console.warn(`[Quiz] Dropped a question for node ${nodeId}: ${defects.join('; ')}`);
@@ -291,10 +273,9 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
         throw turnedDown(new KeyedError('The model did not return any gradeable questions. Try again or lower the question count.'), gateDropped ? 'vetoed' : 'unusableReply');
     }
 
-    // "Remember" loop: interleave a couple of ghost questions drawn from
-    // previously-mastered topics whose mastery is now decaying. This turns an
-    // ordinary practice quiz into a mini cumulative exam. Opt-in (off for the
-    // mastery check gate, which must stay a pure assessment of its own node).
+    // Interleave a couple of ghost questions from previously-mastered topics
+    // whose mastery is decaying. Opt-in: off for the mastery check gate, which
+    // must assess its own node only.
     if (includeGhosts) {
         try {
             const nodeRow = db.prepare('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
@@ -321,16 +302,12 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
         }
     }
 
-    // Stored PENDING (server/questionTrust.js): no verifier has seen these yet,
-    // so until `vetQuiz` confirms each one it is practice, never proof — the
-    // draws do not hand it out and an answer to it writes no evidence. Stored
-    // plain, a check drawn while the vetting runs (minutes on a local model)
-    // would count every question, and a vetting cancelled from the task dock
-    // would leave the whole row counting for good with nothing ever asking
-    // about it again. The wait keeps the
-    // background chain off questions `vetQuiz` is asking about right now; after
-    // an abort it is how soon the chain takes them over. A ghost is a copy of a
-    // question checked in its own bank (a stamped one was skipped above).
+    // Stored PENDING (server/questionTrust.js): until `vetQuiz` confirms a
+    // question it is practice, never proof, so draws skip it and an answer
+    // writes no evidence. The wait keeps the background chain off questions
+    // `vetQuiz` is asking about now; after an abort it sets how soon the chain
+    // takes them over. A ghost is a copy of a question checked in its own bank
+    // (a stamped one was skipped above).
     const stored = questions.map(q => (q.isGhost ? q : markPending(q, { delayMs: REVERIFY_BASE_WAIT_MS })));
     const result = db.prepare('INSERT INTO quizzes (node_id, title, questions, generated_by, origin) VALUES (?, ?, ?, ?, ?)')
         .run(nodeId, bankTitle(nodeId), JSON.stringify(stored), aiProvenance({ job: 'questions' }), fromLessons ? 'lesson' : null);
@@ -344,28 +321,15 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
 
 /**
  * Second opinion on a saved quiz: solve every question cold and delete the ones
- * that do not survive it.
+ * that do not survive.
  *
- * Why this exists at all, given the feed has had it for months: the feed ran the
- * verifier on questions that CANNOT trip the gate's raw-assessment clause, while
- * this path — the mastery check, the one assessment that decides whether a topic
- * counts as proven — had only the mechanical checks. The stakes and the gates
- * were the wrong way round.
+ * The mastery check decides whether a topic counts as proven, so it gets the
+ * verifier, not only the mechanical checks. It targets UNDER-DETERMINED stems (two
+ * options both defensible) that a prompt rule cannot prevent.
  *
- * The defect it is here for is not a wrong key, it is an UNDER-DETERMINED stem:
- * "you hear 5 beats against a 520 Hz reference, what is your frequency?" is
- * answered equally by 515 and 525, and a mastery check can offer both as options
- * with 525 keyed. `OPTION_RULES` already forbids exactly this ("never ship a
- * question with two defensible answers") and a model can write it anyway — which
- * is the whole argument for a gate over a prompt. The verifier calls such a stem
- * broken and passes a control with the stem closed ("their instrument is
- * sharp").
- *
- * A vetoed question is DELETED rather than repaired, because repair means another
- * authoring call and this is already the slow path — `tools/quiz-audit.mjs` does
- * the repair offline, where time is free. Ghost questions are left alone: they
- * belong to another topic and were vetted (or not) when that topic authored them,
- * and re-verifying them would double the cost of every practice quiz.
+ * A vetoed question is deleted, not repaired: repair is another authoring call,
+ * and `tools/quiz-audit.mjs` repairs offline. Ghost questions are left alone:
+ * their own topic vetted them.
  */
 const VERIFY_CONCURRENCY = 2;
 
@@ -492,27 +456,23 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
 
 /**
  * Persist generated flashcards. A card the COURSE already teaches is skipped
- * rather than inserted (`courseCardKeys`: the front or the term of any card in
- * the course, its back too in a course that teaches a language, and a lesson
- * card the learner removed): bulk generation is meant
- * to be re-runnable ("fill in whatever is missing"), two lessons gloss the same
- * word, and a second card for one word doubles its reviews for nothing.
+ * (`courseCardKeys`: the front or term of any card in the course, its back too in
+ * a language course, and a lesson card the learner removed). Bulk generation is
+ * re-runnable, and a second card for one word doubles its reviews for nothing.
  *
- * Every card is CHECKED first (`checkItemKeys`, the drill's cold check): the
- * verifier gets the fronts and the pool of backs, never the pairing, and a
- * card whose back it does not reproduce is not saved. One card alone (a
- * reported card written again) is checked cold, since a pool of one is its
- * back. A card is reviewed for months on a schedule built to make it stick, so a
- * wrong back is the most durable mistake the app can teach. A checker that
- * cannot be asked keeps the cards — a card is practice, never proof
- * (cardEvidence.js keeps it out of the gate) — and says so in the log.
+ * Every card is CHECKED first (`checkItemKeys`): the verifier gets the fronts and
+ * the pool of backs, never the pairing, and a card whose back it does not
+ * reproduce is not saved. One card alone (a reported card rewritten) is checked
+ * cold. A wrong back is the most durable mistake the app can teach. A checker
+ * that cannot be asked keeps the cards (practice, never proof: cardEvidence.js)
+ * and says so in the log.
  *
- * `fromLesson`: written from the topic's lesson (`origin = 'lesson'`, its
- * `term` and the lesson's sentence kept), at most `max` of them; a reply whose
- * every card the course already has is a lesson with nothing new to teach,
- * not a failure. `capped`: written ahead by the feed, so the topic's room
- * (`lessonCardRoom`) holds too, read again as the cards are saved.
- * `replacing`: one card a learner reported is being rewritten.
+ * `fromLesson`: written from the topic's lesson (`origin = 'lesson'`, its `term`
+ * and the lesson's sentence kept), at most `max`; a reply whose every card the
+ * course already has is a lesson with nothing new, not a failure. `capped`:
+ * written ahead by the feed, so the topic's room (`lessonCardRoom`) holds too,
+ * read again as the cards are saved. `replacing`: one reported card is being
+ * rewritten.
  */
 export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = null, fromLesson = false, max = Infinity, capped = false, replacing = false } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
@@ -622,27 +582,19 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
 }
 
 /**
- * The two kinds of study material a topic needs at the END of its stream, and
- * the one call that writes either of them.
+ * The two kinds of study material a topic needs at the END of its stream, and the one call
+ * that writes either.
  *
- * Three callers now ask for exactly this: the bulk dialog ("generate for the
- * whole phase"), the feed's own look-ahead (feedGen, so the material is already
- * there when the learner arrives), and — for the mastery check — the gate
- * itself when it opens and finds nothing. They must stay indistinguishable: a
- * bank written an hour early by the background chain has to be the same bank,
- * vetted the same way, as one the learner waited 24 seconds for. Two copies of
- * these twelve lines is how "generated ahead of time" quietly becomes the
- * unchecked path.
+ * The bulk dialog, the feed's look-ahead and the mastery gate all come through here, so a
+ * bank written early is the same bank, vetted the same way, as one the learner waited for.
  *
- * `includeGhosts` is not a parameter: material made before the learner reaches
- * the topic must never carry ghost questions, because a decaying-topic question
- * chosen now is not the "what is decaying right now" signal the Remember loop
- * reads. The one caller that wants ghosts (the per-node practice quiz) goes
- * through finalizeQuiz directly.
+ * `includeGhosts` is not a parameter: material made before the learner reaches the topic
+ * must not carry ghost questions, since the Remember loop reads what is decaying right now.
+ * The per-node practice quiz goes through finalizeQuiz directly.
  *
- * `priorFault`: what was wrong with the version this replaces (a learner's
- * report, server/itemReports.js), put LAST in the prompt as the generators'
- * `priorFault` convention does. The output still goes through the same gates.
+ * `priorFault`: what was wrong with the version this replaces (a learner's report,
+ * server/itemReports.js), put LAST in the prompt as the generators' `priorFault` convention
+ * does.
  *
  * @param {number} nodeId
  * @param {'mastery_check'|'flashcards'} kind
