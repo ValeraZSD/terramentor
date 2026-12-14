@@ -924,9 +924,9 @@ if (ready) {
         return JSON.stringify(v);
     } });
     const blurR = c6of(await mc.runModelChecks(ONE, freeOne, { builderModel: BUILDER, chain: TWO, callers: blurCr, render, make, vision }));
-    check('a level the writer\'s family never reads back as itself, in many tries, fails (cross-confirmed) though the total kept is over the bar',
-        blurR?.passed === false && codes(blurR)[0] === 'cross-confirmed' && /level 1 of/.test(blurR.findings[0].message) && blurR.stats.crossConfirmed.kept >= MODEL_CHECK.scores,
-        short({ f: blurR?.findings, cc: blurR?.stats?.crossConfirmed }));
+    const lv1 = blurR?.stats?.crossConfirmed?.byLevel?.[crit0.name]?.[1];
+    check('the report says, per level, how many cross answers the writer\'s family read back: a level it never read is shown as 0 of its tries',
+        /^0\/\d+$/.test(lv1 ?? '') && Number(lv1.split('/')[1]) >= 6 && blurR.stats.crossConfirmed.kept >= MODEL_CHECK.scores, short({ lv1, f: codes(blurR) }));
 
     // A report made under earlier rules is checked again, never reused.
     const first = await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: callersWith({ grade: honest() }), render, make, vision });

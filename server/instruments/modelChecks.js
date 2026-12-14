@@ -88,9 +88,6 @@ export const MODEL_CHECK = Object.freeze({
     // back (it read about three in four on a good rubric): fewer criteria get
     // more answers, so `scores` confirmed levels stay within reach.
     crossConfirmShare: 0.6,
-    // A level written to this many times and never read back as itself
-    // cannot be told apart from its neighbours.
-    crossLevelTries: 6,
     // Bumped when checks 5 and 6 change what they ask: an earlier report is
     // not reused under new rules.
     rules: 2,
@@ -640,9 +637,10 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         if (unread('second', awayCross)) return { findings, stats };
         const confirmed = cross.map((x, i) => Object.fromEntries(criteria.filter((c) => awayCross[i][c.name] === x.levels[c.name]).map((c) => [c.name, x.levels[c.name]])));
         const kept = confirmed.reduce((s, l) => s + Object.keys(l).length, 0);
-        // Per level: a rubric whose middle levels blur could still pass on
-        // its ends alone, so every level written to often enough must be
-        // read back as itself at least once.
+        // Per level, reported only: a level the writer missed in one run is
+        // often its batch's slip (one call writes every answer). On a good
+        // rubric one level went 0 of 7 in one run and 7, 3 and 2 of 7 in three
+        // others (trial, 14 Dec 2026), so a level read back never is no finding.
         const byLevel = criteria.map((c) => c.levels.map((_, lv) => ({
             asked: cross.filter((x) => x.levels[c.name] === lv).length,
             kept: confirmed.filter((l) => l[c.name] === lv).length,
@@ -650,11 +648,6 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         stats.crossConfirmed = { kept, of: cross.length * C, byLevel: Object.fromEntries(criteria.map((c, k) => [c.name, byLevel[k].map((b) => `${b.kept}/${b.asked}`)])) };
         if (kept < MODEL_CHECK.scores) {
             findings.push(finding('cross-confirmed', `Of the ${cross.length * C} criterion levels the second family wrote its cross anchors to, its own grader read ${kept} back as asked; calibration needs ${MODEL_CHECK.scores}. The levels do not tell answers apart clearly enough to write an answer to them.`));
-            return { findings, stats };
-        }
-        const blurred = criteria.flatMap((c, k) => byLevel[k].map((b, lv) => ({ c, lv, ...b })).filter((b) => b.asked >= MODEL_CHECK.crossLevelTries && b.kept === 0));
-        if (blurred.length) {
-            findings.push(...blurred.slice(0, 3).map((b) => finding('cross-confirmed', `The second family wrote ${b.asked} answers to level ${b.lv} of "${b.c.name}" and its own grader read none of them back at that level: the level cannot be told apart from its neighbours.`)));
             return { findings, stats };
         }
         homeCross = await gradeAll(home, cross);
