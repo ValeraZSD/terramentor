@@ -65,10 +65,13 @@ function linesAt(rev, path) {
  */
 function gateChanges(base, head) {
     const mergeBase = git('merge-base', base, head).trim();
-    const raw = git('diff', '--numstat', '-z', '-M', mergeBase, head);
+    // Attributes come from the base: a `-diff` the change itself adds for a gate
+    // file would otherwise turn its lines into an uncounted binary entry.
+    const attrs = `--attr-source=${mergeBase}`;
+    const raw = git(attrs, 'diff', '--numstat', '-z', '-M', mergeBase, head);
     const status = new Map();
     {
-        const parts = git('diff', '--name-status', '-z', '-M', mergeBase, head).split('\0');
+        const parts = git(attrs, 'diff', '--name-status', '-z', '-M', mergeBase, head).split('\0');
         for (let i = 0; i < parts.length - 1;) {
             const code = parts[i++];
             if (/^[RC]/.test(code)) { const from = parts[i++], to = parts[i++]; status.set(to, { code: code[0], from }); }
@@ -108,13 +111,18 @@ function gateChanges(base, head) {
 
 const signed = (n) => (n > 0 ? `+${n}` : String(n));
 /**
- * A path as inline code in the summary. Control characters show as escapes (a
- * newline would start a line of its own, and a stdout line that starts with
- * `::` is a workflow command); `|` is escaped for the table.
+ * A path as inline code in the summary. Control characters and backslashes
+ * show as escapes (a newline would start a line of its own, a stdout line that
+ * starts with `::` is a workflow command, and a backslash before `|` would undo
+ * its escape); `|` is escaped for the table. A code span ends at a backtick run
+ * as long as its delimiter, so a name with backticks gets a longer one.
  */
 const code = (p) => {
-    const s = p.replace(/[\u0000-\u001f\u007f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`).replace(/\|/g, '\\|');
-    return s.includes('`') ? `\`\` ${s} \`\`` : `\`${s}\``;
+    const s = p.replace(/[\u0000-\u001f\u007f\\]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`).replace(/\|/g, '\\|');
+    const runs = s.match(/`+/g);
+    if (!runs) return `\`${s}\``;
+    const fence = '`'.repeat(Math.max(...runs.map((r) => r.length)) + 1);
+    return `${fence} ${s} ${fence}`;
 };
 /** A GitHub workflow command's message: these three characters would end or break it. */
 const escapeCommand = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
