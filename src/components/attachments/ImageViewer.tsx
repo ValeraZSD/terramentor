@@ -250,7 +250,7 @@ function Viewer({ items, start, box, label, onClose }: {
                             data-album-track
                             className={cx(
                                 'flex h-full',
-                                dx === null && !view.cut && 'transition-transform duration-300 ease-out motion-reduce:transition-none',
+                                dx === null && !view.cut && 'transition-transform duration-300 ease-out motion-off:transition-none',
                             )}
                             style={{ transform: `translate3d(calc(${offset}% + ${dx ?? 0}px), 0, 0)` }}
                         >
