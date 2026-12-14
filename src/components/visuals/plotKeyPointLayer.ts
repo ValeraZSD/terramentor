@@ -35,8 +35,10 @@ const LABEL_SAMPLES = 12;
 
 const KIND_NAMES: Record<KeyPointKind, string> = {
     intersection: k('Intersection'),
-    max: k('Maximum point'),
-    min: k('Minimum point'),
+    // Local: a turn found in the window is the highest point NEAR it, not of
+    // the whole curve (a cubic's top runs on to infinity past it).
+    max: k('Local maximum'),
+    min: k('Local minimum'),
     root: k('x-intercept'),
     yIntercept: k('y-intercept'),
 };
@@ -59,14 +61,20 @@ export interface KeyPointLayerOptions {
 }
 
 /** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
-export function coordinatesAt(chart: KeyPointChart, x: number, y: number): string {
+export function coordinatesAt(chart: KeyPointChart, x: number, y: number, minDecimals = 0): string {
     const { xScale, yScale } = chart.meta;
     const xd = xScale.domain(), yd = yScale.domain();
     // d3's log scale is the one with a base.
     const isLog = (s: Scale) => typeof (s as { base?: unknown }).base === 'function';
     return coordinateText(x, y, Math.abs(xd[1] - xd[0]), Math.abs(yd[1] - yd[0]), (v, decimals) => num(v, { decimals }),
-        { xLog: isLog(xScale), yLog: isLog(yScale) });
+        { xLog: isLog(xScale), yLog: isLog(yScale), minDecimals });
 }
+/**
+ * A named point is computed, not pointed at: it keeps two decimals however far
+ * out the window is, so (−1.449, −1.899) zoomed out reads (−1.45, −1.9),
+ * which still checks out in y = 2x + 1, where (−1.4, −1.9) did not.
+ */
+const POINT_MIN_DECIMALS = 2;
 
 export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }: KeyPointLayerOptions): () => void {
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
@@ -190,7 +198,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         const at = visible && active ? shown.find(s => s.p === active) : undefined;
         if (!at) { label.hidden = true; return; }
         kindLine.textContent = nameOf(at.p);
-        xyLine.textContent = coordinatesAt(chart, at.p.x, at.p.y);
+        xyLine.textContent = coordinatesAt(chart, at.p.x, at.p.y, POINT_MIN_DECIMALS);
         label.hidden = false;
         const ctm = canvas.getScreenCTM();
         if (!ctm) return;
@@ -383,7 +391,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         visible = true;
         active = shown[next].p;
         draw();
-        announce(`${nameOf(active)} ${coordinatesAt(chart, active.x, active.y)}`);
+        announce(`${nameOf(active)} ${coordinatesAt(chart, active.x, active.y, POINT_MIN_DECIMALS)}`);
     };
 
     svg.addEventListener('pointermove', onMove);

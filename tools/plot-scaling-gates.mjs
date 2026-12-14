@@ -260,6 +260,9 @@ section('plot — the points a graph is read for are computed, not read off the 
     // 1−√6 on x² − 4 = 2x + 1: x reads to 3 decimals over 8 units, y to 2 over
     // 50; the pair shares one, so y is −1.899, not a "−1.9" beside −1.449.
     check('both coordinates share one precision: (−1.449, −1.899)', coordinateText(1 - Math.sqrt(6), 3 - 2 * Math.sqrt(6), 8, 50, (v, d) => v.toFixed(d)) === '(−1.449, −1.899)');
+    // Zoomed out to 120 units, the span alone allows one decimal: (−1.4, −1.9)
+    // fails 2x + 1. A named point keeps two: (−1.45, −1.9) checks out.
+    check('a named point keeps two decimals when zoomed out: (−1.45, −1.9)', coordinateText(1 - Math.sqrt(6), 3 - 2 * Math.sqrt(6), 120, 300, (v, d) => v.toFixed(d), { minDecimals: 2 }) === '(−1.45, −1.9)');
     check('a negative coordinate takes the axis\'s minus sign (U+2212), not a hyphen', coordinateText(-2, -1.5, 8, 20, (v, d) => v.toFixed(d)) === '(−2, −1.5)');
     // On a log x axis over 1…10⁶ the span would allow no decimals at all: a
     // root at 3.7 would read 4. Each value keeps three significant digits.

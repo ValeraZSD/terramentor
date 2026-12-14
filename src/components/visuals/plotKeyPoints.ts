@@ -281,14 +281,14 @@ export function roundForReading(v: number, decimals: number): { value: number; d
 export function coordinateText(
     x: number, y: number, xSpan: number, ySpan: number,
     format: (v: number, decimals: number) => string,
-    axes: { xLog?: boolean; yLog?: boolean } = {},
+    axes: { xLog?: boolean; yLog?: boolean; minDecimals?: number } = {},
 ): string {
     // A log axis has no one span to read to: 3.7 and 370000 share it. There
     // each value keeps three significant digits of its own.
     const own = (v: number) => (v === 0 ? 0 : Math.max(0, Math.min(8, 2 - Math.floor(Math.log10(Math.abs(v))))));
     // One precision for the pair: (−1.449, −1.9) reads as a mistake beside a
     // calculator's −1.899, even though −1.90 is the right rounding of its axis.
-    const decimals = Math.max(axes.xLog ? own(x) : decimalsFor(xSpan), axes.yLog ? own(y) : decimalsFor(ySpan));
+    const decimals = Math.max(axes.xLog ? own(x) : decimalsFor(xSpan), axes.yLog ? own(y) : decimalsFor(ySpan), axes.minDecimals ?? 0);
     const rx = roundForReading(x, decimals);
     const ry = roundForReading(y, decimals);
     // The minus sign the axis ticks print (d3 writes U+2212), not a hyphen.

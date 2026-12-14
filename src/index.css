@@ -1773,6 +1773,10 @@ body > div[id^="dvisual-mermaid-"] {
 .visual-block-stage .vb-keypoint-halo {
   opacity: 0.22;
 }
+/* A curve colour at a fifth of its strength all but vanishes on a dark page. */
+.dark .visual-block-stage .vb-keypoint-halo {
+  opacity: 0.38;
+}
 .visual-block-stage .vb-kp-snapped .function-plot g.tip {
   visibility: hidden;
 }
