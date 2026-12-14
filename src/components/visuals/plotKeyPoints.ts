@@ -122,26 +122,69 @@ function wobble(g: (x: number) => number, x: number): number {
 }
 
 /**
- * Where sampled g crosses zero, including touching it (a double root); [] for a
- * g that is zero throughout. `size` is how large the values g is the
- * difference of are at x (two curves' heights), for the rounding a touch
- * leaves behind.
+ * Where sampled g sits on zero: the points where it crosses or touches zero (a
+ * double root), and the stretches where it stays there (max(0, x) for x ≤ 0,
+ * floor(x) on [1, 2) against 1). `size` is how large the values g is the
+ * difference of are at x (two curves' heights), for the rounding they leave.
  */
-function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size: (x: number) => number = () => 0): number[] {
-    const finite = ys.filter(Number.isFinite);
-    const span = spanOf(ys);
-    if (finite.length && finite.filter(v => v === 0).length > finite.length / 2) return [];
-    const zero = 1e-9 * Math.max(span, 1e-12);
+interface LevelSet {
+    points: number[];
+    /** Each end says whether the curve runs onto zero there (max(0, x) at 0) or jumps (floor). */
+    stretches: { lo: number; hi: number; joins: [boolean, boolean] }[];
+    /** Zero at every sample: a level line asked for its own level, a curve drawn twice. */
+    all: boolean;
+}
+function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size: (x: number) => number = () => 0): LevelSet {
+    let peak = 0;
+    for (const y of ys) if (Number.isFinite(y)) peak = Math.max(peak, Math.abs(y));
+    // Zero, or as near it as rounding the heights g is the difference of
+    // leaves: sin²x + cos²x against 1 is 1e-16 off at some x and exact at
+    // others. Rounding is far below the curve's own height, unless g is
+    // nothing but rounding; only then is `size` worth computing.
+    const isZero = (x: number, y: number) => y === 0 || (Math.abs(y) <= 1e-9 * Math.max(peak, 1e-300) && Math.abs(y) <= 4 * Number.EPSILON * size(x));
+    const zeroAt = ys.map((y, i) => Number.isFinite(y) && isZero(xs[i], y));
+    if (zeroAt.some(Boolean) && ys.every((y, i) => zeroAt[i] || !Number.isFinite(y))) return { points: [], stretches: [], all: true };
+    const zero = 1e-9 * Math.max(spanOf(ys), 1e-12);
     // Only the turns that could sit on zero are refined: a pair of sines turns
     // dozens of times across a window, and this runs again on every pan frame.
     turns ??= turnsOf(g, xs, ys, zero);
     const out: number[] = [];
+    const stretches: LevelSet['stretches'] = [];
+    // Where a stretch begins or ends, narrowed between its last sample off
+    // zero and its first on it. The curve runs onto it when what is left off
+    // zero narrows to nothing, and jumps onto it when it does not.
+    const end = (off: number, on: number): { x: number; joins: boolean } => {
+        if (off < 0 || off >= xs.length || !Number.isFinite(ys[off])) return { x: xs[on], joins: false };
+        let a = xs[off], b = xs[on], ga = ys[off];
+        const across = Math.abs(ga);
+        for (let k = 0; k < 80; k++) {
+            const m = (a + b) / 2;
+            if (m === a || m === b) break;
+            const gm = g(m);
+            if (Number.isFinite(gm) && isZero(m, gm)) b = m;
+            else { a = m; ga = gm; }
+        }
+        return { x: b, joins: Number.isFinite(ga) && Math.abs(ga) <= 1e-6 * across };
+    };
     for (let i = 0; i < xs.length; i++) {
-        const y = ys[i];
-        if (y === 0) { out.push(xs[i]); continue; }
+        if (zeroAt[i]) {
+            let j = i;
+            while (j + 1 < xs.length && zeroAt[j + 1]) j++;
+            if (j === i) out.push(xs[i]);
+            else {
+                const lo = end(i - 1, i), hi = end(j + 1, j);
+                // A curve that only flattens onto zero, so that the arithmetic
+                // rounds it to zero over a few samples (x⁹ + 1 against 1 is
+                // exactly 0 for |x| under 0.02), touches it at one point.
+                if (lo.joins && hi.joins && j - i < 4) out.push((lo.x + hi.x) / 2);
+                else stretches.push({ lo: lo.x, hi: hi.x, joins: [lo.joins, hi.joins] });
+            }
+            i = j;
+            continue;
+        }
         if (i === 0) continue;
-        const p = ys[i - 1];
-        if (!Number.isFinite(p) || !Number.isFinite(y) || p === 0) continue;
+        const p = ys[i - 1], y = ys[i];
+        if (!Number.isFinite(p) || !Number.isFinite(y) || zeroAt[i - 1]) continue;
         if ((p < 0) !== (y < 0)) {
             const x = bisect(g, xs[i - 1], xs[i], p, y);
             if (Number.isFinite(x)) out.push(x);
@@ -156,11 +199,24 @@ function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: T
     // where the search stops a hair from the touch.
     for (const t of turns) {
         const a = Math.abs(t.y);
-        if (a > zero) continue;
+        if (a > zero || stretches.some(s => t.x >= s.lo && t.x <= s.hi)) continue;
         if (a <= 1e-20 * t.beside || a <= 1e-12 * size(t.x) || a <= 4 * wobble(g, t.x)) out.push(t.x);
     }
     const tol = 1e-9 * Math.max(1, Math.abs(xs[xs.length - 1] - xs[0]));
-    return out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol);
+    return { points: out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol), stretches, all: false };
+}
+
+/**
+ * Where sampled g crosses or touches zero, as points; [] for a g that is zero
+ * throughout. A stretch on zero is named where the curve runs onto or off it
+ * (max(0, x) at 0), never sample by sample, and not where it jumps (floor) or
+ * the window cuts it.
+ */
+function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size?: (x: number) => number): number[] {
+    const { points, stretches } = levelSet(g, xs, ys, turns, size);
+    if (!stretches.length) return points;
+    const ends = stretches.flatMap(s => [...(s.joins[0] ? [s.lo] : []), ...(s.joins[1] ? [s.hi] : [])]);
+    return [...points, ...ends].sort((a, b) => a - b);
 }
 
 /**
@@ -200,16 +256,16 @@ function turnsOf(g: (x: number) => number, xs: number[], ys: number[], nearZero?
 }
 
 /**
- * Every x in the window where g crosses or touches zero, sorted, and whether g
- * is zero over most of it (a level line asked for its own level: every x is one).
+ * Every x in the window where g crosses or touches zero, sorted; the stretches
+ * it stays on zero, from x to x (max(0, x) for x ≤ 0); and whether g is zero
+ * all through (a level line asked for its own level: every x is one). `size`
+ * as levelSet's.
  */
-export function zerosIn(g: (x: number) => number, window: Domain, xLog = false): { xs: number[]; everywhere: boolean } {
-    if (!(window[0] < window[1]) || (xLog && !(window[0] > 0))) return { xs: [], everywhere: false };
+export function zerosIn(g: (x: number) => number, window: Domain, xLog = false, size?: (x: number) => number): { xs: number[]; stretches: Domain[]; everywhere: boolean } {
+    if (!(window[0] < window[1]) || (xLog && !(window[0] > 0))) return { xs: [], stretches: [], everywhere: false };
     const xs = grid(window, xLog);
-    const ys = xs.map(g);
-    const finite = ys.filter(Number.isFinite);
-    const everywhere = finite.length > 0 && finite.filter(v => v === 0).length > finite.length / 2;
-    return { xs: everywhere ? [] : zerosOf(g, xs, ys), everywhere };
+    const set = levelSet(g, xs, xs.map(g), undefined, size);
+    return { xs: set.points, stretches: set.stretches.map(s => [s.lo, s.hi] as Domain), everywhere: set.all };
 }
 
 function spanOf(values: number[]): number {

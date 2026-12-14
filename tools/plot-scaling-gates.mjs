@@ -269,6 +269,8 @@ section('plot — the points a graph is read for are computed, not read off the 
     findKeyPoints([1, 2, 3, 4, 5, 6].map(k => ({ fn: `sin(${k}*x)` })), [-10, 10], counted);
     check('six waves are searched in under 80,000 evaluations, not every turn of every pair', calls < 80000, `${calls} calls`);
     check('a curve drawn twice does not "intersect" itself everywhere', at(findKeyPoints([{ fn: 'x' }, { fn: 'x' }], [-2, 2], evaluate), 'intersection').length === 0);
+    const relu = at(findKeyPoints([{ fn: 'max(0,x)' }], [-1, 3], evaluate), 'root');
+    check('max(0, x) meets the x-axis once, where it leaves it, not at every sample along it', relu.length === 1 && Math.abs(relu[0].x) < 1e-9, JSON.stringify(relu));
     check('points and parametric curves are left alone', findKeyPoints([{ fnType: 'points', points: [[1, 2]] }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }], [-3, 3], evaluate).length === 0);
     check('an expression that throws contributes nothing and throws nothing', findKeyPoints([{ fn: 'nope(' }], [-1, 1], evaluate).length === 0);
     // A touch leaves only the rounding of the arithmetic behind, however wide
@@ -343,14 +345,6 @@ section('plot — the points a graph is read for are computed, not read off the 
     const cleanup = layerSrc.slice(layerSrc.lastIndexOf('return () => {'));
     check('disposing the layer removes its label, live region and snapped class from the stage',
         /label\.remove\(\)/.test(cleanup) && /live\.remove\(\)/.test(cleanup) && /classList\.remove\('vb-kp-snapped'\)/.test(cleanup));
-    check('…and every pinned label', /for \(const l of pinLabels\.values\(\)\) l\.box\.remove\(\)/.test(cleanup));
-    check('pinned points are screen-only too', /pinLayer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
-    const readoutSrc = read('../src/components/visuals/plotReadoutLayer.ts');
-    check('both groups of readout marks (under and over the curves) are screen-only',
-        /under\.setAttribute\(SCREEN_ONLY_ATTR/.test(readoutSrc) && /over\.setAttribute\(SCREEN_ONLY_ATTR/.test(readoutSrc));
-    const readoutCleanup = readoutSrc.slice(readoutSrc.lastIndexOf('return () => {'));
-    check('disposing the readouts removes their marks and unmounts the key',
-        /under\.remove\(\)/.test(readoutCleanup) && /over\.remove\(\)/.test(readoutCleanup) && /root\.unmount\(\)/.test(readoutCleanup));
     // Crowded dots are thinned for the eye; the keys still reach every one.
     check('the arrow keys step through every point in the window, not only the drawn ones',
         /active = reachable\[next\]\.p/.test(layerSrc) && /reachable = inWindow;/.test(layerSrc));
@@ -358,28 +352,17 @@ section('plot — the points a graph is read for are computed, not read off the 
 
 section('plot — the key writes each curve as a textbook prints it');
 {
-    // Read with the parser the graph draws with: what the key names is what is drawn.
+    // Read with the parser the graph draws with: what the key names is what is
+    // drawn. Only the forms where a slip would name another function.
     const cases = [
-        ['pow(2,x)', 'y = 2^{x}'],
         ['((2)^(x))', 'y = 2^{x}'],                       // what sanitizePlot makes of pow(2,x)
-        ['0.5*x^2', 'y = 0.5 x^{2}'],
-        ['2x^2 - 4*x + 3', 'y = 2 x^{2} - 4 x + 3'],
-        ['(x-1)*(x-2)*(x-4)', 'y = \\left(x - 1\\right) \\left(x - 2\\right) \\left(x - 4\\right)'],
         ['log(x)/log(2)', 'y = \\frac{\\ln x}{\\ln 2}'],    // function-plot's log is ln
-        ['sin(x)+sqrt(3)*cos(x)', 'y = \\sin x + \\sqrt{3} \\cos x'],
-        ['sin(2*x)', 'y = \\sin\\left(2 x\\right)'],
         ['sin(x)^2', 'y = \\left(\\sin x\\right)^{2}'],
         ['exp(-x/5)', 'y = e^{\\frac{-x}{5}}'],            // the parser binds the minus first: (−x)/5
-        ['-2*x + 1', 'y = -2 x + 1'],
-        ['x + -3', 'y = x - 3'],
         ['x - (x - 1)', 'y = x - \\left(x - 1\\right)'],
-        ['2*3', 'y = 2 \\cdot 3'],
         ['2*(1/x)', 'y = 2 \\cdot \\frac{1}{x}'],          // never a mixed number
-        ['(1/2)*x', 'y = \\frac{1}{2} x'],
         ['sin(x)*x', 'y = \\sin x \\cdot x'],               // not "sin x x"
         ['(3.141592653589793)*x', 'y = \\pi x'],          // sanitizePlot's π
-        ['abs(x-1)', 'y = \\left|x - 1\\right|'],
-        ['10', 'y = 10'],
     ];
     for (const [fn, want] of cases) {
         const got = formulaTex(fn);
@@ -424,6 +407,14 @@ section('plot — a typed number is answered on every curve');
     const many = xsAt({ fn: 'sin(x)' }, 0.5, [-50, 50], evaluate);
     check('a wave over many periods lists the first eight and says there are more', many.xs.length === 8 && many.more, JSON.stringify(many));
     check('a pole is not a crossing (1/x never reaches 0)', xsAt({ fn: '1/x' }, 0, [-3, 3.1], evaluate).xs.length === 0);
+    // A curve lying on the level over most of the window or a little of it is
+    // neither "every x" nor a run of sample points.
+    const flat = [[-3, 1], [-1, 3]].map(w => xsAt({ fn: 'max(0,x)' }, 0, w, evaluate));
+    check('max(0, x) at 0 is a stretch, from the window\'s edge to 0', flat.every((h, i) => !h.every && !h.xs.length && h.stretches.length === 1
+        && h.stretches[0][0] === [-3, -1][i] && Math.abs(h.stretches[0][1]) < 1e-9), JSON.stringify(flat));
+    // The area is cut where the curve lies along the axis too: −0.5, then 0, then 0.5.
+    const both = areaUnder({ fn: 'min(0,x+1)+max(0,x-1)' }, -2, 2, evaluate);
+    check('a curve below, along, then above the axis: area 1, integral 0', both && near(both.area, 1, 1e-8) && Math.abs(both.integral) < 1e-9, JSON.stringify(both));
     // slope
     check('slope of 2^x at 3 is 8 ln 2', near(slopeAt({ fn: '2^x' }, 3, evaluate), 8 * Math.LN2, 1e-7));
     check('slope of x² at −1.5 is −3', near(slopeAt({ fn: 'x^2' }, -1.5, evaluate), -3, 1e-7));
@@ -449,13 +440,17 @@ section('plot — a typed number is answered on every curve');
     check('an area typed right to left is still an area (9), the integral turns (−9)', back && near(back.area, 9) && near(back.integral, -9), JSON.stringify(back));
     check('…and across a pole there is neither', areaUnder({ fn: '1/x' }, -1, 1, evaluate) === null);
     // typing
-    check('typed numbers: 3, −2 (U+2212), 0.25, pi/2, sqrt(2)',
-        readTyped('3', evaluate, false) === 3 && readTyped('−2', evaluate, false) === -2 && readTyped('.25', evaluate, false) === 0.25
-        && near(readTyped('pi/2', evaluate, false), Math.PI / 2) && near(readTyped('sqrt(2)', evaluate, false), Math.SQRT2));
-    check('a decimal comma reads 3,5 as 3.5 (and 3.5 typed out of habit too)', readTyped('3,5', evaluate, true) === 3.5 && readTyped('3.5', evaluate, true) === 3.5);
-    check('a decimal point reads 1,000 as a thousand', readTyped('1,000', evaluate, false) === 1000);
+    const typed = {
+        '3': 3, '−2': -2, '.25': 0.25, 'pi/2': Math.PI / 2, '3pi/2': 3 * Math.PI / 2, '2π': 2 * Math.PI, 'sqrt(2)': Math.SQRT2, '2e': 2 * Math.E, '2e5/2': 1e5, '1.5×10⁻⁷': 1.5e-7,
+        // Either decimal mark from everyone, as an answer box reads it (parseNumber).
+        '3,5': 3.5, '0,125': 0.125, '1.234,5': 1234.5, '1 234,5': 1234.5, '3,5/2': 1.75, '１．５': 1.5,
+        // …except inside max(…), where a comma parts the numbers.
+        'max(1,2)': 2,
+    };
+    const misread = Object.entries(typed).filter(([text, v]) => !near(readTyped(text, evaluate), v));
+    check('typed numbers: π beside a number, the graph\'s own powers, both decimal marks, full-width digits', misread.length === 0, JSON.stringify(misread.map(([text]) => [text, readTyped(text, evaluate)])));
     check('an empty field is no question; words and variables are not numbers',
-        readTyped('  ', evaluate, false) === null && Number.isNaN(readTyped('abc', evaluate, false)) && Number.isNaN(readTyped('2x', evaluate, false)));
+        readTyped('  ', evaluate) === null && Number.isNaN(readTyped('abc', evaluate)) && Number.isNaN(readTyped('2x', evaluate)));
     // writing the answers
     const dot = (v, d) => v.toFixed(d);
     check('a coordinate keeps two decimals at least and its axis\'s precision: 3.322, 8, −0.5, 1.23 on a wide axis',

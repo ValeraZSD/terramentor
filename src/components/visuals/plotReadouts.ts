@@ -10,6 +10,7 @@
  */
 import type { Domain, PlotEvaluator } from './plotDomain';
 import { decimalsFor, powerOfTenText, valueText, zerosIn } from './plotKeyPoints';
+import { parseNumber } from '../answer/formats';
 
 type Datum = Record<string, unknown>;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -72,6 +73,8 @@ export const LEVEL_CAP = 8;
 export interface LevelHits {
     /** Where the curve reaches the level, sorted. */
     xs: number[];
+    /** Where it stays on the level, from x to x (max(0, x) at 0 is every x up to 0). */
+    stretches: Domain[];
     /** The curve IS the level (y = 10 asked for 10): every x. */
     every: boolean;
     /** Found past the window: the answer, but no dot on the graph shows it. */
@@ -87,7 +90,7 @@ export interface LevelHits {
  * graph drawn from 0 to 5 rather than called impossible.
  */
 export function xsAt(datum: Datum, level: number, window: Domain, evaluate: PlotEvaluator, opts: { xLog?: boolean } = {}): LevelHits {
-    const none: LevelHits = { xs: [], every: false, outside: false, more: false };
+    const none: LevelHits = { xs: [], stretches: [], every: false, outside: false, more: false };
     if (!Number.isFinite(level) || !(window[0] < window[1])) return none;
     const f = (x: number) => {
         const y = valueAt(datum, x, evaluate);
@@ -113,14 +116,24 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
         }
         const part = clip(w);
         if (!part) continue;
-        const { xs, everywhere } = zerosIn(f, part, xLog);
-        if (everywhere) return { xs: [], every: true, outside: false, more: false };
-        if (!xs.length) continue;
+        // The curve's own height beside the level's, for the rounding between them.
+        const { xs, stretches, everywhere } = zerosIn(f, part, xLog, x => Math.max(Math.abs(level), Math.abs(f(x) + level)));
+        if (everywhere) return { ...none, every: true };
+        // A point is a stretch from x to the same x, so both are listed in order.
+        const found = [...xs.map(x => [x, x] as Domain), ...stretches].sort((a, b) => a[0] - b[0]);
+        if (!found.length) continue;
         const outside = round > 0;
         // Past the window, the nearest ones to it; inside it, left to right.
         const mid = (window[0] + window[1]) / 2;
-        const kept = outside ? [...xs].sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid)).slice(0, LEVEL_CAP).sort((a, b) => a - b) : xs.slice(0, LEVEL_CAP);
-        return { xs: kept, every: false, outside, more: xs.length > LEVEL_CAP };
+        const off = (s: Domain) => (s[0] > mid ? s[0] - mid : s[1] < mid ? mid - s[1] : 0);
+        const kept = outside ? [...found].sort((a, b) => off(a) - off(b)).slice(0, LEVEL_CAP).sort((a, b) => a[0] - b[0]) : found.slice(0, LEVEL_CAP);
+        return {
+            xs: kept.filter(s => s[0] === s[1]).map(s => s[0]),
+            stretches: kept.filter(s => s[0] !== s[1]),
+            every: false,
+            outside,
+            more: found.length > LEVEL_CAP,
+        };
     }
     return none;
 }
@@ -235,7 +248,9 @@ export function areaUnder(datum: Datum, a: number, b: number, evaluate: PlotEval
     const [lo, hi] = a < b ? [a, b] : [b, a];
     if (lo === hi) return { area: 0, integral: 0 };
     const g = (x: number) => valueAt(datum, x, evaluate) ?? NaN;
-    const cuts = zerosIn(g, [lo, hi]).xs.filter(x => x > lo && x < hi);
+    // Cut where it crosses zero and where it lies along it, so no piece holds both signs.
+    const zeros = zerosIn(g, [lo, hi]);
+    const cuts = [...zeros.xs, ...zeros.stretches.flat()].filter(x => x > lo && x < hi).sort((p, q) => p - q);
     const ends = [lo, ...cuts, hi];
     let area = 0;
     for (let i = 0; i + 1 < ends.length; i++) {
@@ -247,35 +262,75 @@ export function areaUnder(datum: Datum, a: number, b: number, evaluate: PlotEval
 }
 
 /**
- * A number the learner typed, read the way they write it: a decimal comma in
- * their number style, the U+2212 minus the graph prints, π, and simple
- * arithmetic (pi/2, 1/3, sqrt(2)) through the graph's own evaluator. Null for
- * an empty field; NaN for text that is not a number.
+ * A number the learner typed, read the way they write it: either decimal
+ * mark, as an answer box reads it (parseNumber), the U+2212 minus and the
+ * powers the graph prints, π, and simple arithmetic (3pi/2, 1/3, sqrt(2))
+ * through the graph's own evaluator. Null for an empty field; NaN for text
+ * that is not a number.
  */
-export function readTyped(text: string, evaluate: PlotEvaluator, decimalComma: boolean): number | null {
-    let t = text.trim();
+export function readTyped(text: string, evaluate: PlotEvaluator): number | null {
+    // Powers as the graph writes them (10⁻⁷) before NFKC would flatten ² into 2;
+    // then NFKC makes the full-width digits an East Asian keyboard types (１．５)
+    // the plain ones.
+    let t = text.replace(/[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, p => `^(${[...p].map(c => {
+        const d = SUPERSCRIPT.indexOf(c);
+        return d >= 0 ? String(d) : c === '⁻' ? '-' : '+';
+    }).join('')})`).normalize('NFKC').trim();
     if (!t) return null;
     t = t.replace(/[−–]/g, '-').replace(/×/g, '*').replace(/÷/g, '/').replace(/π/g, 'pi');
     // The digits an Arabic or Persian number style writes (١٫٥, ۱٫۵) are typed
     // back the same way: their own decimal mark, and a thousands mark dropped.
     t = t.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6f0))
         .replace(/٫/g, '.').replace(/٬/g, '');
-    // 3,5 in a decimal-comma style (a dot there groups thousands, unless it is
-    // the only mark: 3.5 typed out of habit is still three and a half); in a
-    // decimal-point style 1,000 is a thousand and a lone 3,5 still 3.5.
-    if (decimalComma && t.includes(',')) t = t.replace(/\./g, '').replace(/,/g, '.');
-    else if (!decimalComma) t = t.replace(/,(?=\d{3}(\D|$))/g, '').replace(/,/g, '.');
-    // A plain number, the common case, is read without the evaluator.
-    if (/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return Number(t);
+    // A plain number, the common case, is read as an answer box reads it,
+    // whatever the number style shows: 0,5 and 0.5, 1.234,5 and 1 234,5.
+    if (/^[-+]?[\d.,\s'’_]*\d[\d.,\s'’_]*(e[-+]?\d+)?$/i.test(t)) return parseNumber(t) ?? NaN;
     // Only numbers, π, e and the graph's functions: never a variable.
-    if (/(^|[^a-z])[xy]($|[^a-z])/i.test(t) || !/^[\d\s.+\-*/^()a-z]+$/i.test(t)) return NaN;
-    t = t.replace(/\bpi\b/gi, `(${Math.PI})`).replace(/\be\b/g, `(${Math.E})`);
+    if (/(^|[^a-z])[xy]($|[^a-z])/i.test(t) || !/^[\d\s.,+\-*/^()a-z]+$/i.test(t)) return NaN;
+    // π and e beside a number too (3pi/2 is 3 × π / 2), never inside a word
+    // (exp) and never the e of 2e5.
+    t = t.replace(/(^|[^a-z])pi(?![a-z])/gi, `$1(${Math.PI})`)
+        .replace(/(\d\.?e[-+]?\d)|(^|[^a-z])e(?![a-z])/gi, (all, power: string | undefined, before: string | undefined) => (power ? all : `${before}(${Math.E})`));
+    const read = numbersRead(t);
+    if (read === null) return NaN;
+    t = read;
     try {
         const v = evaluate({ fn: t }, 'fn', { x: 0 });
         return isNum(v) ? v : NaN;
     } catch {
         return NaN;
     }
+}
+
+const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/** The graph's functions of several numbers: inside their brackets a comma parts them. */
+const MANY_ARGS = /(max|min|atan2|nthRoot|hypot)\s*$/i;
+
+/**
+ * Each number in a sum (3,5/2, 1 234,5 + 1) written out as the plain number an
+ * answer box would read, null for one it cannot read. Inside max(…) and its
+ * kin a comma parts the numbers instead (max(1,2) is 2), so a decimal there is
+ * typed with a point.
+ */
+function numbersRead(text: string): string | null {
+    let t = text, prev: string;
+    do { prev = t; t = t.replace(/(\d)\s+(\d)/g, '$1$2'); } while (t !== prev);
+    const calls: boolean[] = [];
+    let out = '';
+    for (let i = 0; i < t.length;) {
+        const c = t[i];
+        if (c === '(') calls.push(MANY_ARGS.test(out));
+        else if (c === ')') calls.pop();
+        const parted = calls[calls.length - 1] === true;
+        // A digit inside a name (atan2) belongs to the name.
+        const m = /[a-z]$/i.test(out) ? null : (parted ? /^(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i : /^(\d+([.,]\d+)*[.,]?|[.,]\d+)(e[-+]?\d+)?/i).exec(t.slice(i));
+        if (!m) { out += c; i++; continue; }
+        const n = parseNumber(m[0]);
+        if (n === null) return null;
+        out += String(n);
+        i += m[0].length;
+    }
+    return out;
 }
 
 /** A coordinate at the precision its axis reads to, never under two decimals, as a named point keeps. */
