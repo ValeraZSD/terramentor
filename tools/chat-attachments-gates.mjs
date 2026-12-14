@@ -992,6 +992,8 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
     ok('along the bottom, the message\'s three pictures, the one shown lit', thumbs().length === 3 && lit() === 1, `${thumbs().length} lit ${lit()}`);
     ok('the strip names each picture and is named itself', thumbs().map(b => b.getAttribute('aria-label')).join('|') === 'Drawing one.png|Drawing two.png|Photo three.jpg'
         && dialog().querySelector('[role="group"]')?.getAttribute('aria-label') === 'Photos in this message');
+    ok('a screen reader finds only the picture shown, not the ones waiting either side', [...track().children].map(s => s.getAttribute('aria-hidden')).join() === 'true,,true',
+        [...track().children].map(s => s.getAttribute('aria-hidden')).join());
     ok('with a mouse, an arrow each side: there is a picture before and after', !!arrow('Previous photo') && !!arrow('Next photo'));
     ok('Download is the picture shown', dialog().querySelector('a[download]')?.getAttribute('href') === '/api/ai/attachments/12/file' && dialog().querySelector('a[download]')?.getAttribute('download') === 'Drawing two.png');
 

@@ -83,8 +83,9 @@ function Viewer({ items, start, box, label, onClose }: {
     const current = items[at];
     const go = useCallback((next: number) => {
         setView(v => {
+            const from = albumIndex(v.at, count);
             const to = albumIndex(next, count);
-            return to === v.at ? v : { at: to, cut: Math.abs(to - v.at) > 1 };
+            return to === from ? v : { at: to, cut: Math.abs(to - from) > 1 };
         });
     }, [count]);
 
@@ -320,7 +321,16 @@ function Viewer({ items, start, box, label, onClose }: {
                                             i === at && 'ring-2 ring-white',
                                         )}
                                     >
-                                        <img src={api.attachmentFileUrl(a.id)} alt="" loading="lazy" draggable={false} className="h-12 w-auto min-w-6 max-w-24 object-cover" />
+                                        <img
+                                            src={api.attachmentFileUrl(a.id)}
+                                            alt=""
+                                            loading="lazy"
+                                            // Its size before it loads, so the strip is as wide as it
+                                            // will be when it scrolls the lit one into sight.
+                                            width={a.width ?? undefined}
+                                            height={a.height ?? undefined}
+                                            draggable={false}
+                                            className="h-12 w-auto min-w-6 max-w-24 object-cover" />
                                     </button>
                                 ))}
                             </div>
