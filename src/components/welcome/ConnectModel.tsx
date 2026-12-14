@@ -359,7 +359,7 @@ export default function ConnectModel({ onStatus }: {
                         : t("With a model on this computer, your studying does not leave it."))
                     : t("Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.")}
                 {/* Its own line, so it is not read as more of the same. */}
-                {webOn && <span className="block mt-1.5">{t("When an answer needs something looked up, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub. Settings → Web & research turns that off.")}</span>}
+                {webOn && <span className="block mt-1.5">{t("When an answer needs something looked up, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub. If you prefer, you can switch this off at any time in Settings → Web & research.")}</span>}
             </PrivacyNote>
         </div>
     );

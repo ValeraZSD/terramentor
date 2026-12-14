@@ -4395,7 +4395,7 @@
   "When": "时间",
   "When a course is created, the model marks the topics you learn by looking and names examples. The app searches Wikimedia Commons for each one, keeps only photos under CC0, public domain, CC BY or CC BY-SA, and stores them with their credit in the course so they show offline. From your course it sends Commons only the search words. The model picks by each file’s title and description; when your vision model can see images, it also looks at the photo it picked.": "创建课程时，模型会标出需要靠观察来学习的主题并列出示例。应用会在 Wikimedia Commons 中逐一搜索，只保留 CC0、公有领域、CC BY 或 CC BY-SA 许可的照片，并连同署名一起保存在课程中，以便离线显示。从你的课程中，它只把搜索词发送给 Commons。模型根据每个文件的标题和描述来挑选；如果你的视觉模型能看图片，它还会查看所选的照片。",
   "When a lesson is written, the app opens the topic’s first two web links and gives the model the passage that matches the lesson. Your course’s own files come first, and a lesson that uses a page links to it.": "编写课程时，应用会打开该主题的前两个网页链接，并把与课程相符的段落交给模型。课程自己的文件优先，使用了某个网页的课程会附上该网页的链接。",
-  "When an answer needs something looked up, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub. Settings → Web & research turns that off.": "当回答需要查找资料时，助手写的搜索词会发送到 DuckDuckGo、维基百科和 GitHub。可在 设置 → 联网与研究 中关闭。",
+  "When an answer needs something looked up, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub. If you prefer, you can switch this off at any time in Settings → Web & research.": "当回答需要查找资料时，助手写的搜索词会发送到 DuckDuckGo、维基百科和 GitHub。如有需要，可随时在 设置 → 联网与研究 中关闭。",
   "When it starts with the computer": "随电脑启动时",
   "When you have no preference, pick by": "无偏好时按以下方式选择",
   "Where should we start?": "我们从哪里开始？",
