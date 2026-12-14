@@ -139,13 +139,13 @@ function NumberInput({ field, value, onChange, onBlur, invalid, wide, inputRef, 
             id={id}
             ref={inputRef}
             data-readout={field}
-            // The table's row height, at the table's text size; a finger
+            // The Values button's height, at the table's text size; a finger
             // still gets 44px (`touch:min-h-11`).
-            size="sm"
+            size="md"
             // Red while the learner is still in the box too: the focus ring
             // would otherwise hide which box the message below is about. `!`:
             // the field's own `border-slate-300` comes later in the stylesheet.
-            className={`text-sm tabular-nums ${invalid ? '!border-red-500 dark:!border-red-400 focus-visible:!border-red-500 focus-visible:!ring-red-500 dark:focus-visible:!border-red-400 dark:focus-visible:!ring-red-400' : ''}`}
+            className={`tabular-nums ${invalid ? '!border-red-500 dark:!border-red-400 focus-visible:!border-red-500 focus-visible:!ring-red-500 dark:focus-visible:!border-red-400 dark:focus-visible:!ring-red-400' : ''}`}
             value={value}
             onChange={e => onChange(e.target.value)}
             onBlur={onBlur}
@@ -287,9 +287,11 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         hits: askY ? xsAt(c.datum, y as number, view.x, evaluate, { xLog: view.xLog }) : null,
         lookedIn: view.x,
         area: askArea ? areaUnder(c.datum, from as number, to as number, evaluate) : null,
-    // `settled`: a rested pan or zoom moves the window the level is looked for in.
+    // The window the level is looked for in, by value: a render mid-pan reads
+    // the window of that moment, and the rested one (`settled` re-renders) is
+    // read again even when the pan came back to where it last rested.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    })), [curves, evaluate, askX, askY, askSlope, askArea, x, y, from, to, settled]);
+    })), [curves, evaluate, askX, askY, askSlope, askArea, x, y, from, to, `${view.x.join(',')}|${view.xLog}`]);
 
     useEffect(() => {
         if (!typed.open) { controller.draw(NO_MARKS); return; }
@@ -330,9 +332,16 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const hitsText = (h: LevelHits | null) => {
         if (!h) return null;
         if (h.every) return t('every x');
-        if (!h.xs.length && !h.stretches.length) return quiet(t('no solution'));
-        // A point, or a stretch the curve lies along ("from −3 to 0"), in x order.
         const text = (v: number) => coordinateValue(v, xSpan, format, view.xLog);
+        // Nothing found says where it was looked for, never that there is
+        // none at all: x² = 10000 has its x past a search about a narrow window.
+        if (!h.xs.length && !h.stretches.length) {
+            if (!h.searched) return quiet(t('none found'));
+            return <>{quiet(t('none found'))}{' '}<span dir={i18n.dir()} className="block whitespace-nowrap text-xs font-normal text-slate-500 dark:text-slate-400">
+                {spaced(fill(t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } }), { start: <Num>{text(h.searched[0])}</Num>, end: <Num>{text(h.searched[1])}</Num> }))}
+            </span></>;
+        }
+        // A point, or a stretch the curve lies along ("from −3 to 0"), in x order.
         const found = [...h.xs.map(v => [v, v] as const), ...h.stretches].sort((a, b) => a[0] - b[0]);
         // A comma inside a number (3,32 or 1,234) never doubles as the list's
         // separator, as a named point's (1,234; 5) does not.
@@ -385,9 +394,14 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
 
     // The first box that holds no number, named by what is in it, so the
     // message points at the box without colour alone.
-    const badBox = (['x', 'y', 'from', 'to'] as const).find(f => (f === 'x' ? bad(f, x) : f === 'y' ? bad(f, y) : shown.area && bad(f, f === 'from' ? from : to)));
-    const badText = badBox ? typed[badBox].trim() : '';
-    const described = (f: Field) => (badBox === f ? invalidId : undefined);
+    // Each group's own: x and y can both be wrong, and each box points at the
+    // message under it; the interval's two bounds share one, about the first.
+    const isBad = (f: Field) => (f === 'x' ? bad(f, x) : f === 'y' ? bad(f, y) : shown.area && bad(f, f === 'from' ? from : to));
+    const badIn = (fields: readonly Field[]) => fields.find(isBad);
+    const groupOf = (f: Field): readonly Field[] => (f === 'from' || f === 'to' ? ['from', 'to'] : [f]);
+    const messageId = (f: Field) => `${invalidId}-${groupOf(f)[0]}`;
+    const badBoxes = (['x', 'y', 'from', 'to'] as const).filter(isBad).join(',');
+    const described = (f: Field) => (badIn(groupOf(f)) === f ? messageId(f) : undefined);
 
     // An answer is blank until its box holds a number: the row keeps its
     // place, so typing never moves the boxes under the learner's hands.
@@ -440,7 +454,9 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             { key: 'area', label: t('Area'), context: askArea && between, idle: betweenIdle, cell: i => askArea && measured('area')(i) },
         ],
     });
-    const partsDiffer = askArea && rows.some(r => r.area !== null && Math.abs(r.area.area - r.area.integral) > 1e-9 * Math.max(1, r.area.area));
+    // Only a part under the axis parts the two: bounds typed right to left
+    // turn the integral's sign, the area's not, and that is no part below.
+    const partsDiffer = askArea && rows.some(r => r.area !== null && r.area.area - Math.abs(r.area.integral) > 1e-9 * Math.max(1, r.area.area));
 
     // One curve per column while the block has the room for every column
     // unwrapped, each row's name with what it answers ("y at x = 1"); where
@@ -449,7 +465,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     // lists the curves under its name, one line each. Measured, not guessed
     // from a breakpoint: the formulas and the answers decide the width. Each
     // change of what the table holds tries the widest layout again first.
-    const layoutKey = `${width}|${rem}|${i18n.language}|${decimalComma}|${shown.slope}|${shown.area}|${typed.x}|${typed.y}|${typed.from}|${typed.to}|${badBox}|${settled}`;
+    const layoutKey = `${width}|${rem}|${i18n.language}|${decimalComma}|${shown.slope}|${shown.area}|${typed.x}|${typed.y}|${typed.from}|${typed.to}|${badBoxes}|${settled}`;
     const step = fit?.key === layoutKey ? fit.step : 0;
     const terse = step === 1, stacked = step === 2;
     useLayoutEffect(() => {
@@ -483,14 +499,17 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     // questions start on the key's edge whichever way the page reads.
     // Proportional figures: end-aligned numbers line up on their last digit
     // anyway, and tabular ones set a gap after the minus sign.
-    // Where the names break, the columns stand closer (the gap 1rem, the
-    // name a smaller step in), so two curves still fit a 360px phone; the
-    // outer padding stays what the table's hang takes back. These cells are
-    // `dir="ltr"`, so in a right-to-left page their outer side is the start.
-    const cellPad = !terse ? 'px-3' : i18n.dir() === 'rtl' ? 'ps-3 pe-1' : 'ps-1 pe-3';
+    // The table runs from the key's edge to the Values button's: each curve
+    // cell keeps its gap on the questions' side and none on the far side, so
+    // the last column ends on the button's edge. Where the names break, the
+    // columns stand closer (the gap 1rem, the name a smaller step in), so two
+    // curves still fit a 360px phone. These cells are `dir="ltr"`, so the
+    // gap is set by the page's side, not the cell's.
+    // Whole class names, as Tailwind finds them only so.
+    const cellPad = i18n.dir() === 'rtl' ? (terse ? 'ps-0 pe-4' : 'ps-0 pe-6') : (terse ? 'pe-0 ps-4' : 'pe-0 ps-6');
     const answerClass = `${cellPad} py-1 text-end whitespace-nowrap font-medium text-slate-900 dark:text-slate-100`;
     // A row's name, a step in from its group's box: the rows under a box are its answers.
-    const nameClass = `${terse ? 'ps-4' : 'ps-6'} pe-3 py-1 text-start font-normal whitespace-nowrap text-slate-600 dark:text-slate-300`;
+    const nameClass = `${terse ? 'ps-1' : 'ps-3'} pe-0 py-1 text-start font-normal whitespace-nowrap text-slate-600 dark:text-slate-300`;
     const contextClass = 'text-slate-500 dark:text-slate-400';
     const curveName = (c: ReadoutCurve) => (
         <span className="inline-flex min-w-0 items-center gap-2">
@@ -499,27 +518,26 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         </span>
     );
     const columns = stacked ? 2 : curves.length + 1;
-    const message = (
-        <tr>
-            <td colSpan={columns} className="ps-6 pe-3 py-1">
-                {/* Said as it appears, to a screen reader too: it comes once the typing rests.
-                    It runs to the key's end, past a narrow table, and the negative margin
-                    takes that width back, so it never sets the columns'. The cell starts
-                    0.75rem in from the key (its 1.5rem less the table's -0.75rem hang). */}
-                <p id={invalidId} role="alert" className="text-sm text-red-600 dark:text-red-400"
-                    style={width ? { width: `calc(${width}px - 0.75rem)`, marginInlineEnd: `calc(0.75rem - ${width}px)` } : { width: 0, minWidth: '100%' }}>
-                    {t('“{{text}}” is not a number. Type one such as {{example}} or pi/2.', {
-                        text: badText.length > 16 ? `${badText.slice(0, 15)}…` : badText,
-                        example: num(2.5, { decimals: 1 }),
-                    })}
-                </p>
-            </td>
-        </tr>
-    );
+    const message = (f: Field) => {
+        const text = typed[f].trim();
+        return (
+            <tr>
+                <td colSpan={columns} className={`${terse ? 'ps-1' : 'ps-3'} pe-0 py-1`}>
+                    {/* Said as it appears, to a screen reader too: it comes once the typing rests.
+                        It runs the table's full width and never sets the columns'. */}
+                    <p id={messageId(f)} role="alert" className="text-sm text-red-600 dark:text-red-400" style={{ width: 0, minWidth: '100%' }}>
+                        {t('“{{text}}” is not a number. Type one such as {{example}} or pi/2.', {
+                            text: text.length > 16 ? `${text.slice(0, 15)}…` : text,
+                            example: num(2.5, { decimals: 1 }),
+                        })}
+                    </p>
+                </td>
+            </tr>
+        );
+    };
 
-    /** One question's rows; `hidden`, the same rows kept as unseen space, named as nothing. */
-    const answerRows = (a: Answer, hidden: boolean): React.ReactElement[] => {
-        const keep = hidden ? { 'aria-hidden': true, className: 'invisible align-baseline' } : { className: 'align-baseline' };
+    /** One question's rows. */
+    const answerRows = (a: Answer): React.ReactElement[] => {
         // What the row answers, muted after its name; where the columns have
         // no room for both on one line, on a line of its own under every name
         // ("from −2 to 2"), so a row is as tall answered as asked nothing and
@@ -533,21 +551,21 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         // Asked nothing yet, the row keeps its place with its name unseen (no
         // lone "y" under an empty box), as wide and as tall as it will be.
         const name = a.context ? <>{a.label}{said}</> : <span className="invisible">{a.label}{' '}<span className={cls}>{a.idle}</span></span>;
-        const key = `${hidden ? 'kept-' : ''}${a.key}`;
+        const key = a.key;
         if (!stacked) return [
-            <tr key={key} data-ask={hidden ? undefined : a.key} {...keep}>
+            <tr key={key} data-ask={a.key} className="align-baseline">
                 <th scope="row" className={nameClass}>{name}</th>
                 {curves.map((c, i) => <td key={c.index} dir="ltr" className={answerClass}>{a.cell(i)}</td>)}
             </tr>,
         ];
         return [
-            <tr key={key} data-ask={hidden ? undefined : a.key} {...keep}>
+            <tr key={key} data-ask={a.key} className="align-baseline">
                 <th colSpan={2} className={nameClass}>{name}</th>
             </tr>,
             ...curves.map((c, i) => (
-                <tr key={`${key}-${c.index}`} data-ask-curve={hidden ? undefined : a.key} {...keep}>
+                <tr key={`${key}-${c.index}`} data-ask-curve={a.key} className="align-baseline">
                     {/* The question said with each curve: its name row holds no number. */}
-                    <th scope="row" className="ps-9 pe-3 py-0.5 text-start font-normal">{a.context && <span className="sr-only">{a.label} {a.context}, </span>}{curveName(c)}</th>
+                    <th scope="row" className="ps-6 pe-3 py-0.5 text-start font-normal">{a.context && <span className="sr-only">{a.label} {a.context}, </span>}{curveName(c)}</th>
                     <td dir="ltr" className={answerClass.replace('py-1', 'py-0.5')}>{a.cell(i)}</td>
                 </tr>
             )),
@@ -600,10 +618,16 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                 </Button>
             </div>
             {typed.open && (
-                // Stacked, or with names that may break, the table at most fills
-                // the key and hangs into the block's padding: by a quarter rem at
-                // the end, which a phone's padding holds.
-                <table ref={tableRef} className={`-mx-3 mt-1 border-collapse ${stacked || terse ? 'max-w-[calc(100%+1rem)]' : ''}`} data-layout={stacked ? 'stacked' : 'columns'}>
+                // The key's full width, each curve's column an equal share of what
+                // the questions leave, a rule over every box's group: the panel
+                // reads as one table, not words scattered down its left side.
+                <table ref={tableRef} className="mt-1 w-full border-collapse" data-layout={stacked ? 'stacked' : 'columns'}>
+                    {!stacked && (
+                        <colgroup>
+                            <col />
+                            {curves.map(c => <col key={c.index} style={{ width: `${(100 / curves.length).toFixed(3)}%` }} />)}
+                        </colgroup>
+                    )}
                     {!stacked && (
                         <thead>
                             <tr>
@@ -615,9 +639,13 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                                     which also leaves a phone the room for two. */}
                                 {curves.map(c => (
                                     // `dir="ltr"`, as its numbers: their edge on the same side in Arabic.
-                                    <th key={c.index} scope="col" dir="ltr" className={`${cellPad} pb-1 text-end align-bottom font-normal`}>
-                                        <span dir={i18n.dir()} className="inline-block"><CurveLabel curve={c} decimalComma={decimalComma} /></span>
-                                        <span aria-hidden="true" className="mt-1 block h-[3px] rounded-full" style={{ background: c.color }} />
+                                    <th key={c.index} scope="col" dir="ltr" className={`${cellPad} pb-2 text-end align-bottom font-normal`}>
+                                        {/* The bar the formula's own width; the formula no deeper
+                                            than the label lint looks (control-has-associated-label). */}
+                                        <span dir={i18n.dir()} className="inline-flex flex-col">
+                                            <CurveLabel curve={c} decimalComma={decimalComma} />
+                                            <span aria-hidden="true" className="mt-1 block h-[3px] rounded-full" style={{ background: c.color }} />
+                                        </span>
                                     </th>
                                 ))}
                             </tr>
@@ -627,12 +655,12 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                         number says so in their place. The box's row is the same
                         element in both layouts, so a change of layout mid-word
                         never takes the typing out of it. */}
-                    {groups.map((g, gi) => (
-                        <tbody key={g.key} data-group={g.key}>
+                    {groups.map(g => (
+                        <tbody key={g.key} data-group={g.key} className="[&>tr:last-child>*]:pb-2.5">
                             <tr>
                                 {/* The box right after its words, every group's
                                     first box on one edge ("x =", "y =", "x from"). */}
-                                <th scope="rowgroup" colSpan={columns} className={`px-3 ${gi ? 'pt-3' : 'pt-1.5'} pb-1 text-start font-normal text-slate-700 dark:text-slate-200`}>
+                                <th scope="rowgroup" colSpan={columns} className="border-t border-slate-200 px-0 pt-2.5 pb-1 text-start font-normal text-slate-700 dark:border-slate-700 dark:text-slate-200">
                                     {/* `w-0 min-w-full`: the boxes take the table's width, never set the columns'.
                                         Stacked, the one value column has no line to keep, and a table
                                         as narrow as its values would push "to [b]" onto a line of its own. */}
@@ -642,12 +670,12 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                                     </span>
                                 </th>
                             </tr>
-                            {badBox && g.fields.includes(badBox)
-                                // The message in place of the answers, the rows
-                                // it stands for kept, unseen, so no box below
-                                // moves when it comes.
-                                ? [<Fragment key="message">{message}</Fragment>, ...g.answers.flatMap(a => answerRows(a, true)).slice(1)]
-                                : g.answers.flatMap(a => answerRows(a, false))}
+                            {badIn(g.fields)
+                                // The message in place of the answers, and no
+                                // empty rows kept under it: the boxes below
+                                // move up once, as the typing rests.
+                                ? <Fragment key="message">{message(badIn(g.fields) as Field)}</Fragment>
+                                : g.answers.flatMap(a => answerRows(a))}
                         </tbody>
                     ))}
                 </table>

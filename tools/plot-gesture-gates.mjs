@@ -269,6 +269,15 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await key('Enter', 13);
             const unpinSaid = await page.evaluate(said);
             check(`...and Enter again lets it go (${unpinSaid})`, /^Unpinned: /.test(unpinSaid ?? '') && (await page.evaluate(pins)).length === 0);
+            // Enter held down repeats: one press pins once, never flickers
+            // the pin on and off with each repeat.
+            for (const autoRepeat of [false, true, true, true]) {
+                await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', autoRepeat });
+                await sleep(60);
+            }
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); await sleep(150);
+            const held = await page.evaluate(pins);
+            check(`...and Enter held down pins once, whatever its repeats (${JSON.stringify(held)})`, held.length === 1);
             // The two roots of x² − 0.0001 sit under a pixel apart, so only the
             // left one is drawn. The right one, pinned from the keyboard (End),
             // keeps its own dot; a click on that dot lets it go, and does not
@@ -283,6 +292,13 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             pinned = await page.evaluate(pins);
             check(`a pinned point a crowd hides is still let go by a click on its dot (${JSON.stringify(crowded)}, ${drawn} other dot -> ${JSON.stringify(pinned)})`,
                 crowded.length === 1 && crowded[0].includes('(0.01') && drawn === 1 && !!dot && pinned.length === 0);
+            // Two minima two apart, a billion up: each axis is measured by its
+            // own span, so pinning the second never lets go of the first.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"1000000000 + (x^2 - 1)^2"}],"xAxis":{"domain":[-1.6,1.6]},"yAxis":{"domain":[999999999,1000000003]}}'));
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+            await key('Tab', 9); await key('Home', 36); await key('Enter', 13); await key('End', 35); await key('Enter', 13); await key('Escape', 27);
+            const high = await page.evaluate(pins);
+            check(`two minima a billion up are two pins, not one let go by the other (${JSON.stringify(high)})`, high.length === 2);
 
             // ---- 3. the key and its readouts (PlotReadoutPanel), in the same phone-wide block ----
             section('the key under the graph and its readouts, at 358px');
@@ -371,23 +387,38 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check('...each area hatched in its own pattern', await marks('path.vb-readout-area') === 2 && await marks('pattern') === 2);
             await type('y', '-5');
             got = await ask('x');
-            check(`a level a curve never reaches is said in words, not a bare dash: the parabola has no solution at −5 (${got})`,
-                got === 'no solution | −3');
+            check(`a level a curve never reaches is said in words, with where it was looked for, never as "no solution": the parabola at −5 (${got})`,
+                got === 'none found from −256 to 256 | −3');
             // "−" is on the way to −0.5: nothing is called wrong while the typing goes on.
             // `inPlace`: the message stands in the box's own group, right under
             // its row, in place of the answers it cannot give.
             const verdict = (field) => q(`const e = k.querySelector('[data-readout="${field}"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); const row = e.closest('tr'); return { invalid: e.getAttribute('aria-invalid'), message: m?.textContent ?? null, alert: m?.getAttribute('role') ?? null, inPlace: !!m && !!row.nextElementSibling?.contains(m) && row.parentElement.querySelectorAll('tr[data-ask]').length === 0 };`);
             const layout = () => q(`return k.querySelector('table').dataset.layout + '/' + k.querySelectorAll('tbody[data-group="x"] tr').length;`);
             const yAnswered = await yBoxTop(), layoutBefore = await layout();
+            // The panel's wait for the typing to rest (REST_MS, 900 ms) is held
+            // here, never left to the clock: a slow runner cannot let it run out
+            // before a "not yet" check reads the box, and `rest()` is the instant
+            // the typing has rested.
+            await page.evaluate(`(() => { const set = window.setTimeout, clear = window.clearTimeout, held = new Map(); let n = 1e9;
+                window.setTimeout = (fn, ms, ...a) => { if (ms !== 900) return set(fn, ms, ...a); held.set(++n, () => fn(...a)); return n; };
+                window.clearTimeout = (id) => { held.delete(id); clear(id); };
+                window.__rest = () => { const due = [...held.values()]; held.clear(); due.forEach(f => f()); };
+                window.__clock = () => { window.setTimeout = set; window.clearTimeout = clear; }; })()`);
+            const rest = async () => { await page.evaluate('window.__rest()'); await sleep(150); };
             await type('x', '−');
             const typing = await verdict('x');
             check(`a half-typed number is not marked wrong mid-word (${JSON.stringify(typing)})`, typing.invalid === null && typing.message === null);
-            await type('x', 'abc'); await sleep(1000);
+            await type('x', 'abc');
+            const unrested = await verdict('x');
+            check(`...nor while it still might be one: "abc" unmarked until the typing rests (${JSON.stringify(unrested)})`, unrested.invalid === null);
+            await rest();
             const wrong = await verdict('x');
             check(`...but once the typing rests, a box that holds no number is marked, and the alert right under it quotes it (${JSON.stringify(wrong)})`,
                 wrong.invalid === 'true' && wrong.alert === 'alert' && wrong.inPlace && wrong.message?.startsWith('“abc”'));
             got = await yBoxTop();
-            check(`...and the rows it stands for kept as space: the y box below stays put (${yAnswered} -> ${got}; ${layoutBefore} -> ${await layout()})`, Math.abs(got - yAnswered) <= 2);
+            const layoutWrong = await layout();
+            check(`...and no empty rows under it: the group is its box and the message, the y box comes up, the columns stay (${yAnswered} -> ${got}; ${layoutBefore} -> ${layoutWrong})`,
+                got < yAnswered && layoutWrong === `${layoutBefore.split('/')[0]}/2`);
             // A redraw mid-word (a new width, the theme) builds the panel anew:
             // the typing carries over, so the box is still not marked at once.
             // Some browsers (the CI runner's Chrome) blur a focused box as the
@@ -400,7 +431,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await page.evaluate('window.__redraw()'); await sleep(150);
             await page.evaluate('window.__unblur()');
             const midWord = await verdict('x');
-            await sleep(1000);
+            await rest();
             const restedAgain = await verdict('x');
             check(`...a redraw mid-word marks nothing at once, even where the old box is blurred on its way out; only once the typing rests (${JSON.stringify(midWord)} -> ${restedAgain.invalid})`,
                 midWord.invalid === null && midWord.message === null && restedAgain.invalid === 'true');
@@ -411,6 +442,20 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
                 wrongTo.message?.startsWith('“q”') && wrongTo.inPlace && wrongTo.x === null);
             await type('x', '2');
             check('...and typing in another box leaves it marked', (await verdict('to')).invalid === 'true');
+            // Two groups wrong at once: each says so in its own place, each box
+            // pointing at its own message, and each group just its box row and
+            // its message, no empty rows kept for the answers.
+            await type('y', 'zz'); await rest();
+            await page.evaluate('window.__clock()');
+            const both = {
+                y: await verdict('y'), to: await verdict('to'),
+                alerts: await q(`return k.querySelectorAll('[role="alert"]').length;`),
+                ids: await q(`return ['y', 'to'].map(f => k.querySelector('[data-readout="' + f + '"]').getAttribute('aria-describedby')).join();`),
+                rows: await q(`return ['y', 'to'].map(f => k.querySelector('[data-readout="' + f + '"]').closest('tbody').querySelectorAll('tr').length).join();`),
+            };
+            check(`...two groups wrong at once give two messages, each under its own row and named by its own box, no blank rows (${JSON.stringify(both)})`,
+                both.y.message?.startsWith('“zz”') && both.y.inPlace && both.to.message?.startsWith('“q”') && both.to.inPlace
+                && both.alerts === 2 && new Set(both.ids.split(',')).size === 2 && both.rows === '2,2');
             // max(0, x) lies on 0 from the window's left edge to 0: a dot where
             // it leaves the level, none where the window only cuts it.
             await open('#' + encodeURIComponent('{"data":[{"fn":"max(0,x)"}],"xAxis":{"domain":[-4,4]}}'));
@@ -418,6 +463,22 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await type('y', '0');
             const stretchDots = await page.evaluate(`[...document.querySelectorAll('#g g.vb-readouts circle')].map(c => Number(c.getAttribute('cx')).toFixed(0))`);
             check(`a stretch the window cuts is marked only where the curve leaves the level (dots at ${stretchDots.join(', ')})`, stretchDots.length === 1);
+            // ...and that one dot stands at x = 0, over the axis's own 0.
+            const dotAt = await page.evaluate(`(() => {
+                const c = document.querySelector('#g g.vb-readouts circle')?.getBoundingClientRect();
+                const z = [...document.querySelectorAll('#g .x.axis .tick')].find(t => t.textContent.trim() === '0')?.querySelector('text')?.getBoundingClientRect();
+                return c && z ? { dot: Math.round(c.left + c.width / 2), zero: Math.round(z.left + z.width / 2) } : null;
+            })()`);
+            check(`...at x = 0, where max(0, x) leaves 0 (${JSON.stringify(dotAt)})`, !!dotAt && Math.abs(dotAt.dot - dotAt.zero) <= 1);
+            // Bounds typed right to left flip the integral's sign; with no part
+            // below the axis, no line about how the two count such parts. Area
+            // is remembered ticked from above.
+            const areaOn = await q(`return [...k.querySelectorAll('label')].find(l => l.textContent.trim() === 'Area').querySelector('input').checked;`);
+            if (!areaOn) await tick('Area');
+            await type('from', '3'); await type('to', '1');
+            const reversed = { integral: await ask('integral'), area: await ask('area'), note: await q(`return k.querySelector('table').nextElementSibling?.textContent ?? '';`) };
+            check(`max(0, x) from 3 to 1: integral −4, area 4, and no line about parts below the axis, as there are none (${JSON.stringify(reversed)})`,
+                reversed.integral === '−4' && reversed.area === '4' && !/below the x-axis/.test(reversed.note));
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the readouts\' marks', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts').length`) === 0);
         } catch (err) {
