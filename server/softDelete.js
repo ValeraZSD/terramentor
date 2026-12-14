@@ -17,16 +17,12 @@ import { clearProjectSetting } from './projectSettings.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { sweepOrphanMedia } from './ankiImport.js';
 import { stampUnstampedLessons } from './topicSource.js';
+import { statementCache } from './statements.js';
 
 export { CONTENT_TABLES };
 
 // Statements are prepared once and reused across rows.
-const statements = new Map();
-const prep = (sql) => {
-    let st = statements.get(sql);
-    if (!st) { st = db.prepare(sql); statements.set(sql, st); }
-    return st;
-};
+const prep = statementCache();
 
 /** `deleted_by` of a row the app replaced or withdrew (never offered for Restore). */
 export const BY_APP = 'app';

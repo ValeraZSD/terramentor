@@ -38,25 +38,18 @@ import { getNodeLanguage } from './language.js';
 import { verifyQuestion } from './feedQuality.js';
 import { isUnverified, markUnverified, feedRowIsProof } from './questionTrust.js';
 import vaultStorage from './vaultStorage.js';
+import { readSetting } from './statements.js';
 
 // Mirrors pdf_recovery_vision (decideVision in pdfRecovery.js): 'auto' trusts
 // vision only where it can be VERIFIED.
 const VISION_MODE_SETTING = 'paper_vision';        // 'auto' (default) | 'always' | 'never'
 const VISION_MODEL_SETTING = 'paper_vision_model'; // '' = use the chat model
 
-function getSetting(key) {
-    try {
-        return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
-    } catch {
-        return null;
-    }
-}
-
 function getPaperVisionModel() {
-    const configured = (getSetting(VISION_MODEL_SETTING) || '').trim();
+    const configured = (readSetting(VISION_MODEL_SETTING) || '').trim();
     // Fall back to the PDF-recovery vision model before the chat model, so a
     // learner need not name their vision model twice.
-    const recovery = (getSetting('pdf_recovery_vision_model') || '').trim();
+    const recovery = (readSetting('pdf_recovery_vision_model') || '').trim();
     return configured || recovery || getAISettings().model;
 }
 
@@ -70,7 +63,7 @@ function getPaperVisionModel() {
  * self-marking. 'always' means the user vouches for the endpoint.
  */
 export async function decidePaperVision() {
-    const mode = getSetting(VISION_MODE_SETTING) ?? 'auto';
+    const mode = readSetting(VISION_MODE_SETTING) ?? 'auto';
     // The vision job's first choice: its own model, else this one on the connection in use.
     const head = firstChoice('vision', { model: getPaperVisionModel() || null });
     const model = head.model;

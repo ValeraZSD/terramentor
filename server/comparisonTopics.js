@@ -28,7 +28,7 @@
 // Bjork 2008; Carvalho and Goldstone 2014): the mix is the point, not a
 // shuffle for its own sake.
 
-import db from './database.js';
+import { lazyStatement } from './statements.js';
 
 /** The fewest other topics a comparison sets side by side. */
 export const MIN_COMPARED = 2;
@@ -36,14 +36,13 @@ export const MIN_COMPARED = 2;
 /** The characters of each compared topic's Overview the writers read. */
 const OVERVIEW_CHARS = 400;
 
-const once = (sql) => { let stmt; return () => (stmt ??= db.prepare(sql)); };
-const comparedStmt = once(`SELECT n.id, n.title, n.description FROM topic_comparisons c
+const comparedStmt = lazyStatement(`SELECT n.id, n.title, n.description FROM topic_comparisons c
     JOIN live_nodes n ON n.id = c.compared_id
     WHERE c.node_id = ? ORDER BY c.position, n.id`);
 // Deleted comparison topics too: one in Recently Deleted can come back, and
 // its check must not come back holding a question reported meanwhile.
-const comparingStmt = once('SELECT node_id AS id FROM topic_comparisons WHERE compared_id = ? ORDER BY node_id');
-const insertStmt = once('INSERT OR IGNORE INTO topic_comparisons (node_id, compared_id, position) VALUES (?, ?, ?)');
+const comparingStmt = lazyStatement('SELECT node_id AS id FROM topic_comparisons WHERE compared_id = ? ORDER BY node_id');
+const insertStmt = lazyStatement('INSERT OR IGNORE INTO topic_comparisons (node_id, compared_id, position) VALUES (?, ?, ?)');
 
 /** A topic number as the model wrote it (`3` or `"3"`), else NaN: never `true` or `[1]`. */
 export function topicNumber(raw) {

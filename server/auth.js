@@ -22,7 +22,7 @@ import { COMPACT_PENDING, MOVED_MARK, deleteSecrets, getSecret, setSecrets } fro
 // Hosted search keys are credentials: write-only via
 // /api/search/keys/:provider, never in the settings dump.
 import { SECRET_SEARCH_KEYS } from './searchBackends.js';
-import { DEVICE_COOKIE, DEVICE_COOKIE_MAX_AGE_S, DEVICE_SETTING_KEYS, deviceName, remoteAccessOf } from './devices.js';
+import { DEVICE_COOKIE, DEVICE_COOKIE_MAX_AGE_S, DEVICE_SETTING_KEYS, deviceName, remoteAccessOf, isLoopback } from './devices.js';
 import { SESSION_TTL_MS, createSession, endAllSessions, endSession, useSession } from './authSessions.js';
 import { hostnameOf, isOwnMachineName } from './originGuard.js';
 import { extension } from './extension.js';
@@ -568,8 +568,6 @@ export function loginThrottleSize() {
 // runs the server can read. Otherwise HOST=0.0.0.0 or a bare Docker `-p` would
 // let a stranger set the password.
 
-const isLoopbackIp = (ip) => ip === '::1' || ip.startsWith('127.') || ip.startsWith('::ffff:127.');
-
 // Headers only a proxy or a tunnel adds. A browser on this machine talking to
 // the app directly sends none of them.
 const RELAY_HEADERS = ['forwarded', 'via', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port',
@@ -629,7 +627,7 @@ export function isLocalRequest(req) {
 /** The three checks above: loopback, no proxy header, a loopback or own-name Host. */
 function fromThisComputer(req) {
     const ip = String(req?.ip || req?.socket?.remoteAddress || '');
-    if (!isLoopbackIp(ip)) return false;
+    if (!isLoopback(ip)) return false;
     const headers = req?.headers || {};
     if (RELAY_HEADERS.some(h => headers[h] !== undefined)) return false;
     // This computer's own single-label name counts too (isOwnMachineName):

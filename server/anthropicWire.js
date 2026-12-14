@@ -29,6 +29,7 @@
  */
 
 import { NOW_BLOCK_HEADING } from './chatContext.js';
+import { jsonResponse } from './httpBody.js';
 
 const ANTHROPIC_VERSION = '2023-06-01';
 /*
@@ -341,10 +342,6 @@ const FRAME_CHARS = 4 * 1024 * 1024;
 
 function anthropicHeaders(key) {
     return { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': ANTHROPIC_VERSION };
-}
-
-function jsonResponse(status, body) {
-    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
 /** The model's catalogue entry, or null when it cannot be had. Cached an hour. */

@@ -288,6 +288,11 @@ export function parseCreationJson(text) {
     return parseJsonWithRepair(escapeLatexBackslashes(s.slice(start), { mathSpans: true }));
 }
 
+/** `parseObjectResponse(resp, { key })`, or null when it throws. */
+export function parseObjectOrNull(resp, key) {
+    try { return parseObjectResponse(resp, { key }); } catch { return null; }
+}
+
 /**
  * Extract the JSON object from model output, LaTeX-safely (`readReplyObject`
  * picks it out of any working before it). `key`, when given, is a field the

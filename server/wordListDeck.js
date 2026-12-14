@@ -24,13 +24,12 @@
 // what waits.
 
 import db from './database.js';
-import { aiProvenance, generateResponse } from './ai.js';
+import { aiProvenance, generateResponse, aiConfigured } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
 import { checkItemKeys, isShortKey } from './feedQuality.js';
 import { planStages } from './deckStructure.js';
 import { roleForStage, ROLE_TOPIC } from './nodeRole.js';
 import { getLanguage } from './language.js';
-import { aiReady } from './shortCourses.js';
 import { clearProjectSetting, readProjectSetting, writeProjectSetting } from './projectSettings.js';
 import { KeyedError } from './clientError.js';
 import * as tasks from './tasks.js';
@@ -186,7 +185,7 @@ export function createWordListDeck({
  */
 export function startWordListWork(projectId, { origin = { surface: 'projects' } } = {}) {
     const pending = readPending(projectId);
-    if (!pending || pending.paused || !pending.items.some(it => !it.parked) || !aiReady()) return null;
+    if (!pending || pending.paused || !pending.items.some(it => !it.parked) || !aiConfigured()) return null;
     const project = projectRow().get(projectId);
     if (!project) return null;
     const { task } = tasks.createTask({
@@ -225,7 +224,7 @@ export function continueWordList(projectId, opts) {
 
 /** At boot: every deck whose word-list work a restart interrupted. */
 export function resumeWordListWork() {
-    if (!aiReady()) return 0;
+    if (!aiConfigured()) return 0;
     // GLOB, not LIKE: `_` in the prefix would be a LIKE wildcard.
     const rows = stmt('pendingKeys', "SELECT key FROM settings WHERE key GLOB 'word_list_pending_*'").pluck().all();
     const byUuid = stmt('byUuid', 'SELECT id FROM live_projects projects WHERE uuid = ?').pluck();

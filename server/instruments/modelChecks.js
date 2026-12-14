@@ -41,6 +41,7 @@ import { finding, knobCorners } from './contract.js';
 import { seededRng } from './rng.js';
 import { binomialTail, bootstrapQuantile, chiSquareQuantile, meanAndSd, quadraticKappa, tQuantile } from './stats.js';
 import { familyOf, sameFamily } from './families.js';
+import { round } from './checks.js';
 
 export const MODEL_CHECK = Object.freeze({
     items: 30,
@@ -89,8 +90,6 @@ export const MODEL_CHECK = Object.freeze({
 });
 
 const NAMES = { 5: 'Verifier', 6: 'Rubric' };
-
-const round = (n, places = 4) => (Number.isFinite(n) ? Math.round(n * 10 ** places) / 10 ** places : n);
 
 /** A model as a report names it. */
 export const whoIs = (s) => (s ? { provider: s.provider, model: s.model, family: familyOf(s.model) } : null);

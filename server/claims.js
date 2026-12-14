@@ -44,11 +44,12 @@
 // Written once per `attemptId` (`recordOnce`, surface 'claim'), like every
 // answer the app records, so a harness that retries a call writes one row.
 
-import db, { NOW_ISO } from './database.js';
+import { NOW_ISO } from './database.js';
 import { bktUpdate, getNodeMastery, GUESS_BY_QUESTION_TYPE, practiceCeiling, readAttemptId, recordOnce, ATTEMPT_ID_ERROR } from './mastery.js';
 import { logAnswers, verdictOf } from './answerLog.js';
 import { getGateConfig } from './settingsStore.js';
 import { WORK_LEAF } from './today.js';
+import { statementCache } from './statements.js';
 
 /** The doors a claim can arrive by. One so far; the column is free text so a second needs no migration. */
 export const CLAIM_SOURCES = ['mcp'];
@@ -63,11 +64,7 @@ export class ClaimError extends Error {
     }
 }
 
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 /**
  * Validate a claim and write it. Throws ClaimError (400/404) before writing

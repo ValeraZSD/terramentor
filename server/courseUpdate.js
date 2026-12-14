@@ -11,19 +11,15 @@ import { BY_APP, revive, softDelete } from './softDelete.js';
 import { k } from './clientError.js';
 import { marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
+import { statementCache } from './statements.js';
+import { parseJsonOrNull } from './jsonRepair.js';
 
 const ORDERED = new Set(['node', 'resource']);
 /** Statements prepared once: the readers and the writer run one per item. A
  *  statement whose text varies with a list's length is never put here. */
-const statements = new Map();
-const prep = (sql) => {
-    let s = statements.get(sql);
-    if (!s) { s = db.prepare(sql); statements.set(sql, s); }
-    return s;
-};
+const prep = statementCache();
 const SERVED_ORDER = ['options', 'items', 'tokens'];
 const text = (s) => (s == null || s === '' ? null : String(s));
-const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 /** A question as the course wrote it: no identity, no provenance, no record of
  *  this library's verifier, so only an author's change makes it differ. */
@@ -47,7 +43,7 @@ function sayField(say) {
 
 /** A card's media as names, the way a file names them. */
 function mediaNames(media) {
-    const parsed = typeof media === 'string' ? safeParse(media) : media;
+    const parsed = typeof media === 'string' ? parseJsonOrNull(media) : media;
     if (!parsed || typeof parsed !== 'object') return null;
     const out = {};
     for (const side of ['front', 'back']) {
@@ -101,7 +97,7 @@ export function readInstalledCourse(projectId) {
         const seen = new Set();
         for (const row of prep(`SELECT id, node_id, questions, generated_by FROM live_quizzes quizzes WHERE node_id IN (${inProject}) ORDER BY id`).all(projectId)) {
             const node = byId.get(row.node_id);
-            const qs = safeParse(row.questions);
+            const qs = parseJsonOrNull(row.questions);
             if (!Array.isArray(qs)) continue;
             for (const q of qs) {
                 if (!q || typeof q !== 'object' || q.isGhost || !q.uuid) continue;
@@ -308,7 +304,7 @@ function undoBlocker(projectId, snap) {
 
 const undoSnapshot = (projectId) => {
     const row = prep('SELECT undo, undo_at, version FROM course_upstream WHERE project_id = ? AND undo IS NOT NULL').get(projectId);
-    const snap = row ? safeParse(row.undo) : null;
+    const snap = row ? parseJsonOrNull(row.undo) : null;
     return snap ? { snap, at: row.undo_at, version: row.version } : null;
 };
 
@@ -482,13 +478,13 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
 
         // Question banks. A topic's course bank is its unmarked quiz row.
         const bankRow = (nodeId) => prep('SELECT id, questions FROM live_quizzes quizzes WHERE node_id = ? AND generated_by IS NULL ORDER BY id').get(nodeId);
-        const readBank = (quizId) => safeParse(prep('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quizId)?.questions) || [];
+        const readBank = (quizId) => parseJsonOrNull(prep('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quizId)?.questions) || [];
         const writeBank = (quizId, qs) => prep('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify(qs), quizId);
         const clearAsked = (quizId, rawUuid) => prep('DELETE FROM question_log WHERE quiz_id = ? AND question_uuid = ?').run(quizId, rawUuid);
         const addToBank = (nodeId, question) => {
             const row = bankRow(nodeId);
             if (row) {
-                const qs = safeParse(row.questions) || [];
+                const qs = parseJsonOrNull(row.questions) || [];
                 if (question.uuid && qs.some(x => x?.uuid === question.uuid)) delete question.uuid;
                 qs.push(question);
                 writeBank(row.id, qs);

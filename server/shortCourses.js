@@ -20,7 +20,7 @@
 // `creation_finished` (creationState.js), never `made_from`.
 
 import db from './database.js';
-import { AI_PROMPTS, aiProvenance, getAISettings } from './ai.js';
+import { AI_PROMPTS, aiProvenance, aiConfigured } from './ai.js';
 import { parseCreationJson } from './agentic.js';
 import { promptTitle } from './citations.js';
 import { structureCall } from './creationCalls.js';
@@ -71,15 +71,6 @@ export class ShortCourseError extends KeyedError {
         super(key, params);
         this.status = status;
         this.extra = extra;
-    }
-}
-
-export function aiReady() {
-    try {
-        const s = getAISettings();
-        return !!(s.enabled && s.model);
-    } catch {
-        return false;
     }
 }
 
@@ -186,7 +177,7 @@ function finishStaging(stagedId, origin) {
         method: map.method,
         language: origin.language ?? null,
         // Writing it needs a model; reading it did not.
-        ai: aiReady(),
+        ai: aiConfigured(),
         // The source as the New course window lists its material: a link read
         // there goes to the creation with the files, by this id.
         staged: stagedSummary(loadStagedRow(stagedId)),
@@ -403,14 +394,14 @@ export async function createShortCourse(body = {}, { acceptLanguage = '', origin
         const att = db.prepare('SELECT name, file_hash FROM chat_attachments WHERE id = ?').get(Number(attachmentId) || 0);
         const bytes = att?.file_hash ? vaultStorage.readBuffer(att.file_hash) : null;
         if (!bytes) throw new ShortCourseError(404, 'That file is no longer in the conversation.');
-        if (!aiReady()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
+        if (!aiConfigured()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
         const read = await readSource({ buffer: bytes, filename: att.name }, { acceptLanguage });
         if (!read.ok) throw new ShortCourseError(422, 'That file has no text to build a course from.', { reason: read.reason, fix: read.fix });
         staged = loadStaged([read.stagedId])[0];
         readHere = true;
         fromAttachment = Number(attachmentId);
     } else if (typeof url === 'string' && url.trim()) {
-        if (!aiReady()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
+        if (!aiConfigured()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
         const read = await readSource({ url }, { acceptLanguage, signal });
         if (!read.ok) throw new ShortCourseError(422, 'That link could not be read.', { reason: read.reason, fix: read.fix, title: read.title });
         staged = loadStaged([read.stagedId])[0];
@@ -418,7 +409,7 @@ export async function createShortCourse(body = {}, { acceptLanguage = '', origin
     } else {
         throw new ShortCourseError(400, 'A short course is made from a source: a link, a file or a transcript.');
     }
-    if (!aiReady()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
+    if (!aiConfigured()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
 
     const sourceOrigin = staged ? (parseJson(staged.origin) || { kind: fileKind(staged.file_type), file: staged.original_filename }) : null;
     const sourceTitle = staged ? (staged.map.title || staged.title) : topicTitle;
@@ -789,7 +780,7 @@ export function retryShortCourse(projectId, { origin = { surface: 'projects' } }
     if (!p || !madeFrom) throw new ShortCourseError(404, 'No such short course.');
     if (p.ai_generating || tasks.findActive({ kind: 'short_course', projectId: p.id })) throw new ShortCourseError(409, 'It is being written now.');
     if (db.prepare('SELECT 1 FROM live_nodes nodes WHERE project_id = ? AND is_note = 0 LIMIT 1').get(p.id)) throw new ShortCourseError(409, 'It already has its topics.');
-    if (!aiReady()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
+    if (!aiConfigured()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
     const docs = db.prepare('SELECT id, title, content, file_type, original_filename, page_count FROM live_documents documents WHERE project_id = ? ORDER BY id').all(p.id);
     let src = null;
     let documentIdOf = () => null;

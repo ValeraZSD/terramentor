@@ -36,13 +36,13 @@
 // with the verdict. The topic's id does go with the photo (the study clock counts
 // time on that topic); the screen never shows it.
 
-import db from './database.js';
 import { recordOnce, updateMasteryFromAttempt } from './mastery.js';
 import { logAnswers, readTiming, verdictOf } from './answerLog.js';
 import { lastPhotoRun, photosLookedFor, photosRunning, photoView, topicsInOrder } from './topicPhotos.js';
 import { standingRefs } from './itemReports.js';
 import { statusError } from './clientError.js';
 import { answerKey, answerLabel, answerSpellings } from './photoCards.js';
+import { statementCache } from './statements.js';
 
 /** A round's length when the screen does not ask for another. */
 export const ROUND_SIZE = 12;
@@ -52,12 +52,7 @@ const MAX_OPTIONS = 4;
 /** A kind needs another to be told apart from. */
 export const MIN_KINDS = 2;
 
-const statements = new Map();
-const stmt = (sql) => {
-    let s = statements.get(sql);
-    if (!s) { s = db.prepare(sql); statements.set(sql, s); }
-    return s;
-};
+const stmt = statementCache();
 
 const shuffle = (list) => {
     const out = [...list];

@@ -37,7 +37,7 @@ function collect(list, total = null) {
         count > 1 || total ? { ...f, message: `${f.message}${total ? ` (on ${count} of ${total} seeds)` : ` (on ${count} seeds)`}` } : f));
 }
 
-const round = (n, places = 4) => (Number.isFinite(n) ? Math.round(n * 10 ** places) / 10 ** places : n);
+export const round = (n, places = 4) => (Number.isFinite(n) ? Math.round(n * 10 ** places) / 10 ** places : n);
 
 function questionFor(manifest, item) {
     const kind = manifest.input.kind;

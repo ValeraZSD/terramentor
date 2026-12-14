@@ -30,7 +30,7 @@ import { generateResponse, AI_PROMPTS, TAUGHT_TEXT_CHARS } from './ai.js';
 import { lessonSourcesFor, passagesForReading, taughtLesson } from './lessonSources.js';
 import { sourceFor, languagePiece } from './promptContext.js';
 import { storedSpaceIsStale, vecTableExists } from './embeddings.js';
-import { parseObjectResponse } from './agentic.js';
+import { parseObjectOrNull } from './agentic.js';
 import { sameAnswer } from './feedQuality.js';
 import { sameOption } from './questionOptions.js';
 import { bankTitle } from './studyMaterial.js';
@@ -124,10 +124,6 @@ function remember(key, kind, v) {
     return v;
 }
 
-function parseObject(resp, key) {
-    try { return parseObjectResponse(resp, { key }); } catch { return null; }
-}
-
 /** One check per content at a time: a preview and an Add pressed together share it. */
 const inFlight = new Map();
 const once = (key, run) => {
@@ -206,7 +202,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     try {
         const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card' });
-        const answers = parseObject(resp, 'answers')?.answers;
+        const answers = parseObjectOrNull(resp, 'answers')?.answers;
         if (Array.isArray(answers)) {
             cold = new Map();
             answers.forEach((a, k) => {
@@ -242,7 +238,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     try {
         const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows, { source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' });
-        const list = parseObject(resp, 'verdicts')?.verdicts;
+        const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
         if (Array.isArray(list)) looks = new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.correct || '').trim().toLowerCase()]));
     } catch (err) {
         if (err?.name === 'AbortError') throw err;

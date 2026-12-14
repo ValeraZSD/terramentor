@@ -11,6 +11,7 @@ import { releaseUuid } from './softDelete.js';
 import { PHOTO_BYTES, PHOTO_MIMES } from './topicPhotos.js';
 import { syncPhotoCards } from './photoCards.js';
 import { parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
+import { lazyStatement } from './statements.js';
 
 /**
  * The model id out of a stored `generated_by` (`{"provider","model"}` or
@@ -38,16 +39,15 @@ const provenanceModel = (stored) => {
  */
 // The export walks every node, so per-node statements are compiled once on
 // first use, not per node (a large course would otherwise block the server).
-const once = (sql) => { let stmt; return () => (stmt ??= db.prepare(sql)); };
-const quizzesOfNode = once('SELECT questions, generated_by FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id');
+const quizzesOfNode = lazyStatement('SELECT questions, generated_by FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id');
 // A card made from a photo stays home: the photo travels, and the importing
 // library makes its card again (server/photoCards.js).
-const cardsOfNode = once('SELECT uuid, front, back, extra, extra_front, media, say, generated_by FROM live_flashcards flashcards WHERE node_id = ? AND photo_uuid IS NULL ORDER BY id');
-const resourcesOfNode = once('SELECT uuid, title, url, type, completed FROM live_resources resources WHERE node_id = ? ORDER BY position');
-const cardMediaOfProject = once(`SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+const cardsOfNode = lazyStatement('SELECT uuid, front, back, extra, extra_front, media, say, generated_by FROM live_flashcards flashcards WHERE node_id = ? AND photo_uuid IS NULL ORDER BY id');
+const resourcesOfNode = lazyStatement('SELECT uuid, title, url, type, completed FROM live_resources resources WHERE node_id = ? ORDER BY position');
+const cardMediaOfProject = lazyStatement(`SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
     WHERE n.project_id = ? AND f.media IS NOT NULL`);
 // The photos a live topic of the course holds (server/topicPhotos.js).
-const photoMediaOfProject = once(`SELECT ph.hash FROM node_photos ph JOIN live_nodes n ON n.id = ph.node_id
+const photoMediaOfProject = lazyStatement(`SELECT ph.hash FROM node_photos ph JOIN live_nodes n ON n.id = ph.node_id
     WHERE n.project_id = ? AND ph.status = 'found' AND ph.hash IS NOT NULL`);
 
 const exportedResourceRows = (nodeId) => resourcesOfNode().all(nodeId);

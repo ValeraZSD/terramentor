@@ -6,7 +6,6 @@ import { projectTeaches, setProjectTeaches } from '../nodeRole.js';
 import {
     continueWordList, createWordListDeck, startWordListWork, WordListError, wordListStatus,
 } from '../wordListDeck.js';
-import { aiReady } from '../shortCourses.js';
 import { isSupportedLanguage } from '../language.js';
 import { logActivity } from '../activityLog.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
@@ -15,6 +14,7 @@ import { requestOrigin } from './taskStream.js';
 import { projectFieldError, requireProject } from './projectRows.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, keyed } from '../clientError.js';
+import { aiConfigured } from '../ai.js';
 
 const app = routeTable('decks');
 
@@ -30,7 +30,7 @@ app.get('/api/projects/:projectId/deck', (req, res) => {
         if (!data) return res.status(404).json(keyed('Project not found'));
         // Word-list decks: what still waits for a model or the learner.
         const wordList = wordListStatus(Number(projectId));
-        res.json(wordList ? { ...data, wordList: { ...wordList, modelReady: aiReady() } } : data);
+        res.json(wordList ? { ...data, wordList: { ...wordList, modelReady: aiConfigured() } } : data);
     } catch (err) {
         res.status(500).json(errorBody(err));
     }
@@ -162,7 +162,7 @@ app.post('/api/projects/:projectId/deck/word-list/continue', (req, res) => {
     if (!project) return;
     try {
         if (!wordListStatus(project.id)) return res.status(404).json(keyed('Nothing in this deck waits for a meaning or a sentence.'));
-        if (!aiReady()) return res.status(409).json(keyed('Connect an AI model in Settings to write them.'));
+        if (!aiConfigured()) return res.status(409).json(keyed('Connect an AI model in Settings to write them.'));
         const task = continueWordList(project.id, { origin: requestOrigin(req, { surface: 'project' }) });
         res.json({ taskId: task?.id ?? null });
     } catch (err) {

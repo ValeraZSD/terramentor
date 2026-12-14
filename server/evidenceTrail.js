@@ -6,11 +6,12 @@
 //
 // Reads only. GET /api/nodes/:nodeId/mastery creates the topic's mastery row
 // on the way; this one does not, so opening a topic never writes.
-import db from './database.js';
 import { checkMasteryEligibility, evidenceMoves } from './mastery.js';
 import { FADING_TOPIC, fadingCutoff } from './fading.js';
 import { bankRefOfFeedKey } from './questionTrust.js';
 import { shakyQuestions } from './questionLog.js';
+import { statementCache } from './statements.js';
+import { parseJsonText } from './jsonRepair.js';
 
 /**
  * Which seed the estimate started from. Both can be stored, and they combine
@@ -30,16 +31,7 @@ export const TRAIL_LIMIT = 100;
 /** The still-shaky questions listed; the count says how many there are. */
 export const SHAKY_LIMIT = 20;
 
-const parse = (text) => {
-    if (!text) return null;
-    try { return JSON.parse(text); } catch { return null; }
-};
-
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 /**
  * The stem of the bank question a single feed answer was about, or null.
@@ -53,7 +45,7 @@ function feedQuestion(meta, banks) {
     if (!ref) return null;
     // One read and one parse per bank per request.
     if (!banks.has(ref.quizId)) {
-        const qs = parse(stmt('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(ref.quizId)?.questions);
+        const qs = parseJsonText(stmt('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(ref.quizId)?.questions);
         banks.set(ref.quizId, Array.isArray(qs) ? qs : []);
     }
     const q = banks.get(ref.quizId).find(x => x && typeof x === 'object' && x.uuid === meta.uuid);
@@ -123,7 +115,7 @@ export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, de
 
     const banks = new Map();
     const rows = raw.map((r) => {
-        const meta = parse(r.metadata) ?? {};
+        const meta = parseJsonText(r.metadata) ?? {};
         const move = moves.get(r.id) ?? null;
         const question = r.total === 1 ? feedQuestion(meta, banks) : null;
         return {

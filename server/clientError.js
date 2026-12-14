@@ -368,6 +368,15 @@ export function publicMessage(err) {
 }
 
 /**
+ * Reply with `err` at its own status, else 500. A refusal a route wrote (a 4xx)
+ * keeps its words; anything else is the fixed sentence (`errorBody`).
+ */
+export function sendError(res, err) {
+    const status = Number(err?.status) || 500;
+    res.status(status).json(errorBody(err, status));
+}
+
+/**
  * The body for a response with this status. 4xx answers and errors marked
  * `expose` keep their (path-free) words; any other 5xx is the fixed sentence
  * with a reference into the server log. Keyed whenever the words are.

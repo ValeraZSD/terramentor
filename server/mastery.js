@@ -1,6 +1,7 @@
 import db from './database.js';
 import { GUESS_BY_FORMAT } from './answerFormats.js';
 import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading.js';
+import { statementCache } from './statements.js';
 
 export const BKT_PARAMS = {
     // The prior for a topic's FIRST ASSESSMENT only. Single feed answers update
@@ -125,11 +126,7 @@ export function bktBatchUpdate(p_K_prior, score, total, { p_G: p_G_override, p_T
 // Statements are prepared once, on first use, never at import (the reason
 // headStart.js gives): list routes ask the eligibility read once per row
 // (server/readyToProve.js).
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 export function getNodeMastery(nodeId) {
     let record = stmt('SELECT * FROM node_mastery WHERE node_id = ?').get(nodeId);

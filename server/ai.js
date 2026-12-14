@@ -204,6 +204,16 @@ export function servingEndpointRows(raw) {
     return [...bySlug.values()];
 }
 
+/** True when AI is on and a model is chosen; false when the settings cannot be read. */
+export function aiConfigured() {
+    try {
+        const s = getAISettings();
+        return !!(s.enabled && s.model);
+    } catch {
+        return false;
+    }
+}
+
 export function getAISettings() {
     const settings = db.prepare('SELECT * FROM settings WHERE key LIKE ?').all('ai_%');
     const result = {

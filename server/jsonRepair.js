@@ -149,3 +149,12 @@ function findMatchingBracket(text, startIdx, openBracket, closeBracket) {
     }
     return -1;
 }
+
+/** `JSON.parse(s)`, or null when it throws. */
+export const parseJsonOrNull = (s) => { try { return JSON.parse(s); } catch { return null; } };
+
+/** Parsed JSON text, or null for empty text or text that is not JSON. */
+export function parseJsonText(text) {
+    if (!text) return null;
+    try { return JSON.parse(text); } catch { return null; }
+}
