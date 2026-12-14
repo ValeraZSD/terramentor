@@ -42,6 +42,22 @@ export function swipeStep(along: number, ms: number, width: number): -1 | 0 | 1 
     return along < 0 ? 1 : -1;
 }
 
+/**
+ * Which thumbnail of the strip sits under its middle line `mid`, from each
+ * thumbnail's centre on screen (any order, any direction): the one closest to
+ * it; -1 for an empty strip. Scrolling the strip by hand shows that picture.
+ */
+export function nearestToCentre(centres: readonly number[], mid: number): number {
+    let best = -1;
+    for (let i = 0; i < centres.length; i++) {
+        if (best < 0 || Math.abs(centres[i] - mid) < Math.abs(centres[best] - mid)) best = i;
+    }
+    return best;
+}
+
+/** Wheel travel (CSS px) that turns one picture on the strip; a mouse notch is about 100. */
+export const WHEEL_STEP_PX = 50;
+
 /** The picture a move to `next` lands on: inside the album, never round it. */
 export function albumIndex(next: number, count: number): number {
     return Math.max(0, Math.min(count - 1, next));
