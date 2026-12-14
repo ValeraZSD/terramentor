@@ -122,26 +122,80 @@ function wobble(g: (x: number) => number, x: number): number {
 }
 
 /**
- * Where sampled g crosses zero, including touching it (a double root); [] for a
- * g that is zero throughout. `size` is how large the values g is the
- * difference of are at x (two curves' heights), for the rounding a touch
- * leaves behind.
+ * Where sampled g sits on zero: the points where it crosses or touches zero (a
+ * double root), and the stretches where it stays there (max(0, x) for x ≤ 0,
+ * floor(x) on [1, 2) against 1). `size` as below.
  */
-function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size: (x: number) => number = () => 0): number[] {
-    const finite = ys.filter(Number.isFinite);
-    const span = spanOf(ys);
-    if (finite.length && finite.filter(v => v === 0).length > finite.length / 2) return [];
-    const zero = 1e-9 * Math.max(span, 1e-12);
+interface LevelSet {
+    points: number[];
+    /** Each end says whether the curve runs onto zero there (max(0, x) at 0) or jumps (floor). */
+    stretches: { lo: number; hi: number; joins: [boolean, boolean] }[];
+    /** Zero at every sample: a level line asked for its own level, a curve drawn twice. */
+    all: boolean;
+}
+/**
+ * How large the values g is the difference of are at x (two curves' heights),
+ * for the rounding they leave; given g there, and i when x is the i-th sample.
+ */
+export type HeightAt = (x: number, y: number, i?: number) => number;
+function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size: HeightAt = () => 0): LevelSet {
+    // Zero, or as near it as rounding the heights g is the difference of
+    // leaves: sin²x + cos²x against 1 is 1e-16 off at some x and exact at
+    // others.
+    const isZero = (x: number, y: number, i?: number) => y === 0 || Math.abs(y) <= 4 * Number.EPSILON * size(x, y, i);
+    const zeroAt = ys.map((y, i) => Number.isFinite(y) && isZero(xs[i], y, i));
+    if (zeroAt.some(Boolean) && ys.every((y, i) => zeroAt[i] || !Number.isFinite(y))) return { points: [], stretches: [], all: true };
+    const zero = 1e-9 * Math.max(spanOf(ys), 1e-12);
     // Only the turns that could sit on zero are refined: a pair of sines turns
     // dozens of times across a window, and this runs again on every pan frame.
     turns ??= turnsOf(g, xs, ys, zero);
     const out: number[] = [];
+    const stretches: LevelSet['stretches'] = [];
+    // Where a stretch begins or ends, narrowed between its last sample off
+    // zero and its first on it. The curve runs onto it when what is left off
+    // zero narrows to nothing, and jumps onto it when it does not.
+    const end = (off: number, on: number): { x: number; joins: boolean } => {
+        if (off < 0 || off >= xs.length || !Number.isFinite(ys[off])) return { x: xs[on], joins: false };
+        let a = xs[off], b = xs[on], ga = ys[off];
+        const across = Math.abs(ga);
+        for (let k = 0; k < 80; k++) {
+            const m = (a + b) / 2;
+            if (m === a || m === b) break;
+            const gm = g(m);
+            if (Number.isFinite(gm) && isZero(m, gm)) b = m;
+            else { a = m; ga = gm; }
+        }
+        return { x: b, joins: Number.isFinite(ga) && Math.abs(ga) <= 1e-6 * across };
+    };
+    // A curve that only flattens onto zero, so that the arithmetic rounds it
+    // to zero over a stretch (x⁹ + 1 against 1 is 1 for |x| under 0.02), is
+    // still within a hair of zero a stretch's width past either end; a curve
+    // that lies on zero and leaves it (max(1, |x|) against 1) or jumps off it
+    // (floor) is well clear by then.
+    const flattens = (lo: number, hi: number) => [lo - (hi - lo), hi + (hi - lo)].every(x => {
+        const y = g(x), v = Math.abs(y);
+        return v > 0 && v <= 1e6 * 4 * Number.EPSILON * size(x, y);
+    });
     for (let i = 0; i < xs.length; i++) {
-        const y = ys[i];
-        if (y === 0) { out.push(xs[i]); continue; }
+        if (zeroAt[i]) {
+            let j = i;
+            while (j + 1 < xs.length && zeroAt[j + 1]) j++;
+            if (j === i) out.push(xs[i]);
+            else {
+                const lo = end(i - 1, i), hi = end(j + 1, j);
+                // A curve that only flattens onto zero touches it at one
+                // point, wherever the window has both ends of it. How few
+                // samples lie on it says nothing: zoomed out, max(0, |x − ½| − ½)
+                // lies on 0 from 0 to 1 over two samples.
+                if (i > 0 && j < xs.length - 1 && flattens(lo.x, hi.x)) out.push((lo.x + hi.x) / 2);
+                else stretches.push({ lo: lo.x, hi: hi.x, joins: [lo.joins, hi.joins] });
+            }
+            i = j;
+            continue;
+        }
         if (i === 0) continue;
-        const p = ys[i - 1];
-        if (!Number.isFinite(p) || !Number.isFinite(y) || p === 0) continue;
+        const p = ys[i - 1], y = ys[i];
+        if (!Number.isFinite(p) || !Number.isFinite(y) || zeroAt[i - 1]) continue;
         if ((p < 0) !== (y < 0)) {
             const x = bisect(g, xs[i - 1], xs[i], p, y);
             if (Number.isFinite(x)) out.push(x);
@@ -156,11 +210,24 @@ function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: T
     // where the search stops a hair from the touch.
     for (const t of turns) {
         const a = Math.abs(t.y);
-        if (a > zero) continue;
-        if (a <= 1e-20 * t.beside || a <= 1e-12 * size(t.x) || a <= 4 * wobble(g, t.x)) out.push(t.x);
+        if (a > zero || stretches.some(s => t.x >= s.lo && t.x <= s.hi)) continue;
+        if (a <= 1e-20 * t.beside || a <= 1e-12 * size(t.x, t.y) || a <= 4 * wobble(g, t.x)) out.push(t.x);
     }
     const tol = 1e-9 * Math.max(1, Math.abs(xs[xs.length - 1] - xs[0]));
-    return out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol);
+    return { points: out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol), stretches, all: false };
+}
+
+/**
+ * Where sampled g crosses or touches zero, as points; [] for a g that is zero
+ * throughout. A stretch on zero is named where the curve runs onto or off it
+ * (max(0, x) at 0), never sample by sample, and not where it jumps (floor) or
+ * the window cuts it.
+ */
+function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size?: HeightAt): number[] {
+    const { points, stretches } = levelSet(g, xs, ys, turns, size);
+    if (!stretches.length) return points;
+    const ends = stretches.flatMap(s => [...(s.joins[0] ? [s.lo] : []), ...(s.joins[1] ? [s.hi] : [])]);
+    return [...points, ...ends].sort((a, b) => a - b);
 }
 
 /**
@@ -197,6 +264,19 @@ function turnsOf(g: (x: number) => number, xs: number[], ys: number[], nearZero?
         i = j;
     }
     return out;
+}
+
+/**
+ * Every x in the window where g crosses or touches zero, sorted; the stretches
+ * it stays on zero, from x to x (max(0, x) for x ≤ 0); and whether g is zero
+ * all through (a level line asked for its own level: every x is one). `size`
+ * as levelSet's.
+ */
+export function zerosIn(g: (x: number) => number, window: Domain, xLog = false, size?: HeightAt): { xs: number[]; stretches: Domain[]; everywhere: boolean } {
+    if (!(window[0] < window[1]) || (xLog && !(window[0] > 0))) return { xs: [], stretches: [], everywhere: false };
+    const xs = grid(window, xLog);
+    const set = levelSet(g, xs, xs.map(g), undefined, size);
+    return { xs: set.points, stretches: set.stretches.map(s => [s.lo, s.hi] as Domain), everywhere: set.all };
 }
 
 function spanOf(values: number[]): number {
@@ -286,7 +366,7 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
             const sb = xs === grids1[b] ? samples[b] : xs.map(fb);
             const g = (x: number) => fa(x) - fb(x);
             const gs = sa.map((v, i) => v - sb[i]);
-            const size = (x: number) => Math.max(Math.abs(fa(x)), Math.abs(fb(x)));
+            const size: HeightAt = (x, y, i) => { const h = i === undefined ? fa(x) : sa[i]; return Math.max(Math.abs(h), Math.abs(h - y)); };
             add('intersection', [curves[a].index, curves[b].index],
                 zerosOf(g, xs, gs, undefined, size).map(x => ({ x, y: fa(x) })));
         }
@@ -356,6 +436,26 @@ const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const superscript = (n: number) => (n < 0 ? '⁻' : '') + String(Math.abs(n)).replace(/\d/g, d => SUPERSCRIPT[Number(d)]);
 
 /**
+ * One value rounded for reading (roundForReading), written by `format` with
+ * the minus sign the axis ticks print (d3 writes U+2212), not a hyphen.
+ */
+export function valueText(v: number, decimals: number, format: (v: number, decimals: number) => string): string {
+    const r = roundForReading(v, decimals);
+    return (r.value < 0 ? '−' : '') + format(Math.abs(r.value), r.decimals);
+}
+
+/**
+ * A value too small for eight decimals to hold three digits (a log axis down
+ * to 10⁻¹⁴), written as a power of ten, never as 0: "3.16 × 10⁻⁸".
+ */
+export function powerOfTenText(v: number, format: (v: number, decimals: number) => string): string {
+    let e = Math.floor(Math.log10(Math.abs(v)));
+    let m = roundForReading(Math.abs(v) / 10 ** e, 2);
+    if (m.value >= 10) m = roundForReading(Math.abs(v) / 10 ** ++e, 2);
+    return `${v < 0 ? '−' : ''}${format(m.value, m.decimals)} × 10${superscript(e)}`;
+}
+
+/**
  * "(3.322, 10)". `format` writes one number with exactly `decimals` decimals
  * in the reader's style; where that style writes a decimal comma, the pair is
  * split with a semicolon, as those languages write a coordinate: (3,322; 10).
@@ -378,18 +478,7 @@ export function coordinateText(
         axes.yLog ? (tiny(y, true) ? 0 : own(y)) : decimalsFor(ySpan),
         axes.minDecimals ?? 0,
     );
-    // The minus sign the axis ticks print (d3 writes U+2212), not a hyphen.
-    const sign = (v: number) => (v < 0 ? '−' : '');
-    const one = (v: number, log?: boolean) => {
-        if (!tiny(v, log)) {
-            const r = roundForReading(v, decimals);
-            return sign(r.value) + format(Math.abs(r.value), r.decimals);
-        }
-        let e = Math.floor(Math.log10(Math.abs(v)));
-        let m = roundForReading(Math.abs(v) / 10 ** e, 2);
-        if (m.value >= 10) m = roundForReading(Math.abs(v) / 10 ** ++e, 2);
-        return `${sign(v)}${format(m.value, m.decimals)} × 10${superscript(e)}`;
-    };
+    const one = (v: number, log?: boolean) => (tiny(v, log) ? powerOfTenText(v, format) : valueText(v, decimals, format));
     const [a, b] = [one(x, axes.xLog), one(y, axes.yLog)];
     // Where the reader's style writes a decimal comma, or a number here carries
     // a grouping comma (1,234), a comma between them would misread: the pair is

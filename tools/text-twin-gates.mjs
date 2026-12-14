@@ -130,14 +130,19 @@ check('the stage is named by the kind and the title', block.includes('aria-label
 check('...and described by the twin once drawn', block.includes("aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}")
     && block.includes('<TwinText id={twinId} twin={twin} />'));
 const interactive = block.match(/INTERACTIVE_KINDS: ReadonlySet<string> = new Set\(\[([^\]]*)\]\)/)?.[1] ?? '';
-check('a stage holding controls is a group, never an image', block.includes("role={INTERACTIVE_KINDS.has(kind) ? 'group' : 'img'}"));
-// The kinds whose renderer puts a control in the stage, found in the renderers.
+check('a stage holding controls is a group, never an image', block.includes("role={stageHoldsControls(kind, surface) ? 'group' : 'img'}"));
+// A function graph holds its key's Values button and fields, except in a question.
+const holds = block.match(/const stageHoldsControls = [^;]*;/)?.[0] ?? '';
+check('...a function graph outside a question among them', /INTERACTIVE_KINDS\.has\(kind\)/.test(holds)
+    && /kind === 'plot' && !isQuestionSurface\(surface\)/.test(holds), holds);
+// The kinds whose renderer puts a control in the stage, found in the renderers
+// (a button or frame of their own, or the graph's key panel).
 const visualsDir = join(repoRoot, 'src/components/visuals');
 const withControls = readdirSync(visualsDir)
-    .filter(f => /^render\w+\.ts$/.test(f) && /createElement\('button'\)|<iframe|createElement\('iframe'\)/.test(readFileSync(join(visualsDir, f), 'utf8')))
+    .filter(f => /^render\w+\.ts$/.test(f) && /createElement\('button'\)|<iframe|createElement\('iframe'\)|attachReadouts\(/.test(readFileSync(join(visualsDir, f), 'utf8')))
     .map(f => f.replace(/^render|\.ts$/g, '').toLowerCase());
 check(`every renderer that adds a control is listed (${withControls.join(', ')})`,
-    withControls.length > 0 && withControls.every(k => interactive.includes(`'${k}'`)), `listed: ${interactive}`);
+    withControls.length > 0 && withControls.every(k => interactive.includes(`'${k}'`) || holds.includes(`kind === '${k}'`)), `listed: ${interactive}`);
 
 section('every role="img" in the app has a name');
 const files = [];

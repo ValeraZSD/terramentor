@@ -60,7 +60,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 const bundle = async (entry, name) => {
     const outfile = join(scratch, `${name}.mjs`);
     try {
-        await esbuild.build({ entryPoints: [join(ROOT, entry)], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
+        await esbuild.build({ entryPoints: [join(ROOT, entry)], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', loader: { '.css': 'empty' } });
         return await import(pathToFileURL(outfile).href);
     } catch (e) { console.log(`  (could not bundle ${entry}: ${e.message.split('\n')[0]})`); return {}; }
 };

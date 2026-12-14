@@ -55,7 +55,7 @@ const bundle = (await esbuild.build({
             window.__gate = { useStore, api };`,
         resolveDir: root, loader: 'ts',
     },
-    bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent',
+    bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', loader: { '.css': 'empty' },
     define: { 'process.env.NODE_ENV': '"development"' },
     plugins: [baseStore],
 })).outputFiles[0].text;

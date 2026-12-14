@@ -55,7 +55,7 @@ const esbuild = require('esbuild');
 const clientOut = join(scratch, 'parseDrill.mjs');
 await esbuild.build({
     entryPoints: [fileURLToPath(new URL('../src/components/drills/parseDrill.ts', import.meta.url))],
-    bundle: true, format: 'esm', platform: 'node', outfile: clientOut, logLevel: 'silent',
+    bundle: true, format: 'esm', platform: 'node', outfile: clientOut, logLevel: 'silent', loader: { '.css': 'empty' },
 });
 const { parseDrillSpec } = await import(pathToFileURL(clientOut).href);
 

@@ -63,6 +63,8 @@ export interface KeyPointLayerOptions {
     evaluate: PlotEvaluator;
     xLog: boolean;
     palette: VisualPalette;
+    /** The block's keep (VisualContext): pinned points survive a redraw. */
+    keep?: Map<string, unknown>;
 }
 
 /** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
@@ -81,7 +83,9 @@ export function coordinatesAt(chart: KeyPointChart, x: number, y: number, minDec
  */
 const POINT_MIN_DECIMALS = 2;
 
-export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }: KeyPointLayerOptions): () => void {
+const PINS_KEEP = 'plot-pins';
+
+export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, keep }: KeyPointLayerOptions): () => void {
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
     if (!svg || !canvas) return () => {};
@@ -92,18 +96,30 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     // Hidden until reached for by CSS alone, which a saved picture loses.
     layer.setAttribute(SCREEN_ONLY_ATTR, '');
     canvas.appendChild(layer);
+    // Pinned points stay on the graph at rest, until pressed again.
+    const pinLayer = document.createElementNS(SVG_NS, 'g');
+    pinLayer.setAttribute('class', 'vb-keypoints-pinned');
+    pinLayer.setAttribute('aria-hidden', 'true');
+    pinLayer.setAttribute(SCREEN_ONLY_ATTR, '');
+    canvas.appendChild(pinLayer);
 
     stage.style.position = 'relative';
-    const label = document.createElement('div');
-    label.className = 'vb-keypoint-label';
-    label.hidden = true;
-    const kindLine = document.createElement('span');
-    kindLine.className = 'vb-keypoint-kind';
-    const xyLine = document.createElement('span');
-    xyLine.className = 'vb-keypoint-xy';
-    // Coordinates are mathematics: left to right in every language.
-    xyLine.dir = 'ltr';
-    label.append(kindLine, xyLine);
+    const makeLabel = () => {
+        const box = document.createElement('div');
+        box.className = 'vb-keypoint-label';
+        box.hidden = true;
+        // Seen, not read out: the live region below says each point once.
+        box.setAttribute('aria-hidden', 'true');
+        const kind = document.createElement('span');
+        kind.className = 'vb-keypoint-kind';
+        const xy = document.createElement('span');
+        xy.className = 'vb-keypoint-xy';
+        // Coordinates are mathematics: left to right in every language.
+        xy.dir = 'ltr';
+        box.append(kind, xy);
+        return { box, kind, xy };
+    };
+    const { box: label, kind: kindLine, xy: xyLine } = makeLabel();
     const live = document.createElement('div');
     live.className = 'sr-only';
     live.setAttribute('aria-live', 'polite');
@@ -116,9 +132,22 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     // Every point in the window, crowded or not: what the keys step through.
     // The one stepped to is always drawn, so none is out of a keyboard's reach.
     let reachable: typeof shown = [];
+    /** The pinned points drawn in the window now. */
+    let pinSpots: typeof shown = [];
     let visible = false;
     let active: KeyPoint | null = null;
     let settle: ReturnType<typeof setTimeout> | undefined;
+    // Kept as found: a pinned point outside the window comes back with it.
+    let pinned: KeyPoint[] = Array.isArray(keep?.get(PINS_KEEP)) ? [...keep!.get(PINS_KEEP) as KeyPoint[]] : [];
+    const pinLabels = new Map<KeyPoint, ReturnType<typeof makeLabel>>();
+    // Each axis by its own measure: two minima two apart on 10⁹ + (x² − 1)²
+    // are two points, however high they stand.
+    const samePoint = (a: KeyPoint, b: KeyPoint) => {
+        const xd = chart.meta.xScale.domain(), yd = chart.meta.yScale.domain();
+        const near = (d: number[], p: number) => 1e-6 * (Math.abs(d[1] - d[0]) + Math.abs(p));
+        return Math.abs(a.x - b.x) <= near(xd, a.x) && Math.abs(a.y - b.y) <= near(yd, a.y);
+    };
+    const isPinned = (p: KeyPoint) => pinned.some(q => samePoint(p, q));
 
     const colourOf = (p: KeyPoint): string => {
         if (p.curves.length > 1) return palette.fg;
@@ -145,9 +174,13 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
             // The same point, found again at the new window's precision: a new
             // object either way, so it is looked up even when it is bit-identical.
             const a = active;
-            const near = 1e-6 * (Math.abs(window[1] - window[0]) + Math.abs(a.x) + Math.abs(a.y));
-            active = points.find(p => Math.abs(p.x - a.x) <= near && Math.abs(p.y - a.y) <= near) ?? null;
+            active = points.find(p => samePoint(p, a)) ?? null;
         }
+        // A pin follows its point to the new precision; one the window has
+        // left is kept as it was, for when the window comes back to it.
+        const next = pinned.map(q => points.find(p => samePoint(p, q)) ?? q);
+        for (const [p, l] of pinLabels) if (!next.includes(p)) { l.box.remove(); pinLabels.delete(p); }
+        pinned = next;
     };
 
     const circle = (cx: number, cy: number, r: number, attrs: Record<string, string>) => {
@@ -207,18 +240,41 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
             if (p === active) layer.appendChild(circle(X, Y, 10, { class: 'vb-keypoint-halo', fill: colour }));
             layer.appendChild(circle(X, Y, p === active ? 5.5 : 4, { class: 'vb-keypoint-dot', fill: colour, stroke: palette.bg }));
         }
+        pinLayer.replaceChildren();
+        pinSpots = pinned.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
+            .map(p => ({ p, X: xs(p.x), Y: ys(p.y) }))
+            .filter(s => Number.isFinite(s.X) && Number.isFinite(s.Y));
+        for (const { p, X, Y } of pinSpots) {
+            pinLayer.appendChild(circle(X, Y, 5.5, { class: 'vb-keypoint-dot', fill: colourOf(p), stroke: palette.bg }));
+        }
         stage.classList.toggle('vb-kp-snapped', visible && active !== null);
-        placeLabel();
+        placeLabels(pinSpots);
     };
 
-    const placeLabel = () => {
-        const at = visible && active ? shown.find(s => s.p === active) : undefined;
+    type Box = { left: number; top: number; w: number; h: number };
+    const placeLabels = (pinsShown: { p: KeyPoint; X: number; Y: number }[]) => {
+        const taken: Box[] = [];
+        for (const [p, l] of pinLabels) if (!pinsShown.some(s => s.p === p)) l.box.hidden = true;
+        // Pinned labels first, in the order pinned; the one reached for now
+        // finds a place around them.
+        for (const s of pinsShown) {
+            let l = pinLabels.get(s.p);
+            if (!l) { l = makeLabel(); l.box.classList.add('is-pinned'); stage.append(l.box); pinLabels.set(s.p, l); }
+            const placed = placeLabel(l, s, taken);
+            if (placed) taken.push(placed);
+        }
+        const at = visible && active && !isPinned(active) ? shown.find(s => s.p === active) : undefined;
         if (!at) { label.hidden = true; return; }
-        kindLine.textContent = nameOf(at.p);
-        xyLine.textContent = coordinatesAt(chart, at.p.x, at.p.y, POINT_MIN_DECIMALS);
+        placeLabel({ box: label, kind: kindLine, xy: xyLine }, at, taken);
+    };
+
+    const placeLabel = (l: ReturnType<typeof makeLabel>, at: { p: KeyPoint; X: number; Y: number }, taken: Box[]): Box | null => {
+        const label = l.box;
+        l.kind.textContent = nameOf(at.p);
+        l.xy.textContent = coordinatesAt(chart, at.p.x, at.p.y, POINT_MIN_DECIMALS);
         label.hidden = false;
         const ctm = canvas.getScreenCTM();
-        if (!ctm) return;
+        if (!ctm) return null;
         const box = stage.getBoundingClientRect();
         const cx = ctm.a * at.X + ctm.c * at.Y + ctm.e - box.left;
         const cy = ctm.b * at.X + ctm.d * at.Y + ctm.f - box.top;
@@ -227,10 +283,11 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         // Above the point, else below, else beside it: the first place that
         // stays inside the stage and covers none of the other dots, so naming
         // one point never hides the next one the learner is looking for.
-        const others = shown.filter(s => s !== at).map(s => ({
-            x: ctm.a * s.X + ctm.c * s.Y + ctm.e - box.left,
-            y: ctm.b * s.X + ctm.d * s.Y + ctm.f - box.top,
-        }));
+        const others = [...shown, ...pinned.map(p => ({ p, X: chart.meta.xScale(p.x), Y: chart.meta.yScale(p.y) }))]
+            .filter(s => s.p !== at.p && Number.isFinite(s.X) && Number.isFinite(s.Y)).map(s => ({
+                x: ctm.a * s.X + ctm.c * s.Y + ctm.e - box.left,
+                y: ctm.b * s.X + ctm.d * s.Y + ctm.f - box.top,
+            }));
         const fit = (left: number, top: number) => ({ left: Math.max(0, Math.min(box.width - w, left)), top });
         const candidates = [
             fit(cx - w / 2, cy - h - gap),
@@ -244,7 +301,9 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         ];
         const inside = (c: { left: number; top: number }) => c.top >= 0 && c.top + h <= box.height;
         const clear = (c: { left: number; top: number }) => others.every(o =>
-            o.x < c.left - 6 || o.x > c.left + w + 6 || o.y < c.top - 6 || o.y > c.top + h + 6);
+            o.x < c.left - 6 || o.x > c.left + w + 6 || o.y < c.top - 6 || o.y > c.top + h + 6)
+            // Nor over a label already placed: two pinned names never stack.
+            && taken.every(t => t.left + t.w + 4 <= c.left || c.left + w + 4 <= t.left || t.top + t.h + 4 <= c.top || c.top + h + 4 <= t.top);
         // How much of the curves the box would hide: samples across its width
         // that land in it, or a steep stretch that passes through between two.
         const xs = chart.meta.xScale, ys = chart.meta.yScale;
@@ -282,13 +341,28 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         }
         label.style.left = `${place.left}px`;
         label.style.top = `${place.top}px`;
+        return { left: place.left, top: place.top, w, h };
     };
 
-    const nearest = (clientX: number, clientY: number, radius: number): KeyPoint | null => {
+    // Pressing a point keeps its name on the graph; pressing it again lets it go.
+    const togglePin = (p: KeyPoint) => {
+        const was = isPinned(p);
+        pinned = was ? pinned.filter(q => !samePoint(p, q)) : [...pinned, p];
+        if (was) for (const [q, l] of pinLabels) if (samePoint(p, q)) { l.box.remove(); pinLabels.delete(q); }
+        keep?.set(PINS_KEEP, pinned);
+        const point = `${nameOf(p)} ${coordinatesAt(chart, p.x, p.y, POINT_MIN_DECIMALS)}`;
+        announce(was ? i18n.t('Unpinned: {{point}}', { point }) : i18n.t('Pinned: {{point}}', { point }));
+        return !was;
+    };
+
+    const nearest = (clientX: number, clientY: number, radius: number, pins = false): KeyPoint | null => {
         const ctm = canvas.getScreenCTM();
         if (!ctm) return null;
         let best: KeyPoint | null = null, bestD = radius;
-        for (const { p, X, Y } of shown) {
+        // A pinned dot stays drawn where a crowd thins the others out, so a
+        // press there must reach it to let it go (`pins`). A hover names only
+        // the points drawn.
+        for (const { p, X, Y } of pins ? [...shown, ...pinSpots] : shown) {
             const d = Math.hypot(ctm.a * X + ctm.c * Y + ctm.e - clientX, ctm.b * X + ctm.d * Y + ctm.f - clientY);
             if (d <= bestD) { best = p; bestD = d; }
         }
@@ -325,16 +399,26 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     // and a touch the browser took for a scroll is cancelled: neither is a tap.
     let press: { id: number; x: number; y: number; t: number } | null = null;
     const onDown = (e: PointerEvent) => {
-        press = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+        // The main button only: a right click opens the browser's menu, and
+        // pins nothing on its way.
+        press = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
     };
     const onCancel = () => { press = null; };
     const onUp = (e: PointerEvent) => {
         const p = press;
         press = null;
-        if (e.pointerType === 'mouse' || !p || p.id !== e.pointerId) return;
-        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX || e.timeStamp - p.t > TAP_MS) return;
+        if (!p || p.id !== e.pointerId || Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) return;
+        if (e.pointerType === 'mouse') {
+            // A click on the point the mouse names pins it; a drag was a pan.
+            const at = nearest(e.clientX, e.clientY, SNAP_MOUSE_PX, true);
+            if (at) { togglePin(at); draw(); }
+            return;
+        }
+        if (e.timeStamp - p.t > TAP_MS) return;
+        // A tap shows the points and pins the one tapped, or lets it go.
         visible = true;
-        active = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX);
+        const at = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX, true);
+        active = at && togglePin(at) ? at : null;
         draw();
     };
     // A tap anywhere else puts the graph back as the lesson drew it.
@@ -371,7 +455,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         if (!h || e.target !== h || !keyboardFocused()) return;
         visible = true;
         draw();
-        if (reachable.length) announce(i18n.t('Arrow keys step through the marked points'));
+        if (reachable.length) announce(i18n.t('Arrow keys step through the marked points. Enter pins the point.'));
     };
     // A re-render (a resize, a theme change) swaps this layer in under a
     // stage that keeps its focus, so no focusin comes: bind once it is placed.
@@ -397,6 +481,15 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
             case 'ArrowLeft': case 'ArrowUp': next = i < 0 ? reachable.length - 1 : (i - 1 + reachable.length) % reachable.length; break;
             case 'Home': next = 0; break;
             case 'End': next = reachable.length - 1; break;
+            case 'Enter':
+                if (!active) return;
+                e.preventDefault();
+                e.stopPropagation();
+                // A held key pins once: its repeats would flip the pin to and fro.
+                if (e.repeat) return;
+                togglePin(active);
+                draw();
+                return;
             case 'Escape':
                 if (!active) return;
                 active = null;
@@ -433,6 +526,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         // A re-render may draw into the same stage: leave nothing of this layer on it.
         live.remove();
         label.remove();
+        for (const l of pinLabels.values()) l.box.remove();
         stage.classList.remove('vb-kp-snapped');
         chart.removeListener?.('after:draw', onDraw);
         svg.removeEventListener('pointermove', onMove);
