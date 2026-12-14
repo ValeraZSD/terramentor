@@ -488,12 +488,20 @@ async function heldWideDrawing(browserPath) {
 
         // A mouse: a click plays, as before.
         // Under a resting pointer the mark grows, though it takes no pointer itself, and the
-        // mark that fades after the click keeps that size, no shrink as it goes.
+        // mark that fades after the click keeps that size, no shrink as it goes. Motion is set
+        // on (a Windows runner with animations off reports reduced motion, and then no mark
+        // fades). Hover cannot be set (CDP ignores `hover`/`pointer`), and Linux headless has
+        // no hovering pointer: there the mark must stay its size, as on any such device.
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         s0 = await open({ touch: false });
-        const markScale = `(() => { const t = getComputedStyle(document.querySelector('button[aria-label="Play the animation"] > span')).transform; return t === 'none' ? 1 : +new DOMMatrix(t).a.toFixed(3); })()`;
+        const canHover = await evaluate(`matchMedia('(hover: hover) and (pointer: fine)').matches`);
+        const grown = canHover ? 1.05 : 1;
+        // Read once the mark's grow transition has run to its end, however slow the frames.
+        const markScale = `(async () => { const s = document.querySelector('button[aria-label="Play the animation"] > span'); getComputedStyle(s).transform;
+            await Promise.all(s.getAnimations().map((a) => a.finished)); const t = getComputedStyle(s).transform; return t === 'none' ? 1 : +new DOMMatrix(t).a.toFixed(3); })()`;
         const restingScale = await evaluate(markScale);
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: s0.cx, y: s0.cy });
-        await sleep(400);
+        await sleep(100);
         const hoverScale = await evaluate(markScale);
         await evaluate(`(() => { window.__leaveScale = null; new MutationObserver((m, o) => { for (const r of m) for (const n of r.addedNodes) { const s = n.nodeType === 1 && (n.matches('.vb-play-leave') ? n : n.querySelector?.('.vb-play-leave'))?.querySelector('span');
             if (s) { const t = getComputedStyle(s).transform; window.__leaveScale = t === 'none' ? 1 : +new DOMMatrix(t).a.toFixed(3); o.disconnect(); } } }).observe(document.body, { childList: true, subtree: true }); return 1; })()`);
@@ -503,7 +511,8 @@ async function heldWideDrawing(browserPath) {
         s1 = await state();
         check('a mouse click on the held drawing plays it', !s1.held && s1.paused === false);
         const leaveScale = await evaluate('window.__leaveScale');
-        check(`under a resting mouse the Play mark grows (${restingScale} -> ${hoverScale}), and the mark fading after the click keeps that size (${leaveScale})`, restingScale === 1 && hoverScale === 1.05 && leaveScale === 1.05);
+        await send('Emulation.setEmulatedMedia', { features: [] });
+        check(`under a resting mouse the Play mark grows to ${grown} where the browser has a hovering pointer (${canHover}: ${restingScale} -> ${hoverScale}), and the mark fading after the click keeps that size (${leaveScale})`, restingScale === 1 && hoverScale === grown && leaveScale === grown);
     } catch (err) {
         check('the held wide drawing ran', false, err.message.split('\n')[0]);
     } finally {
