@@ -1,27 +1,20 @@
 /**
- * zstd decompression, resolved at CALL time rather than at import time.
+ * zstd decompression, resolved at call time, not import time.
  *
- * A modern `.apkg` stores its collection — and every media entry — zstd
- * compressed, and Node grew `zstdDecompressSync` only in **22.15 / 24**. The
- * obvious spelling, `import { zstdDecompressSync } from 'node:zlib'`, is a
- * static named import from a builtin, so on an older Node it fails at module
- * LINK time. `server/ankiImport.js` is imported by `server/index.js`, which
- * means the whole server refuses to boot, with a module-resolution error that
- * says nothing about Anki, decks or Node versions.
- *
- * Importing the namespace can never fail, and reading a missing property just
- * yields `undefined` — so the failure moves to the one place it belongs: the
- * moment somebody actually opens a deck, with a message naming the cause and
- * the fix. Everything else in the app keeps working on an older runtime, which
- * is the same degradation contract every other optional capability here has.
- *
- * The supported floor is still declared in package.json `engines`; this is what
- * makes falling below it legible instead of fatal.
+ * A modern `.apkg` stores its collection and media zstd-compressed, and Node has
+ * `zstdDecompressSync` only from 22.15 / 24. A static named import from
+ * `node:zlib` would fail at module link time on older Node, and since
+ * `server/index.js` imports `server/ankiImport.js`, the whole server would not
+ * boot. Importing the namespace never fails and a missing property is
+ * `undefined`, so the failure moves to the moment a deck is opened, with a
+ * message naming the cause and fix. The supported floor is in package.json
+ * `engines`.
  */
 import * as zlib from 'node:zlib';
 
-/** Node releases that added zstd support. Quoted in the error, so a user does
- *  not have to go and look it up. */
+/**
+ * First Node release with zstd support; quoted in the error.
+ */
 export const ZSTD_MIN_NODE = '22.15';
 
 /** True when this runtime can read a zstd-compressed Anki collection. */
@@ -35,23 +28,14 @@ function readableBytes(n) {
 }
 
 /**
- * Decompress a zstd frame under a CEILING, or explain precisely why we cannot.
+ * Decompress a zstd frame under a ceiling, or explain why it cannot.
  *
- * The ceiling is not optional, and it is not a default. Everything this reads
- * comes out of a file somebody was handed — a deck from AnkiWeb, a course from
- * a stranger — and a zstd frame is a compression ratio the author chose: a few
- * hundred kilobytes of frame can name gigabytes of output, and an unbounded
- * `zstdDecompressSync` allocates every one of them before any code gets the
- * chance to look at a size. This process serves every SSE stream, review
- * session and generation run in the app, so one import doing that is not one
- * failed import.
- *
- * `maxOutputLength` is the bound Node's own zlib applies WHILE inflating, which
- * is the only place it can honestly be applied — a check afterwards is a check
- * run once the memory is already gone. Callers name their own ceiling because
- * only they know what the frame is (a collection database, one media file, a
- * media index), and a caller that names none is a programming error rather than
- * a silently unbounded path.
+ * The ceiling is required: the input is an untrusted file, a small frame can
+ * name gigabytes of output, and an unbounded call allocates it all before any
+ * size check, in the process that serves every SSE stream. `maxOutputLength`
+ * bounds Node's zlib while inflating; a check afterwards is too late. Callers
+ * name their own ceiling because only they know what the frame is; none is a
+ * programming error.
  *
  * @param {Buffer|Uint8Array} bytes
  * @param {{ maxOutputBytes: number, what?: string }} opts
@@ -74,13 +58,11 @@ export function zstdDecompressSync(bytes, { maxOutputBytes, what = 'This file' }
     }
     try {
         // Returned as zlib produced it: a `Buffer.from(...)` copy would double
-        // the peak for exactly the case the ceiling is about (a 400 MB
-        // collection would cost 800 MB to read).
+        // the peak the ceiling guards against.
         return zlib.zstdDecompressSync(bytes, { maxOutputLength: maxOutputBytes });
     } catch (err) {
         if (err?.code !== 'ERR_BUFFER_TOO_LARGE') throw err;
-        // The raw message is "Cannot create a Buffer larger than N bytes",
-        // which tells the learner nothing about the file they chose.
+        // The raw message names no file the learner chose.
         const refusal = new Error(
             `${what} expands to more than ${readableBytes(maxOutputBytes)} of data. ` +
                 'It is being refused as a compression bomb rather than read into memory — ' +

@@ -1,48 +1,22 @@
 // server/ankiTemplates.js — what the deck's AUTHOR said goes on each side.
 //
-// ## Where the templates live
+// Schema 18 keeps templates in a `templates` table whose `config` is protobuf;
+// `qfmt` and `afmt` are plain UTF-8 fields 1 and 2, read with a hand-rolled wire
+// walker. Schema 11 keeps `models[].tmpls` as JSON. Where a template resolves it
+// wins; name matching is the fallback (unreadable template, or only empty
+// fields).
 //
-// The templates live in their own `templates` table in schema 18, and while the
-// row's `config` IS protobuf, `qfmt` and `afmt` are plain UTF-8 inside it as
-// fields 1 and 2 — recoverable with the same hand-rolled wire walker
-// `ankiMedia.js` uses for the media index, and with no dependency. In schema 11
-// they are not encoded at all: `models[].tmpls` is JSON with `qfmt`/`afmt` as
-// strings.
-//
-// That matters because a template is not a guess. "Word Meaning is probably the
-// answer to Word" is an inference about a string; `afmt` containing
-// `{{Word Meaning}}` is the deck author stating it. Name-matching stays as the
-// fallback — a template can be unreadable, or reference only fields this note
-// left empty — but where a template resolves, it wins.
-//
-// ## What is NOT done here, deliberately
-//
-// A template is HTML with CSS and sometimes `<script>`, and the obvious reading
-// of "support every deck" is to render it in a webview the way Anki does. This
-// app does not, and the refusal is structural rather than lazy:
-//
-//   - Card text is plain text on purpose. It is parsed for furigana and for the
-//     target-word emphasis (`src/utils/cardText.ts`), fed to the tutor as
-//     context, read aloud from `media_files.description`, searched, and passed
-//     through the shared sanitizer that exists specifically to keep other
-//     people's tags out of the app's DOM. An imported deck is untrusted input;
-//     `{{Image Occlusion}}`'s template alone ships a `<script>` block.
-//   - Every downstream feature keys on the extracted text: the feed, BKT,
-//     mastery, FSRS, the deck stage ladder. A card that is an opaque HTML blob
-//     is a card the engine cannot teach, only display.
-//
-// So the templates are read for their STRUCTURE — which fields land on which
-// side, in which order — and the presentation is this app's own. That is the
-// part that makes an imported deck correct; the styling is the part that makes
-// it look like Anki, and those are different goals.
+// Templates are NOT rendered. Card text is plain text on purpose: it is parsed
+// for furigana and emphasis (`src/utils/cardText.ts`), fed to the tutor, read
+// aloud, searched and sanitised, and an imported deck is untrusted (Image
+// Occlusion's template ships a `<script>`). Every downstream feature keys on the
+// extracted text. So only the STRUCTURE is read, which fields land on which side
+// in which order, and presentation is the app's own.
 
 import { fieldRole, ROLES } from './ankiFields.js';
 
-// ---- protobuf ---------------------------------------------------------------
-//
-// Only enough of the wire format to walk a message and pull two length-
-// delimited strings. Unknown fields are skipped by wire type, exactly as in
-// `ankiMedia.js`, so a future Anki release adding fields cannot break this.
+// Only enough wire format to walk a message and pull two length-delimited
+// strings. Unknown fields are skipped by wire type.
 
 function readVarint(buf, pos) {
     let result = 0, shift = 0;
@@ -138,15 +112,10 @@ export function readCardTemplates(handle) {
     return out;
 }
 
-// ---- the template language --------------------------------------------------
-
 /**
- * Special replacements that name no field on the note.
- *
- * `FrontSide` is the load-bearing one. On virtually every stock answer template
- * it is the first thing on the back, and expanding it would print the question
- * twice — this app already keeps the question above the answer (`CardFace`), so
- * the repeat is not merely redundant but visibly wrong.
+ * Special replacements that name no field on the note. `FrontSide` opens most
+ * answer templates; expanding it would print the question twice, and the app
+ * already shows the question above the answer.
  */
 const SPECIAL = new Set([
     'frontside', 'tags', 'deck', 'subdeck', 'card', 'type', 'cardflag',
@@ -154,16 +123,11 @@ const SPECIAL = new Set([
 ]);
 
 /**
- * Filters, in `{{filter:Field}}` form. Several stack: `{{text:furigana:Foo}}`.
- *
- * Two change what the reference MEANS rather than how it looks:
- *   - `type:` is the box the learner types their answer into. It appears on the
- *     QUESTION template of "Basic (type in the answer)", naming the answer
- *     field — so treating it as question content would print the answer on the
- *     question. It is always an answer, wherever it is written.
- *   - `cloze:` marks a cloze template. The deletions are expanded from the note
- *     text by `expandCloze` in the importer, which needs no template at all, so
- *     this is only a signal that this path should not run.
+ * Filters, in `{{filter:Field}}` form; several stack.
+ *   - `type:` names the answer field even when written on the QUESTION template,
+ *     so it is always an answer.
+ *   - `cloze:` marks a cloze template. Deletions are expanded from the note text
+ *     by `expandCloze`, so this is only a signal.
  */
 const ANSWER_FILTERS = new Set(['type']);
 const CLOZE_FILTERS = new Set(['cloze', 'cloze-only']);
@@ -196,28 +160,16 @@ const SPOKEN_FILTERS = new Set(['tts', 'tts-voices']);
 export function parseTemplate(fmt) {
     const raw = String(fmt ?? '').replace(/<!--[\s\S]*?-->/g, ' ');
 
-    // **Image occlusion is the one template whose ANSWER is drawn by a script.**
-    // Its deletions are rectangles painted on a canvas, so there is no text to
-    // extract and inventing one ships a card answered by the word "Image". It is
-    // named directly because no script heuristic can stand in for the field
-    // structure: a script cannot change which field lands on which side, which
-    // is the only thing this module reads, and decks attach them for ordinary
-    // presentation.
-    // A veto on `<script>` alone would be too broad: a MathJax loader would
-    // cost a maths deck notes, and a three-line autoplay snippet would cost a
-    // phrasebook every card it had, reported as "unsupported note type".
-    // Anki writes it hyphenated in the markup it generates (`id=
-    // "image-occlusion-container"`, `image-occlusion-canvas`) and camel-cased in
-    // the call that draws it (`anki.imageOcclusion.setup()`); a template carries
-    // both, and a hand-edited one may carry only the second.
+    // Image occlusion draws its ANSWER from a script on a canvas, so there is no
+    // text to extract. It is named directly because a veto on `<script>` alone is
+    // too broad (a MathJax loader or autoplay snippet would cost a deck every
+    // card). Anki writes it hyphenated in markup (`image-occlusion-canvas`) and
+    // camel-cased in the call (`anki.imageOcclusion.setup()`), so both are
+    // matched.
     const imageOcclusion = /image[-_]?occlusion/i.test(raw);
 
-    // **A reference inside a TAG is not printed on the card.** Anki templates
-    // put fields in `href` and `src` attributes -- `<a href="...?q={{NoteID}}">`,
-    // `<a href=".../review/{{Deck ID}}">` -- and reading those as content puts a
-    // bookkeeping id under the answer as if the author had written it there.
-    // What the learner sees is the text BETWEEN the tags, so that is what is
-    // scanned; a standalone `{{Image}}` is untouched because it is not in one.
+    // A reference inside a TAG (`href`, `src`) is not printed on the card, so only
+    // the text between tags is scanned.
     const src = raw.replace(/<[^<>]*>/g, ' ');
 
     const refs = [];
@@ -248,14 +200,10 @@ export function parseTemplate(fmt) {
 }
 
 /**
- * How good a field is as THE answer, lower being better.
- *
- * A meaning is what the learner is being asked to produce; a reading, an
- * example or a note is context confirming it, and belongs in `extra` where
- * `CardExtra` renders it under the answer. Everything unrecognised sits in the
- * middle rather than at either end — an unknown name is not evidence against a
- * field, so on a deck this cannot read every candidate ranks equal and the
- * author's own ordering decides.
+ * How good a field is as THE answer, lower being better. A meaning is what is
+ * asked for; readings, examples and notes are context and belong in `extra`.
+ * Unrecognised names sit in the middle, so on a deck this cannot read the
+ * author's ordering decides.
  */
 const ANSWER_RANK = {
     [ROLES.MEANING]: 0,
@@ -277,9 +225,9 @@ function answerRank(name) {
 }
 
 /**
- * Two fields carry the same content when they are equal once ruby annotations,
- * emphasis markers and whitespace come off — which is exactly the comparison
- * `splitWordReading` makes with `stripCardMarkup`, kept in step deliberately.
+ * Two fields carry the same content when equal once ruby annotations, emphasis
+ * markers and whitespace come off, as in `splitWordReading`'s comparison with
+ * `stripCardMarkup`.
  */
 export function variantKey(text) {
     return String(text ?? '')
@@ -305,28 +253,22 @@ function indexOfField(fieldNames, name) {
 }
 
 /**
- * One card template → which field indices land on the question, the answer, and
- * the supporting lines, in the order the author wrote them.
+ * One card template → which field indices land on the question, the answer and
+ * the supporting lines, in the author's order.
  *
- * `hasContent(i)` is supplied by the caller because "non-empty" counts media
- * here as it does everywhere else in the importer: a picture-first card's
- * question field holds an `<img>` and no text, and refusing it would drop the
- * whole deck.
+ * `hasContent(i)` counts media as content, so a picture-first card is not
+ * refused.
  *
- * Returns `null` — meaning "use the name-based mapping" — whenever the template
- * cannot answer: one naming no field this note filled, or one that produced a
- * question but no answer. Falling back is always safe; it is exactly the
- * behaviour that shipped before. A cloze template answers `{ cloze: true }` with
- * its supporting lines, and an image-occlusion one `{ unsupported: true }`.
+ * Returns `null` (use the name-based mapping) when the template cannot answer: no
+ * field this note filled, or a question but no answer. A cloze template returns
+ * `{ cloze: true }` with its supporting lines; image occlusion returns `{
+ * unsupported: true }`.
  */
 export function templateSides(tmpl, fieldNames, hasContent, textOf = null) {
     if (!tmpl) return null;
     const q = parseTemplate(tmpl.qfmt);
     const a = parseTemplate(tmpl.afmt);
 
-    // Image Occlusion draws its answer on a canvas from a script. There is no
-    // text to extract and no honest way to fake one, so say so rather than
-    // importing a card whose answer is the word "Image".
     if (q.imageOcclusion || a.imageOcclusion) return { unsupported: true };
 
     const resolve = (refs) => {
@@ -344,15 +286,10 @@ export function templateSides(tmpl, fieldNames, hasContent, textOf = null) {
     const qRefs = resolve(q.refs);
     const aRefs = resolve(a.refs);
 
-    // **A cloze note still has supporting lines, and dropping them empties the
-    // card.** The two sides come from the deletions in the note's own text, so
-    // this path needs no template to build them -- but everything the author put
-    // UNDER the answer (the worked formula, the diagram, the link out) is named
-    // only by the template. A deck whose notes all carry a "Back Extra" block
-    // would otherwise import as bare cloze sentences with the explanation
-    // thrown away. Only the ANSWER template is read, because a cloze
-    // question template routinely hides fields in `display:none` divs for its
-    // own scripting and those are machinery, not content.
+    // A cloze note still has supporting lines. The two sides come from the note's
+    // own text, but what the author printed under the answer is named only by the
+    // template. Only the ANSWER template is read: a cloze question template hides
+    // machinery fields in `display:none` divs.
     if (q.cloze || a.cloze) return { cloze: true, extras: aRefs.map(r => r.i) };
 
     // `{{type:Back}}` on the question side names the answer, not the prompt.
@@ -364,35 +301,21 @@ export function templateSides(tmpl, fieldNames, hasContent, textOf = null) {
     const frontIdx = question[0].i;
 
     const onFront = new Set(question.map(r => r.i));
-    // Candidates for the answer: everything on the back that is not already the
-    // question. Stock templates open the back with `{{FrontSide}}` — dropped
-    // above — and a rich deck's answer template often repeats the prompt field
-    // as a heading before the meaning, which would otherwise make the answer
-    // identical to the question.
+    // Answer candidates: everything on the back that is not the question. Stock
+    // backs open with `{{FrontSide}}` (dropped above), and richer ones repeat
+    // the prompt field as a heading.
     const answerPool = [...typed, ...aRefs.filter(r => !r.hint && !onFront.has(r.i))];
     if (!answerPool.length) return null;
 
-    // **The template does not say which field is the answer, and taking the
-    // first one is wrong on exactly the decks this exists to handle.** Anki has
-    // no such concept — the whole back of the card is the answer, and the author
-    // ordered it for reading, not for grading. An answer template can open with
-    // `{{furigana:Word Furigana}}` and reach `{{Word Meaning}}` two lines
-    // later, so "first on the back" makes 早い answered by 早[はや]い and puts
-    // **early** on no card — the same failure as positional field-picking.
-    //
-    // So the two sources of knowledge are used for the two things each actually
-    // knows. The TEMPLATE is authoritative about membership and side, which no
-    // amount of name-matching could recover (it is what carries the example
-    // sentence across, and what makes a reversed card a reversed card). The
-    // field ROLES are authoritative about which of those is the thing being
-    // asked for, which no template records. Ties fall back to template order, so
-    // a deck whose names say nothing behaves exactly as the author wrote it.
+    // The template does not say which field is the answer, and taking the first
+    // is wrong: the back is ordered for reading, not grading. The TEMPLATE is
+    // authoritative about membership and side; the field ROLES decide which one
+    // is being asked for. Ties fall back to template order.
     const bestAnswer = answerPool.reduce((best, r) => (
         answerRank(fieldNames[r.i]) < answerRank(fieldNames[best.i]) ? r : best
     ), answerPool[0]);
     const backIdx = bestAnswer.i;
 
-    // Everything else the author put on the card.
     const used = new Set([frontIdx, backIdx]);
     let extras = [];
     for (const r of [...question.slice(1), ...qHints, ...answerPool, ...aRefs.filter(r => r.hint)]) {
@@ -401,31 +324,15 @@ export function templateSides(tmpl, fieldNames, hasContent, textOf = null) {
         extras.push(r.i);
     }
 
-    // **A template legitimately prints the same content twice, and `extra` is
-    // one block rather than two sides.** Anki shows the plain `Sentence` on the
-    // front and `Sentence Furigana` — the identical sentence with readings — on
-    // the back, which is right for a card with two faces and wrong for a single
-    // list of supporting lines: it would carry
-    // `今は**時間**がありません。` immediately followed by
-    // `今[いま]は**時[じ] 間[かん]**がありません。`, the same sentence twice.
-    // So variants collapse to the RICHEST one (most ruby annotations), which is
-    // also the one the app can render both ways — `contextSentence` strips the
-    // readings back off for the question side.
+    // `extra` is one block, not two sides, so variants of the same content
+    // (plain `Sentence` and `Sentence Furigana`) collapse to the one with the
+    // most ruby annotations. `contextSentence` strips the readings back off for
+    // the question side.
     if (typeof textOf === 'function') {
-        // A supporting line that merely repeats the question or the answer adds
-        // nothing and costs a line. The common case is a word already written in
-        // kana (する, なる), whose `Word Reading` IS the word — the deck fills
-        // the field because the field exists, not because there is a reading to
-        // give. `splitWordReading` already refuses to lift such a reading onto
-        // the word, so keeping it would strand a duplicate above the example.
-        //
-        // **The test is "adds no reading", not "is the same string".** A word's
-        // per-kanji furigana (`時[じ] 間[かん]`) normalises to the word itself by
-        // construction — that is what makes it a reading OF the word — so a
-        // plain equality test drops the single most useful supporting line there
-        // is, the one `splitWordReading` lifts onto the word. A duplicate is
-        // only dead weight when it carries no more annotation than the side it
-        // repeats.
+        // A supporting line that adds no reading over the question or answer is
+        // dropped (a kana word whose `Word Reading` is the word itself). The test
+        // is "adds no reading", not string equality: per-kanji furigana
+        // normalises to the word but is the most useful line.
         const sides = [frontIdx, backIdx].map(i => ({ key: variantKey(textOf(i)), ruby: rubyCount(textOf(i)) }));
         extras = extras.filter(i => {
             const k = variantKey(textOf(i));
@@ -444,29 +351,15 @@ export function templateSides(tmpl, fieldNames, hasContent, textOf = null) {
         extras = extras.filter(i => keep.has(i));
     }
 
-    // **The word's own reading must be the FIRST supporting line.**
-    // `splitWordReading` (src/utils/cardText.ts) inspects only the first line of
-    // `extra` when deciding whether to lift a reading onto the word as furigana,
-    // so leaving these in template order — where a deck may put the sentence
-    // first — silently switches that off and leaves a loose kana line above the
-    // example. Our `extra` is not Anki's back face and does not owe it a reading
-    // order; it owes the renderer its contract. Everything else keeps the
-    // author's ordering, which is what a deck this cannot classify falls back to.
+    // The word's own reading must be the FIRST supporting line: `splitWordReading`
+    // (src/utils/cardText.ts) inspects only the first line of `extra`. Everything
+    // else keeps the author's order.
     extras.sort((a, b) => readingFirst(fieldNames[a]) - readingFirst(fieldNames[b]));
 
-    // **What else the author put on the QUESTION, kept as a fact rather than
-    // re-derived later.** One question template is `{{Word}}` followed by
-    // `{{Sentence}}`: the example sentence is on the FRONT, which is why Anki
-    // shows it there and why the learner is reading the word in use before
-    // recalling the gloss. Flattening everything but `front` into `extras` —
-    // one answer-side block — and recovering the question side by matching the
-    // word against the sentence is a guess standing in for something the file
-    // states outright, and it fails exactly where a guess fails: する
-    // conjugates to します, shares no prefix with its own dictionary form, and
-    // the sentence is lost. These indices stay in `extras` as well, because a
-    // template legitimately prints the same content on both faces (a back may
-    // carry `Sentence Furigana`) and the variant collapse above already decides
-    // what the answer keeps.
+    // What else the author put on the QUESTION, kept as a fact rather than
+    // recovered later by matching the word against the sentence (which fails for
+    // する/します). These indices stay in `extras` too, since a template may print
+    // the same content on both faces.
     const frontExtras = question.slice(1).map(r => r.i).filter(i => i !== backIdx);
 
     return { front: frontIdx, back: backIdx, extras, frontExtras };

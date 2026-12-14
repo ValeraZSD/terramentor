@@ -1,61 +1,39 @@
-// server/ankiMedia.js — the pictures and the sound.
+// server/ankiMedia.js — pulls an .apkg's images and audio into the
+// content-addressed store.
 //
-// A vocabulary deck without its images is a vocabulary deck with the answer
-// removed; a listening deck without its audio is not a deck at all.
-//
-// ## Trap 5: the media index has two formats
-//
-// The first four traps in `ankiImport.js` are all about the collection. The
-// media side has its own, and it is the same shape — a familiar filename
-// holding an unfamiliar format:
-//
-//   * **Legacy (.apkg v1/v2)** — the zip entry `media` is JSON: `{"0":"cat.jpg",
-//     "1":"neko.mp3"}`, mapping a numbered zip entry to its real filename. The
-//     numbered entries are stored uncompressed.
-//   * **Current (.apkg v3, the one that ships `collection.anki21b`)** — `media`
-//     is a **zstd-compressed protobuf**, and every numbered entry is **zstd
-//     -compressed individually**. Read it as JSON and you get a parse error;
-//     read entry `0` as a JPEG and you get 4 KB of noise starting `28 b5 2f fd`.
-//
-// In a current export, entry `0` is a zstd frame wrapping an MP3 (`ID3`). Both
-// formats are current in the wild — a deck exported from an older Anki, or
-// re-exported by someone who never upgraded, is legacy.
+// The media index has two formats:
+//   * Legacy (.apkg v1/v2): the zip entry `media` is JSON mapping numbered zip
+//     entries to filenames. The entries are stored uncompressed.
+//   * Current (v3, `collection.anki21b`): `media` is a zstd-compressed protobuf
+//     and every numbered entry is zstd-compressed individually.
 //
 // The protobuf is `MediaEntries { repeated MediaEntry entries = 1 }` with
-// `MediaEntry { string name = 1; uint32 size = 2; bytes sha1 = 3; }`, and the
-// Nth entry describes the zip file named `N`. It is decoded here by hand rather
-// than by adding a protobuf dependency: three fields with fixed wire types is
-// less code than the schema file would be, and it cannot drift, because the
-// only thing this reads is `name` — `size` and `sha1` describe bytes we already
-// have and can hash ourselves.
+// `MediaEntry { string name = 1; uint32 size = 2; bytes sha1 = 3; }`. The Nth
+// entry describes the zip file named `N`. It is decoded by hand and only `name`
+// is read.
 //
-// ## What is trusted, and what is not
-//
-// An .apkg is a zip from the internet, so everything here is bounded:
-//   * the declared filename is used ONLY for its extension and for display; it
-//     never reaches the filesystem, because blobs are stored under the SHA-256
-//     of their own bytes (`mediaStorage`),
-//   * the type is decided by SNIFFING the magic bytes, never by the extension —
-//     an `.mp3` that is really an HTML file must not be served as audio,
-//   * anything that is not a recognised image or audio format is dropped and
-//     counted, and
-//   * per-file and per-deck caps bound what one import can write to disk.
+// Trust: an .apkg is a zip from the internet, so everything is bounded.
+//   * The declared filename is used only for display. Blobs are stored under the
+//     SHA-256 of their own bytes (`mediaStorage`).
+//   * The type is decided by sniffing magic bytes, never by the extension.
+//   * Anything not a recognised image or audio format is dropped and counted.
+//   * Per-file and per-deck caps bound what one import writes.
 
 import { zstdDecompressSync } from './zstd.js';
 import { readZipEntry } from './extract.js';
 import { mediaStorage } from './vaultStorage.js';
 
-/** One file bigger than this is skipped — no still image or audio clip on a
- *  flashcard is 40 MB, so this can only be something that is not what it says.
- *  It is also the ceiling every media entry is INFLATED under: a cap read off
- *  an already-decompressed buffer is applied after the memory it protects has
- *  been spent. */
+/**
+ * One file bigger than this is skipped. Also the ceiling every media entry is
+ * inflated under: a cap checked on an already-decompressed buffer comes after
+ * the memory is spent.
+ */
 export const MAX_MEDIA_BYTES = 40 * 1024 * 1024;
 /** Total written by one import. A deck is content, not a backup target. */
 export const MAX_MEDIA_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
-/** The media INDEX — the list of filenames, not the files. An entry is about
- *  70 bytes of protobuf, so 32 MB is room for half a million files and still a
- *  bound. */
+/**
+ * Cap on the media INDEX (the list of filenames, not the files).
+ */
 export const MAX_MEDIA_INDEX_BYTES = 32 * 1024 * 1024;
 
 export const MEDIA_SKIP_REASONS = {
@@ -65,11 +43,8 @@ export const MEDIA_SKIP_REASONS = {
     BUDGET: 'the deck exceeded the total media limit',
 };
 
-// ---- type sniffing ----------------------------------------------------------
-//
-// Magic bytes, in the order a real file would present them. The extension is
-// deliberately not consulted: it is attacker-controlled text, and it is also
-// routinely wrong in decks that have been converted between formats.
+// Magic bytes decide the type. The extension is attacker-controlled and often
+// wrong, so it is never consulted.
 
 const startsWith = (buf, bytes, offset = 0) =>
     bytes.every((b, i) => buf[offset + i] === b);
@@ -84,7 +59,6 @@ const ascii = (buf, offset, text) =>
 export function sniffMediaType(buf) {
     if (!buf || buf.length < 12) return null;
 
-    // --- images
     if (startsWith(buf, [0xff, 0xd8, 0xff])) return { kind: 'image', mime: 'image/jpeg', ext: 'jpg' };
     if (startsWith(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return { kind: 'image', mime: 'image/png', ext: 'png' };
     if (startsWith(buf, [0x47, 0x49, 0x46, 0x38])) return { kind: 'image', mime: 'image/gif', ext: 'gif' };
@@ -95,17 +69,15 @@ export function sniffMediaType(buf) {
         const brand = buf.slice(8, 12).toString('latin1');
         if (brand === 'avif' || brand === 'avis') return { kind: 'image', mime: 'image/avif', ext: 'avif' };
         if (brand.startsWith('hei') || brand.startsWith('mif')) return { kind: 'image', mime: 'image/heic', ext: 'heic' };
-        // ...and the same box is how MP4/M4A audio starts. `M4A `, `mp42`, `isom`.
+        // The same box starts MP4/M4A audio.
         if (brand === 'M4A ' || brand === 'M4B ' || brand.startsWith('mp4') || brand === 'isom') {
             return { kind: 'audio', mime: 'audio/mp4', ext: 'm4a' };
         }
     }
-    // SVG is text, and it is NOT accepted: an SVG is a script host, and these
-    // files are served from the app's own origin. A deck that needs a diagram
-    // can ship a PNG. (Detected only so it is reported honestly.)
+    // SVG is not accepted: it is a script host and these files are served from
+    // the app's own origin.
     if (ascii(buf, 0, '<svg') || (ascii(buf, 0, '<?xml') && buf.slice(0, 200).includes('<svg'))) return null;
 
-    // --- audio
     if (ascii(buf, 0, 'ID3')) return { kind: 'audio', mime: 'audio/mpeg', ext: 'mp3' };
     // A bare MPEG frame sync — an MP3 with no ID3 tag at all.
     if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return { kind: 'audio', mime: 'audio/mpeg', ext: 'mp3' };
@@ -116,9 +88,6 @@ export function sniffMediaType(buf) {
     return null;
 }
 
-// ---- the media index --------------------------------------------------------
-
-/** Read a protobuf varint at `pos`. Returns [value, nextPos]. */
 function varint(buf, pos) {
     let result = 0, shift = 0;
     while (pos < buf.length) {
@@ -131,7 +100,6 @@ function varint(buf, pos) {
     throw new Error('truncated varint');
 }
 
-/** Skip one field whose tag has already been read. */
 function skipField(buf, pos, wire) {
     if (wire === 0) return varint(buf, pos)[1];
     if (wire === 1) return pos + 8;
@@ -141,9 +109,8 @@ function skipField(buf, pos, wire) {
 }
 
 /**
- * The `name` field of every `MediaEntry`, in order — index N is the zip entry
- * named "N". Only field 1 (name) is read; the rest is skipped by wire type, so
- * a future Anki adding a field cannot break this.
+ * The `name` of every `MediaEntry`, in order: index N is the zip entry named
+ * "N". Other fields are skipped by wire type.
  */
 export function decodeMediaEntries(buf) {
     const names = [];
@@ -156,7 +123,6 @@ export function decodeMediaEntries(buf) {
         const entry = buf.slice(afterLen, afterLen + len);
         pos = afterLen + len;
 
-        // Inside one MediaEntry: field 1 is the name.
         let p = 0, name = '';
         while (p < entry.length) {
             const [t, at] = varint(entry, p);
@@ -175,12 +141,8 @@ export function decodeMediaEntries(buf) {
 }
 
 /**
- * Filename → zip entry name, for either format.
- *
- * The two are told apart by trying, not by version-sniffing the `meta` entry:
- * the zstd magic is unambiguous and a legacy `media` is plain JSON, so "does it
- * decompress" and "does it parse as JSON" between them cover every file either
- * Anki has ever written, including a legacy deck re-zipped by a third-party tool.
+ * Filename → zip entry name, for either format. The format is found by trying:
+ * zstd magic first, else JSON.
  */
 export async function readMediaIndex(zip) {
     const raw = await readZipEntry(zip, 'media', { cap: MAX_MEDIA_INDEX_BYTES, what: 'This deck' });
@@ -212,26 +174,10 @@ export async function readMediaIndex(zip) {
     }
 }
 
-// ---- extraction -------------------------------------------------------------
-
 /**
- * Pull every referenced media file out of the zip and into the content-addressed
- * store, returning what each filename became.
- *
- * `wanted` is the set of filenames the notes actually reference. A deck often
- * carries media no note uses any more (Anki only prunes on an explicit "check
- * media"), and extracting those would spend disk on files nothing can ever show.
- *
- * Bytes go to disk one at a time and are not retained: the whole point of the
- * two-phase import is that a 400 MB deck does not sit in memory while somebody
- * reads a preview, and holding the media in the staging record would undo that.
- */
-/**
- * Store one media buffer the way an Anki import does: the per-file cap, the
- * total budget, the type read off the BYTES (never the name), then the
- * content-addressed put. Returns `{hash, size, kind, mime}` or `{reason}`.
- * Exported so the course-bundle importer stores a card's clip through exactly
- * this trio rather than a second opinion about what a media file is.
+ * Store one media buffer: per-file cap, total budget, type sniffed from the
+ * bytes (never the name), then the content-addressed put. Returns `{hash, size,
+ * kind, mime}` or `{reason}`. The course-bundle importer uses it too.
  */
 export function storeMediaBuffer(buf, { budgetUsed = 0 } = {}) {
     if (buf.length > MAX_MEDIA_BYTES) return { reason: MEDIA_SKIP_REASONS.TOO_LARGE };
@@ -242,10 +188,16 @@ export function storeMediaBuffer(buf, { budgetUsed = 0 } = {}) {
     return { hash, size, kind: type.kind, mime: type.mime };
 }
 
+/**
+ * Pull the media the notes reference (`wanted`) out of the zip into the
+ * content-addressed store; returns what each filename became. Bytes go to disk
+ * one file at a time and are not kept, so a large deck never sits in memory
+ * while its preview is read.
+ */
 export async function extractMedia(zip, wanted, { onProgress } = {}) {
     const { map, format } = await readMediaIndex(zip);
-    const files = new Map();                       // filename -> descriptor
-    const skipped = [];                            // { name, reason }
+    const files = new Map();
+    const skipped = [];
     let bytes = 0, done = 0;
 
     const compressed = format === 'v3';
@@ -256,10 +208,8 @@ export async function extractMedia(zip, wanted, { onProgress } = {}) {
         const entry = zip.file(zipName);
         if (!entry) { skipped.push({ name, reason: MEDIA_SKIP_REASONS.UNREADABLE }); continue; }
 
-        // Both layers are read under MAX_MEDIA_BYTES — the zip entry, then the
-        // zstd frame inside it on a v3 deck — so the per-file cap below is
-        // reached with the file already known to fit, instead of being asked
-        // about a buffer that is already whatever the archive said it was.
+        // Both layers are read under MAX_MEDIA_BYTES (the zip entry, then the
+        // zstd frame on v3), so the size is bounded before the buffer exists.
         let buf;
         try {
             buf = await readZipEntry(zip, zipName, { cap: MAX_MEDIA_BYTES, what: 'This deck' });
@@ -274,9 +224,8 @@ export async function extractMedia(zip, wanted, { onProgress } = {}) {
         bytes += stored.size;
         files.set(name, { ...stored, filename: name });
 
-        // Yield to the event loop periodically: this process is single-threaded
-        // and a 4000-file deck would otherwise freeze every SSE stream in the
-        // app for the length of the extraction (the same rule atlas.js follows).
+        // Yield to the event loop: this process is single-threaded and a large
+        // deck would freeze every SSE stream.
         if (++done % 25 === 0) {
             onProgress?.(done, wanted.length);
             await new Promise(r => setImmediate(r));

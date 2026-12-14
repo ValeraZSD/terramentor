@@ -1,47 +1,20 @@
 // server/ankiFields.js — which field is the question, which is the answer, and
 // what else on the note is worth keeping.
 //
-// ## Why position is not enough
+// Card templates (`ankiTemplates.js`) decide which fields land on which side.
+// What remains is which of the back's fields is the answer, a concept Anki lacks.
+// Position (first non-empty field is the question, the next the answer) is the
+// fallback and fits a two-field Basic note. It is wrong for rich note types: it
+// can answer a word with its reading, or, for a kana-only word, with the question
+// itself.
 //
-// Anki's card TEMPLATES define a card's front and back; `ankiTemplates.js`
-// recovers `qfmt` and `afmt` and decides which fields land on which SIDE. What
-// remains here is the half a template cannot answer — **which of the back's
-// fields is the answer**, since Anki has no such concept (the whole back is the
-// answer, ordered for reading rather than for grading). Position ("the first
-// non-empty field is the question, the next one the answer") is the honest
-// fallback and it is right for a two-field Basic note, which is most decks.
-//
-// It is wrong for every rich note type. A widely used Japanese starter deck has
-// **fourteen** fields:
-//
-//   Word · Word Reading · Word Meaning · Word Furigana · Word Audio ·
-//   Sentence · Sentence Meaning · Sentence Furigana · Sentence Audio ·
-//   Notes · Pitch Accent · Pitch Accent Notes · Frequency · Picture
-//
-// Position picks fields 0 and 1, so `早い` is answered by `はやい` and the
-// learner never sees **early** at all — a reading drill, not a vocabulary card.
-// Worse, for a word already written in kana the two fields are IDENTICAL, so
-// `あまり` imports as a card whose answer is the question.
-//
-// ## What this reads instead, and why it is not the same guess again
-//
-// The field NAMES are plain text in both schemas (schema 18's `fields` table,
-// schema 11's `models` JSON) and they are descriptive, because a human wrote
-// them for other humans to fill in. "Word Meaning" says what it holds. Matching
-// on those names is a guess, but it is a guess about a string an author wrote
-// deliberately, rather than about an ordering they never thought about.
-//
-// Three things keep it safe:
-//   1. **Unknown names fall back to position**, so a deck this cannot read
-//      imports as it would by position alone.
-//   2. **Unrecognised fields are never printed on the card.** That deck's `Pitch
-//      Accent` is presentational HTML and its `Frequency` is a bare number;
-//      dumping every leftover field onto the answer would put the number on
-//      every card. Only known-useful roles are promoted.
-//   3. **The preview still decides.** Real cards with a live Swap toggle are
-//      the safety net for a bad front/back guess; they catch a bad role guess
-//      the same way, so it is worth guessing at all — the learner sees the
-//      consequence before committing.
+// So field NAMES are matched against roles. They are plain text in both schemas
+// and were written by a human to describe the field. Three things keep it safe:
+//   1. Unknown names fall back to position.
+//   2. Unrecognised fields are never printed on the card; only known-useful roles
+//      are promoted.
+//   3. The import preview shows real cards with a live Swap toggle, which catches
+//      a bad role guess as it does a bad front/back guess.
 
 /** What a field holds. UNKNOWN is a real answer, not a failure. */
 export const ROLES = {
@@ -65,11 +38,8 @@ const READINGISH = /(reading|furigana|kana|hiragana|katakana|romaji|pinyin|jyutp
 const SENTENCEISH = /(sentence|example|context|usage|phrase|quote)/i;
 
 /**
- * The role of one field, from its name.
- *
- * Matching is on the whole name, case-insensitively. Everything here is a
- * substring test rather than an exact one because real decks write "Word
- * Meaning", "Meaning (EN)", "Back Extra" and "target word".
+ * The role of one field, from its name. Substring match, case-insensitive,
+ * since real decks write "Meaning (EN)" and "Back Extra".
  */
 export function fieldRole(name) {
     const n = String(name ?? '').trim();
@@ -106,13 +76,9 @@ export function fieldRole(name) {
 }
 
 /**
- * Does this text carry Anki's furigana notation — a kana reading in brackets
- * directly after a kanji?
- *
- * Mirrors the (stricter, segment-producing) rule in `src/utils/cardText.ts`,
- * which is what renders it. Kept loose here on purpose: this decides only which
- * FIELD to take, and a field the renderer then treats as ordinary text is a
- * sentence shown without its readings, not a broken card.
+ * Does this text carry Anki's furigana notation, a kana reading in brackets
+ * after a kanji? A looser test than the renderer's (`src/utils/cardText.ts`) on
+ * purpose: it only decides which field to take.
  */
 export function hasFurigana(text) {
     return /[㐀-䶿一-鿿々〆ヶ]\[[ぁ-ゟ゠-ヿ]{1,12}\]/.test(String(text ?? ''));
@@ -146,19 +112,15 @@ export function mapNoteFields(values, names = []) {
     const allWith = (role, pred = hasText) =>
         values.map((_, i) => i).filter(i => roles[i] === role && pred(i));
 
-    // --- the question
     let front = firstWith(ROLES.TERM, usable);
     if (front < 0) front = values.findIndex((_, i) => roles[i] === ROLES.UNKNOWN && usable(i));
     // Nothing named usefully: the original positional rule, unchanged.
     if (front < 0) front = values.findIndex((_, i) => usable(i));
     if (front < 0) return null;
 
-    // --- the answer
-    //
-    // A meaning is what a vocabulary card is asking for. A reading is only the
-    // answer when there is no meaning on the note — and never when it is the
-    // same string as the question, which is what made every kana-only word
-    // import as a card answering itself.
+    // A meaning is what a vocabulary card asks for. A reading is the answer
+    // only when the note has no meaning, and never when it equals the question
+    // (a kana-only word would answer itself).
     let back = firstWith(ROLES.MEANING);
     if (back < 0) {
         const reading = firstWith(ROLES.READING);
@@ -172,11 +134,8 @@ export function mapNoteFields(values, names = []) {
     }
     if (back < 0) return null;
 
-    // --- the supporting lines
-    //
-    // Everything Anki's own template shows under the answer, in reading order,
-    // and nothing else. A field whose role this file does not recognise is left
-    // off the card rather than printed on it.
+    // Everything Anki's own template shows under the answer, in reading order. A
+    // field of an unrecognised role is left off the card.
     const extras = [];
     const take = (i) => {
         if (i < 0 || i === front || i === back) return;
@@ -185,30 +144,22 @@ export function mapNoteFields(values, names = []) {
         extras.push(i);
     };
 
-    // The reading, but only when it adds something: not when it IS the answer,
-    // and not when it merely repeats the question.
+    // The reading, only when it adds something: not when it is the answer, nor
+    // when it repeats the question.
     //
-    // A deck often ships TWO of these — "Word Reading" (`じかん`) and "Word
-    // Furigana" (`時[じ] 間[かん]`) — and both match the same role, so taking
-    // whichever comes first would pick the flat kana. A whole-word reading
-    // becomes ONE ruby annotation spanning every kanji, and four kana over two
-    // kanji is wider than the word it annotates, so it overhangs on both sides
-    // and reads as misaligned. The per-kanji form sits each reading exactly
-    // over its own character, as the sentence below does. Tested on CONTENT,
-    // never on the name.
+    // A deck may ship two reading fields (flat kana and per-kanji furigana).
+    // The per-kanji form is preferred: a whole-word ruby is wider than the word
+    // and overhangs. Tested on content, never on the name.
     const readings = allWith(ROLES.READING);
     const rubyWord = readings.find(i => hasFurigana(values[i].text));
     const reading = rubyWord != null ? rubyWord : (readings[0] ?? -1);
     if (reading >= 0 && !sameText(values[reading].text, values[front].text)) take(reading);
 
-    // The furigana sentence in preference to the plain one: the ruby is rendered
-    // above the kanji rather than as literal brackets (`src/utils/cardText.ts`).
-    // For a beginner deck the readings ARE the sentence's value — such decks
-    // ship the field for exactly that reason — so taking the plain one would
-    // throw away the half a learner cannot reconstruct.
-    // The test is on the CONTENT, never on the field's name: a "Sentence
-    // Furigana" field that happens to hold no brackets is just the sentence
-    // again, and then the plainly-named field is the safer one to trust.
+    // The furigana sentence is preferred: its ruby renders above the kanji
+    // (`src/utils/cardText.ts`), and for beginner decks the readings are the
+    // value. Tested on content, never on the field's name: a "Sentence Furigana"
+    // field with no brackets is just the sentence again, and the plainly-named
+    // field is safer.
     const sentence = firstWith(ROLES.SENTENCE);
     const ruby = firstWith(ROLES.SENTENCE_READING);
     take(ruby >= 0 && hasFurigana(values[ruby].text) ? ruby

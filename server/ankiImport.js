@@ -42,8 +42,7 @@ import { planStages } from './deckStructure.js';
 import { roleForStage, ROLE_TOPIC } from './nodeRole.js';
 import { mediaStorage } from './vaultStorage.js';
 
-// The text helpers moved to ankiNotes.js with the mapping; their callers import
-// them from here.
+// Re-exported from ankiNotes.js for callers that import them from here.
 export {
     SKIP_REASONS, cardLinks, templateLinkLines, linksOfCard, stripAnkiHtml, clozeOrdinals, expandCloze,
 } from './ankiNotes.js';
@@ -72,8 +71,6 @@ export const MAX_COLLECTION_BYTES = 512 * 1024 * 1024;
 
 import { importAnkiRevlog } from './reviewLog.js';
 import { KeyedError } from './clientError.js';
-
-// ---- reading the collection -------------------------------------------------
 
 async function loadCollectionDb(zip, workDir, limits) {
     let lastEmpty = null;
@@ -220,8 +217,6 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         }
         if (loaded.empty) warnings.push('This collection appears to be empty.');
 
-        // The deck's review HISTORY (`revlog`), read with the rest of the
-        // collection, for server/reviewLog.js and the optimiser.
         const cardsWithHistory = new Set(revlog.map(r => r.cid)).size;
 
         return {
@@ -324,10 +319,7 @@ export function suggestProjectName(parsed) {
     return tops.size === 1 ? [...tops][0] : 'Imported collection';
 }
 
-// ---- staging ----------------------------------------------------------------
-//
-// Parse once, preview, commit later. Only the extracted TEXT is held, never the
-// uploaded zip.
+// Staging: only the extracted text is held, never the uploaded zip.
 
 const STAGING_TTL_MS = 30 * 60 * 1000;
 const staging = new Map();
@@ -369,8 +361,6 @@ export function findStagedMedia(hash) {
 }
 
 export function dropStaged(id) { staging.delete(id); }
-
-// ---- committing -------------------------------------------------------------
 
 /**
  * Write a staged import into a NEW project.
@@ -444,11 +434,9 @@ export function commitImport(parsed, {
             }
         }
 
-        // ---- structure ------------------------------------------------------
-        //
-        // The engine works per node (feed focus, mastery, progress), so a large
-        // deck is cut into stages first (deckStructure.js: by a real tag scheme,
-        // else by new-card order) and the cards hang off those. Small decks stay whole.
+        // The engine works per node, so a large deck is cut into stages first
+        // (deckStructure.js: by a real tag scheme, else by new-card order). Small decks
+        // stay whole.
         const byDeck = new Map();
         for (const card of parsed.cards) {
             const path = card.deck || 'Imported';
