@@ -118,7 +118,7 @@ const signed = (n) => (n > 0 ? `+${n}` : String(n));
  * as long as its delimiter, so a name with backticks gets a longer one.
  */
 const code = (p) => {
-    const s = p.replace(/[\u0000-\u001f\u007f\\]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`).replace(/\|/g, '\\|');
+    const s = p.replace(/[\u0000-\u001f\u007f\\|]/g, (c) => (c === '|' ? '\\|' : `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`));
     const runs = s.match(/`+/g);
     if (!runs) return `\`${s}\``;
     const fence = '`'.repeat(Math.max(...runs.map((r) => r.length)) + 1);
@@ -160,8 +160,10 @@ function render(rows, keepBarUrl) {
         + 'it catches a realistic regression that the types and the other suites miss, in an area where a bug costs the learner '
         + '(the keep bar lists them). "Tests kept: none" is a normal answer.',
     );
-    const names = fresh.slice(0, 5).map((r) => r.path).join(', ') + (fresh.length > 5 ? `, and ${fresh.length - 5} more` : '');
-    const note = `This pull request changes the gate suites by ${signed(net)} lines${newFiles}${fresh.length ? ` (${names})` : ''}. `
+    // The notice is all the run page shows: it names the new files, or else the ones that grew most.
+    const named = fresh.length ? fresh : sorted.filter((r) => r.added > r.removed);
+    const names = named.slice(0, 5).map((r) => r.path).join(', ') + (named.length > 5 ? `, and ${named.length - 5} more` : '');
+    const note = `This pull request changes the gate suites by ${signed(net)} lines${newFiles}${named.length ? ` (${names})` : ''}. `
         + 'Keep bar: CONTRIBUTING.md, "Which tests stay".';
     return { note, markdown: `${lines.join('\n')}\n` };
 }
