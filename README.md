@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/terramentor-wordmark-dark.png">
-    <img src="brand/terramentor-wordmark.png" alt="Terramentor" height="72">
-  </picture>
+  <img src="brand/terramentor-wordmark-accent.png" alt="Terramentor" height="72">
 </p>
 
 <p align="center"><b>Learn anything, from scratch to proven mastery. AI gets better, so do you.</b></p>
@@ -73,11 +70,12 @@ can also import a course file, an Anki deck or a word list, which becomes a deck
 
 Give it a start date, a deadline and the days of the week you study. Your pace is measured
 week by week against what the date needs, and after your first two weeks of study the course's
-header says in one line whether you will make it. Open the plan to see your weeks as bars, the pace the date needs drawn across them,
+header says in one line whether you will make it. Open the plan to see the topics you have done
+since the start as a line, carried on at your recent pace to where it lands against your date,
 and what to do if it slips: plan a set number a week, study only the topics that fit, or move
 the date.
 
-![A course's plan: the verdict, the learner's weeks as bars with the pace the date needs drawn across them, and the start date, deadline and study days.](docs/screenshots/plan.webp)
+<p align="center"><img src="docs/screenshots/plan.webp" width="520" alt="A course's plan: the verdict, a strip from the start to the date, the topics done so far as a line carried on at the recent pace, and the start date, deadline and study days."></p>
 
 ### Study
 
