@@ -20,11 +20,7 @@ import db from './database.js';
 import { SOURCES_TAIL } from './citations.js';
 import { specFencesForReading } from './specFences.js';
 import { topicSourceHash } from './topicSource.js';
-
-const parse = (text) => {
-    if (!text) return null;
-    try { return JSON.parse(text); } catch { return null; }
-};
+import { parseJsonText } from './jsonRepair.js';
 
 /**
  * A stored lesson without its sources line: what a writer or a checker is
@@ -52,7 +48,7 @@ let planStmt = null;
  */
 export function lessonReading(nodeId, { read = false, before = Infinity } = {}) {
     planStmt ??= db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`);
-    const planned = parse(planStmt.get(nodeId)?.content)?.parts;
+    const planned = parseJsonText(planStmt.get(nodeId)?.content)?.parts;
     const titles = Array.isArray(planned) ? planned : [];
     return savedLessonParts(nodeId, { read, before })
         .map((p) => {
@@ -92,7 +88,7 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
     for (const r of partsStmt.all(nodeId)) {
         if (read && !r.read_at) continue;
         if (!(r.part_index < before)) continue;
-        const stage = parse(r.meta)?.unresolvedFault?.stage;
+        const stage = parseJsonText(r.meta)?.unresolvedFault?.stage;
         out.push({
             lessonId: r.id,
             feedItemId: r.feed_id ?? null,
@@ -100,7 +96,7 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
             partCount: r.part_count ?? null,
             partTitle: r.part_title || null,
             readAt: r.read_at || null,
-            newVersionAsked: !!parse(r.feed_meta)?.newVersionAsked,
+            newVersionAsked: !!parseJsonText(r.feed_meta)?.newVersionAsked,
             // Served after every rewrite still failed a truth check (feedGen).
             ...(stage === 'math' ? { checkFault: 'math' }
                 : stage === 'fact' ? { checkFault: 'fact' }
@@ -166,7 +162,7 @@ export function askNewVersion(nodeId) {
     return db.transaction(() => {
         let marked = 0;
         for (const r of lessonRows(nodeId)) {
-            const meta = parse(r.meta) || {};
+            const meta = parseJsonText(r.meta) || {};
             if (meta.newVersionAsked) continue;
             setMetaStmt.run(JSON.stringify({ ...meta, newVersionAsked: at }), r.id);
             marked++;
@@ -177,7 +173,7 @@ export function askNewVersion(nodeId) {
 
 /** Is a new version of this topic's lesson still being written? */
 export function newVersionPending(nodeId) {
-    return lessonRows(nodeId).some(r => !!parse(r.meta)?.newVersionAsked);
+    return lessonRows(nodeId).some(r => !!parseJsonText(r.meta)?.newVersionAsked);
 }
 
 /**
@@ -192,7 +188,7 @@ export function replaceLessonPart(oldId, stillWanted, insert) {
     return db.transaction(() => {
         const row = db.prepare("SELECT * FROM feed_items WHERE id = ? AND kind = 'lesson'").get(oldId);
         if (!row || !stillWanted(row)) return false;
-        const meta = parse(row.meta) || {};
+        const meta = parseJsonText(row.meta) || {};
         const replacedAt = new Date().toISOString();
         // Before the stream's row goes: a part not read yet would take its
         // record with it (the delete trigger in database.js).
@@ -204,7 +200,7 @@ export function replaceLessonPart(oldId, stillWanted, insert) {
             partTitle: meta.partTitle ?? null,
             status: row.status,
             readAt: row.status === 'consumed' ? row.consumed_at : null,
-            result: parse(row.result),
+            result: parseJsonText(row.result),
             replacedAt,
         });
         return true;

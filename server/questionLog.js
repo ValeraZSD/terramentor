@@ -15,6 +15,7 @@ import { hasUsableKey, GUESS_BY_FORMAT } from './answerFormats.js';
 import { isUnverified, locateAsked } from './questionTrust.js';
 import { slipParams } from './fading.js';
 import { checkNodeIds, interleave } from './comparisonTopics.js';
+import { parseJsonOrNull } from './jsonRepair.js';
 
 /** How many questions one practice sitting or one mastery check draws by default. */
 export const DEFAULT_CHECK_SIZE = 10;
@@ -32,8 +33,6 @@ export function masteryCheckSize(readSetting) {
     return Math.max(MIN_CHECK_SIZE, Math.min(MAX_CHECK_SIZE, n));
 }
 
-const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
-
 /**
  * The topic's own (never a ghost), gradeable questions. One with a key the
  * grader cannot read is skipped, so it is never marked wrong or counted in a
@@ -49,7 +48,7 @@ export function bankOf(nodeId) {
     const rows = db.prepare('SELECT id, questions FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id').all(nodeId);
     const out = [];
     for (const row of rows) {
-        const qs = safeParse(row.questions);
+        const qs = parseJsonOrNull(row.questions);
         if (!Array.isArray(qs)) continue;
         qs.forEach((q, index) => {
             if (servable(q)) out.push({ quizId: row.id, index, question: q });
@@ -71,7 +70,7 @@ export function banksOfProject(projectId) {
     `);
     const out = new Map();
     for (const row of projectBanks.all(projectId)) {
-        const qs = safeParse(row.questions);
+        const qs = parseJsonOrNull(row.questions);
         if (!Array.isArray(qs)) continue;
         const bank = out.get(row.node_id) ?? [];
         qs.forEach((q, index) => {
@@ -86,7 +85,7 @@ export function banksOfProject(projectId) {
 export function bankOfQuiz(quizId) {
     const row = db.prepare('SELECT id, node_id, questions FROM live_quizzes quizzes WHERE id = ?').get(quizId);
     if (!row) return { nodeId: null, bank: [] };
-    const qs = safeParse(row.questions);
+    const qs = parseJsonOrNull(row.questions);
     const bank = [];
     if (Array.isArray(qs)) qs.forEach((q, index) => {
         if (servable(q)) bank.push({ quizId: row.id, index, question: q });
@@ -112,7 +111,7 @@ function lastAskedMap(quizIds) {
     return new Map(rows.map(r => [r.k, r.last]));
 }
 
-function shuffle(list) {
+export function shuffle(list) {
     for (let i = list.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [list[i], list[j]] = [list[j], list[i]];
@@ -363,7 +362,7 @@ export function logAsked(entries, surface) {
     const rowOf = (quizId) => {
         if (!rows.has(quizId)) {
             const row = rowStmt.get(quizId);
-            rows.set(quizId, row ? { nodeId: row.node_id, qs: safeParse(row.questions) } : null);
+            rows.set(quizId, row ? { nodeId: row.node_id, qs: parseJsonOrNull(row.questions) } : null);
         }
         return rows.get(quizId);
     };

@@ -349,7 +349,7 @@ export function setTailscaleTrust(on) {
     q().setSetting.run(TAILSCALE_SETTING, on ? 'on' : 'off');
 }
 
-const isLoopback = (ip) => ip === '::1' || ip.startsWith('127.') || ip.startsWith('::ffff:127.');
+export const isLoopback = (ip) => ip === '::1' || ip.startsWith('127.') || ip.startsWith('::ffff:127.');
 
 /** Tailscale's addresses: 100.64.0.0/10 and fd7a:115c:a1e0::/48. */
 export function isTailnetAddress(ip) {

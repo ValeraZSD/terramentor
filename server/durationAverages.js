@@ -10,15 +10,10 @@
  * may have changed.
  */
 import db from './database.js';
+import { readSetting } from './statements.js';
 
 /** A single call longer than this is a stall or a sleep, not a timing. */
 const MAX_SAMPLE_MS = 30 * 60 * 1000;
-
-function readSetting(key) {
-    try {
-        return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
-    } catch { return null; }
-}
 
 /** The stored average in ms, or null when this kind was never timed here. */
 export function readAverageMs(key) {

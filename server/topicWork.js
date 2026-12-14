@@ -8,17 +8,12 @@
 // An emptied phase would count as a topic of its own, so a move or delete removes
 // it (`emptiedAbove`) unless it holds something of its own.
 
-import db from './database.js';
 import { hasExplainBack } from './lessonPrompts.js';
 import { k, keyed } from './clientError.js';
 import { MATERIAL_MIN_CHARS } from './curriculumSchema.js';
+import { statementCache } from './statements.js';
 
-const statements = new Map();
-const prep = (sql) => {
-    let st = statements.get(sql);
-    if (!st) { st = db.prepare(sql); statements.set(sql, st); }
-    return st;
-};
+const prep = statementCache();
 
 // What counts as the learner's study on a topic. Not counted: a `ready` feed
 // item (prefetched for every topic it may serve) or a head start from other

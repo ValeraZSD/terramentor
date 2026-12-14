@@ -34,6 +34,7 @@ import { WORK_LEAF } from './today.js';
 import { daysUntil } from './scheduling.js';
 import { studyToday } from './studyDay.js';
 import { MockExamError, STUDIED, courseReadiness, discardSitting, drawCourseMock, finishSitting, getSitting, instantOf } from './mockExams.js';
+import { statementCache } from './statements.js';
 
 export const LOOK_BACK_SIZE = 10;
 export const LOOK_BACK_DAYS = 14;
@@ -44,12 +45,7 @@ export const MOCK_AGAIN_DAYS = 7;
 
 const DAY = 86_400_000;
 
-const cache = new Map();
-const stmt = (sql) => {
-    let s = cache.get(sql);
-    if (!s) { s = db.prepare(sql); cache.set(sql, s); }
-    return s;
-};
+const stmt = statementCache();
 const msOf = (now) => (now instanceof Date ? now.getTime() : Number(now));
 /** The newest of the stamps that are not after `t`. */
 const latest = (t, ...stamps) => stamps.map(instantOf).filter(v => v != null && v <= t).reduce((a, b) => Math.max(a, b), -Infinity);

@@ -23,6 +23,7 @@ import { tokensOf } from './ollamaContext.js';
 import { CONTRACT } from './promptContract.js';
 import { lessonReading } from './savedLessons.js';
 import { comparisonMaterial } from './comparisonTopics.js';
+import { statementCache } from './statements.js';
 
 // How many completed topic titles the tutor is shown, newest first.
 const MAX_COMPLETED_TOPICS = 150;
@@ -311,11 +312,7 @@ function getOrderedLeaves(projectId) {
     `).all(projectId);
 }
 
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 /** The rows every node piece reads: the topic, its project, its parents. Null for no live topic. */
 function nodeFacts(nodeId) {

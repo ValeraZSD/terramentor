@@ -240,3 +240,8 @@ export function errorSummary(text) {
     const line = raw.split(/\r?\n/, 1)[0].trim();
     return line.length <= 300 && !/[<>{}]/.test(line) ? line : '';
 }
+
+/** A fetch `Response` carrying `body` as JSON. */
+export function jsonResponse(status, body) {
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}

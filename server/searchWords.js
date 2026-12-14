@@ -16,7 +16,6 @@
 //
 // The client half is `buildQuery` in src/utils/searchProviders.ts.
 
-import db from './database.js';
 import { generateResponse, getAISettings, AI_PROMPTS } from './ai.js';
 import { enqueueVectorJob, isUnavailable } from './embeddings.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
@@ -24,6 +23,7 @@ import { TOPIC_NODE } from './nodeRole.js';
 import { userSearchWords } from './projectFields.js';
 import * as tasks from './tasks.js';
 import { keyed } from './clientError.js';
+import { statementCache } from './statements.js';
 
 /** `search_words_by` for words the learner typed. */
 export const USER_SOURCE = 'user';
@@ -125,12 +125,7 @@ function wordsModel() {
 }
 
 /** Each statement prepared once, on first use (the sweep runs them per course). */
-const prepared = new Map();
-const stmt = (sql) => {
-    let s = prepared.get(sql);
-    if (!s) prepared.set(sql, s = db.prepare(sql));
-    return s;
-};
+const stmt = statementCache();
 
 /**
  * A topic leaf of the course (alias `n`): a deck's "Stage 3" slices are

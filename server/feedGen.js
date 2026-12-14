@@ -1,7 +1,7 @@
 import db, { NOT_REPORTED } from './database.js';
-import { generateResponse, getAISettings, AI_PROMPTS, questionSource, aiProvenanceFields, withAnswerScope } from './ai.js';
+import { generateResponse, AI_PROMPTS, questionSource, aiProvenanceFields, withAnswerScope, aiConfigured } from './ai.js';
 import { parseObjectResponse, parseQuestionReply } from './agentic.js';
-import { getFocusNodes, normalizeModelQuestion, getFeedSettings, safeParse } from './feed.js';
+import { getFocusNodes, normalizeModelQuestion, getFeedSettings } from './feed.js';
 import { codeLanguageIn, countsProcedure, showsAssembly } from './answerFormats.js';
 import { compileWidget, getCachedBuild, specHashOf, extractWidgetSpecs } from './widgets.js';
 import { generatePaperExercise, paperAuditQuestion } from './paper.js';
@@ -31,6 +31,7 @@ import { topicSourceHash } from './topicSource.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
 import { httpStatusOf, rejected } from './failureFacts.js';
+import { parseJsonText } from './jsonRepair.js';
 
 /**
  * Background generator for the learning feed's teaching cache (feed_items).
@@ -311,7 +312,7 @@ function kickWhenBackoffEnds() {
  * up.
  */
 export function newVersionState(nodeId) {
-    if (!aiEnabled() || !newVersionPending(nodeId)) return null;
+    if (!aiConfigured() || !newVersionPending(nodeId)) return null;
     if (!(requested.get(nodeId) >= Date.now())) return null;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) return 'failed';
     return 'writing';
@@ -341,7 +342,7 @@ export function lessonWriteState(nodeId) {
  */
 let firstLessonStmts = null;
 function firstLessonMissing(nodeId) {
-    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return false;
+    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiConfigured()) return false;
     firstLessonStmts ??= {
         lesson: db.prepare(`SELECT 1 FROM feed_items WHERE node_id = ? AND kind = 'lesson' LIMIT 1`),
         node: db.prepare('SELECT is_note FROM live_nodes nodes WHERE id = ?'),
@@ -382,7 +383,7 @@ export function streamLessonWriter(asks = STREAM_LESSON_ASKS) {
  */
 let nextLessonStmts = null;
 export function nextLessonState(nodeId) {
-    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return null;
+    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiConfigured()) return null;
     nextLessonStmts ??= {
         node: db.prepare('SELECT is_note, status FROM live_nodes nodes WHERE id = ?'),
         written: db.prepare(`SELECT COUNT(*) AS c FROM feed_items WHERE node_id = ? AND kind = 'lesson'`),
@@ -397,7 +398,7 @@ export function nextLessonState(nodeId) {
     const written = nextLessonStmts.written.get(nodeId).c;
     if (missing.type !== 'plan') {
         const plan = nextLessonStmts.plan.get(nodeId);
-        const parts = safeParse(plan?.content)?.parts;
+        const parts = parseJsonText(plan?.content)?.parts;
         const planned = Array.isArray(parts) ? parts.map(normalizePart).filter(Boolean).length : 0;
         if (written >= planned) return null;
     }
@@ -564,7 +565,7 @@ export function pendingLessonCheck(nodeId, { now = Date.now() } = {}) {
         ORDER BY seq
     `).all(nodeId);
     for (const row of rows) {
-        const meta = safeParse(row.meta) || {};
+        const meta = parseJsonText(row.meta) || {};
         const due = Date.parse(meta.recheckNext || '');
         if (Number.isFinite(due) && due > now) continue;
         // A row the key check alone cleared (`true`) is read again only if a
@@ -599,7 +600,7 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
     let noVerdict = false;
     const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : Math.ceil(row.seq / 2);
     const planRow = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(f.nodeId);
-    const parts = (safeParse(planRow?.content)?.parts || []).map(normalizePart).filter(Boolean);
+    const parts = (parseJsonText(planRow?.content)?.parts || []).map(normalizePart).filter(Boolean);
     const priorParts = collectPriorParts(f.nodeId, parts, partIndex);
     const part = parts[partIndex - 1];
     // The checks read what the part was written from, built again now: passages
@@ -660,15 +661,6 @@ export async function recheckStoredLessons(nodeId, { signal } = {}) {
         await recheckLesson({ nodeId: node.id, title: node.title }, m, signal);
     }
     return steps;
-}
-
-function aiEnabled() {
-    try {
-        const s = getAISettings();
-        return !!(s.enabled && s.model);
-    } catch {
-        return false;
-    }
 }
 
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);
@@ -754,7 +746,7 @@ export const FIRST_LESSON_TOPICS = 2;
  */
 export function askFirstLessons(projectId, count = FIRST_LESSON_TOPICS) {
     try {
-        if (!Number.isInteger(projectId) || projectId <= 0 || !aiEnabled()) return [];
+        if (!Number.isInteger(projectId) || projectId <= 0 || !aiConfigured()) return [];
         const { focus } = getFocusNodes({ projectId, maxTotal: count });
         const ids = focus.filter(f => f.teachable).map(f => f.nodeId);
         for (const id of ids) requestNode(id);
@@ -794,7 +786,7 @@ function plannedPartCount(nodeId) {
         `SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`,
     ).get(nodeId);
     if (!plan) return null;
-    const parts = safeParse(plan.content)?.parts;
+    const parts = parseJsonText(plan.content)?.parts;
     return Array.isArray(parts) ? parts.map(normalizePart).filter(Boolean).length : null;
 }
 
@@ -886,7 +878,7 @@ function pendingWidget(nodeId) {
     `).all(nodeId);
 
     for (const lesson of lessons) {
-        const meta = safeParse(lesson.meta) || {};
+        const meta = parseJsonText(lesson.meta) || {};
         if (meta.widget?.failed) continue;
         const spec = extractWidgetSpecs(lesson.content)[0]; // one widget per topic
         if (!spec) continue;
@@ -1078,7 +1070,7 @@ export function pendingVisual(nodeId, { near = false, evenWhileWaiting = false }
     if (!getFeedSettings().drawAhead) return null;
     if (!evenWhileWaiting && Date.now() < drawAheadPausedUntil) return null;
     for (const lesson of unreadLessons(nodeId, near)) {
-        if (!safeParse(lesson.meta)?.factChecked) continue;
+        if (!parseJsonText(lesson.meta)?.factChecked) continue;
         for (const { kind, brief } of briefsIn(lesson.content)) {
             const hash = visualBriefHash(kind, brief);
             if (getCachedVisual(hash) || drawingAhead(hash) || tasks.findByDedupeKey(`visual:${hash}`)) continue;
@@ -1139,7 +1131,7 @@ function planShape(nodeId) {
  * it would need a planner pass that keeps read parts.
  */
 export function planIsStale(nodeId, plan) {
-    const have = safeParse(plan?.meta)?.headStart?.parts ?? null;
+    const have = parseJsonText(plan?.meta)?.headStart?.parts ?? null;
     const shape = planShape(nodeId);
     const want = shape.review ? shape.cap : null;
     if (have === want) return false;
@@ -1163,10 +1155,10 @@ export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
     // A finished topic's outline is never planned over: its parts are the
     // lesson the learner was taught, and a new version follows the same outline.
     if (!lessonsOnly && planIsStale(nodeId, plan)) return { type: 'plan', replace: true };
-    const rawParts = safeParse(plan.content)?.parts;
+    const rawParts = parseJsonText(plan.content)?.parts;
     const parts = Array.isArray(rawParts) ? rawParts.map(normalizePart).filter(Boolean) : [];
     if (parts.length === 0) return null; // corrupt plan — leave to degraded serving
-    const planMeta = safeParse(plan.meta) || {};
+    const planMeta = parseJsonText(plan.meta) || {};
     const skippedQ = planMeta.skippedQ || [];
     const rows = db.prepare(`
         SELECT seq, id, node_id, kind, content, status, result, meta FROM feed_items WHERE node_id = ? AND kind IN ('lesson', 'question')
@@ -1208,10 +1200,10 @@ export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
         // question is written from it. A rewrite asked writes it again, and
         // so does a new version asked on a finished topic (`askNewVersion`
         // marks a reported part too).
-        const reported = !!safeParse(lesson.result)?.reported;
+        const reported = !!parseJsonText(lesson.result)?.reported;
         const reportId = reported ? rewriteAskedFor(lesson) : null;
         if (reportId != null) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id, reportId } };
-        if (safeParse(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
+        if (parseJsonText(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
         if (lessonsOnly) continue;
         if (checkFirst && !bankWritten) return { type: 'material', kind: 'mastery_check', plan };
         if (reported) continue;
@@ -1251,7 +1243,7 @@ function nodeTitle(nodeId) {
 
 /** A paper exercise this node's model could not author — attempted once, not forever. */
 function skippedPractice(plan) {
-    return safeParse(plan.meta)?.skippedPractice === true;
+    return parseJsonText(plan.meta)?.skippedPractice === true;
 }
 
 /**
@@ -1295,7 +1287,7 @@ export function pendingMaterial(nodeId) {
     if (nextMissing(nodeId)) return null; // still being taught
     const plan = db.prepare(`SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
     if (!plan) return null;
-    const meta = safeParse(plan.meta) || {};
+    const meta = parseJsonText(plan.meta) || {};
 
     if (fs.prepareCheck && !meta.skippedCheck && ownedQuestions(nodeId) < MIN_GATE_QUESTIONS) return { type: 'material', kind: 'mastery_check', plan };
     // A taught topic holding an unanswered bank written before its lessons gets
@@ -1315,7 +1307,7 @@ export function pendingLessonCards(nodeId) {
     if (!getFeedSettings().prepareCards) return null;
     const plan = db.prepare(`SELECT id, content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
     if (!plan || planIsStale(nodeId, plan)) return null;
-    if (!lessonCardsDue(safeParse(plan.meta))) return null;
+    if (!lessonCardsDue(parseJsonText(plan.meta))) return null;
     if (!lessonPartsWritten(nodeId, plan.content)) return null;
     return { type: 'material', kind: 'flashcards', plan };
 }
@@ -1512,7 +1504,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // bank that is.
         const live = db.prepare('SELECT 1 FROM live_quizzes quizzes WHERE id = ?');
         if ([...new Set(bank.map(b => b.quizId))].some(id => !live.get(id))) return;
-        const meta = safeParse(plan.meta) || {};
+        const meta = parseJsonText(plan.meta) || {};
         meta.bankParts = assigned
             ? { map: Object.fromEntries(bank.map((b, k) => [b.question.uuid, assigned[k]])), ...aiProvenanceFields({ job: 'courses' }) }
             : { failed: true };
@@ -1532,7 +1524,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // carded.
         const record = (next) => {
             const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
-            if (row) db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(next(safeParse(row.meta) || {})), missing.plan.id);
+            if (row) db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(next(parseJsonText(row.meta) || {})), missing.plan.id);
         };
         try {
             const { count, noLesson } = await writeLessonCards(f.nodeId, { signal });
@@ -1577,7 +1569,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         const markPlan = (patch) => {
             const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
             db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`)
-                .run(JSON.stringify({ ...(safeParse(row?.meta) || {}), ...patch }), missing.plan.id);
+                .run(JSON.stringify({ ...(parseJsonText(row?.meta) || {}), ...patch }), missing.plan.id);
         };
         try {
             const { count } = await generateMaterial(f.nodeId, missing.kind, {
@@ -1627,7 +1619,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             // Same contract as an ungradeable question: record the failure on the
             // plan and move on. No paper card is strictly better than one whose
             // rubric can't be marked.
-            const meta = safeParse(missing.plan.meta) || {};
+            const meta = parseJsonText(missing.plan.meta) || {};
             meta.skippedPractice = true;
             db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
             console.warn(`[FeedGen] Skipped paper exercise for "${f.title}" (no valid exercise authored)`);
@@ -1686,7 +1678,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // A plan sized as a review is written as one, part by part. Read off
         // the PLAN, not the live head start: the parts must agree with the
         // outline they belong to, and a changed head start re-plans instead.
-        const review = !!safeParse(missing.plan?.meta)?.headStart;
+        const review = !!parseJsonText(missing.plan?.meta)?.headStart;
         // Photos for a topic learned by sight, numbered for the writer to place
         // (topicPhotos.js); waits a little while they are found. null
         // otherwise.
@@ -1850,7 +1842,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // already written).
         const { id: oldId, reportId = null } = missing.replaces;
         const swapped = replaceLessonPart(oldId,
-            (row) => (reportId != null ? rewriteAskedFor(row) === reportId : !!safeParse(row.meta)?.newVersionAsked),
+            (row) => (reportId != null ? rewriteAskedFor(row) === reportId : !!parseJsonText(row.meta)?.newVersionAsked),
             insert);
         if (swapped && reportId != null) setRewrite(reportId, { state: 'done', at: new Date().toISOString() });
         if (!swapped) console.log(`[FeedGen] "${f.title}" part ${missing.i}: written again, but no longer asked for; the part stays as it was`);
@@ -1964,7 +1956,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         console.warn(`[FeedGen] Serving a weak question for "${f.title}" part ${missing.i}: ${fallback.weaknesses.join('; ')}`);
     }
     if (!question) {
-        const meta = safeParse(missing.plan.meta) || {};
+        const meta = parseJsonText(missing.plan.meta) || {};
         meta.skippedQ = [...(meta.skippedQ || []), missing.i];
         // Record WHY, so a topic quietly losing its checks is diagnosable
         // instead of just having a hole in its sequence.
@@ -2016,7 +2008,7 @@ function pickTarget(list, find, onEmpty) {
 }
 
 async function runBurst() {
-    if (!aiEnabled()) return;
+    if (!aiConfigured()) return;
     if (Date.now() < backoffUntil) { kickWhenBackoffEnds(); return; }
 
     let handle = null;

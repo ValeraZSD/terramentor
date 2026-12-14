@@ -6,21 +6,15 @@
  * course, and when a topic's lesson cards are due. The writing is
  * `generateMaterial` (server/studyMaterial.js); the timing is feedGen's.
  */
-import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { lessonReading } from './savedLessons.js';
 import { lessonText } from './promptContext.js';
-
-const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+import { statementCache } from './statements.js';
+import { parseJsonOrNull } from './jsonRepair.js';
 
 // Statements prepared on first use and kept: `lessonPartsWritten` runs for
 // every candidate topic of every burst.
-const prepared = new Map();
-const stmt = (sql) => {
-    let s = prepared.get(sql);
-    if (!s) prepared.set(sql, s = db.prepare(sql));
-    return s;
-};
+const stmt = statementCache();
 
 /** Written ahead by the feed, at most this many cards come from one topic's lesson, however many words it glossed. */
 export const LESSON_CARDS_MAX = 12;
@@ -57,7 +51,7 @@ export function lessonCardSource(nodeId) {
 
 /** Is every part the plan names written? A card set is made from the whole lesson, never half of it. */
 export function lessonPartsWritten(nodeId, planContent) {
-    const parts = safeParse(planContent)?.parts;
+    const parts = parseJsonOrNull(planContent)?.parts;
     if (!Array.isArray(parts) || !parts.length) return false;
     const have = new Set(stmt(`SELECT seq FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).all(nodeId).map(r => r.seq));
     return parts.every((_, i) => have.has(i * 2 + 1));
