@@ -117,7 +117,7 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
         const part = clip(w);
         if (!part) continue;
         // The curve's own height beside the level's, for the rounding between them.
-        const { xs, stretches, everywhere } = zerosIn(f, part, xLog, x => Math.max(Math.abs(level), Math.abs(f(x) + level)));
+        const { xs, stretches, everywhere } = zerosIn(f, part, xLog, (_x, y) => Math.max(Math.abs(level), Math.abs(y + level)));
         if (everywhere) return { ...none, every: true };
         // A point is a stretch from x to the same x, so both are listed in order.
         const found = [...xs.map(x => [x, x] as Domain), ...stretches].sort((a, b) => a[0] - b[0]);
@@ -284,7 +284,9 @@ export function readTyped(text: string, evaluate: PlotEvaluator): number | null 
         .replace(/٫/g, '.').replace(/٬/g, '');
     // A plain number, the common case, is read as an answer box reads it,
     // whatever the number style shows: 0,5 and 0.5, 1.234,5 and 1 234,5.
-    if (/^[-+]?[\d.,\s'’_]*\d[\d.,\s'’_]*(e[-+]?\d+)?$/i.test(t)) return parseNumber(t) ?? NaN;
+    // Two marks in a row (1..5, 1 .5) or one before the power (5 e3) is a slip,
+    // never read as a number its marks were dropped from.
+    if (/^[-+]?[\d.,\s'’_]*\d[\d.,\s'’_]*(e[-+]?\d+)?$/i.test(t)) return /[.,\s'’_]{2}|[,\s'’_]e/i.test(t) ? NaN : parseNumber(t) ?? NaN;
     // Only numbers, π, e and the graph's functions: never a variable.
     if (/(^|[^a-z])[xy]($|[^a-z])/i.test(t) || !/^[\d\s.,+\-*/^()a-z]+$/i.test(t)) return NaN;
     // π and e beside a number too (3pi/2 is 3 × π / 2), never inside a word

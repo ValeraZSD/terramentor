@@ -269,6 +269,11 @@ section('plot — the points a graph is read for are computed, not read off the 
     findKeyPoints([1, 2, 3, 4, 5, 6].map(k => ({ fn: `sin(${k}*x)` })), [-10, 10], counted);
     check('six waves are searched in under 80,000 evaluations, not every turn of every pair', calls < 80000, `${calls} calls`);
     check('a curve drawn twice does not "intersect" itself everywhere', at(findKeyPoints([{ fn: 'x' }, { fn: 'x' }], [-2, 2], evaluate), 'intersection').length === 0);
+    // 1 written as sin²x + cos²x is 1e-16 off at some x: up to x = 1 it lies
+    // on max(1, x), and they part there, one meeting point, not a crowd.
+    const parting = at(findKeyPoints([{ fn: 'sin(x)^2+cos(x)^2' }, { fn: 'max(1,x)' }], [-5, 5], evaluate), 'intersection');
+    check('two curves equal but for rounding meet once, where they part (1, 1)', parting.length === 1 && near(parting[0].x, 1, 1e-6) && near(parting[0].y, 1, 1e-6),
+        JSON.stringify(parting.map(p => [p.x, p.y])));
     const relu = at(findKeyPoints([{ fn: 'max(0,x)' }], [-1, 3], evaluate), 'root');
     check('max(0, x) meets the x-axis once, where it leaves it, not at every sample along it', relu.length === 1 && Math.abs(relu[0].x) < 1e-9, JSON.stringify(relu));
     check('points and parametric curves are left alone', findKeyPoints([{ fnType: 'points', points: [[1, 2]] }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }], [-3, 3], evaluate).length === 0);
@@ -403,6 +408,13 @@ section('plot — a typed number is answered on every curve');
     check('a parabola reaches 5 twice, left to right', (() => { const h = xsAt({ fn: 'x^2-4' }, 5, [-4, 4], evaluate); return h.xs.length === 2 && near(h.xs[0], -3) && near(h.xs[1], 3); })());
     check('a level it only touches still counts (x² at 0)', (() => { const h = xsAt({ fn: 'x^2' }, 0, [-3, 3.1], evaluate); return h.xs.length === 1 && Math.abs(h.xs[0]) < 1e-6; })());
     check('y = 10 asked for 10 is every x', xsAt({ fn: '10' }, 10, [0, 5], evaluate).every);
+    check('…and so is sin²x + cos²x asked for 1, though rounding leaves it 1e-16 off at some x', xsAt({ fn: 'sin(x)^2+cos(x)^2' }, 1, [-5, 5], evaluate).every);
+    // x⁹ + 1 rounds to exactly 1 for |x| under 0.02: it touches 1 at a point
+    // there, while max(1, |x|) does lie on 1 from −1 to 1.
+    const flatTouch = xsAt({ fn: '1+x^9' }, 1, [-1, 1], evaluate), onIt = xsAt({ fn: 'max(1,abs(x))' }, 1, [-3, 3], evaluate);
+    check('a curve that only flattens onto a level touches it at one point; one lying on it is a stretch',
+        flatTouch.xs.length === 1 && Math.abs(flatTouch.xs[0]) < 1e-3 && !flatTouch.stretches.length
+        && onIt.stretches.length === 1 && near(onIt.stretches[0][0], -1) && near(onIt.stretches[0][1], 1), JSON.stringify([flatTouch, onIt]));
     check('sin x never reaches 2, however far it looks', xsAt({ fn: 'sin(x)' }, 2, [-7, 7], evaluate).xs.length === 0);
     const many = xsAt({ fn: 'sin(x)' }, 0.5, [-50, 50], evaluate);
     check('a wave over many periods lists the first eight and says there are more', many.xs.length === 8 && many.more, JSON.stringify(many));
@@ -451,6 +463,8 @@ section('plot — a typed number is answered on every curve');
     check('typed numbers: π beside a number, the graph\'s own powers, both decimal marks, full-width digits', misread.length === 0, JSON.stringify(misread.map(([text]) => [text, readTyped(text, evaluate)])));
     check('an empty field is no question; words and variables are not numbers',
         readTyped('  ', evaluate) === null && Number.isNaN(readTyped('abc', evaluate)) && Number.isNaN(readTyped('2x', evaluate)));
+    check('…nor a slip in the marks: 1..5, 1 .5 and 5 e3 are not 15, 1 and 5',
+        ['1..5', '1 .5', '5 e3'].every(text => Number.isNaN(readTyped(text, evaluate))), JSON.stringify(['1..5', '1 .5', '5 e3'].map(text => readTyped(text, evaluate))));
     // writing the answers
     const dot = (v, d) => v.toFixed(d);
     check('a coordinate keeps two decimals at least and its axis\'s precision: 3.322, 8, −0.5, 1.23 on a wide axis',

@@ -124,8 +124,7 @@ function wobble(g: (x: number) => number, x: number): number {
 /**
  * Where sampled g sits on zero: the points where it crosses or touches zero (a
  * double root), and the stretches where it stays there (max(0, x) for x ≤ 0,
- * floor(x) on [1, 2) against 1). `size` is how large the values g is the
- * difference of are at x (two curves' heights), for the rounding they leave.
+ * floor(x) on [1, 2) against 1). `size` as below.
  */
 interface LevelSet {
     points: number[];
@@ -134,15 +133,17 @@ interface LevelSet {
     /** Zero at every sample: a level line asked for its own level, a curve drawn twice. */
     all: boolean;
 }
-function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size: (x: number) => number = () => 0): LevelSet {
-    let peak = 0;
-    for (const y of ys) if (Number.isFinite(y)) peak = Math.max(peak, Math.abs(y));
+/**
+ * How large the values g is the difference of are at x (two curves' heights),
+ * for the rounding they leave; given g there, and i when x is the i-th sample.
+ */
+export type HeightAt = (x: number, y: number, i?: number) => number;
+function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size: HeightAt = () => 0): LevelSet {
     // Zero, or as near it as rounding the heights g is the difference of
     // leaves: sin²x + cos²x against 1 is 1e-16 off at some x and exact at
-    // others. Rounding is far below the curve's own height, unless g is
-    // nothing but rounding; only then is `size` worth computing.
-    const isZero = (x: number, y: number) => y === 0 || (Math.abs(y) <= 1e-9 * Math.max(peak, 1e-300) && Math.abs(y) <= 4 * Number.EPSILON * size(x));
-    const zeroAt = ys.map((y, i) => Number.isFinite(y) && isZero(xs[i], y));
+    // others.
+    const isZero = (x: number, y: number, i?: number) => y === 0 || Math.abs(y) <= 4 * Number.EPSILON * size(x, y, i);
+    const zeroAt = ys.map((y, i) => Number.isFinite(y) && isZero(xs[i], y, i));
     if (zeroAt.some(Boolean) && ys.every((y, i) => zeroAt[i] || !Number.isFinite(y))) return { points: [], stretches: [], all: true };
     const zero = 1e-9 * Math.max(spanOf(ys), 1e-12);
     // Only the turns that could sit on zero are refined: a pair of sines turns
@@ -166,6 +167,15 @@ function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: 
         }
         return { x: b, joins: Number.isFinite(ga) && Math.abs(ga) <= 1e-6 * across };
     };
+    // A curve that only flattens onto zero, so that the arithmetic rounds it
+    // to zero over a stretch (x⁹ + 1 against 1 is 1 for |x| under 0.02), is
+    // still within a hair of zero a stretch's width past either end; a curve
+    // that lies on zero and leaves it (max(1, |x|) against 1) or jumps off it
+    // (floor) is well clear by then.
+    const flattens = (lo: number, hi: number) => [lo - (hi - lo), hi + (hi - lo)].every(x => {
+        const y = g(x), v = Math.abs(y);
+        return v > 0 && v <= 1e6 * 4 * Number.EPSILON * size(x, y);
+    });
     for (let i = 0; i < xs.length; i++) {
         if (zeroAt[i]) {
             let j = i;
@@ -173,10 +183,10 @@ function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: 
             if (j === i) out.push(xs[i]);
             else {
                 const lo = end(i - 1, i), hi = end(j + 1, j);
-                // A curve that only flattens onto zero, so that the arithmetic
-                // rounds it to zero over a few samples (x⁹ + 1 against 1 is
-                // exactly 0 for |x| under 0.02), touches it at one point.
-                if (lo.joins && hi.joins && j - i < 4) out.push((lo.x + hi.x) / 2);
+                // A curve that only flattens onto zero touches it at one
+                // point: over a few samples, or wherever the window has both
+                // ends of it.
+                if ((lo.joins && hi.joins && j - i < 4) || (i > 0 && j < xs.length - 1 && flattens(lo.x, hi.x))) out.push((lo.x + hi.x) / 2);
                 else stretches.push({ lo: lo.x, hi: hi.x, joins: [lo.joins, hi.joins] });
             }
             i = j;
@@ -200,7 +210,7 @@ function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: 
     for (const t of turns) {
         const a = Math.abs(t.y);
         if (a > zero || stretches.some(s => t.x >= s.lo && t.x <= s.hi)) continue;
-        if (a <= 1e-20 * t.beside || a <= 1e-12 * size(t.x) || a <= 4 * wobble(g, t.x)) out.push(t.x);
+        if (a <= 1e-20 * t.beside || a <= 1e-12 * size(t.x, t.y) || a <= 4 * wobble(g, t.x)) out.push(t.x);
     }
     const tol = 1e-9 * Math.max(1, Math.abs(xs[xs.length - 1] - xs[0]));
     return { points: out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol), stretches, all: false };
@@ -212,7 +222,7 @@ function levelSet(g: (x: number) => number, xs: number[], ys: number[], turns?: 
  * (max(0, x) at 0), never sample by sample, and not where it jumps (floor) or
  * the window cuts it.
  */
-function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size?: (x: number) => number): number[] {
+function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Turn[], size?: HeightAt): number[] {
     const { points, stretches } = levelSet(g, xs, ys, turns, size);
     if (!stretches.length) return points;
     const ends = stretches.flatMap(s => [...(s.joins[0] ? [s.lo] : []), ...(s.joins[1] ? [s.hi] : [])]);
@@ -261,7 +271,7 @@ function turnsOf(g: (x: number) => number, xs: number[], ys: number[], nearZero?
  * all through (a level line asked for its own level: every x is one). `size`
  * as levelSet's.
  */
-export function zerosIn(g: (x: number) => number, window: Domain, xLog = false, size?: (x: number) => number): { xs: number[]; stretches: Domain[]; everywhere: boolean } {
+export function zerosIn(g: (x: number) => number, window: Domain, xLog = false, size?: HeightAt): { xs: number[]; stretches: Domain[]; everywhere: boolean } {
     if (!(window[0] < window[1]) || (xLog && !(window[0] > 0))) return { xs: [], stretches: [], everywhere: false };
     const xs = grid(window, xLog);
     const set = levelSet(g, xs, xs.map(g), undefined, size);
@@ -355,7 +365,7 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
             const sb = xs === grids1[b] ? samples[b] : xs.map(fb);
             const g = (x: number) => fa(x) - fb(x);
             const gs = sa.map((v, i) => v - sb[i]);
-            const size = (x: number) => Math.max(Math.abs(fa(x)), Math.abs(fb(x)));
+            const size: HeightAt = (x, y, i) => { const h = i === undefined ? fa(x) : sa[i]; return Math.max(Math.abs(h), Math.abs(h - y)); };
             add('intersection', [curves[a].index, curves[b].index],
                 zerosOf(g, xs, gs, undefined, size).map(x => ({ x, y: fa(x) })));
         }
