@@ -11,7 +11,7 @@
  * (3.322, 9.998) of a cursor that happened to stop near it.
  *
  * Dots follow a pan or zoom (function-plot redraws through `after:draw`), and
- * the points are found again for the new window.
+ * the points are found again for the new window once it rests.
  */
 import i18n from '../../i18n';
 import { k } from '../../i18n/key.ts';
@@ -20,6 +20,7 @@ import { num } from '../../utils/numberFormat';
 import type { Domain, PlotEvaluator } from './plotDomain';
 import type { VisualPalette } from './palette';
 import { coordinateText, curvesOf, findKeyPoints, KIND_ORDER, type Curve, type KeyPoint, type KeyPointKind } from './plotKeyPoints';
+import { SCREEN_ONLY_ATTR } from './svgFrames';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** How near a mouse must come to a point to name it, and a finger (a fingertip covers more). */
@@ -30,6 +31,8 @@ const TAP_SLOP_PX = 10;
 const TAP_MS = 600;
 /** Dots closer than this are one smudge: only the most telling of them is drawn. */
 const CROWD_PX = 12;
+/** How long a pan or zoom must rest before the points of the new window are looked for. */
+const SETTLE_MS = 120;
 /** What the label is checked against along its box: samples per curve. */
 const LABEL_SAMPLES = 12;
 
@@ -84,6 +87,8 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     const layer = document.createElementNS(SVG_NS, 'g');
     layer.setAttribute('class', 'vb-keypoints');
     layer.setAttribute('aria-hidden', 'true');
+    // Hidden until reached for by CSS alone, which a saved picture loses.
+    layer.setAttribute(SCREEN_ONLY_ATTR, '');
     canvas.appendChild(layer);
 
     stage.style.position = 'relative';
@@ -106,9 +111,12 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     let curves: Curve[] = [];
     let windowKey = '';
     let shown: { p: KeyPoint; X: number; Y: number }[] = [];
+    // Every point in the window, crowded or not: what the keys step through.
+    // The one stepped to is always drawn, so none is out of a keyboard's reach.
+    let reachable: typeof shown = [];
     let visible = false;
     let active: KeyPoint | null = null;
-    let frame = 0;
+    let settle: ReturnType<typeof setTimeout> | undefined;
 
     const colourOf = (p: KeyPoint): string => {
         if (p.curves.length > 1) return palette.fg;
@@ -166,6 +174,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         for (const s of [...inWindow].sort((a, b) => Number(b.p === active) - Number(a.p === active) || rank(a.p) - rank(b.p))) {
             if (kept.every(k => Math.hypot((k.X - s.X) * sx, (k.Y - s.Y) * sy) >= CROWD_PX)) kept.push(s);
         }
+        reachable = inWindow;
         shown = inWindow.filter(s => kept.includes(s));
         if (active && !shown.some(s => s.p === active)) active = null;
 
@@ -281,10 +290,10 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     const refresh = () => { find(); draw(); };
     const onDraw = () => {
         // Dots follow the pan in the same frame; finding the points for the
-        // new window waits for the next one, so a drag stays smooth.
+        // new window waits until the pan or zoom pauses, so a drag stays smooth.
         draw();
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(refresh);
+        clearTimeout(settle);
+        settle = setTimeout(refresh, SETTLE_MS);
     };
     chart.on('after:draw', onDraw);
 
@@ -349,7 +358,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         if (!h || e.target !== h || !keyboardFocused()) return;
         visible = true;
         draw();
-        if (shown.length) announce(i18n.t('Arrow keys step through the marked points'));
+        if (reachable.length) announce(i18n.t('Arrow keys step through the marked points'));
     };
     // A re-render (a resize, a theme change) swaps this layer in under a
     // stage that keeps its focus, so no focusin comes: bind once it is placed.
@@ -365,16 +374,16 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         draw();
     };
     const onKey = (e: KeyboardEvent) => {
-        if (!focused() || !shown.length || e.altKey || e.ctrlKey || e.metaKey) return;
-        const i = active ? shown.findIndex(s => s.p === active) : -1;
+        if (!focused() || !reachable.length || e.altKey || e.ctrlKey || e.metaKey) return;
+        const i = active ? reachable.findIndex(s => s.p === active) : -1;
         let next: number;
         // The stage is a left-to-right island (renderPlot), so this keeps the
         // keys on the x axis in a right-to-left interface too.
         switch (inlineArrow(e.key, svg)) {
-            case 'ArrowRight': case 'ArrowDown': next = i < 0 ? 0 : (i + 1) % shown.length; break;
-            case 'ArrowLeft': case 'ArrowUp': next = i < 0 ? shown.length - 1 : (i - 1 + shown.length) % shown.length; break;
+            case 'ArrowRight': case 'ArrowDown': next = i < 0 ? 0 : (i + 1) % reachable.length; break;
+            case 'ArrowLeft': case 'ArrowUp': next = i < 0 ? reachable.length - 1 : (i - 1 + reachable.length) % reachable.length; break;
             case 'Home': next = 0; break;
-            case 'End': next = shown.length - 1; break;
+            case 'End': next = reachable.length - 1; break;
             case 'Escape':
                 if (!active) return;
                 active = null;
@@ -389,7 +398,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         // does not also fire.
         e.stopPropagation();
         visible = true;
-        active = shown[next].p;
+        active = reachable[next].p;
         draw();
         announce(`${nameOf(active)} ${coordinatesAt(chart, active.x, active.y, POINT_MIN_DECIMALS)}`);
     };
@@ -405,7 +414,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     refresh();
 
     return () => {
-        cancelAnimationFrame(frame);
+        clearTimeout(settle);
         cancelAnimationFrame(bindFrame);
         live.remove();
         chart.removeListener?.('after:draw', onDraw);

@@ -251,6 +251,18 @@ section('plot — the points a graph is read for are computed, not read off the 
     check('past the total cap the dropped points are the least telling, not the right-hand ones',
         crowded.length === 24 && [1, 2, 3, 4, 5].every(v => crowded.some(p => near(p.x, v, 1e-9) && p.kinds.includes('intersection'))),
         JSON.stringify(crowded.map(p => [p.x.toFixed(2), p.kinds.join('+')])));
+    // Two curves that touch without crossing: the difference never changes
+    // sign, so only the turn search on it finds the meeting.
+    const tangent = at(findKeyPoints([{ fn: 'x^2' }, { fn: '2*x-1' }], [-3, 3.1], evaluate), 'intersection');
+    check('a line tangent to a parabola still meets it, at (1, 1)', tangent.length === 1 && near(tangent[0].x, 1, 1e-6) && near(tangent[0].y, 1, 1e-6), JSON.stringify(tangent));
+    // A pan finds the points again for each window it rests on. Six waves make
+    // fifteen pairs, each turning dozens of times; refining every turn of every
+    // pair's difference took about 120,000 evaluations, only those that could
+    // sit on zero take about 62,000.
+    let calls = 0;
+    const counted = (d, prop, vars) => { calls++; return evaluate(d, prop, vars); };
+    findKeyPoints([1, 2, 3, 4, 5, 6].map(k => ({ fn: `sin(${k}*x)` })), [-10, 10], counted);
+    check('six waves are searched in under 80,000 evaluations, not every turn of every pair', calls < 80000, `${calls} calls`);
     check('a curve drawn twice does not "intersect" itself everywhere', at(findKeyPoints([{ fn: 'x' }, { fn: 'x' }], [-2, 2], evaluate), 'intersection').length === 0);
     check('points and parametric curves are left alone', findKeyPoints([{ fnType: 'points', points: [[1, 2]] }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }], [-3, 3], evaluate).length === 0);
     check('an expression that throws contributes nothing and throws nothing', findKeyPoints([{ fn: 'nope(' }], [-1, 1], evaluate).length === 0);
@@ -272,6 +284,19 @@ section('plot — the points a graph is read for are computed, not read off the 
 
     check('a graph in a question the learner is answering names no exact points', ['quiz', 'mock', 'feed-question', 'mastery-check', 'drill'].every(isQuestionSurface));
     check('…a lesson, a chat reply and a worked solution do', !['feed-lesson', 'assistant', 'lesson', 'paper-solution', undefined].some(isQuestionSurface));
+    // The list above only matters while it reaches the layer.
+    const { readFileSync } = await import('node:fs');
+    const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+    check('VisualBlock tells the plot whether it sits in a question',
+        /inQuestion:\s*isQuestionSurface\(surface\)/.test(read('../src/components/visuals/VisualBlock.tsx')));
+    check('…and renderPlot attaches no key points there',
+        /if \(ctx\.inQuestion\) return;\s*[\s\S]{0,200}attachKeyPoints\(/.test(read('../src/components/visuals/renderPlot.ts')));
+    const layerSrc = read('../src/components/visuals/plotKeyPointLayer.ts');
+    // The dots are hidden by page CSS, which a saved PNG loses (svgFrames.cloneForFile).
+    check('the key-point layer is marked screen-only, so an export leaves it out', /layer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
+    // Crowded dots are thinned for the eye; the keys still reach every one.
+    check('the arrow keys step through every point in the window, not only the drawn ones',
+        /active = reachable\[next\]\.p/.test(layerSrc) && /reachable = inWindow;/.test(layerSrc));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -106,10 +106,14 @@ function turn(g: (x: number) => number, a: number, b: number, sign: 1 | -1): { x
 interface Found { x: number; y: number }
 
 /** Where sampled g crosses zero, including touching it (a double root); [] for a g that is zero throughout. */
-function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns = turnsOf(g, xs, ys)): number[] {
+function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: Found[]): number[] {
     const finite = ys.filter(Number.isFinite);
     const span = spanOf(ys);
     if (finite.length && finite.filter(v => v === 0).length > finite.length / 2) return [];
+    const zero = 1e-9 * Math.max(span, 1e-12);
+    // Only the turns that could sit on zero are refined: a pair of sines turns
+    // dozens of times across a window, and this runs again on every pan frame.
+    turns ??= turnsOf(g, xs, ys, zero);
     const out: number[] = [];
     for (let i = 0; i < xs.length; i++) {
         const y = ys[i];
@@ -124,14 +128,17 @@ function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns = t
     }
     // Touching without crossing: a turn of g that sits on zero.
     for (const t of turns) {
-        if (Math.abs(t.y) <= 1e-9 * Math.max(span, 1e-12)) out.push(t.x);
+        if (Math.abs(t.y) <= zero) out.push(t.x);
     }
     const tol = 1e-9 * Math.max(1, Math.abs(xs[xs.length - 1] - xs[0]));
     return out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol);
 }
 
-/** Every interior turn of sampled g, refined; a spike (1/x² at 0) is not a turn. */
-function turnsOf(g: (x: number) => number, xs: number[], ys: number[]): (Found & { kind: 'max' | 'min' })[] {
+/**
+ * Every interior turn of sampled g, refined; a spike (1/x² at 0) is not a turn.
+ * With `nearZero`, only the turns that can land within it of zero.
+ */
+function turnsOf(g: (x: number) => number, xs: number[], ys: number[], nearZero?: number): (Found & { kind: 'max' | 'min' })[] {
     const out: (Found & { kind: 'max' | 'min' })[] = [];
     for (let i = 1; i < xs.length - 1; i++) {
         const y0 = ys[i - 1], y1 = ys[i];
@@ -148,12 +155,15 @@ function turnsOf(g: (x: number) => number, xs: number[], ys: number[]): (Found &
         const d2 = y2 - ys[j];
         if (d2 === 0 || (d1 > 0) === (d2 > 0)) continue;
         const kind = d1 > 0 ? 'max' : 'min';
-        const t = turn(g, xs[i - 1], xs[j + 1], kind === 'max' ? 1 : -1);
-        if (!t) continue;
         // A smooth turn overshoots the sampled peak by a fraction of a step;
         // an asymptote between two samples runs off to infinity.
         const step = Math.abs(d1) + Math.abs(d2);
-        if (Math.abs(t.y - y1) > 2 * step + 1e-12 * Math.max(1, Math.abs(y1))) continue;
+        const slack = 2 * step + 1e-12 * Math.max(1, Math.abs(y1));
+        // Kept turns lie within `slack` of y1, so one this far from zero cannot reach it.
+        if (nearZero !== undefined && Math.abs(y1) > slack + nearZero) continue;
+        const t = turn(g, xs[i - 1], xs[j + 1], kind === 'max' ? 1 : -1);
+        if (!t) continue;
+        if (Math.abs(t.y - y1) > slack) continue;
         out.push({ ...t, kind });
         i = j;
     }
