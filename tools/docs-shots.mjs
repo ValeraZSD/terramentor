@@ -416,6 +416,9 @@ export const STATES = {
             for (let i = 0; i < 50 && undrawn(); i++) await new Promise((r) => setTimeout(r, 200));
             for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(() => r()));
             for (const b of document.querySelectorAll('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]')) b.click();
+            // Play hands focus to the strip's pause button; a reader who
+            // clicked sees no ring there, so the picture shows none either.
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
             await new Promise((r) => setTimeout(r, 2500));
             // An animation is shown at one fixed moment, the same in every run.
             for (const svg of document.querySelectorAll('svg')) if (svg.pauseAnimations && svg.querySelector('animate, animateMotion, animateTransform')) { svg.pauseAnimations(); svg.setCurrentTime(2.3); }
@@ -432,6 +435,19 @@ export const STATES = {
         await answerCheck(page, keys, cast.prove.wrong ?? 0);
         await page.waitFor(`${DIALOG} && /Review Answers/i.test(${DIALOG}.innerText)`, 'the result');
         await sleep(1500);
+        // The outline keeps whatever scroll it loaded with, so the topic being
+        // proved showed behind the dialog only on some runs. Centre its row
+        // once the tree has settled.
+        await page.evaluate(`(() => {
+            const row = document.querySelector('[data-course-sidebar] [data-node-id="${ids.prove}"] [data-row-title]');
+            let box = row && row.parentElement;
+            while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+            if (!row || !box) return 0;
+            const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+            box.scrollTop += (r.top + r.height / 2) - (b.top + b.height / 2);
+            return 1;
+        })()`);
+        await sleep(300);
         await fitScroll(page);
     },
 
