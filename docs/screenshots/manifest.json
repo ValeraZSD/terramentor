@@ -296,6 +296,9 @@
     {
       "file": "study.webp",
       "state": "study-lesson",
+      "animated": {
+        "fps": 25
+      },
       "screen": [
         "Animation · middle-centre",
         "Animation · top-left",

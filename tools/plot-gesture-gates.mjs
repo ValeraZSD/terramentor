@@ -22,13 +22,22 @@
  *     finger swipe up that starts on the graph scrolls the page and leaves the
  *     graph where it was; two fingers spreading on it zoom the graph and leave
  *     the page; a mouse drag still pans it.
+ *  3. A lesson animation held under Play and wider than its card (the real
+ *     VisualBlock): a finger or a wheel scrolls it sideways while it stays
+ *     held and is not drawn again, arrow keys scroll it and Tab reaches Play, a tap
+ *     plays it, and the tap that pauses it running does not play it again
+ *     (`heldWideDrawing` below). A phone shows its scrollbar only while a
+ *     finger moves it, so a bar under the drawing says it scrolls: sized and
+ *     placed by the stage's own scroll, mirrored right to left, and absent
+ *     when the drawing fits or the browser shows its own bar.
  *
  * Without Edge or Chrome the browser half is SKIPPED locally and fails in CI.
  */
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -85,7 +94,7 @@ try {
         const spec = '{"data":[{"fn":"x^2 - 1"}],"xAxis":{"domain":[-3,3]}}';
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
 const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] } };
-r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() => { (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
+r(document.getElementById('g'), location.hash ? decodeURIComponent(location.hash.slice(1)) : ${JSON.stringify(spec)}, ctx as never).then(() => { (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
         // Only the plot renderer: the registry's other renderers are dynamic imports never taken here.
         const onlyPlot = { name: 'only-plot', setup(b) { b.onResolve({ filter: /.*/ }, (a) => (a.kind === 'dynamic-import' && a.path !== 'function-plot' ? { path: a.path, external: true } : undefined)); } };
         await esbuild.build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', outfile: join(scratch, 'page.js'), nodePaths: [join(ROOT, 'node_modules')], plugins: [onlyPlot], logLevel: 'silent' });
@@ -99,9 +108,11 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
             await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 2, mobile: true });
             const state = `(() => { const r = document.querySelector('rect.zoom-and-drag'); const z = r.__zoom || { k: 1, x: 0, y: 0 }; const b = r.getBoundingClientRect();
                 return { scrollY: Math.round(scrollY), k: z.k, x: Math.round(z.x), y: Math.round(z.y), cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) }; })()`;
-            const open = async () => {
+            const open = async (hash = '') => {
                 await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-                await page.send('Page.navigate', { url: pathToFileURL(join(scratch, 'page.html')).href });
+                // A new hash alone would not reload the page: through about:blank first.
+                await page.send('Page.navigate', { url: 'about:blank' });
+                await page.send('Page.navigate', { url: pathToFileURL(join(scratch, 'page.html')).href + hash });
                 for (let i = 0; i < 150; i++) {
                     await sleep(100);
                     const ready = await page.evaluate('window.__ready').catch(() => undefined);
@@ -136,6 +147,42 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
             check(`two fingers spreading on the graph zoom it (scale ${s1.k.toFixed(2)})`, s1.k > 1.5);
             check(`... and leave the page where it was (moved ${s1.scrollY - s0.scrollY}px)`, s1.scrollY === s0.scrollY);
 
+            // A tap names the point under the finger (the vertex of x² − 1).
+            const vertex = `(() => { const c = [...document.querySelectorAll('.vb-keypoint-dot')].map(d => d.getBoundingClientRect()).sort((a, b) => b.top - a.top)[0]; return { x: Math.round(c.left + c.width / 2), y: Math.round(c.top + c.height / 2) }; })()`;
+            const named = `(() => { const l = document.querySelector('.vb-keypoint-label'); return l && !l.hidden ? l.textContent : null; })()`;
+            await open();
+            let v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(40);
+            await fingers('touchEnd', []); await sleep(200);
+            const tapped = await page.evaluate(named);
+            check(`a tap on a point names it (${tapped})`, typeof tapped === 'string' && tapped.includes('(0, −1)'));
+            // A second finger landing beside the first is a pinch starting, not a
+            // tap: lifting the first at once must not name anything.
+            await open();
+            v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(30);
+            await fingers('touchStart', [[v.x, v.y], [v.x + 6, v.y]]); await sleep(30);
+            await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ x: v.x + 6, y: v.y, id: 2 }] }); await sleep(30);
+            await fingers('touchEnd', []); await sleep(200);
+            const pinched = await page.evaluate(named);
+            check(`two fingers are never read as a tap (${pinched ?? 'nothing named'})`, pinched === null);
+
+            // Sticky axes sit on the zero lines, so the guides end there, where
+            // the coordinates are read, not at the window's lower and left edges.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"(x-1)^2 - 1"}],"xAxis":{"domain":[-3,3],"position":"sticky"},"yAxis":{"domain":[-3,4],"position":"sticky"}}'));
+            v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(40);
+            await fingers('touchEnd', []); await sleep(200);
+            const ends = await page.evaluate(`(() => {
+                const at = (sel) => { const m = /translate\\(([-\\d.e]+)[ ,]+([-\\d.e]+)\\)/.exec(document.querySelector(sel)?.getAttribute('transform') ?? ''); return m ? [+m[1], +m[2]] : null; };
+                const g = [...document.querySelectorAll('.vb-keypoint-guide')].map(l => ['x1', 'y1', 'x2', 'y2'].map(a => +l.getAttribute(a)));
+                return { named: document.querySelector('.vb-keypoint-label')?.textContent ?? null, g, xAxis: at('g.x.axis'), yAxis: at('g.y.axis') };
+            })()`);
+            const down = ends.g.find(([x1, , x2]) => x1 === x2), across = ends.g.find(([, y1, , y2]) => y1 === y2);
+            check(`with sticky axes the guides end on the axes at the zero lines (${ends.named}; ${JSON.stringify(ends)})`,
+                !!down && !!across && !!ends.xAxis && !!ends.yAxis && Math.abs(down[3] - ends.xAxis[1]) < 0.5 && Math.abs(across[2] - ends.yAxis[0]) < 0.5
+                && String(ends.named).includes('(1, −1)'));
+
             // A mouse drag on a desktop still pans the graph.
             s0 = await open();
             await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
@@ -151,8 +198,365 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
             await page.close();
         }
     }
+
+    // ---- 3. a held lesson drawing wider than its card ----
+    section('a held animation wider than its card, the real VisualBlock at 390px with touch');
+    if (browserPath) await heldWideDrawing(browserPath);
 } finally {
     removeScratch(scratch);
+}
+
+/**
+ * A lesson's animation arrives still, under a Play button the size of its
+ * stage (ui/PlayOverlay, #516). One whose labels need more room than a
+ * phone's card buys it and scrolls sideways in its stage, but the button lay
+ * over the scroller, outside it: a finger swiping the held drawing moved
+ * nothing, nor did a wheel, until Play. Measured in Edge at 390px with touch
+ * on that build: swipe 0px, wheel 0px. Now the button and the held drawing's
+ * parts take no pointer, a swipe scrolls the stage, and a tap (which a swipe
+ * never is) plays it (VisualBlock `playByPress`). The REAL VisualBlock and
+ * animation renderer under the app's own index.css through Tailwind; api,
+ * store and i18n stubbed as in still-first-gates.
+ */
+async function heldWideDrawing(browserPath) {
+    const postcss = require('postcss');
+    const tailwind = require('tailwindcss');
+    // A rope with a mark every metre: its labels would paint under 12px at a
+    // phone card's width, so the stage buys them room and scrolls (animationStage.ts).
+    const marks = Array.from({ length: 11 }, (_, i) => `<text x="${80 + i * 104}" y="182" text-anchor="middle" font-size="14" fill="#334155">${i} m</text>`).join('');
+    const WIDE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 220"><rect x="0" y="0" width="1200" height="220" fill="#ffffff"/>`
+        + `<line x1="80" y1="120" x2="1120" y2="120" stroke="#334155" stroke-width="3"/>${marks}`
+        + `<circle cx="80" cy="100" r="16" fill="#0e7490"><animate attributeName="cx" values="80;1120;80" dur="6s" repeatCount="indefinite"/></circle></svg>`;
+    const stubs = {
+        store: `const state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
+                export const useStore = Object.assign((sel) => sel(state), { getState: () => state });
+                export const isDarkTheme = () => false;
+                export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
+        api: `const none = async () => ({});
+              export const api = { authorVisual: async () => ({ spec: '', cached: false }), compileWidget: async () => ({ html: '', cached: false }),
+                reportVisualBuildFailure: none, repairVisual: async () => ({ code: '' }), reportRepairUnusable: none, reportVisual: async () => ({ id: null }), cancelTask: none };`,
+        i18n: `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
+               export const k = (s) => s;
+               export const setUiLanguage = async () => {};
+               export const i18nReady = Promise.resolve();
+               export const currentLocale = () => 'en-GB';
+               export default { t };`,
+        'react-i18next': `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
+               export const useTranslation = () => ({ t });`,
+        raw: `export default '';`,
+    };
+    const stubPlugin = {
+        name: 'stubs',
+        setup(b) {
+            b.onResolve({ filter: /(^|\/)(?:\.\.\/)+(api|store|i18n)$/ }, (a) => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
+            b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
+            b.onResolve({ filter: /\?raw$/ }, () => ({ path: 'raw', namespace: 'stub' }));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js' }));
+        },
+    };
+
+    // The app's own stylesheet, its utilities taken from the files on this stage.
+    // Through Tailwind's own loader: the config imports `tailwindcss/plugin` bare, which Node's ESM refuses.
+    const config = require('tailwindcss/loadConfig')(join(ROOT, 'tailwind.config.js'));
+    const content = ['src/components/visuals/VisualBlock.tsx', 'src/components/ui/PlayOverlay.tsx', 'src/components/visuals/ScrollMeter.tsx', 'src/components/visuals/renderAnimation.ts', 'src/components/ui/vocabulary.ts']
+        .map((p) => join(ROOT, p).replace(/\\/g, '/'));
+    const css = await postcss([tailwind({ ...config, content })]).process(readFileSync(join(ROOT, 'src/index.css'), 'utf8'), { from: join(ROOT, 'src/index.css') });
+    const site = join(scratch, 'wide');
+    mkdirSync(site, { recursive: true });
+    writeFileSync(join(site, 'app.css'), css.css);
+    writeFileSync(join(scratch, 'wide-entry.tsx'), `
+        import * as React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import VisualBlock from ${JSON.stringify(join(ROOT, 'src/components/visuals/VisualBlock').replace(/\\/g, '/'))};
+        import { meterShare } from ${JSON.stringify(join(ROOT, 'src/components/visuals/meterShare').replace(/\\/g, '/'))};
+        (window as unknown as { __meterShare: typeof meterShare }).__meterShare = meterShare;
+        createRoot(document.getElementById('root')!).render(React.createElement(VisualBlock as never, {
+            kind: 'animation', language: 'animation', code: ${JSON.stringify(WIDE)},
+            live: false, autoRepair: false, autoBuild: false, surface: 'feed', nodeId: 3,
+        }));`);
+    await esbuild.build({
+        entryPoints: { entry: join(scratch, 'wide-entry.tsx') }, bundle: true, format: 'esm', splitting: true, platform: 'browser',
+        outdir: site, nodePaths: [join(ROOT, 'node_modules')], jsx: 'automatic',
+        loader: { '.css': 'empty', '.svg': 'dataurl' },
+        define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true', 'process.env.NODE_ENV': '"production"' },
+        plugins: [stubPlugin], logLevel: 'silent',
+    });
+    // A lesson column on a phone: text, the drawing, text. Served, as module chunks are not loaded from file://.
+    writeFileSync(join(site, 'index.html'), '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">'
+        + '<link rel=stylesheet href="/app.css"><style>body{margin:0}main{padding:16px}p{height:260px;margin:0}</style>'
+        + '<script>if (location.search.includes("rtl")) document.documentElement.dir = "rtl"; if (location.search.includes("dark")) document.documentElement.classList.add("dark"); if (location.search.includes("border")) document.head.insertAdjacentHTML("beforeend", "<style>.visual-block-stage{border-block:4px solid #94a3b8}</style>");</script>'
+        + '<main><p></p><div id=root></div><p></p><p></p></main><script type=module src="/entry.js"></script>');
+    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+    const server = createServer((req, res) => {
+        const path = new URL(req.url, 'http://x').pathname;
+        const file = join(site, path === '/' ? 'index.html' : path);
+        try { const body = readFileSync(file); res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' }); res.end(body); }
+        catch { res.writeHead(404); res.end(); }
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${server.address().port}/`;
+
+    const page = await openBrowser(browserPath, { width: 390, height: 760, scale: 2 });
+    try {
+        const { send, evaluate } = page;
+        const state = () => evaluate(`(() => {
+            const st = document.querySelector('.visual-block-stage');
+            const svg = st?.querySelector('svg[viewBox]');
+            const play = document.querySelector('button[aria-label="Play the animation"]');
+            const r = st?.getBoundingClientRect();
+            return st && svg ? { fresh: !window.__stale, held: st.classList.contains('vb-held'), play: !!play, left: Math.round(st.scrollLeft), room: st.scrollWidth - st.clientWidth, pageY: Math.round(scrollY),
+                first: svg === window.__first, paused: svg.animationsPaused(), t: svg.getCurrentTime(),
+                cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) } : null;
+        })()`);
+        // The bar under the stage that says it scrolls (VisualBlock `ScrollMeter`), as painted.
+        const meter = () => evaluate(`(() => {
+            const st = document.querySelector('.visual-block-stage');
+            const m = document.querySelector('[data-scroll-meter]');
+            if (!m) return { shown: false, ownHidden: getComputedStyle(st).scrollbarWidth === 'none' };
+            const t = m.firstElementChild, mr = m.getBoundingClientRect(), tr = t.getBoundingClientRect(), sr = st.getBoundingClientRect();
+            const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number);
+            const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+            const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+            const paper = getComputedStyle(st).backgroundColor, thumb = getComputedStyle(t).backgroundColor;
+            let op = 1; for (let e = t; e; e = e.parentElement) op *= +getComputedStyle(e).opacity;
+            return { shown: mr.width > 0 && mr.height > 0 && getComputedStyle(m).visibility !== 'hidden',
+                ownHidden: getComputedStyle(st).scrollbarWidth === 'none', inStage: st.contains(m), pointer: getComputedStyle(m).pointerEvents, opacity: +op.toFixed(2), contrast: ratio(thumb, paper), onTrack: ratio(thumb, getComputedStyle(m).backgroundColor), colours: [paper, thumb, getComputedStyle(m).backgroundColor].join(" | "),
+                within: mr.left >= sr.left && mr.right <= sr.right && mr.top >= sr.top && mr.bottom <= sr.bottom,
+                track: Math.round(mr.width), thumb: tr.width, fromLeft: tr.left - mr.left, fromRight: mr.right - tr.right,
+                view: st.clientWidth / st.scrollWidth };
+        })()`);
+        const open = async ({ touch = true, width = 390, query = '' } = {}) => {
+            await send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 2, mobile: touch });
+            await send('Emulation.setTouchEmulationEnabled', touch ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
+            // The page before this one is marked, so its last state is never read as the new one's.
+            await evaluate('window.__stale = true').catch(() => {});
+            await send('Page.navigate', { url: url + query });
+            let s = null;
+            for (let i = 0; i < 150 && !(s?.fresh && s.held && s.play); i++) { await sleep(100); s = await state().catch(() => null); }
+            if (!s?.held) throw new Error(`the drawing did not arrive held: ${JSON.stringify(s)}`);
+            // Its arrival settled (the stage and the mark lose `vb-arrive`), so what changes next is the test's doing.
+            for (let i = 0; i < 50 && await evaluate(`!!document.querySelector('.vb-arrive')`); i++) await sleep(100);
+            await evaluate(`(() => { const st = document.querySelector('.visual-block-stage'); st.scrollIntoView({ block: 'center' }); window.__first = st.querySelector('svg[viewBox]');
+                // Every change to the stage, its Play and what is in them, from here on.
+                window.__changes = [];
+                // The scroll bar under it moves with every scroll by design; it is no change to the drawing.
+                new MutationObserver((m) => { for (const r of m) if (!r.target.closest?.('[data-scroll-meter]')) window.__changes.push(r.type + ' ' + (r.attributeName ?? '') + ' on ' + r.target.nodeName); })
+                    .observe(st.parentElement, { childList: true, subtree: true, attributes: true });
+                return 1; })()`);
+            await sleep(300);
+            await evaluate('window.__changes = []; 1');
+            return state();
+        };
+        const finger = (type, x, y) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+        const tap = async (x, y) => { await finger('touchStart', x, y); await sleep(60); await finger('touchEnd', x, y); await sleep(500); };
+        const key = async (k, code, vk) => {
+            await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk });
+            if (k === 'Enter') await send('Input.dispatchKeyEvent', { type: 'char', text: '\r', key: k, code, windowsVirtualKeyCode: vk });
+            await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk });
+        };
+
+        let s0 = await open();
+        check(`the held drawing is wider than its stage on a phone (${s0.room}px to scroll)`, s0.room >= 150);
+        // A phone's scrollbar shows only while a finger moves it: a bar under the stage says this one scrolls.
+        let m = await meter();
+        check('a bar under the held wide drawing shows that it scrolls sideways', !!m?.shown, JSON.stringify(m));
+        if (m?.shown) {
+            check(`... its thumb is the share of the drawing in view (${Math.round(m.thumb)} of ${m.track}px for ${Math.round(m.view * 100)}%) and starts at the start`, Math.abs(m.thumb - m.track * m.view) <= 2 && Math.abs(m.fromLeft) <= 1);
+            check(`... inside the stage's frame, outside the drawing: not dimmed under Play (${m.opacity}) and takes no pointer (${m.pointer})`, m.within && !m.inStage && m.opacity === 1 && m.pointer === 'none');
+            check('... and it stands in for the browser\'s overlay bar, which a swipe would flash over it', m.ownHidden);
+            check(`... its thumb stands out from the paper (${m.contrast}:1) and from its track (${m.onTrack}:1), at least 3:1 each`, m.contrast >= 3 && m.onTrack >= 3);
+        }
+        const dims = await evaluate(`(() => { const c = document.querySelector('.visual-block-stage.vb-held > *'); const light = getComputedStyle(c).opacity;
+            document.documentElement.classList.add('dark'); const dark = getComputedStyle(c).opacity; document.documentElement.classList.remove('dark'); return [light, dark]; })()`);
+        check(`held, the drawing waits at 70% strength on light paper and 85% on dark (${dims.join(', ')})`, dims[0] === '0.7' && dims[1] === '0.85');
+        const pe = await evaluate(`(() => { const b = document.querySelector('button[aria-label="Play the animation"]'); const svg = document.querySelector('.visual-block-stage svg'); return [getComputedStyle(b).pointerEvents, getComputedStyle(svg).pointerEvents]; })()`);
+        check(`its Play button and its picture take no pointer while held (${pe.join(', ')})`, pe[0] === 'none' && pe[1] === 'none');
+
+        // One finger swipes the held drawing right to left.
+        await finger('touchStart', s0.cx + 120, s0.cy); await sleep(30);
+        for (let d = 15; d <= 240; d += 15) { await finger('touchMove', s0.cx + 120 - d, s0.cy); await sleep(16); }
+        await finger('touchEnd', s0.cx - 120, s0.cy); await sleep(700);
+        let s1 = await state();
+        check(`a finger swiping the held drawing scrolls it sideways (moved ${s1.left - s0.left}px)`, s1.left - s0.left >= 150);
+        check('... and it stays held under Play (a swipe is no tap)', s1.held && s1.play && s1.paused);
+        const changes = await evaluate('window.__changes');
+        check(`... the same picture on the same frame, and nothing on the stage changed (${changes.length} changes)`, s1.first && s1.t === s0.t && changes.length === 0, changes.slice(0, 4).join('; '));
+        m = await meter();
+        const want = (s1.left / s1.room) * (m?.track - m?.thumb);
+        check(`... and the bar's thumb moved along with it (${Math.round(m?.fromLeft)}px of ${Math.round(want)}px)`, !!m?.shown && Math.abs(m.fromLeft - want) <= 2);
+        await evaluate(`document.querySelector('.visual-block-stage').scrollLeft = 10000`); await sleep(200);
+        m = await meter();
+        check(`... at the drawing's far end the thumb ends at the bar's end (${m?.fromRight?.toFixed(1)}px short)`, !!m?.shown && Math.abs(m.fromRight) <= 1);
+
+        // A sideways wheel (a trackpad), from the start.
+        await evaluate(`document.querySelector('.visual-block-stage').scrollLeft = 0`); await sleep(150);
+        await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: s0.cx, y: s0.cy, deltaX: 150, deltaY: 0 }); await sleep(500);
+        s1 = await state();
+        check(`a sideways wheel on the held drawing scrolls it (moved ${s1.left}px)`, s1.left >= 100 && s1.held && s1.play && s1.first);
+
+        // Keys: the stage takes focus, the arrows scroll it, Tab goes on to Play.
+        await evaluate(`(() => { const st = document.querySelector('.visual-block-stage'); st.scrollLeft = 0; st.focus(); return 1; })()`); await sleep(150);
+        for (let i = 0; i < 3; i++) await key('ArrowRight', 'ArrowRight', 39);
+        await sleep(500);
+        s1 = await state();
+        check(`with the stage focused, arrow keys scroll it (moved ${s1.left}px)`, s1.left >= 60 && s1.held);
+        await key('Tab', 'Tab', 9);
+        const focused = await evaluate(`document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName`);
+        check(`Tab from the stage reaches Play (${focused})`, focused === 'Play the animation');
+        await key('Enter', 'Enter', 13); await sleep(500);
+        s1 = await state();
+        check('... and Enter on it plays the drawing', !s1.held && !s1.play && s1.paused === false);
+
+        // An up or down swipe on the held drawing scrolls the lesson, as anywhere else on it.
+        s0 = await open();
+        const dy = s0.pageY >= 120 ? 160 : -160;
+        await finger('touchStart', s0.cx, s0.cy); await sleep(30);
+        for (let d = 16; d <= 160; d += 16) { await finger('touchMove', s0.cx, s0.cy + Math.sign(dy) * d); await sleep(16); }
+        await finger('touchEnd', s0.cx, s0.cy + dy); await sleep(700);
+        s1 = await state();
+        check(`a finger swiping up or down on the held drawing scrolls the lesson (moved ${Math.abs(s1.pageY - s0.pageY)}px)`, Math.abs(s1.pageY - s0.pageY) >= 80 && s1.held && s1.play);
+
+        // A tap plays; a tap on the running drawing pauses it and stays paused; a tap plays on.
+        s0 = await open();
+        await tap(s0.cx, s0.cy);
+        s1 = await state();
+        check('a tap on the held drawing plays it', !s1.held && !s1.play && s1.paused === false);
+        await sleep(400);
+        await tap(s1.cx, s1.cy);
+        const s2 = await state();
+        check('a tap on the running drawing pauses it under Play, and the same tap does not play it again', s2.held && s2.play && s2.paused === true);
+        // Paused, swiped along, played on: it runs on where the reader left the view.
+        await evaluate(`document.querySelector('.visual-block-stage').scrollLeft = 120`); await sleep(200);
+        await tap(s2.cx, s2.cy);
+        await sleep(400);
+        const s3 = await state();
+        check(`a tap on the paused drawing plays it on, the view where the reader left it (at ${s3.left}px)`, !s3.held && s3.paused === false && s3.left >= 100);
+
+        // Swiped to its far end and then played: the scene starts at its start, so the view goes back to it.
+        s0 = await open();
+        await evaluate(`document.querySelector('.visual-block-stage').scrollLeft = 10000`); await sleep(200);
+        const far = (await state()).left;
+        // Where the view is the moment Play has run (a listener above the app's own, so after it).
+        await evaluate(`(() => { const st = document.querySelector('.visual-block-stage'); document.addEventListener('click', () => { window.__leftAtPlay = Math.round(st.scrollLeft); }, { once: true }); return 1; })()`);
+        await tap(s0.cx, s0.cy);
+        await sleep(900);
+        s1 = await state();
+        const atPlay = await evaluate('window.__leftAtPlay');
+        check(`a first Play on a drawing swiped to its end shows its start (${far}px to ${s1.left}px)`, far >= 150 && s1.left === 0 && !s1.held && s1.paused === false);
+        check(`... at once, before the scene runs, not by a scroll still on its way (${atPlay}px as it starts)`, atPlay === 0);
+
+        // A click with no press before it (a screen reader's activate) plays the held drawing too.
+        s0 = await open();
+        await evaluate(`document.querySelector('.visual-block-stage').click()`); await sleep(500);
+        s1 = await state();
+        check('a click with no press before it (a screen reader\'s activate) plays the held drawing', !s1.held && !s1.play && s1.paused === false);
+        // ... and so does one on a drawing the page has scrolled up past the top of the view: such a click
+        // carries no place (clientY 0), so it is never taken for a press on the stage's own scrollbar.
+        s0 = await open();
+        const above = await evaluate(`(() => { document.body.style.paddingBottom = '4000px'; const st = document.querySelector('.visual-block-stage');
+            window.scrollTo(0, window.scrollY + st.getBoundingClientRect().bottom + 200); return Math.round(st.getBoundingClientRect().top); })()`);
+        await evaluate(`document.querySelector('.visual-block-stage').click()`); await sleep(500);
+        s1 = await state();
+        check(`... also with the page scrolled past it (stage top at ${above}px)`, above < -100 && !s1.held && s1.paused === false);
+
+        // A drawing whose own inline style takes the pointer back (`!important` beats the
+        // stylesheet): the tap lands on its part, not the stage, and still plays it, once.
+        s0 = await open();
+        const own = await evaluate(`(() => { const svg = document.querySelector('.visual-block-stage svg');
+            for (const el of [svg, ...svg.querySelectorAll('*')]) el.style.setProperty('pointer-events', 'auto', 'important');
+            return getComputedStyle(svg.querySelector('rect')).pointerEvents; })()`);
+        await tap(s0.cx, s0.cy);
+        s1 = await state();
+        await sleep(400);
+        await tap(s1.cx, s1.cy);
+        const s2b = await state();
+        check(`a tap on a part of the drawing that takes the pointer itself (${own}) plays it, and the next tap pauses it under Play`, own === 'auto' && !s1.held && s1.paused === false && s2b.held && s2b.play && s2b.paused === true);
+
+        // Right to left, the drawing starts at the right: so does the thumb, and a swipe moves it left.
+        s0 = await open({ query: '?rtl' });
+        m = await meter();
+        check(`right to left, the bar's thumb starts at the right (${m?.fromRight?.toFixed(1)}px from it)`, !!m?.shown && s0.room >= 150 && Math.abs(m.fromRight) <= 1);
+        await evaluate(`document.querySelector('.visual-block-stage').scrollLeft = -10000`); await sleep(200);
+        m = await meter();
+        check(`... and at the drawing's far end it sits at the left (${m?.fromLeft?.toFixed(1)}px from it)`, !!m?.shown && Math.abs(m.fromLeft) <= 1);
+
+        // Dark paper: the thumb still stands out.
+        await open({ query: '?dark' });
+        m = await meter();
+        check(`on dark paper the thumb stands out too (${m?.contrast}:1, ${m?.onTrack}:1 on its track)`, !!m?.shown && m.contrast >= 3 && m.onTrack >= 3, m?.colours);
+
+        // Forced colours repaint every background: the bar keeps the system's own colours, thumb on track.
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+        await open();
+        m = await meter();
+        await send('Emulation.setEmulatedMedia', { features: [] });
+        check(`in forced colours the bar keeps a thumb that stands out (${m?.contrast}:1 on the paper, ${m?.onTrack}:1 on its track)`, !!m?.shown && m.contrast >= 3 && m.onTrack >= 3, m?.colours);
+
+        // A browser that shows its own scrollbar (Windows beside a mouse: 15px under the
+        // stage) needs no second bar. Asked of the rule, as the screenshot browser here
+        // hides every scrollbar of its own (`--hide-scrollbars`).
+        const rule = await evaluate(`[
+            window.__meterShare({ scrollWidth: 616, clientWidth: 356, offsetHeight: 240, clientHeight: 225 }),
+            window.__meterShare({ scrollWidth: 616, clientWidth: 356, offsetHeight: 242, clientHeight: 240 }, 2),
+            window.__meterShare({ scrollWidth: 356, clientWidth: 356, offsetHeight: 240, clientHeight: 240 }),
+            window.__meterShare({ scrollWidth: 616, clientWidth: 356, offsetHeight: 240, clientHeight: 240 })]`);
+        check(`the bar is not drawn twice beside the browser's own scrollbar, a border is no scrollbar, a drawing that fits has none (${rule.map((v) => v.toFixed(2)).join(', ')})`, rule[0] === 0 && Math.abs(rule[1] - 356 / 616) < 1e-9 && rule[2] === 0 && Math.abs(rule[3] - 356 / 616) < 1e-9);
+        // ... and the bar asks the rule of the stage itself, borders and all: a stage with a
+        // border above and below still gets its bar (a border is no scrollbar).
+        await open({ query: '?border' });
+        m = await meter();
+        const borders = await evaluate(`(() => { const st = document.querySelector('.visual-block-stage'); return st.offsetHeight - st.clientHeight; })()`);
+        check(`a stage with borders (${borders}px of them) still shows the bar`, borders >= 8 && !!m?.shown && m.ownHidden);
+
+        // The Play takes no pointer (a press goes to the drawing, so a swipe on the mark
+        // scrolls), and in forced colours its outline is gone: Tailwind's outline-none is a
+        // transparent outline, which forced colours would paint.
+        const playOutline = () => evaluate(`(() => { const b = document.querySelector('button[aria-label="Play the animation"]'); const cs = getComputedStyle(b); return { pointer: cs.pointerEvents, outline: cs.outlineWidth }; })()`);
+        await open();
+        const plain = await playOutline();
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+        const forcedPlay = await playOutline();
+        await send('Emulation.setEmulatedMedia', { features: [] });
+        check(`the Play takes no pointer (${plain.pointer}), and has no outline in forced colours (${plain.outline} -> ${forcedPlay.outline})`, plain.pointer === 'none' && forcedPlay.outline === '0px' && plain.outline !== '0px');
+
+        // Wide enough for the whole drawing: nothing scrolls, no bar.
+        s0 = await open({ touch: false, width: 1400 });
+        m = await meter();
+        check(`a drawing that fits its card (${s0.room}px to scroll) shows no bar, and leaves the browser's own alone`, s0.room <= 0 && !m?.shown && !m?.ownHidden);
+
+        // A mouse: a click plays, as before.
+        // Under a resting pointer the mark grows, though it takes no pointer itself, and the
+        // mark that fades after the click keeps that size, no shrink as it goes. Motion is set
+        // on (a Windows runner with animations off reports reduced motion, and then no mark
+        // fades). Hover cannot be set (CDP ignores `hover`/`pointer`), and Linux headless has
+        // no hovering pointer: there the mark must stay its size, as on any such device.
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        s0 = await open({ touch: false });
+        const canHover = await evaluate(`matchMedia('(hover: hover) and (pointer: fine)').matches`);
+        const grown = canHover ? 1.05 : 1;
+        // Read once the mark's grow transition has run to its end, however slow the frames.
+        const markScale = `(async () => { const s = document.querySelector('button[aria-label="Play the animation"] > span'); getComputedStyle(s).transform;
+            await Promise.all(s.getAnimations().map((a) => a.finished)); const t = getComputedStyle(s).transform; return t === 'none' ? 1 : +new DOMMatrix(t).a.toFixed(3); })()`;
+        const restingScale = await evaluate(markScale);
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: s0.cx, y: s0.cy });
+        await sleep(100);
+        const hoverScale = await evaluate(markScale);
+        await evaluate(`(() => { window.__leaveScale = null; new MutationObserver((m, o) => { for (const r of m) for (const n of r.addedNodes) { const s = n.nodeType === 1 && (n.matches('.vb-play-leave') ? n : n.querySelector?.('.vb-play-leave'))?.querySelector('span');
+            if (s) { const t = getComputedStyle(s).transform; window.__leaveScale = t === 'none' ? 1 : +new DOMMatrix(t).a.toFixed(3); o.disconnect(); } } }).observe(document.body, { childList: true, subtree: true }); return 1; })()`);
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: s0.cx, y: s0.cy, button: 'left', buttons: 1, clickCount: 1 });
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: s0.cx, y: s0.cy, button: 'left', buttons: 0, clickCount: 1 });
+        await sleep(500);
+        s1 = await state();
+        check('a mouse click on the held drawing plays it', !s1.held && s1.paused === false);
+        const leaveScale = await evaluate('window.__leaveScale');
+        await send('Emulation.setEmulatedMedia', { features: [] });
+        check(`under a resting mouse the Play mark grows to ${grown} where the browser has a hovering pointer (${canHover}: ${restingScale} -> ${hoverScale}), and the mark fading after the click keeps that size (${leaveScale})`, restingScale === 1 && hoverScale === grown && leaveScale === grown);
+    } catch (err) {
+        check('the held wide drawing ran', false, err.message.split('\n')[0]);
+    } finally {
+        await page.close();
+        server.close();
+    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -325,6 +325,7 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
                     maxHeight: Math.max(96, (el.clientHeight || 160) - 16),
                     signal: abort.signal,
                     autoBuild: false,
+                    thumbnail: true,
                 });
                 if (cancelled) { if (cleanup) cleanup(); return; }
                 el.replaceChildren(...Array.from(scratch.childNodes));

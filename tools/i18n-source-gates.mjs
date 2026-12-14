@@ -125,6 +125,8 @@ for (const [file, src] of read) {
         const re = new RegExp(`([\\w$]+)\\.${field}\\b`, 'g');
         let m;
         while ((m = re.exec(src))) {
+            // A table keyed `max`/`min` (the graph's point names) is not Math.max.
+            if (m[1] === 'Math') continue;
             const before = src.slice(Math.max(0, m.index - 90), m.index);
             if (/\b(?:t|tr|i18n\.t|translate)\(\s*$/.test(before)) continue;   // t(row.label)
             if (/\b(?:t|tr|i18n\.t|translate)\(\s*[^()]*$/.test(before)) continue; // t("x", { a: row.label })

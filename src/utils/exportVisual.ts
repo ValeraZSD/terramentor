@@ -22,12 +22,12 @@
 import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 import { toPlainText } from './plainMath';
 import { animationLoopSeconds, parseViewBox } from '../components/visuals/svgLabelFit';
-import { loadSvgImage, pictureSize, svgDocumentAtTime } from '../components/visuals/svgFrames';
+import { cloneForFile, loadSvgImage, pictureSize, svgDocumentAtTime } from '../components/visuals/svgFrames';
 
 // The frame helpers live in svgFrames.ts (the animation renderer's motion
 // probe needs them without the encoder); re-exported so callers and the gate
 // suite keep one import path.
-export { svgDocumentAtTime, pictureSize, previewFrame } from '../components/visuals/svgFrames';
+export { svgDocumentAtTime, pictureSize, previewFrame, cloneForFile, SCREEN_ONLY_ATTR } from '../components/visuals/svgFrames';
 
 export interface CardText { title: string; caption: string }
 
@@ -252,7 +252,7 @@ async function pictureOf(el: SVGSVGElement | HTMLCanvasElement, width: number): 
     const aspect = vb ? vb.h / vb.w : rect.width > 0 ? rect.height / rect.width : 0.6;
     const w = Math.max(160, Math.round(width));
     const h = Math.max(60, Math.round(w * aspect));
-    const clone = el.cloneNode(true) as SVGSVGElement;
+    const clone = cloneForFile(el);
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     if (!clone.getAttribute('viewBox') && rect.width > 0) clone.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
     clone.setAttribute('width', String(w));
