@@ -181,10 +181,12 @@ const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The numbers a text prints as written, each once (no ratios: a hint is a
 // number a learner could copy). With a unit, only numbers written with it:
 // "45%" reads as an answer, "3 o'clock" in an alt does not.
+// A unit that ends in a letter ends a word: "m" is not the start of "minutes".
+const unitEnd = (unit) => (/\p{L}$/u.test(unit) ? '(?!\\p{L})' : '');
 const printed = (text, unit) => {
     const plain = String(text ?? '').replace(MINUS, '-');
     if (unit) {
-        const withUnit = new RegExp(`(${NUMBER.source})\\s*${escaped(unit)}`, 'giu');
+        const withUnit = new RegExp(`(${NUMBER.source})\\s*${escaped(unit)}${unitEnd(unit)}`, 'giu');
         return [...new Set([...plain.matchAll(withUnit)].flatMap((m) => readings(m[1])))];
     }
     const powers = [...plain.matchAll(POWER_OF_TEN)].flatMap((m) => readings(`${m[1]}e${m[2]}`));
@@ -221,21 +223,29 @@ export function hintsIn(entries, manifest, field) {
 }
 
 // "within 5 points", "± 5", "plus or minus 5", "5 points either way": what a
-// prompt tells the learner counts as right.
+// prompt tells the learner counts as right. Read only in a sentence that
+// speaks of the answer being counted: "a team within 2 points of the leader"
+// and "12.5 ± 0.5 cm" are data, not an allowance.
 const STATED = (unit) => {
-    const u = unit ? `|${escaped(unit)}` : '';
-    const n = '(\\d+(?:[.,]\\d+)?)';
+    const u = unit ? `|${escaped(unit)}${unitEnd(unit)}` : '';
+    const n = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:[.,]\\d+)?)(?!\\d)';
+    const units = `(?:percentage\\s+points?|points?|percent|%${u})`;
     return [
-        new RegExp(`\\bwithin\\s+(?:about\\s+|±\\s*)?${n}\\s*(?:percentage\\s+points?|points?|%${u})`, 'giu'),
+        new RegExp(`\\bwithin\\s+(?:about\\s+|±\\s*)?${n}\\s*${units}`, 'giu'),
         new RegExp(`(?:±|\\+\\s*/\\s*-|\\bplus\\s+or\\s+minus)\\s*${n}`, 'giu'),
-        new RegExp(`${n}\\s*(?:percentage\\s+points?|points?|%${u})?\\s+either\\s+way`, 'giu'),
+        new RegExp(`${n}\\s*${units}?\\s+either\\s+way`, 'giu'),
     ];
 };
+const ALLOWANCE = /\b(?:counts?|counted|accept(?:s|ed)?|correct|right|marked|graded|allowed|fine)\b/iu;
+const valueOf = (s) => Number(/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.'));
 
 /** The tolerances a prompt states, as numbers (exported for the gate). */
 export function statedTolerances(prompt, unit = '') {
     const out = [];
-    for (const re of STATED(unit)) for (const m of String(prompt ?? '').matchAll(re)) out.push(Number(m[1].replace(',', '.')));
+    for (const sentence of String(prompt ?? '').split(/(?<=[.?!])\s+/u)) {
+        if (!ALLOWANCE.test(sentence)) continue;
+        for (const re of STATED(unit)) for (const m of sentence.matchAll(re)) out.push(valueOf(m[1]));
+    }
     return [...new Set(out.filter(Number.isFinite))];
 }
 
@@ -484,10 +494,13 @@ function checkBehaviour(manifest, kind, facts) {
         }
     }
 
-    // Hints, and the tolerance the prompt promises: numeric items only.
+    // Hints, and the tolerance the prompt promises: numeric items only. Hints
+    // are read in what the picture prints and its alt, never the prompt: a
+    // prompt's numbers are often the givens a learner works from ("12 apples,
+    // give 1 away"), which may well sit near the answer.
     if (numeric && keyed.length >= 2) {
         stats.hints = {};
-        for (const [name, field] of [['prompt', (it) => it.prompt], ['alt', (it) => it.alt], ['picture text', (it) => it.texts.join(' ')]]) {
+        for (const [name, field] of [['alt', (it) => it.alt], ['picture text', (it) => it.texts.join(' ')]]) {
             const r = hintsIn(keyed, manifest, field);
             stats.hints[name] = r.seeds;
             if (r.seeds >= CHECK.hintMin) {

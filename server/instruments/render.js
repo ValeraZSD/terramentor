@@ -463,8 +463,14 @@ export async function measureClaims(tree, claims, { widthPx, margin = 0.25, rang
 export function scaleMarks(tree, claims, { widthPx, margin = 0.25 }) {
     const L = layout(tree, widthPx, margin);
     const all = drawables(tree, L.base);
-    const claimed = new Set(claims.flatMap((c) => [c.part, c.whole, c.mark, c.scale, c.name]).filter((n) => typeof n === 'string'));
+    // A scale's own name does not hide a mark: ticks drawn inside the scale's
+    // group are still ticks. Names other claims measure do.
+    const scales = new Set(claims.filter((c) => c.type === 'position').map((c) => c.scale));
+    const claimed = new Set(claims.flatMap((c) => [c.part, c.whole, c.mark, c.scale, c.name]).filter((n) => typeof n === 'string' && !scales.has(n)));
     const side = Math.max(L.w, L.h);
+    // Points along each segment, not only its ends: a tick centred on the
+    // line has both ends off it.
+    const along = (l) => l.flatMap(([x, y], i) => (i ? [0.25, 0.5, 0.75, 1].map((t) => [l[i - 1][0] + (x - l[i - 1][0]) * t, l[i - 1][1] + (y - l[i - 1][1]) * t]) : [[x, y]]));
     const out = [];
     for (const name of new Set(claims.filter((c) => c.type === 'position').map((c) => c.scale))) {
         const scale = all.find((d) => d.names.includes(name));
@@ -477,10 +483,10 @@ export function scaleMarks(tree, claims, { widthPx, margin = 0.25 }) {
         const near = half + CHECK.scaleMarkGap * side;
         let count = 0;
         for (const d of all) {
-            if (d.node.name === 'text' || d.names.some((n) => claimed.has(n))) continue;
+            if (d === scale || d.node.name === 'text' || d.names.some((n) => claimed.has(n))) continue;
             const b = boundsOf(d);
             if (!b || Math.hypot(b[2] - b[0], b[3] - b[1]) > CHECK.scaleMarkSize * side) continue;
-            const points = outlineOf(d.node).flatMap((l) => l.map(([x, y]) => apply(d.ctm, x, y)));
+            const points = outlineOf(d.node).flatMap((l) => along(l.map(([x, y]) => apply(d.ctm, x, y))));
             if (points.some((p) => positionAlong(line, p).distance <= near)) count++;
         }
         out.push({ scale: name, count });
