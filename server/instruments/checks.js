@@ -176,6 +176,69 @@ function leakTest(entries, manifest, field) {
     return { a, b, p, leak: p < CHECK.leakP && a >= Math.max(CHECK.leakMin, CHECK.leakShare * entries.length) };
 }
 
+const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The numbers a text prints as written, each once (no ratios: a hint is a
+// number a learner could copy). With a unit, only numbers written with it:
+// "45%" reads as an answer, "3 o'clock" in an alt does not.
+const printed = (text, unit) => {
+    const plain = String(text ?? '').replace(MINUS, '-');
+    if (unit) {
+        const withUnit = new RegExp(`(${NUMBER.source})\\s*${escaped(unit)}`, 'giu');
+        return [...new Set([...plain.matchAll(withUnit)].flatMap((m) => readings(m[1])))];
+    }
+    const powers = [...plain.matchAll(POWER_OF_TEN)].flatMap((m) => readings(`${m[1]}e${m[2]}`));
+    return [...new Set([...(plain.match(NUMBER) || []).flatMap(readings), ...powers])];
+};
+
+/**
+ * Hints on numeric items (exported for the gate): a number printed with the
+ * item that the app's grader would accept as the answer, where that number
+ * varies from item to item. A number printed on CHECK.hintLabelShare of the
+ * seeds or more is a label of the layout (a scale's end, a rule in the
+ * prompt) and may sit near the key; a distractor ("Yesterday: 45%") must not.
+ * The leak test above asks whether a text shows the key more often than
+ * chance; this asks whether it ever shows it, which a distractor drawn at
+ * random does now and then. Returns the seeds with a hint and the first.
+ */
+export function hintsIn(entries, manifest, field) {
+    const near = numericWindow(manifest.input.tolerance);
+    const unit = String(manifest.input.unit ?? '').trim();
+    const numbers = entries.map((e) => printed(field(e.item) ?? '', unit));
+    const seen = new Map();
+    for (const list of numbers) for (const n of list) seen.set(n, (seen.get(n) ?? 0) + 1);
+    const label = (n) => seen.get(n) >= CHECK.hintLabelShare * entries.length;
+    let seeds = 0;
+    let first = null;
+    entries.forEach((e, i) => {
+        const key = Number(e.item.key);
+        const hint = numbers[i].find((n) => !label(n) && Math.abs(n - key) <= near + Math.abs(key) * 1e-12);
+        if (hint === undefined) return;
+        seeds++;
+        first ??= { entry: e, number: hint };
+    });
+    return { seeds, first };
+}
+
+// "within 5 points", "± 5", "plus or minus 5", "5 points either way": what a
+// prompt tells the learner counts as right.
+const STATED = (unit) => {
+    const u = unit ? `|${escaped(unit)}` : '';
+    const n = '(\\d+(?:[.,]\\d+)?)';
+    return [
+        new RegExp(`\\bwithin\\s+(?:about\\s+|±\\s*)?${n}\\s*(?:percentage\\s+points?|points?|%${u})`, 'giu'),
+        new RegExp(`(?:±|\\+\\s*/\\s*-|\\bplus\\s+or\\s+minus)\\s*${n}`, 'giu'),
+        new RegExp(`${n}\\s*(?:percentage\\s+points?|points?|%${u})?\\s+either\\s+way`, 'giu'),
+    ];
+};
+
+/** The tolerances a prompt states, as numbers (exported for the gate). */
+export function statedTolerances(prompt, unit = '') {
+    const out = [];
+    for (const re of STATED(unit)) for (const m of String(prompt ?? '').matchAll(re)) out.push(Number(m[1].replace(',', '.')));
+    return [...new Set(out.filter(Number.isFinite))];
+}
+
 /**
  * The first answer whose measure is better than the worst one strictly
  * nearer the key, as `{ distance, than }`, or null (exported for the gate).
@@ -394,6 +457,20 @@ function checkBehaviour(manifest, kind, facts) {
     stats.worstClaimError = round(worst, 3);
     for (const { count, ...f } of perClaim.values()) list.push({ ...f, message: `${f.message} Seen on ${count} of ${ok.length} seeds.` });
 
+    // Marks on a scale (ticks, gridlines) that no claim names: nothing holds
+    // them to the scale, so each must be named and claimed with its value.
+    const unclaimed = new Map();
+    for (const e of ok) {
+        for (const s of e.scaleMarks || []) {
+            if (!s.count) continue;
+            const seen = unclaimed.get(s.scale);
+            if (seen) { seen.seeds++; seen.most = Math.max(seen.most, s.count); } else unclaimed.set(s.scale, { seeds: 1, most: s.count, first: e });
+        }
+    }
+    for (const [scale, u] of unclaimed) {
+        list.push(finding('scale-marks', `Up to ${u.most} shape${u.most > 1 ? 's' : ''} drawn on the scale "${scale}" carry no claim (on ${u.seeds} of ${ok.length} seeds). A learner reads the answer against ticks and marks, and nothing measures one no claim names: give each its own data-name and a position claim with the value it marks, { "type": "position", "mark": "tick-25", "scale": "${scale}", "value": 25 }.`, u.first));
+    }
+
     // Leaks: the answer readable from the prompt, the alt or the picture's text.
     const keyed = ok.filter((e) => e.item.key !== undefined);
     stats.leaks = {};
@@ -404,6 +481,28 @@ function checkBehaviour(manifest, kind, facts) {
             if (r.leak) {
                 list.push(finding('leak', `The ${name} gives the answer away: it shows the key on ${r.a} seeds where it does not show another item's key, and the reverse on ${r.b} (p = ${r.p.toExponential(1)}). The answer must come from the skill, not from reading it off the ${name}.`));
             }
+        }
+    }
+
+    // Hints, and the tolerance the prompt promises: numeric items only.
+    if (numeric && keyed.length >= 2) {
+        stats.hints = {};
+        for (const [name, field] of [['prompt', (it) => it.prompt], ['alt', (it) => it.alt], ['picture text', (it) => it.texts.join(' ')]]) {
+            const r = hintsIn(keyed, manifest, field);
+            stats.hints[name] = r.seeds;
+            if (r.seeds >= CHECK.hintMin) {
+                list.push(finding('hint', `The ${name} prints a number the grader accepts as the answer on ${r.seeds} of ${keyed.length} seeds (${r.first.number} where the key is ${r.first.entry.item.key}). A number that changes from item to item, such as a distractor or an earlier reading, must stay further from the key than the tolerance (${manifest.input.tolerance}), or a learner who copies it is marked right.`, r.first.entry));
+            }
+        }
+        const tol = Number(manifest.input.tolerance);
+        const promised = new Map();
+        for (const e of keyed) {
+            for (const n of statedTolerances(e.item.prompt, manifest.input.unit)) {
+                if (Math.abs(n - tol) > 1e-9 * Math.max(1, tol) && !promised.has(n)) promised.set(n, e);
+            }
+        }
+        for (const [n, e] of promised) {
+            list.push(finding('tolerance', `The prompt tells the learner that an answer within ${n} counts, but the grader accepts answers up to ${tol} from the key (the manifest's tolerance). Say the tolerance the grader uses, or leave it out.`, e));
         }
     }
 

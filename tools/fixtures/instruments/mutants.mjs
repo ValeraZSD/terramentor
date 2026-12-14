@@ -34,6 +34,21 @@ const manifest = (change) => (f) => {
     return { ...f, manifest: m };
 };
 
+// A printed earlier reading at the top of the bar's picture; `value` is the
+// code that picks its number.
+const NOTE = (value) => `<text x="120" y="16" font-size="12" text-anchor="middle" fill="muted">earlier \${${value}}%</text>`;
+
+// Quarter ticks on the gauge's scale, drawn at `at` of its half turn and
+// claimed at their values when `named`.
+const ticks = ({ named = true, at = 'q / 8' }) => (f) => edit(
+    "+ `<line x1=\"120\" y1=\"120\"",
+    `+ [1, 2, 3].map((q) => { const [a, b] = point(120, 120, 96, -0.25 + ${at}); const [c, d] = point(120, 120, 104, -0.25 + ${at}); `
+        + `return \`<line${named ? ' data-name="tick-${q * 25}"' : ''} x1="\${f(a)}" y1="\${f(b)}" x2="\${f(c)}" y2="\${f(d)}" stroke="fg" stroke-width="2"/>\`; }).join('')\n            + \`<line x1="120" y1="120"`,
+)(named ? edit(
+    "claims: [{ type: 'position', mark: 'tip', scale: 'scale' }],",
+    "claims: [{ type: 'position', mark: 'tip', scale: 'scale' }, ...[1, 2, 3].map((q) => ({ type: 'position', mark: `tick-${q * 25}`, scale: 'scale', value: q * 25 }))],",
+)(f) : f);
+
 export const MUTANTS = [
     // ---- the chart reader (numeric key, pictures, claims) ------------------
     { id: 'tolerance-whole-range', base: 'chart', expect: { check: 1, code: 'manifest' },
@@ -78,6 +93,14 @@ export const MUTANTS = [
         apply: edit('alt: drawn.alt,', '') },
     { id: 'returns-a-promise', base: 'chart', expect: { check: 1, code: 'item' },
         apply: edit('export function make(knobs, rng) {', 'export async function make(knobs, rng) {') },
+    { id: 'distractor-can-sit-on-the-key', base: 'chart', expect: { check: 2, code: 'hint' },
+        apply: edit('picture: drawn.picture,', `picture: shape === 'bar' ? drawn.picture.replace('</svg>', \`${NOTE('5 * rng.int(1, 19)')}</svg>\`) : drawn.picture,`) },
+    { id: 'prompt-promises-a-wider-tolerance', base: 'chart', expect: { check: 2, code: 'tolerance' },
+        apply: edit("'What percentage of the track is filled?'", "'What percentage of the track is filled? An answer within 5 points counts.'") },
+    { id: 'ticks-not-claimed', base: 'chart', expect: { check: 2, code: 'scale-marks' },
+        apply: ticks({ named: false }) },
+    { id: 'ticks-drawn-off-the-quarters', base: 'chart', expect: { check: 2, code: 'claim' },
+        apply: ticks({ at: 'q / 7.5' }) },
 
     // ---- the bar chooser (options, a count claim) ---------------------------
     { id: 'duplicate-option', base: 'bars', expect: { check: 1, code: 'options' },
@@ -105,6 +128,15 @@ export const MUTANTS = [
     { id: 'state-kept-between-calls', base: 'chart',
         equivalent: 'every call runs in a fresh context, so a module-level counter starts at zero each time',
         apply: edit('export function make(knobs, rng) {', 'let calls = 0;\nexport function make(knobs, rng) {\n    calls += 1;\n    if (calls > 1) return null;') },
+    { id: 'distractor-kept-far-from-the-key', base: 'chart',
+        equivalent: 'a printed earlier reading that is never within the tolerance of the key is a distractor, not a hint',
+        apply: edit('picture: drawn.picture,', `picture: shape === 'bar' ? drawn.picture.replace('</svg>', \`${NOTE('(v + 50) % 100')}</svg>\`) : drawn.picture,`) },
+    { id: 'prompt-states-the-tolerance-it-grades', base: 'chart',
+        equivalent: 'telling the learner the tolerance the grader uses changes nothing',
+        apply: edit("'What percentage of the track is filled?'", "'What percentage of the track is filled? An answer within 3 points counts.'") },
+    { id: 'ticks-claimed-at-the-quarters', base: 'chart',
+        equivalent: 'quarter ticks on the gauge, each named and claimed at its value',
+        apply: ticks({}) },
     { id: 'tolerance-widened-three-times', base: 'chart',
         equivalent: 'an easier instrument, not a wrong one: every key is still right and every picture still matches it; the tolerance stays inside the harness bound (a quarter of the range)',
         apply: manifest((m) => { m.input.tolerance = 9; }) },
