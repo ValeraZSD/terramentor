@@ -25,7 +25,7 @@
  *
  * Without Edge or Chrome the browser half is SKIPPED locally and fails in CI.
  */
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -83,10 +83,19 @@ try {
     if (browserPath) {
         const entry = join(scratch, 'entry.ts');
         const spec = '{"data":[{"fn":"x^2 - 1"}],"xAxis":{"domain":[-3,3]}}';
+        // No stylesheet is bundled: the rules that let the pointer through the
+        // marked points, the pins and the readouts' marks are read from the app's.
+        const passThrough = (readFileSync(join(SRC, 'src/index.css'), 'utf8').match(/[^{}]*\.vb-(?:keypoints|keypoints-pinned|readouts)\b[^{}]*\{[^}]*pointer-events:\s*none[^}]*\}/g) ?? []).join('\n');
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
 const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] }, keep: new Map() };
 // #spec draws another graph (the guides and readouts below); the gestures use this one.
-r(document.getElementById('g'), location.hash ? decodeURIComponent(location.hash.slice(1)) : ${JSON.stringify(spec)}, ctx as never).then((d) => { (window as any).__dispose = d; (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
+const el = document.getElementById('g')!, spec = location.hash ? decodeURIComponent(location.hash.slice(1)) : ${JSON.stringify(spec)};
+const done = (d) => { (window as any).__dispose = d; (window as any).__ready = true; };
+r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' + e.message; });
+// A redraw as the block makes one on a resize or a theme change: the old
+// drawing is disposed, the new one drawn off the page and swapped in, and the
+// block's keep stays.
+(window as any).__redraw = async () => { (window as any).__dispose(); const s = document.createElement('div'); done(await r(s, spec, ctx as never)); el.replaceChildren(...Array.from(s.childNodes)); };`);
         // Only the plot renderer: the registry's other renderers are dynamic imports never taken here.
         const onlyPlot = { name: 'only-plot', setup(b) { b.onResolve({ filter: /.*/ }, (a) => (a.kind === 'dynamic-import' && a.path !== 'function-plot' ? { path: a.path, external: true } : undefined)); } };
         // The graph's key under it is React with KaTeX; its stylesheet is not what is measured here.
@@ -95,7 +104,10 @@ r(document.getElementById('g'), location.hash ? decodeURIComponent(location.hash
         // UTF-8 said outright: a file page is read as Latin-1, and the bundle's Greek letters break its regexes.
         writeFileSync(join(scratch, 'page.html'), '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'
             + '<style>body{margin:0}p{margin:16px;height:300px;background:#eef}#g{margin:16px}</style>'
-            + '<p></p><div id=g></div><p></p><p></p><p></p><script src="page.js"></script>');
+            // The marks let the pointer through to the graph, as the app's own stylesheet says.
+            + `<style>${passThrough}</style>`
+            // The graph's box is its block's stage, the keyboard's one tab stop, as VisualBlock makes it.
+            + '<p></p><div id=g class=visual-block-stage tabindex=0></div><p></p><p></p><p></p><script src="page.js"></script>');
 
         const page = await openBrowser(browserPath, { width: 390, height: 760, scale: 2 });
         try {
@@ -141,15 +153,25 @@ r(document.getElementById('g'), location.hash ? decodeURIComponent(location.hash
             check(`two fingers spreading on the graph zoom it (scale ${s1.k.toFixed(2)})`, s1.k > 1.5);
             check(`... and leave the page where it was (moved ${s1.scrollY - s0.scrollY}px)`, s1.scrollY === s0.scrollY);
 
-            // A tap names the point under the finger (the vertex of x² − 1).
+            // A tap names the point under the finger (the vertex of x² − 1) and
+            // pins it: its label stays, as a pinned one, until it is tapped again.
             const vertex = `(() => { const c = [...document.querySelectorAll('.vb-keypoint-dot')].map(d => d.getBoundingClientRect()).sort((a, b) => b.top - a.top)[0]; return { x: Math.round(c.left + c.width / 2), y: Math.round(c.top + c.height / 2) }; })()`;
-            const named = `(() => { const l = document.querySelector('.vb-keypoint-label'); return l && !l.hidden ? l.textContent : null; })()`;
+            const named = `(() => { const l = [...document.querySelectorAll('.vb-keypoint-label')].find(l => !l.hidden); return l ? l.textContent : null; })()`;
+            const pins = `[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`;
+            const tap = async (at) => { await fingers('touchStart', [[at.x, at.y]]); await sleep(40); await fingers('touchEnd', []); await sleep(200); };
             await open();
             let v = await page.evaluate(vertex);
-            await fingers('touchStart', [[v.x, v.y]]); await sleep(40);
-            await fingers('touchEnd', []); await sleep(200);
+            await tap(v);
             const tapped = await page.evaluate(named);
             check(`a tap on a point names it (${tapped})`, typeof tapped === 'string' && tapped.includes('(0, −1)'));
+            let pinned = await page.evaluate(pins);
+            check(`...and pins it (${JSON.stringify(pinned)})`, pinned.length === 1 && pinned[0].includes('(0, −1)'));
+            await page.evaluate('window.__redraw()'); await sleep(300);
+            pinned = await page.evaluate(pins);
+            check(`...a redraw keeps the pin (${JSON.stringify(pinned)})`, pinned.length === 1 && pinned[0].includes('(0, −1)'));
+            await tap(v);
+            pinned = await page.evaluate(pins);
+            check(`...and a second tap on it lets it go (${JSON.stringify(pinned)}; ${await page.evaluate(named)})`, pinned.length === 0 && await page.evaluate(named) === null);
             // A second finger landing beside the first is a pinch starting, not a
             // tap: lifting the first at once must not name anything.
             await open();
@@ -170,7 +192,7 @@ r(document.getElementById('g'), location.hash ? decodeURIComponent(location.hash
             const ends = await page.evaluate(`(() => {
                 const at = (sel) => { const m = /translate\\(([-\\d.e]+)[ ,]+([-\\d.e]+)\\)/.exec(document.querySelector(sel)?.getAttribute('transform') ?? ''); return m ? [+m[1], +m[2]] : null; };
                 const g = [...document.querySelectorAll('.vb-keypoint-guide')].map(l => ['x1', 'y1', 'x2', 'y2'].map(a => +l.getAttribute(a)));
-                return { named: document.querySelector('.vb-keypoint-label')?.textContent ?? null, g, xAxis: at('g.x.axis'), yAxis: at('g.y.axis') };
+                return { named: [...document.querySelectorAll('.vb-keypoint-label')].find(l => !l.hidden)?.textContent ?? null, g, xAxis: at('g.x.axis'), yAxis: at('g.y.axis') };
             })()`);
             const down = ends.g.find(([x1, , x2]) => x1 === x2), across = ends.g.find(([, y1, , y2]) => y1 === y2);
             check(`with sticky axes the guides end on the axes at the zero lines (${ends.named}; ${JSON.stringify(ends)})`,
@@ -186,6 +208,50 @@ r(document.getElementById('g'), location.hash ? decodeURIComponent(location.hash
             await sleep(200);
             s1 = await page.evaluate(state);
             check(`a mouse drag still pans the graph (moved ${s1.x - s0.x}px)`, s1.x - s0.x >= 40);
+
+            // A click on a point pins it; a drag that starts on the pinned
+            // point pans the graph and leaves the pin as it was, though the
+            // button comes up over that point again; a second click lets it go.
+            const mouse = async (from, to = from) => {
+                await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+                await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+                for (let d = 1; to !== from && d <= 6; d++) { await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * d / 6, y: from.y, button: 'left', buttons: 1 }); await sleep(20); }
+                await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1 });
+                await sleep(300);
+            };
+            await open();
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+            v = await page.evaluate(vertex);
+            await mouse(v);
+            pinned = await page.evaluate(pins);
+            check(`a click on a point pins it (${JSON.stringify(pinned)})`, pinned.length === 1 && pinned[0].includes('(0, −1)'));
+            await mouse(v, { x: v.x + 60, y: v.y });
+            const carried = await page.evaluate(vertex);
+            pinned = await page.evaluate(pins);
+            check(`...a drag from it pans the graph and leaves it pinned (moved ${carried.x - v.x}px; ${JSON.stringify(pinned)})`, carried.x - v.x >= 40 && pinned.length === 1);
+            await mouse(carried);
+            check('...and a second click lets it go', (await page.evaluate(pins)).length === 0);
+
+            // From the keyboard: Tab to the graph, an arrow to a point, Enter
+            // pins it and says so; Enter again lets it go.
+            await open();
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+            const key = async (k, vk) => {
+                for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: vk, ...(k === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) });
+                await sleep(150);
+            };
+            const said = `[...document.querySelectorAll('[aria-live]')].map(e => e.textContent).find(t => /^(Pinned|Unpinned): /.test(t)) ?? null`;
+            await key('Tab', 9);
+            const onGraph = await page.evaluate(`document.activeElement?.id`);
+            await key('ArrowRight', 39);
+            await key('Enter', 13);
+            const pinSaid = await page.evaluate(said);
+            pinned = await page.evaluate(pins);
+            check(`Enter on a point reached by the arrows pins it and says so (${onGraph}; ${pinSaid}; ${JSON.stringify(pinned)})`,
+                onGraph === 'g' && /^Pinned: /.test(pinSaid ?? '') && pinned.length === 1);
+            await key('Enter', 13);
+            const unpinSaid = await page.evaluate(said);
+            check(`...and Enter again lets it go (${unpinSaid})`, /^Unpinned: /.test(unpinSaid ?? '') && (await page.evaluate(pins)).length === 0);
 
             // ---- 3. the key and its readouts (PlotReadoutPanel), in the same phone-wide block ----
             section('the key under the graph and its readouts, at 358px');
