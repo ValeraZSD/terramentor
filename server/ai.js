@@ -2900,7 +2900,7 @@ You can embed live visuals with fenced code blocks — the app renders them inli
 - \`\`\`vega-lite — data charts (bar/line/scatter/area) as a Vega-Lite JSON spec.
 - \`\`\`plot — graphs of math functions: one expression per line (e.g. sin(x)), or JSON {"data":[{"fn":"x^2"}],"xAxis":{"domain":[-5,5]}}. It draws NO legend, so ONE curve per graph is the default; with two, the prose must say which is which (curves are coloured in the order you list them — blue, then orange). Three or more series that need naming belong in \`\`\`vega-lite, which draws a real legend.
 - \`\`\`smiles — chemical structures, one SMILES string per line.
-- \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself.
+- \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself. Use the lesson's own names and symbols in the brief, and let the prose around it mention only what the drawing shows. To show a threshold or a before and after, have ONE thing move through the states and name in the Moves line where it holds (the angle rises from 30° to 60°, holding at 30°, at the critical angle and at 60°), rather than drawing the cases side by side.
 - \`\`\`p5 — a live SIMULATION, RESERVED for genuinely stochastic or emergent behaviour (diffusing particles, random walks, flocking, cellular automata) — many agents following one simple rule, with the pattern emerging. Anything deterministic that merely moves (a wave, a pendulum, an orbit) is an \`\`\`animation instead. Again you write ONLY a short SCENE BRIEF in plain words; a specialist pass writes the sketch. Never write JavaScript yourself.
 - \`\`\`widget — an INTERACTIVE widget (sliders/buttons driving a live simulation or calculator). You write ONLY a short functional SPEC in plain text; a builder turns it into a running app after your reply finishes. Reserve it for concepts where the learner CHANGING a parameter and watching the outcome genuinely deepens understanding; at most ONE per reply.
 - \`\`\`drill — a PRACTICE MINI-GAME the learner plays: you supply ONLY a JSON item bank of SHORT prompt→answer pairs (a term, symbol, name, date — never a sentence-long question or a paragraph answer) and the app runs a scored, timed recognition/recall game over it. Reserve it for skills built by REPETITION — recognising symbols/characters/signs, recalling vocabulary/terms/facts/dates, matching names to things — where DOING reps beats reading about them; a conceptual how/why question belongs in prose or a quiz, not a drill. It is data, not code, so it is reliable on any model and cheap (no build step): use it freely whenever a topic is fundamentally a set of items to commit to memory. At most ONE per reply.
@@ -3545,6 +3545,14 @@ DESIGN RULES (what separates a drawing that teaches from one that merely renders
 - NARROW SCREENS: the 360-unit frame is already the phone's size, so keep it. When a scene needs more room, make the viewBox TALLER and stack its parts top to bottom, never wider: a wider frame shrinks every label on a phone, and the app then makes the picture wider than the screen. Nothing runs past the viewBox edge except the second copy of a scrolling tile (CAMERA), which waits there until the scroll brings it in; nothing a learner has to READ is drawn smaller than 16 units.
 - AXES: tick labels and an axis title never share a column. A y-axis title goes ABOVE the axis, horizontal, at the top-left — a title rotated beside the tick labels is written over them. When the ticks already show the range, the title does not repeat it ("Net worth", not "Net worth (0 to 1.5M)").
 
+TEACHING RULES (what a teacher and a student of the subject asked for when they judged drawings; they hold for every subject):
+- NAME THE IDEA ON THE PICTURE. The term the brief's Notice line teaches (the critical angle, the equilibrium price, osmosis, the slope of the tangent) is written on the drawing itself, in the caption or beside the thing, at the moment it happens. A learner watching without the lesson text beside it must still learn the word.
+- USE THE LESSON'S SYMBOLS. A value on an arc, an arrow or an axis carries its symbol and unit as the brief writes them (θ₁ = 30°, v = 3 m/s, P = 4 €, ΔT = 10 K), never a bare number the learner has to match to a quantity. Write a subscript as a Unicode subscript digit (θ₁, v₀) at the label's own size.
+- STRENGTH IS DRAWN AS STRENGTH. What carries little (a weak partial reflection, a small force, a trickle of current, a rare outcome) is drawn thin, faint or dashed; what carries most is the boldest line. Drawing a limiting case at full strength teaches something false: at exactly the critical angle the ray along the surface carries almost no light, so it is faint and dashed.
+- EVERYTHING DRAWN IS ACCOUNTED FOR. Each visible element is named on the picture or plainly what the brief says it is. A faint extra (a partial reflection, a ghost of an earlier position, a second arrow) gets a label of two or three words ("a little reflects"), or it is left out.
+- A CHANGE THROUGH STATES HOLDS AT EACH STATE. When the brief names stages, stops or a threshold (below, at, above), move briskly between them and HOLD at each for at least two seconds with a short caption naming that state ("refracts out", "critical angle", "total internal reflection"). Show one caption at a time in one place: the old caption has faded out before the next one fades in, never both at once.
+- CLEAR SPACE AROUND WORDS. Every label keeps at least 4 units from every line, arc, arrow, outline and other label, including dashed guides and normals: put an angle's label in the open side of its arc, and end a guide line before the caption instead of running it through. The app measures this after you finish and sends the drawing back when words touch lines.
+
 TECHNIQUES (syntax to reuse, never scenes to copy):
 - One clock, two phases — approach, then move on together: <animateTransform attributeName="transform" type="translate" values="0 0;150 0;150 0;200 0" keyTimes="0;0.5;0.55;1" dur="6s" repeatCount="indefinite"/>
 - A moving source emitting crests on that same clock, source at x = 60 + 40·t over dur="6s": crest k sits at cx="60 + 40·t_k" and grows with <animate attributeName="r" values="0;0;60" keyTimes="0;t_k/6;1" dur="6s" repeatCount="indefinite"/>, fading with the same keyTimes on opacity.
@@ -3567,6 +3575,7 @@ HARD RULES (each of these renders WITHOUT throwing, which is why they are listed
 - These helpers are PRE-LOADED — use them instead of writing your own arrowhead or label maths: arrow(x1,y1,x2,y2); vec(x,y,dx,dy,len) draws an arrow from (x,y) along direction (dx,dy) normalised to len pixels; legend([["label",r,g,b],...]) draws a fixed top-left legend.
 - ONLY IF your sketch draws arrows (most do not — skip this otherwise): an arrow shows DIRECTION, not magnitude. Always vec(x, y, dx, dy, L) with a fixed L of 40-60. NEVER scale an arrow by the quantity it represents — a raw value in pixels flies off-canvas — and never add a constant to one component. Every arrow starts ON the thing it belongs to.
 - Label ONLY via legend(). Never text() at a position computed from a moving quantity (the label jitters), and never put raw LaTeX inside text() — p5 prints it literally.
+- The legend names the idea the brief's Notice line teaches, in the lesson's own words and symbols, and what carries little (a rare event, a weak flow) is drawn smaller or fainter than what carries most.
 - A full circle is ellipse(x, y, d). arc() is only for genuinely partial arcs.
 - COLOURS: pick ordinary readable colours. The app re-maps them to the learner's theme afterwards — including the background — so just state them plainly and never leave one unset.
 - NO PALE FILLS. Every colour is lifted to at least 3:1 against the page, and anything fainter than about fill(217) is read as the page itself and becomes the background. So a solid surface (a panel, a wall, a table) is fill(148, 163, 184) or darker — never a near-white wash — and a marker that must be seen anywhere is the strongest ink or a saturated hue, never white and never light grey.
@@ -3579,8 +3588,13 @@ const VISUAL_SPECIALIST_SYSTEM = {
     p5: P5_SPECIALIST,
 };
 
-/** Cap on the broken spec fed back on a fix pass — a runaway scene must not fill the prompt. */
-const VISUAL_PREV_SPEC_CAP = 8000;
+/**
+ * Cap on the previous drawing fed back on a fix pass: a runaway scene must not
+ * fill the prompt. Above the longest finished drawing measured (13,404
+ * characters over 163 drawings; 35 were over 8,000), because a fix pass that
+ * sees a cut-off copy cannot keep what it was not shown and redraws from scratch.
+ */
+const VISUAL_PREV_SPEC_CAP = 16000;
 
 /**
  * Build the specialist prompt. On a fix pass, `error` carries what the renderer
