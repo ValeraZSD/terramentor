@@ -1,7 +1,6 @@
 /**
  * The arithmetic of swiping through an album in the picture viewer
- * (`ImageViewer.tsx`), apart from the DOM so `tools/chat-attachments-gates.mjs`
- * can run it as it is.
+ * (`ImageViewer.tsx`), apart from the DOM so a gate suite can run it as it is.
  *
  * `along` is a sideways move in the READING direction: positive towards the
  * end of the line (to the right in English, to the left in Arabic). A finger

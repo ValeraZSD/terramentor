@@ -19,8 +19,11 @@ export default function MessageAttachments({ attachments }: { attachments: ChatA
     const num = useNumberFormat();
     // Which of the message's pictures is open: the viewer shows them as one album.
     const [viewing, setViewing] = useState<number | null>(null);
+    const pictures = (attachments ?? []).filter(a => a.kind === 'image');
+    // The picture opened is no longer in the message: the viewer is closed, not
+    // left to open by itself should the message get it back.
+    if (viewing != null && !pictures[viewing]) setViewing(null);
     if (!attachments?.length) return null;
-    const pictures = attachments.filter(a => a.kind === 'image');
     return (<>
         <ul className="flex flex-wrap justify-end gap-1.5 max-w-[85%] ms-auto" aria-label={t("Attached files")}>
             {attachments.map(a => (

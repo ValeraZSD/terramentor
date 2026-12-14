@@ -9,7 +9,7 @@ import { usePortalAccent } from '../../hooks/usePortalAccent';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useTapGuard } from '../../hooks/useTapGuard';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
-import { inlineArrow, inlineDelta, isRtl } from '../../utils/direction';
+import { inlineArrow, isRtl } from '../../utils/direction';
 import { scrollRailTo } from '../../utils/scrollWithin';
 import { IconButton, IconLink } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
@@ -78,7 +78,8 @@ function Viewer({ items, start, box, label, onClose }: {
     // `cut`: the last move jumped more than one picture (a press in the
     // strip), so the album cuts to it instead of sliding past the others.
     const [view, setView] = useState({ at: albumIndex(start, count), cut: true });
-    const at = view.at;
+    // Kept inside the album as it is now, should the message lose a picture while it is open.
+    const at = albumIndex(view.at, count);
     const current = items[at];
     const go = useCallback((next: number) => {
         setView(v => {
@@ -89,6 +90,8 @@ function Viewer({ items, start, box, label, onClose }: {
 
     // The page's reading direction, read once: the album runs that way, like the strip.
     const rtl = useMemo(() => isRtl(), []);
+    /** A sideways move on screen, in the reading direction (positive towards the end of the line). */
+    const along = (mx: number) => (rtl ? -mx : mx);
     /** How far the album follows a finger now; null while no finger moves it. */
     const [dx, setDx] = useState<number | null>(null);
     const press = useRef<Press | null>(null);
@@ -117,7 +120,10 @@ function Viewer({ items, start, box, label, onClose }: {
     // A finger (or a stylus) swipes; a mouse has the arrows. The album follows
     // the finger once it has moved further sideways than up or down.
     const onPointerDown = (e: React.PointerEvent) => {
-        if (!many || e.pointerType === 'mouse' || !e.isPrimary || press.current) return;
+        if (!many || e.pointerType === 'mouse' || !e.isPrimary) return;
+        // A first finger again means the last one is gone, though its lift
+        // never reached the stage: it no longer holds the album.
+        if (press.current?.following) setDx(null);
         press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, moved: 0, following: false };
     };
     const onPointerMove = (e: React.PointerEvent) => {
@@ -133,23 +139,32 @@ function Viewer({ items, start, box, label, onClose }: {
             try { stageRef.current?.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer has nothing to capture */ }
         }
         p.moved = mx;
-        setDx(albumOffset(mx, inlineDelta(mx, dialogRef.current), at, count));
+        setDx(albumOffset(mx, along(mx), at, count));
     };
-    const onPointerEnd = (e: React.PointerEvent) => {
+    // The finger lifted: the album turns if the swipe went far or fast enough.
+    const onPointerUp = (e: React.PointerEvent) => {
         const p = press.current;
         if (!p || p.id !== e.pointerId) return;
         press.current = null;
         if (!p.following) return;
         const width = stageRef.current?.clientWidth || window.innerWidth;
-        const step = swipeStep(inlineDelta(p.moved, dialogRef.current), e.timeStamp - p.t, width);
+        const step = swipeStep(along(p.moved), e.timeStamp - p.t, width);
         setDx(null);
         if (step) go(at + step);
     };
+    // The browser took the finger (a second one began a pinch, the system
+    // claimed the gesture): the album springs back and turns nothing.
+    const onPointerCancel = (e: React.PointerEvent) => {
+        if (press.current?.id !== e.pointerId) return;
+        press.current = null;
+        setDx(null);
+    };
     // A touch screen holds a finger on the picture it landed on; taking it
     // over for the stage makes the picture lose it, and that event bubbles
-    // here. Only the stage losing the finger ends the swipe.
+    // here. Only the stage itself losing the finger ends the swipe, and it
+    // comes after a lift, so here it is a finger taken away.
     const onLostCapture = (e: React.PointerEvent) => {
-        if (e.target === e.currentTarget) onPointerEnd(e);
+        if (e.target === e.currentTarget) onPointerCancel(e);
     };
 
     const offset = (rtl ? 1 : -1) * at * 100;
@@ -194,9 +209,10 @@ function Viewer({ items, start, box, label, onClose }: {
                     onDrop={noDrop}
                 >
                     <div className="flex shrink-0 items-center gap-2 ps-4 pe-2 py-2 text-white" {...backdrop}>
-                        <div className="min-w-0 me-auto">
+                        {/* For an album, read out whole as it changes: "2 of 3", then the picture's name. */}
+                        <div className="min-w-0 me-auto" aria-live={many ? 'polite' : undefined} aria-atomic={many ? true : undefined}>
                             {many && (
-                                <p className="text-sm font-semibold tabular-nums" aria-live="polite">
+                                <p className="text-sm font-semibold tabular-nums">
                                     {t("{{n}} of {{total}}", { n: num(at + 1), total: num(items.length) })}
                                 </p>
                             )}
@@ -219,11 +235,14 @@ function Viewer({ items, start, box, label, onClose }: {
 
                     <div
                         ref={stageRef}
-                        className="relative min-h-0 flex-1 overflow-hidden [touch-action:pan-y_pinch-zoom]"
+                        // An album keeps a sideways finger for its swipe; one
+                        // picture leaves every gesture to the browser (pan a
+                        // zoomed screenshot).
+                        className={cx('relative min-h-0 flex-1 overflow-hidden', many && '[touch-action:pan-y_pinch-zoom]')}
                         onPointerDown={onPointerDown}
                         onPointerMove={onPointerMove}
-                        onPointerUp={onPointerEnd}
-                        onPointerCancel={onPointerEnd}
+                        onPointerUp={onPointerUp}
+                        onPointerCancel={onPointerCancel}
                         onLostPointerCapture={onLostCapture}
                     >
                         <div
@@ -301,7 +320,7 @@ function Viewer({ items, start, box, label, onClose }: {
                                             i === at && 'ring-2 ring-white',
                                         )}
                                     >
-                                        <img src={api.attachmentFileUrl(a.id)} alt="" draggable={false} className="h-12 w-auto min-w-6 max-w-24 object-cover" />
+                                        <img src={api.attachmentFileUrl(a.id)} alt="" loading="lazy" draggable={false} className="h-12 w-auto min-w-6 max-w-24 object-cover" />
                                     </button>
                                 ))}
                             </div>
