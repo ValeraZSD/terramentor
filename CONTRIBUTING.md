@@ -51,6 +51,11 @@ There are three forms, and the second is the one most worth knowing about:
 Questions ("is it meant to do this?") belong in Discussions rather than the tracker, and a
 security problem goes to the private email address in `SECURITY.md`, never the tracker.
 
+Once an issue is answered or the change it asked for has shipped, it gets the `waiting-for-reply`
+label while we wait to hear how it works for you. Any comment takes the label off. After seven
+days with no comment the issue closes as done; comment on it at any time, closed or not, and we
+reopen it.
+
 ## Before you build something
 
 **Open an issue first for anything non-trivial.** This project has strong opinions that are not
