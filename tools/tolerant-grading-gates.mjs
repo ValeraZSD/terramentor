@@ -333,7 +333,7 @@ section('the switch offered after a near miss');
         /\bconst missed = !correct && !unmarked;/.test(read('src/components/answer/AnswerReviewItem.tsx'))
         && /\bmissed && answer && surface !== 'mock' && <SpellingOffer question=\{question\} answer=\{answer\} projectId=\{projectId\}/.test(read('src/components/answer/AnswerReviewItem.tsx')));
     check('...and the mock exam grades without the setting, so the line above stays needed',
-        /gradeLocally\(safeParse\(part\.item\) \|\| \{\}, text\)/.test(read('server/mockExams.js')));
+        /gradeLocally\(parseJsonOrNull\(part\.item\) \|\| \{\}, text\)/.test(read('server/mockExams.js')));
     // Every review mount names its course: the offer stays silent without one.
     for (const file of ['src/components/MasteryGateModal.tsx', 'src/components/feed/SittingReviewView.tsx']) {
         const src = read(file);

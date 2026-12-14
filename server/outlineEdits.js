@@ -30,6 +30,7 @@ import { logActivity } from './activityLog.js';
 import { k } from './clientError.js';
 import { EditError } from './assistantEdits.js';
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
+import { statementCache } from './statements.js';
 
 /** The most steps one block may hold, and new topics among them. */
 export const OUTLINE_MAX_STEPS = 16;
@@ -38,12 +39,7 @@ const OPS = new Set(['section', 'add', 'move', 'describe', 'remove', 'skip']);
 const CLOSED = new Set(['completed', 'skipped']);
 
 const nowIso = () => new Date().toISOString();
-const statements = new Map();
-const prep = (sql) => {
-    let s = statements.get(sql);
-    if (!s) { s = db.prepare(sql); statements.set(sql, s); }
-    return s;
-};
+const prep = statementCache();
 const columns = new Map();
 const hasColumn = (table, col) => {
     const key = `${table}.${col}`;

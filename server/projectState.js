@@ -101,7 +101,7 @@ export function ambiguousProjectText(query, candidates) {
         + 'Ask again with the id of the one meant. If nothing in the conversation says which, ask the learner — never pick one.';
 }
 
-const pct = (x) => `${Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100)}%`;
+export const pct = (x) => `${Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100)}%`;
 
 /**
  * How the project's cards are going: of the reviews in the last CARD_STATS_DAYS

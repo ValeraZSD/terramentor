@@ -29,17 +29,10 @@ import { projectProgress, topicFraction } from './progress.js';
 import { daysBetween } from './scheduling.js';
 import { learnerTimeZone, minuteDates } from './studyDay.js';
 import { hourDate, projectStudyTime } from './studyTime.js';
+import { readSetting } from './statements.js';
 
 /** Which projects have already had their summary shown and dismissed. */
 const CELEBRATED_SETTING = 'celebrated_projects';
-
-function getSetting(key) {
-    try {
-        return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
-    } catch {
-        return null;
-    }
-}
 
 function setSetting(key, value) {
     try {
@@ -51,7 +44,7 @@ function setSetting(key, value) {
 /** Ids whose summary has been seen. One settings row, not one per project. */
 export function celebratedProjects() {
     try {
-        const raw = JSON.parse(getSetting(CELEBRATED_SETTING) || '[]');
+        const raw = JSON.parse(readSetting(CELEBRATED_SETTING) || '[]');
         return new Set(Array.isArray(raw) ? raw.map(Number).filter(Number.isInteger) : []);
     } catch {
         return new Set();
@@ -342,7 +335,7 @@ export function projectCompletion(projectId) {
     const span = activitySpan(activity);
     const reviews = s.reviews.get(id) || {};
     const answers = s.answers.get(id) || {};
-    const threshold = parseFloat(getSetting('mastery_threshold') || '0.85') || 0.85;
+    const threshold = parseFloat(readSetting('mastery_threshold') || '0.85') || 0.85;
     const mastery = s.mastery.get(id) || {};
     const proven = s.provenCandidates.all(id, threshold).filter(r => estimateProven(r.node_id, threshold)).length;
 

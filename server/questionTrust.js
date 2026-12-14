@@ -29,6 +29,7 @@
 
 import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
+import { parseJsonOrNull } from './jsonRepair.js';
 
 /** First wait after a failed verification; doubles with each failure. */
 export const REVERIFY_BASE_WAIT_MS = 15 * 60 * 1000;
@@ -143,23 +144,21 @@ export function dueForReverify(question, now = Date.now()) {
     return Number.isFinite(t) ? t <= now : true;
 }
 
-const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
-
 /**
  * Proof unless stamped: in the row's content, or in its meta as `verified:
  * false` (older rows).
  */
 export function feedRowIsProof(row) {
     if (!row) return true;
-    const meta = safeParse(row.meta) || {};
+    const meta = parseJsonOrNull(row.meta) || {};
     if (meta.verified === false) return false;
-    return !isUnverified(safeParse(row.content));
+    return !isUnverified(parseJsonOrNull(row.content));
 }
 
 /** The stored question at a quiz row's position, or null. */
 export function storedQuestion(quizId, index) {
     const row = db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quizId);
-    const qs = row ? safeParse(row.questions) : null;
+    const qs = row ? parseJsonOrNull(row.questions) : null;
     return Array.isArray(qs) ? (qs[index] ?? null) : null;
 }
 
@@ -174,7 +173,7 @@ export function feedBankQuestion(key, uuid = null) {
     if (!ref) return null;
     if (typeof uuid !== 'string' || !uuid) return storedQuestion(ref.quizId, ref.index);
     const row = db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(ref.quizId);
-    const qs = row ? safeParse(row.questions) : null;
+    const qs = row ? parseJsonOrNull(row.questions) : null;
     return Array.isArray(qs) ? (qs.find(q => q && typeof q === 'object' && q.uuid === uuid) ?? null) : null;
 }
 
@@ -236,7 +235,7 @@ export function bankHoldsUnverified({ quizId = null, nodeId = null } = {}) {
         ? db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').all(quizId)
         : nodeId != null ? db.prepare('SELECT questions FROM live_quizzes quizzes WHERE node_id = ?').all(nodeId) : [];
     return rows.some(r => {
-        const qs = safeParse(r.questions);
+        const qs = parseJsonOrNull(r.questions);
         return Array.isArray(qs) && qs.some(q => q && typeof q === 'object' && !q.isGhost && isUnverified(q));
     });
 }
@@ -273,7 +272,7 @@ export function provenSitting({ quizId = null, nodeId = null, nodeIds = null, as
     const rowOf = (id) => {
         if (!cache.has(id)) {
             const row = db.prepare('SELECT node_id, questions FROM live_quizzes quizzes WHERE id = ?').get(id);
-            const qs = row ? safeParse(row.questions) : null;
+            const qs = row ? parseJsonOrNull(row.questions) : null;
             cache.set(id, row ? { nodeId: row.node_id, qs: Array.isArray(qs) ? qs : [] } : null);
         }
         return cache.get(id);
@@ -337,7 +336,7 @@ export function pendingVerifications(nodeId, { now = Date.now(), limit = 1 } = {
         WHERE node_id = ? AND json_valid(questions) AND questions LIKE '%"unverified"%'
         ORDER BY id
     `).all(nodeId)) {
-        const qs = safeParse(row.questions);
+        const qs = parseJsonOrNull(row.questions);
         if (!Array.isArray(qs)) continue;
         qs.forEach((q, index) => {
             if (out.length >= limit || q?.isGhost || !dueForReverify(q, now)) return;
@@ -351,7 +350,7 @@ export function pendingVerifications(nodeId, { now = Date.now(), limit = 1 } = {
         ORDER BY seq
     `).all(nodeId)) {
         if (out.length >= limit) break;
-        const q = safeParse(row.content);
+        const q = parseJsonOrNull(row.content);
         if (dueForReverify(q, now)) out.push({ where: 'feed', kind: row.kind, nodeId, feedItemId: row.id, question: q });
     }
     return out;
@@ -385,7 +384,7 @@ export function applyVerdict(entry, verdict, { now = Date.now() } = {}) {
     return db.transaction(() => {
         if (entry.where === 'bank') {
             const row = db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(entry.quizId);
-            const qs = row ? safeParse(row.questions) : null;
+            const qs = row ? parseJsonOrNull(row.questions) : null;
             if (!Array.isArray(qs)) return 'gone';
             const at = locate(qs, entry);
             if (at < 0 || !isUnverified(qs[at])) return 'gone';
@@ -403,9 +402,9 @@ export function applyVerdict(entry, verdict, { now = Date.now() } = {}) {
         }
         if (entry.where === 'feed') {
             const row = db.prepare('SELECT content, meta, status FROM feed_items WHERE id = ?').get(entry.feedItemId);
-            const q = row ? safeParse(row.content) : null;
+            const q = row ? parseJsonOrNull(row.content) : null;
             if (!q || !isUnverified(q)) return 'gone';
-            const meta = safeParse(row.meta) || {};
+            const meta = parseJsonOrNull(row.meta) || {};
             if (outcome === 'vetoed') {
                 // Still on the shelf: take it off, and the part's question is
                 // written again. Already answered: its answer never counted;
@@ -449,8 +448,8 @@ export function adoptLegacyFeedFlags({ now = Date.now() } = {}) {
     const update = db.prepare('UPDATE feed_items SET content = ? WHERE id = ?');
     db.transaction(() => {
         for (const r of rows) {
-            const meta = safeParse(r.meta) || {};
-            const q = safeParse(r.content);
+            const meta = parseJsonOrNull(r.meta) || {};
+            const q = parseJsonOrNull(r.content);
             if (!q || typeof q !== 'object') continue;
             update.run(JSON.stringify(markUnverified(q, meta.unverified || 'the verifier gave no verdict', { now })), r.id);
         }

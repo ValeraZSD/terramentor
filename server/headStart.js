@@ -19,6 +19,7 @@
 // it without a cycle.
 
 import db from './database.js';
+import { statementCache } from './statements.js';
 
 // A seed at or above this is a strong claim (a correct answer on the topic
 // itself, or a fresh proven twin) and the review is two parts. Below it the seed
@@ -55,11 +56,7 @@ export function headStartOf(row) {
 // Statements are prepared on first use, never at import: scheduling.js imports
 // this module, and preparing at import would make merely loading the scheduler a
 // database operation, which fails once a caller has closed its connection.
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 /** The head start on one topic, or null. Never creates a mastery row. */
 export function headStartFor(nodeId) {

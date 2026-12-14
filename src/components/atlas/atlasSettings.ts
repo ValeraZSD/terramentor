@@ -1,4 +1,5 @@
 import { DEFAULT_PACE, HOLD_MAX_MS, ReplayPace, SPEED_MAX, SPEED_MIN } from './coursePaths';
+import { clamp } from '../../utils/clamp';
 
 /**
  * What the reader has decided about the atlas VIEWER — the replay's pace, what
@@ -116,7 +117,6 @@ export const DEFAULT_ATLAS_SETTINGS: AtlasSettings = {
 /** The stored key. One row, one JSON object. */
 export const ATLAS_SETTINGS_KEY = 'atlas_viewer';
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const numberOr = (v: unknown, fallback: number) =>
     (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 

@@ -27,11 +27,13 @@ import db from './database.js';
 import { KeyedError, k } from './clientError.js';
 import { ATTEMPT_ID_ERROR, readAttemptId, recordOnce, updateMasteryFromAttempt } from './mastery.js';
 import { WORK_LEAF } from './today.js';
-import { banksOfProject, logAsked, orderForAsking } from './questionLog.js';
+import { banksOfProject, logAsked, orderForAsking, shuffle } from './questionLog.js';
 import { isUnverified } from './questionTrust.js';
 import { ANSWER_FORMATS, gradeLocally } from './answerFormats.js';
-import { logAnswers, readTiming, verdictOf } from './answerLog.js';
+import { logAnswers, readTiming, verdictOf, questionRefOf } from './answerLog.js';
 import { measureAnswer } from './answerMeasures.js';
+import { statementCache } from './statements.js';
+import { parseJsonOrNull } from './jsonRepair.js';
 
 /** An error whose message is safe to show and whose status the route sends. */
 export class MockExamError extends KeyedError {
@@ -43,12 +45,7 @@ export class MockExamError extends KeyedError {
 }
 const bad = (key, params) => new MockExamError(400, key, params);
 
-const cache = new Map();
-const stmt = (sql) => {
-    let s = cache.get(sql);
-    if (!s) { s = db.prepare(sql); cache.set(sql, s); }
-    return s;
-};
+const stmt = statementCache();
 
 const MAX_PARTS = 200;
 const MAX_MINUTES = 24 * 60;
@@ -548,22 +545,12 @@ const ANSWER_MAX = 20_000;
 const REVIEW_ORDER = ['wrong', 'wrong_later', 'none', 'right'];
 
 const isCourse = (s) => stmt('SELECT source FROM exam_papers WHERE id = ?').get(s.paper_id)?.source === 'course';
-const safeParse = (t) => { try { return JSON.parse(t); } catch { return null; } };
-const refOf = (q) => (q && typeof q.uuid === 'string' && q.uuid ? `q:${q.uuid}` : null);
 /** The app grades it by itself; a written answer goes to the AI and is not drawn. */
 const checksAlone = (q) => ANSWER_FORMATS[q?.type]?.grading === 'local';
 // A placement answer is given BEFORE a topic is studied, so it starts nothing.
 export const STUDIED = `(n.status IN ('in_progress', 'completed') OR EXISTS (SELECT 1 FROM mastery_evidence e WHERE e.node_id = n.id AND e.evidence_type <> 'placement'))`;
 // A report stands until undone, or until the learner's own edit (server/itemReports.js).
 const STANDING_REPORT = `undone_at IS NULL AND (rewrite IS NULL OR json_extract(rewrite, '$.state') IS NOT 'edited')`;
-
-function shuffle(list) {
-    for (let i = list.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [list[i], list[j]] = [list[j], list[i]];
-    }
-    return list;
-}
 
 /**
  * How far one draw can be off: the Wilson 95% interval for the learner's rate
@@ -765,7 +752,7 @@ const courseRows = (s) => stmt(`
     LEFT JOIN live_nodes n ON n.id = p.node_id
     LEFT JOIN mock_part_scores sc ON sc.part_id = p.id AND sc.sitting_id = ?
     WHERE p.paper_id = ? ORDER BY p.position
-`).all(s.id, s.paper_id).map(r => ({ ...r, q: safeParse(r.item) || {}, later: !!r.later, right: r.answer != null && r.points === 1 }));
+`).all(s.id, s.paper_id).map(r => ({ ...r, q: parseJsonOrNull(r.item) || {}, later: !!r.later, right: r.answer != null && r.points === 1 }));
 
 function progressOf(rows) {
     const answered = rows.filter(r => r.answer != null).length;
@@ -793,7 +780,7 @@ export function saveAnswer(sittingId, { partId, answer, later, attemptId = null,
         const row = stmt('SELECT * FROM mock_part_scores WHERE sitting_id = ? AND part_id = ?').get(sittingId, partId);
         const text = answer === undefined ? (row?.answer ?? null) : (answer && answer.trim() ? answer : null);
         const mark = later === undefined ? !!row?.later : later;
-        const points = text != null && gradeLocally(safeParse(part.item) || {}, text) === true ? 1 : 0;
+        const points = text != null && gradeLocally(parseJsonOrNull(part.item) || {}, text) === true ? 1 : 0;
         const inTime = !(s.time_allowed > 0 && elapsedOf(s, now) >= s.time_allowed);
         // The answer clock of this save, kept until the finish writes the row.
         const clock = readTiming(timing);
@@ -831,8 +818,8 @@ function standingReports(refs) {
  * the score and the review. Topics and the review read the final answers.
  */
 function courseResult(s, rows, paper) {
-    const reported = standingReports(rows.map(r => refOf(r.q)).filter(Boolean));
-    const counted = rows.filter(r => !reported.has(refOf(r.q)));
+    const reported = standingReports(rows.map(r => questionRefOf(r.q)).filter(Boolean));
+    const counted = rows.filter(r => !reported.has(questionRefOf(r.q)));
     const right = counted.reduce((a, r) => a + (r.inTimeAnswer != null && r.inTimePoints === 1 ? 1 : 0), 0);
     const notAnswered = counted.filter(r => r.inTimeAnswer == null).length;
     const changedLate = counted.some(r => (r.answer ?? null) !== (r.inTimeAnswer ?? null));
@@ -855,7 +842,7 @@ function courseResult(s, rows, paper) {
 
     const groupOf = (r) => (r.answer == null ? 'none' : r.right ? 'right' : r.later ? 'wrong_later' : 'wrong');
     const review = counted.map(r => ({
-        partId: r.id, n: r.position + 1, ref: refOf(r.q), nodeId: r.nodeId, topic: r.topic,
+        partId: r.id, n: r.position + 1, ref: questionRefOf(r.q), nodeId: r.nodeId, topic: r.topic,
         question: r.q, answer: r.answer, correct: r.right, later: r.later, group: groupOf(r),
     })).sort((a, b) => REVIEW_ORDER.indexOf(a.group) - REVIEW_ORDER.indexOf(b.group) || a.n - b.n);
 
@@ -888,7 +875,7 @@ function courseDetail(s, now) {
         },
         exam,
         course: {
-            questions: rows.map((r, i) => ({ partId: r.id, nodeId: r.nodeId ?? null, n: i + 1, ref: refOf(r.q), question: publicQuestion(r.q), answer: r.answer, later: r.later })),
+            questions: rows.map((r, i) => ({ partId: r.id, nodeId: r.nodeId ?? null, n: i + 1, ref: questionRefOf(r.q), question: publicQuestion(r.q), answer: r.answer, later: r.later })),
             ...progressOf(rows),
         },
         result: s.status === 'done' ? courseResult(s, rows, paper) : null,
@@ -924,12 +911,12 @@ function finishCourse(id, { now, attemptId }) {
         const s = requireSitting(id);
         if (s.status === 'done') return null;
         const rows = courseRows(s);
-        const reported = standingReports(rows.map(r => refOf(r.q)).filter(Boolean));
+        const reported = standingReports(rows.map(r => questionRefOf(r.q)).filter(Boolean));
         const byTopic = new Map();
         const asked = [];
         const answered = [];
         for (const r of rows) {
-            if (reported.has(refOf(r.q))) continue;
+            if (reported.has(questionRefOf(r.q))) continue;
             // A question left open may never have been reached: it stays
             // fresh for the next draw rather than counting as asked.
             if (r.answer == null) continue;
@@ -955,7 +942,7 @@ function finishCourse(id, { now, attemptId }) {
             return {
                 index: r.position,
                 nodeId: r.nodeId ?? null,
-                itemRef: refOf(r.q),
+                itemRef: questionRefOf(r.q),
                 format: typeof r.q.type === 'string' ? r.q.type : null,
                 response: r.answer,
                 verdict: verdictOf({ correct: r.right }),

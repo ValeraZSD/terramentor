@@ -27,8 +27,7 @@ import { rejected as turnedDown } from './failureFacts.js';
 import { getLanguage } from './language.js';
 import { normalizeSpeechMarks, speechMarksColumn, scriptsOf } from './speechMarks.js';
 import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms, LESSON_CARDS_MAX } from './lessonCards.js';
-
-const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+import { parseJsonOrNull } from './jsonRepair.js';
 
 /**
  * What a saved bank is called in the library: its topic's title (as an imported
@@ -58,8 +57,8 @@ export function bankTitle(nodeId) {
  */
 export function checkLessons(nodeId) {
     const plan = db.prepare(`SELECT content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
-    if (!plan || safeParse(plan.meta)?.headStart) return '';
-    const parts = safeParse(plan.content)?.parts;
+    if (!plan || parseJsonOrNull(plan.meta)?.headStart) return '';
+    const parts = parseJsonOrNull(plan.content)?.parts;
     if (!Array.isArray(parts) || !parts.length) return '';
     const have = new Set(db.prepare(`SELECT seq FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).all(nodeId).map(r => r.seq));
     if (!parts.every((_, i) => have.has(i * 2 + 1))) return '';
@@ -122,7 +121,7 @@ export function checkWantsLessons(nodeId) {
  */
 export function retireOutlineBanks(nodeId) {
     const proven = lessonBanks(nodeId).reduce((n, r) => {
-        const qs = safeParse(r.questions);
+        const qs = parseJsonOrNull(r.questions);
         return n + (Array.isArray(qs) ? qs.filter(q => q && !q.isGhost && !isUnverified(q)).length : 0);
     }, 0);
     if (proven < MIN_GATE_QUESTIONS || !checkLessons(nodeId)) return 0;
@@ -132,7 +131,7 @@ export function retireOutlineBanks(nodeId) {
     db.transaction(() => {
         for (const id of old) if (softDelete('quizzes', id, { by: BY_APP })) retired++;
         const plan = db.prepare("SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1").get(nodeId);
-        const meta = safeParse(plan?.meta);
+        const meta = parseJsonOrNull(plan?.meta);
         if (meta && 'bankParts' in meta) {
             delete meta.bankParts;
             db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?').run(JSON.stringify(meta), plan.id);
@@ -315,7 +314,7 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
     // Read back: the database gave each question its uuid on the way in
     // (database.js), and that is how `vetQuiz` finds it again after anything
     // else has touched the row.
-    const saved = safeParse(db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(result.lastInsertRowid)?.questions);
+    const saved = parseJsonOrNull(db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(result.lastInsertRowid)?.questions);
     return { id: result.lastInsertRowid, questions: Array.isArray(saved) ? saved : stored };
 }
 
@@ -337,7 +336,7 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
     const title = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId)?.title || 'this topic';
     // The STORED row is what is vetted: it carries the uuids the database gave
     // the questions, and the verdicts are written back to it by those.
-    const storedQs = safeParse(db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quiz.id)?.questions);
+    const storedQs = parseJsonOrNull(db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quiz.id)?.questions);
     const source = Array.isArray(storedQs) ? storedQs : quiz.questions;
     const own = source.filter(q => q && typeof q === 'object' && !q.isGhost);
     // The material the writer had (buildQuizPrompt), so a question about the
@@ -406,7 +405,7 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
 function writeVetVerdicts(nodeId, quizId, own, verdicts) {
     return db.transaction(() => {
         const row = db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quizId);
-        const qs = safeParse(row?.questions);
+        const qs = parseJsonOrNull(row?.questions);
         if (!Array.isArray(qs)) return { questions: [], dropped: [], unverified: 0 };
         const dropped = [];
         let changed = false;
@@ -449,7 +448,7 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
         // Read back after the write, so the caller hands out the uuids the
         // database holds (a rewrite stamps any question that lacked one).
         const after = emptied && !sat ? qs
-            : safeParse(db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quizId)?.questions) || qs;
+            : parseJsonOrNull(db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quizId)?.questions) || qs;
         return { questions: after, dropped, unverified: after.filter(q => q && !q.isGhost && isUnverified(q)).length };
     })();
 }

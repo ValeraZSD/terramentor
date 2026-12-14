@@ -15,7 +15,7 @@
 // (server/claims.js).
 
 import db from './database.js';
-import { ambiguousProjectText, findProject, projectStateText } from './projectState.js';
+import { ambiguousProjectText, findProject, projectStateText, pct } from './projectState.js';
 import { searchAll } from './search.js';
 import { projectsFor } from './aiTools.js';
 import { findTopic, parseReadArg, readBudget, readTopic } from './libraryReads.js';
@@ -35,7 +35,6 @@ const RECENT_EVIDENCE = 5;
 const NAME_CHARS = 120;
 
 const cut = (s, n = NAME_CHARS) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
-const pct = (x) => `${Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100)}%`;
 
 /** Every project by id, active ones first, for an agent that has not picked one yet. */
 function projectList() {

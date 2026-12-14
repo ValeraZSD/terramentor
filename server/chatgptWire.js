@@ -16,6 +16,8 @@
  * It arrives as a 402 saying where the limit is managed.
  */
 
+import { jsonResponse } from './httpBody.js';
+
 const NO_TOOLS = 'This connection (a ChatGPT plan) does not take native tool calls; the lookups use the text protocol instead.';
 export const USAGE_LIMIT_MESSAGE = "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT → Settings → Usage, or switch connection in Terramentor's Settings.";
 
@@ -144,10 +146,6 @@ export function createResponsesTranslator() {
 
 /** The longest unfinished stream event kept while waiting for its end. */
 const FRAME_CHARS = 4 * 1024 * 1024;
-
-function jsonResponse(status, body) {
-    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-}
 
 /** A failed answer before the stream opened, with a plan code made readable. */
 async function failedResponse(res) {

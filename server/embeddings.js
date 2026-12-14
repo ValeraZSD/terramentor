@@ -15,6 +15,7 @@ import { getAISettings, NO_MODEL, normalizeOpenAIBaseUrl, nothingConnected, open
 import { keyed } from './clientError.js';
 import { wireFetch, wireOf } from './aiWire.js';
 import * as tasks from './tasks.js';
+import { readSetting, writeSetting } from './statements.js';
 
 // The model used when the learner has not chosen one. A functional default, not a
 // recommendation: without one the feature does nothing.
@@ -29,19 +30,7 @@ export const HOSTED_EMBEDDING_DEFAULT = 'qwen/qwen3-embedding-8b';
 const EMBED_BATCH = 32;          // chunks per embedding request
 const DEFAULT_TOPK = 5;
 
-// Guarded so a busy or locked DB reads as unset: this module runs on a
-// background chain and must never throw.
-function getSetting(key) {
-    try {
-        return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
-    } catch {
-        return null;
-    }
-}
-function setSetting(key, value) {
-    db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, String(value));
-}
+const setSetting = (key, value) => writeSetting(key, String(value));
 
 const EMBEDDING_PROVIDERS = ['auto', 'ollama', 'openai'];
 
@@ -63,21 +52,21 @@ function defaultEmbeddingModel(provider) {
 }
 
 export function getEmbeddingConfig() {
-    const enabledRaw = getSetting('embedding_enabled');
-    const providerRaw = getSetting('embedding_provider');
+    const enabledRaw = readSetting('embedding_enabled');
+    const providerRaw = readSetting('embedding_provider');
     // Embeddings may run on a different provider than chat; 'auto' follows the
     // chat provider.
     const provider = EMBEDDING_PROVIDERS.includes(providerRaw) ? providerRaw : 'auto';
     // A stored model is the learner's choice and always wins. The default is
     // never written back, so an unchosen library follows the default.
-    const chosen = getSetting('embedding_model');
+    const chosen = readSetting('embedding_model');
     return {
         // Opt-out: on by default, inert until a model is reachable.
         enabled: enabledRaw === null ? true : enabledRaw === 'true',
         model: chosen || defaultEmbeddingModel(provider),
         modelIsDefault: !chosen,
         provider,
-        dim: getSetting('embedding_dim') ? Number(getSetting('embedding_dim')) : null,
+        dim: readSetting('embedding_dim') ? Number(readSetting('embedding_dim')) : null,
         vecAvailable,
     };
 }
@@ -108,7 +97,7 @@ function openAIEmbeddingTarget(ai) {
     if (wire === 'anthropic' || wire === 'chatgpt') {
         return { refused: `this connection (${wire === 'anthropic' ? 'Anthropic' : 'a ChatGPT plan'}) offers no embeddings; choose another embedding provider` };
     }
-    if (!process.env.AI_BASE_URL && !getSetting('ai_openai_base_url')) {
+    if (!process.env.AI_BASE_URL && !readSetting('ai_openai_base_url')) {
         return { refused: 'no embedding endpoint is set up; connect one, or route embeddings to Ollama' };
     }
     return { settings, base: normalizeOpenAIBaseUrl(settings.baseUrl) };
@@ -211,9 +200,9 @@ export function vecTableExists(table = 'vec_chunks') {
 // without a rebuild. Returns false if vectors can't be stored.
 export function ensureVecTable(dim, table = 'vec_chunks') {
     if (!vecAvailable) return false;
-    const storedDim = getSetting('embedding_dim') ? Number(getSetting('embedding_dim')) : null;
+    const storedDim = readSetting('embedding_dim') ? Number(readSetting('embedding_dim')) : null;
     const space = embeddingSpace();
-    const storedSpace = getSetting('embedding_space');
+    const storedSpace = readSetting('embedding_space');
     const spaceChanged = storedSpace !== null && storedSpace !== space;
     if (storedDim === dim && !spaceChanged && vecTableExists(table)) {
         if (storedSpace === null) setSetting('embedding_space', space);
@@ -245,7 +234,7 @@ export function embeddingSpace() {
 
 /** The stored vectors were written by another model than the one a query would use. */
 export function storedSpaceIsStale() {
-    const stored = getSetting('embedding_space');
+    const stored = readSetting('embedding_space');
     return stored !== null && stored !== embeddingSpace();
 }
 

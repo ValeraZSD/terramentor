@@ -52,6 +52,7 @@ import {
     type FSRS7State,
 } from 'ts-fsrs/models/fsrs-7';
 import type { TFunction } from 'i18next';
+import { clamp } from './clamp.ts';
 
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
 
@@ -225,7 +226,6 @@ export interface SrsUpdate {
     next_review: string;     // ISO timestamp
 }
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const clampS = (v: number) => clamp(v, FSRS7_MODEL_BOUNDS.sMin, FSRS7_MODEL_BOUNDS.sMax);
 const clampD = (v: number) => clamp(v, FSRS7_MODEL_BOUNDS.dMin, FSRS7_MODEL_BOUNDS.dMax);
 

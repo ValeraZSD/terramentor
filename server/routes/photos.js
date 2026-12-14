@@ -5,7 +5,7 @@ import { startPhotos, topicPhotos } from '../topicPhotos.js';
 import { answerPhoto, drawRound, practiceState } from '../photoPractice.js';
 import { ATTEMPT_ID_ERROR, AttemptReusedError, readAttemptId } from '../mastery.js';
 import { routeTable } from './routeTable.js';
-import { apiError, errorBody, keyed } from '../clientError.js';
+import { apiError, errorBody, keyed, sendError } from '../clientError.js';
 
 const app = routeTable('photos');
 
@@ -42,10 +42,6 @@ const courseOf = (raw) => {
     projectStmt ??= db.prepare('SELECT id FROM live_projects projects WHERE id = ?');
     return projectStmt.get(id)?.id ?? null;
 };
-const refuse = (res, err) => {
-    const status = Number(err?.status) || 500;
-    res.status(status).json(errorBody(err, status));
-};
 
 // For a course with no photos: its topics learned by sight are planned and
 // searched as at creation. Runs whatever the AI-photo setting says, as Look
@@ -72,7 +68,7 @@ app.get('/api/projects/:id/photo-practice/round', (req, res) => {
     try {
         res.json(drawRound(id, { size }));
     } catch (err) {
-        refuse(res, err);
+        sendError(res, err);
     }
 });
 
@@ -92,7 +88,7 @@ app.post('/api/projects/:id/photo-practice/answer', (req, res) => {
         res.json(answerPhoto(id, { photo: req.body?.photo, picked, attemptId, timing: req.body?.timing ?? null }));
     } catch (err) {
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
-        refuse(res, err);
+        sendError(res, err);
     }
 });
 

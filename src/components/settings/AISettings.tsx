@@ -26,8 +26,7 @@ import type { SettingsSnapshot } from './settingsSnapshot';
 import type { ClientSettingKey } from '../../settingKeys';
 import { serverText } from '../../utils/serverText';
 import { clientExtension } from '../../clientExtension';
-
-const hostOfUrl = (url: string) => { try { return new URL(url).host; } catch { return url; } };
+import { hostOf } from '../../utils/url';
 
 // ---------------------------------------------------------------------------
 // Model guidance — deliberately NAMES NO MODEL.
@@ -102,7 +101,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     // "Not connected yet" over a panel that offers nothing to connect.
     const [modelFixed, setModelFixed] = useState(false);
     const connectionName = activeConnection
-        ? (activeConnection.kind === 'custom' ? hostOfUrl(activeConnection.baseUrl) : providerOf(activeConnection.kind).name)
+        ? (activeConnection.kind === 'custom' ? hostOf(activeConnection.baseUrl) : providerOf(activeConnection.kind).name)
         : '';
     const [openaiModel, setOpenaiModel] = useState('');
     // The thinking levels the chosen model offers (null: its provider says nothing).

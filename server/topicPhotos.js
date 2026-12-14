@@ -48,13 +48,10 @@ import { getSetting } from './settingsStore.js';
 import { getProjectLanguage } from './language.js';
 import { WORK_LEAF } from './today.js';
 import { syncPhotoCards } from './photoCards.js';
+import { statementCache } from './statements.js';
 
 // Every statement compiled once: some run per topic, per photo and per lesson.
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 export const PHOTO_SETTING = 'creation_find_photos';
 export const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';

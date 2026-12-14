@@ -64,7 +64,8 @@ const SIDE_MAX = 2000;
 const MAX_CHECKS = 2;
 const MAX_CARDS = 3;
 
-const asId = (raw: string): number | null => {
+/** A slot that is a real positive id, or null. */
+export const asId = (raw: string): number | null => {
     const n = Number(String(raw).trim());
     return Number.isInteger(n) && n > 0 ? n : null;
 };

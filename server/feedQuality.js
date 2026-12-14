@@ -1,6 +1,6 @@
 import db from './database.js';
 import { generateResponse, AI_PROMPTS } from './ai.js';
-import { parseObjectResponse } from './agentic.js';
+import { parseObjectOrNull } from './agentic.js';
 import {
     sameCode, parseNumber, normalizeTyped,
     readPieces, templateParts, bankHolds, servedInKeyOrder, assemblyAgrees, ASSEMBLE_LIMITS,
@@ -677,7 +677,7 @@ export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts =
             nodeTitle, partTitle, stripSpecFences(markdown), priorParts, { computes, source, language },
         );
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.lesson' });
-        const parsed = parseObject(resp, 'verdict');
+        const parsed = parseObjectOrNull(resp, 'verdict');
         if (!parsed || typeof parsed.verdict !== 'string') {
             return { ok: true, available: false, reason: 'auditor returned nothing usable', computes };
         }
@@ -720,14 +720,6 @@ export function extractCheckableVisuals(markdown) {
  */
 export function isStaticAnimation(kind, spec) {
     return kind === 'animation' && !/<animate(Transform|Motion)?\b/i.test(spec);
-}
-
-function parseObject(resp, key) {
-    try {
-        return parseObjectResponse(resp, { key });
-    } catch {
-        return null;
-    }
 }
 
 /**
@@ -811,7 +803,7 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
     try {
         const { system, user } = AI_PROMPTS.feed_question_verify(nodeTitle, question, { source, taught });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.question' });
-        const parsed = parseObject(resp, 'verdict');
+        const parsed = parseObjectOrNull(resp, 'verdict');
         if (!parsed || typeof parsed.verdict !== 'string') {
             // A verifier that produced nothing usable is not evidence of a bad
             // question, nor of a good one: the caller serves it as practice,
@@ -921,7 +913,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
             try {
                 const { system, user } = AI_PROMPTS.feed_visual_check(partTitle, v.prose, v.kind, v.spec);
                 const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.visual' });
-                const parsed = parseObject(resp, 'verdict');
+                const parsed = parseObjectOrNull(resp, 'verdict');
                 const verdict = String(parsed?.verdict || '').toLowerCase();
                 if (!verdict) unchecked.push({ kind: v.kind, reason: 'checker returned nothing usable' });
                 if (verdict === 'text-wrong' || verdict === 'text_wrong') {
@@ -1024,7 +1016,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
         try {
             const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit, source, language });
             const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.items' });
-            const answers = parseObject(resp, 'answers')?.answers;
+            const answers = parseObjectOrNull(resp, 'answers')?.answers;
             if (Array.isArray(answers)) {
                 verdicts = new Map();
                 answers.forEach((a, k) => {
@@ -1072,7 +1064,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
         try {
             const { system, user } = AI_PROMPTS.feed_drill_arbiter(nodeTitle, set, rows, { source, language });
             const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.items_arbiter' });
-            const list = parseObject(resp, 'verdicts')?.verdicts;
+            const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
             if (Array.isArray(list)) verdicts = new Map(list.map((v, k) => [Number.isInteger(v?.n) ? v.n : k + 1, String(v?.correct || '').trim().toLowerCase()]));
         } catch (err) {
             if (err?.name === 'AbortError' || err?.final === true) throw err;

@@ -31,6 +31,7 @@ import { semanticSearch } from './embeddings.js';
 import { pageAt, pageSpans } from './sourceMap.js';
 import { lessonReading, teachingText } from './savedLessons.js';
 import { lessonText } from './promptContext.js';
+import { statementCache, lazyStatement } from './statements.js';
 
 /** Passages offered to one lesson part. */
 export const LESSON_SOURCE_PASSAGES = 4;
@@ -51,11 +52,7 @@ const STOPWORDS = new Set(('the and for with from that this what when where whic
     + 'about your their them they its how why are was were been being has have had not but can will '
     + 'part topic lesson introduction overview basics').split(' '));
 
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 /** The project a topic belongs to, or null. */
 function projectOf(nodeId) {
@@ -149,9 +146,8 @@ export function sourceRangesOf(nodeId) {
 // Placing a document's chunks costs one pass over its text; a lesson is
 // written part by part, so the last few documents' placements are kept.
 const placementCache = new Map();
-const once = (sql) => { let stmt; return () => (stmt ??= db.prepare(sql)); };
-const docContentStmt = once('SELECT content FROM live_documents documents WHERE id = ?');
-const chunkIdsStmt = once('SELECT id FROM document_chunks WHERE document_id = ? ORDER BY chunk_index');
+const docContentStmt = lazyStatement('SELECT content FROM live_documents documents WHERE id = ?');
+const chunkIdsStmt = lazyStatement('SELECT id FROM document_chunks WHERE document_id = ? ORDER BY chunk_index');
 function placedChunks(documentId) {
     const doc = docContentStmt().get(documentId);
     if (!doc) return null;

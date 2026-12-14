@@ -22,13 +22,9 @@
 import db, { NOW_ISO } from './database.js';
 import { standingRefs } from './itemReports.js';
 import { derivedUuid } from './syncTables.js';
+import { statementCache } from './statements.js';
 
-const statements = new Map();
-const stmt = (sql) => {
-    let s = statements.get(sql);
-    if (!s) { s = db.prepare(sql); statements.set(sql, s); }
-    return s;
-};
+const stmt = statementCache();
 
 /** The two sides' pictures for one photo row. */
 export function photoCardMedia(photo) {

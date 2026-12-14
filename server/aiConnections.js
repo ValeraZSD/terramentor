@@ -35,6 +35,7 @@ import { anthropicModelEfforts } from './anthropicWire.js';
 import { safeFetch } from './netSafety.js';
 import { ERROR_BODY_BYTES, errorSummary, readCappedText } from './httpBody.js';
 import { statusError } from './clientError.js';
+import { writeSetting } from './statements.js';
 
 /** Every kind of connection, and what it fixes. `baseUrl` is fixed for a
  *  hosted service and only a default for one the learner addresses. */
@@ -104,7 +105,6 @@ export function regionOf(kind, base) {
 }
 
 const now = () => new Date().toISOString();
-const put = (key, value) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 const drop = (...keys) => db.prepare(`DELETE FROM settings WHERE key IN (${keys.map(() => '?').join(',')})`).run(...keys);
 
 /** The stored rows themselves — never the env overrides getAISettings applies,
@@ -280,7 +280,7 @@ export function reconcile() {
             if (key !== keyOf(row).key || origin !== row.key_origin) storeKey(row, key, origin);
         }
     }
-    if (savedId !== row.id) put('ai_active_connection', String(row.id));
+    if (savedId !== row.id) writeSetting('ai_active_connection', String(row.id));
     return row.id;
 }
 
@@ -296,20 +296,20 @@ export function useConnection(id, { keepCurrent = true } = {}) {
     const kind = CONNECTION_KINDS[row.kind] || {};
     db.transaction(() => {
         if (row.kind === 'ollama') {
-            put('ai_provider', 'ollama');
-            put('ai_ollama_url', row.base_url || DEFAULT_OLLAMA_URL);
-            put('ai_model', row.model || '');
+            writeSetting('ai_provider', 'ollama');
+            writeSetting('ai_ollama_url', row.base_url || DEFAULT_OLLAMA_URL);
+            writeSetting('ai_model', row.model || '');
         } else {
-            put('ai_provider', 'openai');
-            put('ai_openai_base_url', row.base_url);
-            put('ai_openai_model', row.model || '');
+            writeSetting('ai_provider', 'openai');
+            writeSetting('ai_openai_base_url', row.base_url);
+            writeSetting('ai_openai_model', row.model || '');
             // A key this row lost with its credentials file goes in use as
             // missing (its origin, no key), so it keeps asking for the key.
             saveActiveKey(keyOf(row).key, row.key_origin);
-            if (kind.format) put('ai_api_format', kind.format);
+            if (kind.format) writeSetting('ai_api_format', kind.format);
             else drop('ai_api_format');
         }
-        put('ai_active_connection', String(row.id));
+        writeSetting('ai_active_connection', String(row.id));
         db.prepare('UPDATE ai_connections SET used_at = ? WHERE id = ?').run(now(), row.id);
     })();
     return row.id;

@@ -1,6 +1,7 @@
 import db, { NOT_REPORTED, NOW_ISO } from './database.js';
 import { calculatePace, daysUntil } from './scheduling.js';
 import { libraryCapacity, paceStatusOf, severityOf } from './capacity.js';
+import { parseJsonText } from './jsonRepair.js';
 
 /** Capacity statuses that get no new work this week (server/capacity.js). */
 const HELD = new Set(['paused', 'waiting']);
@@ -145,11 +146,6 @@ const BANK_BESIDE_GENERATED = 1;
 // Ordered over the whole bank, so a part filter still finds the never-asked
 // questions of part 1.
 const BANK_DRAW_MAX = 1000;
-
-export function safeParse(text) {
-    if (!text) return null;
-    try { return JSON.parse(text); } catch { return null; }
-}
 
 /**
  * Is this parsed row a question the app can GRADE?
@@ -492,7 +488,7 @@ export function checkpointFacts(nodeId, gate) {
     `).all(nodeId);
     let feedCorrect = 0, feedTotal = 0;
     for (const r of qRows) {
-        const res = safeParse(r.result);
+        const res = parseJsonText(r.result);
         // A question the learner reported counts neither way (server/itemReports.js).
         if (res && typeof res.correct === 'boolean' && !res.reported) {
             feedTotal++;
@@ -924,7 +920,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         };
 
         // Fully taught out = every planned lesson was generated AND consumed.
-        const planParts = plan ? (safeParse(plan.content)?.parts?.length || 0) : 0;
+        const planParts = plan ? (parseJsonText(plan.content)?.parts?.length || 0) : 0;
         const consumedLessons = plan ? consumedLessonsStmt.get(f.nodeId).c : 0;
         const planDone = plan && planParts > 0
             && ready.length === 0
@@ -934,7 +930,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         // part to be READ would put it on a later page or none.
         const planWritten = plan && planParts > 0
             && consumedLessons + ready.filter(r => r.kind === 'lesson').length >= planParts;
-        const bankPartOf = bankPartLookup(safeParse(plan?.meta), planParts);
+        const bankPartOf = bankPartLookup(parseJsonText(plan?.meta), planParts);
 
         // A started generation that stalled with AI off would serve nothing
         // forever; treat it as degraded.
@@ -961,7 +957,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             let openingPart = true;
             for (const row of ready) {
                 const key = `fi-${row.id}`;
-                const meta = safeParse(row.meta) || {};
+                const meta = parseJsonText(row.meta) || {};
                 const opensTopic = row.kind === 'lesson' && openingPart;
                 if (row.kind === 'lesson') openingPart = false;
                 if (!excluded(key)) {
@@ -1009,7 +1005,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                                 : meta.unresolvedFault?.stage === 'visual-dispute' ? { checkFault: 'visual' } : {}),
                         });
                     } else {
-                        const q = safeParse(row.content);
+                        const q = parseJsonText(row.content);
                         if (gradableQuestion(q)) {
                             cards.push({
                                 key, kind: 'question', feedItemId: row.id, ...cardBase(f),
@@ -1080,7 +1076,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         const practiceRow = fs.practice ? practiceStmt.get(f.nodeId) : null;
         if (practiceRow) {
             const key = `fi-${practiceRow.id}`;
-            const exercise = safeParse(practiceRow.content);
+            const exercise = parseJsonText(practiceRow.content);
             if (exercise && Array.isArray(exercise.rubric) && !excluded(key)) {
                 cards.push({
                     key, kind: 'practice', feedItemId: practiceRow.id, ...cardBase(f),

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, PenLine, Wrench, X } from 'lucide-react';
 import { isQuestionSurface, kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
-import { isVisualBrief, isUndrawnError, type UndrawnReason } from './resolveBrief';
+import { isVisualBrief, isUndrawnError, type UndrawnReason, isConnectionFailure } from './resolveBrief';
 import { buildSignal, buildWatchChange, NOTHING_WATCHED, type BuildWatched } from './buildWatch';
 import { visualOrigin } from '../../utils/taskPlace';
 import { readVisualPalette } from './palette';
@@ -240,21 +240,6 @@ function useDebounced(value: string, delayMs: number): string {
  * spec so the user can still read (or fix) what the AI wrote.
  */
 let blockSeq = 0;
-
-/**
- * The render was cut off by the CONNECTION, not by the spec. On a phone the
- * OS drops every socket the moment the app goes to the background, so a
- * brief the specialist was drawing (two model calls — minutes on a local
- * model) arrives here as "Failed to fetch" or as a stream that ended with no
- * result. That is not a fault in the drawing and must not be sent to the
- * repair loop as one.
- */
-function isConnectionFailure(e: unknown): boolean {
-    if (!(e instanceof Error)) return false;
-    if ((e as { stale?: boolean }).stale) return true;
-    if (e instanceof TypeError && /fetch|network|load failed/i.test(e.message)) return true;
-    return /stream ended without a result|connection went quiet|No response body/i.test(e.message);
-}
 
 const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = false, autoBuild = autoRepair, onRepaired, surface, nodeId, messageId }: VisualBlockProps) => {
     const { t: tr, i18n } = useTranslation();
