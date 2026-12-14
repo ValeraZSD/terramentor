@@ -1076,6 +1076,86 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
     ok('and a finger moved to the right brings in the next', counter() === '2 of 3', counter());
     rtl.remove();
 
+    // The strip scrubs, as in the phone galleries: a hand scrolling it shows the
+    // picture whose thumbnail is under its middle, so one swipe looks through
+    // them all; the viewer's own glide to the lit one shows nothing on the way.
+    // jsdom lays nothing out: a 300px strip, thumbnails 48px wide every 60px, its
+    // middle at 150; thumbnail i is centred when the strip is scrolled to 24 + 60i.
+    const elProto = window.HTMLElement.prototype;
+    const realRect = elProto.getBoundingClientRect;
+    let scrolled = 0;
+    const glides = [];
+    elProto.getBoundingClientRect = function () {
+        const rect = (left, width) => ({ left, width, right: left + width, top: 0, bottom: 48, height: 48, x: left, y: 0 });
+        if (this.hasAttribute('data-album-strip')) return rect(0, 300);
+        if (this.hasAttribute('data-album-thumb')) return rect(150 + [...this.parentElement.children].indexOf(this) * 60 - scrolled, 48);
+        return realRect.call(this);
+    };
+    elProto.scrollBy = function (o) { glides.push(o.behavior); scrolled += o.left; };
+    const strip = () => dialog()?.querySelector('[data-album-strip]');
+    const scrub = async (to, { hand = true } = {}) => {
+        await act(async () => {
+            if (hand) strip().dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', isPrimary: true }));
+            scrolled = to;
+            strip().dispatchEvent(new window.Event('scroll'));
+        });
+        await settle();
+    };
+    await key('Escape');
+    await mount(album);
+    await click(sent()[0]);
+    ok('the viewer opens with the lit thumbnail in the middle of the strip, at once', scrolled === 24 && glides.join() === 'auto', `${scrolled} ${glides}`);
+    await scrub(60);
+    ok('a hand scrolling the strip shows the picture under its middle', counter() === '2 of 3' && lit() === 1, counter());
+    await scrub(144);
+    ok('and, the same swipe going on, the next one', counter() === '3 of 3' && lit() === 2, counter());
+    ok('a picture picked by scrolling is not glided to again (it is in the middle already)', glides.length === 1, glides.join());
+    ok('it cuts to the picture, not sliding past the ones between', !/transition/.test(track()?.className ?? ''), track()?.className);
+    await scrub(400);
+    ok('scrolled past the last, the last stays shown', counter() === '3 of 3', counter());
+    await key('ArrowLeft');
+    ok('a key glides the strip to the new lit thumbnail', counter() === '2 of 3' && glides.at(-1) === 'smooth' && scrolled === 84, `${glides} ${scrolled}`);
+    await scrub(10, { hand: false });
+    ok('that glide passing the first thumbnail does not show it', counter() === '2 of 3', counter());
+    // A tap on a thumbnail: the finger lands on the strip, and the strip settling under it scrolls a little.
+    await act(async () => {
+        strip().dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', isPrimary: true }));
+        thumbs()[2].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        strip().dispatchEvent(new window.Event('scroll'));
+    });
+    await settle();
+    ok('a tap on a thumbnail shows its picture, not the one the settling strip has in the middle', counter() === '3 of 3' && lit() === 2, counter());
+    await key('ArrowLeft');
+    const wheel = async dy => {
+        await act(async () => { strip().dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: dy })); });
+        await settle();
+    };
+    await wheel(100);
+    ok('a mouse wheel notch over the strip shows the next picture', counter() === '3 of 3', counter());
+    await wheel(100);
+    ok('and at the last it stays', counter() === '3 of 3', counter());
+    await wheel(-100);
+    ok('a notch back the one before', counter() === '2 of 3', counter());
+    await wheel(-40);
+    await wheel(60);
+    ok('a wheel turned back counts from the turn, not from what went the other way', counter() === '3 of 3', counter());
+    await wheel(-100);
+    // A hand scrubbed earlier; then Tab lands on a thumbnail and the browser scrolls it into sight.
+    await act(async () => {
+        strip().dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', isPrimary: true }));
+        thumbs()[0].focus();
+        scrolled = 10;
+        strip().dispatchEvent(new window.Event('scroll'));
+    });
+    await settle();
+    ok('focus scrolling a thumbnail into sight does not change the picture', counter() === '2 of 3', counter());
+    document.documentElement.dataset.motion = 'reduce';
+    await key('Home');
+    ok('with motion reduced the strip jumps instead of gliding', counter() === '1 of 3' && glides.at(-1) === 'auto', glides.join());
+    delete document.documentElement.dataset.motion;
+    elProto.getBoundingClientRect = realRect;
+    delete elProto.scrollBy;
+
     await key('Escape');
     ok('Escape closes the viewer, focus going back to the thumbnail it was opened from', !dialog() && document.activeElement === sent()[0], document.activeElement?.outerHTML?.slice(0, 80));
     await click(sent()[2]);
@@ -1117,7 +1197,8 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
     await mount(many);
     ok('seven pictures show four tiles', tiles().length === 4, String(tiles().length));
     ok('the fourth counts the three no tile shows: +3', more(tiles()[3]) === '+3' && tiles().slice(0, 3).every(b => more(b) === null), more(tiles()[3]));
-    ok('the count is read out with the tile, as its text', tiles()[3].textContent.trim() === '+3' && tiles()[3].querySelector('img').alt === 'Page 4.png', tiles()[3].textContent);
+    ok('the count is read out with the tile in words, not as "plus three"', tiles()[3].getAttribute('aria-label') === 'Page 4.png, 3 more photos'
+        && tiles().slice(0, 3).every(b => !b.hasAttribute('aria-label')), tiles()[3].getAttribute('aria-label'));
     await click(tiles()[3]);
     ok('pressing it opens the album at that picture, all seven in it', counter() === '4 of 7' && thumbs().length === 7, `${counter()} ${thumbs().length}`);
     await key('End');
