@@ -266,11 +266,18 @@ section('plot — the points a graph is read for are computed, not read off the 
     check('a curve drawn twice does not "intersect" itself everywhere', at(findKeyPoints([{ fn: 'x' }, { fn: 'x' }], [-2, 2], evaluate), 'intersection').length === 0);
     check('points and parametric curves are left alone', findKeyPoints([{ fnType: 'points', points: [[1, 2]] }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }], [-3, 3], evaluate).length === 0);
     check('an expression that throws contributes nothing and throws nothing', findKeyPoints([{ fn: 'nope(' }], [-1, 1], evaluate).length === 0);
-    // Touching is judged beside the turn itself, not against the whole window:
-    // x² + 11 stays 1 above y = 10, and a window a hundred thousand wide must
-    // not make that gap a meeting.
-    const gap = at(findKeyPoints([{ fn: 'x^2+11' }, { fn: '10' }], [-100000, 100000], evaluate), 'intersection');
-    check('a gap of 1 is no tangency on a wide window: x² + 11 never meets 10', gap.length === 0, JSON.stringify(gap));
+    // A touch leaves only the rounding of the arithmetic behind, however wide
+    // the window: x² + 11 stays 1 above y = 10, and no zoom makes that a meeting.
+    for (const w of [1e5, 1e6, 1e8]) {
+        const gap = at(findKeyPoints([{ fn: 'x^2+11' }, { fn: '10' }], [-w, w], evaluate), 'intersection');
+        check(`a gap of 1 is no tangency on [−${w}, ${w}]: x² + 11 never meets 10`, gap.length === 0, JSON.stringify(gap));
+        const lifted = at(findKeyPoints([{ fn: 'x^2+1' }], [-w, w], evaluate), 'root');
+        check(`…nor does x² + 1 touch the axis there`, lifted.length === 0, JSON.stringify(lifted));
+    }
+    // A double root written out keeps its rounding: x² − 2x + 1 and
+    // x² − 2000x + 1000000 still touch the axis.
+    check('x² − 2x + 1 touches the axis at 1', at(findKeyPoints([{ fn: 'x^2-2*x+1' }], [-3, 3], evaluate), 'root').some(p => near(p.x, 1, 1e-6)));
+    check('x² − 2000x + 1000000 touches the axis at 1000', at(findKeyPoints([{ fn: 'x^2-2000*x+1000000' }], [990, 1010], evaluate), 'root').some(p => near(p.x, 1000, 1e-4)));
     const high = at(findKeyPoints([{ fn: 'x^2+1000000' }, { fn: '2*x+999999' }], [-3, 3.1], evaluate), 'intersection');
     check('…while a tangency up at a million still meets, at (1, 1000001)', high.length === 1 && near(high[0].x, 1, 1e-4) && near(high[0].y, 1000001, 1e-3), JSON.stringify(high));
     // A curve drawn over a sliver of the window (a range) is searched over its
@@ -283,6 +290,8 @@ section('plot — the points a graph is read for are computed, not read off the 
     // up at ten billion must not fold the y-intercepts (0, 0) and (0, 1) into one.
     const apart = at(findKeyPoints([{ fn: 'x' }, { fn: 'x+1' }, { fn: '10000000000' }], [-3, 3], evaluate), 'yIntercept');
     check('a far-off curve leaves (0, 0) and (0, 1) two points', apart.length === 2 && apart.some(p => p.y === 0) && apart.some(p => p.y === 1), JSON.stringify(apart));
+    const steepApart = at(findKeyPoints([{ fn: 'x' }, { fn: '10000000*x+1' }], [-3, 3], evaluate), 'yIntercept');
+    check('…and so does a steep line through (0, 1) beside y = x', steepApart.length === 2 && steepApart.some(p => near(p.y, 0, 1e-6)) && steepApart.some(p => p.y === 1), JSON.stringify(steepApart));
     // Two steep lines crossing on the axis are still one dot that is all three.
     const steep = findKeyPoints([{ fn: '1000000*(x-1000)' }, { fn: '-1000000*(x-1000)' }], [990, 1010], evaluate);
     check('…while steep lines crossing on the axis stay one point', steep.length === 1 && steep[0].kinds.join() === 'intersection,root', JSON.stringify(steep));

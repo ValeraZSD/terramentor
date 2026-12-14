@@ -110,6 +110,17 @@ interface Found { x: number; y: number }
 /** A refined turn; `beside` is how far from zero g is at the samples on either side of it. */
 interface Turn extends Found { kind: 'max' | 'min'; beside: number }
 
+/** How far g's values spread over the few floats around x: the rounding its arithmetic leaves there. */
+function wobble(g: (x: number) => number, x: number): number {
+    const u = Number.EPSILON * Math.max(1, Math.abs(x));
+    let lo = Infinity, hi = -Infinity;
+    for (let k = -4; k <= 4; k++) {
+        const v = g(x + k * u);
+        if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    }
+    return hi > lo ? hi - lo : 0;
+}
+
 /**
  * Where sampled g crosses zero, including touching it (a double root); [] for a
  * g that is zero throughout. `size` is how large the values g is the
@@ -136,13 +147,17 @@ function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns?: T
             if (Number.isFinite(x)) out.push(x);
         }
     }
-    // Touching without crossing: a turn of g that sits on zero. On zero is
-    // judged beside the turn as well as against the window: far-off values in
-    // the billions must not let a gap of 1 pass as a touch. Only a millionth of
-    // the neighbouring samples is left, or the rounding of the two heights.
+    // Touching without crossing: a turn of g that sits on zero. A touch leaves
+    // only the rounding of g's own arithmetic, whatever the window: what is
+    // left must be no more than g wobbles between the floats right beside the
+    // turn (x² − 2000x + 1000000 at 1000), or than the rounding of the two
+    // heights g is the difference of. A gap of 1 under x² + 11 against 10
+    // stays a gap at any zoom. `beside` covers a g with no rounding at all,
+    // where the search stops a hair from the touch.
     for (const t of turns) {
         const a = Math.abs(t.y);
-        if (a <= zero && (a <= 1e-6 * t.beside || a <= 1e-12 * size(t.x))) out.push(t.x);
+        if (a > zero) continue;
+        if (a <= 1e-20 * t.beside || a <= 1e-12 * size(t.x) || a <= 4 * wobble(g, t.x)) out.push(t.x);
     }
     const tol = 1e-9 * Math.max(1, Math.abs(xs[xs.length - 1] - xs[0]));
     return out.sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > tol);
@@ -219,8 +234,19 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
     });
     const grids1 = curves.map(c => gridOver(c.lo, c.hi));
     const samples = fns.map((f, ci) => grids1[ci].map(f));
-    // How tall each curve is in the window: what "the same place" is measured against.
-    const tall = new Map(curves.map((c, ci) => [c.index, spanOf(samples[ci])]));
+    // How steep each curve is at x: how far a point found on it can sit in y
+    // from the same point found another way, by a few floats' error in x.
+    const fnOf = new Map(curves.map((c, ci) => [c.index, fns[ci]]));
+    const steepness = (curvesOn: number[], x: number) => {
+        const d = 1e-6 * Math.max(1, Math.abs(x));
+        let s = 0;
+        for (const c of curvesOn) {
+            const f = fnOf.get(c)!;
+            const v = Math.abs(f(x + d) - f(x - d)) / (2 * d);
+            if (Number.isFinite(v)) s = Math.max(s, v);
+        }
+        return s;
+    };
     const found: KeyPoint[] = [];
     const add = (kind: KeyPointKind, curvesOn: number[], list: Found[]) => {
         if (list.length > PER_CURVE_CAP) return;
@@ -269,7 +295,7 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
     // Past the cap, the most telling points stay (crossings first, then
     // turns, then intercepts), wherever along the window they are. Within one
     // kind the sort is stable, so the left-most of that kind are the ones kept.
-    const merged = merge(found, window[1] - window[0], p => Math.max(...p.curves.map(c => tall.get(c) ?? 1)), xLog);
+    const merged = merge(found, window[1] - window[0], steepness, xLog);
     if (merged.length <= TOTAL_CAP) return merged;
     const rank = (p: KeyPoint) => KIND_ORDER.indexOf(p.kinds[0]);
     return [...merged].sort((a, b) => rank(a) - rank(b)).slice(0, TOTAL_CAP).sort((a, b) => a.x - b.x);
@@ -277,13 +303,16 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
 
 /**
  * One point per place: a vertex on the x axis is one dot that is two things,
- * not two dots. "The same place" in y is measured against the curves the two
- * points lie on (`tall`), so a steep line keeps its slack while a far-off
- * level line does not fold (0, 0) and (0, 1) into one.
+ * not two dots. "The same place" in y is measured at the point itself: a
+ * ten-millionth of its height, plus what a few floats' error in x moves it on
+ * the steepest curve it lies on. So two steep lines crossing on the axis are
+ * one dot, while (0, 0) and (0, 1) stay two however steep or far-off the
+ * other curves are.
  */
-function merge(points: KeyPoint[], xSpan: number, tall: (p: KeyPoint) => number, xLog: boolean): KeyPoint[] {
+function merge(points: KeyPoint[], xSpan: number, steepness: (curves: number[], x: number) => number, xLog: boolean): KeyPoint[] {
     const out: KeyPoint[] = [];
-    const ey = (p: KeyPoint, q: KeyPoint) => 1e-7 * Math.max(tall(p), tall(q));
+    const ey = (p: KeyPoint, q: KeyPoint) => 1e-7 * Math.max(1, Math.abs(p.y), Math.abs(q.y))
+        + steepness([...new Set([...p.curves, ...q.curves])], p.x) * 8 * Number.EPSILON * Math.max(1, Math.abs(p.x));
     // On a log axis "the same place" is relative: 1.00 and 1.05 are far apart on 1…10⁶.
     const ex = (x: number) => 1e-7 * (xLog ? Math.abs(x) : xSpan);
     for (const p of points.sort((a, b) => a.x - b.x)) {
