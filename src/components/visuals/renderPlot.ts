@@ -5,6 +5,7 @@ import { readCurve, validatePlotRender } from './validatePlot';
 import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
 import { settlePlotGestures } from './plotGestures';
+import { attachKeyPoints, coordinatesAt, type KeyPointChart } from './plotKeyPointLayer';
 
 /**
  * Mathematical function graphs via function-plot. Accepts either a JSON config
@@ -143,6 +144,9 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     stage.style.width = `${width}px`;
     stage.style.maxWidth = '100%';
     stage.style.margin = '0 auto';
+    // A graph is mathematics: x grows to the right in every language, so its
+    // stage is a left-to-right island and its arrow keys follow the axis.
+    stage.dir = 'ltr';
     el.appendChild(stage);
 
     // A y range the spec did not give is fitted to the curves (plotDomain.ts):
@@ -164,7 +168,15 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     // function-plot throws synchronously on unparseable expressions — exactly
     // what we want; the shell catches it and shows the source.
-    type Chart = { meta?: { zoomBehavior?: { filter?: (f: (e: Event) => boolean) => unknown } } };
+    type Chart = KeyPointChart & { meta: { zoomBehavior?: { filter?: (f: (e: Event) => boolean) => unknown } } };
+    // The cursor's own readout, written in the reader's number style and to
+    // the precision the window reads to, rather than function-plot's fixed
+    // "(3.322, 9.998)" with a decimal point in every language.
+    let drawn: Chart | null = null;
+    const tip = options.tip && typeof options.tip === 'object' && !Array.isArray(options.tip) ? options.tip as Record<string, unknown> : {};
+    if (typeof tip.renderer !== 'function') {
+        options.tip = { ...tip, renderer: (x: number, y: number) => drawn ? coordinatesAt(drawn, x, y) : `(${x.toFixed(3)}, ${y.toFixed(3)})` };
+    }
     const draw = (): Chart => functionPlot({
         grid: true,
         ...options,
@@ -173,6 +185,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         height,
     } as never) as unknown as Chart;
     let chart = draw();
+    drawn = chart;
 
     // function-plot's default graph evaluates with INTERVAL arithmetic, which
     // cannot raise to a variable or fractional power: 2^x and x^0.5 draw
@@ -188,6 +201,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         for (const i of blank) Object.assign(data[i] as Record<string, unknown>, { graphType: 'polyline', sampler: 'builtIn' });
         stage.replaceChildren();
         chart = draw();
+        drawn = chart;
     }
 
     // The page keeps the wheel and the one-finger scroll; the graph takes a
@@ -196,6 +210,16 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX);
     thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX);
+    // function-plot writes a whole tick through d3 ("−1", U+2212) and a
+    // fractional one with toString ("-0.5", a hyphen): one axis, two minus
+    // signs. Every redraw (a pan or zoom) writes them afresh.
+    const minusSigns = () => {
+        for (const t of stage.querySelectorAll('g.axis g.tick text')) {
+            if (t.textContent?.startsWith('-')) t.textContent = '−' + t.textContent.slice(1);
+        }
+    };
+    minusSigns();
+    chart.on('after:draw', minusSigns);
 
     // Now that the curve exists in the DOM, assert it is actually a curve. A
     // flat or NaN-filled line renders without complaint, so this is the only
@@ -205,6 +229,20 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         return e && typeof e.fn === 'string' && (e.fnType === undefined || e.fnType === 'linear')
             ? [{ index, label: e.fn }] : [];
     }));
+
+    // Where the curves meet, cross an axis or turn, named on hover, tap or
+    // the arrow keys (plotKeyPointLayer.ts). Not in a question: there the
+    // crossing may be the answer. Nor in a thumbnail, which nothing can reach.
+    if (ctx.inQuestion || ctx.thumbnail) return;
+    const xAxis = options.xAxis && typeof options.xAxis === 'object' ? options.xAxis as Record<string, unknown> : {};
+    return attachKeyPoints({
+        stage,
+        chart,
+        data,
+        evaluate: (d, prop, vars) => EvalBuiltIn(d, prop, vars),
+        xLog: xAxis.type === 'log',
+        palette: ctx.palette,
+    });
 };
 
 export default renderPlot;
