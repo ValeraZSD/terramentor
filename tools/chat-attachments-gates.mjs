@@ -1176,6 +1176,19 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
     await act(async () => { tiles()[3].querySelector('img').dispatchEvent(new window.Event('error')); });
     await settle();
     ok('a picture that fails to load does not stay unseen', !tiles()[3].querySelector('img').classList.contains('opacity-0'));
+    // A picture already complete when its tile mounts (from the cache) is read without a load event.
+    const imgProto = window.HTMLImageElement.prototype;
+    const realDesc = Object.fromEntries(['complete', 'naturalWidth', 'naturalHeight'].map(k => [k, Object.getOwnPropertyDescriptor(imgProto, k)]));
+    Object.defineProperty(imgProto, 'complete', { get: () => true, configurable: true });
+    Object.defineProperty(imgProto, 'naturalWidth', { get: () => 1600, configurable: true });
+    Object.defineProperty(imgProto, 'naturalHeight', { get: () => 1200, configurable: true });
+    await mount([shaped(75, 1600, 1200), shaped(76, 1600, 1200)]);
+    ok('a picture already in when its tile mounts is read and seen, with no load event',
+        tiles().every(b => !b.querySelector('img').classList.contains('opacity-0') && b.getAttribute('data-fit') === 'cover'),
+        tiles().map(b => `${b.getAttribute('data-fit')} ${b.querySelector('img').className}`).join(' | '));
+    for (const [k, d] of Object.entries(realDesc)) {
+        if (d) Object.defineProperty(imgProto, k, d); else delete imgProto[k];
+    }
     proto.getContext = () => { throw new Error('no canvas'); };
     await mount([shaped(81, 1600, 1200), shaped(82, 1600, 1200)]);
     await loaded(tiles()[0], 1600, 1200);
