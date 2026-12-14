@@ -264,7 +264,14 @@ section('a new library answers with the web; an older one keeps what it had');
     const boot = (dir, seed) => {
         mkdirSync(dir, { recursive: true });
         const r = spawnSync(process.execPath, [self, '--boot', dir, ...(seed ? [seed] : [])], { encoding: 'utf8', timeout: 120000 });
-        try { return JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch { return { error: String(r.stderr || r.stdout).slice(-600) }; }
+        let out;
+        try { out = JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch { out = { error: String(r.stderr || r.stdout).slice(-600) }; }
+        // A start that only seeds a value must have stored it, or every check
+        // after it would read a library in some other shape.
+        if (seed && (r.status !== 0 || out.stored !== (seed === 'absent' ? null : seed))) {
+            throw new Error(`seeding ${dir} with ${seed} failed: ${JSON.stringify(out)}`);
+        }
+        return out;
     };
     const all = (paths, want) => ['ollama', 'openai native', 'openai text'].every(p => paths?.[p] === want);
     const fresh = boot(join(scratch, 'lib-new'));
