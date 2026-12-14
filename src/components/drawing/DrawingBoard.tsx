@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 // The page icons are renamed: a bare `File` here would hide the browser's File.
 import { Eraser, File as BlankPage, FileSpreadsheet as GridPage, FileText as LinedPage, Redo2, Trash2, Undo2, X } from 'lucide-react';
-import { useStore, themeKeyOf } from '../../store';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { usePortalAccent } from '../../hooks/usePortalAccent';
 import { useStudyClock } from '../../hooks/useStudyClock';
@@ -17,7 +16,7 @@ import {
     isBlank, isEraserEnd, mayDraw, paperLines, redo, shownStrokes, smoothPressure, strokeSegments, undo,
     type BoardHistory, type BoardOp, type Box, type Ink, type Paper, type Stroke,
 } from '../../utils/drawing';
-import { ensureContrast, mixColors, parseColor, readVisualPalette, rgbToHex } from '../visuals/palette';
+import { ensureContrast, mixColors, parseColor, rgbToHex } from '../visuals/palette';
 import { Button, IconButton } from '../ui/Button';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import SegmentedControl, { type Segment } from '../ui/SegmentedControl';
@@ -34,9 +33,11 @@ import { cx } from '../ui/vocabulary';
  * (✕, Escape, Back, a tap beside it) never throws a drawing away, so it asks
  * nothing; opening it again finds the drawing as it was left.
  *
- * The board is drawn in the theme's colours; the picture is always dark ink on
- * white paper, like a page — what a model reading handwriting reads best, and
- * what the picture looks like wherever it is shown later.
+ * The board is a white page with dark ink in either theme, and the picture is
+ * that same page: what is drawn is what is sent, what the chat shows and what
+ * a download holds. A board in the dark theme's colours sent a picture that
+ * looked nothing like it (light ink on dark, then dark ink on white in the
+ * chat). Dark on white is also what a model reading handwriting reads best.
  */
 
 type Choice = Ink | 'eraser';
@@ -62,8 +63,8 @@ function coloursFor(paper: string, ink: string): Colours {
     };
 }
 
-/** The picture's colours, whatever the theme: a white page. */
-const PICTURE_COLOURS = coloursFor('#ffffff', '#1e293b');
+/** The page's colours, on the board and in the picture, whatever the theme. */
+const PAGE_COLOURS = coloursFor('#ffffff', '#1e293b');
 
 const TOOL_ICON = 'h-4 w-4';
 
@@ -96,19 +97,20 @@ function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, colours: Col
 
 /**
  * The paper, in DEVICE pixels so each line lands on whole pixels and stays
- * sharp: `rect` is the part of the board (CSS pixels) the canvas shows,
- * `scale` its device pixels per CSS pixel.
+ * sharp: `rect` is the part of the page (CSS pixels from the board's corner)
+ * the canvas shows, which for a picture may reach past the board's edge;
+ * `scale` is its device pixels per CSS pixel.
  */
 function paintPaper(ctx: CanvasRenderingContext2D, rect: Box, scale: number, paper: Paper, colours: Colours) {
     const w = ctx.canvas.width, h = ctx.canvas.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = colours.paper;
     ctx.fillRect(0, 0, w, h);
-    const { rows, columns } = paperLines(paper, rect.x1, rect.y1);
+    const { rows, columns } = paperLines(paper, rect);
     const lw = Math.max(1, Math.round(scale));
     ctx.fillStyle = colours.line;
-    for (const y of rows) if (y >= rect.y0) ctx.fillRect(0, Math.round((y - rect.y0) * scale) - Math.floor(lw / 2), w, lw);
-    for (const x of columns) if (x >= rect.x0) ctx.fillRect(Math.round((x - rect.x0) * scale) - Math.floor(lw / 2), 0, lw, h);
+    for (const y of rows) ctx.fillRect(0, Math.round((y - rect.y0) * scale) - Math.floor(lw / 2), w, lw);
+    for (const x of columns) ctx.fillRect(Math.round((x - rect.x0) * scale) - Math.floor(lw / 2), 0, lw, h);
 }
 
 /** Every stroke on the board onto a clear canvas whose transform is already set. */
@@ -139,15 +141,15 @@ function inkLeft(canvas: HTMLCanvasElement, done: readonly BoardOp[], cssWidth: 
 }
 
 /**
- * The drawing as a PNG: cut to the drawing with its margin (`exportRect`), at
- * twice the board's resolution unless that passes 2048 pixels, ink on white.
- * The ink is drawn on a layer of its own first, so the eraser takes out ink
- * and never the paper's lines.
+ * The drawing as a PNG: framed round the drawing with its margin
+ * (`exportRect`), at twice the board's resolution unless that passes 2048
+ * pixels, the page as the board shows it. The ink is drawn on a layer of its
+ * own first, so the eraser takes out ink and never the paper's lines.
  */
-async function pictureOf(done: readonly BoardOp[], paper: Paper, board: { w: number; h: number }): Promise<Blob | null> {
+async function pictureOf(done: readonly BoardOp[], paper: Paper): Promise<Blob | null> {
     const bounds = inkBounds(done);
     if (!bounds) return null;
-    const rect = exportRect(bounds, board);
+    const rect = exportRect(bounds);
     const scale = exportScale(rect);
     const w = Math.max(1, Math.round((rect.x1 - rect.x0) * scale));
     const h = Math.max(1, Math.round((rect.y1 - rect.y0) * scale));
@@ -158,9 +160,9 @@ async function pictureOf(done: readonly BoardOp[], paper: Paper, board: { w: num
     const pctx = page.getContext('2d');
     const lctx = layer.getContext('2d');
     if (!pctx || !lctx) return null;
-    paintPaper(pctx, rect, scale, paper, PICTURE_COLOURS);
+    paintPaper(pctx, rect, scale, paper, PAGE_COLOURS);
     lctx.setTransform(scale, 0, 0, scale, -rect.x0 * scale, -rect.y0 * scale);
-    paintInk(lctx, done, PICTURE_COLOURS);
+    paintInk(lctx, done, PAGE_COLOURS);
     pctx.drawImage(layer, 0, 0);
     return new Promise(resolve => page.toBlob(b => resolve(b), 'image/png'));
 }
@@ -194,11 +196,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
     const ringRef = useRef<HTMLDivElement>(null);
     const paperButtonRef = useRef<HTMLButtonElement>(null);
     const mouse = usePhysicalKeyboard();
-    const themeKey = useStore(s => themeKeyOf(s.theme, s.themeTint));
-    const colours = useMemo(() => {
-        const p = readVisualPalette(themeKey);
-        return coloursFor(p.bg, p.fg);
-    }, [themeKey]);
+    const colours = PAGE_COLOURS;
 
     const saved = drafts.get(draftKey);
     const [history, setHistory] = useState<BoardHistory>(saved?.history ?? EMPTY_HISTORY);
@@ -212,8 +210,6 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
     const historyRef = useRef(history);
     const choiceRef = useRef(choice);
     choiceRef.current = choice;
-    const coloursRef = useRef(colours);
-    coloursRef.current = colours;
     /** The pen colour the eraser goes back to, and draws a stylus's eraser end beside. */
     const lastInk = useRef<Ink>(choice === 'eraser' ? 'ink' : choice);
     const live = useRef<Live | null>(null);
@@ -254,7 +250,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         return () => ro.disconnect();
     }, []);
 
-    // The paper: redrawn when its kind, the theme or the size changes.
+    // The paper: redrawn when its kind or the size changes.
     useLayoutEffect(() => {
         const canvas = paperRef.current;
         if (!canvas || !size.w || !size.h) return;
@@ -271,7 +267,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         const canvas = inkRef.current;
         if (!canvas || !size.w || !size.h) return;
         const dpr = window.devicePixelRatio || 1;
-        const key = `${size.w}x${size.h}@${dpr}|${themeKey}`;
+        const key = `${size.w}x${size.h}@${dpr}`;
         if (painted.current?.done === history.done && painted.current.key === key) return;
         canvas.width = Math.round(size.w * dpr);
         canvas.height = Math.round(size.h * dpr);
@@ -283,7 +279,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         // A stroke still being drawn when the board changed size goes back on too.
         const l = live.current;
         if (l) l.drawn = paintStroke(ctx, l.stroke, colours, false);
-    }, [size, history, colours, themeKey]);
+    }, [size, history, colours]);
 
     // Every pen line can be rubbed out, and then there is nothing to send. The
     // pixels are read only when an eraser stroke is on the board, after the
@@ -318,7 +314,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         };
         const paintNew = (l: Live, final: boolean) => {
             const ctx = ctxOf();
-            if (ctx) l.drawn += paintStroke(ctx, l.stroke, coloursRef.current, final, l.drawn);
+            if (ctx) l.drawn += paintStroke(ctx, l.stroke, PAGE_COLOURS, final, l.drawn);
         };
         const ring = (e: PointerEvent | null) => {
             const el = ringRef.current;
@@ -423,7 +419,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
         if (busy || blank) return;
         setBusy(true);
         try {
-            const blob = await pictureOf(historyRef.current.done, paper, size);
+            const blob = await pictureOf(historyRef.current.done, paper);
             if (!blob) return;
             const at = new Date();
             const file = new File([blob], drawingFileName(t("Drawing"), at), { type: 'image/png', lastModified: at.getTime() });
@@ -461,7 +457,8 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
             title: inkNames[ink],
             label: (
                 <>
-                    <span aria-hidden="true" className="block h-4 w-4 rounded-full" style={{ backgroundColor: colours.ink[ink] }} />
+                    {/* The page's own pen colours: the dark pen needs a light rim on the dark theme's toolbar. */}
+                    <span aria-hidden="true" className="block h-4 w-4 rounded-full dark:ring-1 dark:ring-white/70" style={{ backgroundColor: colours.ink[ink] }} />
                     <span className="sr-only">{inkNames[ink]}</span>
                 </>
             ),
@@ -512,7 +509,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
                             <IconButton label={t("Close")} icon={<X className="h-5 w-5" aria-hidden="true" />} onClick={onClose} />
                         </div>
 
-                        <div ref={areaRef} className="relative min-h-0 flex-1 overflow-hidden border-y border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                        <div ref={areaRef} className="relative min-h-0 flex-1 overflow-hidden border-y border-slate-200 bg-white dark:border-slate-700">
                             <canvas ref={paperRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
                             <canvas
                                 ref={inkRef}
@@ -526,7 +523,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
                             <div
                                 ref={ringRef}
                                 aria-hidden="true"
-                                className="pointer-events-none absolute hidden rounded-full border border-slate-500 dark:border-slate-400"
+                                className="pointer-events-none absolute hidden rounded-full border border-slate-500"
                                 style={{ left: -ERASER_WIDTH / 2, top: -ERASER_WIDTH / 2, width: ERASER_WIDTH, height: ERASER_WIDTH }}
                             />
                         </div>

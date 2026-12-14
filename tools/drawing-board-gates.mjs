@@ -14,7 +14,8 @@
  *      visibly does nothing; a stylus's pressure moves the line's width and a
  *      mouse or a finger keeps one width; a line drawn piece by piece as its
  *      samples arrive is exactly the line drawn whole; the picture is cut to
- *      the drawing with a margin, kept inside the board and at most 2048
+ *      the drawing with an even margin, centred on it (the paper carries on
+ *      past the board's edge, its lines at the same step) and at most 2048
  *      pixels long; who may draw (one line at a time, the main button, no
  *      finger once a stylus has touched the board);
  *   2. the board, mounted in jsdom from the real `AttachMenu`: "Draw" is in the
@@ -24,7 +25,8 @@
  *      redo and clear, by button and by Ctrl+Z / Ctrl+Y; the hand-on button is
  *      off until something is drawn; closing keeps the drawing, handing it on
  *      gives the composer one PNG `File` named for when it was drawn and empties
- *      the board; the picture is dark ink on white paper in either theme; a
+ *      the board; the board and the picture are the same white page with
+ *      dark ink in either theme; a
  *      file dropped on the board never reaches the chat's drop; and nothing in
  *      the whole flow makes a request.
  *
@@ -120,23 +122,33 @@ const eraser = points => ({ kind: 'stroke', stroke: { tool: 'eraser', ink: 'ink'
 }
 
 {
-    const board = { w: 1000, h: 600 };
-    const small = M.exportRect({ x0: 500, y0: 300, x1: 520, y1: 320 }, board);
-    ok('a small drawing gets at least 240 pixels of paper a side, centred on it',
-        small.x1 - small.x0 === 240 && small.y1 - small.y0 === 240 && small.x0 < 500 && small.x1 > 520 && Math.abs((small.x0 + small.x1) / 2 - 510) <= 1, JSON.stringify(small));
-    const big = M.exportRect({ x0: 100, y0: 100, x1: 700, y1: 400 }, board);
+    const small = M.exportRect({ x0: 500, y0: 300, x1: 520, y1: 320 });
+    ok('a small drawing gets a page 240 wide and half that tall, centred on it',
+        small.x1 - small.x0 === 240 && small.y1 - small.y0 === 120 && Math.abs((small.x0 + small.x1) / 2 - 510) <= 1 && Math.abs((small.y0 + small.y1) / 2 - 310) <= 1, JSON.stringify(small));
+    // The chat shows a picture at a fixed height, up to twice as wide: a
+    // longer line of working lost its ends there.
+    const line = M.exportRect({ x0: 0, y0: 0, x1: 1000, y1: 60 });
+    ok('a long line of working is never more than twice as wide as tall, so the chat shows it whole',
+        (line.x1 - line.x0) <= 2 * (line.y1 - line.y0) && line.x0 === -24 && line.x1 === 1024 && Math.abs((line.y0 + line.y1) / 2 - 30) <= 1, JSON.stringify(line));
+    const big = M.exportRect({ x0: 100, y0: 100, x1: 700, y1: 400 });
     ok('a larger drawing keeps a margin of 24 round it', big.x0 === 76 && big.y0 === 76 && big.x1 === 724 && big.y1 === 424, JSON.stringify(big));
-    const corner = M.exportRect({ x0: 2, y0: 3, x1: 20, y1: 30 }, board);
-    ok('a drawing in a corner is framed inside the board, not past its edge', corner.x0 === 0 && corner.y0 === 0 && corner.x1 === 240 && corner.y1 === 240, JSON.stringify(corner));
-    const tiny = M.exportRect({ x0: 10, y0: 10, x1: 30, y1: 30 }, { w: 200, h: 150 });
-    ok('a board smaller than the least frame gives all of itself', tiny.x0 === 0 && tiny.y0 === 0 && tiny.x1 === 200 && tiny.y1 === 150, JSON.stringify(tiny));
+    // A formula written along the top of a phone's board, 400 wide, from edge
+    // to edge: kept inside the board, it came out with no margin above it or
+    // at its sides and all the spare paper below it.
+    const top = M.exportRect({ x0: 10, y0: 10, x1: 390, y1: 130 });
+    ok('a drawing along the board\'s top and sides keeps its 24 of margin on each side: the paper carries on past the edge',
+        top.x0 === -14 && top.x1 === 414 && top.y0 < 10 - 24, JSON.stringify(top));
+    ok('and stays centred in its frame: as much paper above it as below', Math.abs((10 - top.y0) - (top.y1 - 130)) <= 1, JSON.stringify(top));
+    // A frame at least 240 tall left this sum in a band of white several times its height.
+    ok('with only the paper its shape needs above and below: half the width tall', top.y1 - top.y0 === 214, JSON.stringify(top));
+    const corner = M.exportRect({ x0: 2, y0: 3, x1: 20, y1: 30 });
+    ok('a drawing in a corner is centred in its frame, the frame reaching past the corner',
+        corner.x0 < 0 && corner.y0 < 0 && Math.abs((corner.x0 + corner.x1) / 2 - 11) <= 1 && Math.abs((corner.y0 + corner.y1) / 2 - 16.5) <= 1, JSON.stringify(corner));
     // Written on a phone held upright, then turned sideways: the board is now
     // 228 tall and the working sits below that. It is still the drawing.
-    const turned = M.exportRect({ x0: 100, y0: 300, x1: 300, y1: 700 }, { w: 800, h: 228 });
+    const turned = M.exportRect({ x0: 100, y0: 300, x1: 300, y1: 700 });
     ok('ink past the board\'s edge (the board got smaller) is in the picture with its margin',
         turned.x0 === 76 && turned.x1 === 324 && turned.y0 === 276 && turned.y1 === 724, JSON.stringify(turned));
-    const partly = M.exportRect({ x0: 100, y0: 100, x1: 300, y1: 400 }, { w: 800, h: 228 });
-    ok('and ink partly past it is all in the picture', partly.y0 === 76 && partly.y1 === 424, JSON.stringify(partly));
     ok('the picture is twice the board\'s resolution when that fits', M.exportScale({ x0: 0, y0: 0, x1: 600, y1: 400 }) === 2);
     const huge = { x0: 0, y0: 0, x1: 1900, y1: 900 };
     ok('and at most 2048 pixels on its long edge', Math.round(1900 * M.exportScale(huge)) <= 2048 && M.exportScale(huge) < 2);
@@ -146,10 +158,16 @@ const eraser = points => ({ kind: 'stroke', stroke: { tool: 'eraser', ink: 'ink'
 }
 
 {
-    const lined = M.paperLines('lined', 200, 100), grid = M.paperLines('grid', 100, 60), blank = M.paperLines('blank', 100, 100);
+    const area = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+    const lined = M.paperLines('lined', area(0, 0, 200, 100)), grid = M.paperLines('grid', area(0, 0, 100, 60)), blank = M.paperLines('blank', area(0, 0, 100, 100));
     ok('ruled paper has rows only, a step apart', lined.columns.length === 0 && JSON.stringify(lined.rows) === JSON.stringify([32, 64, 96]));
     ok('grid paper has rows and columns', JSON.stringify(grid.rows) === JSON.stringify([24, 48]) && JSON.stringify(grid.columns) === JSON.stringify([24, 48, 72, 96]));
     ok('blank paper has none', !blank.rows.length && !blank.columns.length);
+    const past = M.paperLines('grid', area(-50, -30, 30, 30));
+    ok('past the board\'s edge the lines carry on at the same step, through the edge itself',
+        JSON.stringify(past.rows) === JSON.stringify([-24, 0, 24]) && JSON.stringify(past.columns) === JSON.stringify([-48, -24, 0, 24]), JSON.stringify(past));
+    const edge = M.paperLines('grid', area(-48, 0, 48, 48));
+    ok('a line on the frame\'s own edge is left out', JSON.stringify(edge.columns) === JSON.stringify([-24, 0, 24]) && JSON.stringify(edge.rows) === JSON.stringify([24]), JSON.stringify(edge));
 }
 
 {
@@ -512,15 +530,16 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     await openBoard();
     ok('opened after handing on, the board is blank', strokes().length === 0 && button('Add to message').disabled && button('Undo').disabled);
 
-    // In dark: the board is dark, the picture still a white page.
+    // In dark: the board is the same white page as the picture, so what is
+    // drawn is what is sent (a dark board sent a picture unlike it).
     await key('Escape');
     store.theme = 'dark';
     await mount();
     await openBoard();
     const darkPaper = (dialog().querySelector('canvas[aria-hidden="true"]').__log ?? []).find(e => e.name === 'fillRect');
-    ok('in the dark theme the board is dark', darkPaper && darkPaper.fillStyle.toLowerCase() !== '#ffffff', darkPaper?.fillStyle);
+    ok('in the dark theme the board is the same white page', darkPaper?.fillStyle.toLowerCase() === '#ffffff', darkPaper?.fillStyle);
     await line([[100, 100], [150, 140], [200, 180]], { pointerType: 'mouse' });
-    ok('and the ink light', strokes().filter(e => e.name === 'stroke').every(e => e.strokeStyle.toLowerCase() !== '#1e293b'), strokes()[0]?.strokeStyle);
+    ok('and the ink on it dark, as in the picture', strokes().filter(e => e.name === 'stroke').every(e => e.strokeStyle.toLowerCase() === '#1e293b'), strokes()[0]?.strokeStyle);
     await click(button('Add to message'));
     await settle(30);
     const darkPic = exports.at(-1);
@@ -528,6 +547,20 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     ok('the picture is a white page in the dark theme too', darkPic?.log.find(e => e.name === 'fillRect')?.fillStyle.toLowerCase() === '#ffffff');
     ok('with dark ink on it', !!darkLayer && darkLayer.__log.filter(e => e.name === 'stroke').every(e => e.strokeStyle.toLowerCase() === '#1e293b'), darkLayer?.__log.find(e => e.name === 'stroke')?.strokeStyle);
     store.theme = 'light';
+
+    // A formula written along the board's top from edge to edge: the picture's
+    // frame reaches past the board, so the margin is the same on every side
+    // (kept inside the board, it lost the margin there and put the spare paper below).
+    await mount();
+    await openBoard();
+    await line([[4, 6], [400, 12], [796, 8]], { pointerType: 'mouse' });
+    await click(button('Add to message'));
+    await settle(30);
+    const edgePic = exports.at(-1);
+    const edgeLayer = edgePic && canvases.filter(c => c !== edgePic.canvas && c.width === edgePic.w && c.height === edgePic.h && (c.__log ?? []).some(e => e.name === 'stroke')).at(-1);
+    const shift = edgeLayer?.__log.find(e => e.name === 'setTransform')?.args;
+    ok('ink along the board\'s top and sides is framed past the board\'s edge, the same margin all round',
+        !!shift && shift[4] > 0 && shift[5] > 0 && edgePic.w > 800 * 2, `${JSON.stringify(shift)} ${edgePic?.w}x${edgePic?.h}`);
 
     // On a touch screen.
     device.fine = false;
