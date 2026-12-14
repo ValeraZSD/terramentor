@@ -328,6 +328,7 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     // that Play does. This click is a screen reader's activate (no pointer, `detail` 0),
     // asked of the drawing as it is now; taps and the stage's own scrollbar are
     // tools/plot-gesture-gates (they need layout, which jsdom has not).
+    check('…a Play beside the picture, not in it: its press (Enter, Space or a click) never also reaches the picture\'s own click, so one press starts it once', !!playButton() && !!stage() && !stage().contains(playButton()) && playButton().parentElement === stage().parentElement);
     await click(running);
     check('…a click no pointer made on the paused picture plays it on, as its Play does', running.__paused === false && !playButton(), `paused ${running.__paused}, play ${!!playButton()}`);
     await click(playButton());
