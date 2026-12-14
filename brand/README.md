@@ -31,10 +31,6 @@ sub-pixel and turn the middle of the mark to grey mud.
 | `terramentor-favicon.svg` | full bleed, rounded, the heavier line: the browser tab |
 | `terramentor-wordmark.svg` | the lockup on a light ground |
 | `terramentor-wordmark-dark.svg` | the lockup on a dark ground |
-| `terramentor-wordmark-accent.svg` | the lockup in the accent blue, legible on light and dark alike: the README, where GitHub picks a `<picture>` source by the system's theme rather than GitHub's own |
-
-`terramentor-wordmark-accent.png` is that lockup at 603×144, drawn by a browser (the text is
-Segoe UI) on a transparent background.
 
 `public/icons/` is rastered from the three tiled cuts:
 `icon-192.png`/`icon-512.png` from the app icon, `icon-maskable-512.png` and

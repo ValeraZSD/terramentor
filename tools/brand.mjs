@@ -121,7 +121,6 @@ async function apply() {
     for (const [name, make] of Object.entries(ARTWORK)) put(resolve(brand, `${name}.svg`), make());
     put(resolve(brand, 'terramentor-wordmark.svg'), wordmarkSvg({}));
     put(resolve(brand, 'terramentor-wordmark-dark.svg'), wordmarkSvg({ ink: '#F1F5F9' }));
-    put(resolve(brand, 'terramentor-wordmark-accent.svg'), wordmarkSvg({ ink: '#0284C7' }));
 
     const icon = ARTWORK['terramentor-icon']();
     const maskable = ARTWORK['terramentor-icon-maskable']();

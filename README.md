@@ -1,5 +1,6 @@
 <p align="center">
-  <img src="brand/terramentor-wordmark-accent.png" alt="Terramentor" height="72">
+  <img src="brand/terramentor-wordmark.png#gh-light-mode-only" alt="Terramentor" height="72">
+  <img src="brand/terramentor-wordmark-dark.png#gh-dark-mode-only" alt="Terramentor" height="72">
 </p>
 
 <p align="center"><b>Learn anything, from scratch to proven mastery. AI gets better, so do you.</b></p>
