@@ -8,6 +8,8 @@
 //   SecurityPanel   Settings → Devices & security, in place of the password
 //                   panel. `fallback` is that panel, to show where it applies.
 //   DevicesPanel    the same screen's other-devices panel, the same way.
+//   AiPanel         Settings → AI & Models, a panel of its own above the
+//                   model's settings (none is there without it).
 //   onSignedOut     a request came back signed out (a 401 with `authRequired`),
 //                   or the auth status says so: the server's body. Returns true
 //                   when it took over (sent the page elsewhere); the lock
@@ -22,6 +24,7 @@ import type { ComponentType, ReactNode } from 'react';
 export interface ClientExtension {
     SecurityPanel?: ComponentType<{ fallback: ReactNode }>;
     DevicesPanel?: ComponentType<{ fallback: ReactNode }>;
+    AiPanel?: ComponentType;
     onSignedOut?: (body: Record<string, unknown>) => boolean;
 }
 

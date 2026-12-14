@@ -25,6 +25,7 @@ import { useEmbeddingStatus } from './useEmbeddingStatus';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import type { ClientSettingKey } from '../../settingKeys';
 import { serverText } from '../../utils/serverText';
+import { clientExtension } from '../../clientExtension';
 
 const hostOfUrl = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 
@@ -87,6 +88,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     const { t: tr } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
+    const AiPanel = clientExtension.AiPanel;
 
     // Which protocol the connection in use speaks: Ollama keeps its own model
     // row and its install/delete controls; everything else is the OpenAI-
@@ -549,6 +551,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     page is named AI & Models, and what the model does is what
                     every row below names. The first control sits right under
                     the caption, on a phone too. */}
+                {/* A client extension's own panel goes first (src/clientExtension.ts). */}
+                {AiPanel && <AiPanel />}
                 <SectionHeader title={tr("The model")} icon={Cpu} />
                 <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm space-y-4">
                     {/* Enable AI. Everything below it is configuration for
