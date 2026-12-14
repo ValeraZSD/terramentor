@@ -29,7 +29,7 @@ own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your 
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
 [pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.
 
-![From an empty library to a marked answer: a short course on standing waves is drafted, the assistant draws an animated standing wave, a lesson opens, and a question is answered.](docs/screenshots/hero.webp)
+![From an empty library to a marked answer: a short course on standing waves is drafted, its first lesson opens, the lesson's standing-wave animation plays, and a question is answered and marked.](docs/screenshots/hero.webp)
 
 > "Terramentor is what I had hoped NotebookLM would be. It feels like the right way to learn
 > things through AI."
@@ -203,7 +203,8 @@ media. Nothing reports back to this project. What leaves the machine is what a l
 answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
-switches in Settings → AI & Models). [SECURITY.md](SECURITY.md) lists every outbound connection.
+switches in Settings → AI & Models), and the search terms the assistant writes when an answer
+needs something looked up (on in a new library, one switch in Settings → Web & research). [SECURITY.md](SECURITY.md) lists every outbound connection.
 
 ## Accessibility
 

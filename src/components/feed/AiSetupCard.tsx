@@ -75,7 +75,7 @@ export default function AiSetupCard() {
     return (
         <section
             aria-label={t("Set up AI")}
-            className="rounded-2xl border border-amber-300/60 dark:border-amber-500/30 bg-amber-50/60 dark:bg-amber-500/5 overflow-hidden"
+            className="rounded-2xl border border-amber-300/60 dark:border-amber-500/30 canvas-card-amber overflow-hidden"
         >
             <div className="flex items-start gap-3 px-4 sm:px-5 py-4">
                 <span className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-500/15 shrink-0 mt-0.5">

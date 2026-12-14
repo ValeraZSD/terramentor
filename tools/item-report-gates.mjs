@@ -637,6 +637,17 @@ ok('saving the card unchanged (an empty field where it had none) is no edit: sti
     rc2.status === 201 && putSame.status === 200 && c2()?.next_review === IR.PARKED_UNTIL && IR.getReport?.(rc2.json.report.id)?.rewrite == null,
     JSON.stringify([putSame.status, c2(), IR.getReport?.(rc2.json?.report?.id)?.rewrite]));
 await undo(rc2.json?.report?.id);
+// A deck or course file the learner imported may say a model wrote a card
+// (`{"model","via":"import"}`, ankiImport.js / courseFiles.js). The app did not
+// write it and the learner chose to bring it in: it is theirs, parked like
+// their own, never deleted as the app's.
+const imported = addCard('3 + 9', '13', JSON.stringify({ model: 'some-model', via: 'import' }));
+const ri = await report(`card:${imported}`, 'wrong', null, 'review');
+const ci = () => db.prepare('SELECT next_review, deleted_at FROM flashcards WHERE id = ?').get(imported);
+ok('an imported card a model is said to have written is parked and offered for editing, never deleted',
+    ri.status === 201 && ci()?.deleted_at == null && ci()?.next_review === IR.PARKED_UNTIL && ri.json.report.editable === true,
+    JSON.stringify([ri.status, ci(), ri.json?.report && { c: ri.json.report.canRewrite, e: ri.json.report.editable }]));
+await undo(ri.json?.report?.id);
 
 // ---- 6. a drill item -------------------------------------------------------------------------------
 section('6. a drill item is taken out of the rounds it was played in');

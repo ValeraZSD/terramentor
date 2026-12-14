@@ -69,7 +69,7 @@ export default function LibraryNoticeCard() {
     return (
         <section
             aria-label={t("Your library may be somewhere else")}
-            className="rounded-2xl border border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/20 overflow-hidden"
+            className="rounded-2xl border border-amber-200 dark:border-amber-800/50 canvas-card-warn overflow-hidden"
         >
             <div className="flex items-start gap-3 px-4 sm:px-5 pt-4 pb-1">
                 <span className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-500/15 shrink-0">

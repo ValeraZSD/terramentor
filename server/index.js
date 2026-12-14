@@ -5,6 +5,7 @@
 // its owner only (server/ownerOnlyUmask.js says why it is a module of its own).
 import './ownerOnlyUmask.js';
 import { closeDatabase, DB_PATH } from './database.js';
+import { stopWithin } from './shutdown.js';
 import { announceSetupCode, isAuthEnabled } from './auth.js';
 import { extension, loadExtension } from './extension.js';
 import { syncBuiltinProviders } from './searchProviders.js';
@@ -243,13 +244,7 @@ serverReady.catch((err) => {
  */
 export function shutdownProcess(reason = 'signal') {
     console.log(`[server] Shutting down (${reason})`);
-    const deadline = setTimeout(() => process.exit(0), 3_000);
-    deadline.unref();
-    try { server.closeAllConnections?.(); } catch { /* older Node */ }
-    server.close(() => {
-        closeDatabase();
-        process.exit(0);
-    });
+    stopWithin(server, { closeDatabase });
 }
 if (isDesktop() || hooks.stopOnSignals === true) {
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => shutdownProcess(sig));

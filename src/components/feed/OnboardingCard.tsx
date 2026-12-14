@@ -226,7 +226,7 @@ export default function OnboardingCard({ targets, onShow }: {
             aria-labelledby={`${ids}-title`}
             // Where focus goes when a dialog a step opened closes (above).
             tabIndex={-1}
-            className="outline-none rounded-2xl border border-accent/30 bg-accent/5 px-4 sm:px-5 py-3"
+            className="outline-none rounded-2xl border border-accent/30 canvas-card-accent px-4 sm:px-5 py-3"
         >
             <div className="flex items-center gap-3">
                 <span className="p-1.5 rounded-lg bg-accent/10 shrink-0">
