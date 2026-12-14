@@ -1,28 +1,21 @@
 /**
- * The study clock in the browser: what it listens to, when it sends, and the
- * live count of today's time. The rule itself is `src/utils/studyTime.ts`.
+ * The study clock in the browser: what it listens to, when it sends, and the live count of
+ * today's time. The rule itself is `src/utils/studyTime.ts`.
  *
- * **Who is studying what.** A screen that teaches calls `useStudyClock` with
- * the topic in front of the learner and what they are doing with it — the
- * feed with the card under their eyes, a review session with its card, a
- * check with its topic. A dialog calls it with nothing (`Modal` does, for
- * every dialog), so the ledger opened over the feed is not time on the feed.
+ * A teaching screen calls `useStudyClock` with its topic and what the learner is doing with
+ * it. A dialog calls it with nothing (`Modal` does), so a ledger opened over the feed is not
+ * time on the feed.
  *
- * **What counts as using it.** A key, a tap, a pointer moving, a wheel, a
- * scroll, typing — and a video or a clip PLAYING, because listening is
- * studying with your hands still. A widget or a p5 sketch is its own document
- * (a sandboxed frame) whose events never reach this one, so its harness posts
- * `{type: 'active'}` while it is being used, and the frame's host passes that
- * on (`utils/frameActivity.ts`) once it has checked the sender. "In front of them" is the page
- * visible AND the window focused; focus inside one of our own frames is still
- * focus here (`document.hasFocus()` says so).
+ * Counts as use: a key, tap, pointer move, wheel, scroll, typing, and a video or clip PLAYING.
+ * A widget or p5 sketch is a sandboxed frame whose events never reach this document, so its
+ * harness posts `{type: 'active'}` and the host forwards it (`utils/frameActivity.ts`) after
+ * checking the sender. Present means page visible AND window focused; focus inside our own
+ * frames still counts (`document.hasFocus()`).
  *
- * **Sending.** Counted time goes to `POST /api/study-time` every half minute
- * and the moment the window is left (with `keepalive`, so a closing tab still
- * delivers it). One request at a time; a failed one is resent under the SAME
- * flush id, which the server writes once. Nothing is kept across page loads:
- * a crash costs at most the half minute since the last send, and a library
- * swapped under the same origin never receives another library's topics.
+ * Counted time goes to `POST /api/study-time` every half minute and when the window is left
+ * (with `keepalive`). One request at a time; a failed one is resent under the SAME flush id,
+ * which the server writes once. Nothing is kept across page loads, so a library swapped under
+ * the same origin never receives another library's topics.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { api, newAttemptId } from '../api';
@@ -88,12 +81,11 @@ function arrive() {
  */
 function flush({ keepalive = false, ask = false } = {}): Promise<void> {
     if (sending) return sending.done;
-    // The server's total is for the day it last named. A page left open past
-    // midnight with nothing counted yet has nothing to send, so it would keep
-    // showing yesterday's total as today's; ask, and the answer names the new day.
-    // Once per device date: a server whose day stays different (another time
-    // zone, a wrong clock) would otherwise be asked on every flush, all day.
-    // A failed ask is kept in `unsent` and goes again on the next flush.
+    // A page left open past midnight with nothing counted would keep showing
+    // yesterday's total; ask, and the answer names the new day.
+    // Once per device date: a server whose day stays different (another time zone,
+    // a wrong clock) would otherwise be asked on every flush. A failed ask stays
+    // in `unsent`.
     const deviceDay = todayStr();
     if (today && today.date !== deviceDay && askedOn !== deviceDay) {
         ask = true;

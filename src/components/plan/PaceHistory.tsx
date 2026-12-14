@@ -7,18 +7,12 @@ import { MENU_SURFACE } from '../ui/Popover';
 import { chartScale, shortDay, type HistoryPoint, type PaceChart, type StripFacts } from './verdict';
 
 /**
- * The chart under the plan's strip, a burn-up from the course's start to the
- * learner's date: the work done day by day up to today (a flat stretch is a
- * pause, a steep one a burst), and from today a dashed line at the recent
- * pace, the pace the headline judges by. It ends on the whole course before
- * the date when that pace gets there in time, and short of it when not, so
- * the picture and the verdict say the same thing. The axis top is the whole
- * course.
- *
- * Drawn on the strip's own day scale (`chartScale`), so each day lines up
- * with its place on the strip above, in pixels from the measured width, as
- * the app's other line chart (evidence/EstimateChart); every label is HTML,
- * so the text size reaches it.
+ * Burn-up chart from the course start to the learner's date: work done day by
+ * day, then a dashed line at the recent pace. The dashed line ends on the whole
+ * course before the date when that pace gets there in time, and short of it
+ * when not.
+ * Drawn on the strip's day scale (`chartScale`) so each day lines up with the
+ * strip above. Every label is HTML so the text size reaches it.
  */
 
 export default function PaceHistory({ chart, facts, unit, total, today, deadline }: {
@@ -36,8 +30,8 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
     const width = useElementWidth(box);
     const rem = useRootFontSize();
     const [active, setActive] = useState<number | null>(null);
-    // Read out only when the keyboard moved it: a mouse crossing the chart
-    // would otherwise talk over every day it passes.
+    // Read out only for keyboard moves: a mouse would talk over every day it
+    // crosses.
     const [byKey, setByKey] = useState(false);
     // The axis labels' own widths, to centre them under their days and keep
     // them apart; read from the text, which is never cut.
@@ -54,12 +48,9 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
     const first = points[0];
     const last = points[points.length - 1];
     const end = points.length - 1;
-    // The strip's own scale, on a box as wide as the strip's, so every day
-    // sits under its place on the strip: the start under the strip's left
-    // end, today under its dot, the date under its flag.
     const { xOf, dayOf, left, right, dateX } = chartScale(facts, first.day, today, width);
-    // The whole course's number sits over the top line, inside the chart,
-    // so no gutter pushes the chart off the strip's scale.
+    // The top label sits inside the chart: a gutter would push it off the
+    // strip's scale.
     const height = Math.round(6.5 * rem);
     const top = Math.round(1.25 * rem);
     const bottom = height - Math.round(0.5 * rem);
@@ -78,8 +69,6 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
     const onMove = (e: PointerEvent) => { setByKey(false); setActive(nearest(e.clientX)); };
     const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape' && active != null) { e.preventDefault(); e.stopPropagation(); setActive(null); return; }
-        // A day at a time, a week with Page Up / Page Down (a long course has
-        // hundreds of days), Home and End for the start and today.
         const step = { ArrowLeft: -1, ArrowRight: 1, PageUp: -7, PageDown: 7 }[e.key];
         if (step == null && e.key !== 'Home' && e.key !== 'End') return;
         e.preventDefault();
@@ -98,13 +87,12 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
         ? t("Cards met: {{n}} of {{m}}", { n: num(n), m: num(total) })
         : t("Topics done: {{n}} of {{m}}", { n: num(n), m: num(total) }));
     const day = (d: string) => (d === today ? t("Today") : shortDay(d, today));
-    // A day picked on a longer series (before a save moved the start) is no
-    // longer on the chart: nothing is picked then.
+    // An index past the series end picks nothing.
     const pick = active != null && active <= end ? active : null;
     const shown = pick != null ? points[pick] : null;
     const at = shown && pick != null ? { x: xOf(pick), y: yOf(shown.done) } : null;
-    // The tooltip beside its point, flipped left in the right half, and below
-    // a high point / above a low one, as on the app's other line chart.
+    // Tooltip beside its point: flipped left in the right half, below a high
+    // point, above a low one.
     const tipLeft = at && at.x <= width / 2 ? at.x + 12 : undefined;
     const tipRight = at && at.x > width / 2 ? width - at.x + 12 : undefined;
     const tipMax = at ? Math.min(16 * rem, Math.max(0, (tipRight != null ? at.x : width - at.x) - 12)) : undefined;
@@ -115,7 +103,6 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
     // The day a screen reader hears: where the keyboard is, else today.
     const spoken = byKey && pick != null ? pick : end;
 
-    // Where the recent pace leads, said in words for the screen reader.
     const aheadDate = ahead ? new Date(Date.parse(`${first.day}T00:00:00Z`) + Math.round(ahead.day) * 86_400_000).toISOString().slice(0, 10) : null;
     const summary = [
         title,
@@ -124,10 +111,8 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
         t("Arrow keys step through the days."),
     ].filter(Boolean).join(' ');
 
-    // The x-axis, as on the strip: the start at its left end, Today centred
-    // under its day, the date centred under the flag (kept inside the box).
-    // The date's label always shows; the start's gives way to it, and Today
-    // gives way to either when it would touch them.
+    // The date label always shows; the start gives way to it, and Today gives
+    // way to either when it would touch them.
     const todayX = xOf(end);
     const gap = Math.round(0.5 * rem);
     const measured = axis.date > 0;
@@ -139,7 +124,6 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
 
     return (
         <figure className="m-0 mt-3">
-            {/* The title is the legend: what the solid line counts, and the dashed one. */}
             <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
                 <span className="inline-flex items-center gap-1.5">
                     <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-accent-fg" />
@@ -161,10 +145,8 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
                 dir="ltr"
                 className="relative mt-1.5 touch-pan-y rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
                 style={{ height }}
-                // A slider over the days: its keys are the slider's own, and a
-                // screen reader speaks the day it lands on (the tooltip is hidden
-                // from it). A mouse crossing the chart moves no value, so it does
-                // not talk over every day it passes.
+                // A slider over the days. A screen reader speaks the day it lands
+                // on (the tooltip is hidden from it).
                 role="slider"
                 tabIndex={0}
                 aria-orientation="horizontal"
@@ -181,13 +163,10 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
             >
                 {width > 0 && (
                     <svg width={width} height={height} className="absolute inset-0 overflow-visible" aria-hidden="true">
-                        {/* Recessive grid: nothing and the whole course. */}
                         {[0, total].map(v => (
                             <line key={v} x1={left} x2={right} y1={yOf(v)} y2={yOf(v)}
                                 className="stroke-slate-200 dark:stroke-slate-700" strokeWidth={1} />
                         ))}
-                        {/* Today: what is done on its left, what the pace leads to
-                            on its right; and the date, under the strip's flag. */}
                         {[todayX, dateX].map((x, i) => (
                             <line key={i} x1={x} x2={x} y1={top} y2={bottom} data-chart={i ? 'date' : 'today'}
                                 className="stroke-slate-200 dark:stroke-slate-700" strokeWidth={1} />
@@ -206,8 +185,6 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
                             className="fill-accent-fg stroke-white dark:stroke-slate-800" strokeWidth={2} />
                     </svg>
                 )}
-                {/* The axis top, the whole course, just over its line at the
-                    left end; the bottom line is nothing done. */}
                 <span aria-hidden="true"
                     className="absolute -translate-y-full pb-0.5 text-xs leading-4 tabular-nums text-slate-600 dark:text-slate-300"
                     style={{ top: yOf(total), left }}>
