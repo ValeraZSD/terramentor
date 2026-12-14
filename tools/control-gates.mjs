@@ -141,6 +141,7 @@ const MARKERS = [
     { attr: 'data-mark', files: ['src/components/settings/BackgroundEditor.tsx'], why: 'a shape on the design board — what Tab and a screen reader reach, a square over the shape where it is drawn, sized and turned with it; the pointer picks shapes by their drawn line' },
     { attr: 'data-shape-tile', files: ['src/components/settings/BackgroundEditor.tsx'], why: 'a shape in the editor\'s library — a 44px cell of a grid, pressed to add it or dragged onto the board; the grid owns the layout' },
     { attr: 'data-attachment-link', files: ['src/components/attachments/AttachmentFigure.tsx', 'src/components/attachments/MessageAttachments.tsx'], why: 'a sent file as its picture or its card — sized by the file it shows' },
+    { attr: 'data-album-thumb', selectable: true, files: ['src/components/attachments/ImageViewer.tsx'], why: 'a picture in the viewer\'s album strip — a 48px-tall thumbnail of the picture it shows; the ringed one is the picture on screen' },
     // SegmentedControl's segments, ColorField's swatches, IconPicker's tiles: the
     // group owns the shape and the tile IS the value, so there is no label to size.
     { attr: 'role', value: 'radio', selectable: true, why: 'a radio inside a radiogroup — the group owns the height' },
