@@ -239,9 +239,21 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     if (ctx.inQuestion || ctx.thumbnail) return;
     const xAxis = options.xAxis && typeof options.xAxis === 'object' ? options.xAxis as Record<string, unknown> : {};
     const evaluate = (d: Record<string, unknown>, prop: string, vars: Record<string, number>) => EvalBuiltIn(d, prop, vars);
+    // The stage is a group here, not a picture (it holds the Values controls),
+    // so the drawing's tick numbers would be read out one by one: the picture
+    // is said by the stage's description and the points by their live region.
+    (stage.querySelector('svg.function-plot') ?? stage.querySelector('svg'))?.setAttribute('aria-hidden', 'true');
     const points = attachKeyPoints({ stage, chart, data, evaluate, xLog: xAxis.type === 'log', palette: ctx.palette, keep: ctx.keep });
-    const readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep });
-    return () => { points(); readouts(); };
+    let readouts: () => void;
+    try {
+        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep });
+    } catch (err) {
+        points();
+        throw err;
+    }
+    return () => {
+        try { points(); } finally { readouts(); }
+    };
 };
 
 export default renderPlot;

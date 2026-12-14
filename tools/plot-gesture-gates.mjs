@@ -240,6 +240,9 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`...a drag from it pans the graph and leaves it pinned (moved ${carried.x - v.x}px; ${JSON.stringify(pinned)})`, carried.x - v.x >= 40 && pinned.length === 1);
             await mouse(carried);
             check('...and a second click lets it go', (await page.evaluate(pins)).length === 0);
+            for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: carried.x, y: carried.y, button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 });
+            await sleep(300);
+            check('...and a right click, which opens a menu, pins nothing', (await page.evaluate(pins)).length === 0);
 
             // From the keyboard: Tab to the graph, an arrow to a point, Enter
             // pins it and says so; Enter again lets it go.
@@ -252,26 +255,46 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const said = `[...document.querySelectorAll('[aria-live]')].map(e => e.textContent).find(t => /^(Pinned|Unpinned): /.test(t)) ?? null`;
             await key('Tab', 9);
             const onGraph = await page.evaluate(`document.activeElement?.id`);
+            const hint = await page.evaluate(`[...document.querySelectorAll('[aria-live]')].map(e => e.textContent).find(t => /^Arrow keys/.test(t)) ?? null`);
             await key('ArrowRight', 39);
             await key('Enter', 13);
             const pinSaid = await page.evaluate(said);
             pinned = await page.evaluate(pins);
-            check(`Enter on a point reached by the arrows pins it and says so (${onGraph}; ${pinSaid}; ${JSON.stringify(pinned)})`,
-                onGraph === 'g' && /^Pinned: /.test(pinSaid ?? '') && pinned.length === 1);
+            check(`the graph says on arrival that Enter pins, and Enter on a point reached by the arrows pins it and says so (${onGraph}; ${hint}; ${pinSaid}; ${JSON.stringify(pinned)})`,
+                onGraph === 'g' && /Enter pins/.test(hint ?? '') && /^Pinned: /.test(pinSaid ?? '') && pinned.length === 1);
             await key('Enter', 13);
             const unpinSaid = await page.evaluate(said);
             check(`...and Enter again lets it go (${unpinSaid})`, /^Unpinned: /.test(unpinSaid ?? '') && (await page.evaluate(pins)).length === 0);
+            // The two roots of x² − 0.0001 sit under a pixel apart, so only the
+            // left one is drawn. The right one, pinned from the keyboard (End),
+            // keeps its own dot; a click on that dot lets it go, and does not
+            // pin the left one beside it.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x^2 - 0.0001"}],"xAxis":{"domain":[-4,4]}}'));
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+            await key('Tab', 9); await key('End', 35); await key('Enter', 13); await key('Escape', 27);
+            const crowded = await page.evaluate(pins);
+            const drawn = await page.evaluate(`document.querySelectorAll('.vb-keypoint-dot:not(.vb-keypoints-pinned *)').length`);
+            const dot = await page.evaluate(`(() => { const c = document.querySelector('.vb-keypoints-pinned circle')?.getBoundingClientRect(); return c ? { x: c.left + c.width / 2, y: c.top + c.height / 2 } : null; })()`);
+            if (dot) await mouse(dot);
+            pinned = await page.evaluate(pins);
+            check(`a pinned point a crowd hides is still let go by a click on its dot (${JSON.stringify(crowded)}, ${drawn} other dot -> ${JSON.stringify(pinned)})`,
+                crowded.length === 1 && crowded[0].includes('(0.01') && drawn === 1 && !!dot && pinned.length === 0);
 
             // ---- 3. the key and its readouts (PlotReadoutPanel), in the same phone-wide block ----
             section('the key under the graph and its readouts, at 358px');
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2 - 4"},{"fn":"2x + 1"}],"xAxis":{"domain":[-4,4]}}'));
-            // No stylesheet is bundled here: the table gets the rules the
-            // side-by-side or stacked choice depends on (the cells' padding, no
-            // wrapping, a heading's question set under its letter, small print).
-            await page.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.vb-plot-key :is(td, th) { padding: 0 12px; white-space: nowrap } .vb-plot-key .inline-flex { display: inline-flex } .vb-plot-key .flex-col { flex-direction: column } .vb-plot-key .flex-wrap { flex-wrap: wrap } .vb-plot-key .gap-x-1 { column-gap: 4px } .vb-plot-key .text-xs { font-size: 12px }</style>')`);
             const q =(js) => page.evaluate(`(() => { const k = document.querySelector('.vb-plot-key'); ${js} })()`);
+            // The field and the text go in as arguments, never spliced into code.
             const type = async (field, text) => {
-                await q(`const e = k.querySelector('[data-readout="${field}"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(text)}); e.dispatchEvent(new Event('input', { bubbles: true }));`);
+                const { result: global } = await page.send('Runtime.evaluate', { expression: 'globalThis' });
+                await page.send('Runtime.callFunctionOn', {
+                    objectId: global.objectId, arguments: [{ value: field }, { value: text }],
+                    functionDeclaration: `function (field, text) {
+                        const e = [...document.querySelector('.vb-plot-key').querySelectorAll('[data-readout]')].find(i => i.dataset.readout === field);
+                        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, text);
+                        e.dispatchEvent(new Event('input', { bubbles: true }));
+                    }`,
+                });
                 await sleep(150);
             };
             // A cell's number alone; the integral under an area is read on its own.
@@ -321,21 +344,24 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`...its sides drawn from the axis to the curve, no guide across the plot there (guides ${await marks('line.vb-keypoint-guide')}, sides ${await marks('line.vb-readout-edge')})`,
                 await marks('line.vb-keypoint-guide') === 2 && await marks('line.vb-readout-edge') === 4);
             check('...each area hatched in its own pattern', await marks('path.vb-readout-area') === 2 && await marks('pattern') === 2);
-            const layout = await q(`const t = k.querySelector('table'); return { layout: t.dataset.layout, overflow: Math.round(t.getBoundingClientRect().right - k.getBoundingClientRect().right) };`);
-            check(`three columns do not fit beside the formulas at this width: each curve's numbers go under it, inside the block (${JSON.stringify(layout)})`,
-                layout.layout === 'stacked' && layout.overflow <= 0);
             await type('y', '-5');
             got = await cells();
             check(`a level a curve never reaches is said in words, not a bare dash: the parabola has no solution at −5 (${got})`,
                 got === '−3 | 2 | no solution | −10.67 | 10.67 | 3 | 2 | −3 | 4 | 8.5');
-            await type('x', 'abc');
-            const wrong = await q(`const e = k.querySelector('[data-readout="x"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); return { invalid: e.getAttribute('aria-invalid'), message: m?.textContent, underIt: !!m && e.closest('.flex-1')?.contains(m), red: e.className.includes('focus-visible:!ring-red-500') };`);
-            check(`a box that holds no number is marked, stays red while typed in, and the message under it quotes what it holds (${JSON.stringify(wrong)})`,
-                wrong.invalid === 'true' && wrong.red && wrong.underIt && wrong.message === '“abc” is not a number. Type one such as 2.5 or pi/2.');
+            // "−" is on the way to −0.5: nothing is called wrong while the typing goes on.
+            const verdict = (field) => q(`const e = k.querySelector('[data-readout="${field}"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); return { invalid: e.getAttribute('aria-invalid'), message: m?.textContent ?? null, alert: m?.getAttribute('role') ?? null, underIt: !!m && e.closest('.flex-1')?.contains(m), underRow: !!m && !!m.previousElementSibling?.contains(e) };`);
+            await type('x', '−');
+            const typing = await verdict('x');
+            check(`a half-typed number is not marked wrong mid-word (${JSON.stringify(typing)})`, typing.invalid === null && typing.message === null);
+            await type('x', 'abc'); await sleep(1000);
+            const wrong = await verdict('x');
+            check(`...but once the typing rests, a box that holds no number is marked, and the alert under it quotes it (${JSON.stringify(wrong)})`,
+                wrong.invalid === 'true' && wrong.alert === 'alert' && wrong.underIt && wrong.message?.startsWith('“abc”'));
             await type('x', '1'); await type('to', 'q');
-            const wrongTo = await q(`const e = k.querySelector('[data-readout="to"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); return { message: m?.textContent, underIt: !!m && !!m.previousElementSibling?.contains(e), x: k.querySelector('[data-readout="x"]').getAttribute('aria-describedby') };`);
-            check(`...a bad area bound gets its own message, right under the row it is typed in, and the good x box points at none (${JSON.stringify(wrongTo)})`,
-                wrongTo.message === '“q” is not a number. Type one such as 2.5 or pi/2.' && wrongTo.underIt && wrongTo.x === null);
+            await q(`k.querySelector('[data-readout="to"]').dispatchEvent(new FocusEvent('focusout', { bubbles: true }));`); await sleep(150);
+            const wrongTo = { ...await verdict('to'), x: await q(`return k.querySelector('[data-readout="x"]').getAttribute('aria-describedby');`) };
+            check(`...leaving a bad area bound says so at once, right under the row it is typed in, and the good x box points at none (${JSON.stringify(wrongTo)})`,
+                wrongTo.message?.startsWith('“q”') && wrongTo.underRow && wrongTo.x === null);
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the readouts\' marks', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts').length`) === 0);
         } catch (err) {

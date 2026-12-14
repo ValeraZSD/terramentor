@@ -224,7 +224,10 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     // the new picture is on the page.
     const restore = keep?.get(FOCUS_KEEP);
     keep?.delete(FOCUS_KEEP);
+    // Still owed if this picture is redrawn again before its first frame.
+    let owed = typeof restore === 'string' ? restore : undefined;
     const focusFrame = typeof restore === 'string' ? requestAnimationFrame(() => {
+        owed = undefined;
         const field = footer.querySelector<HTMLElement>(`[data-readout="${restore}"]`);
         if (!field || !footer.isConnected) return;
         field.focus({ preventScroll: true });
@@ -237,7 +240,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         chart.removeListener?.('after:draw', onDraw);
         listeners.clear();
         const focused = document.activeElement instanceof HTMLElement && footer.contains(document.activeElement)
-            ? document.activeElement.dataset.readout : undefined;
+            ? document.activeElement.dataset.readout : owed;
         if (focused) keep?.set(FOCUS_KEEP, focused);
         under.remove();
         over.remove();

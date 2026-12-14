@@ -22,7 +22,7 @@ import { Button } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import Checkbox from '../Checkbox';
 import MathText from '../MathText';
-import { num } from '../../utils/numberFormat';
+import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import type { Domain, PlotEvaluator } from './plotDomain';
 import { formulaTex } from './plotFormula';
@@ -66,6 +66,25 @@ function readShown(): Shown {
         return { slope: false, area: false };
     }
 }
+// One choice for every graph: ticking Slope under one graph ticks it under
+// the others on the page at once.
+let shownNow: Shown | null = null;
+const shownListeners = new Set<() => void>();
+const shownStore = {
+    get: (): Shown => (shownNow ??= readShown()),
+    set(next: Shown) {
+        shownNow = next;
+        try { localStorage.setItem(SHOWN_KEY, JSON.stringify(next)); } catch { /* private mode: this visit only */ }
+        shownListeners.forEach(l => l());
+    },
+    subscribe(listener: () => void) {
+        shownListeners.add(listener);
+        return () => { shownListeners.delete(listener); };
+    },
+};
+
+/** How long a box's typing rests before what is in it is called "not a number". */
+const REST_MS = 900;
 
 /** A variable, set as maths sets it. */
 const Var = ({ children }: { children: string }) => <i className="font-serif text-[1.05em]">{children}</i>;
@@ -93,12 +112,15 @@ function CurveLabel({ curve, decimalComma }: { curve: ReadoutCurve; decimalComma
 }
 
 /** A box a coordinate is typed into as the learner writes numbers. */
-function NumberInput({ field, value, onChange, invalid, inputRef, describedBy, id, name }: {
+function NumberInput({ field, value, onChange, onBlur, invalid, wide, inputRef, describedBy, id, name }: {
     /** Which box: a redraw puts the typing back into the same one (plotReadoutLayer). */
     field: 'x' | 'y' | 'from' | 'to';
     value: string;
     onChange: (v: string) => void;
+    onBlur: () => void;
     invalid: boolean;
+    /** The panel has the room for the wider box. */
+    wide: boolean;
     inputRef?: React.Ref<HTMLInputElement>;
     describedBy?: string;
     id?: string;
@@ -107,17 +129,18 @@ function NumberInput({ field, value, onChange, invalid, inputRef, describedBy, i
 }) {
     // TextInput fills its box (`w-full`), so the box is what has the width.
     return (
-        <span className="inline-block w-16 shrink-0 sm:w-20">
+        <span className={`inline-block shrink-0 ${wide ? 'w-20' : 'w-16'}`}>
         <TextInput
             id={id}
             ref={inputRef}
             data-readout={field}
             size="md"
-            // Red while the learner is still typing in it too: the focus ring
+            // Red while the learner is still in the box too: the focus ring
             // would otherwise hide which box the message below is about.
             className={`tabular-nums ${invalid ? 'border-red-500 dark:border-red-400 focus-visible:!border-red-500 focus-visible:!ring-red-500 dark:focus-visible:!border-red-400 dark:focus-visible:!ring-red-400' : ''}`}
             value={value}
             onChange={e => onChange(e.target.value)}
+            onBlur={onBlur}
             aria-label={name}
             aria-invalid={invalid || undefined}
             aria-describedby={describedBy}
@@ -167,8 +190,9 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     controller: ReadoutController;
 }) {
     const { t, i18n } = useTranslation();
+    const num = useNumberFormat();
     const [typed, setTyped] = useState<Typed>(() => ({ ...EMPTY, ...(controller.keep?.get(KEEP) as Typed | undefined) }));
-    const [shown, setShown] = useState<Shown>(readShown);
+    const shown = useSyncExternalStore(shownStore.subscribe, shownStore.get);
     // A pan or zoom that rests can change what "in view" means for y → x.
     const settled = useSyncExternalStore(controller.subscribe, controller.version);
     const xBox = useRef<HTMLInputElement>(null);
@@ -178,25 +202,38 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const tableRef = useRef<HTMLTableElement>(null);
     const width = useElementWidth(rootRef);
     const [stackedFor, setStackedFor] = useState<string | null>(null);
+    // The wider box where the panel itself has the room (24rem, so the
+    // interface's text size scales it too), never by the window's width.
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const wide = width >= 24 * rem;
 
     const update = (patch: Partial<Typed>) => setTyped(prev => {
         const next = { ...prev, ...patch };
         controller.keep?.set(KEEP, next);
         return next;
     });
-    const toggleShown = (key: keyof Shown, on: boolean) => setShown(prev => {
-        const next = { ...prev, [key]: on };
-        try { localStorage.setItem(SHOWN_KEY, JSON.stringify(next)); } catch { /* private mode: this graph only */ }
-        return next;
-    });
+    const toggleShown = (key: keyof Shown, on: boolean) => shownStore.set({ ...shownStore.get(), [key]: on });
 
-    // The reader's own number style: a decimal comma reads 3,5 and writes 3,322.
+    // "−", "pi/" and "1e" are on the way to a number, not wrong: a box is
+    // called wrong once its typing rests, or the learner leaves it.
+    const [rested, setRested] = useState(true);
+    const restTimer = useRef(0);
+    useEffect(() => () => window.clearTimeout(restTimer.current), []);
+    const edit = (patch: Partial<Typed>) => {
+        setRested(false);
+        window.clearTimeout(restTimer.current);
+        restTimer.current = window.setTimeout(() => setRested(true), REST_MS);
+        update(patch);
+    };
+    const leave = () => { window.clearTimeout(restTimer.current); setRested(true); };
+
+    // The reader's own number style writes 3,322 and sets 0{,}5 in a formula.
     const decimalComma = num(1.5, { decimals: 1 }).includes(',');
     const format = (v: number, decimals: number) => num(v, { decimals });
-    const read = (text: string) => readTyped(text, evaluate, decimalComma);
+    const read = (text: string) => readTyped(text, evaluate);
     const x = read(typed.x), y = read(typed.y), from = read(typed.from), to = read(typed.to);
     const ok = (v: number | null): v is number => v !== null && Number.isFinite(v);
-    const bad = (v: number | null) => v !== null && Number.isNaN(v);
+    const bad = (v: number | null) => rested && v !== null && Number.isNaN(v);
 
     const view = controller.view();
     const askX = typed.open && ok(x);
@@ -220,7 +257,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             const r = rows[i];
             if (r.y !== null) marks.dots.push({ x: x as number, y: r.y, color: c.color });
             if (r.y !== null && r.slope !== null) marks.tangents.push({ datum: c.datum, x: x as number, y: r.y, slope: r.slope, color: c.color });
-            for (const hx of r.hits?.xs ?? []) marks.dots.push({ x: hx, y: y as number, color: c.color });
+            // A stretch on the level is marked at its two ends.
+            for (const hx of [...r.hits?.xs ?? [], ...(r.hits?.stretches ?? []).flat()]) marks.dots.push({ x: hx, y: y as number, color: c.color });
             if (r.area !== null) marks.areas.push({ datum: c.datum, a: from as number, b: to as number, color: c.color });
         });
         controller.draw(marks);
@@ -248,17 +286,26 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const hitsText = (h: LevelHits | null) => {
         if (!h) return null;
         if (h.every) return t('every x');
-        if (!h.xs.length) return quiet(t('no solution'));
+        if (!h.xs.length && !h.stretches.length) return quiet(t('no solution'));
+        // A point, or a stretch the curve lies along ("from −3 to 0"), in x order.
+        const text = (v: number) => coordinateValue(v, xSpan, format, view.xLog);
+        const found = [...h.xs.map(v => [v, v] as const), ...h.stretches].sort((a, b) => a[0] - b[0]);
         // A comma inside a number (3,32 or 1,234) never doubles as the list's
         // separator, as a named point's (1,234; 5) does not.
-        const values = h.xs.map(v => coordinateValue(v, xSpan, format, view.xLog));
-        const sep = values.some(v => v.includes(',')) ? ';' : ',';
+        const sep = found.some(([a, b]) => text(a).includes(',') || text(b).includes(',')) ? ';' : ',';
         // A long list breaks between its numbers, never inside one; read left
         // to right as the x axis runs, in a right-to-left page too.
         const list = (
             <span dir="ltr" className="whitespace-normal">
-                {values.map((v, i) => (
-                    <span key={i} className="whitespace-nowrap">{v}{i < values.length - 1 || h.more ? sep : ''}{' '}</span>
+                {found.map(([a, b], i) => (
+                    <span key={i} className="whitespace-nowrap">
+                        {a === b ? text(a) : (
+                            <span dir={i18n.dir()} className="inline-flex items-baseline gap-x-1">
+                                {fill(t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } }), { start: <Num>{text(a)}</Num>, end: <Num>{text(b)}</Num> })}
+                            </span>
+                        )}
+                        {i < found.length - 1 || h.more ? sep : ''}{' '}
+                    </span>
                 ))}
                 {h.more && <span>…</span>}
             </span>
@@ -302,7 +349,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const badBox = (['x', 'y', 'from', 'to'] as const).find(f => (f === 'x' ? bad(x) : f === 'y' ? bad(y) : shown.area && bad(f === 'from' ? from : to)));
     const badText = badBox ? typed[badBox].trim() : '';
     const message = badBox && (
-        <p id={invalidId} className="mt-1 text-sm text-red-600 dark:text-red-400">
+        // Said as it appears, to a screen reader too: it comes once the typing rests.
+        <p id={invalidId} role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400">
             {t('“{{text}}” is not a number. Type one such as {{example}} or pi/2.', {
                 text: badText.length > 16 ? `${badText.slice(0, 15)}…` : badText,
                 example: num(2.5, { decimals: 1 }),
@@ -322,11 +370,20 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         if (stacked || !table || !root) return;
         const was = table.style.width;
         table.style.width = 'max-content';
-        // The negative margins hang the cells' outer padding past the edges.
-        const cs = getComputedStyle(table);
-        const need = table.getBoundingClientRect().width + parseFloat(cs.marginLeft) + parseFloat(cs.marginRight);
+        const r = table.getBoundingClientRect();
         table.style.width = was;
-        if (need > root.getBoundingClientRect().width + 0.5) setStackedFor(layoutKey);
+        // The negative margins hang the cells' outer padding past the key's
+        // edges...
+        const cs = getComputedStyle(table);
+        let over = r.width + parseFloat(cs.marginLeft) + parseFloat(cs.marginRight) > root.getBoundingClientRect().width + 0.5;
+        // ...into the block's own padding, narrower than the hang on a phone:
+        // past its end, the block would scroll sideways.
+        const block = root.closest<HTMLElement>('.visual-block-stage');
+        if (block && !over) {
+            const left = block.getBoundingClientRect().left + block.clientLeft, right = left + block.clientWidth;
+            over = cs.direction === 'rtl' ? r.left < left - 0.5 : r.right > right + 0.5;
+        }
+        if (over) setStackedFor(layoutKey);
     });
 
     // The columns run in the page's direction, the formula first. A column of
@@ -354,8 +411,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                     {typed.open ? (
                         <>
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <Coordinate letter="x" field="x" value={typed.x} onChange={v => update({ x: v })} invalid={bad(x)} inputRef={xBox} describedBy={badBox === 'x' ? invalidId : undefined} />
-                                <Coordinate letter="y" field="y" value={typed.y} onChange={v => update({ y: v })} invalid={bad(y)} describedBy={badBox === 'y' ? invalidId : undefined} />
+                                <Coordinate letter="x" field="x" value={typed.x} onChange={v => edit({ x: v })} onBlur={leave} wide={wide} invalid={bad(x)} inputRef={xBox} describedBy={badBox === 'x' ? invalidId : undefined} />
+                                <Coordinate letter="y" field="y" value={typed.y} onChange={v => edit({ y: v })} onBlur={leave} wide={wide} invalid={bad(y)} describedBy={badBox === 'y' ? invalidId : undefined} />
                             </div>
                             {/* Under the box it is about. */}
                             {(badBox === 'x' || badBox === 'y') && message}
@@ -391,24 +448,28 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                         <Checkbox checked={shown.slope} onChange={on => toggleShown('slope', on)} />
                         {t('Slope')}
                     </label>
-                    <span className="inline-flex items-center gap-x-3">
+                    {/* On the narrowest phones the bounds go under the word,
+                        "from … to …" kept whole. */}
+                    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
                         <label className="inline-flex min-h-10 touch:min-h-11 items-center gap-2 cursor-pointer">
                             <Checkbox checked={shown.area} onChange={on => toggleShown('area', on)} />
                             {t('Area')}
                         </label>
-                        {shown.area && fill(
+                        {shown.area && <span className="inline-flex items-center gap-x-3">{fill(
                             t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), interpolation: { escapeValue: false } }),
                             {
-                                start: <NumberInput field="from" name={t('Area from x =')} value={typed.from} onChange={v => update({ from: v })} invalid={shown.area && bad(from)} describedBy={badBox === 'from' ? invalidId : undefined} />,
-                                end: <NumberInput field="to" name={t('Area to x =')} value={typed.to} onChange={v => update({ to: v })} invalid={shown.area && bad(to)} describedBy={badBox === 'to' ? invalidId : undefined} />,
+                                start: <NumberInput field="from" name={t('Area from x =')} value={typed.from} onChange={v => edit({ from: v })} onBlur={leave} wide={wide} invalid={shown.area && bad(from)} describedBy={badBox === 'from' ? invalidId : undefined} />,
+                                end: <NumberInput field="to" name={t('Area to x =')} value={typed.to} onChange={v => edit({ to: v })} onBlur={leave} wide={wide} invalid={shown.area && bad(to)} describedBy={badBox === 'to' ? invalidId : undefined} />,
                             },
-                        )}
+                        )}</span>}
                     </span>
                 </div>
             )}
             {typed.open && (badBox === 'from' || badBox === 'to') && message}
             {typed.open && (
-                <table ref={tableRef} className="-mx-3 mt-2 border-collapse" data-layout={stacked ? 'stacked' : 'rows'}>
+                // Stacked, the table fills the key and hangs into the block's
+                // padding: by a quarter rem at the end, which a phone's padding holds.
+                <table ref={tableRef} className={`-mx-3 mt-2 border-collapse ${stacked ? 'max-w-[calc(100%+1rem)]' : ''}`} data-layout={stacked ? 'stacked' : 'rows'}>
                     {!stacked && <thead className={columns.length ? '' : 'sr-only'}>
                         <tr className="text-slate-500 dark:text-slate-400">
                             <th scope="col" className="sr-only">{t('Curve')}</th>

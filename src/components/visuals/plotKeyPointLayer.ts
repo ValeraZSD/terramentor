@@ -108,6 +108,8 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         const box = document.createElement('div');
         box.className = 'vb-keypoint-label';
         box.hidden = true;
+        // Seen, not read out: the live region below says each point once.
+        box.setAttribute('aria-hidden', 'true');
         const kind = document.createElement('span');
         kind.className = 'vb-keypoint-kind';
         const xy = document.createElement('span');
@@ -130,6 +132,8 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     // Every point in the window, crowded or not: what the keys step through.
     // The one stepped to is always drawn, so none is out of a keyboard's reach.
     let reachable: typeof shown = [];
+    /** The pinned points drawn in the window now. */
+    let pinSpots: typeof shown = [];
     let visible = false;
     let active: KeyPoint | null = null;
     let settle: ReturnType<typeof setTimeout> | undefined;
@@ -235,14 +239,14 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
             layer.appendChild(circle(X, Y, p === active ? 5.5 : 4, { class: 'vb-keypoint-dot', fill: colour, stroke: palette.bg }));
         }
         pinLayer.replaceChildren();
-        const pinsShown = pinned.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
+        pinSpots = pinned.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
             .map(p => ({ p, X: xs(p.x), Y: ys(p.y) }))
             .filter(s => Number.isFinite(s.X) && Number.isFinite(s.Y));
-        for (const { p, X, Y } of pinsShown) {
+        for (const { p, X, Y } of pinSpots) {
             pinLayer.appendChild(circle(X, Y, 5.5, { class: 'vb-keypoint-dot', fill: colourOf(p), stroke: palette.bg }));
         }
         stage.classList.toggle('vb-kp-snapped', visible && active !== null);
-        placeLabels(pinsShown);
+        placeLabels(pinSpots);
     };
 
     type Box = { left: number; top: number; w: number; h: number };
@@ -353,7 +357,9 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         const ctm = canvas.getScreenCTM();
         if (!ctm) return null;
         let best: KeyPoint | null = null, bestD = radius;
-        for (const { p, X, Y } of shown) {
+        // A pinned dot stays drawn where a crowd thins the others out, so a
+        // press there must reach it to let it go.
+        for (const { p, X, Y } of [...shown, ...pinSpots]) {
             const d = Math.hypot(ctm.a * X + ctm.c * Y + ctm.e - clientX, ctm.b * X + ctm.d * Y + ctm.f - clientY);
             if (d <= bestD) { best = p; bestD = d; }
         }
@@ -390,7 +396,9 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     // and a touch the browser took for a scroll is cancelled: neither is a tap.
     let press: { id: number; x: number; y: number; t: number } | null = null;
     const onDown = (e: PointerEvent) => {
-        press = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+        // The main button only: a right click opens the browser's menu, and
+        // pins nothing on its way.
+        press = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
     };
     const onCancel = () => { press = null; };
     const onUp = (e: PointerEvent) => {
@@ -444,7 +452,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         if (!h || e.target !== h || !keyboardFocused()) return;
         visible = true;
         draw();
-        if (reachable.length) announce(i18n.t('Arrow keys step through the marked points'));
+        if (reachable.length) announce(`${i18n.t('Arrow keys step through the marked points')}. ${i18n.t('Enter pins the point')}.`);
     };
     // A re-render (a resize, a theme change) swaps this layer in under a
     // stage that keeps its focus, so no focusin comes: bind once it is placed.
