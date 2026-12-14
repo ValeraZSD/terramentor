@@ -34,7 +34,7 @@ const SAMPLES = 600;
 const PER_CURVE_CAP = 8;
 const TOTAL_CAP = 24;
 
-interface Curve { index: number; datum: Record<string, unknown>; lo: number; hi: number }
+export interface Curve { index: number; datum: Record<string, unknown>; lo: number; hi: number }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
@@ -43,7 +43,7 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
  * default `linear` type). Points, parametric and polar curves, implicit
  * shapes, text and vectors are left alone.
  */
-function curvesOf(data: unknown[], window: Domain): Curve[] {
+export function curvesOf(data: unknown[], window: Domain): Curve[] {
     const out: Curve[] = [];
     data.forEach((d, index) => {
         if (!d || typeof d !== 'object' || Array.isArray(d)) return;
@@ -69,6 +69,8 @@ function grid(window: Domain, log: boolean): number[] {
 
 /** A sign change between a and b, narrowed to the bit; NaN when the change is a jump (1/x at 0, tan at π/2). */
 function bisect(g: (x: number) => number, a: number, b: number, ga: number, gb: number): number {
+    // The size of the change across the sampled step, before narrowing.
+    const across = Math.abs(ga) + Math.abs(gb);
     for (let i = 0; i < 80 && b - a > 0; i++) {
         const m = (a + b) / 2;
         if (m <= a || m >= b) break;
@@ -79,9 +81,11 @@ function bisect(g: (x: number) => number, a: number, b: number, ga: number, gb: 
     }
     const x = Math.abs(ga) <= Math.abs(gb) ? a : b;
     const gx = Math.min(Math.abs(ga), Math.abs(gb));
-    // A continuous crossing narrows to a value next to nothing; a jump keeps
-    // its size however far it is narrowed.
-    return gx <= 1e-6 * Math.max(Math.abs(ga) + Math.abs(gb), 1e-300) || gx < 1e-12 ? x : NaN;
+    // A continuous crossing narrows to next to nothing beside the change it
+    // started from; a jump keeps that size however far it is narrowed. Measured
+    // against the start, so a curve in the hundred-thousands keeps its roots
+    // and one a millionth tall does not gain a pole as a root.
+    return gx <= 1e-6 * across ? x : NaN;
 }
 
 /** Golden-section search for the turn of g inside [a, b]; `sign` 1 finds a maximum, -1 a minimum. */
@@ -102,8 +106,9 @@ function turn(g: (x: number) => number, a: number, b: number, sign: 1 | -1): { x
 interface Found { x: number; y: number }
 
 /** Where sampled g crosses zero, including touching it (a double root); [] for a g that is zero throughout. */
-function zerosOf(g: (x: number) => number, xs: number[], ys: number[], span: number): number[] {
+function zerosOf(g: (x: number) => number, xs: number[], ys: number[], turns = turnsOf(g, xs, ys)): number[] {
     const finite = ys.filter(Number.isFinite);
+    const span = spanOf(ys);
     if (finite.length && finite.filter(v => v === 0).length > finite.length / 2) return [];
     const out: number[] = [];
     for (let i = 0; i < xs.length; i++) {
@@ -118,7 +123,7 @@ function zerosOf(g: (x: number) => number, xs: number[], ys: number[], span: num
         }
     }
     // Touching without crossing: a turn of g that sits on zero.
-    for (const t of turnsOf(g, xs, ys)) {
+    for (const t of turns) {
         if (Math.abs(t.y) <= 1e-9 * Math.max(span, 1e-12)) out.push(t.x);
     }
     const tol = 1e-9 * Math.max(1, Math.abs(xs[xs.length - 1] - xs[0]));
@@ -195,7 +200,7 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
         const turns = turnsOf(f, xs, ys);
         add('max', [c.index], turns.filter(t => t.kind === 'max'));
         add('min', [c.index], turns.filter(t => t.kind === 'min'));
-        add('root', [c.index], zerosOf(f, xs, ys, ySpan).map(x => ({ x, y: 0 })));
+        add('root', [c.index], zerosOf(f, xs, ys, turns).map(x => ({ x, y: 0 })));
         if (!xLog && c.lo <= 0 && c.hi >= 0) {
             const y = f(0);
             if (Number.isFinite(y)) add('yIntercept', [c.index], [{ x: 0, y }]);
@@ -215,19 +220,26 @@ export function findKeyPoints(data: unknown[], window: Domain, evaluate: PlotEva
             const g = (x: number) => fa(x) - fb(x);
             const gs = samples[a].map((v, i) => v - samples[b][i]);
             add('intersection', [curves[a].index, curves[b].index],
-                zerosOf(g, xs, gs, ySpan).map(x => ({ x, y: fa(x) })));
+                zerosOf(g, xs, gs).map(x => ({ x, y: fa(x) })));
         }
     }
 
-    return merge(found, window[1] - window[0], ySpan).slice(0, TOTAL_CAP);
+    // Past the cap, the most telling points stay (crossings first, then
+    // turns, then intercepts), wherever along the window they are.
+    const merged = merge(found, window[1] - window[0], ySpan, xLog);
+    if (merged.length <= TOTAL_CAP) return merged;
+    const rank = (p: KeyPoint) => KIND_ORDER.indexOf(p.kinds[0]);
+    return [...merged].sort((a, b) => rank(a) - rank(b)).slice(0, TOTAL_CAP).sort((a, b) => a.x - b.x);
 }
 
 /** One point per place: a vertex on the x axis is one dot that is two things, not two dots. */
-function merge(points: KeyPoint[], xSpan: number, ySpan: number): KeyPoint[] {
+function merge(points: KeyPoint[], xSpan: number, ySpan: number, xLog: boolean): KeyPoint[] {
     const out: KeyPoint[] = [];
-    const ex = 1e-7 * xSpan, ey = 1e-7 * ySpan;
+    const ey = 1e-7 * ySpan;
+    // On a log axis "the same place" is relative: 1.00 and 1.05 are far apart on 1…10⁶.
+    const ex = (x: number) => 1e-7 * (xLog ? Math.abs(x) : xSpan);
     for (const p of points.sort((a, b) => a.x - b.x)) {
-        const same = out.find(q => Math.abs(q.x - p.x) <= ex && Math.abs(q.y - p.y) <= ey);
+        const same = out.find(q => Math.abs(q.x - p.x) <= ex(p.x) && Math.abs(q.y - p.y) <= ey);
         if (!same) { out.push({ ...p, kinds: [...p.kinds], curves: [...p.curves] }); continue; }
         for (const k of p.kinds) if (!same.kinds.includes(k)) same.kinds.push(k);
         for (const c of p.curves) if (!same.curves.includes(c)) same.curves.push(c);
@@ -266,11 +278,25 @@ export function roundForReading(v: number, decimals: number): { value: number; d
  * in the reader's style; where that style writes a decimal comma, the pair is
  * split with a semicolon, as those languages write a coordinate: (3,322; 10).
  */
-export function coordinateText(x: number, y: number, xSpan: number, ySpan: number, format: (v: number, decimals: number) => string): string {
-    const rx = roundForReading(x, decimalsFor(xSpan));
-    const ry = roundForReading(y, decimalsFor(ySpan));
-    const comma = format(1.5, 1).includes(',');
+export function coordinateText(
+    x: number, y: number, xSpan: number, ySpan: number,
+    format: (v: number, decimals: number) => string,
+    axes: { xLog?: boolean; yLog?: boolean } = {},
+): string {
+    // A log axis has no one span to read to: 3.7 and 370000 share it. There
+    // each value keeps three significant digits of its own.
+    const own = (v: number) => (v === 0 ? 0 : Math.max(0, Math.min(8, 2 - Math.floor(Math.log10(Math.abs(v))))));
+    // One precision for the pair: (−1.449, −1.9) reads as a mistake beside a
+    // calculator's −1.899, even though −1.90 is the right rounding of its axis.
+    const decimals = Math.max(axes.xLog ? own(x) : decimalsFor(xSpan), axes.yLog ? own(y) : decimalsFor(ySpan));
+    const rx = roundForReading(x, decimals);
+    const ry = roundForReading(y, decimals);
     // The minus sign the axis ticks print (d3 writes U+2212), not a hyphen.
     const one = (r: { value: number; decimals: number }) => (r.value < 0 ? '−' : '') + format(Math.abs(r.value), r.decimals);
-    return `(${one(rx)}${comma ? '; ' : ', '}${one(ry)})`;
+    const [a, b] = [one(rx), one(ry)];
+    // Where the reader's style writes a decimal comma, or a number here carries
+    // a grouping comma (1,234), a comma between them would misread: the pair is
+    // split with a semicolon, (3,322; 10).
+    const semicolon = format(1.5, 1).includes(',') || a.includes(',') || b.includes(',');
+    return `(${a}${semicolon ? '; ' : ', '}${b})`;
 }

@@ -206,10 +206,20 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     // The page keeps the wheel and the one-finger scroll; the graph takes a
     // Ctrl/⌘ wheel, two fingers and a mouse drag (plotGestures.ts).
-    settlePlotGestures(stage, chart.meta.zoomBehavior);
+    settlePlotGestures(stage, chart.meta?.zoomBehavior);
 
     thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX);
     thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX);
+    // function-plot writes a whole tick through d3 ("−1", U+2212) and a
+    // fractional one with toString ("-0.5", a hyphen): one axis, two minus
+    // signs. Every redraw (a pan or zoom) writes them afresh.
+    const minusSigns = () => {
+        for (const t of stage.querySelectorAll('g.axis g.tick text')) {
+            if (t.textContent?.startsWith('-')) t.textContent = '−' + t.textContent.slice(1);
+        }
+    };
+    minusSigns();
+    chart.on('after:draw', minusSigns);
 
     // Now that the curve exists in the DOM, assert it is actually a curve. A
     // flat or NaN-filled line renders without complaint, so this is the only

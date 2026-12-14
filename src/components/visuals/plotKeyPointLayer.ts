@@ -19,7 +19,7 @@ import { inlineArrow } from '../../utils/direction';
 import { num } from '../../utils/numberFormat';
 import type { Domain, PlotEvaluator } from './plotDomain';
 import type { VisualPalette } from './palette';
-import { coordinateText, findKeyPoints, type KeyPoint, type KeyPointKind } from './plotKeyPoints';
+import { coordinateText, curvesOf, findKeyPoints, KIND_ORDER, type Curve, type KeyPoint, type KeyPointKind } from './plotKeyPoints';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** How near a mouse must come to a point to name it, and a finger (a fingertip covers more). */
@@ -28,6 +28,10 @@ const SNAP_TOUCH_PX = 28;
 /** A touch that moved further than this, or lasted longer, was a scroll or a press, not a tap. */
 const TAP_SLOP_PX = 10;
 const TAP_MS = 600;
+/** Dots closer than this are one smudge: only the most telling of them is drawn. */
+const CROWD_PX = 12;
+/** What the label is checked against along its box: samples per curve. */
+const LABEL_SAMPLES = 12;
 
 const KIND_NAMES: Record<KeyPointKind, string> = {
     intersection: k('Intersection'),
@@ -37,7 +41,7 @@ const KIND_NAMES: Record<KeyPointKind, string> = {
     yIntercept: k('y-intercept'),
 };
 
-type Scale = ((v: number) => number) & { domain(): number[] };
+type Scale = ((v: number) => number) & { domain(): number[]; invert(v: number): number };
 export interface KeyPointChart {
     meta: { xScale: Scale; yScale: Scale };
     on(event: string, listener: () => void): unknown;
@@ -56,8 +60,12 @@ export interface KeyPointLayerOptions {
 
 /** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
 export function coordinatesAt(chart: KeyPointChart, x: number, y: number): string {
-    const xd = chart.meta.xScale.domain(), yd = chart.meta.yScale.domain();
-    return coordinateText(x, y, Math.abs(xd[1] - xd[0]), Math.abs(yd[1] - yd[0]), (v, decimals) => num(v, { decimals }));
+    const { xScale, yScale } = chart.meta;
+    const xd = xScale.domain(), yd = yScale.domain();
+    // d3's log scale is the one with a base.
+    const isLog = (s: Scale) => typeof (s as { base?: unknown }).base === 'function';
+    return coordinateText(x, y, Math.abs(xd[1] - xd[0]), Math.abs(yd[1] - yd[0]), (v, decimals) => num(v, { decimals }),
+        { xLog: isLog(xScale), yLog: isLog(yScale) });
 }
 
 export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }: KeyPointLayerOptions): () => void {
@@ -87,6 +95,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     stage.append(label, live);
 
     let points: KeyPoint[] = [];
+    let curves: Curve[] = [];
     let windowKey = '';
     let shown: { p: KeyPoint; X: number; Y: number }[] = [];
     let visible = false;
@@ -98,18 +107,28 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         const d = data[p.curves[0]] as Record<string, unknown> | undefined;
         return typeof d?.color === 'string' ? d.color : palette.accent;
     };
-    const nameOf = (p: KeyPoint): string => p.kinds.map(kind => i18n.t(KIND_NAMES[kind])).join(' · ');
+    // A vertex that sits on an axis is named for the vertex: its coordinates
+    // already say it is on the axis. Only two intercepts at the origin share a name.
+    const nameOf = (p: KeyPoint): string => {
+        const strong = p.kinds.filter(kind => kind !== 'root' && kind !== 'yIntercept');
+        return (strong.length ? strong : p.kinds).map(kind => i18n.t(KIND_NAMES[kind])).join(' · ');
+    };
+    const rank = (p: KeyPoint) => KIND_ORDER.indexOf(p.kinds[0]);
 
     const find = () => {
         const xd = chart.meta.xScale.domain();
         const key = xd.join(',');
         if (key === windowKey) return;
         windowKey = key;
-        points = findKeyPoints(data, [Math.min(xd[0], xd[1]), Math.max(xd[0], xd[1])] as Domain, evaluate, { xLog });
-        if (active && !points.some(p => p.x === active!.x && p.y === active!.y)) {
-            // The same point, found again at the new window's precision.
+        const window = [Math.min(xd[0], xd[1]), Math.max(xd[0], xd[1])] as Domain;
+        points = findKeyPoints(data, window, evaluate, { xLog });
+        curves = curvesOf(data, window);
+        if (active) {
+            // The same point, found again at the new window's precision: a new
+            // object either way, so it is looked up even when it is bit-identical.
             const a = active;
-            active = points.find(p => Math.abs(p.x - a.x) + Math.abs(p.y - a.y) < 1e-6 * (1 + Math.abs(a.x) + Math.abs(a.y))) ?? null;
+            const near = 1e-6 * (Math.abs(window[1] - window[0]) + Math.abs(a.x) + Math.abs(a.y));
+            active = points.find(p => Math.abs(p.x - a.x) <= near && Math.abs(p.y - a.y) <= near) ?? null;
         }
     };
 
@@ -127,13 +146,37 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         const xd = xs.domain(), yd = ys.domain();
         const [x0, x1] = [Math.min(xd[0], xd[1]), Math.max(xd[0], xd[1])];
         const [y0, y1] = [Math.min(yd[0], yd[1]), Math.max(yd[0], yd[1])];
-        shown = points.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
+        const inWindow = points.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
             .map(p => ({ p, X: xs(p.x), Y: ys(p.y) }))
             .filter(s => Number.isFinite(s.X) && Number.isFinite(s.Y));
+        // Zoomed out, a crossing, a vertex and two intercepts can land within a
+        // few pixels of each other. Draw the most telling one of each cluster
+        // (the one reached for first, then KIND_ORDER); zooming in parts them.
+        const ctm = canvas.getScreenCTM();
+        const sx = ctm ? Math.hypot(ctm.a, ctm.b) : 1, sy = ctm ? Math.hypot(ctm.c, ctm.d) : 1;
+        const kept: typeof inWindow = [];
+        for (const s of [...inWindow].sort((a, b) => Number(b.p === active) - Number(a.p === active) || rank(a.p) - rank(b.p))) {
+            if (kept.every(k => Math.hypot((k.X - s.X) * sx, (k.Y - s.Y) * sy) >= CROWD_PX)) kept.push(s);
+        }
+        shown = inWindow.filter(s => kept.includes(s));
         if (active && !shown.some(s => s.p === active)) active = null;
 
         layer.replaceChildren();
         layer.classList.toggle('is-visible', visible);
+        const at = active ? shown.find(s => s.p === active) : undefined;
+        if (at) {
+            // Guides down to the x axis and across to the y axis, where the
+            // coordinates in the label are read off the scale.
+            for (const [x2, y2] of [[at.X, ys(y0)], [xs(x0), at.Y]]) {
+                const line = document.createElementNS(SVG_NS, 'line');
+                line.setAttribute('class', 'vb-keypoint-guide');
+                line.setAttribute('x1', String(at.X));
+                line.setAttribute('y1', String(at.Y));
+                line.setAttribute('x2', String(x2));
+                line.setAttribute('y2', String(y2));
+                layer.appendChild(line);
+            }
+        }
         for (const { p, X, Y } of shown) {
             const colour = colourOf(p);
             if (p === active) layer.appendChild(circle(X, Y, 10, { class: 'vb-keypoint-halo', fill: colour }));
@@ -177,7 +220,41 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         const inside = (c: { left: number; top: number }) => c.top >= 0 && c.top + h <= box.height;
         const clear = (c: { left: number; top: number }) => others.every(o =>
             o.x < c.left - 6 || o.x > c.left + w + 6 || o.y < c.top - 6 || o.y > c.top + h + 6);
-        const place = candidates.find(c => inside(c) && clear(c)) ?? candidates.find(inside) ?? candidates[0];
+        // How much of the curves the box would hide: samples across its width
+        // that land in it, or a steep stretch that passes through between two.
+        const xs = chart.meta.xScale, ys = chart.meta.yScale;
+        const covered = (c: { left: number; top: number }) => {
+            const bottom = c.top + h + 4, top = c.top - 4;
+            let hits = 0;
+            for (const curve of curves) {
+                let prev: number | null = null;
+                for (let i = 0; i <= LABEL_SAMPLES; i++) {
+                    const px = c.left - 4 + (w + 8) * i / LABEL_SAMPLES;
+                    const X = (px + box.left - ctm.e) / ctm.a;
+                    const x = xs.invert(X);
+                    let py: number | null = null;
+                    if (x >= curve.lo && x <= curve.hi) {
+                        try {
+                            const y = Number(evaluate(curve.datum, 'fn', { x }));
+                            if (Number.isFinite(y)) py = ctm.d * ys(y) + ctm.f - box.top;
+                        } catch { /* a point the expression is undefined at hides nothing */ }
+                    }
+                    if (py !== null && ((py >= top && py <= bottom)
+                        || (prev !== null && (prev < top) !== (py < top) && (prev > bottom) !== (py > bottom)))) hits++;
+                    prev = py;
+                }
+            }
+            return hits;
+        };
+        // The first place, in the order above, that stays inside the stage,
+        // covers no other dot and hides the least of the curves.
+        let place = candidates[0], best = Infinity;
+        for (const c of candidates) {
+            if (!inside(c)) continue;
+            const score = (clear(c) ? 0 : 1000) + covered(c);
+            if (score < best) { best = score; place = c; }
+            if (score === 0) break;
+        }
         label.style.left = `${place.left}px`;
         label.style.top = `${place.top}px`;
     };
@@ -206,12 +283,15 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     const onMove = (e: PointerEvent) => {
         if (e.pointerType !== 'mouse') return;
         // A drag is a pan: the dots stay, nothing is named under a moving grid.
+        const next = e.buttons ? null : nearest(e.clientX, e.clientY, SNAP_MOUSE_PX);
+        // Most moves change nothing: no rebuild, no layout read.
+        if (visible && next === active) return;
         visible = true;
-        active = e.buttons ? null : nearest(e.clientX, e.clientY, SNAP_MOUSE_PX);
+        active = next;
         draw();
     };
     const onLeave = (e: PointerEvent) => {
-        if (e.pointerType !== 'mouse' || focused()) return;
+        if (e.pointerType !== 'mouse' || keyboardFocused()) return;
         visible = false;
         active = null;
         draw();
@@ -239,20 +319,37 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     // tab stop (VisualBlock): no second stop inside the picture.
     const host = () => stage.closest<HTMLElement>('.visual-block-stage');
     const focused = () => { const h = host(); return !!h && document.activeElement === h; };
+    // Focus that came from the keyboard. A click focuses the stage too, and
+    // that must not pin the dots on screen after the mouse has gone.
+    const keyboardFocused = () => focused() && host()!.matches(':focus-visible');
     const announce = (text: string) => { live.textContent = text; };
     let keyHost: HTMLElement | null = null;
-    const onFocusIn = (e: FocusEvent) => {
+    // The keys are bound on the stage itself, so the graph's arrows stop
+    // there before a page's own shortcut sees them. The live region sits
+    // beside the stage: inside its role="img" the words would not be read.
+    const bind = (): HTMLElement | null => {
         const h = host();
-        if (!h || e.target !== h || !points.length) return;
-        if (keyHost !== h) {
-            keyHost?.removeEventListener('keydown', onKey);
-            keyHost = h;
-            h.addEventListener('keydown', onKey);
-        }
+        if (!h || keyHost === h) return h;
+        keyHost?.removeEventListener('keydown', onKey);
+        keyHost = h;
+        h.addEventListener('keydown', onKey);
+        (h.parentElement ?? stage).appendChild(live);
+        return h;
+    };
+    const onFocusIn = (e: FocusEvent) => {
+        const h = bind();
+        if (!h || e.target !== h || !keyboardFocused()) return;
         visible = true;
         draw();
-        announce(i18n.t('Arrow keys step through the marked points'));
+        if (shown.length) announce(i18n.t('Arrow keys step through the marked points'));
     };
+    // A re-render (a resize, a theme change) swaps this layer in under a
+    // stage that keeps its focus, so no focusin comes: bind once it is placed.
+    const bindFrame = requestAnimationFrame(() => {
+        if (!bind() || !keyboardFocused()) return;
+        visible = true;
+        draw();
+    });
     const onFocusOut = (e: FocusEvent) => {
         if (e.target !== host()) return;
         visible = false;
@@ -301,6 +398,8 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
 
     return () => {
         cancelAnimationFrame(frame);
+        cancelAnimationFrame(bindFrame);
+        live.remove();
         chart.removeListener?.('after:draw', onDraw);
         svg.removeEventListener('pointermove', onMove);
         svg.removeEventListener('pointerleave', onLeave);

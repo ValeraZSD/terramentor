@@ -211,6 +211,8 @@ section('plot — the points a graph is read for are computed, not read off the 
     // stopped near it said (3.322, 9.998); the point is (3.3219…, 10).
     const at = (pts, kind) => pts.filter(p => p.kinds.includes(kind));
     const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
+    // The evaluator the graph itself draws with, not the stand-in above.
+    const evaluate = require('function-plot').EvalBuiltIn;
     const exp = findKeyPoints([{ fn: '2^x' }, { fn: '10' }], [0, 5], evaluate);
     const cross = at(exp, 'intersection');
     check('2^x and 10 cross once, at (log2 10, 10) to 1e-9', cross.length === 1 && near(cross[0].x, Math.log2(10)) && near(cross[0].y, 10), JSON.stringify(cross));
@@ -232,14 +234,38 @@ section('plot — the points a graph is read for are computed, not read off the 
     check('a curve that touches the axis without crossing it still has its root (x = 1)', at(touch, 'root').some(p => near(p.x, 1, 1e-6)), JSON.stringify(touch));
     const cubic = findKeyPoints([{ fn: '(x-1)*(x-2)*(x-4)' }, { fn: '0' }], [-1, 5], evaluate);
     check('a "y = 0" curve is the x axis: its meetings are x-intercepts, not intersections', at(cubic, 'intersection').length === 0 && at(cubic, 'root').length === 3, JSON.stringify(cubic));
-    check('twenty periods of a sine are a pattern, not forty dots', findKeyPoints([{ fn: 'sin(x)' }], [-50, 50], evaluate).length <= 1);
+    const sine = findKeyPoints([{ fn: 'sin(x)' }], [-50, 50], evaluate);
+    check('twenty periods of a sine are a pattern, not forty dots: only its y-intercept is named', sine.length === 1 && sine[0].kinds.join() === 'yIntercept', JSON.stringify(sine));
+    // The jump test is measured against the change across the step, not an
+    // absolute size: a large curve keeps its roots, a tiny pole gains none.
+    const big = findKeyPoints([{ fn: '100000*sin(x)' }], [2, 4], evaluate);
+    check('a curve in the hundred-thousands keeps its root (100000·sin x at π)', at(big, 'root').length === 1 && near(at(big, 'root')[0].x, Math.PI, 1e-9), JSON.stringify(big));
+    check('…and a pole a millionth of a millionth tall is still not a root (1e-15/x)', at(findKeyPoints([{ fn: '1e-15/x' }], [-3, 3.1], evaluate), 'root').length === 0);
+    // Past the cap, crossings outrank intercepts wherever they are on the window.
+    // Two waves on the left give over 24 turns and intercepts; the line y = x
+    // crosses the levels 1…5 on the right. Cut by x, the crossings would go.
+    const crowded = findKeyPoints([
+        { fn: 'cos(4*x)', range: [-6, 0] }, { fn: 'sin(4*x)+3', range: [-6, 0] }, { fn: 'x' },
+        ...[1, 2, 3, 4, 5].map(v => ({ fn: String(v), range: [0.5, 6] })),
+    ], [-6, 6], evaluate);
+    check('past the total cap the dropped points are the least telling, not the right-hand ones',
+        crowded.length === 24 && [1, 2, 3, 4, 5].every(v => crowded.some(p => near(p.x, v, 1e-9) && p.kinds.includes('intersection'))),
+        JSON.stringify(crowded.map(p => [p.x.toFixed(2), p.kinds.join('+')])));
     check('a curve drawn twice does not "intersect" itself everywhere', at(findKeyPoints([{ fn: 'x' }, { fn: 'x' }], [-2, 2], evaluate), 'intersection').length === 0);
     check('points and parametric curves are left alone', findKeyPoints([{ fnType: 'points', points: [[1, 2]] }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }], [-3, 3], evaluate).length === 0);
     check('an expression that throws contributes nothing and throws nothing', findKeyPoints([{ fn: 'nope(' }], [-1, 1], evaluate).length === 0);
 
     const comma = (v, d) => v.toFixed(d).replace('.', ',');
     check('a decimal-comma style writes (3,322; 10)', coordinateText(Math.log2(10), 10, 5, 20, comma) === '(3,322; 10)');
+    // 1−√6 on x² − 4 = 2x + 1: x reads to 3 decimals over 8 units, y to 2 over
+    // 50; the pair shares one, so y is −1.899, not a "−1.9" beside −1.449.
+    check('both coordinates share one precision: (−1.449, −1.899)', coordinateText(1 - Math.sqrt(6), 3 - 2 * Math.sqrt(6), 8, 50, (v, d) => v.toFixed(d)) === '(−1.449, −1.899)');
     check('a negative coordinate takes the axis\'s minus sign (U+2212), not a hyphen', coordinateText(-2, -1.5, 8, 20, (v, d) => v.toFixed(d)) === '(−2, −1.5)');
+    // On a log x axis over 1…10⁶ the span would allow no decimals at all: a
+    // root at 3.7 would read 4. Each value keeps three significant digits.
+    check('a log axis reads each value to its own size: (3.7, 0), not (4, 0)', coordinateText(3.7, 0, 1e6, 10, (v, d) => v.toFixed(d), { xLog: true }) === '(3.7, 0)');
+    const grouped = (v, d) => v.toFixed(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    check('a grouping comma never doubles as the separator: (1,234; 5), not (1,234, 5)', coordinateText(1234, 5, 5000, 10, grouped) === '(1,234; 5)');
 
     check('a graph in a question the learner is answering names no exact points', ['quiz', 'mock', 'feed-question', 'mastery-check', 'drill'].every(isQuestionSurface));
     check('…a lesson, a chat reply and a worked solution do', !['feed-lesson', 'assistant', 'lesson', 'paper-solution', undefined].some(isQuestionSurface));

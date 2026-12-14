@@ -1776,6 +1776,21 @@ body > div[id^="dvisual-mermaid-"] {
 .visual-block-stage .vb-kp-snapped .function-plot g.tip {
   visibility: hidden;
 }
+.visual-block-stage .vb-keypoint-guide {
+  stroke: var(--vb-muted);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+/* The cursor's own readout is a hollow ring, so it never passes for one of
+   the filled dots that mark a point worth reading: the cursor can stop
+   anywhere on a curve, the dots only where something happens. */
+.visual-block-stage .function-plot g.tip circle {
+  fill: none;
+  stroke: var(--vb-muted);
+  stroke-width: 1.5px;
+  r: 4px;
+}
 .vb-keypoint-label {
   position: absolute;
   z-index: 1;
