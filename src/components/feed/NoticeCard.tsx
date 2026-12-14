@@ -35,7 +35,7 @@ export default function NoticeCard({ card }: { card: FeedNoticeCard }) {
     return (
         <section
             aria-label={t("Notice")}
-            className="flex items-start gap-3 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 scroll-mt-20"
+            className="flex items-start gap-3 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 canvas-card-notice scroll-mt-20"
         >
             <Info className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 mt-0.5" aria-hidden="true" />
             <p className="text-sm text-slate-600 dark:text-slate-300">{t(card.message)}</p>
