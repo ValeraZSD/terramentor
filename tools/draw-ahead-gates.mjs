@@ -184,7 +184,7 @@ setSetting('ai_enabled', 'true');
 // The model gate sizes a model it knows; this stub it does not, so it is told.
 setSetting('visual_tier', 'full');
 
-const { pendingVisual, drawAheadStep, drawAheadPauseAfter, resetDrawAheadPauseForTest, pauseDrawingAheadForTest, endDrawAheadWaitForTest, backOffLessonsForTest, drawingWaitsFor, askForTopicForTest, topicAskedUntilForTest, forgetTopicForTest } = await import(B + 'feedGen.js');
+const { pendingVisual, drawAheadStep, drawAheadPauseAfter, lessonBackoffAfter, resetDrawAheadPauseForTest, pauseDrawingAheadForTest, endDrawAheadWaitForTest, backOffLessonsForTest, drawingWaitsFor, askForTopicForTest, topicAskedUntilForTest, forgetTopicForTest } = await import(B + 'feedGen.js');
 const { httpStatusOf } = await import(B + 'failureFacts.js');
 const { drawAhead, drawingAhead } = await import(B + 'drawAhead.js');
 const { getCachedVisual, visualBriefHash } = await import(B + 'visualAuthor.js');
@@ -794,6 +794,15 @@ check('once the wait is over, drawing ahead goes on', pendingVisual(node) !== nu
 check('the wait doubles from 5 minutes and stops at an hour',
     [1, 2, 3, 4, 5, 6, 12].map(n => drawAheadPauseAfter(n) / 60000).join() === '5,10,20,40,60,60,60',
     [1, 2, 3, 4, 5, 6, 12].map(n => drawAheadPauseAfter(n) / 60000).join());
+// The lessons' own backoff: 15 s doubling to 10 minutes after a failure that
+// may pass, the 10 minutes at once after a refused key or an account out of
+// credit, which asked again every few seconds only fills the log.
+check('a lesson failure waits 15 s, doubling to 10 minutes; a refused account waits the 10 minutes at once',
+    typeof lessonBackoffAfter === 'function'
+    && [1, 2, 3, 6, 12].map(n => lessonBackoffAfter(n, new Error('socket hang up')) / 1000).join() === '15,30,60,480,600'
+    && [401, 402].every(s => lessonBackoffAfter(1, Object.assign(new Error('refused'), { httpStatus: s })) === 600_000)
+    && lessonBackoffAfter(1, Object.assign(new Error('busy'), { httpStatus: 429 })) === 15_000,
+    typeof lessonBackoffAfter === 'function' ? [1, 2, 3, 6, 12].map(n => lessonBackoffAfter(n, null) / 1000).join() : 'not exported');
 
 // A refused key or an account out of credit: the drawing (a reasoning call
 // with a large answer budget) can be refused credit a short lesson call still

@@ -30,7 +30,7 @@ import { createAnthropicFetch } from './anthropicWire.js';
 import { createChatgptFetch } from './chatgptWire.js';
 import { assertNotMetadata } from './netSafety.js';
 import { extension } from './extension.js';
-import { ERROR_BODY_BYTES, boundedResponse, errorSummary, readCappedText, secretsOf, withoutSecret } from './httpBody.js';
+import { ERROR_BODY_BYTES, boundedResponse, errorSummary, readCappedText, secretsOf, withoutKeyLinks, withoutSecret } from './httpBody.js';
 
 const HOST_WIRES = {
     'openrouter.ai': 'openrouter',
@@ -274,7 +274,7 @@ export function modelFetch(fetchImpl = fetch) {
             // The key this request carried is cut out of the whole body first:
             // the summary clips its fields, and a clipped key is not found again.
             const raw = secretsOf(init.headers).reduce(withoutSecret, await readCappedText(res, ERROR_BODY_BYTES).catch(() => ''));
-            const summary = errorSummary(raw);
+            const summary = withoutKeyLinks(errorSummary(raw));
             if (raw.trim() && raw.trim() !== summary) {
                 // Length only: an endpoint's error body can quote the request
                 // back, and the request is the learner's prompt.

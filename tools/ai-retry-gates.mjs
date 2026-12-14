@@ -77,7 +77,7 @@ const server = createServer((req, res) => {
             res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
         } else {
             res.writeHead(step.status, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: { message: `stub says ${step.status}` } }));
+            res.end(JSON.stringify({ error: { message: step.message ?? `stub says ${step.status}` } }));
         }
     });
 });
@@ -140,6 +140,29 @@ for (const [status, what] of [[401, 'a rejected key'], [402, 'a billing refusal'
     const r = await run([{ status }, { status: 200 }]);
     check(`${what} (${status}) is not retried`, r.error !== null && r.requests === 1,
         `${r.requests} requests, error=${r.error ? 'yes' : 'no'}`);
+}
+
+/* ── an account that can afford a smaller answer ─────────────────────────────
+ *
+ * A request with no `max_tokens` is reserved credit for the model's whole
+ * output limit; OpenRouter refuses it (402) when the key cannot cover that,
+ * naming what it can. Every lesson then failed, retried every few minutes,
+ * for an answer a hundredth of that size. */
+section('a 402 that names what the account can afford is asked once more under it');
+{
+    const afford = (n) => ({ status: 402, message: `This request requires more credits, or fewer max_tokens. You requested up to 131072 tokens, but can only afford ${n}. To increase, visit https://openrouter.ai/workspaces/w1/keys/${'ab12'.repeat(16)} and adjust the key's daily limit` });
+    const capOf = (hit) => { try { return JSON.parse(hit.body).max_tokens; } catch { return 'unreadable'; } };
+    let r = await run([afford(78309), { status: 200 }]);
+    const caps = hits.map(capOf);
+    check('the chat answers on the second request', r.content === 'ok' && r.requests === 2, `${r.requests} requests, err=${r.error?.message}`);
+    check('…the first named no cap, the second one under what the account can afford', caps[0] === undefined && caps[1] > 0 && caps[1] < 78309, JSON.stringify(caps));
+    r = await runStream([afford(78309), { stream: [{ content: 'drawn' }] }]);
+    check('a streamed answer is asked again the same way', r.content === 'drawn' && r.requests === 2 && capOf(hits[1]) < 78309, `${r.requests} requests, err=${r.error?.message}`);
+    r = await run([afford(78309), afford(70000), { status: 200 }]);
+    check('…once: a second 402 stands', r.error?.httpStatus === 402 && r.requests === 2, `${r.requests} requests`);
+    check('…and its error keeps the key page, not the key\'s hash', !!r.error && !/ab12ab12/.test(r.error.message) && /openrouter\.ai\/workspaces\/w1\/keys/.test(r.error.message), r.error?.message);
+    r = await run([afford(900), { status: 200 }]);
+    check('an account that can afford only a few hundred tokens is not asked again: the answer would be cut short', r.error?.httpStatus === 402 && r.requests === 1, `${r.requests} requests`);
 }
 
 /* ── a reply with no answer in it ───────────────────────────────────────────
@@ -432,6 +455,9 @@ console.log('\n--- a provider that quotes the key it refused ---');
     check('...also as a serialiser wrote it', !withoutKey(JSON.stringify({ error: { message: `key ${quoted}` } }), { apiKey: quoted }).includes('defgh'));
     check('a short key withholds the text it appears in', withoutKey('the cat sat', { apiKey: 'cat' }) === '');
     check('text without the key is left as it is', withoutKey('no such model', { apiKey: 'cat' }) === 'no such model' && withoutKey('plain', undefined) === 'plain');
+    const hash = 'f0'.repeat(32);
+    check('a link to the key\'s own page keeps the page and loses the key\'s hash',
+        withoutKey(`visit https://openrouter.ai/settings/keys/${hash} and adjust`, { apiKey: 'sk-test-12345678' }) === 'visit https://openrouter.ai/settings/keys and adjust');
 
     // The wire reduces an error body to its fields and clips each one. A key
     // that straddles a clip, or sits in the nested upstream answer, must be
