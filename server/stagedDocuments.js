@@ -1,18 +1,12 @@
-// server/stagedDocuments.js — files dropped into the New project dialog,
-// read BEFORE the project exists.
-//
-// A course built from a book has to have the book in hand before the first
-// model call, and the project row does not exist until well into an AI
-// creation. So a dropped file is read at once — type checked, text extracted,
-// its original stored, its source map built (sourceMap.js) — and held HERE,
-// in a table of its own, until a creation claims it into a project.
-//
-// Its own table, not a `documents` row with no owner: every reader of the
-// vault (the assistant's listing and search, retrieval, the embedding chain)
-// would have had to learn to skip it, and the one that forgot would show a file
-// from a dialog the learner closed. A staged file is invisible by construction.
-// It lives a day (`STAGED_TTL_MS`); a run that failed before it made a project
-// leaves its files staged, so "Back" reopens the form with them still there.
+// server/stagedDocuments.js — files dropped into the New project dialog, read
+// before the project exists.
+// A dropped file is read at once (type checked, text extracted, original stored,
+// source map built by sourceMap.js) and held here, in a table of its own, until
+// a creation claims it into a project.
+// Its own table, not an owner-less `documents` row: every vault reader would
+// have to learn to skip it. It lives a day (`STAGED_TTL_MS`). A run that failed
+// before it made a project leaves its files staged, so "Back" reopens the form
+// with them.
 
 import { randomUUID } from 'node:crypto';
 import db from './database.js';
@@ -53,10 +47,8 @@ export function persistDocument({ nodeId = null, projectId = null, title, text, 
     return out;
 }
 
-// Runs after the document is written, so it never throws: a failed queue
-// (the recovery check reads the database) would otherwise turn a saved
-// upload or a written course into a failed one, and a course creation would
-// fall back to phases for files this course already holds.
+// Runs after the document is written, so it never throws: a failed queue must
+// not turn a saved upload or a written course into a failed one.
 function afterPersist(docId, kind) {
     try {
         indexDocument(docId); // background semantic indexing (serialized; no-op if embeddings off)
@@ -148,11 +140,8 @@ export function stagedSummary(row, { hint = null } = {}) {
         titleFrom: map.titleFrom,
         structure: { method: map.method, sections: map.sections.length, top: top.slice(0, 12), topCount: top.length },
         // The language the file is written in, read the way a creation reads
-        // the files (`resolveCreationLanguage`'s `files` step, a middle sample),
-        // so the dialog's "Automatic" can say what it will pick before the
-        // learner commits: a bare "Automatic" over a foreign-language book
-        // leaves the learner unsure which language the lessons will be in. Null
-        // when it cannot be said with confidence.
+        // files (a middle sample), so the dialog's "Automatic" can say what it
+        // will pick. Null when it cannot be said with confidence.
         language: chars ? stagedLanguage(row.content, hint) : null,
         // A link read in the New course window (shortCourses.js): what it is
         // and where it lives, so the window lists it as a link, not a file,

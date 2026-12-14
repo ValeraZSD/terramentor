@@ -211,8 +211,6 @@ export function parseTransform(text) {
     return m;
 }
 
-// ---- outlines, flattened to points (for measuring where a mark sits on a scale)
-
 // SVG arc to centre form (SVG 2, appendix B.2.4), then sampled.
 function arcPoints(x0, y0, { rx, ry, rot, large, sweep, x, y }) {
     if (rx === 0 || ry === 0 || (x0 === x && y0 === y)) return [[x, y]];
@@ -221,11 +219,9 @@ function arcPoints(x0, y0, { rx, ry, rot, large, sweep, x, y }) {
     const dx = (x0 - x) / 2, dy = (y0 - y) / 2;
     const x1 = cos * dx + sin * dy;
     const y1 = -sin * dx + cos * dy;
-    // In ratios, never squares of the radii: a radius of 1e-170 squared is
-    // zero. Radii too small for the endpoints grow until the arc just fits,
-    // centred between them.
-    // The centre sits off the chord's midpoint along the unit normal (u), by
-    // sqrt(1 - reach²): nothing here divides by a square that may vanish.
+    // In ratios, never squares of the radii (a radius of 1e-170 squared is
+    // zero). Too-small radii grow until the arc fits. The centre sits off the
+    // chord midpoint along unit normal u by sqrt(1 - reach²).
     const reach = Math.hypot(x1 / rx, y1 / ry);
     if (!(reach > 0) || !Number.isFinite(reach)) return [[x, y]];
     const ux = x1 / rx / reach, uy = y1 / ry / reach;

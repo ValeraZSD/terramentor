@@ -1,16 +1,11 @@
 // server/specFences.js — a written lesson as a model reads it back.
-//
-// A lesson's fenced blocks in a renderer's language (a chart, a diagram, an
-// animation, a widget, a molecule) are a SPEC: the learner sees the drawing,
-// never its source, so a model that reads the lesson (the next part's writer,
-// the course context, the mastery check, explain-back) gets a placeholder in
-// its place. A code block in a real language IS the material and stays.
-//
-// A drill is different: its items are prompt -> answer pairs the learner
-// practised, so what it taught is the pairs. It reads as those pairs, one per
-// line under the drill's title; a drill the player could not read either
-// (drillCheck.js `parseDrillBody` returns null or no item) gets the
-// placeholder, as before.
+// Fenced blocks in a renderer's language (chart, diagram, animation, widget,
+// molecule) are a spec: the learner sees the drawing, never its source, so a
+// model reading the lesson gets a placeholder. A code block in a real language
+// is the material and stays.
+// A drill's items are prompt -> answer pairs, so a readable drill reads as
+// those pairs under its title. One the player could not read (drillCheck.js
+// `parseDrillBody` returns null or no item) gets the placeholder.
 
 import { parseDrillBody } from './drillCheck.js';
 

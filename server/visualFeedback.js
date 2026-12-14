@@ -7,48 +7,32 @@ import { makePrivateDir } from './privateFiles.js';
 /**
  * What the learner said was wrong with a drawing, and what came back after.
  *
- * WHY THIS IS A FILE AND NOT A TABLE. Every other record this app keeps is
- * about the learner's own knowledge and never leaves the machine; this one is
- * the opposite — it exists SO THAT it can leave, deliberately, when the learner
- * decides to send it. A JSONL file is the shape that makes that a decision
- * rather than an export feature: it is one line per event, readable in any
- * editor, greppable, appendable, and it can be attached to an issue as it
- * stands. Putting it in SQLite would mean writing an exporter to get it out
- * again, and would bury it inside the file that holds their private notes.
+ * A file, not a table: every other record is the learner's private knowledge,
+ * while this one exists so it can leave when the learner decides to send it. One
+ * JSONL line per event is readable, appendable and attachable to an issue as it
+ * stands, with no exporter. It lives under VAULT_ROOT, so backing up the volume
+ * covers it.
  *
- * It lives under VAULT_ROOT beside the other two blob stores, so the Docker
- * backup story is unchanged: back up the volume and you have backed this up too.
- *
- * WHAT A RECORD IS FOR. A visual that renders and is WRONG throws nothing. The
- * repair loop cannot see it, the coherence gate cannot see it, and the only
- * detector is a person who knows what they were supposed to be looking at. So
- * the record has to carry all three parts or it teaches nobody anything: the
- * spec that was drawn, what the person said about it, and what the model
- * produced when it was told. Two of those alone is an anecdote.
- *
- * Nothing here is sent anywhere. The app only writes the file and hands it back
- * when asked for.
+ * A record carries the spec drawn, what the person said, and what the model
+ * produced when told; two of the three teach nobody. Nothing here is sent
+ * anywhere.
  */
 
-// Where the vault is — `server/paths.js` is the ONE answer (DB_PATH/VAULT_ROOT,
-// then DATA_DIR, then the historical `server/vault`). Reading VAULT_ROOT here
-// and stopping honoured a scratch server but not the desktop launcher, which
-// sets DATA_DIR: a packaged install wrote this file into the application folder
-// instead of the learner's data directory, where an update would take it.
+// `server/paths.js` is the one answer for where the vault is
+// (DB_PATH/VAULT_ROOT, then DATA_DIR). The desktop launcher sets DATA_DIR, so
+// reading VAULT_ROOT alone would write into the application folder.
 const ROOT = dataPaths().vaultRoot;
 const DIR = path.join(ROOT, 'feedback');
 const FILE = path.join(DIR, 'visual-feedback.jsonl');
 
 /**
- * Caps, all of them for the same reason the task-failure record has them: this
- * file grows without an upper bound and a single p5 sketch or compiled widget
- * can be tens of kilobytes. A spec longer than the cap is truncated with a
- * marker rather than dropped — a clipped spec still shows what KIND of thing
- * went wrong, and an absent one shows nothing.
+ * Caps: this file grows without bound and one p5 sketch or widget can be tens
+ * of kilobytes. A spec over the cap is truncated with a marker, not dropped: a
+ * clipped spec still shows what kind of thing went wrong.
  */
 const MAX_SPEC = 20000;
 const MAX_FEEDBACK = 2000;
-/** Beyond this the file is refusing to be read by anything; the writer stops. */
+/** The writer stops at this size. */
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 const clip = (value, max) => {
@@ -66,10 +50,9 @@ export function visualFeedbackPath() {
 }
 
 /**
- * Write one line. Returns whether it landed: false for a full file and for a
- * volume that refuses the write. It never throws, because the callers sit in
- * the middle of something worth more than the log (a rebuild the model has
- * already produced), and a log that cannot be written must not take it down.
+ * Write one line. Returns whether it landed: false for a full file or a volume
+ * that refuses the write. Never throws: callers sit mid-rebuild, and a log that
+ * cannot be written must not take that down.
  */
 function append(record) {
     try {
@@ -85,9 +68,8 @@ function append(record) {
 }
 
 /**
- * Record that a drawing was reported. Returns the id, which the client hands
- * back once the rebuild lands so the two halves end up on one record, or null
- * when nothing was written (the file is full or cannot be written).
+ * Record that a drawing was reported. Returns the id (the client hands it back
+ * with the rebuild's outcome), or null when nothing was written.
  */
 export function recordVisualFeedback({
     kind, language, spec, feedback, surface, nodeId, messageId, theme, provider, model, appVersion,
@@ -113,13 +95,9 @@ export function recordVisualFeedback({
 }
 
 /**
- * Attach what the rebuild produced.
- *
- * Written as its OWN line rather than by rewriting the first: an append-only
- * file cannot be corrupted by a crash halfway through, and the pair is joined
- * by `id` when the file is read. `outcome` is what a maintainer actually needs
- * — "the learner said the axes do not move and here is what the model did about
- * it" is a bug report; either half alone is not.
+ * Attach what the rebuild produced, as its own line rather than by rewriting the
+ * first: an append-only file cannot be corrupted by a crash midway. The pair is
+ * joined by `id` on read.
  */
 export function recordVisualOutcome(id, { revisedSpec, revisedDrawing, error, accepted }) {
     if (!id || typeof id !== 'string' || !/^vf_[0-9a-f]{16}$/.test(id)) return false;
@@ -130,18 +108,16 @@ export function recordVisualOutcome(id, { revisedSpec, revisedDrawing, error, ac
             accepted: accepted === undefined ? undefined : !!accepted,
             error: error ? String(error).slice(0, 500) : undefined,
             revisedSpec: revisedSpec ? clip(revisedSpec, MAX_SPEC) : undefined,
-            // For a brief-backed visual the block holds WORDS and the drawing
-            // lives in the cache; both are revised, and a record holding only
-            // the words could not say what the reader was then shown.
+            // A brief-backed block holds words; the drawing is in the cache.
+            // Record both, or the record cannot say what the reader was shown.
             revisedDrawing: revisedDrawing ? clip(revisedDrawing, MAX_SPEC) : undefined,
         },
     });
 }
 
 /**
- * A summary for the Settings panel: how much is in the file and how big it is.
- * Deliberately not the contents — the panel's job is to say the file exists and
- * offer it, not to render somebody's own bug reports back at them.
+ * Summary for the Settings panel: count, size, last report. Deliberately not the
+ * contents.
  */
 export function visualFeedbackSummary() {
     try {
@@ -173,7 +149,6 @@ export function readVisualFeedback() {
     }
 }
 
-/** Delete every report. The learner's file, the learner's call. */
 export function clearVisualFeedback() {
     try {
         if (fs.existsSync(FILE)) fs.unlinkSync(FILE);

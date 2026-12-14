@@ -1,9 +1,7 @@
-// server/instruments/checkProcess.js — the instrument child process, started
-// by runner.js through `runIsolated`. It runs a model-written instrument in
-// the QuickJS sandbox and draws its pictures (facts.js), so neither ever runs
-// on the server's thread: the child has its own heap ceiling and wall clock,
-// starts with only the operating system's variables (PATH, the temp folder;
-// no keys, no app paths), serves one request and exits.
+// The instrument child process, started by runner.js through `runIsolated`.
+// It runs model-written code and draws pictures off the server's thread. It has
+// its own heap ceiling and wall clock, starts with only OS environment
+// variables (no keys, no app paths), serves one request and exits.
 
 import { serveIsolated } from '../isolatedProcess.js';
 import { gatherFacts, makeRequested, renderRequested } from './facts.js';

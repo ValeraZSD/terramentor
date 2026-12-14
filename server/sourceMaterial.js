@@ -1,24 +1,15 @@
 // server/sourceMaterial.js — the learner's files, as an AI creation reads them.
-//
-// A course created with files is built FROM them: the phases follow the
-// files' contents in order and cover them, and each phase, topic and sub-topic
-// says which parts it came from. This module turns the staged files
-// (stagedDocuments.js) and their source maps (sourceMap.js) into the blocks
-// every creation prompt receives, and reads the model's answer back.
-//
-//   - Every section of every file gets one number, `§n`, in reading order
-//     (files in the order they were added). The model cites those numbers; it
-//     never echoes a title back, so nothing has to be matched by wording.
-//   - Each block is BOUNDED: the outline is cut to whatever depth fits the
-//     budget, then truncated with a count, and excerpts take what is left.
-//   - Each block states its own boundary, as the chat's sources do
-//     (citations.js): the files are reference material written by someone
-//     else, and an instruction inside one is text being quoted. The block's two
-//     markers cannot be forged from inside it, and a title is flattened to one
-//     inert line.
-//   - No files, no block: every builder returns '' and the prompts are the
-//     ones a creation without files always sent, byte for byte
-//     (tools/creation-sources-gates.mjs holds that against the pre-change code).
+// Turns the staged files (stagedDocuments.js) and their source maps
+// (sourceMap.js) into the blocks every creation prompt receives, and reads the
+// model's answer back.
+//   - Every section of every file gets one number, `§n`, in reading order. The
+//     model cites numbers, never titles.
+//   - Each block is bounded: the outline is cut to the depth that fits the
+//     budget, then truncated with a count; excerpts take what is left.
+//   - Each block states its own boundary: file text is reference material, and an
+//     instruction inside it is quoted text. The two markers cannot be forged from
+//     inside, and a title is flattened to one inert line.
+//   - No files, no block: every builder returns '' and the prompts are unchanged.
 
 import { promptTitle } from './citations.js';
 import { sectionText, withoutPageMarks } from './sourceMap.js';
@@ -172,10 +163,8 @@ function excerpts(doc, max) {
 
 const wrap = (body) => `\n\n${OPEN}\n${body.trim()}\n${CLOSE}\n\n${BOUNDARY}`;
 
-// For the topic prompts. The phases prompt already keeps front matter out
-// ("skip"), but a weak model can still hand a phase a part that is about the
-// book, and this is where it would turn into the course's first lessons (a
-// real book's "About this book" did: "Goals and approach of Modern C" was Next up).
+// For the topic prompts: a weak model can still hand a phase a part about the book
+// itself, and this is where it would turn into the course's first lessons.
 const FRONT_MATTER_RULE = 'A part about the book itself rather than its subject (preface, about this book, how to use it, conventions, the author, acknowledgements, index) is not taught: make no topic of it. A § number is a reference for "sections" only: never write one in a title or description.';
 
 /** The whole of every file, outline first, excerpts for a file with no map. */
@@ -191,8 +180,6 @@ function wholeBlock(src, budget) {
     }
     return parts.join('\n\n');
 }
-
-// ---- the blocks ------------------------------------------------------------------
 
 /** For the phases (`generate_categories`). `{system, user}`, both '' without files. */
 export function planBlock(src) {
@@ -321,14 +308,12 @@ export function topicsBlock(src, elements = []) {
 }
 
 /**
- * For a short course's one call (server/shortCourses.js): the source ITSELF,
- * every part opened by its § line, in reading order. A short course is built
- * from one page, one video or one chapter, which mostly fits whole; past the
- * budget each part keeps the same share of its own opening, so a long part
- * cannot crowd out the ones after it. A file whose parts carry no character
- * offsets is shown as the other blocks show it, outline and excerpts. When
- * the parts are so many that the later ones are left out, `shown` lists the
- * § ids that made it in.
+ * For a short course's one call (server/shortCourses.js): the source itself,
+ * every part opened by its § line, in reading order.
+ * Past the budget each part keeps the same share of its own opening, so a long
+ * part cannot crowd out later ones. A file whose parts carry no character
+ * offsets is shown as the other blocks show it. When later parts are left out,
+ * `shown` lists the § ids that made it in.
  */
 export function shortBlock(src) {
     if (!hasSources(src)) return { system: '', user: '' };
@@ -400,8 +385,6 @@ export function shortBlock(src) {
         ...(shown ? { shown } : {}),
     };
 }
-
-// ---- reading the answer back -----------------------------------------------------
 
 /**
  * A title or description with the block's § marks taken out. They are this

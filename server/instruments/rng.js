@@ -43,8 +43,8 @@ export function seededRng(label) {
         return a;
     };
     rng.weighted = (values, weights) => {
-        // Scaled to the largest first: weights too small to multiply by
-        // (5e-324) draw in their proportions like any others.
+        // Scaled to the largest first: tiny weights still draw in their
+        // proportions.
         const top = Math.max(...weights);
         const scaled = weights.map((w) => w / top);
         const total = scaled.reduce((s, w) => s + w, 0);

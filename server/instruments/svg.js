@@ -311,8 +311,6 @@ function close(node) {
     node.text = text;
 }
 
-// ---- writing it back -----------------------------------------------------------
-
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function attrText(name, value, palette) {

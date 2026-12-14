@@ -49,7 +49,7 @@ export function signTest(a, b) {
 
 /**
  * The standard normal quantile: the z with P(Z <= z) = p (Acklam's rational
- * approximation, good to about 1e-9 over 0 < p < 1).
+ * approximation).
  */
 export function normalQuantile(p) {
     if (!(p > 0 && p < 1)) return p <= 0 ? -Infinity : Infinity;

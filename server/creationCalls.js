@@ -1,20 +1,14 @@
-// One outline call of a course creation, given a second and a third chance when
-// the model does not answer in time.
+// One outline call of a course creation, retried on timeout with longer
+// allowances.
 //
-// A creation is a few dozen `structure` calls in a row, and one that timed out
-// would end the whole run: the phases and topics already written would be
-// marked unfinished and the learner shown "Request timeout after 120s". A call
-// that runs long is usually a slow TAIL, not a dead model, and the cure for a
-// tail is asking again; without it a batched topic expansion that timed out
-// falls back to one call per topic, which is far slower.
+// A creation is dozens of `structure` calls in a row, and one timeout would end
+// the run. A slow tail is usually not a dead model, and asking again cures it
+// (otherwise a timed-out batched topic expansion falls back to one call per
+// topic, far slower).
 //
-// So a timeout, and only a timeout, is retried, each time with a longer
-// allowance: a call that was merely slow gets the room it needed, and a stalled
-// one is cut and re-sent. A cancel is the learner's answer and is never
-// retried; every other failure (a refusal, an empty reply, a dropped
-// connection) already has its own handling in ai.js and passes through.
-// When every allowance is spent the error says so, with the attempts on it, so
-// the failure record reads "3 attempts" rather than one timeout.
+// Only a timeout is retried. A cancel is never retried; every other failure
+// already has handling in ai.js and passes through. When every allowance is
+// spent the error carries the attempt count.
 import { generateResponse, getAISettings, OPERATION_TIMEOUTS, tagAIError } from './ai.js';
 import { MAX_ROUTE } from './aiJobs.js';
 
@@ -23,21 +17,17 @@ import { MAX_ROUTE } from './aiJobs.js';
 export const STRUCTURE_ALLOWANCES_MS = [120_000, 180_000, 240_000];
 
 /**
- * The longest a working creation run goes without a sign of life (a frame on
- * its stream, a model call starting or ending), so a run quiet for longer is
- * stuck (server/keepAwake.js lets the computer sleep again). That stretch is
- * one outline call: every allowance above, and each allowance can be spent on
- * every model of the job's list, since a model that answers an error just
- * before its allowance runs out hands the call to the next (aiJobs.js
- * fallsOver; a timeout never does). An allowance covers the endpoint's own
- * retries too: its timer is set once per model and its signal goes into every
- * attempt (ai.js generateResponse). 9 min on 5 models: 45 min. The next
- * longest stretch, a topic's link search (creationStages.js linkTopic: at most
- * three calls at the default allowance, on every model), is 30 min; no single
- * call is allowed longer than its operation's timeout on every model. The
- * bound is the longest of the three, plus QUIET_HEADROOM_MS for what is not a
- * model call (a round of web searches, each source cut off by its own
- * timeout; the work between calls): 50 min today.
+ * The longest a working creation run goes without a sign of life (a stream
+ * frame, a model call starting or ending); a run quiet for longer is stuck
+ * (server/keepAwake.js lets the computer sleep again).
+ * The longest quiet stretch is one outline call: every allowance above, each
+ * spent on every model of the job's list (a model that errors just before its
+ * allowance ends hands the call to the next, aiJobs.js fallsOver; a timeout
+ * never does). An allowance covers the endpoint's own retries too (ai.js
+ * generateResponse). The bound is the longest of that, a topic's link search
+ * (creationStages.js linkTopic: LINK_SEARCH_CALLS at the default allowance) and
+ * any single operation timeout, each on every model, plus QUIET_HEADROOM_MS for
+ * non-model work (web searches, work between calls).
  */
 const QUIET_HEADROOM_MS = 5 * 60_000;
 const LINK_SEARCH_CALLS = 3;

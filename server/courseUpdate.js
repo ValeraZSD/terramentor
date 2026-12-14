@@ -29,9 +29,8 @@ const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } 
  *  this library's verifier, so only an author's change makes it differ. */
 export function questionContent(q) {
     const { uuid: _u, generated_by: _g, unchecked: _c, isGhost: _gh, ghostNodeId: _gn, ...content } = portableQuestion(q) || {};
-    // The order a question is SERVED in is drawn at random every time a file is
-    // read (answerFormats.js shuffles options, ordering items and assembly
-    // tiles; the key is stored apart), so it is no part of what the author wrote.
+    // Served order is shuffled at random on every file read (answerFormats.js), so
+    // it is not what the author wrote.
     for (const f of SERVED_ORDER) {
         if (Array.isArray(content[f])) content[f] = [...content[f]].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0));
     }
@@ -53,8 +52,8 @@ function mediaNames(media) {
     const out = {};
     for (const side of ['front', 'back']) {
         const refs = Array.isArray(parsed[side]) ? parsed[side] : [];
-        // `at` and `say` only when a clip has them, so a card without them hashes
-        // as it did before they travelled in files (its recorded base stays equal).
+        // `at` and `say` only when a clip has them, so cards without them keep
+        // hashing equal to their recorded base.
         if (refs.length) out[side] = refs.map(m => ({ name: m?.name || m?.hash || '', kind: m?.kind || null, alt: m?.alt || null, ...(m?.at ? { at: m.at } : {}), ...(m?.say ? { say: m.say } : {}) }));
     }
     return Object.keys(out).length ? out : null;
@@ -237,11 +236,9 @@ export function markLearnerEdit(kind, uuid, fields) {
     for (const f of fields) if (f) flag.run(kind, uuid, f);
 }
 
-// ---- undo: what an update changed, kept so it can be put back ------------------------
-// Only the rows an update writes: the course's topics, links, cards and question
-// banks (their author-owned columns), the ask-records it cleared, its base. The
-// learner's own columns (status, notes, the schedule) are never put back, so a
-// review made after the update survives an undo.
+// Only author-owned columns of topics, links, cards and question banks, the cleared
+// ask-records and the base are kept. Learner columns (status, notes, schedule) are never
+// put back, so later reviews survive an undo.
 const RESTORE = {
     nodes: ['title', 'description', 'is_note', 'role', 'parent_id', 'position', 'generated_by'],
     resources: ['node_id', 'title', 'url', 'type', 'position'],
@@ -269,11 +266,9 @@ function takeUndoSnapshot(projectId) {
     };
 }
 
-// What the course's author-owned rows look like now. Recorded right after an
-// update: the undo puts back only what that update wrote, so it is refused once
-// anything here moved since (a topic, card or link added, an edit, a rename).
-// A column newer than the undo records already stored counts only when set, so
-// an update made before the column existed can still be undone.
+// Fingerprint of the course's author-owned rows, recorded right after an update:
+// undo is refused once anything here moved since. A column newer than stored
+// undo records counts only when set, so older updates stay undoable.
 const LATER_COLUMNS = new Set(['say']);
 function courseFingerprint(projectId) {
     const h = createHash('sha256');
@@ -387,8 +382,6 @@ export function undoLastUpdate(projectId) {
     })();
     return { ok: true };
 }
-
-// ---- applying a plan --------------------------------------------------------------------
 
 /**
  * Write a plan (courseMerge.js `planCourseUpdate`) into the library, in one
@@ -539,7 +532,6 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             if (stamped?.uuid) writeBase('question', `${uuidOfNode(nodeId)}/${stamped.uuid}`, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
 
-        // Cards.
         for (const o of byKind('update', 'card')) {
             const sets = [];
             const vals = [];
@@ -581,7 +573,6 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         }
         for (const o of byKind('delete', 'card')) softDelete('flashcards', o.id, { by: BY_APP });
 
-        // Links.
         for (const o of byKind('update', 'resource')) {
             const sets = [];
             const vals = [];
@@ -607,7 +598,6 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         // Topics the file dropped and nothing of the learner's holds: gone.
         for (const o of byKind('delete', 'node')) softDelete('nodes', o.id, { by: BY_APP });
 
-        // Sibling order, the file's for what it knows.
         for (const r of plan.reorder || []) {
             const table = r.kind === 'node' ? 'nodes' : 'resources';
             const idOf = r.kind === 'node'

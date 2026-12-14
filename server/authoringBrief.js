@@ -1,35 +1,17 @@
-// server/authoringBrief.js — the two prompts a learner pastes into a cloud model,
-// and the one place they live.
+// The two prompts a learner pastes into a cloud model, and the one place they live.
 //
-// WHY THIS IS TWO PROMPTS AND NOT ONE. A model's total output per reply sits in
-// a narrow band no matter who wrote it, while words-per-leaf falls steadily as
-// the tree grows. It is one conserved budget being divided, and the schema
-// makes titles the cheapest thing to spend it on. A single prompt that asks for
-// the tree and the material together gets a tree and almost no material, which
-// is the only part the app teaches from.
+// Why two: a model's output per reply is roughly fixed while words-per-leaf falls as the tree
+// grows, and titles are the cheapest thing to spend it on. One prompt for tree and material gets a
+// tree and little material, the part the app teaches from. Pass one writes the tree, Overviews and
+// verified links, and is FORBIDDEN to write material, because a model offered the choice takes the
+// cheap half. Pass two takes one phase's leaf titles and spends a whole reply on lessons. Any phase
+// can be deepened later, in any order. There is deliberately no third "small course, do both"
+// prompt: every model judges its own course small.
 //
-// So the ask is split at the place the budget actually breaks. Pass one writes
-// the tree, the Overviews and the verified links — the part models already
-// finish successfully — and is FORBIDDEN to write material, because a model
-// offered the choice always takes the cheap half. Pass two is handed one phase's leaf titles and spends a
-// whole reply on a dozen lessons. Trip count is the learner's: outline alone is
-// a usable course skeleton, and any phase can be deepened later, in any order,
-// including on a project the local pipeline generated.
-//
-// There is deliberately no third "small course, do both at once" prompt. Every
-// model judges its own course small enough to qualify, which is precisely the
-// failure being designed out.
-//
-// The prompt TEXT lives in `briefs/*.md` beside this file rather than in a
-// template literal, for the reason docs/ARCHITECTURE.md gives about SQL: the briefs are
-// full of backticks and fenced JSON, and escaping several hundred of them into
-// a template literal is a silent-corruption hazard with no upside. They are read
-// once at import and served from `POST /api/authoring/outline-brief` and
-// `GET /api/projects/:projectId/authoring/material-brief` — one copy, which
-// the UI renders, the learner copies, and `tools/import-gates.mjs` parses. The
-// importer's field tables are not duplicated in a second hand-maintained file:
-// that file drifting from the validator is the exact failure the parity gate
-// exists to catch, and one source removes it.
+// The prompt text lives in `briefs/*.md`, since the briefs are full of backticks and fenced JSON.
+// They are read once at import and served from `POST /api/authoring/outline-brief` and `GET
+// /api/projects/:projectId/authoring/material-brief`. `tools/import-gates.mjs` parses the same
+// copy, so the importer's field tables are not duplicated.
 
 import { readFileSync } from 'node:fs';
 
@@ -63,8 +45,8 @@ export function buildOutlineBrief(fields = {}) {
     const block = rows
         .map(([label, value, fallback]) => `- **${label}:** ${value || `*(${fallback})*`}`)
         .join('\n');
-    // A function, not a string: a string replacement reads "$$", "$&" and "$'"
-    // as patterns, so a subject like "Perl: $$ and $?" came out altered.
+    // A function, not a string: a string replacement reads `$$`, `$&` and `$'`
+    // as patterns.
     return OUTLINE_BRIEF.replace('{{BRIEF}}', () => block);
 }
 
@@ -91,8 +73,8 @@ export function buildMaterialBrief({ project = {}, phaseTitle = '', leaves = [] 
         ? leaves.map((title, i) => `${i + 1}. ${clean(title, 500)}`).join('\n')
         : '*(no topics were supplied — stop and say so rather than inventing any)*';
 
-    // One pass with a function: a second `replace` would also scan the learner
-    // text just inserted, so a course named "{{LEAVES}}" got the list pasted in.
+    // One pass: a second `replace` would also scan the learner text just
+    // inserted.
     const fill = { CONTEXT: context, LEAVES: list };
     return MATERIAL_BRIEF.replace(/\{\{(CONTEXT|LEAVES)\}\}/g, (_, key) => fill[key]);
 }

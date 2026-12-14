@@ -5,54 +5,38 @@ import { specFencesForReading } from './specFences.js';
 import { parseStamp } from './stamp.js';
 
 /**
- * Where a topic sits in its course, for the feed's lesson writer.
+ * Where a topic sits in its course, for the feed's lesson writer only.
  *
- * `buildNodeContext` (ai.js) hands an author ONE topic: its material, its path,
- * the titles the learner has completed. What it never said is what comes just
- * before and just after, or how long ago the learner was there — so a lesson on
- * Doppler could not know that Beats came right before it, and could not know
- * that "right before" was seven weeks ago. The first gap makes a lesson that
- * starts from nothing; the second makes one that says "as you just learned"
- * about something the learner last saw months ago.
+ * Two halves:
+ *   1. A few topics either side in COURSE ORDER (tree order, work leaves only),
+ *      each with its section path and the learner's standing: finished N weeks
+ *      ago, started and last studied N days ago, skipped, or not studied yet.
+ *   2. The previous topic's material as the learner was shown it (served
+ *      lessons, visuals stripped), or its Overview and Material when nothing was
+ *      served (a closed topic's feed cache is deleted at startup). Bounded,
+ *      trimmed, never summarised by a model.
  *
- * So this is two halves, and only the lesson writer gets them:
+ * The block states its own rules: orientation only, never 'as you just learned',
+ * no pre-empting later topics, never write about the order, dates or progress.
  *
- *   1. A few topics either side, in COURSE ORDER (the order the tree renders
- *      in — depth-first by position, work leaves only), each with its section
- *      path and, for the learner, one of: finished N weeks ago, started and
- *      last studied N days ago, skipped, not studied yet.
- *   2. The immediately previous topic's material AS THE LEARNER WAS SHOWN IT —
- *      the lessons they actually scrolled past in the feed, visuals stripped —
- *      or its Overview and Material when nothing of it was served (a closed
- *      topic's feed cache is deleted at startup, so for a finished topic this
- *      is the usual case). Bounded, trimmed, never summarised by a model.
+ * NOT given to the question writer, the mastery-check bank or the cards:
+ * assessment stays pinned to its topic, and neighbouring titles with dates
+ * invite 'which topic did you finish three weeks ago?' (`scaffoldingFaults` in
+ * feedQuality.js knows this block's phrasing).
  *
- * The block states its own rules, the way the retrieved-sources block does:
- * orientation only, never "as you just learned", refer back neutrally and only
- * where it helps, do not pre-empt the later topics, and never write about the
- * order, the dates or anyone's progress.
- *
- * NOT given to the question writer, the mastery-check bank or the cards
- * (`generateMaterial`). Assessment stays pinned to its topic — the rule the
- * completed-topics list already follows — and a list of neighbouring titles
- * with dates beside them is exactly the kind of filing a question writer turns
- * into "which topic did you finish three weeks ago?" (`scaffoldingFaults` in
- * feedQuality.js knows this block's phrasing for the day one leaks anyway).
- *
- * Pure where it can be: `formatCourseContext` and `recencyPhrase` take plain
- * data and an injected clock, so a gate can pin the wording without a database.
+ * `formatCourseContext` and `recencyPhrase` take plain data and an injected
+ * clock, so a gate can pin the wording without a database.
  */
 
 export const NEIGHBOURS_BEFORE = 3;
 export const NEIGHBOURS_AFTER = 2;
-/** The previous topic's text, at most. Roughly two lesson parts. */
+/** The previous topic's text, at most. */
 export const PREVIOUS_TOPIC_CHARS = 2400;
 const TITLE_CHARS = 120;
 const TRAIL_CHARS = 120;
 const DAY_MS = 86_400_000;
 
-// Both stored timestamp shapes, read as UTC (`stamp.js`); kept exported here
-// for the callers and gates that import it from this module.
+// Re-exported for callers that import it from here.
 export { parseStamp };
 
 /**
@@ -74,7 +58,6 @@ export function recencyPhrase(stampMs, nowMs) {
     return years === 1 ? 'over a year ago' : `${years} years ago`;
 }
 
-/** Where the learner stands with one neighbouring topic, as one phrase. */
 export function learnerStanding(topic, nowMs) {
     if (topic.status === 'completed') {
         const when = recencyPhrase(parseStamp(topic.completedAt), nowMs);
@@ -93,10 +76,9 @@ const clip = (s, n) => {
 
 /**
  * At most `max` characters of `text`, cut on a paragraph (else a line, else a
- * word) so the author is never handed half a sentence as if it were whole.
- * `from: 'end'` keeps the TAIL — for lessons, whose end is what immediately
- * preceded this topic; `'start'` keeps the head — for an Overview, whose first
- * lines say what the topic is.
+ * word) so the author is never handed half a sentence. `from: 'end'` keeps the
+ * tail (what immediately preceded this topic); `'start'` keeps the head (an
+ * Overview's first lines).
  */
 export function boundText(text, max, from = 'end') {
     const t = String(text || '').trim();
@@ -149,8 +131,7 @@ export function formatCourseContext(data, { now = Date.now(), maxPreviousChars =
     if (!before.length && !after.length) return '';
 
     // The section is said once, on this topic's line; a neighbour repeats it
-    // only when it lives in a different one. Six copies of "Domain B — … › B1
-    // — …" are a third of the list and say nothing the first did not.
+    // only when it lives in a different one.
     const home = data.current.trail || '';
     const line = (t) => {
         const where = t.trail && t.trail !== home ? `${clip(t.trail, TRAIL_CHARS)} › ` : '';
@@ -188,13 +169,10 @@ export function formatCourseContext(data, { now = Date.now(), maxPreviousChars =
     return `${out.join('\n')}\n`;
 }
 
-// ---- the database half ---------------------------------------------------------
-
 /**
- * Every work leaf of a project in course order, with its section trail. One
- * recursive query: the position is per parent, so the order is the tree walk
- * and never a sort on `position` (which interleaves every section's first
- * topics). Ties on position fall back to id so the order is stable.
+ * Every work leaf in course order, with its section trail. Position is per
+ * parent, so the order is the tree walk, never a sort on `position` alone. Ties
+ * fall back to id.
  */
 export function courseLeaves(projectId) {
     return db.prepare(`
@@ -227,12 +205,9 @@ function lastStudiedAt(nodeId) {
 }
 
 /**
- * The previous topic's text: its served lessons, else its Overview + Material.
- * The lessons are the parts the learner read, as the one lesson reader gives
- * them (savedLessons.js `lessonReading`): without the `Sources:` line a
- * lesson grounded in the course's documents is stored with, which says where
- * the lesson came from, not what it taught (a writer shown it would cite a
- * source it was never given).
+ * The previous topic's text: served lessons, else Overview + Material. Lessons
+ * come through `lessonReading` (savedLessons.js) without the `Sources:` line: a
+ * writer shown it would cite a source it was never given.
  */
 function previousTopicText(nodeId) {
     const lessons = lessonReading(nodeId, { read: true }).map(p => p.text).join('\n\n');

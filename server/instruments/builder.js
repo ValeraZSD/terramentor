@@ -46,8 +46,6 @@ export const BUILD_LIMITS = Object.freeze({
     toolChars: 24_000,
 });
 
-// ---- what the model is told ----------------------------------------------------------------
-
 const list = (xs) => xs.map((x) => `"${x}"`).join(', ');
 
 /** The tools' names as the guide says them: the app's own loop names them so; an outside agent's server another way. */
@@ -138,8 +136,6 @@ export const BUILD_TOOLS = Object.freeze([
     tool('finish', 'End the build with a short summary of what you built and what did not pass.', { summary: { type: 'string' } }, ['summary']),
 ]);
 
-// ---- results the model reads ------------------------------------------------------------------
-
 const clip = (text, max = BUILD_LIMITS.toolChars) => (text.length > max ? `${text.slice(0, max)}\n[cut at ${max} characters]` : text);
 // A report and what became of its submit: the report is cut to fit, never
 // the line after it (the saved id the model's next call may name).
@@ -158,14 +154,11 @@ export function reportText(report) {
     return lines.join('\n');
 }
 
-// ---- the build -----------------------------------------------------------------------------
-
 const USAGE_ZERO = () => ({ calls: 0, prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0, estimated: 0 });
 
-// What a call is charged when its connection reports no tokens (an endpoint
-// that refuses the usage request, ai.js): its text at three characters a
-// token and each picture at a flat, generous count, so the cap still holds,
-// erring over rather than under.
+// What a call is charged when its connection reports no tokens: its text at
+// three characters a token and each picture at a flat generous count, so the
+// cap holds by erring over.
 export const UNMETERED = Object.freeze({ charsPerToken: 3, perPicture: 2000 });
 
 const textOf = (m) => [m?.content, m?.reasoning_content, ...(Array.isArray(m?.tool_calls) ? m.tool_calls : []).map((c) => `${c?.function?.name ?? ''}${c?.function?.arguments ?? ''}`)]

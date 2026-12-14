@@ -1,23 +1,14 @@
 // server/curriculumLabel.js — a topic's name with its position in ONE course
-// stripped off.
+// stripped ("Module 9.5:", "7.3 —", "Phase 2:", "D3 —").
 //
-// "Module 9.5:", "7.3 —", "Phase 2:", "D3 —", "4.2.1:" say where a topic sits
-// in the curriculum that happens to teach it. Two layers need that removed and
-// they need to agree, which is why this is its own no-import module:
+// Two layers need this and must agree, hence a no-import module:
+//  - the ATLAS labels: the number spends width on what means nothing across
+//    courses;
+//  - the TOPIC EMBEDDINGS: numbering is boilerplate shared inside a course,
+//    pulling same-course topics together and pushing apart the cross-course
+//    twins.
 //
-//  • the ATLAS draws names on a map whose whole purpose is to dissolve the
-//    course boundary — a dot labelled "Module 9.5: Optional Advanced Extensi…"
-//    spends its width on the part that means nothing here and cuts off the part
-//    that means everything;
-//  • the TOPIC EMBEDDINGS are worse off still. Numbering is boilerplate shared
-//    by every topic in a course and by nothing outside it, so leaving it in the
-//    embedded text pulls same-course topics together and pushes apart the
-//    cross-course twins this layer exists to find. It is not neutral noise; it
-//    is a signal pointing the wrong way.
-//
-// Conservative by construction: if stripping leaves nothing usable the original
-// title stands, and the words that survive are always the author's own. A label
-// that reads oddly beats a label that is gone.
+// Conservative: if stripping leaves nothing usable the original title stands.
 
 const KEYWORDS = '(?:module|phase|part|chapter|unit|lesson|week|day|section|domain|stage|step|topic|deel|hoofdstuk|les)';
 const SPELLED = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|twaalf)';
@@ -35,9 +26,8 @@ const NUMBERING = [
     // numeral must be well formed and at most 39 (I, V, X only), in either case,
     // so "Unit CIVIC: War" and "Lesson MIX: Rhythm" are not read as numerals.
     new RegExp(`^${KEYWORDS}\\s+(?:\\d[\\w.]{0,7}|[A-Za-z]\\d{1,2}(?:\\.\\d+)*|[A-Za-z]|${SPELLED}|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})\\.?)${SEPARATOR}`, 'i'),
-    // "4.2.1: …", "1.2 — …", "3) …"
-    // The separator class deliberately excludes "." — with a dot in it, "10.2
-    // Highway Driving" matched as 10 + "." and came out as "2 Highway Driving".
+    // The separator class excludes "." so "10.2 Highway Driving" is not split at
+    // the dot.
     /^\d+(\.\d+)*(?:\s*[:)–—]|\s+-|-\s)\s*/,
     // "1. Introduction", "3.2. Foo" — a dot that ENDS the numbering.
     /^\d+(\.\d+)*\.\s+/,
@@ -57,9 +47,8 @@ export function cleanRegionLabel(title) {
         for (const re of NUMBERING) {
             const stripped = out.replace(re, '').trim();
             // Both conditions matter: `replace` returns the string UNCHANGED
-            // when the pattern misses, and an unchanged string is long enough
-            // to pass a length check — so testing length alone accepted the
-            // first regex every time and no numeric prefix was ever stripped.
+            // when the pattern misses, and an unchanged string passes the
+            // length check.
             if (stripped !== out && stripped.length >= MIN_LABEL_CHARS) { out = stripped; break; }
         }
         if (out === before) break;

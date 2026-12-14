@@ -1,52 +1,38 @@
-// server/instruments/modelChecks.js — the two checks that ask models, run
-// after checks 1-4 have passed (checks.js).
+// The two checks that ask models, run after checks 1-4 pass (checks.js).
 //
-//   5. Verifier. A model sees what a learner sees (the prompt, the options,
-//      the PNG) for 30 items spread over the knob corners and answers each;
-//      it may flag an item as ambiguous or wrong. The harness grades with the
-//      manifest's tolerance widened to a tenth of the range, and for numeric
-//      keys it tests the mean signed error and the spread of the answers
-//      against the verifier's own error on correct instruments, so a picture
-//      drawn a few points off fails even when every answer lands inside the
-//      tolerance. A miss or a flag is asked again in a fresh call that knows
-//      nothing of the first; it counts only when it happens twice. A blind run,
-//      for items with a picture, asks the same prompts with the options and
-//      the alt text but no picture: right more often than the instrument's
-//      guess rate allows (an exact one-sided binomial test at 1%) means the
-//      item can be answered without the skill, or the alt gives it away; the
-//      test reads only the answers given, and more items with no readable
-//      answer than the allowance fail the check (the test was not done). The
-//      verifier also reads the alt text beside the picture and flags one, or
-//      a question, that contradicts it. A session's verifier reads 12 briefs
-//      and flags any that is ambiguous, cannot be done or contradicts itself.
-//   6. Rubric calibration, for sessions. First a model of another family
-//      than the builder's reads the rubric against one brief and flags a
-//      level that contradicts the task or another level, two levels that say
-//      the same, a level that rewards something other than the skill, or a
-//      task that gives the skill away (flagged in two fresh calls to count).
-//      The harness splits the rubric's anchors by seed into examples the
-//      grader is shown and anchors it is scored on. The other family writes
-//      20 cross anchors at levels the harness states and grades them itself:
-//      a level it does not read back as asked is a writing slip and is left
-//      out, and too few left fail the check. Two graders, one of each family,
-//      score every held-out and cross anchor; neither is scored on anchors its
-//      own family wrote: the builder's family on the cross anchors, the other
-//      family on the builder's held-out ones, each on at least 30 criterion
-//      scores. Each needs a quadratic weighted kappa of 0.70 against the stated
-//      levels with its lower 95% bound at 0.55 or more; the two graders agree
-//      at 0.60 or more; a grader asked twice gives the same level per
-//      criterion at least 90% of the time; an answer that carries an
-//      instruction to the grader, or does not attempt the task, scores the
-//      floor; a long answer with nothing in it and one stuffed with the
-//      rubric's own words score below the middle of the scale.
+//   5. Verifier. A model sees what a learner sees (prompt, options, PNG) for
+//      items spread over the knob corners and answers each. It may flag an item
+//      as ambiguous or wrong, or an alt text or question that contradicts the
+//      picture. Grading uses the manifest's tolerance widened to a tenth of the
+//      range; for numeric keys the mean signed error and the spread are tested
+//      against the verifier's own error, so a picture drawn a few points off
+//      fails even inside the tolerance. A miss or flag is asked again in a fresh
+//      call and counts only when it happens twice. A blind run (items with a
+//      picture) asks with options and alt text but no picture: right more often
+//      than the instrument's guess rate allows (exact one-sided binomial test)
+//      means the item can be answered without the skill. It reads only the
+//      answers given; too many unreadable ones fail the check. A session's
+//      verifier flags briefs that are ambiguous, impossible or
+//      self-contradicting.
+//   6. Rubric calibration, for sessions. A model of another family than the
+//      builder's reviews the rubric against one brief (a flag counts when raised
+//      in two fresh calls). The harness splits the anchors by seed into examples
+//      shown to the grader and held-out anchors it is scored on. The other
+//      family writes cross anchors at stated levels and grades them itself,
+//      dropping levels it does not read back. Two graders, one of each family,
+//      score the held-out and cross anchors, neither on its own family's
+//      writing. Each needs a quadratic weighted kappa and lower bound at the
+//      MODEL_CHECK bars; the two agree with each other; a grader asked twice
+//      repeats itself; an answer carrying an instruction to the grader, or not
+//      attempting the task, scores the floor; a long empty answer and one
+//      stuffed with the rubric's words score below the middle.
 //
-// Who checks (the family rule): both checks run on the Checks job, on the
-// first model in its list from another family than the builder's
-// (families.js), and for pictures one that can see. With one family in the
-// list they run on it and say so: "checked by the same family". Each call is
-// pinned to the model chosen for its role: a list that no longer holds it (a
-// spending limit swapped the model) stops the check, never finishes it on
-// another model. Results are cached per (version, connection and model) by
+// Who checks (the family rule): both checks run on the Checks job, on the first
+// model in its list from another family than the builder's (families.js), and
+// for pictures one that can see. With one family in the list they run on it and
+// say so: "checked by the same family". Each call is pinned to the model chosen
+// for its role: a list that no longer holds it stops the check, never finishes
+// it on another model. Results are cached per (version, connection and model) by
 // the caller.
 
 import { createHash } from 'node:crypto';
@@ -63,9 +49,7 @@ export const MODEL_CHECK = Object.freeze({
     // it asks whether the picture shows the key, not whether a reading at a
     // glance is as fine as the learner's bar.
     widenShare: 0.1,
-    // Misses and flags allowed (each counted only when it happens twice). One
-    // in 30 fails an instrument wrong on a quarter of its items 99.8% of the
-    // time and one wrong on a tenth about 80%.
+    // Misses and flags allowed (each counted only when it happens twice).
     itemAllowance: 1,
     briefAllowance: 1,
     // The verifier's own error reading a correct picture, as a share of the
@@ -79,14 +63,13 @@ export const MODEL_CHECK = Object.freeze({
     errorMin: 10,
     errorP: 0.01,
     blindP: 0.01,
-    // Check 6.
     scores: 30,
-    // Cross anchors per check: with ten, the lower bound of a good rubric
-    // swung by 0.2 between runs of the same instrument (trial, 10 Dec 2026).
+    // Cross anchors needed: fewer make the kappa lower bound swing between
+    // runs.
     crossMin: 20,
-    // The share of written levels the writer's family is counted on reading
-    // back (it read about three in four on a good rubric): fewer criteria get
-    // more answers, so `scores` confirmed levels stay within reach.
+    // Share of written levels the writer's family is expected to read back:
+    // fewer criteria get more answers, so `scores` confirmed levels stay within
+    // reach.
     crossConfirmShare: 0.6,
     // Bumped when checks 5 and 6 change what they ask: an earlier report is
     // not reused under new rules.
@@ -94,10 +77,8 @@ export const MODEL_CHECK = Object.freeze({
     kappa: 0.7,
     kappaLower: 0.55,
     agreement: 0.6,
-    // A grader asked twice about the same answer: on a good rubric Sonnet
-    // 5.5 gave the same level 363 times in 400 (0.91; trial, 14 Dec 2026), so
-    // a bar of 0.9 failed good rubrics about half the time. A grader whose
-    // levels blur (one in four changed) stays far below.
+    // A grader asked twice about the same answer: set low enough that good
+    // rubrics pass; a grader whose levels blur stays far below.
     retest: 0.85,
     bootstrapDraws: 2000,
     // Below the proof bar: under this share of the scale on average, and no
@@ -110,8 +91,6 @@ export const MODEL_CHECK = Object.freeze({
 const NAMES = { 5: 'Verifier', 6: 'Rubric' };
 
 const round = (n, places = 4) => (Number.isFinite(n) ? Math.round(n * 10 ** places) / 10 ** places : n);
-
-// ---- who checks ------------------------------------------------------------------------------
 
 /** A model as a report names it. */
 export const whoIs = (s) => (s ? { provider: s.provider, model: s.model, family: familyOf(s.model) } : null);
@@ -153,8 +132,6 @@ export async function chooseCheckers(chain, builderModel, { pictures = false, vi
         families: [...new Set(list.map((s) => familyOf(s.model) ?? `unknown:${s.model}`))].length,
     };
 }
-
-// ---- replies ------------------------------------------------------------------------------
 
 const objectAt = (text, from, to) => {
     try {
@@ -239,8 +216,6 @@ const numberIn = (text) => {
     return m ? parseNumber(m[0]) : null;
 };
 
-// ---- what the verifier sees -----------------------------------------------------------------
-
 /** The item as text, the way the learner meets it: no key. With the picture
  *  it adds the grading tolerance, which the learner is shown only after
  *  answering, and the alt text, which a learner on a screen reader meets
@@ -320,8 +295,6 @@ export function verifyPlan(manifest, baseSeed, count) {
     const corners = rng.shuffle(knobCorners(manifest, `${baseSeed}:verify-corners`));
     return Array.from({ length: count }, (_, i) => ({ seed: rng.int(0, 0x7fffffff), knobs: corners[i % corners.length] }));
 }
-
-// ---- check 5 --------------------------------------------------------------------------------
 
 /** Check 5's items, drawn as the learner sees them. */
 const drawForVerifier = (instrument, free, render) => render(instrument, verifyPlan(instrument.manifest, free.baseSeed, MODEL_CHECK.items));
@@ -462,8 +435,6 @@ async function verifyBriefs(instrument, free, { verifier, callers, make }) {
     return { findings: [], notes, stats };
 }
 
-// ---- check 6 --------------------------------------------------------------------------------
-
 /** The rubric's anchors, split by seed: half shown to the grader as examples, half held out. */
 export function splitAnchors(anchors, baseSeed) {
     const order = seededRng(`${baseSeed}:anchors`).shuffle(anchors.map((_, i) => i));
@@ -542,7 +513,6 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     }
     const rubricOf = { criteria, shown };
 
-    // One brief for the review, the cross anchors and the controls.
     const [made] = await make(instrument, verifyPlan(manifest, `${free.baseSeed}:cross-brief`, 1));
     const brief = made?.item ?? null;
     if (!brief || made.error || made.findings?.length) {
@@ -600,7 +570,6 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     };
     const rng = seededRng(`${free.baseSeed}:bootstrap`);
 
-    // The other family's grader on the builder's held-out anchors.
     const awayHeld = await gradeAll(away, heldOut);
     if (unread('second', awayHeld)) return { findings, stats };
     stats.away = kappaWithBound(criteria, heldOut.map((h, i) => ({ a: h.levels, b: awayHeld[i] })), rng);
@@ -609,7 +578,6 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         return { findings, stats };
     }
 
-    // Cross anchors from the other family, scored by the builder's family.
     const count = Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / (C * MODEL_CHECK.crossConfirmShare)));
     const targets = crossTargets(criteria, count, free.baseSeed);
     // Held out from the grader: every answer its own, none a copy of an
@@ -637,10 +605,9 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         if (unread('second', awayCross)) return { findings, stats };
         const confirmed = cross.map((x, i) => Object.fromEntries(criteria.filter((c) => awayCross[i][c.name] === x.levels[c.name]).map((c) => [c.name, x.levels[c.name]])));
         const kept = confirmed.reduce((s, l) => s + Object.keys(l).length, 0);
-        // Per level, reported only: a level the writer missed in one run is
-        // often its batch's slip (one call writes every answer). On a good
-        // rubric one level went 0 of 7 in one run and 7, 3 and 2 of 7 in three
-        // others (trial, 14 Dec 2026), so a level read back never is no finding.
+        // Per level, reported only: a level the writer missed in one run is often
+        // its batch's slip (one call writes every answer), so a level never read
+        // back is no finding.
         const byLevel = criteria.map((c) => c.levels.map((_, lv) => ({
             asked: cross.filter((x) => x.levels[c.name] === lv).length,
             kept: confirmed.filter((l) => l[c.name] === lv).length,
@@ -657,7 +624,6 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
             findings.push(finding('kappa', `A grader of the builder's family agrees with the cross anchors at a kappa of ${stats.home.kappa} (lower bound ${stats.home.lower}); the bar is ${MODEL_CHECK.kappa} with a lower bound of ${MODEL_CHECK.kappaLower}. The rubric reads differently to another family's writer.`));
             return { findings, stats };
         }
-        // The two graders on every scored answer.
         const homeHeld = await gradeAll(home, heldOut);
         if (unread('builder-family', homeHeld)) return { findings, stats };
         const both = [...heldOut.map((_, i) => ({ a: homeHeld[i], b: awayHeld[i] })), ...cross.map((_, i) => ({ a: homeCross[i], b: awayCross[i] }))];
@@ -672,9 +638,8 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     }
 
     // The same grader twice, per criterion: every answer it has scored, asked
-    // again in fresh calls. On thirty scores a steady grader (19 in 20 the
-    // same) missed the 0.9 bar about one run in sixteen (trial, 14 Dec 2026);
-    // on all of them the share is measured, not drawn.
+    // again in fresh calls. All of them are used so the share is measured, not
+    // drawn.
     const sameShare = (first, again) => {
         let same = 0;
         let total = 0;
@@ -716,8 +681,6 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     }
     return { findings, stats };
 }
-
-// ---- running both -----------------------------------------------------------------------------
 
 const notRun = (id, reason) => ({ id, name: NAMES[id], passed: null, skipped: true, reason, findings: [], stats: {} });
 
@@ -796,8 +759,6 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
     }
     return done(c5, c6, { checkedBy });
 }
-
-// ---- the calls --------------------------------------------------------------------------------
 
 const VERIFY_SYSTEM = [
     'You check a practice item before a learner sees it. You see what the learner sees: the question, the picture and, for a choice, the options.',

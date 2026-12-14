@@ -1,12 +1,10 @@
 /**
- * The content languages a course can be written in, with nothing else in the
- * file: no database, so the browser can import it too (the New course dialog
- * reads it through `learningLanguage.js`). `language.js` re-exports it.
+ * The content languages a course can be written in. No database, so the browser
+ * imports it too (via `learningLanguage.js`); `language.js` re-exports it.
  *
- * `scripts` lists the writing systems a lesson in this language is entitled to
- * use. `closerPatterns` presence is informational — the catalog is deliberately
- * wider than `CLOSERS`, because refusing to let someone study in Czech until
- * somebody writes a Czech regex would be the wrong trade.
+ * `scripts` lists the writing systems a lesson in this language may use. The
+ * catalog is wider than `CLOSERS` on purpose: a language needs no closer regex
+ * to be studied.
  */
 export const LANGUAGES = [
     { code: 'en', name: 'English', endonym: 'English', scripts: [] },

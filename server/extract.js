@@ -1,27 +1,13 @@
-// Turn an uploaded file's bytes into the plain text/tables that feed RAG.
-//
-// Philosophy: we don't keep a narrow allowlist of "blessed" file types. A
-// self-directed learner's reference material is anything — a .sql schema, a
-// PowerShell/.bat script for a cybersecurity course, a .py source file, a
-// config, a log. So the policy is permissive-but-verified:
-//
-//   - Known STRUCTURED formats (PDF / DOCX / XLSX / PPTX) get a dedicated
-//     parser, gated on magic-byte sniffing so the bytes must match the name.
-//   - EVERYTHING ELSE is attempted as plain text: if it decodes cleanly and
-//     doesn't look binary, we accept it as text (so .ps1/.bat/.sql/.py/.json/
-//     .yaml/.html/.c/… all "just work"). If it looks binary, we decline it
-//     with a clear reason the user sees in the UI.
-//
-// Security posture (this runs on user-supplied bytes, and will eventually run
-// on a public server):
-//   - Structured parsers are gated on magic bytes — never trust the extension.
-//   - multer enforces a hard per-file byte cap upstream; we additionally cap
-//     the amount of extracted text so a degenerate file can't blow up RAM/DB.
-//   - Every parser runs inside the caller's try/catch; a failure is recorded
-//     as a per-document status, never a server crash.
-//
+// Turn an uploaded file's bytes into plain text/tables for RAG.
+// No allowlist of file types: PDF/DOCX/XLSX/PPTX get a dedicated parser, gated
+// on magic bytes so the bytes must match the name. Everything else is accepted
+// as plain text if it decodes cleanly and does not look binary; otherwise it is
+// declined with a reason shown in the UI.
+// This runs on user-supplied bytes: multer caps bytes upstream, extracted text
+// is capped here, and a parser failure is recorded as a per-document status,
+// never a crash.
 // Returns { text, kind, meta }. Throws on undecodable/binary input or parse
-// failure — the caller turns the thrown message into a per-file "declined".
+// failure; the caller turns the message into a per-file "declined".
 
 import { PDF_LOAD_OPTIONS } from './pdfOptions.js';
 import JSZip from 'jszip';
@@ -35,9 +21,9 @@ import { KeyedError } from './clientError.js';
 
 const inflateRawAsync = promisify(inflateRaw);
 
-// The parsers load on first use. mammoth and ExcelJS run only in the office
-// child process, and the server reads a PDF only when one is added, yet loading
-// all three at every start cost about 0.5 s of CPU and 50 MB of memory.
+// Parsers load on first use: mammoth and ExcelJS run only in the office child
+// process and a PDF is read only when added, so loading all three at start
+// wastes CPU and memory.
 const loadParser = {
     mammoth: async () => (await import('mammoth')).default,
     ExcelJS: async () => (await import('exceljs')).default,
@@ -48,12 +34,11 @@ function parser(name) {
     return (parsers[name] ??= loadParser[name]().catch((err) => { delete parsers[name]; throw err; }));
 }
 
-// A course or library file up to MAX_FILE_BYTES is kept whole: its text is
-// read and its original stored ("Open original", the maths re-read, export).
-// One over it, up to MAX_TEXT_ONLY_BYTES, is read for its text only and the
-// original is not stored: a manual is large for its pictures, and what the
-// course is built from is the text. Reading a PDF takes about three times its
-// size in memory (a 503 MB PDF peaked at 1.33 GB), so the second limit stays.
+// Up to MAX_FILE_BYTES a file is kept whole: text read, original stored ("Open
+// original", the maths re-read, export). Up to MAX_TEXT_ONLY_BYTES it is read
+// for text only and the original is not stored: a manual is large for its
+// pictures. Reading a PDF takes about three times its size in memory, so the
+// second limit stays.
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_TEXT_ONLY_BYTES = 500 * 1024 * 1024;
 /** The characters of a file's text that are read; the rest is cut (clamp). */
@@ -70,19 +55,10 @@ const PPTX_PART_CAP = 32 * 1024 * 1024;
  * Refuse an archive that DECLARES more entries, or more total expansion, than
  * allowed.
  *
- * Read what this is, not what it sounds like. The entry COUNT is real — it is
- * how many records the central directory holds, and an archive cannot lie its
- * way to fewer files than it ships. The total uncompressed size is NOT: that
- * number is written by whoever built the archive, so a hostile file declares
- * 100 bytes for an entry carrying a gigabyte and this loop happily adds 100.
- * JSZip's `async()` does not reliably catch that lie either (measured: a pptx
- * slide declaring 100 bytes inflated to 157 MB with no error).
- *
- * So this stays because it is free and it does stop the naive bomb (the one
- * built by an honest zipper, which is most of them), and the real bound lives
- * in `readZipEntry` below, on the one number the archive's author cannot
- * write: how much output the runtime will accept. Nothing should read an entry
- * of an untrusted archive on the strength of this function alone.
+ * The entry COUNT is real. The total uncompressed size is NOT: its author
+ * writes it, and JSZip's `async()` does not reliably catch a lie. So this only
+ * stops the naive bomb; the real bound is the output ceiling in `readZipEntry`.
+ * Never read an entry of an untrusted archive on this function's word alone.
  */
 export function assertZipSafe(zip, limits = OFFICE_ZIP_LIMITS) {
     const names = Object.keys(zip.files);
@@ -98,10 +74,8 @@ export function assertZipSafe(zip, limits = OFFICE_ZIP_LIMITS) {
     }
 }
 
-/** How a size reads in a refusal a learner sees. */
 const readableBytes = (n) => (n >= 1024 * 1024 ? `${Math.round(n / 1024 / 1024)} MB` : `${n} bytes`);
 
-/** An archive entry whose size is not the one its archive declares. */
 const damaged = (name, held, declared) => new KeyedError(
     '"{{name}}" is damaged: it holds {{held}} bytes where the archive says {{declared}}.', { name, held, declared });
 
@@ -117,22 +91,15 @@ function bombError(message) {
  * Read ONE entry out of an already-loaded zip, with a hard ceiling on what it
  * may inflate to. Returns a Buffer, or null when the archive has no such entry.
  *
- * `cap` is enforced DURING inflation (`maxOutputLength` on Node's own
- * inflate), not after it: a length check on the returned buffer runs once the
- * memory is already committed, which for a 40 GB entry is a dead process
- * rather than a rejected file. That is the difference between this and
- * `entry.async('nodebuffer')`, which inflates whatever is there and hands it
- * over.
+ * `cap` is enforced DURING inflation (`maxOutputLength`), not after: a length
+ * check on the result runs once the memory is committed. That is the difference
+ * from `entry.async('nodebuffer')`, which inflates whatever is there.
  *
- * Reaching into `_data` is deliberate. It is the compressed bytes JSZip
- * already holds after `loadAsync`, and going through them is the only way to
- * inflate under OUR ceiling instead of JSZip's absent one. Two entry shapes
- * exist after a load and both are handled: a `CompressedObject` (STORE or
- * DEFLATE — the only two methods JSZip supports), and an entry JSZip has
- * already emptied, which is what it does to anything declaring zero
- * uncompressed bytes (`object.js`, `isCompressedEmpty`) and to a directory.
- * That second shape carries no compressed stream at all, so there is nothing
- * there to bomb with and the ordinary reader is safe for it.
+ * Reaching into `_data` is deliberate: the compressed bytes JSZip holds are the
+ * only way to inflate under OUR ceiling. Two entry shapes exist: a
+ * `CompressedObject` (STORE or DEFLATE), and an entry JSZip emptied (zero
+ * declared bytes, or a directory), which has no compressed stream, so the
+ * ordinary reader is safe for it.
  */
 export async function readZipEntry(zip, name, { cap, what = 'This file' } = {}) {
     if (!Number.isFinite(cap) || cap <= 0) {
@@ -171,11 +138,9 @@ export async function readZipEntry(zip, name, { cap, what = 'This file' } = {}) 
             if (err?.code === 'ERR_BUFFER_TOO_LARGE') throw refuse();
             throw new Error(`"${name}" could not be decompressed (${err.message}).`);
         }
-        // JSZip's `.async()` compares what arrived against what was declared
-        // and throws on a mismatch. That check is integrity, not a bound (it
-        // runs after the whole stream is in memory, which is why it cannot be
-        // the ceiling), but it is the behaviour every file that imports today
-        // already satisfies, so it is kept.
+        // JSZip's `.async()` throws when what arrived differs from what was
+        // declared. That is integrity, not a bound (it runs after the stream is
+        // in memory), but it is kept.
         if (Number.isFinite(data.uncompressedSize) && out.length !== data.uncompressedSize) {
             throw damaged(name, out.length, data.uncompressedSize);
         }
@@ -188,16 +153,12 @@ export async function readZipEntry(zip, name, { cap, what = 'This file' } = {}) 
 }
 
 /**
- * Inflate every entry of an archive under the bounded reader, keep nothing,
- * and refuse the file if any entry, or all of them together, grows past the
- * ceiling.
+ * Inflate every entry under the bounded reader, keep nothing, and refuse the
+ * file if any entry, or all together, grows past the ceiling.
  *
- * This is how a .docx or .xlsx gets the same bound as a pptx even though
- * mammoth and ExcelJS unzip the buffer themselves, where no ceiling of ours
- * reaches. Inflation is deterministic: an entry that came out under the cap
- * here is the same bytes when the parser inflates it, so passing this pass
- * bounds what the parser can be made to allocate. The cost is inflating the
- * document twice, one entry at a time.
+ * This gives a .docx or .xlsx the same bound as a pptx even though mammoth and
+ * ExcelJS unzip the buffer themselves. Inflation is deterministic, so an entry
+ * that fits here fits when the parser inflates it. The cost is inflating twice.
  */
 export async function assertInflatesWithin(zip, budget, what) {
     let left = budget;
@@ -231,14 +192,12 @@ function isZip(buf) {
         && (buf[2] === 0x03 || buf[2] === 0x05 || buf[2] === 0x07);
 }
 
-// "%PDF" magic.
 function isPdf(buf) {
     return buf.length >= 5 && buf.toString('latin1', 0, 5) === '%PDF-';
 }
 
-// Image magic bytes — a photo added to the vault is kept as its original and
-// shown as a picture, not "extracted" as text. These never collide with isPdf/isZip, so the check can sit anywhere
-// before the binary-rejection branch.
+// Image magic bytes: a photo is kept as its original and shown as a picture, not extracted as text.
+// These never collide with isPdf/isZip.
 function isJpeg(buf) {
     return buf.length >= 3 && buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF;
 }
@@ -308,8 +267,7 @@ function clamp(text) {
 /** Whether this extracted text was cut at `MAX_TEXT_CHARS` (said beside the file). */
 export const isTruncated = (text) => typeof text === 'string' && text.endsWith(TRUNCATED_MARK);
 
-// Render a single ExcelJS cell value to a string (cells can be rich text,
-// formula results, hyperlinks, dates, etc.).
+// Cells can be rich text, formula results, hyperlinks or dates.
 function cellToString(v) {
     if (v === null || v === undefined) return '';
     if (typeof v === 'object') {
@@ -352,14 +310,12 @@ export async function parseOffice(kind, buffer) {
     return extractXlsx(buffer);
 }
 
-// mammoth and ExcelJS build a tree of the whole document, and the tree costs up
-// to a hundred times the XML it came from: a docx whose document.xml is 4 MB of
-// one-letter runs peaked at 405 MB of heap, 16 MB at 1.6 GB, and 120 MB (a
-// 367 kB file) killed the server. The inflate pass bounds the BYTES, not the
-// tree, so the parsers run in a child process with a heap ceiling of their own:
-// a document that needs more is refused, and the server keeps running. A
-// process, not a worker thread: a worker's heap limit let V8 abort the whole
-// server on some inputs (`server/isolatedProcess.js`).
+// mammoth and ExcelJS build a tree of the whole document that can cost many
+// times the XML. The inflate pass bounds the BYTES, not the tree, so the parsers
+// run in a child process with their own heap ceiling: a document that needs more
+// is refused and the server keeps running. A process, not a worker thread: a
+// worker's heap limit let V8 abort the whole server
+// (`server/isolatedProcess.js`).
 const OFFICE_PARSE_HEAP_MB = 1024;
 const OFFICE_PARSE_TIMEOUT_MS = 120_000;
 const OFFICE_PROCESS = fileURLToPath(new URL('./officeProcess.js', import.meta.url));
@@ -405,10 +361,8 @@ function decodeXml(s) {
     });
 }
 
-// PowerPoint has no maintained pure-JS text extractor we want to depend on, but
-// a .pptx is just a zip of XML — slide text lives in <a:t> runs. We unzip with
-// JSZip (already a dependency) and pull the runs slide-by-slide, plus speaker
-// notes, which are often where the real explanation lives.
+// A .pptx is a zip of XML; slide text lives in <a:t> runs. Pull them slide by
+// slide, plus speaker notes, which often hold the real explanation.
 async function extractPptx(zip) {
     const slideNo = (name) => {
         const m = /(\d+)\.xml$/.exec(name);
@@ -481,9 +435,8 @@ async function extractPptx(zip) {
     return { text: parts.join('\n'), meta: { pageCount: slides.length } };
 }
 
-// Main entry. `buffer` is the raw file; `filename` carries the extension used
-// to pick a structured parser. `kind` describes how we read it: one of
-// 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'text'.
+// The extension of `filename` picks a structured parser. `kind` says how the
+// file was read.
 export async function extractText(buffer, filename) {
     const ext = extOf(filename);
     const structured = STRUCTURED[ext];

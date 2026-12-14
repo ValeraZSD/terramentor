@@ -1,7 +1,6 @@
-// Reading the course out of a .studyvault: its manifest, vetted by the same
-// normalizer as the JSON door, and the card media it names. Shared by the
-// import door (routes/bundle.js) and the course-update door
-// (routes/courseUpdates.js), so a bundle is read one way whatever it is for.
+// Reads the course out of a .studyvault: its manifest, vetted by the same
+// normalizer as the JSON import, and the card media it names. Shared by
+// routes/bundle.js and routes/courseUpdates.js.
 import { isSupportedLanguage } from './language.js';
 import { MAX_MEDIA_BYTES, storeMediaBuffer } from './ankiMedia.js';
 import { readZipEntry } from './extract.js';
@@ -13,19 +12,18 @@ import { KeyedError, publicMessage } from './clientError.js';
  *  status is always 400. */
 export class BundleRefusal extends KeyedError {}
 
-// What a refusal says about the error under it. A bundle is somebody else's
-// file, so its manifest failing to parse is the bundle's fault and said so;
-// any other error keeps the words of a check this code wrote, and a file
-// system or database error becomes publicMessage's fixed sentence.
+// What a refusal says about the error under it. An unparseable manifest is the
+// bundle's fault and said so; other errors keep this code's own words, and file
+// system or database errors become publicMessage's fixed sentence.
 export const underlying = (e) => (e instanceof SyntaxError ? 'its manifest is not valid JSON' : publicMessage(e));
 
 // A bundle legitimately packs many originals, so the per-file Office caps are
 // too tight here — but it's still untrusted input that must be bounded.
 export const BUNDLE_ZIP_LIMITS = { maxEntries: 20000, maxTotalBytes: 1024 * 1024 * 1024 };
 
-/** The course itself, as one JSON document. A course of 150 topics with
- *  thousands of questions and cards is a few MB, so this is more than ten times
- *  the size of a very large course. */
+/**
+ * The course itself, as one JSON document. The cap is far above any real course.
+ */
 const MAX_BUNDLE_MANIFEST_BYTES = 64 * 1024 * 1024;
 
 /**
@@ -35,11 +33,9 @@ const MAX_BUNDLE_MANIFEST_BYTES = 64 * 1024 * 1024;
 export async function readBundleCourse(zip) {
     let manifest;
     try {
-        // A .studyvault is untrusted input (the marketplace's whole point is
-        // sharing them). `assertZipSafe` reads the archive's own declared sizes,
-        // which its author wrote, so it is a pre-filter and not the bound: every
-        // entry below is read through `readZipEntry`, which stops inflating at a
-        // ceiling instead of measuring what arrived.
+        // A .studyvault is untrusted input. `assertZipSafe` trusts the archive's
+        // own declared sizes, so it is only a pre-filter: every entry is read
+        // through `readZipEntry`, which stops inflating at a ceiling.
         const raw = await readZipEntry(zip, 'manifest.json', { cap: MAX_BUNDLE_MANIFEST_BYTES, what: 'This bundle' });
         if (!raw) throw new BundleRefusal('Invalid bundle: missing manifest.json');
         manifest = JSON.parse(raw.toString('utf8'));
@@ -49,7 +45,7 @@ export async function readBundleCourse(zip) {
     }
 
     // Valid JSON is not yet a manifest: `null`, a list, a number or a string
-    // all parse, and `null` threw on the destructuring below.
+    // all parse.
     if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
         throw new BundleRefusal('Invalid bundle: manifest.json must hold an object');
     }
@@ -59,11 +55,8 @@ export async function readBundleCourse(zip) {
         }
     }
 
-    // Exactly the same normalizer as POST /api/import. These two paths had
-    // drifted into different opinions about the same file — the bundle clamped
-    // an unknown status where the JSON path rejected it, and neither looked at a
-    // resource URL — even though a bundle is the *more* likely thing to have
-    // been handed to you by a stranger.
+    // The same normalizer as POST /api/import, so both paths judge a file alike.
+    // A bundle is the likelier one to come from a stranger.
     try {
         const header = normalizeImportProject(manifest.project, { isSupportedLanguage });
         const tree = normalizeImportTree(manifest.nodes || [], { ...IMPORT_QUESTION_DEPS, learningLanguage: header.project.learning_language });
@@ -78,11 +71,9 @@ export async function readBundleCourse(zip) {
 }
 
 /**
- * The cards' media, the same way the Anki door takes it: only the files the
- * cards actually NAME are read, the type comes from the bytes and never the
- * extension, and the stored key is the true content hash. Blobs go to disk
- * before the caller's transaction — a row is what makes one referenced, so a
- * failed write leaves orphans the startup sweep gives back.
+ * The cards' media, as the Anki door takes it: only files the cards NAME are read, the type
+ * comes from the bytes, and the stored key is the content hash. Blobs are written before the
+ * caller's transaction; a failed write leaves orphans the startup sweep frees.
  *
  * @param {(bytes: number) => void} charge  counts inflated bytes against the bundle's budget
  * @returns {Promise<Map<string, object>>}  file name -> stored media
@@ -102,9 +93,8 @@ export async function restoreCardMedia(zip, nodes, charge, warnings) {
         let mediaBytes = 0;
         let done = 0;
         for (const name of wanted) {
-            // The same ceiling `storeMediaBuffer` applies, moved to where the
-            // bytes are produced: the cap it enforces is now reached by a file
-            // already known to fit.
+            // Capped at the read, with the same ceiling `storeMediaBuffer`
+            // applies.
             let buf;
             try {
                 buf = await readZipEntry(zip, `media/${name}`, { cap: MAX_MEDIA_BYTES, what: 'This bundle' });

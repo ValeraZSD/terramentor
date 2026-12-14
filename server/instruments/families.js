@@ -1,13 +1,9 @@
-// server/instruments/families.js — which model family a model id belongs to.
-//
-// A check that judges a model's work runs on a model from another family
-// (verifier and graders, modelChecks.js), because models of one family share
-// blind spots. The family is read from the model id alone, by its name's
-// prefix, after the parts a router or a local server adds around it: a
-// provider path ("anthropic/claude-...", "models/gemini-..."), a fine-tune
-// mark ("ft:"), a tag (":27b"). An id this table does not know has no family,
-// and a model with no family counts as the same family as any other: the
-// harness never claims two models differ when it cannot tell.
+// Which model family a model id belongs to.
+// A check that judges a model's work runs on another family's model
+// (modelChecks.js), since one family shares blind spots. The family is read
+// from the id's name prefix after stripping a provider path, a fine-tune mark
+// and a tag. An unknown id has no family and counts as the same family as any
+// other: the harness never claims two models differ when it cannot tell.
 
 /** Family name -> the prefixes of its models' names. */
 export const FAMILY_PREFIXES = Object.freeze({

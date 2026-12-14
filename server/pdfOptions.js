@@ -24,8 +24,10 @@
  */
 export const PDF_LOAD_OPTIONS = Object.freeze({ isEvalSupported: false, disableFontFace: true });
 
-/** The largest bitmap one page is drawn into: 40 megapixels (an A4 page at
- *  the recovery's 3x is about 4.5), and no side longer than 8192 pixels. */
+/**
+ * The largest bitmap one page is drawn into: 40 megapixels, and no side longer
+ * than 8192 pixels.
+ */
 export const RENDER_MAX_PIXELS = 40_000_000;
 export const RENDER_MAX_SIDE = 8192;
 

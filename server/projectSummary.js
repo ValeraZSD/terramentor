@@ -1,9 +1,8 @@
 // server/projectSummary.js — the project row every grid, sidebar and picker
 // renders: progress counts, card counts, due reviews, schedule, teaching.
 //
-// Lifted out of server/index.js so the counts can be gated directly
-// (tools/role-gates.mjs) instead of through a running server. Nothing else
-// changed with the move.
+// Kept apart from server/index.js so tools/role-gates.mjs can gate the counts
+// directly.
 
 import db from './database.js';
 import { LEAF_NODE } from './today.js';
@@ -28,23 +27,18 @@ export function creationState(project) {
     return project.ai_generating || tasks.findActive({ kind: 'short_course', projectId: project.id }) ? 'building' : 'failed';
 }
 
-// Counts come in two flavours and the difference matters:
+// Counts come in two flavours:
 //
-//   node_count / completed_count  — STRUCTURAL leaves. What tools/leaf-invariant.mjs
-//                                   pins, and what "how many rows are in this tree"
-//                                   means.
+//   node_count / completed_count — STRUCTURAL leaves (what tools/leaf-invariant.mjs
+//   pins).
 //   topic_count / completed_topic_count — units of WORK: leaves that are things to
-//                                   know rather than slices of an imported deck's
-//                                   card order. Every progress % the learner sees
-//                                   is this pair.
+//   know, not slices of an imported deck's card order. Every progress % the learner
+//   sees is this pair.
 //
-// Section headers ("00 — Setup & Logistics") are containers nobody ever
-// completes; counting them as work pinned every project below its true
-// progress forever, which is why both pairs are scoped to leaves at all.
+// Both are scoped to leaves because section headers are containers nobody completes.
 //
-// The count subqueries are pre-aggregated per project rather than joined
-// row-wise: nodes × flashcards fans out, and COUNT(DISTINCT) over that product
-// hides the cost. Grouping first keeps this one pass per table.
+// The subqueries are pre-aggregated per project: nodes × flashcards fans out, and
+// COUNT(DISTINCT) over that product hides the cost.
 export const PROJECT_SUMMARY_SQL = `
     SELECT
         p.*,
@@ -120,29 +114,25 @@ export function loadProjectSummaries() {
     // One pass for the whole grid (server/progress.js), not a query per card.
     const progress = projectProgressById(projects.map(p => p.id));
     for (const project of projects) {
-        // How much of it is DONE, counting a card-shaped topic by the cards met
-        // on it. `completed_topic_count` above stays a count of topics anybody
-        // actually closed: the two answer different questions and the card
-        // prints both, but only this one is ever shown as a percentage.
+        // How much is DONE, counting a card-shaped topic by the cards met on it.
+        // `completed_topic_count` stays a count of topics actually closed; only
+        // this one is shown as a percentage.
         project.progress_fraction = progress.get(project.id)?.fraction ?? 0;
         project.schedule = (project.start_date && project.deadline)
             ? getScheduleSummary(project.id)
             : { hasSchedule: false };
-        // May its topics be taught? Screens ask this rather than "is this a
-        // deck": it decides whether a plan is drawn, whether
-        // progress is counted in topics or in cards met, and whether the app
-        // nudges for a deadline.
+        // May its topics be taught? Decides whether a plan is drawn, whether
+        // progress counts topics or cards met, and whether the app nudges for a
+        // deadline.
         project.teaches = projectTeaches(project.id);
         // The course's recall target: every review surface schedules its cards
         // with it (`useProjectRetention` in src/utils/projectRetention.ts).
         project.desired_retention = getRetention(project.id);
         project.creation_state = creationState(project);
-        // The recalibration baseline is a per-leaf snapshot that only
-        // server/scheduling.js reads, and it reads it from the row rather than
-        // from here. On `p.*` it would ride along to every client that asks for
-        // the grid, and it is most of the payload. Dropped after the query
-        // rather than by naming every column, so a column added later still
-        // reaches the screens without a second edit here.
+        // The recalibration baseline is a per-leaf snapshot only
+        // server/scheduling.js reads, from the row. It is most of the payload on
+        // `p.*`, so it is dropped here rather than by naming every column, which
+        // lets a later column still reach the screens.
         delete project.baseline_schedule;
     }
     return projects;
