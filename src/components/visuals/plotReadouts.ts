@@ -9,7 +9,7 @@
  * (`tools/plot-scaling-gates.mjs`).
  */
 import type { Domain, PlotEvaluator } from './plotDomain';
-import { decimalsFor, valueText, zerosIn } from './plotKeyPoints';
+import { decimalsFor, powerOfTenText, valueText, zerosIn } from './plotKeyPoints';
 
 type Datum = Record<string, unknown>;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -280,6 +280,8 @@ export function readTyped(text: string, evaluate: PlotEvaluator, decimalComma: b
 
 /** A coordinate at the precision its axis reads to, never under two decimals, as a named point keeps. */
 export function coordinateValue(v: number, span: number, format: (v: number, decimals: number) => string, log = false): string {
+    // A log axis down to 10⁻¹⁴ reads as a point's label does, never as 0.
+    if (log && v !== 0 && Math.abs(v) < 1e-6) return powerOfTenText(v, format);
     const own = v === 0 ? 0 : Math.max(0, Math.min(8, 2 - Math.floor(Math.log10(Math.abs(v)))));
     return valueText(v, Math.max(log ? own : decimalsFor(span), 2), format);
 }

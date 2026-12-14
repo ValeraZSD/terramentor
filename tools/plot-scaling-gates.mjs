@@ -461,6 +461,9 @@ section('plot — a typed number is answered on every curve');
     check('a coordinate keeps two decimals at least and its axis\'s precision: 3.322, 8, −0.5, 1.23 on a wide axis',
         coordinateValue(Math.log2(10), 5, dot) === '3.322' && coordinateValue(8, 20, dot) === '8' && coordinateValue(-0.5, 20, dot) === '−0.5'
         && coordinateValue(1.2345, 200, dot) === '1.23', coordinateValue(1.2345, 200, dot));
+    check('a tiny value on a log axis reads as a point\'s label does, never 0: 3.16 × 10⁻⁸; a straight axis keeps its decimals',
+        coordinateValue(3.162e-8, 1e-6, dot, true) === '3.16 × 10⁻⁸' && coordinateValue(-2.5e-10, 1, dot, true) === '−2.5 × 10⁻¹⁰'
+        && coordinateValue(0.004, 0.01, dot, true) === '0.004' && coordinateValue(3e-8, 1e-6, dot) === '0.00000003', `${coordinateValue(3.162e-8, 1e-6, dot, true)} | ${coordinateValue(3e-8, 1e-6, dot)}`);
     check('a slope or an area keeps four significant digits: 5.545, 10.1, 0.0001235',
         measureValue(8 * Math.LN2, dot) === '5.545' && measureValue(7 / Math.LN2, dot) === '10.1' && measureValue(0.00012345, dot) === '0.0001235', measureValue(0.00012345, dot));
 }
