@@ -127,6 +127,13 @@ export interface VisualContext {
      * samples): a renderer adds nothing that waits for one.
      */
     thumbnail?: boolean;
+    /**
+     * What the learner set inside this block's drawing (a graph's typed x),
+     * kept across a redraw of the same source: a new width or theme draws the
+     * visual afresh, and the typing must not go with the old picture. A new
+     * source starts empty. Absent where nothing redraws (thumbnails, exports).
+     */
+    keep?: Map<string, unknown>;
 }
 
 /**

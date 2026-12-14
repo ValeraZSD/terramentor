@@ -29,6 +29,10 @@ const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
 // widget): `role="img"` would make every control inside it presentational,
 // so these stages are a named group instead.
 const INTERACTIVE_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'widget']);
+// A function graph holds its key's Values button and fields, except in a
+// question, where it is drawn without them (renderPlot).
+const stageHoldsControls = (kind: string, surface?: string) =>
+    INTERACTIVE_KINDS.has(kind) || (kind === 'plot' && !isQuestionSurface(surface));
 // Kinds that move by themselves. They arrive still, on a frame, under a Play
 // button (ui/PlayOverlay): one that started the moment it was drawn played its
 // first loop to nobody when it was further down a lesson, and met a reader
@@ -477,6 +481,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const debouncedCode = useDebounced(code, 350);
     // What we actually render: the AI-repaired spec if we have one, else the source.
     const activeCode = repairedCode ?? debouncedCode;
+    /** What the learner set inside the drawing (VisualContext.keep), for this source only. */
+    const keepRef = useRef<{ source: string; map: Map<string, unknown> }>({ source: '', map: new Map() });
 
     // New/edited source resets any prior repair attempt so it gets a fresh render.
     const sourceGenRef = useRef(0);
@@ -964,9 +970,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     && (pausedRef.current === sourceGenRef.current || !motionAskedRef.current || (motionReduced() && !playedRef.current));
                 const still = arrivesStill();
                 const heldBy: { play: ((opts?: { focus?: boolean }) => void) | null } = { play: null };
+                const source = `${kind}\n${activeCode}`;
+                if (keepRef.current.source !== source) keepRef.current = { source, map: new Map() };
                 cleanup = await render(scratch, activeCode, {
                     still,
                     inQuestion: isQuestionSurface(surface),
+                    keep: keepRef.current.map,
                     onStill: (play) => { heldBy.play = play; },
                     // Paused by the reader after Play: held again where it
                     // stopped, under the same Play, which runs it on. Only its
@@ -1443,7 +1452,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the stage is the picture; its keys pause a sketch as a click does, and Play is the control */}
                 <div
                     ref={containerRef}
-                    role={INTERACTIVE_KINDS.has(kind) ? 'group' : 'img'}
+                    role={stageHoldsControls(kind, surface) ? 'group' : 'img'}
                     aria-label={twin.title ? `${label}: ${twin.title}` : label}
                     aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}
                     tabIndex={status === 'ok' ? 0 : -1}

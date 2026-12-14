@@ -6,6 +6,7 @@ import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
 import { settlePlotGestures } from './plotGestures';
 import { attachKeyPoints, coordinatesAt, type KeyPointChart } from './plotKeyPointLayer';
+import { attachReadouts } from './plotReadoutLayer';
 
 /**
  * Mathematical function graphs via function-plot. Accepts either a JSON config
@@ -231,18 +232,16 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     }));
 
     // Where the curves meet, cross an axis or turn, named on hover, tap or
-    // the arrow keys (plotKeyPointLayer.ts). Not in a question: there the
-    // crossing may be the answer. Nor in a thumbnail, which nothing can reach.
+    // the arrow keys (plotKeyPointLayer.ts), and under the graph its key with
+    // the values a learner can ask of it (plotReadoutLayer.ts). Not in a
+    // question: there the crossing or the value may be the answer. Nor in a
+    // thumbnail, which nothing can reach.
     if (ctx.inQuestion || ctx.thumbnail) return;
     const xAxis = options.xAxis && typeof options.xAxis === 'object' ? options.xAxis as Record<string, unknown> : {};
-    return attachKeyPoints({
-        stage,
-        chart,
-        data,
-        evaluate: (d, prop, vars) => EvalBuiltIn(d, prop, vars),
-        xLog: xAxis.type === 'log',
-        palette: ctx.palette,
-    });
+    const evaluate = (d: Record<string, unknown>, prop: string, vars: Record<string, number>) => EvalBuiltIn(d, prop, vars);
+    const points = attachKeyPoints({ stage, chart, data, evaluate, xLog: xAxis.type === 'log', palette: ctx.palette, keep: ctx.keep });
+    const readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep });
+    return () => { points(); readouts(); };
 };
 
 export default renderPlot;

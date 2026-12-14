@@ -84,13 +84,17 @@ try {
         const entry = join(scratch, 'entry.ts');
         const spec = '{"data":[{"fn":"x^2 - 1"}],"xAxis":{"domain":[-3,3]}}';
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
-const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] } };
-r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() => { (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
+const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] }, keep: new Map() };
+// ?spec= draws another graph (the readouts below); the gestures use this one.
+const spec = new URLSearchParams(location.search).get('spec') ?? ${JSON.stringify(spec)};
+r(document.getElementById('g'), spec, ctx as never).then((d) => { (window as any).__dispose = d; (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
         // Only the plot renderer: the registry's other renderers are dynamic imports never taken here.
         const onlyPlot = { name: 'only-plot', setup(b) { b.onResolve({ filter: /.*/ }, (a) => (a.kind === 'dynamic-import' && a.path !== 'function-plot' ? { path: a.path, external: true } : undefined)); } };
-        await esbuild.build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', outfile: join(scratch, 'page.js'), nodePaths: [join(ROOT, 'node_modules')], plugins: [onlyPlot], logLevel: 'silent' });
+        // The graph's key under it is React with KaTeX; its stylesheet is not what is measured here.
+        await esbuild.build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', outfile: join(scratch, 'page.js'), nodePaths: [join(ROOT, 'node_modules')], plugins: [onlyPlot], jsx: 'automatic', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent' });
         // A feed: text above and below the graph, taller than the window.
-        writeFileSync(join(scratch, 'page.html'), '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">'
+        // UTF-8 said outright: a file page is read as Latin-1, and the bundle's Greek letters break its regexes.
+        writeFileSync(join(scratch, 'page.html'), '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'
             + '<style>body{margin:0}p{margin:16px;height:300px;background:#eef}#g{margin:16px}</style>'
             + '<p></p><div id=g></div><p></p><p></p><p></p><script src="page.js"></script>');
 
@@ -99,9 +103,9 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
             await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 2, mobile: true });
             const state = `(() => { const r = document.querySelector('rect.zoom-and-drag'); const z = r.__zoom || { k: 1, x: 0, y: 0 }; const b = r.getBoundingClientRect();
                 return { scrollY: Math.round(scrollY), k: z.k, x: Math.round(z.x), y: Math.round(z.y), cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) }; })()`;
-            const open = async () => {
+            const open = async (spec) => {
                 await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-                await page.send('Page.navigate', { url: pathToFileURL(join(scratch, 'page.html')).href });
+                await page.send('Page.navigate', { url: pathToFileURL(join(scratch, 'page.html')).href + (spec ? `?spec=${encodeURIComponent(spec)}` : '') });
                 for (let i = 0; i < 150; i++) {
                     await sleep(100);
                     const ready = await page.evaluate('window.__ready').catch(() => undefined);
@@ -145,6 +149,83 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
             await sleep(200);
             s1 = await page.evaluate(state);
             check(`a mouse drag still pans the graph (moved ${s1.x - s0.x}px)`, s1.x - s0.x >= 40);
+
+            // ---- 3. the key and its readouts (PlotReadoutPanel), in the same phone-wide block ----
+            section('the key under the graph and its readouts, at 358px');
+            await open('{"data":[{"fn":"x^2 - 4"},{"fn":"2x + 1"}],"xAxis":{"domain":[-4,4]}}');
+            // No stylesheet is bundled here: the table gets the rules the
+            // side-by-side or stacked choice depends on (the cells' padding, no
+            // wrapping, a heading's question set under its letter, small print).
+            await page.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.vb-plot-key :is(td, th) { padding: 0 12px; white-space: nowrap } .vb-plot-key .inline-flex { display: inline-flex } .vb-plot-key .flex-col { flex-direction: column } .vb-plot-key .flex-wrap { flex-wrap: wrap } .vb-plot-key .gap-x-1 { column-gap: 4px } .vb-plot-key .text-xs { font-size: 12px }</style>')`);
+            const q =(js) => page.evaluate(`(() => { const k = document.querySelector('.vb-plot-key'); ${js} })()`);
+            const type = async (field, text) => {
+                await q(`const e = k.querySelector('[data-readout="${field}"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(text)}); e.dispatchEvent(new Event('input', { bubbles: true }));`);
+                await sleep(150);
+            };
+            // A cell's number alone; the integral under an area is read on its own.
+            const cells = () => q(`return [...k.querySelectorAll('tbody td')].map(c => { const d = c.cloneNode(true); d.querySelectorAll('[data-readout="integral"]').forEach(e => e.remove()); return d.textContent.trim().replace(/\\s+/g, ' '); }).join(' | ');`);
+            // Words as read, one space between pieces however they are laid out.
+            const words = `const words = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); const out = []; while (w.nextNode()) { const s = w.currentNode.textContent.trim(); if (s) out.push(s); } return out.join(' ').replace(/\\s+/g, ' '); };`;
+            // The column headings side by side; stacked, the first curve's question lines.
+            const heads = () => q(`${words} const t = k.querySelector('table'); return [...(t.dataset.layout === 'stacked' ? t.querySelector('tbody').querySelectorAll('th[scope="row"]') : t.querySelectorAll('thead th:not(.sr-only)'))].map(words).join(' | ');`);
+            const marks = (what) => page.evaluate(`document.querySelectorAll('#g g.vb-readouts ${what}').length`);
+            const atRest = await q(`return { items: k.querySelectorAll('li').length, open: k.querySelector('[data-readout="values"]')?.getAttribute('aria-expanded'), fields: k.querySelectorAll('input').length };`);
+            check(`at rest: the key names both curves and one closed Values button, no fields (${JSON.stringify(atRest)})`,
+                atRest.items === 2 && atRest.open === 'false' && atRest.fields === 0);
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
+            const opened = await q(`return { open: k.querySelector('[data-readout="values"]').getAttribute('aria-expanded'), focus: document.activeElement?.dataset?.readout };`);
+            check(`Values opens the boxes and puts the typing in x (${JSON.stringify(opened)})`, opened.open === 'true' && opened.focus === 'x');
+            await type('x', '1');
+            let got = await cells();
+            check(`x = 1 gives y on each curve: −3 and 3 (${got})`, got === '−3 | 3');
+            check('...with a dot on each curve', await marks('circle') === 2);
+            got = await heads();
+            check(`...under a heading that says the question: y at x = 1 (${got})`, got === 'y at x = 1');
+            // x spans 8 (three decimals), y about 20 (two): both are read to
+            // the finer, as a named point's label reads its pair.
+            await type('x', '0.1234');
+            got = await cells();
+            check(`...both coordinates read to one precision, as a point's label: −3.985 and 1.247, not −3.98 and 1.25 (${got})`, got === '−3.985 | 1.247');
+            await type('x', '1');
+            await type('y', '5');
+            got = await cells();
+            check(`y = 5 gives every x each curve reaches it: −3, 3 and 2 (${got})`, got === '−3 | −3, 3 | 3 | 2');
+            got = await heads();
+            check(`...headed x at y = 5, beside y at x = 1, so the letters are not read crossed (${got})`, got === 'y at x = 1 | x at y = 5');
+            const tick = (name) => q(`[...k.querySelectorAll('label')].find(l => l.textContent.trim() === '${name}').querySelector('input').click();`).then(() => sleep(150));
+            await tick('Slope');
+            check(`the slope draws a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,
+                await marks('line.vb-readout-tangent') === 1);
+            await tick('Area');
+            await type('from', '-2'); await type('to', '2');
+            got = await cells();
+            check(`from −2 to 2 the integral is −10.67 and the area 10.67 under the parabola, 4 and 8.5 under the line, side by side (${got})`,
+                got === '−3 | 2 | −3, 3 | −10.67 | 10.67 | 3 | 2 | 2 | 4 | 8.5');
+            got = await heads();
+            check(`...each column headed with its question: the slope the tangent's, integral and area with their bounds (${got})`,
+                got === 'y at x = 1 | Slope of the tangent at x = 1 | x at y = 5 | Integral from −2 to 2 | Area from −2 to 2');
+            got = await q(`return k.querySelector('table').nextElementSibling?.textContent ?? '';`);
+            check(`...and where the two part ways, one line says how each counts the parts below the axis (${got})`, got === 'Parts below the x-axis count as negative in the integral and as positive in the area.');
+            check(`...its sides drawn from the axis to the curve, no guide across the plot there (guides ${await marks('line.vb-keypoint-guide')}, sides ${await marks('line.vb-readout-edge')})`,
+                await marks('line.vb-keypoint-guide') === 2 && await marks('line.vb-readout-edge') === 4);
+            check('...each area hatched in its own pattern', await marks('path.vb-readout-area') === 2 && await marks('pattern') === 2);
+            const layout = await q(`const t = k.querySelector('table'); return { layout: t.dataset.layout, overflow: Math.round(t.getBoundingClientRect().right - k.getBoundingClientRect().right) };`);
+            check(`three columns do not fit beside the formulas at this width: each curve's numbers go under it, inside the block (${JSON.stringify(layout)})`,
+                layout.layout === 'stacked' && layout.overflow <= 0);
+            await type('y', '-5');
+            got = await cells();
+            check(`a level a curve never reaches is said in words, not a bare dash: the parabola has no solution at −5 (${got})`,
+                got === '−3 | 2 | no solution | −10.67 | 10.67 | 3 | 2 | −3 | 4 | 8.5');
+            await type('x', 'abc');
+            const wrong = await q(`const e = k.querySelector('[data-readout="x"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); return { invalid: e.getAttribute('aria-invalid'), message: m?.textContent, underIt: !!m && e.closest('.flex-1')?.contains(m), red: e.className.includes('focus-visible:!ring-red-500') };`);
+            check(`a box that holds no number is marked, stays red while typed in, and the message under it quotes what it holds (${JSON.stringify(wrong)})`,
+                wrong.invalid === 'true' && wrong.red && wrong.underIt && wrong.message === '“abc” is not a number. Type one such as 2.5 or pi/2.');
+            await type('x', '1'); await type('to', 'q');
+            const wrongTo = await q(`const e = k.querySelector('[data-readout="to"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); return { message: m?.textContent, underIt: !!m && !!m.previousElementSibling?.contains(e), x: k.querySelector('[data-readout="x"]').getAttribute('aria-describedby') };`);
+            check(`...a bad area bound gets its own message, right under the row it is typed in, and the good x box points at none (${JSON.stringify(wrongTo)})`,
+                wrongTo.message === '“q” is not a number. Type one such as 2.5 or pi/2.' && wrongTo.underIt && wrongTo.x === null);
+            await page.evaluate('window.__dispose()'); await sleep(100);
+            check('disposed, the graph keeps none of the readouts\' marks', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts').length`) === 0);
         } catch (err) {
             check('the browser half ran', false, err.message.split('\n')[0]);
         } finally {

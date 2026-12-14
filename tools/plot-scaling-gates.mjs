@@ -25,11 +25,14 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
 const scratch = mkdtempSync(join(tmpdir(), 'plot-scaling-gates-'));
+// The registry's renderers are imported lazily and none is run here: they
+// stay outside the bundle (renderPlot's panel brings React and KaTeX's CSS).
+const noLazy = { name: 'no-lazy', setup(b) { b.onResolve({ filter: /.*/ }, a => (a.kind === 'dynamic-import' ? { path: a.path, external: true } : undefined)); } };
 const load = async (name) => {
     const outfile = join(scratch, `${name}.mjs`);
     await esbuild.build({
         entryPoints: [fileURLToPath(new URL(`../src/components/visuals/${name}.ts`, import.meta.url))],
-        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent',
+        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', plugins: [noLazy],
     });
     return import(pathToFileURL(outfile).href);
 };
@@ -39,6 +42,8 @@ const { rewritePow, normalizePlotOptions } = await load('sanitizePlot');
 const { planLogScales, applyLogScales } = await load('vegaScales');
 const { functionPlotParts } = await load('functionPlotModule');
 const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
+const { formulaTex } = await load('plotFormula');
+const { valueAt, xsAt, slopeAt, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, keyCurves } = await load('plotReadouts');
 const { isQuestionSurface } = await load('registry');
 rmSync(scratch, { recursive: true, force: true });
 
@@ -289,8 +294,10 @@ section('plot — the points a graph is read for are computed, not read off the 
     const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
     check('VisualBlock tells the plot whether it sits in a question',
         /inQuestion:\s*isQuestionSurface\(surface\)/.test(read('../src/components/visuals/VisualBlock.tsx')));
-    check('…and renderPlot attaches no key points there',
-        /if \(ctx\.inQuestion \|\| ctx\.thumbnail\) return;\s*[\s\S]{0,200}attachKeyPoints\(/.test(read('../src/components/visuals/renderPlot.ts')));
+    const plotSrc = read('../src/components/visuals/renderPlot.ts');
+    const guard = plotSrc.indexOf('if (ctx.inQuestion || ctx.thumbnail) return;');
+    check('…and renderPlot attaches no key points, key or readouts there',
+        guard > 0 && plotSrc.indexOf('attachKeyPoints(') > guard && plotSrc.indexOf('attachReadouts(') > guard);
     // Settings' sample graph is inert: a layer there only left its live region
     // outside the panel's scroller, and the desktop page grew a scroll of its own.
     check('…nor in Settings\' sample graph, which is a thumbnail',
@@ -302,9 +309,126 @@ section('plot — the points a graph is read for are computed, not read off the 
     const cleanup = layerSrc.slice(layerSrc.lastIndexOf('return () => {'));
     check('disposing the layer removes its label, live region and snapped class from the stage',
         /label\.remove\(\)/.test(cleanup) && /live\.remove\(\)/.test(cleanup) && /classList\.remove\('vb-kp-snapped'\)/.test(cleanup));
+    check('…and every pinned label', /for \(const l of pinLabels\.values\(\)\) l\.box\.remove\(\)/.test(cleanup));
+    check('pinned points are screen-only too', /pinLayer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
+    const readoutSrc = read('../src/components/visuals/plotReadoutLayer.ts');
+    check('both groups of readout marks (under and over the curves) are screen-only',
+        /under\.setAttribute\(SCREEN_ONLY_ATTR/.test(readoutSrc) && /over\.setAttribute\(SCREEN_ONLY_ATTR/.test(readoutSrc));
+    const readoutCleanup = readoutSrc.slice(readoutSrc.lastIndexOf('return () => {'));
+    check('disposing the readouts removes their marks and unmounts the key',
+        /under\.remove\(\)/.test(readoutCleanup) && /over\.remove\(\)/.test(readoutCleanup) && /root\.unmount\(\)/.test(readoutCleanup));
     // Crowded dots are thinned for the eye; the keys still reach every one.
     check('the arrow keys step through every point in the window, not only the drawn ones',
         /active = reachable\[next\]\.p/.test(layerSrc) && /reachable = inWindow;/.test(layerSrc));
+}
+
+section('plot — the key writes each curve as a textbook prints it');
+{
+    // Read with the parser the graph draws with: what the key names is what is drawn.
+    const cases = [
+        ['pow(2,x)', 'y = 2^{x}'],
+        ['((2)^(x))', 'y = 2^{x}'],                       // what sanitizePlot makes of pow(2,x)
+        ['0.5*x^2', 'y = 0.5 x^{2}'],
+        ['2x^2 - 4*x + 3', 'y = 2 x^{2} - 4 x + 3'],
+        ['(x-1)*(x-2)*(x-4)', 'y = \\left(x - 1\\right) \\left(x - 2\\right) \\left(x - 4\\right)'],
+        ['log(x)/log(2)', 'y = \\frac{\\ln x}{\\ln 2}'],    // function-plot's log is ln
+        ['sin(x)+sqrt(3)*cos(x)', 'y = \\sin x + \\sqrt{3} \\cos x'],
+        ['sin(2*x)', 'y = \\sin\\left(2 x\\right)'],
+        ['sin(x)^2', 'y = \\left(\\sin x\\right)^{2}'],
+        ['exp(-x/5)', 'y = e^{\\frac{-x}{5}}'],            // the parser binds the minus first: (−x)/5
+        ['-2*x + 1', 'y = -2 x + 1'],
+        ['x + -3', 'y = x - 3'],
+        ['x - (x - 1)', 'y = x - \\left(x - 1\\right)'],
+        ['2*3', 'y = 2 \\cdot 3'],
+        ['2*(1/x)', 'y = 2 \\cdot \\frac{1}{x}'],          // never a mixed number
+        ['(1/2)*x', 'y = \\frac{1}{2} x'],
+        ['sin(x)*x', 'y = \\sin x \\cdot x'],               // not "sin x x"
+        ['(3.141592653589793)*x', 'y = \\pi x'],          // sanitizePlot's π
+        ['abs(x-1)', 'y = \\left|x - 1\\right|'],
+        ['10', 'y = 10'],
+    ];
+    for (const [fn, want] of cases) {
+        const got = formulaTex(fn);
+        check(`${fn} reads ${want}`, got === want, got);
+    }
+    check('a decimal-comma reader gets 0{,}5 (a bare comma is punctuation in TeX)', formulaTex('0.5*x', { decimalComma: true }) === 'y = 0{,}5 x');
+    check('an expression the walk does not know is shown as written, not guessed at', formulaTex('x > 0 ? x : -x') === null && formulaTex('nope(') === null);
+    // Which curves the key names, and by what.
+    const keyed = keyCurves([
+        { fn: 'x^2', color: '#111', legend: ' Quadratic ' },
+        { points: [[1, 2]], fnType: 'points', graphType: 'scatter' },
+        { fn: '2*x', label: 'Line' },
+        { x: 'cos(t)', y: 'sin(t)', fnType: 'parametric' },
+        { fn: 'x', graphType: 'text', text: 'hi' },
+        { fn: 'sin(x)', title: '' },
+        null,
+    ]);
+    check('the key names the function curves only, by their place in data (not points, parametric or text)',
+        keyed.map(c => c.index).join() === '0,2,5', keyed.map(c => c.index).join());
+    check('…with the name the spec gave (legend, label), trimmed, and none for an empty one',
+        keyed[0].name === 'Quadratic' && keyed[1].name === 'Line' && keyed[2].name === null);
+    check('…in the colour the curve is drawn in', keyed[0].color === '#111');
+}
+
+section('plot — a typed number is answered on every curve');
+{
+    const evaluate = require('function-plot').EvalBuiltIn;
+    const near = (a, b, tol = 1e-9) => a !== null && Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+    // x to y
+    check('y at x = 3 on 2^x is 8', near(valueAt({ fn: '2^x' }, 3, evaluate), 8));
+    check('…and nothing where the curve is not drawn (sqrt at −1; outside its range)',
+        valueAt({ fn: 'sqrt(x)' }, -1, evaluate) === null && valueAt({ fn: 'x', range: [0, 2] }, 3, evaluate) === null);
+    // y to every x
+    const ten = xsAt({ fn: '2^x' }, 10, [0, 5], evaluate);
+    check('2^x reaches 10 at log2(10), in view', ten.xs.length === 1 && near(ten.xs[0], Math.log2(10)) && !ten.outside, JSON.stringify(ten));
+    const hundred = xsAt({ fn: '2^x' }, 100, [0, 5], evaluate);
+    check('…and 100 past the window, said to be off the graph, not impossible', hundred.xs.length === 1 && near(hundred.xs[0], Math.log2(100)) && hundred.outside, JSON.stringify(hundred));
+    check('a parabola reaches 5 twice, left to right', (() => { const h = xsAt({ fn: 'x^2-4' }, 5, [-4, 4], evaluate); return h.xs.length === 2 && near(h.xs[0], -3) && near(h.xs[1], 3); })());
+    check('a level it only touches still counts (x² at 0)', (() => { const h = xsAt({ fn: 'x^2' }, 0, [-3, 3.1], evaluate); return h.xs.length === 1 && Math.abs(h.xs[0]) < 1e-6; })());
+    check('y = 10 asked for 10 is every x', xsAt({ fn: '10' }, 10, [0, 5], evaluate).every);
+    check('sin x never reaches 2, however far it looks', xsAt({ fn: 'sin(x)' }, 2, [-7, 7], evaluate).xs.length === 0);
+    const many = xsAt({ fn: 'sin(x)' }, 0.5, [-50, 50], evaluate);
+    check('a wave over many periods lists the first eight and says there are more', many.xs.length === 8 && many.more, JSON.stringify(many));
+    check('a pole is not a crossing (1/x never reaches 0)', xsAt({ fn: '1/x' }, 0, [-3, 3.1], evaluate).xs.length === 0);
+    // slope
+    check('slope of 2^x at 3 is 8 ln 2', near(slopeAt({ fn: '2^x' }, 3, evaluate), 8 * Math.LN2, 1e-7));
+    check('slope of x² at −1.5 is −3', near(slopeAt({ fn: 'x^2' }, -1.5, evaluate), -3, 1e-7));
+    check('|x| has no slope at its corner, and one beside it', slopeAt({ fn: 'abs(x)' }, 0, evaluate) === null && near(slopeAt({ fn: 'abs(x)' }, 1, evaluate), 1, 1e-7));
+    check('1/x has no slope at its pole', slopeAt({ fn: '1/x' }, 0, evaluate) === null);
+    check('a steep smooth curve is not a corner (e^(5x) at 2)', near(slopeAt({ fn: 'exp(5*x)' }, 2, evaluate), 5 * Math.exp(10), 1e-6));
+    // area
+    check('area under x² from 0 to 3 is 9', near(areaBetween({ fn: 'x^2' }, 0, 3, evaluate), 9));
+    check('…from 3 to 0 it is −9', near(areaBetween({ fn: 'x^2' }, 3, 0, evaluate), -9));
+    check('area under 2^x from 0 to 3 is 7/ln 2', near(areaBetween({ fn: '2^x' }, 0, 3, evaluate), 7 / Math.LN2));
+    check('sin x over a whole period is 0 (the part under the axis counts as negative)', Math.abs(areaBetween({ fn: 'sin(x)' }, 0, 2 * Math.PI, evaluate)) < 1e-9);
+    check('sqrt x from 0 to 1 is 2/3 (steep at an end)', near(areaBetween({ fn: 'sqrt(x)' }, 0, 1, evaluate), 2 / 3, 1e-7));
+    check('ln x from 0 to 1 is −1: an end the curve is undefined at is approached', near(areaBetween({ fn: 'log(x)' }, 0, 1, evaluate), -1, 1e-6));
+    check('1/x across its pole has no area (both a sample on 0 and one that misses it)',
+        areaBetween({ fn: '1/x' }, -1, 1, evaluate) === null && areaBetween({ fn: '1/x' }, -1, 1.1, evaluate) === null);
+    check('a curve that stops inside the interval has no area there', areaBetween({ fn: 'x', range: [0, 2] }, 0, 3, evaluate) === null);
+    // The area the key shows counts every part: what is shaded is what is summed.
+    const wave = areaUnder({ fn: 'sin(x)' }, 0, 2 * Math.PI, evaluate);
+    check('the area under sin x over a period is 4, its integral 0', wave && near(wave.area, 4, 1e-8) && Math.abs(wave.integral) < 1e-9, JSON.stringify(wave));
+    const line = areaUnder({ fn: 'x' }, -1, 2, evaluate);
+    check('y = x from −1 to 2: area 0.5 + 2 = 2.5, integral 1.5', line && near(line.area, 2.5, 1e-9) && near(line.integral, 1.5, 1e-9), JSON.stringify(line));
+    const back = areaUnder({ fn: 'x^2' }, 3, 0, evaluate);
+    check('an area typed right to left is still an area (9), the integral turns (−9)', back && near(back.area, 9) && near(back.integral, -9), JSON.stringify(back));
+    check('…and across a pole there is neither', areaUnder({ fn: '1/x' }, -1, 1, evaluate) === null);
+    // typing
+    check('typed numbers: 3, −2 (U+2212), 0.25, pi/2, sqrt(2)',
+        readTyped('3', evaluate, false) === 3 && readTyped('−2', evaluate, false) === -2 && readTyped('.25', evaluate, false) === 0.25
+        && near(readTyped('pi/2', evaluate, false), Math.PI / 2) && near(readTyped('sqrt(2)', evaluate, false), Math.SQRT2));
+    check('a decimal comma reads 3,5 as 3.5 (and 3.5 typed out of habit too)', readTyped('3,5', evaluate, true) === 3.5 && readTyped('3.5', evaluate, true) === 3.5);
+    check('a decimal point reads 1,000 as a thousand', readTyped('1,000', evaluate, false) === 1000);
+    check('an empty field is no question; words and variables are not numbers',
+        readTyped('  ', evaluate, false) === null && Number.isNaN(readTyped('abc', evaluate, false)) && Number.isNaN(readTyped('2x', evaluate, false)));
+    // writing the answers
+    const dot = (v, d) => v.toFixed(d);
+    check('a coordinate keeps two decimals at least and its axis\'s precision: 3.322, 8, −0.5, 1.23 on a wide axis',
+        coordinateValue(Math.log2(10), 5, dot) === '3.322' && coordinateValue(8, 20, dot) === '8' && coordinateValue(-0.5, 20, dot) === '−0.5'
+        && coordinateValue(1.2345, 200, dot) === '1.23', coordinateValue(1.2345, 200, dot));
+    check('a slope or an area keeps four significant digits: 5.545, 10.1, 0.0001235',
+        measureValue(8 * Math.LN2, dot) === '5.545' && measureValue(7 / Math.LN2, dot) === '10.1' && measureValue(0.00012345, dot) === '0.0001235', measureValue(0.00012345, dot));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

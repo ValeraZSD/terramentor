@@ -170,6 +170,19 @@ function turnsOf(g: (x: number) => number, xs: number[], ys: number[], nearZero?
     return out;
 }
 
+/**
+ * Every x in the window where g crosses or touches zero, sorted, and whether g
+ * is zero over most of it (a level line asked for its own level: every x is one).
+ */
+export function zerosIn(g: (x: number) => number, window: Domain, xLog = false): { xs: number[]; everywhere: boolean } {
+    if (!(window[0] < window[1]) || (xLog && !(window[0] > 0))) return { xs: [], everywhere: false };
+    const xs = grid(window, xLog);
+    const ys = xs.map(g);
+    const finite = ys.filter(Number.isFinite);
+    const everywhere = finite.length > 0 && finite.filter(v => v === 0).length > finite.length / 2;
+    return { xs: everywhere ? [] : zerosOf(g, xs, ys), everywhere };
+}
+
 function spanOf(values: number[]): number {
     let lo = Infinity, hi = -Infinity;
     for (const v of values) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
@@ -284,6 +297,15 @@ export function roundForReading(v: number, decimals: number): { value: number; d
 }
 
 /**
+ * One value rounded for reading (roundForReading), written by `format` with
+ * the minus sign the axis ticks print (d3 writes U+2212), not a hyphen.
+ */
+export function valueText(v: number, decimals: number, format: (v: number, decimals: number) => string): string {
+    const r = roundForReading(v, decimals);
+    return (r.value < 0 ? '−' : '') + format(Math.abs(r.value), r.decimals);
+}
+
+/**
  * "(3.322, 10)". `format` writes one number with exactly `decimals` decimals
  * in the reader's style; where that style writes a decimal comma, the pair is
  * split with a semicolon, as those languages write a coordinate: (3,322; 10).
@@ -299,11 +321,7 @@ export function coordinateText(
     // One precision for the pair: (−1.449, −1.9) reads as a mistake beside a
     // calculator's −1.899, even though −1.90 is the right rounding of its axis.
     const decimals = Math.max(axes.xLog ? own(x) : decimalsFor(xSpan), axes.yLog ? own(y) : decimalsFor(ySpan), axes.minDecimals ?? 0);
-    const rx = roundForReading(x, decimals);
-    const ry = roundForReading(y, decimals);
-    // The minus sign the axis ticks print (d3 writes U+2212), not a hyphen.
-    const one = (r: { value: number; decimals: number }) => (r.value < 0 ? '−' : '') + format(Math.abs(r.value), r.decimals);
-    const [a, b] = [one(rx), one(ry)];
+    const [a, b] = [valueText(x, decimals, format), valueText(y, decimals, format)];
     // Where the reader's style writes a decimal comma, or a number here carries
     // a grouping comma (1,234), a comma between them would misread: the pair is
     // split with a semicolon, (3,322; 10).
