@@ -1203,7 +1203,9 @@ try {
 // A deleted topic keeps its records until it is removed for good (the foreign
 // key). `read_at` mirrors the stream, a closed reported part included;
 // `reported` keeps the part out of every saved lesson. `source_hash` is the
-// topic the part was written from (server/topicSource.js).
+// topic the part was written from (server/topicSource.js); a part from before
+// the stamp gets the topic as it was then (below), so it can only say "changed"
+// about an edit made after it was written.
 // At every start, lesson rows with no record get one (idempotent). `NOW_ISO` is
 // declared further down; its text is inlined.
 try {

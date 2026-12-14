@@ -58,7 +58,7 @@ function defaultEmbeddingModel(provider) {
         const ai = getAISettings();
         const resolved = provider === 'auto' ? ai.provider : provider;
         if (resolved === 'openai' && isOpenRouter(ai.baseUrl)) return HOSTED_EMBEDDING_DEFAULT;
-    } catch { }
+    } catch { /* settings unreadable: the compatibility default */ }
     return DEFAULT_EMBEDDING_MODEL;
 }
 

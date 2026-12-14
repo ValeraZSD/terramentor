@@ -185,7 +185,7 @@ export function replaceSpecInContent(content, original, repaired) {
         try {
             const next = JSON.stringify(replaceInStrings(JSON.parse(text), original, repaired));
             return next === JSON.stringify(JSON.parse(text)) ? null : next;
-        } catch { }
+        } catch { /* not JSON after all: the plain path below */ }
     }
     if (!text.includes(original)) return null;
     return text.split(original).join(repaired);
@@ -323,7 +323,7 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
 
     const anyScheduledWork = infos.some(i => !held(i) && (i.overdue.length || i.todays.length));
     // A STANDING SLOT is always eligible, even on a day full of scheduled work.
-    // Two kinds hold it:
+    // Two kinds hold it, both undated:
     // - A card collection: cards to serve, no dates it could be late against. It
     //   is never scheduled (it would be overdue within a week).
     // - A course with no phases: its top rows are its topics, a few to study now.
@@ -534,7 +534,7 @@ export function checkpointFacts(nodeId, gate) {
         if (borrowedEstimate) {
             borrowedFrom = (detail?.placement_prior ?? 0) > (detail?.transferred_prior ?? 0) ? 'placement' : 'transfer';
         }
-    } catch { }
+    } catch { /* the mastery tables always exist; belt and braces */ }
     // A topic's own page serves its closed leaves too (last), so a completed
     // topic's card must not offer to complete it, and a skipped one must not
     // offer to skip it again.

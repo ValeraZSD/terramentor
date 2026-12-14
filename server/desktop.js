@@ -294,24 +294,17 @@ export function createDesktop({
      * decides with it BEFORE a session exists; the rest is in
      * `/api/desktop/info`.
      *
-     *   libraryId is this the library I am about to open? A hash: `dataDir`
-     *                    would name the account and the path of an unencrypted
-     *                    database to anything that can reach the port.
-     *   windowMode, autostartWindow, trayHosted
-     *                    read before a window exists: the first two are
-     *                    Chromium
-     *                    launch flags, the third decides whether a sign-in run
-     *                    may
-     *                    stay hidden.
-     *   proof only when the request carried a `nonce`: the answer to the
-     *                    launcher's challenge (server/instanceKey.js).
-     *                    `libraryId`
-     *                    can be computed by anyone on the machine, so alone it
-     *                    says
-     *                    what a server CLAIMS; the proof shows it holds this
-     *                    library's key. Its port is read off the socket, so a
-     *                    relay
-     *                    on another port cannot pass our answer off as its own.
+     * - `libraryId`: is this the library I am about to open? A hash: `dataDir`
+     *   would name the account and the path of an unencrypted database to
+     *   anything that can reach the port.
+     * - `windowMode`, `autostartWindow`, `trayHosted`: read before a window
+     *   exists. The first two are Chromium launch flags; the third decides
+     *   whether a sign-in run may stay hidden.
+     * - `proof`, only when the request carried a `nonce`: the answer to the
+     *   launcher's challenge (server/instanceKey.js). Anyone on the machine can
+     *   compute `libraryId`, so alone it says what a server CLAIMS; the proof
+     *   shows it holds this library's key. Its port is read off the socket, so a
+     *   relay on another port cannot pass our answer off as its own.
      */
     const probeStatus = (req) => {
         const answer = {

@@ -4,7 +4,8 @@ import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading
 
 export const BKT_PARAMS = {
     // The prior for a topic's FIRST ASSESSMENT only. Single feed answers update
-    // from the stored score, so an unprobed topic still begins at 0.0. An
+    // from the stored score, so an unprobed topic still begins at 0.0 (a 0.3
+    // start would read 65% after one lucky guess and trip the decay logic). An
     // assessment of MIN_GATE_QUESTIONS or more on a never-measured topic starts
     // from this nominal prior instead: from the 0.01 floor the batch likelihood
     // would under-read a clearly passed assessment.
@@ -608,7 +609,7 @@ function replayOwnEvidence(nodeId, start, { provingOnly = false, claims: withCla
     for (const r of rows) {
         lowerUpTo(r.id);
         let meta = null;
-        try { meta = r.metadata ? JSON.parse(r.metadata) : null; } catch { }
+        try { meta = r.metadata ? JSON.parse(r.metadata) : null; } catch { /* no format recorded */ }
         const p_G = guessOfEvidence(meta);
         const before = p;
         if (r.total >= MIN_GATE_QUESTIONS) {

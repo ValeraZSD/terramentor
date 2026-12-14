@@ -6,7 +6,8 @@
  * metadata service. `isValidResourceUrl` is only a quality filter, not a guard.
  *
  * Not covered on purpose: the SearXNG endpoint (typed by the owner, meant to be
- * local) and the update check (server/version.js: fixed host). version.js must
+ * local; safe because server/originGuard.js refuses cross-origin writes, so only
+ * the owner can set it) and the update check (server/version.js: fixed host). version.js must
  * stay free of this module's `undici` import because tools/release.mjs imports it
  * in jobs that never run `npm ci`.
  *
@@ -334,7 +335,11 @@ export async function isLocalNetworkUrl(raw) {
     } catch { return false; }
 }
 
-/** @param {string} host */
+/**
+ * Every address the name resolves to must pass: a name with one public and one
+ * loopback A record is a bypass.
+ * @param {string} host
+ */
 async function resolveAndVet(host) {
     const addresses = await resolveHost(host);
     for (const { address } of addresses) {

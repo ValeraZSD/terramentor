@@ -40,7 +40,8 @@ const updateDir = join(appRoot, '.update');
 
 // Everything this process creates (log, library, vault, snapshots) is owner-only. Set
 // here as well as in server/index.js because the log is written before the server is
-// imported. Windows uses ACLs instead.
+// imported. Windows uses ACLs instead, and the per-user data folder is already closed
+// to other accounts.
 if (process.platform !== 'win32') process.umask(0o077);
 // In production the server answers a failed request with a fixed sentence and
 // logs the details (server/clientError.js). A developer's own NODE_ENV is kept.

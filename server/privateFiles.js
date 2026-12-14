@@ -11,7 +11,8 @@
 // reported once at start-up with the command that closes it.
 //
 // Windows uses ACLs: Node maps a mode there to the read-only attribute only.
-// Everything here is a no-op on Windows apart from creating the directory.
+// Everything here is a no-op on Windows apart from creating the directory; the
+// per-user data folder (%LOCALAPPDATA%) is already closed to other accounts.
 
 import fs from 'node:fs';
 

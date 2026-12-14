@@ -64,6 +64,9 @@ function failedLookupNote(call) {
     return `The lookup ${call.tool} “${call.arg}” FAILED — it broke before it could answer, so nothing was checked. This is not an empty result: do not conclude that what it looked for is missing. Say plainly that you could not check it.`;
 }
 
+// The only tool that sends the learner's words off the machine: gated in
+// webContext.js, and the query it ran is shown in the conversation (`note`) and
+// kept there.
 const searchWebTool = {
     name: 'search_web',
     arg: 'a search query, phrased as you would type it into a search engine',
