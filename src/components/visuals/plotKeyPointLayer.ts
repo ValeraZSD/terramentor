@@ -313,12 +313,17 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         active = null;
         draw();
     };
-    let press: { x: number; y: number; t: number } | null = null;
-    const onDown = (e: PointerEvent) => { press = { x: e.clientX, y: e.clientY, t: e.timeStamp }; };
+    // A tap is one finger, down and up again. A second finger makes it a pinch,
+    // and a touch the browser took for a scroll is cancelled: neither is a tap.
+    let press: { id: number; x: number; y: number; t: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+        press = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+    };
+    const onCancel = () => { press = null; };
     const onUp = (e: PointerEvent) => {
         const p = press;
         press = null;
-        if (e.pointerType === 'mouse' || !p) return;
+        if (e.pointerType === 'mouse' || !p || p.id !== e.pointerId) return;
         if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX || e.timeStamp - p.t > TAP_MS) return;
         visible = true;
         active = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX);
@@ -407,6 +412,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
     svg.addEventListener('pointerleave', onLeave);
     svg.addEventListener('pointerdown', onDown);
     svg.addEventListener('pointerup', onUp);
+    svg.addEventListener('pointercancel', onCancel);
     document.addEventListener('pointerdown', onOutside, true);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
@@ -425,6 +431,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette }:
         svg.removeEventListener('pointerleave', onLeave);
         svg.removeEventListener('pointerdown', onDown);
         svg.removeEventListener('pointerup', onUp);
+        svg.removeEventListener('pointercancel', onCancel);
         document.removeEventListener('pointerdown', onOutside, true);
         document.removeEventListener('focusin', onFocusIn);
         document.removeEventListener('focusout', onFocusOut);

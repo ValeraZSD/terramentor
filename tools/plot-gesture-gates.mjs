@@ -136,6 +136,26 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
             check(`two fingers spreading on the graph zoom it (scale ${s1.k.toFixed(2)})`, s1.k > 1.5);
             check(`... and leave the page where it was (moved ${s1.scrollY - s0.scrollY}px)`, s1.scrollY === s0.scrollY);
 
+            // A tap names the point under the finger (the vertex of x² − 1).
+            const vertex = `(() => { const c = [...document.querySelectorAll('.vb-keypoint-dot')].map(d => d.getBoundingClientRect()).sort((a, b) => b.top - a.top)[0]; return { x: Math.round(c.left + c.width / 2), y: Math.round(c.top + c.height / 2) }; })()`;
+            const named = `(() => { const l = document.querySelector('.vb-keypoint-label'); return l && !l.hidden ? l.textContent : null; })()`;
+            await open();
+            let v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(40);
+            await fingers('touchEnd', []); await sleep(200);
+            const tapped = await page.evaluate(named);
+            check(`a tap on a point names it (${tapped})`, typeof tapped === 'string' && tapped.includes('(0, −1)'));
+            // A second finger landing beside the first is a pinch starting, not a
+            // tap: lifting the first at once must not name anything.
+            await open();
+            v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(30);
+            await fingers('touchStart', [[v.x, v.y], [v.x + 6, v.y]]); await sleep(30);
+            await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ x: v.x + 6, y: v.y, id: 2 }] }); await sleep(30);
+            await fingers('touchEnd', []); await sleep(200);
+            const pinched = await page.evaluate(named);
+            check(`two fingers are never read as a tap (${pinched ?? 'nothing named'})`, pinched === null);
+
             // A mouse drag on a desktop still pans the graph.
             s0 = await open();
             await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
