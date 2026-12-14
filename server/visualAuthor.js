@@ -214,15 +214,18 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         // deleting the label that collides is not a fix. A failed or cancelled
         // redraw keeps the first drawing, which is already saved and is what
         // a cancelled caller finds in the cache.
-        const problems = kind === 'animation' ? layoutProblems(spec) : [];
+        // A drawing the check could not judge (null) is never sent back, and a
+        // redraw it could not judge is not shown to be better, so it is not kept.
+        const problems = kind === 'animation' ? (layoutProblems(spec) ?? []) : [];
         if (problems.length) {
             drawnBefore += raw.length;
             try {
                 const redrawn = await draw({ readerNote: layoutError(problems), previousSpec: spec, theme });
+                const left = redrawn === null ? null : layoutProblems(redrawn);
                 const before = drawingCensus(spec);
-                const after = redrawn === null ? null : drawingCensus(redrawn);
-                if (after && layoutProblems(redrawn).length < problems.length
-                    && after.words >= before.words && after.shapes >= Math.floor(before.shapes * 0.8)) {
+                const after = left === null ? null : drawingCensus(redrawn);
+                if (before && after && left.length < problems.length
+                    && after.words >= before.words && after.shapes >= Math.ceil(before.shapes * 0.8)) {
                     save(redrawn);
                     spec = redrawn;
                 }

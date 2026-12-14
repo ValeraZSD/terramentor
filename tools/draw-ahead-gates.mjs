@@ -1071,6 +1071,18 @@ afterLayout = COLLIDING.replace(/<text[^>]*>[^<]*<\/text>/, '');
 const DROPPED = brief('a redraw that deletes the label');
 const dropped = await authorVisual({ kind: 'animation', brief: DROPPED });
 check('a redraw that clears the collision by deleting the label is dropped', dropped.spec === COLLIDING && getCachedVisual(visualBriefHash('animation', DROPPED))?.spec === COLLIDING);
+// Nor by deleting the line: one of three shapes gone is more than a fifth.
+afterLayout = COLLIDING.replace(/<line[^>]*\/>/, '');
+const NO_LINE = brief('a redraw that deletes the line');
+check('a redraw that clears the collision by deleting the line is dropped', (await authorVisual({ kind: 'animation', brief: NO_LINE })).spec === COLLIDING);
+// Nor by hiding the label: a word nobody sees is gone too.
+afterLayout = COLLIDING.replace('fill="#111111">θc', 'fill="#111111" opacity="0">θc');
+const HIDDEN = brief('a redraw that hides the label');
+check('a redraw that clears the collision by hiding the label is dropped', (await authorVisual({ kind: 'animation', brief: HIDDEN })).spec === COLLIDING);
+// A redraw the check cannot read is not a fix it can vouch for.
+afterLayout = CLEARED.replace('</svg>', `${'<circle cx="5" cy="5" r="1" fill="#2563eb"/>'.repeat(5100)}</svg>`);
+const HUGE = brief('a redraw too big to check');
+check('a redraw too big to check keeps the first drawing', (await authorVisual({ kind: 'animation', brief: HUGE })).spec === COLLIDING);
 mode = 'draw';
 drawCalls.length = 0;
 await authorVisual({ kind: 'animation', brief: brief('a drawing with nothing touching') });

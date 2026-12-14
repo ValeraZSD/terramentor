@@ -19,13 +19,19 @@
  *    animateTransform or animateMotion moves is skipped;
  *  - a stroke that animateTransform turns, slides or scales, or whose own
  *    ends or size animate, is followed over the loop, and counts only where it
- *    RESTS on a label for at least a sixteenth of it (a line that sweeps or a
- *    ball that falls past on its way is not a fault); one on an animateMotion route, a path
- *    whose `d` morphs, or a transform it cannot read is skipped;
+ *    RESTS on a label for about a sixteenth of it (a line that sweeps or a
+ *    ball that falls past on its way is not a fault); one on an animateMotion
+ *    route, a path whose `d` morphs, a "to" or "by" with no start, or values
+ *    it cannot read as one sequence is skipped;
  *  - a label and a stroke collide only while BOTH are visible: opacity,
  *    visibility and display animations (and `set`) are sampled over the loop;
- *  - a stroke under a clip-path counts only inside the clip's rectangle; a
- *    clip that is not one plain rectangle leaves the stroke out;
+ *  - a stroke under a clip-path counts only inside the clip's rectangle
+ *    (percents are of the frame); a clip that is not one plain rectangle
+ *    leaves the stroke out;
+ *  - a solid fill painted over the line around a label hides it there; a
+ *    gradient only when every stop is solid;
+ *  - a drawing that is not an SVG, holds over MAX_NODES elements or is not
+ *    read within BUDGET_MS is not judged (null), never "no problems";
  *  - fills are never strokes, so a tinted region under a label is fine;
  *  - a label under a rotation, skew or a size it cannot read is skipped.
  *
@@ -121,7 +127,34 @@ function declarations(text) {
  * The element's own declared properties, in CSS's order: presentation
  * attributes lose to any style rule (type, then class), and inline style wins.
  */
+const propsMemo = new WeakMap();
 function ownProps(node, rules) {
+    // A node belongs to one parse, and one parse has one set of rules.
+    let out = propsMemo.get(node);
+    if (out) return out;
+    out = readProps(node, rules);
+    propsMemo.set(node, out);
+    return out;
+}
+
+/**
+ * A value built down the tree, each node's from its parent's, cached per
+ * node so a deep drawing is walked once, not once per element and moment.
+ * `start` is the value above the outer <svg>; null stays null below.
+ */
+function memoDown(node, memo, start, step) {
+    const chain = [];
+    let n = node;
+    for (; n && n.name !== '#root' && !memo.has(n); n = n.parent) chain.push(n);
+    let v = n && n.name !== '#root' ? memo.get(n) : start;
+    for (let i = chain.length - 1; i >= 0; i--) {
+        v = v === null ? null : step(chain[i], v);
+        memo.set(chain[i], v);
+    }
+    return v;
+}
+
+function readProps(node, rules) {
     const out = {};
     for (const [k, v] of Object.entries(node.attrs)) if (k !== 'style' && k !== 'class') out[k] = v;
     Object.assign(out, rules.get(node.name) || {});
@@ -178,60 +211,65 @@ const MOVERS = new Set(['animateTransform', 'animateMotion']);
 const HIDDEN_CONTAINERS = new Set(['defs', 'marker', 'clipPath', 'mask', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter', 'style', 'title', 'desc', 'metadata']);
 
 /** null when the node moves or is never painted; else its static matrix. */
+const staticMemo = new WeakMap();
 function staticMatrix(node, rules) {
-    const chain = [];
-    for (let n = node; n && n.name !== '#root'; n = n.parent) chain.unshift(n);
-    let m = IDENTITY;
-    for (const n of chain) {
+    return memoDown(node, staticMemo, IDENTITY, (n, m) => {
         if (HIDDEN_CONTAINERS.has(n.name)) return null;
         if (n.children.some(c => MOVERS.has(c.name))) return null;
-        if (n.children.some(c => c.name === 'animate' && /^(x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|width|height|d|points|transform)$/.test(c.attrs.attributeName || ''))) return null;
+        if (n.children.some(c => (c.name === 'animate' || c.name === 'set') && /^(x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|width|height|d|points|transform)$/.test(c.attrs.attributeName || ''))) return null;
         const t = ownProps(n, rules).transform;
-        if (t) m = mul(m, parseTransform(t));
-    }
-    return m;
+        return t ? mul(m, parseTransform(t)) : m;
+    });
 }
 
-/** Attributes a stroke's own <animate> may move and still be followed. */
+/** Attributes a stroke's own <animate> or <set> may move and still be followed. */
 const GEOMETRY = /^(x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|width|height)$/;
 
 /**
- * A moving stroke's matrix at time t, with animateTransform applied (one per
- * element, replacing or added to its transform), or null when it cannot be
- * followed: an animateMotion route, an animated `transform` attribute or path,
- * a moving ancestor's geometry, or a transform value it cannot read.
+ * A moving stroke's matrix at each of `times`, with animateTransform applied
+ * (one per element, replacing or added to its transform), or null when it
+ * cannot be followed: an animateMotion route, an animated `transform`
+ * attribute or path, a moving ancestor's geometry, a "to" or "by" with no
+ * start, or a transform value it cannot read. `memo` holds the groups'
+ * series for one drawing.
  */
-function matrixAt(node, rules, t) {
-    const chain = [];
-    for (let n = node; n && n.name !== '#root'; n = n.parent) chain.unshift(n);
-    let m = IDENTITY;
-    for (const n of chain) {
-        if (HIDDEN_CONTAINERS.has(n.name)) return null;
-        if (n.children.some(c => c.name === 'animateMotion')) return null;
-        for (const c of n.children) {
-            if (c.name !== 'animate' && c.name !== 'set') continue;
-            const what = c.attrs.attributeName || '';
-            if (what === 'transform' || what === 'd' || what === 'points') return null;
-            if (GEOMETRY.test(what) && n !== node) return null;
-        }
-        const turns = n.children.filter(c => c.name === 'animateTransform');
-        if (turns.length > 1) return null;
-        const own = ownProps(n, rules).transform;
-        let k = own ? parseTransform(own) : IDENTITY;
-        if (turns.length) {
-            const a = turns[0];
-            if (a.attrs.values === undefined && a.attrs.to === undefined) return null;
-            const v = animatedValue(a, t);
-            if (v !== undefined) {
-                const type = /^(translate|scale|rotate|skewX|skewY)$/.test(a.attrs.type || '') ? a.attrs.type : a.attrs.type ? null : 'translate';
-                if (!type || !numbers(v).every(Number.isFinite)) return null;
-                const moved = parseTransform(`${type}(${v})`);
-                k = a.attrs.additive === 'sum' ? mul(k, moved) : moved;
-            }
-        }
-        m = mul(m, k);
+function motionOf(node, rules, times, memo) {
+    const above = memoDown(node.parent, memo, times.map(() => IDENTITY), (n, series) => {
+        const own = ownMotion(n, rules, times, false);
+        return own && series.map((m, i) => mul(m, own[i]));
+    });
+    const own = above && ownMotion(node, rules, times, true);
+    return own && above.map((m, i) => mul(m, own[i]));
+}
+
+function ownMotion(n, rules, times, self) {
+    if (HIDDEN_CONTAINERS.has(n.name)) return null;
+    if (n.children.some(c => c.name === 'animateMotion')) return null;
+    for (const c of n.children) {
+        if (c.name !== 'animate' && c.name !== 'set') continue;
+        const what = c.attrs.attributeName || '';
+        if (what === 'transform' || what === 'd' || what === 'points') return null;
+        if (GEOMETRY.test(what) && !self) return null;
     }
-    return m;
+    const turns = n.children.filter(c => c.name === 'animateTransform');
+    if (turns.length > 1) return null;
+    const own = ownProps(n, rules).transform;
+    const k = own ? parseTransform(own) : IDENTITY;
+    if (!turns.length) return times.map(() => k);
+    const a = turns[0];
+    // A "to" alone starts from the underlying transform, which is not read here.
+    if (a.attrs.values === undefined && a.attrs.from === undefined) return null;
+    const type = /^(translate|scale|rotate|skewX|skewY)$/.test(a.attrs.type || '') ? a.attrs.type : a.attrs.type ? null : 'translate';
+    if (!type) return null;
+    const out = [];
+    for (const t of times) {
+        const v = animatedValue(a, t);
+        if (v === undefined) { out.push(k); continue; }
+        if (v === null || !numbers(v).every(Number.isFinite)) return null;
+        const moved = parseTransform(`${type}(${v})`);
+        out.push(a.attrs.additive === 'sum' ? mul(k, moved) : moved);
+    }
+    return out;
 }
 
 // ---- the clock: when is a node visible? -------------------------------------
@@ -254,8 +292,12 @@ function loopSeconds(svg) {
     return longest || 1;
 }
 
-/** The value an <animate>/<set> gives its attribute at time t, or undefined when it is not running. */
-function animatedValue(a, t) {
+/**
+ * The value an <animate>/<set> gives its attribute at time t: undefined when
+ * it is not running, null when its values cannot be read as one sequence.
+ * `base`, the attribute's own value, is where a "to" with no "from" starts.
+ */
+function animatedValue(a, t, base) {
     const begin = String(a.attrs.begin ?? '0').split(';').map(seconds).find(Number.isFinite);
     if (begin === undefined || t < begin) return undefined;
     if (a.name === 'set') {
@@ -271,13 +313,15 @@ function animatedValue(a, t) {
         if (a.attrs.fill !== 'freeze') return undefined;
         local = dur;
     } else local %= dur;
-    const values = a.attrs.values !== undefined
-        ? a.attrs.values.split(';').map(s => s.trim())
-        : [a.attrs.from, a.attrs.to].filter(v => v !== undefined);
-    if (!values.length) return undefined;
+    // A list may end in ";" (SMIL allows it): the empty entry is no value.
+    const list = (s) => String(s).split(';').map(v => v.trim()).filter(v => v !== '');
+    const values = a.attrs.values !== undefined ? list(a.attrs.values)
+        : a.attrs.from === undefined && a.attrs.to !== undefined ? (base === undefined ? [] : [base, a.attrs.to])
+            : [a.attrs.from, a.attrs.to].filter(v => v !== undefined);
+    if (!values.length) return a.attrs.values === undefined && a.attrs.to !== undefined ? null : undefined;
     if (values.length === 1) return values[0];
     const p = Math.min(1, local / dur);
-    const times = a.attrs.keyTimes ? a.attrs.keyTimes.split(';').map(Number) : null;
+    const times = a.attrs.keyTimes ? list(a.attrs.keyTimes).map(Number) : null;
     const discrete = a.attrs.calcMode === 'discrete' || !values.every(v => Number.isFinite(parseFloat(v)));
     if (discrete) {
         const n = values.length;
@@ -293,7 +337,7 @@ function animatedValue(a, t) {
     const f = span > 0 ? (p - kt[i]) / span : 1;
     // A transform's value is a list ("30 170 244"): each number in step.
     const [from, to] = [numbers(values[i]), numbers(values[i + 1])];
-    if (from.length !== to.length) return values[i];
+    if (from.length !== to.length) return null;
     return from.map((v, k) => v + (to[k] - v) * f).join(' ');
 }
 
@@ -301,25 +345,37 @@ const numbers = (s) => String(s).split(/[\s,]+/).filter(Boolean).map(parseFloat)
 
 const VISIBILITY_ATTRS = new Set(['opacity', 'visibility', 'display']);
 
-/** Opacity of a node at time t, folding in every ancestor; 0 when hidden. */
-function opacityAt(node, rules, t, paint) {
-    let o = 1;
-    for (let n = node; n && n.name !== '#root'; n = n.parent) {
+const UNSET = { opacity: '1', visibility: 'visible', display: 'inline' };
+
+/**
+ * A node's opacity at each of `times`, folding in every ancestor; 0 while it
+ * is hidden. `memo` holds the groups' series for one drawing.
+ */
+function opacityOver(node, rules, times, paint, memo) {
+    const shown = memoDown(node, memo, times.map(() => 1), (n, above) => {
         const own = ownProps(n, rules);
-        const state = { opacity: own.opacity, visibility: own.visibility, display: own.display, paint: own[`${paint}-opacity`] };
-        for (const a of n.children) {
-            if (a.name !== 'animate' && a.name !== 'set') continue;
-            const name = a.attrs.attributeName;
-            if (!VISIBILITY_ATTRS.has(name) && name !== `${paint}-opacity`) continue;
-            const v = animatedValue(a, t);
-            if (v === undefined) continue;
-            if (name === `${paint}-opacity`) state.paint = v; else state[name] = v;
+        const anims = n.children.filter(a => (a.name === 'animate' || a.name === 'set') && VISIBILITY_ATTRS.has(a.attrs.attributeName));
+        return above.map((o, i) => {
+            const state = { opacity: own.opacity, visibility: own.visibility, display: own.display };
+            for (const a of anims) {
+                const name = a.attrs.attributeName;
+                const v = animatedValue(a, times[i], state[name] ?? UNSET[name]);
+                if (v !== undefined && v !== null) state[name] = v;
+            }
+            return state.display === 'none' || state.visibility === 'hidden' ? 0 : o * num(state.opacity, 1);
+        });
+    });
+    const prop = `${paint}-opacity`;
+    const own = ownProps(node, rules)[prop];
+    const anims = node.children.filter(a => (a.name === 'animate' || a.name === 'set') && a.attrs.attributeName === prop);
+    return shown.map((o, i) => {
+        let v = own;
+        for (const a of anims) {
+            const w = animatedValue(a, times[i], v ?? '1');
+            if (w !== undefined && w !== null) v = w;
         }
-        if (state.display === 'none' || state.visibility === 'hidden') return 0;
-        o *= num(state.opacity, 1);
-        if (n === node) o *= num(state.paint, 1);
-    }
-    return o;
+        return o * num(v, 1);
+    });
 }
 
 // ---- labels: estimated boxes ------------------------------------------------
@@ -425,10 +481,13 @@ function dyUnits(dy, size) {
 
 // ---- strokes: polylines in the frame's units --------------------------------
 
-function strokesOf(svg, rules, times) {
+function strokesOf(svg, rules, times, until) {
     const out = [];
     const byId = new Map(flat(svg).filter(n => n.attrs.id).map(n => [n.attrs.id, n]));
+    const frame = frameSize(svg);
+    const motion = new Map();
     for (const node of flat(svg)) {
+        if (Date.now() > until) throw OUT_OF_TIME;
         if (!/^(line|polyline|polygon|path|rect|circle|ellipse)$/.test(node.name)) continue;
         const stroke = inherited(node, rules, 'stroke');
         if (!stroke || stroke === 'none' || stroke === 'transparent') continue;
@@ -436,29 +495,57 @@ function strokesOf(svg, rules, times) {
         const dashed = !!inherited(node, rules, 'stroke-dasharray') && inherited(node, rules, 'stroke-dasharray') !== 'none';
         // A path with curves or arcs is sampled, so its points are not corners.
         const curved = node.name === 'path' && /[QqTtCcSsAa]/.test(String(node.attrs.d || ''));
-        const clip = clipBox(node, rules, byId);
+        const clip = clipBox(node, rules, byId, frame);
         if (clip === SKIP) continue;
         const m = staticMatrix(node, rules);
         if (m) {
-            for (const pts of placed(localParts(node, node.attrs), m)) out.push({ node, dashed, curved, clip, pts });
+            for (const pts of placed(localParts(node, node.attrs), m)) out.push({ node, dashed, curved, clip, pts, bounds: boundsOf([pts]) });
             continue;
         }
         // A moving stroke: where it is at each sample of the loop.
-        const moves = node.children.filter(c => c.name === 'animate' && GEOMETRY.test(c.attrs.attributeName || ''));
+        const series = motionOf(node, rules, times, motion);
+        if (!series) continue;
+        const moves = node.children.filter(c => (c.name === 'animate' || c.name === 'set') && GEOMETRY.test(c.attrs.attributeName || ''));
         const frames = [];
-        for (const t of times) {
-            const mt = matrixAt(node, rules, t);
-            if (!mt) break;
+        for (let i = 0; i < times.length; i++) {
             const attrs = { ...node.attrs };
+            let readable = true;
             for (const a of moves) {
-                const v = animatedValue(a, t);
-                if (v !== undefined) attrs[a.attrs.attributeName] = v;
+                const name = a.attrs.attributeName;
+                const v = animatedValue(a, times[i], node.attrs[name] ?? '0');
+                if (v === null) { readable = false; break; }
+                if (v !== undefined) attrs[name] = v;
             }
-            frames.push(placed(localParts(node, attrs), mt));
+            if (!readable) break;
+            frames.push(placed(localParts(node, attrs), series[i]));
         }
-        if (frames.length === times.length && frames.some(f => f.length)) out.push({ node, dashed, curved, clip, moving: true, frames });
+        if (frames.length === times.length && frames.some(f => f.length)) out.push({ node, dashed, curved, clip, moving: true, frames, bounds: boundsOf(frames.flat()) });
     }
     return out;
+}
+
+const OUT_OF_TIME = Symbol('out of time');
+
+/** The frame's width and height in its own units, for lengths given in percent. */
+function frameSize(svg) {
+    const vb = String(svg.attrs.viewBox || '').trim().split(/[\s,]+/).map(Number);
+    if (vb.length === 4 && vb.every(Number.isFinite)) return [vb[2], vb[3]];
+    return [num(svg.attrs.width), num(svg.attrs.height)];
+}
+
+/** A length that may be a percent of the frame's `whole`. */
+function length(v, whole) {
+    if (v === undefined) return 0;
+    return /%\s*$/.test(String(v)) ? (parseFloat(v) * whole) / 100 : num(v);
+}
+
+/** The box around a set of polylines, or null when there is none. */
+function boundsOf(runs) {
+    let b = null;
+    for (const pts of runs) for (const [x, y] of pts) {
+        b = b ? [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)] : [x, y, x, y];
+    }
+    return b;
 }
 
 const SKIP = Symbol('skip');
@@ -469,22 +556,24 @@ const SKIP = Symbol('skip');
  * unrotated group (a circle, a path, bounding-box units), so the stroke is
  * left out rather than guessed.
  */
-function clipBox(node, rules, byId) {
+function clipBox(node, rules, byId, frame) {
     let box = null;
+    const clipped = (n) => { const ref = ownProps(n, rules)['clip-path']; return ref !== undefined && ref !== 'none'; };
     for (let n = node; n && n.name !== '#root'; n = n.parent) {
+        if (!clipped(n)) continue;
         const ref = ownProps(n, rules)['clip-path'];
-        if (ref === undefined || ref === 'none') continue;
         const id = /^\s*url\(\s*['"]?#([^'")\s]+)['"]?\s*\)\s*$/.exec(String(ref))?.[1];
         const el = id && byId.get(id);
-        if (!el || el.name !== 'clipPath' || el.attrs.clipPathUnits === 'objectBoundingBox' || el.attrs.transform) return SKIP;
+        if (!el || el.name !== 'clipPath' || el.attrs.clipPathUnits === 'objectBoundingBox' || el.attrs.transform || clipped(el)) return SKIP;
         const kids = el.children.filter(c => !/^(title|desc)$/.test(c.name));
-        if (kids.length !== 1 || kids[0].name !== 'rect' || kids[0].attrs.transform) return SKIP;
+        if (kids.length !== 1 || kids[0].name !== 'rect' || kids[0].attrs.transform || clipped(kids[0])) return SKIP;
         // The clip sits in the units of the element that names it, its own transform included.
         const m = staticMatrix(n, rules);
         if (!m || Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6) return SKIP;
         const a = kids[0].attrs;
-        const p = apply(m, num(a.x, 0), num(a.y, 0));
-        const q = apply(m, num(a.x, 0) + num(a.width, 0), num(a.y, 0) + num(a.height, 0));
+        const [x, y] = [length(a.x, frame[0]), length(a.y, frame[1])];
+        const p = apply(m, x, y);
+        const q = apply(m, x + length(a.width, frame[0]), y + length(a.height, frame[1]));
         if (!finite(p) || !finite(q)) return SKIP;
         const here = [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])];
         box = box ? [Math.max(box[0], here[0]), Math.max(box[1], here[1]), Math.min(box[2], here[2]), Math.min(box[3], here[3])] : here;
@@ -651,6 +740,8 @@ function segmentHitsBox(p, q, b) {
 }
 
 const overlap = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+/** Like overlap, but boxes that only meet at an edge count (a line has no width). */
+const touches = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
 const r = (v) => Math.round(v);
 
@@ -688,17 +779,22 @@ function span(times, hits, loop) {
 
 /**
  * Collisions in an animated SVG's source: `[{ kind, label, other, when, message }]`.
- * An empty list when nothing collides or the source cannot be read.
+ * An empty list when nothing collides; null when the drawing was not judged
+ * (not an SVG, too big, or not read within BUDGET_MS). A caller treats null
+ * as "no problems it can name" for a first drawing (the check must never cost
+ * a drawing that renders) and as "not shown to be better" for a redraw.
  */
 export function layoutProblems(source) {
-    // A drawing it cannot read is a drawing with no problems it can name: the
-    // check must never cost the learner a drawing that renders.
-    try { return problemsIn(source); } catch { return []; }
+    try { return problemsIn(source); } catch { return null; }
 }
+
+/** Past this long a drawing is not judged: real scenes take tens of milliseconds. */
+const BUDGET_MS = 1500;
 
 /**
  * A moving stroke counts only when it RESTS on a label for this many samples
- * (a sixteenth of the loop): a ball falling past a label, a wave ring growing
+ * (about a sixteenth of the loop: a sample counts when the stroke is where it
+ * was one sample before): a ball falling past a label, a wave ring growing
  * through it or a ray sweeping over it is motion, not a careless layout.
  */
 const MOVING_HITS = SAMPLES / 16;
@@ -735,11 +831,18 @@ const SOLID = 0.9;
  */
 function coversOf(svg, rules) {
     const out = [];
+    const byId = new Map(flat(svg).filter(n => n.attrs.id).map(n => [n.attrs.id, n]));
     for (const node of flat(svg)) {
         if (!/^(rect|circle|ellipse)$/.test(node.name)) continue;
         // SVG fills black when nothing says otherwise.
         const fill = String(inherited(node, rules, 'fill') ?? '#000').trim();
         if (fill === 'none' || fill === 'transparent') continue;
+        // A gradient or pattern hides the line only if every stop is solid.
+        if (/^url\(/i.test(fill)) {
+            const paint = byId.get(/#([^'")\s]+)/.exec(fill)?.[1]);
+            const stops = paint && /Gradient$/.test(paint.name) && !paint.attrs.href && !paint.attrs['xlink:href'] ? paint.children.filter(c => c.name === 'stop') : [];
+            if (!stops.length || !stops.every(s => num(ownProps(s, rules)['stop-opacity'], 1) >= SOLID)) continue;
+        }
         if (num(inherited(node, rules, 'fill-opacity'), 1) < SOLID) continue;
         const m = staticMatrix(node, rules);
         if (!m || Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6 || Math.abs(m[0] - m[3]) > 1e-6 || m[0] <= 0) continue;
@@ -761,22 +864,25 @@ function coversOf(svg, rules) {
 }
 
 function problemsIn(source) {
+    const until = Date.now() + BUDGET_MS;
     const svg = parse(String(source || ''));
-    if (!svg || flat(svg).length > MAX_NODES) return [];
+    if (!svg || flat(svg).length > MAX_NODES) return null;
     const rules = classRules(svg);
     const loop = loopSeconds(svg);
     const times = Array.from({ length: SAMPLES }, (_, i) => (i * loop) / SAMPLES);
-    const labels = labelsOf(svg, rules).map(l => ({ ...l, seen: times.map(t => opacityAt(l.node, rules, t, 'fill') > VISIBLE) }));
-    const strokes = strokesOf(svg, rules, times).map(s => ({ ...s, seen: times.map(t => opacityAt(s.node, rules, t, 'stroke') > VISIBLE), still: s.moving ? stillness(s.frames) : null }));
+    const shown = new Map();
+    const labels = labelsOf(svg, rules).map(l => ({ ...l, seen: opacityOver(l.node, rules, times, 'fill', shown).map(o => o > VISIBLE) }));
+    const strokes = strokesOf(svg, rules, times, until).map(s => ({ ...s, seen: opacityOver(s.node, rules, times, 'stroke', shown).map(o => o > VISIBLE), still: s.moving ? stillness(s.frames) : null }));
     const order = new Map(flat(svg).map((n, i) => [n, i]));
-    const covers = coversOf(svg, rules).map(c => ({ ...c, solid: times.map(t => opacityAt(c.node, rules, t, 'fill') >= SOLID) }));
+    const covers = coversOf(svg, rules).map(c => ({ ...c, solid: opacityOver(c.node, rules, times, 'fill', shown).map(o => o >= SOLID) }));
     const problems = [];
     for (const l of labels) {
+        if (Date.now() > until) throw OUT_OF_TIME;
         if (!l.seen.some(Boolean)) continue;
         const box = grow(l.box, CLEARANCE);
         const crossed = new Set();
         for (const s of strokes) {
-            if (crossed.has(s.node)) continue;
+            if (crossed.has(s.node) || !s.bounds || !touches(s.bounds, box)) continue;
             const both = times.map((_, i) => l.seen[i] && s.seen[i]);
             if (!both.some(Boolean)) continue;
             let hits, other;
@@ -809,9 +915,11 @@ function problemsIn(source) {
         for (let b = a + 1; b < labels.length; b++) {
             const [la, lb] = [labels[a], labels[b]];
             if (!overlap(la.box, lb.box)) continue;
-            // Two lines of one text set their own spacing; the same words
-            // drawn twice in one place are a halo behind the label, not a clash.
-            if (la.node === lb.node) continue;
+            // Two lines of one text a line apart are its own leading (their
+            // estimated boxes can graze); two written on top of each other
+            // clash. The same words drawn twice in one place are a halo
+            // behind the label, not a clash.
+            if (la.node === lb.node && Math.abs(la.box[1] - lb.box[1]) >= 0.75 * (la.box[3] - la.box[1])) continue;
             if (la.text === lb.text && la.box.every((v, i) => Math.abs(v - lb.box[i]) < 2)) continue;
             const both = times.map((_, i) => la.seen[i] && lb.seen[i]);
             if (!both.some(Boolean)) continue;
@@ -828,27 +936,49 @@ function problemsIn(source) {
 const SHAPES = /^(line|polyline|polygon|path|rect|circle|ellipse|text|image|use)$/;
 
 /**
- * How much a drawing holds: `words` (texts with something in them) and
- * `shapes` (every drawn element, texts included), outside defs and markers.
- * A redraw that clears its collisions by dropping words is not a fix.
+ * How much a drawing holds: `words` (lines of text a reader sees at some
+ * moment of the loop: two labels merged into one text with two lines are
+ * still two, a label kept at opacity 0 is none) and `shapes` (every drawn
+ * element, texts included), outside defs and markers. null when it cannot be
+ * counted. A redraw that clears its collisions by dropping or hiding words is
+ * not a fix.
  */
 export function drawingCensus(source) {
     try {
         const svg = parse(String(source || ''));
         if (!svg) return { words: 0, shapes: 0 };
+        const all = flat(svg);
+        if (all.length > MAX_NODES) return null;
+        const rules = classRules(svg);
+        const loop = loopSeconds(svg);
+        const times = Array.from({ length: SAMPLES }, (_, i) => (i * loop) / SAMPLES);
+        const shown = new Map();
+        const hidden = new Set();
         let words = 0, shapes = 0;
-        for (const n of flat(svg)) {
+        // Document order: a parent comes before its children.
+        for (const n of all) {
+            if (hidden.has(n.parent) || HIDDEN_CONTAINERS.has(n.parent?.name)) { hidden.add(n); continue; }
             if (!SHAPES.test(n.name)) continue;
-            let hidden = false;
-            for (let p = n.parent; p && !hidden; p = p.parent) hidden = HIDDEN_CONTAINERS.has(p.name);
-            if (hidden) continue;
             shapes++;
-            if (n.name === 'text' && textOf(n)) words++;
+            if (n.name === 'text' && opacityOver(n, rules, times, 'fill', shown).some(o => o > VISIBLE)) words += lineCount(n);
         }
         return { words, shapes };
     } catch {
-        return { words: 0, shapes: 0 };
+        return null;
     }
+}
+
+/** Lines of a text with words in them: a tspan with its own x or y starts one. */
+function lineCount(node) {
+    let lines = 0;
+    let cur = node.text + node.children.filter(k => k.name === 'textPath').map(textOf).join('');
+    for (const c of node.children.filter(k => k.name === 'tspan')) {
+        if (c.attrs.x !== undefined || c.attrs.y !== undefined) {
+            if (cur.trim()) lines++;
+            cur = textOf(c);
+        } else cur += textOf(c);
+    }
+    return lines + (cur.trim() ? 1 : 0);
 }
 
 /** The fix-pass error for a list of problems (at most `max` of them named). */
