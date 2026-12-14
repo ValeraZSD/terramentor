@@ -85,7 +85,7 @@ try {
         const spec = '{"data":[{"fn":"x^2 - 1"}],"xAxis":{"domain":[-3,3]}}';
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
 const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] } };
-r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() => { (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
+r(document.getElementById('g'), location.hash ? decodeURIComponent(location.hash.slice(1)) : ${JSON.stringify(spec)}, ctx as never).then(() => { (window as any).__ready = true; }, (e) => { (window as any).__ready = 'ERR ' + e.message; });`);
         // Only the plot renderer: the registry's other renderers are dynamic imports never taken here.
         const onlyPlot = { name: 'only-plot', setup(b) { b.onResolve({ filter: /.*/ }, (a) => (a.kind === 'dynamic-import' && a.path !== 'function-plot' ? { path: a.path, external: true } : undefined)); } };
         await esbuild.build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', outfile: join(scratch, 'page.js'), nodePaths: [join(ROOT, 'node_modules')], plugins: [onlyPlot], logLevel: 'silent' });
@@ -99,9 +99,11 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
             await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 2, mobile: true });
             const state = `(() => { const r = document.querySelector('rect.zoom-and-drag'); const z = r.__zoom || { k: 1, x: 0, y: 0 }; const b = r.getBoundingClientRect();
                 return { scrollY: Math.round(scrollY), k: z.k, x: Math.round(z.x), y: Math.round(z.y), cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) }; })()`;
-            const open = async () => {
+            const open = async (hash = '') => {
                 await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-                await page.send('Page.navigate', { url: pathToFileURL(join(scratch, 'page.html')).href });
+                // A new hash alone would not reload the page: through about:blank first.
+                await page.send('Page.navigate', { url: 'about:blank' });
+                await page.send('Page.navigate', { url: pathToFileURL(join(scratch, 'page.html')).href + hash });
                 for (let i = 0; i < 150; i++) {
                     await sleep(100);
                     const ready = await page.evaluate('window.__ready').catch(() => undefined);
@@ -155,6 +157,22 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
             await fingers('touchEnd', []); await sleep(200);
             const pinched = await page.evaluate(named);
             check(`two fingers are never read as a tap (${pinched ?? 'nothing named'})`, pinched === null);
+
+            // Sticky axes sit on the zero lines, so the guides end there, where
+            // the coordinates are read, not at the window's lower and left edges.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"(x-1)^2 - 1"}],"xAxis":{"domain":[-3,3],"position":"sticky"},"yAxis":{"domain":[-3,4],"position":"sticky"}}'));
+            v = await page.evaluate(vertex);
+            await fingers('touchStart', [[v.x, v.y]]); await sleep(40);
+            await fingers('touchEnd', []); await sleep(200);
+            const ends = await page.evaluate(`(() => {
+                const at = (sel) => { const m = /translate\\(([-\\d.e]+)[ ,]+([-\\d.e]+)\\)/.exec(document.querySelector(sel)?.getAttribute('transform') ?? ''); return m ? [+m[1], +m[2]] : null; };
+                const g = [...document.querySelectorAll('.vb-keypoint-guide')].map(l => ['x1', 'y1', 'x2', 'y2'].map(a => +l.getAttribute(a)));
+                return { named: document.querySelector('.vb-keypoint-label')?.textContent ?? null, g, xAxis: at('g.x.axis'), yAxis: at('g.y.axis') };
+            })()`);
+            const down = ends.g.find(([x1, , x2]) => x1 === x2), across = ends.g.find(([, y1, , y2]) => y1 === y2);
+            check(`with sticky axes the guides end on the axes at the zero lines (${ends.named}; ${JSON.stringify(ends)})`,
+                !!down && !!across && !!ends.xAxis && !!ends.yAxis && Math.abs(down[3] - ends.xAxis[1]) < 0.5 && Math.abs(across[2] - ends.yAxis[0]) < 0.5
+                && String(ends.named).includes('(1, −1)'));
 
             // A mouse drag on a desktop still pans the graph.
             s0 = await open();
