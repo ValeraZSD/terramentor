@@ -140,9 +140,10 @@ The app updates itself, in two presses:
 1. When a check finds a newer version (Settings → Library & about → About → *Check now*,
    or *Check automatically*, which asks every four hours, and on waking when the last answer is over an hour old), a button appears at the top of the window: **Update to**
    and the new version's number (**Update available** on the nightly channel). Resting the pointer on it shows the first few changes in the new version;
-   on a phone, a tap opens a dialog with the whole list. The dialog shows the notes in the
-   interface language (in English when a release is not fully translated), the big changes listed
-   and the small ones folded under one line, and keeps the list while the update downloads and
+   on a phone, a tap opens a dialog with the notes. The dialog shows them in the interface
+   language (in English when a release is not fully translated), the big changes listed and the
+   small ones folded under one line, up to 40 changes a release with a link to the rest on
+   GitHub, and keeps the list while the update downloads and
    once it is ready. Press it and the new
    version downloads in the background. The press first asks GitHub once more,
    so it is always the newest release that downloads. Only the files that

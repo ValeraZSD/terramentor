@@ -310,7 +310,7 @@ uses a screen reader.
 ## Conformance report (WCAG 2.2)
 
 **Covers:** the Terramentor web app and the desktop app, which opens the same pages in a
-browser window, in the 1.9.0 release (14 December 2026).
+browser window, in the 1.9.0 release (13 December 2026).
 
 **Does not cover:** content written by a course's author or by a model (lessons, cards,
 diagrams, charts, animations, widgets, assistant answers, imported media, and the recordings and
