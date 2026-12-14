@@ -771,12 +771,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      * reader's, a switch's or a script's activate) has no press and no place,
      * so it is asked of the drawing as it is now, wherever the page is
      * scrolled, and a press left by a swipe that never clicked is not read.
+     * A pointer's click plays only after its own press went down here held.
      */
     const heldAtPress = useRef<boolean | null>(null);
     const notePress = () => { heldAtPress.current = held; };
     const playByPress = (e: ReactMouseEvent<HTMLDivElement>) => {
         const byPointer = e.detail > 0;
-        const pressedHeld = byPointer ? heldAtPress.current ?? held : held;
+        const pressedHeld = byPointer ? heldAtPress.current === true : held;
         heldAtPress.current = null;
         const st = e.currentTarget;
         if (!held || !pressedHeld || (byPointer && e.clientY - st.getBoundingClientRect().top - st.clientTop >= st.clientHeight)) return;

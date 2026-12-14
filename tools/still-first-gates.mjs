@@ -1122,10 +1122,11 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('the shell holds both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
     const css = read('src/index.css');
     const overlay = read('src/components/ui/PlayOverlay.tsx');
-    check('the fading mark keeps the size the press left it, grown under a resting pointer (no shrink as it fades)', /playStill\(st\.parentElement\?\.matches\(':hover'\) === true\)/.test(block) && /onPlay\(e\.currentTarget\.parentElement\?\.matches\(':hover'\) === true\)/.test(overlay) && /group\/still/.test(block) && /group-hover\/still:scale-105/.test(overlay) &&/lifted && 'can-hover:motion-on:scale-105'/.test(overlay) && /hovered \? 'lifted' : 'rest'/.test(block));
+    // The mark grown under a resting pointer and keeping that size as it fades, the Play
+    // taking no pointer, its outline gone in forced colours: rendered in tools/plot-gesture-gates.
     check('the mark\'s fade is short and stops for reduced motion', /\.vb-play-leave \{\s*animation: vb-play-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-play-leave \{\s*animation: none;/.test(css));
-    check('source: the Play button sets forced-colors:outline-0 (Tailwind 3 outline-none is a transparent outline, which forced colours paint)', /'group pointer-events-none outline-none forced-colors:outline-0'/.test(overlay));
-    check('held, the drawing is at 70% strength on light paper and 85% on dark, toward the stage paper in either theme (not brightness, which greys a light stage), by opacity alone (a filter takes the paper-coloured backdrop along: a box on a tinted theme)', /\.visual-block-stage\.vb-held > \* \{\s*opacity: var\(--vb-held-strength, 0\.7\);\s*\}/.test(css) && /\.dark \.visual-block-stage \{\s*--vb-held-strength: 0\.85;\s*\}/.test(css) &&!/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
+    // Its strength, 70% on light paper and 85% on dark, is measured rendered in tools/plot-gesture-gates.
+    check('held, the drawing fades toward the stage paper in either theme by opacity alone: not brightness, which greys a light stage, and no filter, which takes the paper-coloured backdrop along (a box on a tinted theme)', !/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
     const leave = css.match(/\.vb-play-leave \{\s*animation: vb-play-leave (\d+)ms (cubic-bezier\([^)]*\))/);
     const back = css.match(/\.visual-block-stage\.vb-release > \* \{\s*transition: opacity (\d+)ms (cubic-bezier\([^)]*\));\s*\}/);
     check('…and Play brings it back on the mark\'s own fade, the same length and ease', !!leave && !!back && back[1] === leave[1] && back[2] === leave[2], `${leave?.slice(1)} / ${back?.slice(1)}`);

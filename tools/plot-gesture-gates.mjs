@@ -246,7 +246,7 @@ async function heldWideDrawing(browserPath) {
     // A lesson column on a phone: text, the drawing, text. Served, as module chunks are not loaded from file://.
     writeFileSync(join(site, 'index.html'), '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">'
         + '<link rel=stylesheet href="/app.css"><style>body{margin:0}main{padding:16px}p{height:260px;margin:0}</style>'
-        + '<script>if (location.search.includes("rtl")) document.documentElement.dir = "rtl"; if (location.search.includes("dark")) document.documentElement.classList.add("dark");</script>'
+        + '<script>if (location.search.includes("rtl")) document.documentElement.dir = "rtl"; if (location.search.includes("dark")) document.documentElement.classList.add("dark"); if (location.search.includes("border")) document.head.insertAdjacentHTML("beforeend", "<style>.visual-block-stage{border-block:4px solid #94a3b8}</style>");</script>'
         + '<main><p></p><div id=root></div><p></p><p></p></main><script type=module src="/entry.js"></script>');
     const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
     const server = createServer((req, res) => {
@@ -463,9 +463,23 @@ async function heldWideDrawing(browserPath) {
             window.__meterShare({ scrollWidth: 356, clientWidth: 356, offsetHeight: 240, clientHeight: 240 }),
             window.__meterShare({ scrollWidth: 616, clientWidth: 356, offsetHeight: 240, clientHeight: 240 })]`);
         check(`the bar is not drawn twice beside the browser's own scrollbar, a border is no scrollbar, a drawing that fits has none (${rule.map((v) => v.toFixed(2)).join(', ')})`, rule[0] === 0 && Math.abs(rule[1] - 356 / 616) < 1e-9 && rule[2] === 0 && Math.abs(rule[3] - 356 / 616) < 1e-9);
-        // ... and the bar asks the rule of the stage itself, borders and all.
-        const meterSource = readFileSync(join(ROOT, 'src/components/visuals/ScrollMeter.tsx'), 'utf8');
-        check('source: the bar asks that rule of the stage, with its borders', /meterShare\(st, \(parseFloat\(cs\.borderTopWidth\) \|\| 0\) \+ \(parseFloat\(cs\.borderBottomWidth\) \|\| 0\)\)/.test(meterSource));
+        // ... and the bar asks the rule of the stage itself, borders and all: a stage with a
+        // border above and below still gets its bar (a border is no scrollbar).
+        await open({ query: '?border' });
+        m = await meter();
+        const borders = await evaluate(`(() => { const st = document.querySelector('.visual-block-stage'); return st.offsetHeight - st.clientHeight; })()`);
+        check(`a stage with borders (${borders}px of them) still shows the bar`, borders >= 8 && !!m?.shown && m.ownHidden);
+
+        // The Play takes no pointer (a press goes to the drawing, so a swipe on the mark
+        // scrolls), and in forced colours its outline is gone: Tailwind's outline-none is a
+        // transparent outline, which forced colours would paint.
+        const playOutline = () => evaluate(`(() => { const b = document.querySelector('button[aria-label="Play the animation"]'); const cs = getComputedStyle(b); return { pointer: cs.pointerEvents, outline: cs.outlineWidth }; })()`);
+        await open();
+        const plain = await playOutline();
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+        const forcedPlay = await playOutline();
+        await send('Emulation.setEmulatedMedia', { features: [] });
+        check(`the Play takes no pointer (${plain.pointer}), and has no outline in forced colours (${plain.outline} -> ${forcedPlay.outline})`, plain.pointer === 'none' && forcedPlay.outline === '0px' && plain.outline !== '0px');
 
         // Wide enough for the whole drawing: nothing scrolls, no bar.
         s0 = await open({ touch: false, width: 1400 });
@@ -473,13 +487,23 @@ async function heldWideDrawing(browserPath) {
         check(`a drawing that fits its card (${s0.room}px to scroll) shows no bar, and leaves the browser's own alone`, s0.room <= 0 && !m?.shown && !m?.ownHidden);
 
         // A mouse: a click plays, as before.
+        // Under a resting pointer the mark grows, though it takes no pointer itself, and the
+        // mark that fades after the click keeps that size, no shrink as it goes.
         s0 = await open({ touch: false });
+        const markScale = `(() => { const t = getComputedStyle(document.querySelector('button[aria-label="Play the animation"] > span')).transform; return t === 'none' ? 1 : +new DOMMatrix(t).a.toFixed(3); })()`;
+        const restingScale = await evaluate(markScale);
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: s0.cx, y: s0.cy });
+        await sleep(400);
+        const hoverScale = await evaluate(markScale);
+        await evaluate(`(() => { window.__leaveScale = null; new MutationObserver((m, o) => { for (const r of m) for (const n of r.addedNodes) { const s = n.nodeType === 1 && (n.matches('.vb-play-leave') ? n : n.querySelector?.('.vb-play-leave'))?.querySelector('span');
+            if (s) { const t = getComputedStyle(s).transform; window.__leaveScale = t === 'none' ? 1 : +new DOMMatrix(t).a.toFixed(3); o.disconnect(); } } }).observe(document.body, { childList: true, subtree: true }); return 1; })()`);
         await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: s0.cx, y: s0.cy, button: 'left', buttons: 1, clickCount: 1 });
         await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: s0.cx, y: s0.cy, button: 'left', buttons: 0, clickCount: 1 });
         await sleep(500);
         s1 = await state();
         check('a mouse click on the held drawing plays it', !s1.held && s1.paused === false);
+        const leaveScale = await evaluate('window.__leaveScale');
+        check(`under a resting mouse the Play mark grows (${restingScale} -> ${hoverScale}), and the mark fading after the click keeps that size (${leaveScale})`, restingScale === 1 && hoverScale === 1.05 && leaveScale === 1.05);
     } catch (err) {
         check('the held wide drawing ran', false, err.message.split('\n')[0]);
     } finally {
