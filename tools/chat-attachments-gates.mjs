@@ -48,7 +48,15 @@
 //   9. the composer's chips, mounted in jsdom: the same photo picked twice is
 //      one chip (its redrawn size is not the file's), a chip that leaves
 //      gives its picture's object URL back, and a picture that cannot load
-//      says its name.
+//      says its name;
+//  10. a message's pictures open as one album (`ImageViewer.tsx`, from the
+//      real `MessageAttachments` in jsdom): the count and the name read out
+//      as they change, the strip, the arrow keys, Home and End, the side
+//      arrows only where there is a picture to go to; a finger swipe turns
+//      the page and past either end gives and springs back, stopping rather
+//      than going round; a short, vertical, mouse or browser-cancelled move
+//      turns nothing; a picture gone from the message while it is open;
+//      right to left; Escape and a tap beside the picture close it.
 
 import { mkdtempSync, mkdirSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -863,6 +871,231 @@ console.log('\n9. the composer: the same photo twice, a dropped chip frees its p
     }
 
     cleanup();
+}
+
+// ---- 10. a message's pictures as an album ----------------------------------------
+console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow, strip and finger, stopping at the ends');
+{
+    // The window of section 9, with what the viewer needs on top.
+    const { window } = globalThis;
+    for (const k of ['KeyboardEvent', 'PointerEvent']) globalThis[k] = window[k];
+    globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+    globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
+    globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window);
+    window.matchMedia = q => ({ matches: /pointer:\s*fine|hover:\s*hover/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+    window.ResizeObserver = globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    // jsdom lays nothing out: the stage is as wide as the window, 1000.
+    Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return 1000; } });
+    window.HTMLElement.prototype.scrollIntoView = () => {};
+    const requests = [];
+    window.fetch = globalThis.fetch = async u => { requests.push(String(u)); throw new Error('no network in this section'); };
+
+    const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+    const stubs = {
+        'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k), i18n: { language: "en" } });',
+        'store': 'export const useStore = sel => sel({}); export const themeKeyOf = (t, tint) => `${t}:${tint}`;',
+        'api': 'export const api = { attachmentFileUrl: id => `/api/ai/attachments/${id}/file` };',
+        'clock': 'export function useStudyClock() {}',
+        'i18n': 'export const currentLocale = () => "en"; export default { language: "en" };',
+    };
+    const cacheRoot = join(repoRoot, 'node_modules', '.cache');
+    mkdirSync(cacheRoot, { recursive: true });
+    const cacheDir = mkdtempSync(join(cacheRoot, 'chat-attachments-viewer-'));
+    process.once('exit', () => rmSync(cacheDir, { recursive: true, force: true }));
+    const bundle = join(cacheDir, 'viewer.cjs');
+    await esbuild.build({
+        stdin: {
+            contents: "export { default as MessageAttachments } from './src/components/attachments/MessageAttachments.tsx'; export * from './src/components/attachments/albumSwipe.ts';",
+            resolveDir: repoRoot, loader: 'ts',
+        },
+        bundle: true, format: 'cjs', platform: 'node', outfile: bundle, jsx: 'automatic', packages: 'external', logLevel: 'silent',
+        plugins: [{
+            name: 'stubs',
+            setup(b) {
+                b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
+                b.onResolve({ filter: /^(\.\.\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
+                b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
+                b.onResolve({ filter: /\/hooks\/useStudyClock$/ }, () => ({ path: 'clock', namespace: 'stub' }));
+                b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ contents: stubs[a.path], loader: 'js', resolveDir: repoRoot }));
+            },
+        }],
+    });
+    const React = require('react');
+    const { createRoot } = require('react-dom/client');
+    const V = require(bundle);
+    const act = fn => React.act(fn);
+    const settle = (ms = 10) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
+
+    // What a finger on the stage cannot show in jsdom: a flick turns the page however short.
+    ok('a quick flick turns the page even when short', V.swipeStep(-40, 60, 1000) === 1 && V.swipeStep(40, 60, 1000) === -1);
+    ok('a quick move of a few pixels is not a flick (a tap that slipped)', V.swipeStep(-12, 10, 1000) === 0);
+    ok('a move that took no time at all is not a division by zero', V.swipeStep(-30, 0, 1000) === 1);
+
+    const file = (id, name, kind = 'image') => ({
+        ok: true, id, name, kind, fileType: kind === 'image' ? 'png' : 'pdf', mime: null, size: 1000,
+        width: kind === 'image' ? 800 : null, height: kind === 'image' ? 600 : null, pages: null, chars: null, sent: true,
+    });
+    const album = [file(11, 'Drawing one.png'), file(12, 'Drawing two.png'), file(13, 'notes.pdf', 'document'), file(14, 'Photo three.jpg')];
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const mount = attachments => act(() => root.render(React.createElement(V.MessageAttachments, { attachments })));
+    await mount(album);
+
+    const dialog = () => document.querySelector('[role="dialog"][aria-modal="true"]');
+    const title = () => { const d = dialog(); return d ? document.getElementById(d.getAttribute('aria-labelledby'))?.textContent : null; };
+    const live = () => dialog()?.querySelector('[aria-live="polite"]');
+    const counter = () => live()?.querySelector('p')?.textContent ?? null;
+    const thumbs = () => [...(dialog()?.querySelectorAll('[data-album-thumb]') ?? [])];
+    const lit = () => thumbs().findIndex(b => b.getAttribute('aria-current') === 'true');
+    const arrow = name => [...(dialog()?.querySelectorAll('button') ?? [])].find(b => b.getAttribute('aria-label') === name);
+    const track = () => dialog()?.querySelector('[data-album-track]');
+    const sent = () => [...host.querySelectorAll('button[data-attachment-link]')];
+    const click = async el => {
+        if (!el) throw new Error('a control this section presses is not on screen (see the FAIL above)');
+        // A press focuses a button in the browser; jsdom's click() alone does not.
+        await act(async () => { el.focus(); el.click(); });
+        await settle();
+    };
+    const key = async k => {
+        await act(async () => { (document.activeElement ?? document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+        await settle();
+    };
+    const pointerOf = (type, o) => new window.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, button: 0, buttons: 1, pointerType: 'touch', ...o });
+    const pointer = pointerOf;
+    /** A finger down at x, moved through each of `xs` (and `ys`), then lifted (`end: 'pointerup'`), taken by the browser, or held (`end: null`). */
+    const swipe = async (x, xs, { ys = [], type = 'touch', end = 'pointerup', id = 7 } = {}) => {
+        const pointer = (kind, o) => pointerOf(kind, { pointerId: id, ...o });
+        const stage = track().parentElement;
+        // As on a real touch screen: the finger lands on the picture, which
+        // holds it, and when the stage takes it over the picture loses it, an
+        // event that bubbles through the stage (the first phone walk lost
+        // every swipe to it at the first move).
+        const under = track().firstElementChild;
+        stage.setPointerCapture = id => { under.dispatchEvent(pointer('lostpointercapture', { pointerId: id, pointerType: type, buttons: 1 })); };
+        await act(async () => {
+            under.dispatchEvent(pointer('pointerdown', { clientX: x, clientY: 300, pointerType: type }));
+            xs.forEach((mx, i) => stage.dispatchEvent(pointer('pointermove', { clientX: mx, clientY: ys[i] ?? 300, pointerType: type, button: -1 })));
+            if (end) stage.dispatchEvent(pointer(end, { clientX: xs.at(-1), clientY: ys.at(-1) ?? 300, pointerType: type, buttons: 0 }));
+        });
+        await settle();
+    };
+    const release = async x => {
+        await act(async () => { track().parentElement.dispatchEvent(pointer('pointerup', { clientX: x, clientY: 300, buttons: 0 })); });
+        await settle();
+    };
+
+    await click(sent()[1]);
+    ok('the second thumbnail opens the viewer on the second picture', !!dialog() && title() === 'Drawing two.png', title());
+    ok('saying which picture it is: 2 of 3 (the document is not one of them)', counter() === '2 of 3', counter());
+    ok('along the bottom, the message\'s three pictures, the one shown lit', thumbs().length === 3 && lit() === 1, `${thumbs().length} lit ${lit()}`);
+    ok('the strip names each picture and is named itself', thumbs().map(b => b.getAttribute('aria-label')).join('|') === 'Drawing one.png|Drawing two.png|Photo three.jpg'
+        && dialog().querySelector('[role="group"]')?.getAttribute('aria-label') === 'Photos in this message');
+    ok('a screen reader finds only the picture shown, not the ones waiting either side', [...track().children].map(s => s.getAttribute('aria-hidden')).join() === 'true,,true',
+        [...track().children].map(s => s.getAttribute('aria-hidden')).join());
+    ok('with a mouse, an arrow each side: there is a picture before and after', !!arrow('Previous photo') && !!arrow('Next photo'));
+    ok('Download is the picture shown', dialog().querySelector('a[download]')?.getAttribute('href') === '/api/ai/attachments/12/file' && dialog().querySelector('a[download]')?.getAttribute('download') === 'Drawing two.png');
+
+    await key('ArrowRight');
+    ok('ArrowRight shows the next picture', counter() === '3 of 3' && title() === 'Photo three.jpg' && lit() === 2, counter());
+    ok('a screen reader hears the count and the picture\'s name as they change', live()?.getAttribute('aria-atomic') === 'true' && /3 of 3/.test(live()?.textContent) && /Photo three\.jpg/.test(live()?.textContent), live()?.textContent);
+    ok('at the last picture there is no arrow to a next one, and focus stays in the viewer', !arrow('Next photo') && !!arrow('Previous photo') && dialog()?.contains(document.activeElement));
+    await key('ArrowRight');
+    ok('ArrowRight at the last picture stays there: the album stops, it does not go round to the first', counter() === '3 of 3', counter());
+    for (let i = 0; i < 3; i++) await key('ArrowLeft');
+    ok('ArrowLeft goes back to the first and stops there', counter() === '1 of 3' && !arrow('Previous photo') && !!arrow('Next photo'), counter());
+    await key('End');
+    ok('End shows the last picture', counter() === '3 of 3', counter());
+    await key('Home');
+    ok('Home the first', counter() === '1 of 3', counter());
+
+    await click(arrow('Next photo'));
+    await click(arrow('Next photo'));
+    ok('the Next arrow pressed to the last picture goes, focus staying in the viewer', counter() === '3 of 3' && !arrow('Next photo') && dialog()?.contains(document.activeElement), document.activeElement?.outerHTML?.slice(0, 80));
+    await click(arrow('Previous photo'));
+    ok('the Previous arrow shows the one before', counter() === '2 of 3', counter());
+    await click(thumbs()[0]);
+    ok('a press on a thumbnail shows its picture', counter() === '1 of 3' && lit() === 0 && title() === 'Drawing one.png', counter());
+
+    // A finger.
+    await swipe(700, [650, 500, 350]);
+    ok('a finger swiped towards the start of the line, past a fifth of the width, shows the next picture', counter() === '2 of 3', counter());
+    await swipe(300, [350, 500, 650]);
+    ok('swiped the other way, the one before', counter() === '1 of 3', counter());
+    await swipe(300, [350, 450, 600], { end: null });
+    ok('pulled past the first picture, the album gives only a third of the finger\'s way', /\+ 100px\)/.test(track()?.style.transform ?? ''), track()?.style.transform);
+    await release(600);
+    ok('let go, it springs back to the first picture: nothing before it', counter() === '1 of 3' && /\+ 0px\)/.test(track()?.style.transform ?? ''), `${counter()} ${track()?.style.transform}`);
+    await swipe(700, [690, 680]);
+    ok('a short move springs back without turning the page', counter() === '1 of 3', counter());
+    await swipe(700, [690, 400], { ys: [330, 700] });
+    ok('a move more up or down than sideways turns nothing', counter() === '1 of 3', counter());
+    await swipe(700, [650, 500, 300], { type: 'mouse' });
+    ok('a mouse drag turns nothing (a mouse has the arrows)', counter() === '1 of 3', counter());
+    // The browser takes the finger mid-swipe (a second finger starts a pinch): nothing was let go.
+    await swipe(700, [650, 500, 300], { end: 'pointercancel' });
+    ok('a swipe the browser takes away turns nothing and springs back', counter() === '1 of 3' && /\+ 0px\)/.test(track()?.style.transform ?? ''), `${counter()} ${track()?.style.transform}`);
+    await swipe(700, [650, 500, 300], { end: null });
+    await act(async () => { track().parentElement.dispatchEvent(pointer('lostpointercapture', { buttons: 0 })); });
+    await settle();
+    ok('nor does one whose hold on the stage is lost before a lift', counter() === '1 of 3', counter());
+    // A finger whose lift never reached the stage must not hold the album for good.
+    await swipe(700, [650, 500], { end: null });
+    await swipe(700, [650, 500, 300], { id: 8 });
+    ok('a finger after one whose lift went missing still swipes', counter() === '2 of 3', counter());
+    await click(thumbs()[2]);
+    await swipe(700, [650, 500, 300]);
+    ok('at the last picture a swipe to a next one stays: the album stops there', counter() === '3 of 3', counter());
+
+    // The message loses a picture while it is open: no crash, still inside the album.
+    await click(thumbs()[0]);
+    await swipe(700, [650, 500, 300]);
+    await swipe(700, [650, 500, 300]);
+    await mount([album[0], album[1]]);
+    ok('a picture gone from the message while the album is open at it shows the last one left', counter() === '2 of 2' && title() === 'Drawing two.png', counter());
+    await key('Escape');
+    await click(sent()[1]);
+    await mount([album[0]]);
+    ok('the picture opened gone from the message closes the viewer', !dialog());
+    await mount([album[0], album[1]]);
+    ok('and it does not open by itself when the message gets it back', !dialog());
+
+    // Right to left: the next picture is to the left.
+    const rtl = document.createElement('style');
+    rtl.textContent = '* { direction: rtl; }';
+    document.head.append(rtl);
+    await mount(album);
+    await click(sent()[0]);
+    await key('ArrowLeft');
+    ok('in a right to left page ArrowLeft shows the next picture', counter() === '2 of 3', counter());
+    ok('and the album moves the next picture in from the left', /^translate3d\(calc\(100% \+ 0px\)/.test(track()?.style.transform ?? ''), track()?.style.transform);
+    await key('ArrowRight');
+    ok('ArrowRight the one before', counter() === '1 of 3', counter());
+    await swipe(300, [350, 500, 650]);
+    ok('and a finger moved to the right brings in the next', counter() === '2 of 3', counter());
+    rtl.remove();
+
+    await key('Escape');
+    ok('Escape closes the viewer, focus going back to the thumbnail it was opened from', !dialog() && document.activeElement === sent()[0], document.activeElement?.outerHTML?.slice(0, 80));
+    await click(sent()[2]);
+    const slide = track()?.children[2];
+    await act(async () => {
+        slide.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 20, pointerType: 'mouse', isPrimary: true }));
+        slide.dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientX: 20, clientY: 20 }));
+    });
+    await settle();
+    ok('a tap beside the picture closes it', !dialog());
+
+    await mount([file(21, 'Single.png'), file(22, 'more.pdf', 'document')]);
+    await click(sent()[0]);
+    ok('one picture opens with its name and no count, strip or arrows', title() === 'Single.png' && counter() === null && thumbs().length === 0 && !arrow('Next photo') && !arrow('Previous photo'), title());
+    await swipe(700, [650, 500, 300]);
+    ok('a swipe on it changes nothing and does not close it', title() === 'Single.png');
+    await key('Escape');
+    ok('nothing in the album made a request', requests.length === 0, requests.join(' '));
+    await act(async () => root.unmount());
+    host.remove();
 }
 
 try { db.close(); } catch { /* closed */ }

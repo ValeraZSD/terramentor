@@ -9,14 +9,20 @@ import ImageViewer from './ImageViewer';
 
 /**
  * The files a question was sent with, above its bubble: a picture as itself
- * (a thumbnail that opens it in the viewer, over the app), anything else as a card with its name
+ * (a thumbnail that opens the message's pictures in the viewer, over the app,
+ * as an album to swipe through), anything else as a card with its name
  * and what it is. The way the five big chat apps show them — the file stays in
  * the conversation, where it was asked about.
  */
 export default function MessageAttachments({ attachments }: { attachments: ChatAttachment[] }) {
     const { t } = useTranslation();
     const num = useNumberFormat();
-    const [viewing, setViewing] = useState<ChatAttachment | null>(null);
+    // Which of the message's pictures is open: the viewer shows them as one album.
+    const [viewing, setViewing] = useState<number | null>(null);
+    const pictures = (attachments ?? []).filter(a => a.kind === 'image');
+    // The picture opened is no longer in the message: the viewer is closed, not
+    // left to open by itself should the message get it back.
+    if (viewing != null && !pictures[viewing]) setViewing(null);
     if (!attachments?.length) return null;
     return (<>
         <ul className="flex flex-wrap justify-end gap-1.5 max-w-[85%] ms-auto" aria-label={t("Attached files")}>
@@ -26,7 +32,7 @@ export default function MessageAttachments({ attachments }: { attachments: ChatA
                         <button
                             type="button"
                             data-attachment-link
-                            onClick={() => setViewing(a)}
+                            onClick={() => setViewing(pictures.indexOf(a))}
                             aria-haspopup="dialog"
                             title={a.name}
                             className="block cursor-zoom-in rounded-xl overflow-hidden border border-slate-200 dark:border-slate-600 bg-slate-100 dark:bg-slate-700 outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -60,6 +66,6 @@ export default function MessageAttachments({ attachments }: { attachments: ChatA
                 </li>
             ))}
         </ul>
-        <ImageViewer attachment={viewing} onClose={() => setViewing(null)} />
+        <ImageViewer items={pictures} index={viewing} onClose={() => setViewing(null)} />
     </>);
 }

@@ -13,7 +13,7 @@
  */
 
 export type Tool = 'pen' | 'eraser';
-/** The pen colours. `ink` is the theme's text colour (dark on a light board, light on a dark one). */
+/** The pen colours. `ink` is the page's dark writing colour; the others are blue, red and green pens. */
 export type Ink = 'ink' | 'blue' | 'red' | 'green';
 export type Paper = 'blank' | 'lined' | 'grid';
 
@@ -202,30 +202,35 @@ export function inkBounds(done: readonly BoardOp[]): Box | null {
 }
 
 /**
- * The part of the board that becomes the picture: the drawing with a margin
- * round it, never smaller than `min` a side (centred on the drawing, so a
- * single digit still has its paper round it), kept inside the board.
+ * The part of the page that becomes the picture: the drawing with `margin`
+ * round it, at least `min` wide, never more than twice as wide as it is tall,
+ * and always centred on the drawing, so a single digit still has its paper
+ * round it.
+ *
+ * Never wider than twice its height because the chat shows a picture at a
+ * fixed height, up to twice as wide: a longer line of working lost its ends
+ * there. Only that much: a frame at least `min` tall as well left a short sum
+ * in a band of white several times its own height.
  *
  * Cut to the drawing because a model reads a picture at a fixed number of
  * pixels: working drawn in one corner of a wide board, sent whole, was read at
  * a fraction of the size the same picture cut to the working had.
+ *
+ * The frame may reach past the board's edge: the paper is drawn, not cut out
+ * of the board, so it simply carries on there. Kept inside the board, a
+ * formula written along the top of a phone's board came out with no margin
+ * above it or at its sides and all the spare paper below it. Ink past the
+ * board's edge (a phone turned sideways, a window made smaller) is in the
+ * frame the same way.
  */
-export function exportRect(bounds: Box, board: { w: number; h: number }, margin = 24, min = 240): Box {
-    // Ink past the board's right or bottom edge is still the drawing: a phone
-    // turned sideways or a window made smaller leaves earlier work there.
-    const w = bounds.x1 > board.w ? Math.ceil(bounds.x1 + margin) : board.w;
-    const h = bounds.y1 > board.h ? Math.ceil(bounds.y1 + margin) : board.h;
-    const grow = (a: number, b: number, size: number): [number, number] => {
+export function exportRect(bounds: Box, margin = 24, min = 240): Box {
+    const grow = (a: number, b: number, least: number): [number, number] => {
         let lo = a - margin, hi = b + margin;
-        const want = Math.min(size, Math.max(min, hi - lo));
-        if (hi - lo < want) { const c = (lo + hi) / 2; lo = c - want / 2; hi = c + want / 2; }
-        // Inside the board: shift first, then cut what still sticks out.
-        if (lo < 0) { hi -= lo; lo = 0; }
-        if (hi > size) { lo -= hi - size; hi = size; }
-        return [Math.max(0, Math.floor(lo)), Math.min(size, Math.ceil(hi))];
+        if (hi - lo < least) { const c = (lo + hi) / 2; lo = c - least / 2; hi = c + least / 2; }
+        return [Math.floor(lo), Math.ceil(hi)];
     };
-    const [x0, x1] = grow(bounds.x0, bounds.x1, w);
-    const [y0, y1] = grow(bounds.y0, bounds.y1, h);
+    const [x0, x1] = grow(bounds.x0, bounds.x1, min);
+    const [y0, y1] = grow(bounds.y0, bounds.y1, Math.ceil((x1 - x0) / 2));
     return { x0, y0, x1, y1 };
 }
 
@@ -239,19 +244,20 @@ export function exportScale(rect: Box, max = EXPORT_MAX_EDGE): number {
 }
 
 /**
- * Where the paper's lines fall on a board `w` by `h`, in CSS pixels: ruled
- * paper has rows, grid paper rows and columns. Measured from the board's
- * top-left corner, so a picture cut out of the board keeps them where they
- * were drawn.
+ * Where the paper's lines fall inside `area`, in CSS pixels: ruled paper has
+ * rows, grid paper rows and columns. Every line sits on a whole step from the
+ * board's top-left corner, so a picture framed round the drawing keeps them
+ * where they were drawn, and where the frame reaches past the board's edge
+ * they carry on at the same step. A line on the area's own edge is left out.
  */
-export function paperLines(paper: Paper, w: number, h: number): { rows: number[]; columns: number[] } {
-    const at = (step: number, size: number) => {
+export function paperLines(paper: Paper, area: Box): { rows: number[]; columns: number[] } {
+    const at = (step: number, lo: number, hi: number) => {
         const out: number[] = [];
-        for (let v = step; v < size; v += step) out.push(v);
+        for (let v = (Math.floor(lo / step) + 1) * step; v < hi; v += step) out.push(v);
         return out;
     };
-    if (paper === 'lined') return { rows: at(LINE_STEP, h), columns: [] };
-    if (paper === 'grid') return { rows: at(GRID_STEP, h), columns: at(GRID_STEP, w) };
+    if (paper === 'lined') return { rows: at(LINE_STEP, area.y0, area.y1), columns: [] };
+    if (paper === 'grid') return { rows: at(GRID_STEP, area.y0, area.y1), columns: at(GRID_STEP, area.x0, area.x1) };
     return { rows: [], columns: [] };
 }
 
