@@ -26,8 +26,8 @@
  *      redo and clear, by button and by Ctrl+Z / Ctrl+Y; the hand-on button is
  *      off until something is drawn; closing keeps the drawing, handing it on
  *      gives the composer one PNG `File` named for when it was drawn and empties
- *      the board; the board and the picture are the same white page with
- *      dark ink in either theme; a
+ *      the board; the board follows the theme (a dark page in the dark one)
+ *      and the picture is sent as drawn, the board's page and ink; a
  *      file dropped on the board never reaches the chat's drop; and nothing in
  *      the whole flow makes a request.
  *
@@ -531,22 +531,24 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     await openBoard();
     ok('opened after handing on, the board is blank', strokes().length === 0 && button('Add to message').disabled && button('Undo').disabled);
 
-    // In dark: the board is the same white page as the picture, so what is
-    // drawn is what is sent (a dark board sent a picture unlike it).
+    // In dark: the board is the dark theme's page, and the picture is sent as
+    // drawn, the same page and ink (a picture flipped to white looked nothing
+    // like the board it came from).
     await key('Escape');
     store.theme = 'dark';
     await mount();
     await openBoard();
     const darkPaper = (dialog().querySelector('canvas[aria-hidden="true"]').__log ?? []).find(e => e.name === 'fillRect');
-    ok('in the dark theme the board is the same white page', darkPaper?.fillStyle.toLowerCase() === '#ffffff', darkPaper?.fillStyle);
+    ok('in the dark theme the board is a dark page', !!darkPaper && darkPaper.fillStyle.toLowerCase() !== '#ffffff', darkPaper?.fillStyle);
     await line([[100, 100], [150, 140], [200, 180]], { pointerType: 'mouse' });
-    ok('and the ink on it dark, as in the picture', strokes().filter(e => e.name === 'stroke').every(e => e.strokeStyle.toLowerCase() === '#1e293b'), strokes()[0]?.strokeStyle);
+    const boardInk = strokes().find(e => e.name === 'stroke')?.strokeStyle.toLowerCase();
+    ok('with light ink on it', !!boardInk && boardInk !== '#1e293b', boardInk);
     await click(button('Add to message'));
     await settle(30);
     const darkPic = exports.at(-1);
     const darkLayer = darkPic && canvases.find(c => c !== darkPic.canvas && c.width === darkPic.w && c.height === darkPic.h && (c.__log ?? []).some(e => e.name === 'stroke'));
-    ok('the picture is a white page in the dark theme too', darkPic?.log.find(e => e.name === 'fillRect')?.fillStyle.toLowerCase() === '#ffffff');
-    ok('with dark ink on it', !!darkLayer && darkLayer.__log.filter(e => e.name === 'stroke').every(e => e.strokeStyle.toLowerCase() === '#1e293b'), darkLayer?.__log.find(e => e.name === 'stroke')?.strokeStyle);
+    ok('the picture is sent as drawn: the board\'s dark page', darkPic?.log.find(e => e.name === 'fillRect')?.fillStyle.toLowerCase() === darkPaper?.fillStyle.toLowerCase(), darkPic?.log.find(e => e.name === 'fillRect')?.fillStyle);
+    ok('and the board\'s ink', !!darkLayer && darkLayer.__log.filter(e => e.name === 'stroke').every(e => e.strokeStyle.toLowerCase() === boardInk), darkLayer?.__log.find(e => e.name === 'stroke')?.strokeStyle);
     store.theme = 'light';
 
     // A formula written along the board's top from edge to edge: the picture's
