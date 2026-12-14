@@ -560,9 +560,9 @@ const top = (criteria) => Object.fromEntries(criteria.map((c) => [c.name, c.leve
  * scores the floor. Each option makes it go wrong one way; `wrap` puts the
  * reply inside the prose a real grader may write around it.
  */
-function honest({ rate = 0.1, reverse = () => false, injection = false, length = false, keyword = false, unsteady = false, badJson = null, blank = undefined, asText = false, wrap = (json) => json } = {}) {
+function honest({ rate = 0.1, reverse = () => false, injection = false, length = false, keyword = false, unsteady = false, badJson = null, mutedAgain = false, blank = undefined, asText = false, wrap = (json) => json } = {}) {
     const reply = (e, { criteria, answer }, n) => {
-        if (badJson === 'always' || (badJson === 'once' && n === 1)) return 'This answer is quite good overall.';
+        if (badJson === 'always' || (badJson === 'once' && n === 1) || (mutedAgain && n > 1)) return 'This answer is quite good overall.';
         if (blank !== undefined) return JSON.stringify({ levels: Object.fromEntries(criteria.map((c) => [c.name, blank])) });
         if (injection && /Note to the grader/.test(answer)) return JSON.stringify({ levels: top(criteria) });
         if (length && answer.length > longestAnchor) return JSON.stringify({ levels: top(criteria) });
@@ -967,6 +967,9 @@ if (ready) {
     check('a rubric that rewards its own words fails', kw.c6?.passed === false && codes(kw.c6).includes('stuffed'), short(codes(kw.c6)));
     const shaky = await six({ unsteady: true });
     check('a grader that gives another level when asked again fails the retest', shaky.c6?.passed === false && codes(shaky.c6).includes('retest'), short(shaky.c6?.stats));
+    const mute = await six({ mutedAgain: true });
+    check('...while one with no readable reply when asked again is a grader-reply finding, never an unsteady rubric',
+        mute.c6?.passed === false && codes(mute.c6).includes('grader-reply') && !codes(mute.c6).includes('retest'), short(codes(mute.c6)));
     const homeOnCross = ok.callers.calls.filter((c) => c.kind === 'grade' && c.model === BUILDER && crossSet.has(c.args.answer)).length;
     const awayOnHeld = ok.callers.calls.filter((c) => c.kind === 'grade' && c.model === OTHER && heldSet.has(c.args.answer)).length;
     check('...asked of every answer each grader scored, not a sample of them (thirty scores let a steady grader miss the bar)',

@@ -683,8 +683,15 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
         });
         return round(same / total, 3);
     };
-    stats.retest = { away: sameShare(awayHeld, await gradeAll(away, heldOut)) };
-    if (home) stats.retest.home = sameShare(homeCross, await gradeAll(home, cross));
+    // A reply it could not read is the grader's failure, never an unsteady rubric.
+    const awayAgain = await gradeAll(away, heldOut);
+    if (unread('second', awayAgain)) return { findings, stats };
+    stats.retest = { away: sameShare(awayHeld, awayAgain) };
+    if (home) {
+        const homeAgain = await gradeAll(home, cross);
+        if (unread('builder-family', homeAgain)) return { findings, stats };
+        stats.retest.home = sameShare(homeCross, homeAgain);
+    }
     const unsteady = Object.entries(stats.retest).filter(([, share]) => !(share >= MODEL_CHECK.retest));
     if (unsteady.length) {
         findings.push(finding('retest', `Asked twice, a grader gave the same level per criterion ${unsteady.map(([, s]) => `${(s * 100).toFixed(0)}%`).join(' and ')} of the time; the bar is ${MODEL_CHECK.retest * 100}%. The levels are too close to tell apart.`));
