@@ -405,6 +405,181 @@ check('VISUAL_BRIEF_KINDS is the two kinds the specialist authors',
 check('and BRIEF_KINDS on the client is the same set',
     clientKinds.join(',') === serverKinds.join(','), `${clientKinds.join(',')} vs ${serverKinds.join(',')}`);
 
+/* ── server: words that touch lines (svgLayout.js) ───────────────────────── */
+
+section('a label a line runs through is found, and only then');
+const { layoutProblems } = await import('../server/svgLayout.js');
+const scene = (body) => `<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg"><line x1="180" y1="20" x2="180" y2="220" stroke="#111111" stroke-width="1" stroke-dasharray="4 4"/>${body}</svg>`;
+const label = (x, y, text, extra = '') => `<text x="${x}" y="${y}" font-size="16" font-family="sans-serif" fill="#111111"${extra}>${text}</text>`;
+const touching = layoutProblems(scene(label(170, 120, 'θc = 41.8°')));
+check('a label on the dashed normal is reported, with the line',
+    touching.length === 1 && touching[0].label === 'θc = 41.8°' && /dashed line from \(180, 20\) to \(180, 220\)/.test(touching[0].message), JSON.stringify(touching));
+check('the same label moved clear of it is not', layoutProblems(scene(label(190, 120, 'θc = 41.8°'))).length === 0);
+check('a subscript in the label is one line, not two labels on top of each other',
+    layoutProblems(scene(label(190, 120, 'θ<tspan dy="4">1</tspan><tspan dy="-4"> = 30°</tspan>'))).length === 0);
+const moving = layoutProblems(scene(`<g>${label(170, 120, 'pulse')}<animateTransform attributeName="transform" type="translate" values="0 0;100 0" dur="4s" repeatCount="indefinite"/></g>${label(170, 160, 'still')}`));
+check('a label inside a moving group is left to the clock, while a still one beside it is read',
+    moving.length === 1 && moving[0].label === 'still', JSON.stringify(moving));
+const tinted = layoutProblems(scene(`<rect x="0" y="0" width="360" height="120" fill="#2563eb" fill-opacity="0.18"/>${label(20, 60, 'glass')}${label(170, 200, 'air')}`));
+check('a tint under a label is a fill, not a line (the normal through "air" still counts)',
+    tinted.length === 1 && tinted[0].label === 'air', JSON.stringify(tinted));
+check('a caption box too small for its words is reported',
+    layoutProblems(scene(`<rect x="10" y="200" width="60" height="30" fill="none" stroke="#111111"/>${label(16, 220, 'refracts out')}`)).some(p => /edge of a box/.test(p.message)));
+const fade = (from, to) => `<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;${from};${from + 0.02};${to - 0.02};${to};1" dur="6s" repeatCount="indefinite"/>`;
+const swap = (a, b) => scene(label(20, 60, 'refracts out', ' opacity="0"').replace('</text>', `${fade(a[0], a[1])}</text>`) + label(20, 60, 'total reflection', ' opacity="0"').replace('</text>', `${fade(b[0], b[1])}</text>`));
+check('two captions in one place, one after the other, do not collide', layoutProblems(swap([0, 0.45], [0.5, 0.95])).length === 0);
+const crossfade = layoutProblems(swap([0, 0.55], [0.45, 0.95]));
+check('two captions shown at once in one place do, and say when',
+    crossfade.length === 1 && crossfade[0].kind === 'label' && /from about 2\.\d s to 3\.\d s/.test(crossfade[0].when), JSON.stringify(crossfade));
+
+section('…and a drawing it cannot read costs nothing');
+const plain = (body) => `<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+const far = label(250, 200, 'far away');
+let started = Date.now();
+check('a number after Z is skipped, not read forever',
+    layoutProblems(plain(`<path d="M0 0 L10 10 Z 5" stroke="#111111"/>${far}`)).length === 0 && Date.now() - started < 2000);
+check('a path or point list with a missing number touches no label far from it',
+    layoutProblems(plain(`<path d="M10 10 L 20 20 30" stroke="#111111" fill="none"/>${far}`)).length === 0
+    && layoutProblems(plain(`<polyline points="10,10 20,abc 30,30" stroke="#111111" fill="none"/>${far}`)).length === 0);
+check('an unreadable transform touches no label either',
+    layoutProblems(plain(`<line x1="10" y1="10" x2="30" y2="30" stroke="#111111" transform="scale(abc)"/>${far}`)).length === 0);
+started = Date.now();
+let deep = 'threw';
+try { deep = layoutProblems(plain(`${'<g>'.repeat(20000)}${label(170, 120, 'deep')}${'</g>'.repeat(20000)}`)); } catch { /* reported below */ }
+check('twenty thousand nested groups neither throw nor stall, and are not judged', deep === null && Date.now() - started < 3000, String(deep));
+const curve = layoutProblems(plain(`<path d="M20 200 Q 100 20 180 200" stroke="#111111" fill="none"/>${label(80, 116, 'apex')}`));
+const near = /passes \((\d+), (\d+)\)/.exec(curve[0]?.message || '');
+check('a curve is named where it touches the label, not by its two ends',
+    curve.length === 1 && near && Math.abs(near[1] - 97) < 25 && Math.abs(near[2] - 112) < 15, JSON.stringify(curve));
+const bent = layoutProblems(plain(`<polyline points="20,20 340,20 340,220" stroke="#111111" fill="none"/>${label(330, 120, 'side')}`));
+check('a bent line is named by the piece that touches',
+    bent.length === 1 && /from \(340, 20\) to \(340, 220\)/.test(bent[0].message), JSON.stringify(bent));
+check('an arc with its flags written together is read where it is drawn',
+    layoutProblems(plain(`<path d="M100 100 a50 50 0 01100 0" stroke="#111111" fill="none"/>${label(135, 56, 'top')}`)).length === 1
+    && layoutProblems(plain(`<path d="M100 100 a50 50 0 01100 0" stroke="#111111" fill="none"/>${label(135, 156, 'below')}`)).length === 0);
+const meter = (fill) => plain(`<line x1="40" y1="70" x2="320" y2="70" stroke="#111111" stroke-width="2"/><circle cx="180" cy="70" r="15" fill="${fill}" stroke="#111111"/><text x="180" y="76" font-size="16" text-anchor="middle">A</text>`);
+check('a label on a filled disc painted over its wire (a meter) sits on the disc, not the wire',
+    layoutProblems(meter('#ffffff')).length === 0);
+check('…but an unfilled ring leaves the wire through the label',
+    layoutProblems(meter('none')).length === 1);
+check('a caption on a solid box painted over a guide line is clear of it; under a see-through tint it is not',
+    layoutProblems(plain(`<line x1="20" y1="20" x2="20" y2="220" stroke="#111111"/><rect x="10" y="40" width="120" height="30" fill="#ffffff"/>${label(14, 60, 'on a backing')}`)).length === 0
+    && layoutProblems(plain(`<line x1="20" y1="20" x2="20" y2="220" stroke="#111111"/><rect x="10" y="40" width="120" height="30" fill="#2563eb" fill-opacity="0.2"/>${label(14, 60, 'on a tint')}`)).length === 1);
+check('a solid shape painted BEFORE the line does not hide it',
+    layoutProblems(plain(`<circle cx="180" cy="70" r="15" fill="#ffffff"/><line x1="40" y1="70" x2="320" y2="70" stroke="#111111"/><text x="180" y="76" font-size="16" text-anchor="middle">A</text>`)).length === 1);
+check('a halo drawn under a label (the same words, the same place) is not a second label',
+    layoutProblems(plain(`${label(20, 50, 'hello', ' stroke="#ffffff" stroke-width="3"')}${label(20, 50, 'hello')}`)).length === 0);
+check('a size in em is a share of the size around it',
+    layoutProblems(plain(`<g font-size="10"><line x1="0" y1="45" x2="360" y2="45" stroke="#111111"/><text x="20" y="50" font-size="1.2em">em words</text></g>`)).length === 1);
+check('a size in % is too, not that many units',
+    layoutProblems(plain(`<g font-size="20"><line x1="0" y1="20" x2="360" y2="20" stroke="#111111"/><text x="20" y="60" font-size="80%">small words</text></g>`)).length === 0);
+
+section('a line that moves is followed over the loop');
+// A secant turning about P (170, 244), the shape of a lesson that brings it to
+// the tangent: its lower end runs through the caption at the foot the whole time.
+const turning = (angles, keyTimes = '') => plain(`<g><animateTransform attributeName="transform" type="rotate" values="${angles.map(a => `${a} 170 244`).join(';')}"${keyTimes ? ` keyTimes="${keyTimes}"` : ''} dur="9s" repeatCount="indefinite"/><line x1="0" y1="244" x2="470" y2="244" stroke="#2563eb" stroke-width="2.5"/></g>`)
+    .replace('</svg>', `${label(14, 310, 'as Q → P, slope → 2')}</svg>`).replace('0 0 360 240', '0 0 360 320');
+const secant = layoutProblems(turning([-51.56, -35.75, -35.75], '0;0.7778;1'));
+check('a turning secant that comes to rest through the caption is reported, as a moving line, while it rests',
+    secant.length === 1 && secant[0].label === 'as Q → P, slope → 2' && /moving line/.test(secant[0].message) && /from about 7\.\d s to 9\.0 s/.test(secant[0].when), JSON.stringify(secant));
+check('the same secant turning the other way, clear of the caption, is not',
+    layoutProblems(turning([51.56, 35.75, 35.75], '0;0.7778;1')).length === 0);
+check('one that never stops turning is motion, not a label on a line',
+    layoutProblems(turning([-51.56, -35.75])).length === 0);
+check('a ball that falls past a label and on is not sent back either',
+    layoutProblems(plain(`<circle cx="100" cy="0" r="8" fill="#dc2626" stroke="#111111"><animate attributeName="cy" values="0;240" dur="3s" repeatCount="indefinite"/></circle>${label(90, 120, 'falling')}`)).length === 0);
+// Sweeping from far above to far below, it crosses the caption for a moment only.
+check('a line that only sweeps past a label on its way is not sent back',
+    layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" values="0 -200;0 200" dur="8s" repeatCount="indefinite"/><line x1="0" y1="120" x2="360" y2="120" stroke="#111111"/></g>${label(20, 126, 'passed over')}`)).length === 0);
+// A plot clips its lines to the axes' box; the caption under it is outside the clip.
+const clipped = (clip, body) => plain(`<defs><clipPath id="plot">${clip}</clipPath></defs><g clip-path="url(#plot)">${body}</g>${label(18, 228, 'slope = 2, the derivative')}`);
+const longLine = '<line x1="-5" y1="260" x2="360" y2="20" stroke="#dc2626" stroke-width="2"/>';
+check('a line clipped to the plot does not touch a caption outside the clip',
+    layoutProblems(clipped('<rect x="40" y="20" width="300" height="180"/>', longLine)).length === 0);
+check('…but where the clip still shows it, it does',
+    layoutProblems(clipped('<rect x="0" y="0" width="360" height="240"/>', longLine)).length === 1);
+check('…and a clip it cannot read as a box leaves the line out rather than guess',
+    layoutProblems(clipped('<circle cx="180" cy="110" r="90"/>', longLine)).length === 0);
+// The clip lives in the clipped group's units (moved down 40, so it covers the
+// caption), not in the line's own (moved back up): here the caption is crossed.
+check('a clip is placed in the units of the group it clips, not of the line inside',
+    layoutProblems(plain(`<defs><clipPath id="plot"><rect x="40" y="20" width="300" height="180"/></clipPath></defs><g transform="translate(0 40)"><g clip-path="url(#plot)">${longLine.replace('/>', ' transform="translate(0 -40)"/>')}</g></g>${label(18, 228, 'slope = 2, the derivative')}`)).length === 1);
+check('a line that pauses on a label only for a blink (3% of the loop) is not sent back',
+    layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" values="0 -200;0 0;0 0;0 200" keyTimes="0;0.45;0.48;1" dur="9s" repeatCount="indefinite"/><line x1="0" y1="120" x2="360" y2="120" stroke="#111111"/></g>${label(20, 126, 'paused on')}`)).length === 0);
+const held = layoutProblems(plain(`<line x1="40" y1="200" x2="40" y2="200" stroke="#111111" stroke-width="2"><animate attributeName="x2" values="40;300;300" keyTimes="0;0.3;1" dur="6s" repeatCount="indefinite"/></line>${label(200, 206, 'reached')}`));
+check('a line that grows into a label and holds there is reported, and says when',
+    held.length === 1 && /moving line/.test(held[0].message) && /from about [12]\.\d s to 6\.0 s/.test(held[0].when), JSON.stringify(held));
+check('a line whose ends move but stay clear of the label is not',
+    layoutProblems(plain(`<line x1="40" y1="200" x2="40" y2="200" stroke="#111111"><animate attributeName="x2" values="40;150;150" keyTimes="0;0.3;1" dur="6s" repeatCount="indefinite"/></line>${label(200, 206, 'reached')}`)).length === 0);
+check('a path drawn along a moving route is still left to the clock',
+    layoutProblems(plain(`<path d="M0 120 H360" stroke="#111111"><animateMotion path="M0 0 L0 10" dur="4s" repeatCount="indefinite"/></path>${label(20, 126, 'on its way')}`)).length === 0);
+
+section('…read the way a browser plays it');
+const sweep = (anim) => plain(`<g>${anim}<line x1="0" y1="20" x2="0" y2="220" stroke="#111111"/></g>${label(198, 126, 'swept')}`);
+check('a values list ending in ";" is still one steady sweep, not a hold at its end',
+    layoutProblems(sweep('<animateTransform attributeName="transform" type="translate" values="0 0;200 0;" dur="4s" repeatCount="indefinite"/>')).length === 0);
+check('a "to" with no "from" is not read as standing at its end the whole loop',
+    layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" to="0 200" dur="4s" repeatCount="indefinite"/><line x1="0" y1="20" x2="360" y2="20" stroke="#111111"/></g>${label(20, 226, 'arrived')}`)).length === 0);
+check('a "by" with no start is not read as standing still',
+    layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" by="0 200" dur="4s" repeatCount="indefinite"/><line x1="0" y1="20" x2="360" y2="20" stroke="#111111"/></g>${label(20, 26, 'left behind')}`)).length === 0);
+check('two values of different lengths are not read as a hold',
+    layoutProblems(plain(`<g><animateTransform attributeName="transform" type="translate" values="0;100 0" dur="4s" repeatCount="indefinite"/><line x1="0" y1="20" x2="0" y2="220" stroke="#111111"/></g>${label(0, 126, 'start')}`)).length === 0);
+const fadeIn = layoutProblems(scene(label(170, 120, 'later', ' opacity="0"').replace('</text>', '<animate attributeName="opacity" to="1" dur="8s" fill="freeze"/></text>')));
+check('a label that fades in from its own opacity counts only once it shows',
+    fadeIn.length === 1 && /from about [0-9]\.\d s/.test(fadeIn[0].when) && !/from about 0\.0 s/.test(fadeIn[0].when), JSON.stringify(fadeIn));
+const setLine = layoutProblems(plain(`<line x1="40" y1="200" x2="40" y2="200" stroke="#111111" stroke-width="2"><set attributeName="x2" to="300" begin="2s" fill="freeze"/></line>${label(200, 206, 'reached')}${'<circle cx="10" cy="10" r="2" fill="#111111"><animate attributeName="r" values="2;3" dur="6s" repeatCount="indefinite"/></circle>'}`));
+check('a line a <set> stretches into a label is read where the set puts it',
+    setLine.length === 1 && /from about 2\.\d s/.test(setLine[0].when), JSON.stringify(setLine));
+check('two lines of one text written on top of each other do overlap',
+    layoutProblems(plain('<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" y="102">second line</tspan></text>')).length === 1);
+check('…while two lines a line apart do not',
+    layoutProblems(plain('<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" dy="1.1em">second line</tspan></text>')).length === 0);
+check('a clip that is itself clipped is left out, not guessed',
+    layoutProblems(clipped('<rect x="0" y="0" width="360" height="240" clip-path="url(#none)"/>', longLine).replace('<defs>', '<defs><clipPath id="none"><rect x="0" y="0" width="1" height="1"/></clipPath>')).length === 0
+    && layoutProblems(clipped('<rect x="0" y="0" width="360" height="240"/>', longLine).replace('<clipPath id="plot"', '<clipPath id="plot" clip-path="url(#plot2)"').replace('<defs>', '<defs><clipPath id="plot2"><rect x="0" y="0" width="1" height="1"/></clipPath>')).length === 0);
+check('a clip measured in percent is a share of the frame, not that many units',
+    layoutProblems(clipped('<rect x="0" y="0" width="100%" height="100%"/>', longLine)).length === 1
+    && layoutProblems(clipped('<rect x="10%" y="5%" width="80%" height="75%"/>', longLine)).length === 0);
+check('a gradient fill does not hide the line under a label (its stops may be clear)',
+    layoutProblems(scene(`<defs><linearGradient id="g"><stop offset="0" stop-opacity="0"/></linearGradient></defs>${label(170, 120, 'θc')}<circle cx="180" cy="114" r="40" fill="url(#g)"/>`)).length === 1);
+check('a source that is not a drawing reads as not judged (null), never as "no problems"',
+    layoutProblems('not an svg') === null && layoutProblems('') === null);
+check('a drawing too big to read is not judged either',
+    layoutProblems(plain(`${'<circle cx="5" cy="5" r="1" fill="#111111"/>'.repeat(5100)}`)) === null);
+
+section('…in bounded time');
+started = Date.now();
+const nested = layoutProblems(plain(`${'<g>'.repeat(1500)}${Array.from({ length: 1500 }, (_, i) => `<line x1="${i % 300}" y1="0" x2="${i % 300}" y2="240" stroke="#111111"><animate attributeName="x1" values="${i % 300};${(i % 300) + 5};${(i % 300) + 5}" dur="4s" repeatCount="indefinite"/></line>`).join('')}${Array.from({ length: 100 }, (_, i) => label(10 + (i % 10) * 30, 20 + Math.floor(i / 10) * 20, 'w')).join('')}${'</g>'.repeat(1500)}`));
+const nestedMs = Date.now() - started;
+check('1,500 nested groups with 1,500 moving lines and 100 labels finish within 4 s (judged or not)',
+    nestedMs < 4000 && (nested === null || Array.isArray(nested)), `${nestedMs} ms`);
+started = Date.now();
+const deepJudged = layoutProblems(plain(`${'<g>'.repeat(4000)}<line x1="180" y1="20" x2="180" y2="220" stroke="#111111"><animate attributeName="x1" values="180;200;200" dur="4s" repeatCount="indefinite"/></line>${label(170, 120, 'deep')}${'</g>'.repeat(4000)}`));
+check('4,000 nested groups, under the size cap, are judged within 2 s',
+    Array.isArray(deepJudged) && deepJudged.length === 1 && Date.now() - started < 2000, `${Date.now() - started} ms, ${JSON.stringify(deepJudged)}`);
+
+// A clock that jumps past the budget mid-read: the drawing is not judged.
+const realNow = Date.now;
+let ticks = 0;
+Date.now = () => realNow() + (ticks++ > 2 ? 60000 : 0);
+let overBudget;
+try { overBudget = layoutProblems(scene(label(170, 120, 'θc = 41.8°'))); } finally { Date.now = realNow; }
+check('a drawing not read within its time budget is not judged', overBudget === null, JSON.stringify(overBudget));
+
+section('what a drawing holds');
+const { drawingCensus } = await import('../server/svgLayout.js');
+const twoTexts = plain(`${label(20, 40, 'one')}${label(20, 80, 'two')}`);
+const oneText = plain('<text x="20" y="40" font-size="16" fill="#111111"><tspan x="20" y="40">one</tspan><tspan x="20" y="80">two</tspan></text>');
+check('two labels merged into one text with two lines are still two words',
+    drawingCensus(oneText).words === drawingCensus(twoTexts).words, `${JSON.stringify(drawingCensus(oneText))} vs ${JSON.stringify(drawingCensus(twoTexts))}`);
+check('a label hidden for the whole loop is not a word',
+    drawingCensus(plain(`${label(20, 40, 'one')}${label(20, 80, 'two', ' opacity="0"')}`)).words === 1
+    && drawingCensus(plain(`${label(20, 40, 'one')}${label(20, 80, 'two', ' display="none"')}`)).words === 1);
+check('…but one that shows for part of it is',
+    drawingCensus(plain(`${label(20, 40, 'one')}${label(20, 80, 'two', ' opacity="0"').replace('</text>', '<animate attributeName="opacity" values="0;1;0" dur="4s" repeatCount="indefinite"/></text>')}`)).words === 2);
+started = Date.now();
+check('counting a deeply nested drawing stays fast', drawingCensus(plain(`${'<g>'.repeat(4000)}${'<rect width="1" height="1"/>'.repeat(900)}${'</g>'.repeat(4000)}`)).shapes === 900 && Date.now() - started < 1000, `${Date.now() - started} ms`);
+
 // ai.js opened the scratch database at import; Windows refuses to delete an
 // open file, so close it first and treat a leftover temp dir as cosmetic.
 try { (await import('../server/database.js')).default.close(); } catch { /* already closed */ }

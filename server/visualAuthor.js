@@ -12,6 +12,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
+import { drawingCensus, layoutError, layoutProblems } from './svgLayout.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 import { expandDetailsTags } from '../src/utils/details.ts';
 import { expandTimelineTags } from '../src/utils/timeline.ts';
@@ -176,29 +177,62 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
     const hash = briefHash || visualBriefHash(kind, brief);
     let raw = '';
     let thinkingChars = 0;
+    // The bar counts both passes, so a layout pass never sends it backwards.
+    let drawnBefore = 0;
     const answered = {};
-    try {
-        // `readerNote` is a person's words about the previous drawing of this
-        // brief (the "Fix this" path); `error` is a renderer's. They take
-        // different prompts, and the note wins when both are present.
-        const { system, user } = visualAuthorPrompt(kind, brief, { error, previousSpec, readerNote, theme });
+    const save = (spec) => db.prepare(`
+        INSERT INTO visual_builds (brief_hash, kind, brief, spec, model)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(brief_hash) DO UPDATE SET
+            spec = excluded.spec, model = excluded.model, created_at = CURRENT_TIMESTAMP
+    `).run(hash, kind, String(brief).trim(), spec, answered.model || getAISettings().model);
+    const draw = async (prompt) => {
+        raw = '';
+        const { system, user } = visualAuthorPrompt(kind, brief, prompt);
         for await (const part of streamResponse(user, system, [], { signal, temperature: 0.3, think: true, job: 'courses', answered, callId: 'visual.author' })) {
             if (part && part.type === 'content' && part.content) {
                 raw += part.content;
-                emit({ progress: raw.length });
+                emit({ progress: drawnBefore + raw.length });
             } else if (part && part.type === 'thinking' && part.content) {
                 thinkingChars += part.content.length;
                 emit({ thinking: thinkingChars });
             }
         }
-        if (signal?.aborted) return { cancelled: true };
-        const spec = finalizeAuthoredSpec(kind, raw);
-        db.prepare(`
-            INSERT INTO visual_builds (brief_hash, kind, brief, spec, model)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(brief_hash) DO UPDATE SET
-                spec = excluded.spec, model = excluded.model, created_at = CURRENT_TIMESTAMP
-        `).run(hash, kind, String(brief).trim(), spec, answered.model || getAISettings().model);
+        return signal?.aborted ? null : finalizeAuthoredSpec(kind, raw);
+    };
+    try {
+        // `readerNote` is a person's words about the previous drawing of this
+        // brief (the "Fix this" path); `error` is a renderer's. They take
+        // different prompts, and the note wins when both are present.
+        let spec = await draw({ error, previousSpec, readerNote, theme });
+        if (spec === null) return { cancelled: true };
+        save(spec);
+        // Words that collide with lines render without an error, so the
+        // drawing goes back once with where they collide, the way a reader's
+        // "Fix this" note does (server/svgLayout.js). The redraw is kept only
+        // if it collides less AND keeps its words and nearly all its shapes:
+        // deleting the label that collides is not a fix. A failed or cancelled
+        // redraw keeps the first drawing, which is already saved and is what
+        // a cancelled caller finds in the cache.
+        // A drawing the check could not judge (null) is never sent back, and a
+        // redraw it could not judge is not shown to be better, so it is not kept.
+        const problems = kind === 'animation' ? (layoutProblems(spec) ?? []) : [];
+        if (problems.length) {
+            drawnBefore += raw.length;
+            try {
+                const redrawn = await draw({ readerNote: layoutError(problems), previousSpec: spec, theme });
+                const left = redrawn === null ? null : layoutProblems(redrawn);
+                const before = drawingCensus(spec);
+                const after = left === null ? null : drawingCensus(redrawn);
+                if (before && after && left.length < problems.length
+                    && after.words >= before.words && after.shapes >= Math.ceil(before.shapes * 0.8)) {
+                    save(redrawn);
+                    spec = redrawn;
+                }
+            } catch (err) {
+                if (!signal?.aborted) console.warn(`Visual author: the layout pass failed, keeping the first drawing: ${err.message}`);
+            }
+        }
         return { spec, briefHash: hash, kind };
     } catch (err) {
         if (signal?.aborted) return { cancelled: true };
