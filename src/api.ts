@@ -334,6 +334,9 @@ export interface ConnectionsResponse {
     activeId: number | null;
     connections: SavedConnection[];
     kinds?: Record<ConnectionKind, ConnectionKindRules>;
+    /** The server sets the model itself and refuses a connection
+     *  (server/extension.js `modelFixed`): nothing is offered to connect. */
+    modelFixed?: boolean;
 }
 
 /** What one kind fixes (server/aiConnections.js `CONNECTION_KINDS`). */
