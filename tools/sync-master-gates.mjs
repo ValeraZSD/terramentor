@@ -586,12 +586,23 @@ console.log('--- hostile requests ---');
         [answers.map(a => [a.s, a.reason]), w.master.one('SELECT COUNT(*) AS n FROM nodes').n],
         [[['refused', 'unknown_table'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value'],
             ['refused', 'unknown_column'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value']], 0]);
-    // No column holds 2 MB (text stops at 200,000 characters), so a line that
-    // large is judged on its own and refused for its column, never refused whole.
+    // A single line over the byte limit is judged on its own, never refused
+    // whole: a lesson text may hold 4,000,000 characters, so a valid one that
+    // large is written, and a title that large is refused for its column.
     const { X: held } = course(w.master, 'Held here');
+    const L = w.sim.rng.uuid();
+    w.master.stamp(() => w.master.run("INSERT INTO lessons (uuid, node_id, part_index, content, created_at) VALUES (?, ?, 0, 'short', ?)",
+        L, idOf(w.master, 'nodes', held), w.master.iso()));
     const later = { now: w.sim.now + MIN };
-    const alone = masterPush(w.master.db, { ...base, lines: [{ t: 'nodes', k: held, g: 'row', at: S.isoOf(later.now), v: { title: 'x'.repeat(MAX_PUSH_BYTES + 10) } }] }, later).answers;
-    check('...one line over the byte limit goes alone: judged on its own, refused for its column',
+    const huge = 'x'.repeat(MAX_PUSH_BYTES + 10);
+    const one = (line) => masterPush(w.master.db, { ...base, lines: [{ g: 'row', at: S.isoOf(later.now), ...line }] }, later).answers;
+    const taken = one({ t: 'lessons', k: L, v: { content: huge } });
+    // 'merged', not 'accepted': the master held an older version of the row.
+    check('...one valid line over the byte limit goes alone, wins and is written',
+        [taken?.length, taken?.[0]?.s, taken?.[0]?.lost, w.master.one('SELECT length(content) AS n FROM lessons WHERE uuid = ?', L)?.n],
+        [1, 'merged', false, huge.length]);
+    const alone = one({ t: 'nodes', k: held, v: { title: huge } });
+    check('...and one over its column\'s limit is refused for that column',
         [alone?.length, alone?.[0]?.s, alone?.[0]?.reason, alone?.[0]?.column], [1, 'refused', 'bad_value', 'title']);
     w.close();
 }
