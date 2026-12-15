@@ -537,6 +537,14 @@ console.log('\n--- a right claim lifts the estimate a little, and never the gate
     const rearmed = await call('record_claim', { topic: String(held), correct: true, attempt_id: 'held-after-quiz' });
     ok('…until the app records an answer of its own there', effectOf(rearmed) === 'raised' && scoreOf(held) > afterOwn,
         `${afterOwn} → ${scoreOf(held)} (${effectOf(rearmed)})`);
+    // With sync an older answer can arrive from another computer after the
+    // claim, taking a higher row number: it is no NEW answer, so the claim
+    // stays held. The mark is the newest answer by its time, not by row number.
+    const lowered2 = await call('record_claim', { topic: String(held), correct: false, attempt_id: 'held-w-synced' });
+    db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total, created_at) VALUES (?, 'quiz', 3, 4, '2020-01-01 00:00:00')").run(held);
+    const afterArrived = await call('record_claim', { topic: String(held), correct: true, attempt_id: 'held-r-synced' });
+    ok('…and an older answer arriving from another computer does not count as a new one',
+        effectOf(lowered2) === 'lowered' && effectOf(afterArrived) === 'held', `${effectOf(lowered2)} then ${effectOf(afterArrived)}`);
 
     // A head start at the cap: claims and seeds combine by MAX, so nothing to add.
     const headStart = addNode('Superposition', section, { position: 14 });

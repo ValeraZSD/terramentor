@@ -2394,8 +2394,8 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
-// `evidence_mark`: the newest mastery_evidence id on the topic when the claim
-// arrived. A wrong claim lowers a topic once per mark (server/claims.js).
+// `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
+// when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
 
 // Answers that are NOT evidence (server/lessonPrompts.js), each in a table of

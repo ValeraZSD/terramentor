@@ -21,8 +21,8 @@
 //     seed stands: a seed is withdrawn only by answers the app itself received.
 //   - ONCE per piece of the app's own evidence. After a wrong claim has
 //     lowered a topic, further wrong claims leave it alone until the app
-//     records an answer of its own there (`evidence_mark`, the newest
-//     `mastery_evidence` id the claim saw). An agent reads course text it did
+//     records an answer of its own there (`evidence_mark`, the id of the
+//     newest `mastery_evidence` row by its time when the claim came). An agent reads course text it did
 //     not write, so a prompt in a lesson must not be able to grind a topic's
 //     estimate to the floor with a loop of calls.
 //   - Nothing else moves: not `total_attempts` (a claim is not progress, the
@@ -98,7 +98,10 @@ export function recordClaim({ nodeId, correct, questionType = null, attemptId = 
         // nothing to lower there.
         if (correct) getNodeMastery(nodeId);
         const row = stmt('SELECT mastery_score, transferred_prior, placement_prior FROM node_mastery WHERE node_id = ?').get(nodeId);
-        const mark = stmt('SELECT COALESCE(MAX(id), 0) AS m FROM mastery_evidence WHERE node_id = ?').get(nodeId).m;
+        // The app's newest answer there by its time, not by row number: with sync, an
+        // older answer from another computer arrives with a higher number, and is no new answer.
+        const mark = stmt(`SELECT id FROM mastery_evidence WHERE node_id = ?
+            ORDER BY created_at DESC, id DESC LIMIT 1`).pluck().get(nodeId) ?? 0;
         const before = row ? Number(row.mastery_score) || 0 : null;
         let after = before;
         // What the claim did to the estimate, for the agent's reply.
