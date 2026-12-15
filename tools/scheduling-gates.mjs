@@ -27,6 +27,18 @@ const {
     readStudyDays, DEFAULT_STUDY_DAYS,
 } = await import('../server/scheduling.js');
 const { refreshTopicDates } = await import('../server/topicDates.js');
+// The first pace of the process is read inside a transaction that rolls back.
+// What pace watches must survive it: the "worked out once" checks below fail
+// if it does not.
+{
+    const scheduling = await import('../server/scheduling.js');
+    try {
+        db.transaction(() => {
+            scheduling.calculatePace(1);
+            throw new Error('roll back');
+        })();
+    } catch { /* rolled back on purpose */ }
+}
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -616,6 +628,48 @@ check('after a rolled-back write, pace is the one from before it', afterRollback
     const afterOther = paceOn(memoId);
     check('after another connection closes a topic, pace reads it', afterOther.completedLeaves === afterRollback.completedLeaves + 1
         && afterOther.actualProgress === actualOf(memoId), `${afterOther.completedLeaves}`);
+}
+
+// Every kind of write to what pace reads makes it worked out again; a setting
+// it does not read does not.
+{
+    const spare = Number(db.prepare("INSERT INTO projects (name) VALUES ('spare')").run().lastInsertRowid);
+    const spareNode = mkIn(spare, 'Spare topic', null, 0);
+    let node = 0, card = 0, quiz = 0;
+    const writes = {
+        'a course added': () => db.prepare("INSERT INTO projects (name) VALUES ('added')").run(),
+        'a course renamed': () => db.prepare("UPDATE projects SET name = 'spare 2' WHERE id = ?").run(spare),
+        'a course deleted': () => db.prepare("DELETE FROM projects WHERE name = 'added'").run(),
+        'a topic added': () => { node = mkIn(spare, 'Added topic', null, 1); },
+        'a topic edited': () => db.prepare("UPDATE nodes SET description = 'text' WHERE id = ?").run(node),
+        'a topic deleted': () => db.prepare('DELETE FROM nodes WHERE id = ?').run(node),
+        'a card added': () => { card = Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'q', 'a')").run(spareNode).lastInsertRowid); },
+        'a card reviewed': () => db.prepare('UPDATE flashcards SET review_count = 1 WHERE id = ?').run(card),
+        'a card deleted': () => db.prepare('DELETE FROM flashcards WHERE id = ?').run(card),
+        'a question bank added': () => { quiz = Number(db.prepare("INSERT INTO quizzes (node_id, title, questions) VALUES (?, 'Bank', '[]')").run(spareNode).lastInsertRowid); },
+        'a question bank edited': () => db.prepare("UPDATE quizzes SET title = 'Bank 2' WHERE id = ?").run(quiz),
+        'a question bank deleted': () => db.prepare('DELETE FROM quizzes WHERE id = ?').run(quiz),
+        'a head start written': () => db.prepare('INSERT INTO node_mastery (node_id, placement_prior) VALUES (?, 0.8)').run(spareNode),
+        'a head start changed': () => db.prepare('UPDATE node_mastery SET placement_prior = 0.5 WHERE node_id = ?').run(spareNode),
+        'a head start removed': () => db.prepare('DELETE FROM node_mastery WHERE node_id = ?').run(spareNode),
+        'a teaches switch set': () => db.prepare("INSERT INTO settings (key, value) VALUES ('teach_topics_spare', '1')").run(),
+        'a teaches switch changed': () => db.prepare("UPDATE settings SET value = '0' WHERE key = 'teach_topics_spare'").run(),
+        'a teaches switch removed': () => db.prepare("DELETE FROM settings WHERE key = 'teach_topics_spare'").run(),
+    };
+    const missed = [];
+    for (const [what, write] of Object.entries(writes)) {
+        paceOn(memoId);
+        counted = computed();
+        write();
+        paceOn(memoId);
+        if (computed() !== counted + 1) missed.push(what);
+    }
+    check('after every kind of write to what pace reads, it is worked out again', missed.length === 0, missed.join(', '));
+    paceOn(memoId);
+    counted = computed();
+    db.prepare("INSERT INTO settings (key, value) VALUES ('pace_gate_unrelated', '1')").run();
+    paceOn(memoId);
+    check('…and a setting it does not read leaves it kept', computed() === counted, `${computed() - counted}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);

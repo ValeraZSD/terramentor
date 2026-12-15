@@ -815,7 +815,31 @@ function layOpenFromToday(projectId, deadline, studyDays) {
 const paceMemo = new Map();
 let paceComputed = 0;
 let paceInputsVersion = 0;
-let paceInputsWatched = false;
+
+// Every table `workOutPace` reads, through the topic dates, progress and the
+// course's shape: a write to any row moves the version. The settings it reads
+// are each course's "teaches" switch. TEMP triggers: this connection only.
+// Made at load, as topicDates.js does: made by a first call inside a
+// transaction, a rollback would take them away.
+db.function('pace_inputs_changed', { deterministic: false }, () => {
+    paceInputsVersion += 1;
+    return null;
+});
+{
+    const tables = ['projects', 'nodes', 'flashcards', 'quizzes', 'node_mastery'];
+    const teach = (row) => `${row}.key LIKE '${TEACH_PREFIX}%'`;
+    db.exec([
+        ...tables.flatMap(t => ['INSERT', 'UPDATE', 'DELETE'].map(op =>
+            `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_${t}_${op.toLowerCase()} AFTER ${op} ON ${t}
+             BEGIN SELECT pace_inputs_changed(); END;`)),
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_insert AFTER INSERT ON settings WHEN ${teach('NEW')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_update AFTER UPDATE ON settings WHEN ${teach('NEW')} OR ${teach('OLD')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_delete AFTER DELETE ON settings WHEN ${teach('OLD')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+    ].join('\n'));
+}
 
 /**
  * Pace / drift of a project: expected vs actual progress.
@@ -831,47 +855,21 @@ let paceInputsWatched = false;
  * @returns {{ hasSchedule, onTrack, expectedProgress, actualProgress, daysBehind, studyDaysBehind, paceStatus, message }}
  */
 export function calculatePace(projectId, { today: todayStr = today(), timeZone = learnerTimeZone() } = {}) {
-    watchPaceInputs();
     // `data_version` moves when another connection to the library commits.
     const key = `${todayStr}|${timeZone}|${paceInputsVersion}|${db.pragma('data_version', { simple: true })}`;
-    const kept = paceMemo.get(projectId);
+    const kept = paceMemo.get(Number(projectId));
     if (kept?.key === key) return { ...kept.pace };
     const pace = workOutPace(projectId, todayStr, timeZone);
     paceComputed += 1;
     // A pace read inside a transaction may see writes it then rolls back,
     // and the rollback moves no version back.
-    if (!db.inTransaction) paceMemo.set(projectId, { key, pace });
+    if (!db.inTransaction) paceMemo.set(Number(projectId), { key, pace });
     return { ...pace };
 }
 
 /** How many times pace has been worked out rather than reused, for the gates. */
 export function paceComputations() {
     return paceComputed;
-}
-
-// Every table `workOutPace` reads, through the topic dates, progress and the
-// course's shape: a write to any row moves the version. The settings it reads
-// are each course's "teaches" switch. TEMP triggers: this connection only.
-function watchPaceInputs() {
-    if (paceInputsWatched) return;
-    paceInputsWatched = true;
-    db.function('pace_inputs_changed', { deterministic: false }, () => {
-        paceInputsVersion += 1;
-        return null;
-    });
-    const tables = ['projects', 'nodes', 'flashcards', 'quizzes', 'node_mastery'];
-    const teach = (row) => `${row}.key LIKE '${TEACH_PREFIX}%'`;
-    db.exec([
-        ...tables.flatMap(t => ['INSERT', 'UPDATE', 'DELETE'].map(op =>
-            `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_${t}_${op.toLowerCase()} AFTER ${op} ON ${t}
-             BEGIN SELECT pace_inputs_changed(); END;`)),
-        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_insert AFTER INSERT ON settings WHEN ${teach('NEW')}
-         BEGIN SELECT pace_inputs_changed(); END;`,
-        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_update AFTER UPDATE ON settings WHEN ${teach('NEW')} OR ${teach('OLD')}
-         BEGIN SELECT pace_inputs_changed(); END;`,
-        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_delete AFTER DELETE ON settings WHEN ${teach('OLD')}
-         BEGIN SELECT pace_inputs_changed(); END;`,
-    ].join('\n'));
 }
 
 function workOutPace(projectId, todayStr, timeZone) {
