@@ -141,6 +141,27 @@ REPLACE on a travelling table is refused by the guard, since its delete fires no
 trigger. `enableSync()` is the switch; no setting or screen calls it in this
 build. Guard: `node tools/sync-change-gates.mjs`.
 
+**Rows on the wire (protocol 1).** `server/syncWire.js` turns a row of a
+travelling table into `{ t, k, v }` and back: `t` the table, `k` its uuid (a
+setting's key), `v` every column `WIRE` declares. No row number travels. Pointers,
+in a column or inside JSON and text (a course's planned dates keyed by topic, a
+lesson part's sources, evidence metadata, attempt subjects, flag refs), become the
+uuid of the row they name, and back into this library's number on arrival; a
+place mark (`from`/`through`, `evidence_mark`) names the newest row at or before
+it. Pointers at the lesson stream's cache (`feed_items`) are left out and counted.
+Columns that are this computer's own state (declared `local`) stay home.
+Chats, assistant edits and item reports are not in protocol 1 (`LATER_TABLES`).
+A whole library goes parents first (`WIRE_TABLES` order, topics by depth; a
+course's JSON that names topics follows at the end, `LATE_COLUMNS`). On arrival
+each row is checked column by column and refused with a reason from `REASONS`
+(`unknown_table`, `unknown_column`, `bad_value`, `parent_missing`, `gone`,
+`too_far_ahead`, `over_plan`, `update_needed`) and the column; `applyRows` writes
+the rest inside `quietly()`, so a sync's writes leave no change-list line. The
+declaration's digest is recorded per protocol (`DECLARATION_DIGESTS`); a build
+serves its protocol and the one before (`checkProtocol`). Nothing sends rows yet.
+Guard: `node tools/sync-wire-gates.mjs` (`--library <file>` also runs a read-only
+copy of a real library through it inside a 256 MB heap).
+
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
 Two mirrors must agree: `LEAF_NODE` / `OPEN_LEAF` in `server/today.js` and `isLeafNode` /
