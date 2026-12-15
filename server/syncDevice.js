@@ -1,0 +1,426 @@
+// server/syncDevice.js — a desktop's side of one sync round with its master
+// (server/syncMaster.js; the messages are in server/syncProtocol.js).
+//
+//   1. hello: the protocol, the declaration's digest, this computer's clock
+//      and the newest (number, change uuid) pair the master told it. A master
+//      that lacks the pair was restored from a backup: this copy then sends
+//      its whole library again for a compare and pulls from the start.
+//   2. push: every line of the change list, parents first and gravestones
+//      last, in requests of at most 500 lines or 2 MB. An answer clears a line
+//      only if the line still holds the time that was sent: an edit made while
+//      the round ran keeps its line for the next round. A line the master
+//      refused, or whose version lost to a later edit elsewhere, is never left
+//      quietly different: this copy takes the master's row and keeps its own
+//      version in `sync_kept` ("kept on this computer"). A refusal about the
+//      request rather than the row (`update_needed`, `over_plan`) keeps the
+//      line, to go again.
+//   3. pull: every row whose newest number is past the last one seen, page by
+//      page into `sync_inbox`, which outlives a round cut short; then the
+//      inbox is written in one transaction, parents first, again and again
+//      while rows still wait for a row later in the inbox. A column whose
+//      group has a line waiting here is not written: that edit goes up first
+//      and is judged. A row that cannot be written yet (its topic deleted
+//      here and not yet sent) stays in the inbox for the next round.
+//
+// The desktop never decides a conflict; the master does, and this copy takes
+// the result. Rows it writes are written inside `quietly()`, so they leave no
+// line. `sync_rows` keeps the number each row had when this copy last took it
+// from the master: the base of the next edit.
+//
+// `master` is anything with `hello`, `push` and `pull` taking a request and
+// returning (or resolving to) the answer: the master's functions in one
+// process, or a client for the site in P5.
+//
+// No database import: the gates and a server both hand in their connection.
+
+import { GONE_LINE, NEW_LINE } from './syncTables.js';
+import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { deviceId, quietly, syncIsOn } from './syncChanges.js';
+import {
+    DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, wireContext, writeRow,
+} from './syncWire.js';
+import {
+    CLOCK_WARN_MS, HELD_REASONS, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
+} from './syncProtocol.js';
+
+const INBOX_SQL = `
+  CREATE TABLE IF NOT EXISTS sync_inbox (
+    tbl TEXT NOT NULL,
+    row_key TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    body TEXT,
+    PRIMARY KEY (tbl, row_key)
+  ) WITHOUT ROWID;
+`;
+
+const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
+const tableOrder = (t) => WIRE_TABLES.indexOf(t);
+const keyOf = (t, k) => `${t}\u0000${k}`;
+const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c)).map(c => [c, v[c]]));
+const omit = (v, cols) => Object.fromEntries(Object.entries(v).filter(([c]) => !cols.includes(c)));
+
+const metaOf = (db, name) => cached(db,'SELECT value FROM sync_meta WHERE name = ?').pluck().get(name) ?? null;
+const setMeta = (db, name, value) => cached(db,
+    'INSERT INTO sync_meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value').run(name, value);
+
+function ensureRoundTables(db) {
+    db.exec(INBOX_SQL);
+    ensureKept(db);
+}
+
+/** The newest (number, change) pair the master told this copy, or null. */
+function knownPair(db) {
+    try { return JSON.parse(metaOf(db, 'known') ?? 'null'); } catch { return null; }
+}
+const setKnown = (db, head) => { if (head && Number.isSafeInteger(head.seq)) setMeta(db, 'known', JSON.stringify({ seq: head.seq, change: head.change })); };
+
+// ---- the whole library as lines --------------------------------------------------------
+
+/**
+ * One `new` line for every travelling row, so the next push sends the whole
+ * library: the first connection of a library only this computer holds, and
+ * the compare after a restored master. A row's other lines fold into it, at
+ * the latest of their times; gravestones stay. Bases are cleared: nothing
+ * here is known to be on the master.
+ */
+export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
+    if (!syncIsOn(db)) throw new Error('sync is off for this library');
+    const ctx = wireContext(db);
+    db.transaction(() => {
+        const put = cached(db,`INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at) VALUES (?, ?, '${NEW_LINE}', NULL, ?)
+            ON CONFLICT (tbl, row_key, grp) DO UPDATE SET base = NULL`);
+        for (const t of WIRE_TABLES) {
+            const keys = t === 'settings'
+                ? cached(db,'SELECT key FROM settings').pluck().all().filter(k => encodeByKey(ctx, 'settings', k))
+                : cached(db,`SELECT uuid FROM "${t}" WHERE uuid IS NOT NULL`).pluck().all();
+            for (const k of keys) put.run(t, k, at);
+        }
+        cached(db,`UPDATE sync_changes SET changed_at = (SELECT MAX(c.changed_at) FROM sync_changes c
+                WHERE c.tbl = sync_changes.tbl AND c.row_key = sync_changes.row_key AND c.grp <> '${GONE_LINE}')
+            WHERE grp = '${NEW_LINE}' AND tbl IN (${WIRE_LIST})`).run();
+        cached(db,`DELETE FROM sync_changes WHERE grp NOT IN ('${NEW_LINE}', '${GONE_LINE}') AND tbl IN (${WIRE_LIST})`).run();
+        cached(db,`UPDATE sync_changes SET base = NULL WHERE tbl IN (${WIRE_LIST})`).run();
+    })();
+}
+
+/** After a restored master: forget its old numbers, send everything, pull from the start. */
+function startOver(db, now) {
+    ensureRoundTables(db);
+    db.transaction(() => {
+        cached(db,'DELETE FROM sync_rows').run();
+        cached(db,'DELETE FROM sync_inbox').run();
+        setMeta(db, 'pulled', '0');
+        cached(db,"DELETE FROM sync_meta WHERE name = 'known'").run();
+    })();
+    queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
+}
+
+// ---- push --------------------------------------------------------------------------------
+
+/**
+ * The lines to send, in an order the master can write: tables in wire order,
+ * topics parents first; then a new row's columns that name rows of a later
+ * table (`LATE_COLUMNS`), and any line carrying them; gravestones last,
+ * children before parents. Each entry: `wire` (what is sent) and `local`
+ * (the line it clears, null for a late follow-up). A line whose row is no
+ * longer here (taken by a delete applied from the master) is dropped.
+ */
+function collectLines(ctx) {
+    const db = ctx.db;
+    const lines = cached(db,`SELECT tbl, row_key, grp, base, changed_at FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).all();
+    const early = [], late = [], gone = [];
+    let depth = null;
+    const depthOf = (k) => {
+        depth ??= new Map(cached(db,`WITH RECURSIVE d(id, n) AS (
+                SELECT id, 0 FROM nodes /* with deleted */ WHERE parent_id IS NULL
+                UNION SELECT c.id, d.n + 1 FROM nodes /* with deleted */ c JOIN d ON c.parent_id = d.id WHERE d.n < 10000)
+            SELECT nodes.uuid AS u, MIN(d.n) AS n FROM d JOIN nodes /* with deleted */ ON nodes.id = d.id GROUP BY d.id`).all().map(r => [r.u, r.n]));
+        return depth.get(k) ?? 0;
+    };
+    for (const l of lines) {
+        const local = { tbl: l.tbl, row_key: l.row_key, grp: l.grp, changed_at: l.changed_at };
+        const head = { t: l.tbl, k: l.row_key, g: l.grp, base: l.base, at: l.changed_at };
+        if (l.grp === GONE_LINE) { gone.push({ wire: head, local }); continue; }
+        const w = encodeByKey(ctx, l.tbl, l.row_key);
+        if (!w) {
+            cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ?').run(l.tbl, l.row_key, l.grp);
+            continue;
+        }
+        const lateCols = LATE_COLUMNS[l.tbl] || [];
+        if (l.grp === NEW_LINE) {
+            early.push({ wire: { ...head, v: omit(w.v, lateCols) }, local });
+            if (lateCols.length) {
+                const g = columnGroup(l.tbl, lateCols[0]) ?? 'row';
+                late.push({ wire: { t: l.tbl, k: l.row_key, g, base: l.base, at: l.changed_at, v: pick(w.v, lateCols) }, local: null });
+            }
+        } else {
+            const cols = groupColumns(l.tbl, l.grp);
+            const entry = { wire: { ...head, v: pick(w.v, cols) }, local };
+            (cols.some(c => lateCols.includes(c)) ? late : early).push(entry);
+        }
+    }
+    const order = (a, b) => tableOrder(a.wire.t) - tableOrder(b.wire.t)
+        || (a.wire.t === 'nodes' ? depthOf(a.wire.k) - depthOf(b.wire.k) : 0)
+        || a.wire.k.localeCompare(b.wire.k) || a.wire.g.localeCompare(b.wire.g);
+    early.sort(order);
+    late.sort(order);
+    gone.sort((a, b) => -order(a, b));
+    return [...early, ...late, ...gone];
+}
+
+/** Requests of at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single line goes alone. */
+function batches(entries) {
+    const out = [];
+    let cur = [], bytes = 0;
+    for (const e of entries) {
+        const size = JSON.stringify(e.wire).length;
+        if (cur.length && (cur.length >= MAX_PUSH_LINES || bytes + size > MAX_PUSH_BYTES)) { out.push(cur); cur = []; bytes = 0; }
+        cur.push(e);
+        bytes += size;
+    }
+    if (cur.length) out.push(cur);
+    return out;
+}
+
+const stillSent = (db, local) => !!cached(db,'SELECT 1 FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ? AND changed_at = ?')
+    .get(local.tbl, local.row_key, local.grp, local.changed_at);
+const clearLine = (db, local) => cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ? AND changed_at = ?')
+    .run(local.tbl, local.row_key, local.grp, local.changed_at);
+
+/** Put the master's word on a row in the inbox, unless a newer one is there. `v` null: the row is not there. */
+function toInbox(db, t, k, seq, v) {
+    cached(db,`INSERT INTO sync_inbox (tbl, row_key, seq, body) VALUES (?, ?, ?, ?)
+        ON CONFLICT (tbl, row_key) DO UPDATE SET seq = excluded.seq, body = excluded.body WHERE excluded.seq >= sync_inbox.seq`)
+        .run(t, k, seq ?? 0, v == null ? null : JSON.stringify(v));
+}
+
+/** Take one push's answers: clear what went, keep what lost, queue the master's rows. */
+function takeAnswers(db, batch, res, tally, now) {
+    if (!Array.isArray(res?.answers) || res.answers.length !== batch.length) throw new Error('the master answered a push with the wrong number of answers');
+    const own = deviceId(db);
+    quietly(db, () => {
+        batch.forEach(({ wire, local }, i) => {
+            const a = res.answers[i] || {};
+            const same = local ? stillSent(db, local) : true;
+            if (a.s === 'accepted') {
+                tally.accepted++;
+                if (local && same) clearLine(db, local);
+                return;
+            }
+            if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
+            if (a.s === 'merged') tally.merged++; else tally.refused++;
+            if (!same) return;
+            if (local) clearLine(db, local);
+            const lost = a.s === 'refused' || a.lost;
+            if (lost && wire.v) {
+                keepVersion(db, {
+                    table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
+                    detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: wire.v,
+                });
+            }
+            if (a.row || a.gone) toInbox(db, wire.t, wire.k, a.seq, a.gone ? null : a.row);
+        });
+    });
+    setKnown(db, res.head);
+}
+
+// ---- pull ----------------------------------------------------------------------------------
+
+function storePage(db, page) {
+    db.transaction(() => {
+        for (const r of page.rows) toInbox(db, r.t, r.k, r.s, r.gone ? null : r.v);
+        setMeta(db, 'pulled', String(page.through));
+        setKnown(db, page.head);
+    })();
+}
+
+/** Groups of each row with a line waiting here. */
+function waitingLines(db) {
+    const m = new Map();
+    for (const l of cached(db,`SELECT tbl, row_key, grp FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).all()) {
+        const key = keyOf(l.tbl, l.row_key);
+        if (!m.has(key)) m.set(key, new Set());
+        m.get(key).add(l.grp);
+    }
+    return m;
+}
+
+const revOf = (db, t, k) => cached(db,'SELECT rev FROM sync_rows WHERE tbl = ? AND row_key = ?').pluck().get(t, k) ?? null;
+const setRev = (db, t, k, rev) => cached(db,
+    'INSERT INTO sync_rows (tbl, row_key, rev) VALUES (?, ?, ?) ON CONFLICT (tbl, row_key) DO UPDATE SET rev = excluded.rev').run(t, k, rev);
+const present = (db, t, k) => !!(t === 'settings'
+    ? cached(db,'SELECT 1 FROM settings WHERE key = ?').get(k)
+    : cached(db,`SELECT 1 FROM "${t}" WHERE uuid = ?`).get(k));
+
+function removeHere(db, t, k) {
+    if (t === 'settings') { cached(db,'DELETE FROM settings WHERE key = ?').run(k); return; }
+    cached(db,`DELETE FROM "${t}" WHERE uuid = ?`).run(k);
+    if (t === 'projects') for (const p of PROJECT_SETTING_PREFIXES) cached(db,'DELETE FROM settings WHERE key = ?').run(p + k);
+}
+
+/**
+ * Write the inbox, in one transaction that records nothing. Returns the rows
+ * written and the rows still waiting. `fault` is for the simulator: called
+ * before the transaction commits.
+ */
+function applyInbox(ctx, now, fault) {
+    const db = ctx.db;
+    const own = deviceId(db);
+    let applied = 0;
+    quietly(db, () => {
+        const entries = cached(db,'SELECT tbl, row_key, seq, body FROM sync_inbox').all()
+            .filter(e => WIRE[e.tbl])
+            .map(e => ({ ...e, v: e.body == null ? null : JSON.parse(e.body), done: false, lateDone: false }));
+        const ups = entries.filter(e => e.v).sort((a, b) => tableOrder(a.tbl) - tableOrder(b.tbl) || a.seq - b.seq);
+        const gones = entries.filter(e => !e.v).sort((a, b) => tableOrder(b.tbl) - tableOrder(a.tbl) || a.seq - b.seq);
+        let waiting = waitingLines(db);
+
+        const upsert = (e) => {
+            const rev = revOf(db, e.tbl, e.row_key);
+            if (rev != null && rev > e.seq) return true;
+            const groups = waiting.get(keyOf(e.tbl, e.row_key));
+            if (groups?.has(NEW_LINE) || groups?.has(GONE_LINE)) return true;
+            const v = groups?.size
+                ? Object.fromEntries(Object.entries(e.v).filter(([c]) => {
+                    const g = columnGroup(e.tbl, c);
+                    return g != null && !groups.has(g);
+                }))
+                : e.v;
+            let r = readRow(ctx, { t: e.tbl, k: e.row_key, v });
+            let partial = false;
+            if (!r.ok && (LATE_COLUMNS[e.tbl] || []).includes(r.column) && !e.lateDone) {
+                r = readRow(ctx, { t: e.tbl, k: e.row_key, v: omit(v, LATE_COLUMNS[e.tbl]) });
+                partial = true;
+            }
+            if (!r.ok) return false;
+            try {
+                db.transaction(() => writeRow(ctx, r))();
+            } catch (err) {
+                if (isRowFault(err)) return false;
+                throw err;
+            }
+            if (partial) { e.lateDone = true; return 'partial'; }
+            setRev(db, e.tbl, e.row_key, e.seq);
+            applied++;
+            return true;
+        };
+
+        // Rows with a line here that a delete's cascade may take: their
+        // version is kept first, never lost unseen.
+        const removeWithCare = (e) => {
+            const guarded = [];
+            for (const [key, groups] of waiting) {
+                if (![...groups].some(g => g !== GONE_LINE)) continue;
+                const [t, k] = key.split('\u0000');
+                if (t === e.tbl && k === e.row_key) continue;
+                const w = encodeByKey(ctx, t, k);
+                if (w) guarded.push({ t, k, groups, v: w.v });
+            }
+            removeHere(db, e.tbl, e.row_key);
+            cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
+            for (const g of guarded) {
+                if (present(db, g.t, g.k)) continue;
+                keepVersion(db, { table: g.t, key: g.k, group: [...g.groups].join(','), device: own, reason: 'gone',
+                    detail: `${e.tbl} ${e.row_key} was removed for good`, at: isoOf(now), data: g.v });
+                cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ?').run(g.t, g.k);
+                cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(g.t, g.k);
+            }
+            if (guarded.length) waiting = waitingLines(db);
+            applied++;
+        };
+
+        const gone = (e) => {
+            const groups = waiting.get(keyOf(e.tbl, e.row_key));
+            // An edit of ours to this row goes up first; the master answers it.
+            if (groups && [...groups].some(g => g !== GONE_LINE)) return;
+            if (present(db, e.tbl, e.row_key)) removeWithCare(e);
+            else cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
+        };
+
+        for (let progress = true; progress;) {
+            progress = false;
+            for (const e of ups) {
+                if (e.done) continue;
+                const r = upsert(e);
+                if (r === true) { e.done = true; progress = true; } else if (r === 'partial') progress = true;
+            }
+            for (const e of gones) {
+                if (e.done) continue;
+                gone(e);
+                e.done = true;
+                progress = true;
+            }
+        }
+        fault?.('applying');
+        const drop = cached(db,'DELETE FROM sync_inbox WHERE tbl = ? AND row_key = ? AND seq = ?');
+        for (const e of entries) if (e.done) drop.run(e.tbl, e.row_key, e.seq);
+    });
+    const left = cached(db,'SELECT COUNT(*) FROM sync_inbox').pluck().get();
+    return { applied, waiting: left };
+}
+
+// ---- the round --------------------------------------------------------------------------------
+
+/**
+ * One round: hello, push, pull, write. Returns what happened:
+ * `{ paused }` when the master will not trade with this build; else counts of
+ * lines sent, accepted, merged, refused and held, rows pulled and written,
+ * rows still waiting in the inbox, whether the master was found restored, and
+ * a clock warning when this computer's clock is more than 5 minutes off.
+ * `fault(point)` is for the simulator ('pushed', 'page', 'applying'): it may
+ * throw to cut the round short there; everything up to it stays.
+ * @param {import('better-sqlite3').Database} db
+ * @param {{ hello: Function, push: Function, pull: Function }} master
+ */
+export async function syncRound(db, master, { now = Date.now(), fault = null, pageRows = null } = {}) {
+    if (!syncIsOn(db)) throw new Error('sync is off for this library');
+    ensureRoundTables(db);
+    const device = deviceId(db);
+    const base = { protocol: WIRE_PROTOCOL, device };
+    const hello = await master.hello({ ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], clock: now, known: knownPair(db) });
+    if (!hello || hello.refused) return { paused: hello ?? { refused: 'no answer' } };
+    const previous = metaOf(db, 'master');
+    if (hello.restored || (previous && previous !== hello.master)) startOver(db, now);
+    setMeta(db, 'master', hello.master);
+    setKnown(db, hello.head);
+    // Rows are judged by the master's clock: a row it accepted is not "too far
+    // ahead" here because this computer's clock is behind.
+    const ctx = wireContext(db, { now: Math.max(now, hello.clock ?? now) });
+    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, pulled: 0 };
+
+    for (const batch of batches(collectLines(ctx))) {
+        const res = await master.push({ ...base, lines: batch.map(e => e.wire) });
+        if (!res || res.refused) return { paused: res ?? { refused: 'no answer' }, ...tally };
+        tally.sent += batch.length;
+        fault?.('pushed');
+        takeAnswers(db, batch, res, tally, now);
+    }
+
+    for (let after = Number(metaOf(db, 'pulled') ?? 0); ;) {
+        const page = await master.pull({ ...base, after, ...(pageRows ? { limit: pageRows } : {}) });
+        if (!page || page.refused) return { paused: page ?? { refused: 'no answer' }, ...tally };
+        storePage(db, page);
+        tally.pulled += page.rows.length;
+        after = page.through;
+        if (!page.more) break;
+        fault?.('page');
+    }
+    const { applied, waiting } = applyInbox(ctx, now, fault);
+    setMeta(db, 'last_round_at', isoOf(now));
+    return {
+        ...tally, applied, waiting, restored: !!hello.restored,
+        clockWarning: hello.clockOff != null && Math.abs(hello.clockOff) > CLOCK_WARN_MS,
+    };
+}
+
+/** Rows still waiting in the inbox, and lines not yet sent: what a Sync screen counts. */
+export function roundState(db) {
+    ensureRoundTables(db);
+    return {
+        lines: cached(db,`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).pluck().get(),
+        inbox: cached(db,'SELECT COUNT(*) FROM sync_inbox').pluck().get(),
+        kept: cached(db,'SELECT COUNT(*) FROM sync_kept').pluck().get(),
+        pulled: Number(metaOf(db, 'pulled') ?? 0),
+        known: knownPair(db),
+    };
+}

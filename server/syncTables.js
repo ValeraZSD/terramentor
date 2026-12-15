@@ -143,6 +143,14 @@ const TABLE_LIST = [
     ['sync_rows', { class: 'device' }],
     ['sync_meta', { class: 'device' }],
     ['sync_quiet', { class: 'device' }],
+    // A round's own state (server/syncDevice.js): rows pulled and not yet
+    // written, and versions this copy gave up, kept for the learner to open.
+    ['sync_inbox', { class: 'device' }],
+    ['sync_kept', { class: 'device' }],
+    // The master's numbered changes and each row's newest number
+    // (server/syncMaster.js); made only on the copy that is the master.
+    ['sync_log', { class: 'device' }],
+    ['sync_heads', { class: 'device' }],
 ];
 
 export const SYNC_TABLES = Object.freeze(Object.fromEntries(TABLE_LIST));
@@ -179,10 +187,15 @@ export const TRAVELLING_TABLES = TABLE_LIST
  * card's schedule: `stability` and `stability_fast` are one memory state,
  * server/cardWrite.js). Every column not named here is in DEFAULT_GROUP, and
  * the soft-delete mark of a CONTENT_TABLES row is in 'deleted'.
+ *
+ * `updated_at` is a group of its own ('edited'): it is bumped with most real
+ * edits, and also by writes that leave every other column as it was. Left
+ * unrecorded, such a bump would never travel and two copies would differ in it
+ * for good; in DEFAULT_GROUP it would make a move and a rename collide.
  */
 export const CHANGE_GROUPS = Object.freeze({
-    projects: { place: ['position'] },
-    nodes: { place: ['project_id', 'parent_id', 'position'], progress: ['status', 'completed_at'] },
+    projects: { place: ['position'], edited: ['updated_at'] },
+    nodes: { place: ['project_id', 'parent_id', 'position'], progress: ['status', 'completed_at'], edited: ['updated_at'] },
     resources: { place: ['node_id', 'position'], progress: ['completed'] },
     flashcards: {
         place: ['node_id'],
@@ -190,19 +203,18 @@ export const CHANGE_GROUPS = Object.freeze({
             'stability', 'stability_fast', 'fsrs_difficulty', 'state', 'lapses', 'learning_steps'],
     },
     quizzes: { place: ['node_id'] },
+    chat_conversations: { edited: ['updated_at'] },
 });
 
 /**
  * Columns whose change alone is no edit, so it writes no line: this process's
  * own state (`ai_generating`, a topic's unsent chat draft, a file's place in
- * this computer's search index), and `updated_at`, which is bumped with every
- * real edit and would otherwise put a second group on each one.
+ * this computer's search index). None of them travels.
  */
 export const UNRECORDED_COLUMNS = Object.freeze({
-    projects: ['ai_generating', 'updated_at'],
-    nodes: ['chat_draft', 'updated_at'],
+    projects: ['ai_generating'],
+    nodes: ['chat_draft'],
     documents: ['embedding_status'],
-    chat_conversations: ['updated_at'],
 });
 
 /**

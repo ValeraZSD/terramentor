@@ -16,9 +16,11 @@
 // is checked on its own (`readRow`), and one that fails is refused with a reason
 // from REASONS and its column, never half written; the rest of the batch goes on.
 //
-// Not here yet: the master's numbering, conflicts and gravestones (`gone`), the
-// plan limit (`over_plan`), card schedules checked against their history (the
-// columns are checked one by one here), chats, assistant edits and reports.
+// The master's numbering, its rules for two copies that changed one row, and
+// the desktop's side of a round are server/syncMaster.js and
+// server/syncDevice.js. Not here yet: the plan limit (`over_plan`), card
+// schedules checked against their history (the columns are checked one by one
+// here), chats, assistant edits and reports.
 //
 // No database import: the gates and a server both hand in their connection.
 
@@ -544,6 +546,22 @@ export const LATE_COLUMNS = Object.freeze(Object.fromEntries(WIRE_TABLES.map(t =
 
 // ---- this library's numbers and names ----------------------------------------------
 
+const STATEMENTS = new WeakMap();
+/**
+ * One prepared statement per connection and SQL text, kept for the
+ * connection's life. A round prepares the same few statements for every row,
+ * and each new one held its compiled program in native memory until a garbage
+ * collection that native memory never prompts: 1.8 GB for a library file of
+ * 22,726 cards. Handed out with pluck mode off, which `.pluck()` turns on.
+ */
+export function cached(db, sql) {
+    let m = STATEMENTS.get(db);
+    if (!m) STATEMENTS.set(db, m = new Map());
+    let s = m.get(sql);
+    if (!s) m.set(sql, s = db.prepare(sql));
+    return s.reader ? s.pluck(false) : s;
+}
+
 /**
  * What a sync needs of one library while it encodes or reads rows: its row
  * numbers by uuid and back (cached; a miss is asked again, since rows arrive),
@@ -551,8 +569,7 @@ export const LATE_COLUMNS = Object.freeze(Object.fromEntries(WIRE_TABLES.map(t =
  */
 export function wireContext(db, { now = Date.now() } = {}) {
     const toUuid = new Map(), toId = new Map();
-    const stmts = new Map();
-    const prep = (sql) => { if (!stmts.has(sql)) stmts.set(sql, db.prepare(sql)); return stmts.get(sql); };
+    const prep = (sql) => cached(db, sql);
     const tableMap = (m, t) => { if (!m.has(t)) m.set(t, new Map()); return m.get(t); };
     const ctx = {
         db,
@@ -653,13 +670,15 @@ function jsonToWire(ctx, table, column, spec, raw) {
                 setOrRemove(holder, key, null);
             } else if (s.how === 'keys') {
                 if (!isPlainObject(v)) return;
-                const next = {};
+                const pairs = [];
                 for (const [k, x] of Object.entries(v)) {
                     const id = asId(k);
                     const u = id == null ? null : ctx.uuidOf(s.to, id);
-                    if (u) next[u] = x; else ctx.note('dangling', place);
+                    if (u) pairs.push([u, x]); else ctx.note('dangling', place);
                 }
-                holder[key] = next;
+                // In uuid order: a copy keeps the keys in its own row numbers'
+                // order, and the same map must read the same from every copy.
+                holder[key] = Object.fromEntries(pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
             } else if (s.how === 'forms') {
                 const r = formToWire(ctx, s.forms, v, place);
                 if (r) setOrRemove(holder, key, r.value);
@@ -778,6 +797,19 @@ export function* encodeLibrary(ctx) {
     for (const [t, cols] of Object.entries(LATE_COLUMNS)) yield* encodeTable(ctx, t, { only: cols });
 }
 
+/**
+ * The row of `table` named `key` (a uuid; a setting's key) as it travels, or
+ * null when this library has no such row or it does not travel.
+ */
+export function encodeByKey(ctx, table, key) {
+    if (table === 'settings') {
+        const row = ctx.prep('SELECT key, value FROM settings WHERE key = ?').get(key);
+        return row && settingScope(row.key) === 'library' ? settingToWire(ctx, row) : null;
+    }
+    const row = ctx.prep(`SELECT * FROM "${table}" WHERE uuid = ?`).get(key);
+    return row ? encodeRow(ctx, table, row) : null;
+}
+
 // A per-course setting is keyed by the course's uuid (projectSettings.js), so
 // its key travels as it is; one keyed by a number is left behind.
 function settingToWire(ctx, row) {
@@ -811,7 +843,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_JSON_DEPTH = 64;
 
 /** Milliseconds of a stored time: SQLite's 'YYYY-MM-DD HH:MM:SS' is UTC. */
-function timeMs(s) {
+export function timeMs(s) {
     const iso = s.includes('T') ? s : s.replace(' ', 'T');
     return Date.parse(/Z|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
 }
@@ -820,7 +852,7 @@ const realDay = (s) => {
     return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s;
 };
 /** A time in a form SQLite reads, on a day the calendar has, not before 1970. */
-const readableTime = (x) => typeof x === 'string' && ISO_TIME.test(x) && realDay(x.slice(0, 10)) && timeMs(x) >= 0;
+export const readableTime = (x) => typeof x === 'string' && ISO_TIME.test(x) && realDay(x.slice(0, 10)) && timeMs(x) >= 0;
 
 /** Depth and keys a stranger's JSON must keep to. */
 function checkJsonTree(v, column, depth = 0) {
@@ -1148,20 +1180,7 @@ const ROW_FAULTS = /^SQLITE_(CONSTRAINT|MISMATCH|TOOBIG)/;
 export function applyRows(db, rows, ctx = wireContext(db)) {
     const refused = [];
     let written = 0;
-    const writeOne = db.transaction((r) => {
-        const cols = Object.keys(r.row);
-        if (r.table === 'settings') {
-            ctx.prep('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(r.key, r.row.value);
-        } else if (r.existing != null) {
-            if (cols.length) {
-                ctx.prep(`UPDATE "${r.table}" SET ${cols.map(c => `"${c}" = ?`).join(', ')} WHERE uuid = ?`).run(...cols.map(c => r.row[c]), r.key);
-            }
-        } else {
-            const all = [...cols, 'uuid'];
-            ctx.prep(`INSERT INTO "${r.table}" (${all.map(c => `"${c}"`).join(', ')}) VALUES (${all.map(() => '?').join(', ')})`)
-                .run(...cols.map(c => r.row[c]), r.key);
-        }
-    });
+    const writeOne = db.transaction((r) => writeRow(ctx, r));
     quietly(db, () => {
         for (const w of rows) {
             const r = readRow(ctx, w);
@@ -1179,6 +1198,31 @@ export function applyRows(db, rows, ctx = wireContext(db)) {
     });
     return { written, refused };
 }
+
+/**
+ * Write one row `readRow` passed: a known row has only the columns it carries
+ * written over, a new one is inserted. Throws what SQLite throws
+ * (`isRowFault` tells a rule of the schema from the library's own trouble).
+ * @param {ReturnType<typeof wireContext>} ctx
+ * @param {{ table: string, key: string, existing: number|null, row: Record<string, unknown> }} r
+ */
+export function writeRow(ctx, r) {
+    const cols = Object.keys(r.row);
+    if (r.table === 'settings') {
+        ctx.prep('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(r.key, r.row.value);
+    } else if (r.existing != null) {
+        if (cols.length) {
+            ctx.prep(`UPDATE "${r.table}" SET ${cols.map(c => `"${c}" = ?`).join(', ')} WHERE uuid = ?`).run(...cols.map(c => r.row[c]), r.key);
+        }
+    } else {
+        const all = [...cols, 'uuid'];
+        ctx.prep(`INSERT INTO "${r.table}" (${all.map(c => `"${c}"`).join(', ')}) VALUES (${all.map(() => '?').join(', ')})`)
+            .run(...cols.map(c => r.row[c]), r.key);
+    }
+}
+
+/** Whether an error SQLite threw is a row breaking a rule of the schema, not the library's own trouble. */
+export const isRowFault = (e) => ROW_FAULTS.test(e?.code ?? '');
 
 /** Every pointer the declaration names, for the gate: `table.column` → target table. */
 export function declaredPointers() {

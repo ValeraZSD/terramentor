@@ -165,9 +165,58 @@ caller to send again. `update_needed` answers a sender's protocol
 (`checkProtocol`), never a row; `gone` and `over_plan` are kept in `REASONS` for
 the steps that give them (the master's numbering, the plan limit). The
 declaration's digest is recorded per protocol (`DECLARATION_DIGESTS`); a build
-serves its protocol and the one before (`checkProtocol`). Nothing sends rows yet.
+serves its protocol and the one before (`checkProtocol`). A map keyed by rows
+goes in uuid order, so the same map reads the same from every copy.
 Guard: `node tools/sync-wire-gates.mjs` (`--library <file>` also runs a read-only
 copy of a real library through it inside a 256 MB heap).
+
+**The master and the round (protocol 1).** `server/syncMaster.js` makes a library
+the master (`enableMaster`): it numbers every change it accepts in `sync_log`
+(number, change uuid, row, group, device, edit time) and keeps each row's newest
+number in `sync_heads`. It answers three requests (`server/syncProtocol.js` has
+the limits): `masterHello` refuses a protocol or declaration it cannot serve
+(`update_needed`) and says whether the desktop's newest known pair (number and
+change uuid) is missing from its log, which means it came back from a backup;
+`masterPush` judges at most 500 lines in one transaction and answers each
+`accepted`, `merged` (with the row as it now stands, and whether the desktop's
+version gave way) or `refused` with a reason; `masterPull` serves the rows whose
+newest number is past the desktop's, 500 rows or 2 MB a page, a row removed for
+good as a gravestone. A pushed row is written with the change triggers on and
+the lines it leaves (its groups, and a gravestone for every row a delete for good
+cascades to) become numbered changes in the pusher's name; a row equal to what
+the master holds leaves no line, so a push sent twice gets no second number. The
+site's own edits are numbered in the master's own name at the start of every
+request. The rules, per row and column group, against the newest change by
+another device since the line's base: the later edit wins by its time, a tie
+keeps the master's, and an edit dated past the master's clock counts as made now;
+the version that loses is kept in `sync_kept` on the side that gave it up (an
+edit time alone is not kept). A delete for good beats an edit; only a row put
+back under its uuid after it stands. A row arriving under a deleted topic or
+course is stored deleted with the mark that topic's Restore clears, a row deleted
+here takes its live children along, a restored one brings back what it took, and
+every deleted row carries the mark of its nearest deleted parent, so two deletes
+merged from two copies cannot leave a Restore that revives a card under a
+deleted topic. A move that puts a topic under itself is refused. Settings travel
+per key; study time per device. `updated_at` of courses, topics and chats is its
+own group (`edited`), so a write that changes only it travels too.
+`server/syncDevice.js` runs one desktop round (`syncRound`): hello, then its
+lines in batches the master can write in order (tables parents first, topics by
+depth, gravestones last), then the answers (an accepted line is cleared, a lost
+or refused one is kept in `sync_kept` and the master's row taken), then pull
+pages into `sync_inbox`, then one quiet transaction applying them; a group with
+a line still waiting keeps this copy's columns until the master has judged it.
+A round cut short anywhere is safe to run again. After a restored master the
+desktop forgets its numbers and sends its whole library (`queueWholeLibrary`,
+also the first connection of a library only one computer holds). Statements are
+prepared once per connection (`cached`). Nothing in the app starts a round yet.
+Guards: `node tools/sync-master-gates.mjs` (the rules one by one, faults,
+hostile requests, and a short run of the simulator in `tools/lib/syncSim.mjs`:
+two to four copies edit apart, sync in random order with faults, clocks hours
+off and masters restored from backups, and must end identical, whole and with
+nothing lost unseen; `--library <file>` also sends a read-only copy of a real
+library through a master into an empty desktop and prints time and peak memory)
+and `node tools/sync-sim.mjs`, the long run, nightly on new seeds
+(`.github/workflows/sync-sim-nightly.yml`).
 
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
