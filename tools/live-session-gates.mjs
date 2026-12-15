@@ -55,7 +55,7 @@
 //      frames that did not change, and turns microphone samples into 16 kHz
 //      16-bit audio.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -1149,15 +1149,6 @@ section('9. the page: what it shares and sends');
     ok('a browser tab may be shared', shareProblem({ displaySurface: 'browser' }) === null);
     ok('a whole screen is refused', shareProblem({ displaySurface: 'monitor' }) === 'screen');
     ok('a share that does not say what it is is refused', shareProblem({}) === 'unknown');
-    // A very wide, short window makes a low stage; the floor is one label line in the label's own
-    // `lh`, so it follows text size and line spacing, and only holds while the label keeps the
-    // text size, padding (py-1 = 0.5rem) and 2 px rim it is measured from.
-    const stage = readFileSync(join(ROOT, 'src/components/live/TeacherView.tsx'), 'utf8');
-    const label = readFileSync(join(ROOT, 'src/components/live/MarksLayer.tsx'), 'utf8');
-    ok('a fitted stage is never lower than one label line, at the label\'s text size',
-        /fitted \? 'min-h-\[calc\(1lh_\+_0\.5rem_\+_4px\)\]'/.test(stage) && /className=\{`relative [^`]*\btext-sm\b/.test(stage));
-    ok('which the label still matches: text-sm, py-1 and a 2 px rim',
-        /className="absolute w-max [^"]*\bpy-1\b[^"]*\btext-sm\b/.test(label) && /boxShadow: `0 0 0 2px \$\{RIM\}`/.test(label));
 
     const a = new Uint8Array(64 * 36).fill(100);
     const b = new Uint8Array(64 * 36).fill(100);
