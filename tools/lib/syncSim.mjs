@@ -329,6 +329,15 @@ export const MOVES = {
             `desired_retention_${p.uuid}`, c.sim.rng.pick(['0.85', '0.9', '0.95']));
         return true;
     },
+    answer(c) {
+        // An answer the app graded: its evidence row, as mastery.js writes it.
+        const n = c.pick('SELECT id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
+        if (!n) return false;
+        const total = c.sim.rng.chance(0.5) ? 1 : 4;
+        c.run(`INSERT INTO mastery_evidence (uuid, node_id, evidence_type, score, total, created_at) VALUES (?, ?, 'quiz', ?, ?, ?)`,
+            c.made('mastery_evidence', c.sim.rng.uuid()), n.id, c.sim.rng.int(total + 1), total, c.iso());
+        return true;
+    },
     studyTime(c) {
         const n = c.pick('SELECT id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
         if (!n) return false;
@@ -349,7 +358,7 @@ export const MOVES = {
 const WEIGHTS = [
     ['newCourse', 2], ['newTopic', 6], ['newCard', 6], ['newLink', 2], ['editCourse', 2], ['editTopic', 6], ['editCard', 5],
     ['progress', 3], ['moveTopic', 5], ['moveCard', 2], ['softDelete', 4], ['restore', 3], ['purge', 2], ['rate', 4],
-    ['undo', 2], ['setting', 3], ['studyTime', 3],
+    ['undo', 2], ['answer', 3], ['setting', 3], ['studyTime', 3],
 ];
 const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
 
