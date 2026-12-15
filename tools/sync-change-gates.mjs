@@ -122,6 +122,10 @@ check('every integer `_id` column with no foreign key is a derived name\'s paren
         .filter(c => !(SYNC_TABLES[t].derive?.parents || []).some(([col]) => col === c.name))
         .filter(c => !LOOSE_POINTERS[t]?.[c.name])
         .map(c => `${t}.${c.name}`)), []);
+check('a declared pointer is neither a foreign key nor a derived name\'s parent (one edge per column)',
+    Object.entries(LOOSE_POINTERS).flatMap(([t, cols]) => Object.keys(cols)
+        .filter(c => fksOf(db, t).some(f => f.from === c) || (SYNC_TABLES[t].derive?.parents || []).some(([col]) => col === c))
+        .map(c => `${t}.${c}`)), []);
 check('every declared pointer exists and names travelling tables',
     Object.entries(LOOSE_POINTERS).flatMap(([t, cols]) => Object.entries(cols).flatMap(([c, to]) => {
         const targets = typeof to === 'string' ? [to] : Object.values(to.tables);
