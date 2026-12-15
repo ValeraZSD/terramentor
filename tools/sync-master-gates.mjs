@@ -1,0 +1,543 @@
+// tools/sync-master-gates.mjs — a master copy numbers and judges what desktops
+// send, desktops take what it answers, and copies that edited apart end the
+// same.
+//
+// Run:  node tools/sync-master-gates.mjs
+//       node tools/sync-master-gates.mjs --library <terramentor.db>
+//         also sends a copy of that library (opened read-only, copied with
+//         VACUUM INTO) through an empty master and pulls it into an empty
+//         desktop, and prints the time and memory each way.
+//
+// Asserted:
+//   * the round: a row made on one desktop reaches another; a push sent twice
+//     gets no second number; pull pages follow `through` and `more` and carry
+//     gravestones; the master's own edits are numbered in its own name;
+//   * the rules: the later edit wins by its time, a tie keeps the master's,
+//     an edit dated past the master's clock counts as made now; the losing
+//     version is kept on the side that gave it up; a move and a rename of one
+//     topic both stand; a move that closes a loop is refused and reverted; a
+//     delete to the bin and an edit both stand, the row stays deleted; a delete
+//     for good beats an edit, which is kept; a card added under a topic another
+//     copy deleted is stored deleted and comes back with the topic's Restore;
+//     settings travel per key; study time per device;
+//   * faults: a master that falls over before it commits leaves nothing, and
+//     the line is sent again; a master restored from a backup is noticed, and
+//     the desktops send their libraries again;
+//   * hostile requests are refused with a reason;
+//   * the master's copy of softDelete.js TAKES is the same; turning sync off
+//     drops every table the round added;
+//   * a short seeded run of the simulator (tools/lib/syncSim.mjs; the long one
+//     is tools/sync-sim.mjs, nightly).
+//
+// No model calls, no network. Libraries made by the app's own start in a child
+// process, copied in memory.
+
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+
+const SELF = fileURLToPath(import.meta.url);
+const B = new URL('../server/', import.meta.url).href;
+const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
+const { masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
+const { syncRound, queueWholeLibrary, roundState } = await import(B + 'syncDevice.js');
+const { enableSync, disableSync } = await import(B + 'syncChanges.js');
+const { DECLARATION_DIGESTS, WIRE_PROTOCOL } = await import(B + 'syncWire.js');
+
+let pass = 0, fail = 0;
+const check = (name, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (ok) pass++; else fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
+};
+
+// ---- the size run, in its own process -------------------------------------------------
+if (process.argv[2] === '--size-run') {
+    await sizeRun(process.argv[3], process.argv[4]);
+    process.exit(fail ? 1 : 0);
+}
+
+const template = S.bootTemplate();
+const MIN = 60_000;
+
+/** A master and desktops from one empty library; `sync(d)` runs one round now. */
+function world({ desktops = 2, offsets = [] } = {}) {
+    const sim = { rng: S.rngOf(7), now: S.EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), log: [], did: '' };
+    const master = new S.Copy(sim, 'master', template, { master: true });
+    const ds = Array.from({ length: desktops }, (_, i) => new S.Copy(sim, `desktop${i + 1}`, template, { offset: offsets[i] ?? 0 }));
+    const pushes = [];
+    let fall = false;
+    const net = {
+        hello: (req) => masterHello(master.db, req, { now: sim.now }),
+        push: (req) => {
+            pushes.push(req);
+            return masterPush(master.db, req, { now: sim.now, fault: fall ? () => { throw new S.Fault('fell over'); } : null });
+        },
+        pull: (req) => masterPull(master.db, req, { now: sim.now }),
+    };
+    const w = {
+        sim, master, ds, pushes, net,
+        sync: (d, opts = {}) => syncRound(d.db, net, { now: d.time(), pageRows: 5, ...opts }),
+        later: (ms = MIN) => { sim.now += ms; },
+        fallOver: (on) => { fall = on; },
+        /** Every desktop syncs until nothing moves. */
+        settle: async () => {
+            for (let i = 0; i < 6; i++) {
+                w.later(10_000);
+                let busy = false;
+                for (const d of ds) { const r = await w.sync(d); if (r.sent || r.applied || r.waiting) busy = true; }
+                if (!busy) return true;
+            }
+            return false;
+        },
+        same: () => {
+            const want = S.wireMap(master.db);
+            return ds.map(d => {
+                const got = S.wireMap(d.db);
+                return [...want].filter(([k, v]) => got.get(k) !== v).length + [...got.keys()].filter(k => !want.has(k)).length;
+            });
+        },
+        close: () => { for (const c of [master, ...ds]) c.db.close(); },
+    };
+    return w;
+}
+
+const uuidOf = (c, table, where, ...args) => c.one(`SELECT uuid FROM ${table} WHERE ${where}`, ...args)?.uuid;
+const idOf = (c, table, uuid) => c.one(`SELECT id FROM ${table} WHERE uuid = ?`, uuid)?.id;
+const kept = (c) => c.all('SELECT tbl, grp, reason, detail, data FROM sync_kept ORDER BY id').map(r => ({ ...r, data: JSON.parse(r.data ?? 'null') }));
+const logCount = (w) => w.master.one('SELECT COUNT(*) AS n FROM sync_log').n;
+
+/** A course with two topics and a card, made on `c`. Returns their uuids. */
+function course(c, name = 'Course') {
+    const at = c.iso();
+    return c.stamp(() => {
+        const P = c.sim.rng.uuid(), X = c.sim.rng.uuid(), Y = c.sim.rng.uuid(), C = c.sim.rng.uuid();
+        c.run("INSERT INTO projects (uuid, name, created_at, updated_at, status) VALUES (?, ?, ?, ?, 'active')", P, name, at, at);
+        const pid = idOf(c, 'projects', P);
+        c.run('INSERT INTO nodes (uuid, project_id, title, position, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)', X, pid, 'Topic X', at, at);
+        c.run('INSERT INTO nodes (uuid, project_id, title, position, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)', Y, pid, 'Topic Y', at, at);
+        c.run('INSERT INTO flashcards (uuid, node_id, front, back, created_at) VALUES (?, ?, ?, ?, ?)', C, idOf(c, 'nodes', X), 'Front', 'Back', at);
+        return { P, X, Y, C };
+    });
+}
+const rename = (c, uuid, title) => c.stamp(() => c.run('UPDATE nodes SET title = ?, updated_at = ? WHERE uuid = ?', title, c.iso(), uuid));
+const move = (c, uuid, under) => c.stamp(() => c.run('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE uuid = ?', under ? idOf(c, 'nodes', under) : null, c.iso(), uuid));
+const titleOn = (c, uuid) => c.one('SELECT title FROM nodes WHERE uuid = ?', uuid)?.title;
+
+// ============================================================================
+console.log('--- the round ---');
+{
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    const r1 = await w.sync(d1);
+    check('a desktop\'s new course: every line accepted', [r1.sent, r1.accepted, r1.merged, r1.refused], [5, 5, 0, 0]);
+    const r2 = await w.sync(d2);
+    // Every row the master holds: the course, and the settings the app's start wrote.
+    const rowsThere = w.master.one('SELECT COUNT(*) AS n FROM sync_heads').n;
+    check('...and the other desktop pulls it', [r2.pulled, r2.applied, titleOn(d2, X)], [rowsThere, rowsThere, 'Topic X']);
+    check('...every copy reads the same', w.same(), [0, 0]);
+    check('...each row numbered in the sender\'s name', w.master.all('SELECT DISTINCT device FROM sync_log WHERE row_key = ?', C).map(r => r.device), [d1.device]);
+
+    const before = logCount(w);
+    const again = masterPush(w.master.db, w.pushes[0], { now: w.sim.now });
+    check('a push sent twice: every line accepted, no new number', [again.answers.every(a => a.s === 'accepted'), logCount(w)], [true, before]);
+
+    w.later();
+    w.master.stamp(() => w.master.run("UPDATE nodes SET title = 'Site title' WHERE uuid = ?", X));
+    await w.sync(d1);
+    check('the master\'s own edit is numbered in its own name', w.master.one('SELECT device FROM sync_log ORDER BY seq DESC LIMIT 1').device,
+        w.master.one("SELECT value FROM sync_meta WHERE name = 'device'").value);
+    check('...and reaches the desktop', titleOn(d1, X), 'Site title');
+
+    // Pages: 5 rows a page, through and more.
+    w.later();
+    w.master.stamp(() => { for (let i = 0; i < 12; i++) w.master.run('INSERT INTO resources (uuid, node_id, title, url) VALUES (?, ?, ?, ?)', w.sim.rng.uuid(), idOf(w.master, 'nodes', X), `Link ${i}`, 'https://example.org/'); });
+    const req = { protocol: WIRE_PROTOCOL, device: d2.device };
+    masterHello(w.master.db, { ...req, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], clock: w.sim.now }, { now: w.sim.now });
+    const pages = [];
+    for (let after = 0, more = true; more;) {
+        const p = masterPull(w.master.db, { ...req, after, limit: 5 }, { now: w.sim.now });
+        pages.push(p.rows.length);
+        check(`page after ${after}: every number past it, in order`, p.rows.every((r, i) => r.s > after && (i === 0 || r.s > p.rows[i - 1].s)), true);
+        after = p.through; more = p.more;
+    }
+    const heads = w.master.one('SELECT COUNT(*) AS n FROM sync_heads').n;
+    check('pages of five until `more` is false, every row once', [pages.slice(0, -1).every(n => n === 5), pages.reduce((a, b) => a + b, 0)], [true, heads]);
+    const r3 = await w.sync(d2);
+    check('a desktop pulls the pages it has not seen', [r3.pulled, d2.one('SELECT COUNT(*) AS n FROM resources').n], [13, 12]);
+
+    w.later();
+    w.master.stamp(() => { S.softDeleteRow(w.master, 'flashcards', idOf(w.master, 'flashcards', C)); S.purgeRow(w.master, 'flashcards', idOf(w.master, 'flashcards', C)); });
+    const after = Number(d1.one("SELECT value FROM sync_meta WHERE name = 'pulled'").value);
+    const p = masterPull(w.master.db, { ...req, after }, { now: w.sim.now });
+    check('a row removed for good is pulled as a gravestone', p.rows.filter(r => r.k === C).map(r => r.gone), [true]);
+    await w.sync(d1); await w.sync(d2);
+    check('...and leaves every copy', [d1.one('SELECT COUNT(*) AS n FROM flashcards').n, d2.one('SELECT COUNT(*) AS n FROM flashcards').n], [0, 0]);
+    check('...nothing left to send or apply', [roundState(d1.db).lines, roundState(d1.db).inbox, roundState(d2.db).lines, roundState(d2.db).inbox], [0, 0, 0, 0]);
+    w.close();
+}
+{
+    // A map keyed by topics, from a copy whose row numbers run in another
+    // order: topic A is made first and put under B, so the copies that receive
+    // them, parents first, number B before A.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { P, X: A, Y: Bt } = course(d1);
+    await w.settle();
+    w.later();
+    move(d1, A, Bt);
+    d1.stamp(() => d1.run("UPDATE projects SET baseline_schedule = ? WHERE uuid = ?",
+        JSON.stringify({ generated_at: d1.iso(), nodes: { [idOf(d1, 'nodes', A)]: { weight: 1 }, [idOf(d1, 'nodes', Bt)]: { weight: 2 } } }), P));
+    await w.settle();
+    const fresh = new S.Copy(w.sim, 'desktop3', template);
+    w.ds.push(fresh);
+    await w.sync(fresh);
+    const order = (c) => [A, Bt].map(u => idOf(c, 'nodes', u));
+    check('the copies number the two topics in other orders', [order(d1)[0] < order(d1)[1], order(fresh)[0] < order(fresh)[1]], [true, false]);
+    check('...a map keyed by them reads the same from every copy', w.same(), [0, 0, 0]);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- two copies change the same thing ---');
+{
+    const w = world({ desktops: 2, offsets: [0, 0] });
+    const [d1, d2] = w.ds;
+    const { X, Y } = course(d1);
+    await w.settle();
+
+    w.later(); rename(d1, X, 'Earlier');
+    w.later(); rename(d2, X, 'Later');
+    w.later();
+    const a = await w.sync(d2);
+    const b = await w.sync(d1);
+    check('the later edit wins, whichever syncs first', [a.accepted > 0, b.merged > 0, titleOn(w.master, X), titleOn(d1, X)], [true, true, 'Later', 'Later']);
+    check('...the desktop whose edit lost keeps it', kept(d1).filter(k => k.grp === 'row').map(k => [k.reason, k.data.title]), [['conflict', 'Earlier']]);
+
+    w.later(); rename(d1, Y, 'Desk first');
+    w.later(); w.master.stamp(() => w.master.run("UPDATE nodes SET title = 'Site later' WHERE uuid = ?", Y));
+    w.later(); rename(d2, Y, 'Desk latest');
+    w.later();
+    await w.sync(d2);
+    check('the master\'s version that loses is kept on the master', kept(w.master).filter(k => k.grp === 'row').map(k => k.data.title), ['Site later']);
+    await w.settle();
+    check('...and every copy ends with the latest', [titleOn(w.master, Y), titleOn(d1, Y), titleOn(d2, Y)], ['Desk latest', 'Desk latest', 'Desk latest']);
+
+    // A tie keeps what the master holds.
+    w.later();
+    const head = w.master.one("SELECT seq, at FROM sync_log WHERE row_key = ? AND grp = 'row' ORDER BY seq DESC LIMIT 1", Y);
+    const tie = masterPush(w.master.db, {
+        protocol: WIRE_PROTOCOL, device: d1.device,
+        lines: [{ t: 'nodes', k: Y, g: 'row', base: head.seq - 1, at: head.at, v: { title: 'Tie' } }],
+    }, { now: w.sim.now });
+    check('an edit timed the same as the master\'s loses', [tie.answers[0].s, tie.answers[0].lost, titleOn(w.master, Y)], ['merged', true, 'Desk latest']);
+
+    // A move and a rename of one topic both stand.
+    w.later(); move(d1, X, Y);
+    w.later(); rename(d2, X, 'Renamed');
+    await w.settle();
+    const xs = w.master.one('SELECT title, parent_id FROM nodes WHERE uuid = ?', X);
+    check('a move on one copy and a rename on another both stand', [xs.title, xs.parent_id === idOf(w.master, 'nodes', Y), w.same()], ['Renamed', true, [0, 0]]);
+
+    // Two moves that close a loop: the second is refused and reverted.
+    w.later(); move(d1, X, null); await w.settle();
+    w.later(); move(d1, X, Y);
+    w.later(); move(d2, Y, X);
+    w.later();
+    await w.sync(d1);
+    const r = await w.sync(d2);
+    check('a move that puts a topic under itself is refused', [r.refused, kept(d2).filter(k => k.reason === 'bad_value').map(k => k.detail)], [1, ['parent_id: a topic under itself']]);
+    check('...the desktop takes the master\'s tree back', d2.one('SELECT parent_id FROM nodes WHERE uuid = ?', Y).parent_id, null);
+    check('...no copy holds a loop, every copy the same', [S.whole(d1), S.whole(d2), S.whole(w.master), await w.settle(), w.same()], [[], [], [], true, [0, 0]]);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- deletes ---');
+{
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { P, X, Y } = course(d1);
+    await w.settle();
+
+    w.later(); d1.stamp(() => S.softDeleteRow(d1, 'nodes', idOf(d1, 'nodes', X)));
+    w.later(); rename(d2, X, 'Edited while deleted');
+    await w.settle();
+    const x = w.master.one('SELECT title, deleted_at FROM nodes WHERE uuid = ?', X);
+    check('a delete to the bin and a later edit both stand: deleted, with the edit', [x.title, x.deleted_at != null, w.same()], ['Edited while deleted', true, [0, 0]]);
+
+    w.later(); d1.stamp(() => S.purgeRow(d1, 'nodes', idOf(d1, 'nodes', X)));
+    w.later(); rename(d2, X, 'Edit of a row removed for good');
+    w.later();
+    await w.sync(d1);
+    const r = await w.sync(d2);
+    check('a delete for good beats an edit made after it (its title and its edit time)', [r.refused, d2.one('SELECT COUNT(*) AS n FROM nodes WHERE uuid = ?', X).n], [2, 0]);
+    check('...the edit is kept on its desktop, the edit time alone is not', kept(d2).filter(k => k.reason === 'gone').map(k => [k.grp, k.data.title]), [['row', 'Edit of a row removed for good']]);
+
+    // A card added under a topic another copy deleted.
+    w.later(); d1.stamp(() => S.softDeleteRow(d1, 'nodes', idOf(d1, 'nodes', Y)));
+    w.later();
+    const C2 = w.sim.rng.uuid();
+    d2.stamp(() => d2.run('INSERT INTO flashcards (uuid, node_id, front, back, created_at) VALUES (?, ?, ?, ?, ?)', C2, idOf(d2, 'nodes', Y), 'Raced', 'card', d2.iso()));
+    await w.sync(d1);
+    await w.sync(d2);
+    const c = w.master.one('SELECT deleted_at, deleted_by FROM flashcards WHERE uuid = ?', C2);
+    check('a card added under a topic deleted elsewhere is stored deleted with it', [c.deleted_at != null, c.deleted_by], [true, `nodes:${Y}`]);
+    await w.settle();
+    w.later(); w.master.stamp(() => S.restoreRow(w.master, 'nodes', idOf(w.master, 'nodes', Y)));
+    await w.settle();
+    check('...and comes back with the topic\'s Restore, on every copy', [d1, d2].map(d => { const row = d.one('SELECT deleted_at FROM flashcards WHERE uuid = ?', C2); return row ? row.deleted_at : 'missing'; }), [null, null]);
+
+    w.close();
+}
+{
+    // A card moved on one copy under a topic another copy deleted, while that
+    // copy also deleted the card's old topic: the card carries the old topic's
+    // mark under a topic deleted for another reason. Restoring the old topic
+    // must not bring the card back alone under a deleted one.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, Y, C } = course(d1);
+    await w.settle();
+    w.later();
+    d2.stamp(() => { S.softDeleteRow(d2, 'nodes', idOf(d2, 'nodes', X)); S.softDeleteRow(d2, 'nodes', idOf(d2, 'nodes', Y)); });
+    w.later(); d1.stamp(() => d1.run('UPDATE flashcards SET node_id = ? WHERE uuid = ?', idOf(d1, 'nodes', Y), C));
+    await w.sync(d2);
+    await w.sync(d1);
+    check('a card moved under a topic deleted elsewhere takes that topic\'s mark', w.master.one('SELECT deleted_by FROM flashcards WHERE uuid = ?', C).deleted_by, `nodes:${Y}`);
+    w.later(); w.master.stamp(() => S.restoreRow(w.master, 'nodes', idOf(w.master, 'nodes', X)));
+    await w.settle();
+    check('...so its old topic\'s Restore leaves it in the bin with its new one', [S.whole(w.master), S.whole(d1), w.same()], [[], [], [0, 0]]);
+    w.later(); w.master.stamp(() => S.restoreRow(w.master, 'nodes', idOf(w.master, 'nodes', Y)));
+    await w.settle();
+    check('...and the new topic\'s Restore brings it back', [w.master, d1, d2].map(c => c.one('SELECT deleted_at FROM flashcards WHERE uuid = ?', C).deleted_at), [null, null, null]);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- settings and study time ---');
+{
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { P, X } = course(d1);
+    await w.settle();
+    w.later();
+    d1.stamp(() => d1.run("INSERT INTO settings (key, value) VALUES ('onboarding_dismissed', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"));
+    d2.stamp(() => d2.run("INSERT INTO settings (key, value) VALUES (?, '0.85') ON CONFLICT(key) DO UPDATE SET value = excluded.value", `desired_retention_${P}`));
+    await w.settle();
+    check('two settings changed on two copies both stand', [d2.one("SELECT value FROM settings WHERE key = 'onboarding_dismissed'")?.value, d1.one('SELECT value FROM settings WHERE key = ?', `desired_retention_${P}`)?.value], ['1', '0.85']);
+
+    w.later();
+    const hour = d1.iso().slice(0, 13);
+    for (const d of [d1, d2]) {
+        d.stamp(() => d.run("INSERT INTO study_time (uuid, node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, 'reading', 600000, ?)",
+            w.sim.rng.uuid(), idOf(d, 'nodes', X), hour, d.device));
+    }
+    await w.settle();
+    check('study time in one hour on two computers: one row each, both counted', w.master.all('SELECT device, active_ms FROM study_time WHERE hour = ? ORDER BY device', hour).map(r => r.active_ms), [600000, 600000]);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- clocks and faults ---');
+{
+    const w = world({ offsets: [3 * S.HOUR, -2 * S.HOUR] });
+    const [d1, d2] = w.ds;
+    const { X } = course(d2);
+    await w.settle();
+    w.later(); w.master.stamp(() => w.master.run("UPDATE nodes SET title = 'Site' WHERE uuid = ?", X));
+    w.later(); rename(d1, X, 'Ahead');
+    w.later();
+    await w.sync(d1);
+    const last = w.master.one("SELECT at FROM sync_log WHERE row_key = ? AND grp = 'row' ORDER BY seq DESC LIMIT 1", X);
+    check('an edit dated three hours ahead counts as made at the master\'s now', [titleOn(w.master, X), last.at], ['Ahead', S.isoOf(w.sim.now)]);
+
+    w.later(); rename(d2, X, 'Behind');
+    w.later();
+    await w.sync(d2);
+    check('an edit from a clock two hours behind, made after, still loses to its own time', titleOn(w.master, X), 'Ahead');
+    const r2 = await w.sync(d2);
+    check('...the desktop is told its clock is off', r2.clockWarning, true);
+
+    w.later(); rename(d1, X, 'Unanswered');
+    w.later();
+    const n = logCount(w);
+    w.fallOver(true);
+    let threw = false;
+    try { await w.sync(d1); } catch (e) { threw = e instanceof S.Fault; }
+    w.fallOver(false);
+    check('a master that falls over before it commits keeps nothing', [threw, logCount(w), titleOn(w.master, X)], [true, n, 'Ahead']);
+    check('...the desktop still holds its lines (the title, the edit time)', roundState(d1.db).lines, 2);
+    await w.sync(d1);
+    check('...and the next round sends it', titleOn(w.master, X), 'Unanswered');
+
+    // Killed after the push, before the answer was taken: sent again, no harm.
+    w.later(); rename(d1, X, 'Lost answer');
+    w.later();
+    try { await w.sync(d1, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch { /* cut */ }
+    const m = logCount(w);
+    await w.sync(d1);
+    check('a push whose answer never came is sent again and gets no second number', [logCount(w), titleOn(w.master, X)], [m, 'Lost answer']);
+    check('...every copy the same', [await w.settle(), w.same()], [true, [0, 0]]);
+    w.close();
+}
+{
+    const w = world();
+    const [d1, d2] = w.ds;
+    course(d1, 'Before the backup');
+    await w.settle();
+    const backup = w.master.db.serialize();
+    w.later();
+    const { X } = course(d1, 'After the backup');
+    await w.settle();
+    w.master.db.close();
+    w.master.db = new Database(backup);
+    w.later();
+    const r = await w.sync(d2);
+    check('a master restored from a backup is noticed', r.restored, true);
+    await w.sync(d1);
+    await w.settle();
+    check('...the desktops send their libraries again: nothing lost, every copy the same', [titleOn(w.master, X), w.same()], ['Topic X', [0, 0]]);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- hostile requests ---');
+{
+    const w = world({ desktops: 1 });
+    const [d1] = w.ds;
+    const base = { protocol: WIRE_PROTOCOL, device: d1.device };
+    const now = { now: w.sim.now };
+    check('a declaration the master does not know: update_needed',
+        masterHello(w.master.db, { ...base, digest: 'f'.repeat(64) }, now).refused, 'update_needed');
+    check('a protocol out of reach: update_needed', masterHello(w.master.db, { ...base, protocol: 99, digest: 'x' }, now).refused, 'update_needed');
+    check('a device not named by a uuid is refused', masterPull(w.master.db, { ...base, device: 'me' }, now).refused, 'bad_value');
+    check('the master\'s own name is refused',
+        masterPull(w.master.db, { ...base, device: w.master.one("SELECT value FROM sync_meta WHERE name = 'device'").value }, now).refused, 'bad_value');
+    check('a desktop library asked as a master: not_master', masterPull(d1.db, base, now).refused, 'not_master');
+    const many = Array.from({ length: 501 }, () => ({ t: 'nodes', k: w.sim.rng.uuid(), g: 'gone', at: S.isoOf(w.sim.now) }));
+    check('a push of more than 500 lines is refused whole', masterPush(w.master.db, { ...base, lines: many }, now).refused, 'bad_value');
+    const k = w.sim.rng.uuid(), at = S.isoOf(w.sim.now);
+    const answers = masterPush(w.master.db, {
+        ...base, lines: [
+            { t: 'sqlite_master', k, g: 'new', at, v: {} },
+            { t: 'nodes', k: 'not-a-uuid', g: 'new', at, v: {} },
+            { t: 'nodes', k, g: 'weird', at, v: {} },
+            { t: 'nodes', k, g: 'gone', at, v: { title: 'x' } },
+            { t: 'nodes', k, g: 'row', at, v: { title: 'x', project_id: k } },
+            { t: 'nodes', k, g: 'row', at: 'yesterday', v: { title: 'x' } },
+            { t: 'nodes', k, g: 'row', at, v: { title: 'x' }, extra: 1 },
+            { t: 'nodes', k, g: 'row', at, v: { title: 'x' } },
+            null,
+        ],
+    }, now).answers;
+    check('each hostile line is refused with its reason, nothing written',
+        [answers.map(a => [a.s, a.reason]), w.master.one('SELECT COUNT(*) AS n FROM nodes').n],
+        [[['refused', 'unknown_table'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value'],
+            ['refused', 'unknown_column'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value']], 0]);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- declarations ---');
+{
+    const src = readFileSync(new URL('../server/softDelete.js', import.meta.url), 'utf8');
+    const from = src.indexOf('const SUBTREE'), to = src.indexOf('};', src.indexOf('const TAKES')) + 2;
+    const theirs = new Function(`${src.slice(from, to)}; return TAKES;`)();
+    check('the master\'s TAKES is softDelete.js TAKES', JSON.stringify(TAKES), JSON.stringify(theirs));
+
+    // A plain library: sync on, a round, sync off.
+    const db = new Database(template);
+    enableSync(db);
+    const w = world({ desktops: 0 });
+    await syncRound(db, w.net, { now: w.sim.now });
+    disableSync(db);
+    check('turning sync off drops every table a round added',
+        db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'sync_%'").pluck().all(), []);
+    db.close();
+    w.close();
+}
+
+// ============================================================================
+console.log('--- the simulator, a short seeded run ---');
+{
+    const seeds = Number(process.env.SYNC_SIM_SEEDS || 16), steps = 250;
+    const t0 = Date.now();
+    const r = await S.runSeeds(template, { first: 1, seeds, steps, log: (m) => console.log(m.slice(0, 3000)) });
+    const ms = Date.now() - t0;
+    check('every seed ends with every copy the same as the master, whole, nothing lost unseen', r.failed.map(f => f.seed), []);
+    console.log(`  simulator: ${r.seeds} seeds x ${steps} steps, ${r.copies} copies (2 to 4 a seed), ${r.moves} moves, ${r.rounds} rounds `
+        + `(${r.faults} cut short), ${r.restores} masters restored, ${r.merged} merged, ${r.refused} refused, ${(ms / 1000).toFixed(1)} s`);
+}
+
+// ---- the size run ---------------------------------------------------------------------
+const libraryArg = process.argv.indexOf('--library');
+if (libraryArg > 0) {
+    const source = process.argv[libraryArg + 1];
+    const dir = mkdtempSync(join(tmpdir(), 'sync-master-gates-'));
+    try {
+        const copy = join(dir, 'library.db');
+        const src = new Database(source, { readonly: true, fileMustExist: true });
+        src.prepare('VACUUM INTO ?').run(copy);
+        src.close();
+        console.log(`--- a library file of ${(statSync(copy).size / 1e6).toFixed(1)} MB through a master ---`);
+        const r = spawnSync(process.execPath, ['--max-old-space-size=256', SELF, '--size-run', copy, dir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+        process.stdout.write(r.stdout);
+        if (r.status !== 0) { fail++; console.log(' FAIL  the size run ended with status', r.status); }
+        else pass += Number(/(\d+) passed/.exec(r.stdout)?.[1] ?? 0);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
+
+// ---- the size run, its body -----------------------------------------------------------
+async function sizeRun(copy, dir) {
+    // The process's peak resident memory so far (the round runs without
+    // yielding, so a timer could not sample it).
+    const peakNow = () => process.resourceUsage().maxRSS * 1024;
+    const mb = (n) => `${(n / 1_048_576).toFixed(0)} MB`;
+    S.bootLibrary(copy, join(dir, 'vault'));
+    const masterFile = join(dir, 'master.db'), emptyFile = join(dir, 'empty.db');
+    S.bootLibrary(masterFile, join(dir, 'vault-m'));
+    S.bootLibrary(emptyFile, join(dir, 'vault-e'));
+    const desk = new Database(copy), master = new Database(masterFile), empty = new Database(emptyFile);
+    for (const c of [desk, master, empty]) c.pragma('foreign_keys = ON');
+    const { enableMaster } = await import(B + 'syncMaster.js');
+    let now = Date.now();
+    enableMaster(master, { now });
+    enableSync(desk); enableSync(empty);
+    const net = {
+        hello: (req) => masterHello(master, req, { now }),
+        push: (req) => masterPush(master, req, { now }),
+        pull: (req) => masterPull(master, req, { now }),
+    };
+    const cards = desk.prepare('SELECT COUNT(*) AS n FROM flashcards').get().n;
+    queueWholeLibrary(desk, { at: new Date(now).toISOString() });
+    const startPeak = peakNow();
+    let t = performance.now();
+    const up = await syncRound(desk, net, { now });
+    const upMs = performance.now() - t, upPeak = peakNow();
+    now += 1000;
+    t = performance.now();
+    const down = await syncRound(empty, net, { now });
+    const downMs = performance.now() - t, downPeak = peakNow();
+    const want = S.wireMap(master);
+    const got = S.wireMap(empty), back = S.wireMap(desk);
+    const differ = (m, name) => [...[...want].filter(([k, v]) => m.get(k) !== v).map(([k, v]) => `${k}: ${S.columnDiff(v, m.get(k), name)}`),
+        ...[...m.keys()].filter(k => !want.has(k)).map(k => `${k}: only on ${name}`)];
+    check('the whole library is accepted, nothing refused', [up.refused, up.held, up.waiting], [0, 0, 0]);
+    check('an empty desktop pulls every row, and reads the same as the master', [down.waiting, differ(got, 'the new desktop')], [0, []]);
+    check('the sending desktop reads the same as the master', differ(back, 'the sender'), []);
+    console.log(`  ${cards} cards, ${want.size} rows: push and pull back ${(upMs / 1000).toFixed(1)} s (${up.sent} lines, ${up.pulled} rows back); `
+        + `an empty desktop pulls it in ${(downMs / 1000).toFixed(1)} s. Peak memory of the one process holding all three libraries: `
+        + `${mb(startPeak)} before, ${mb(upPeak)} after the push, ${mb(downPeak)} after the pull (heap limit 256 MB)`);
+    for (const c of [desk, master, empty]) c.close();
+    console.log(`\n${pass} passed, ${fail} failed`);
+}
