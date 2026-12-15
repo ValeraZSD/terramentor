@@ -1051,12 +1051,12 @@ export const api = {
         }, true);
     },
     /** The session's events, until it ends, `signal` fires or the stream goes silent past
-     *  LIVE_STALE_MS; `onOpen` runs once the stream is up, `onBytes` on everything it brings
-     *  (keep-alives too). A refusal throws with its `status` (404: no such session is running). */
-    liveEvents: async function* (id: string, signal: AbortSignal, { onOpen, onBytes }: { onOpen?: () => void; onBytes?: () => void } = {}): AsyncGenerator<LiveEvent> {
+     *  LIVE_STALE_MS; `onBytes` runs on everything it brings (keep-alives too), and only that
+     *  says the stream is alive: headers with no body after them do not. A refusal throws with
+     *  its `status` (404: no such session is running). */
+    liveEvents: async function* (id: string, signal: AbortSignal, { onBytes }: { onBytes?: () => void } = {}): AsyncGenerator<LiveEvent> {
         const res = await apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/events`, { signal }, true);
         if (!res.ok || !res.body) throw Object.assign(new Error(`API error: ${res.status}`), { status: res.status });
-        onOpen?.();
         for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as LiveEvent;
     },
 

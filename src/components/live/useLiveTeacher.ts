@@ -6,7 +6,7 @@
 // (server/routes/live.js); the page only captures and plays.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
-import { fromPcm16Base64, shareProblem, toPcm16 } from '../../utils/liveCapture';
+import { fromPcm16Base64, shareProblem, takesOver, toPcm16 } from '../../utils/liveCapture';
 import type { LiveEvent, LiveHelpLevel, LiveMark, LiveState, LiveStatus } from './liveTypes';
 
 export type LivePhase =
@@ -37,6 +37,9 @@ const GIVE_UP_MS = 35_000;
 const MAX_AUDIO_QUEUE = 20;
 /** An audio upload not answered in this long is given up, with what queued behind it. */
 const AUDIO_SEND_MS = 3000;
+/** A picture upload not answered in this long is given up (a 1600 px picture on a slow line takes
+ *  seconds); the window goes again on the next beat. */
+const PICTURE_SEND_MS = 10_000;
 /** A pause the server did not answer is asked this many times in all, this far apart: until it
  *  hears one, the session stays connected there. */
 const PAUSE_TRIES = 3;
@@ -133,11 +136,17 @@ export function useLiveTeacher() {
     const readAtRef = useRef(0);
     readAtRef.current = readAt;
 
-    /** A state from the server: what the page shows, the clock's base, the epoch media is tagged with. */
-    const takeState = useCallback((s: LiveState) => {
+    /** The session state taken last, so one made before it that lands after it is not taken. */
+    const lastState = useRef<{ id: string; seq: number } | null>(null);
+    /** A state from the server: what the page shows, the clock's base, the epoch media is tagged with.
+     *  False when it is older than the one taken last: the caller then acts on nothing in it. */
+    const takeState = useCallback((s: LiveState): boolean => {
+        if (!takesOver(lastState.current, s)) return false;
+        lastState.current = { id: s.id, seq: s.seq };
         setSession(s);
         setReadAt(Date.now());
         epoch.current = s.epoch;
+        return true;
     }, []);
 
     // ---- the teacher's voice -------------------------------------------------
@@ -283,7 +292,8 @@ export function useLiveTeacher() {
         switch (e.type) {
             case 'state': {
                 const { type: _type, ...s } = e;
-                takeState(s);
+                // Another session's late event, or a state older than one an answer already brought.
+                if (idRef.current !== id || !takeState(s)) return;
                 setLevel(s.helpLevel);
                 if (s.state === 'live') {
                     // Live there while this page holds it (Pause pressed, or no window shared): a pause
@@ -324,8 +334,9 @@ export function useLiveTeacher() {
         const ctrl = new AbortController();
         events.current = ctrl;
         void (async () => {
-            // The stream's last sign of life: its opening, or the last bytes it brought (events and
-            // the server's keep-alives alike).
+            // The stream's last sign of life: the last bytes it brought (events and the server's
+            // keep-alives alike). Headers alone are not one: a try that gets them and then no bytes
+            // stays under the same limit, so the page still gives up GIVE_UP_MS after the last.
             let heard = Date.now();
             while (!ctrl.signal.aborted && idRef.current === id) {
                 const left = GIVE_UP_MS - (Date.now() - heard);
@@ -336,7 +347,8 @@ export function useLiveTeacher() {
                 ctrl.signal.addEventListener('abort', stop);
                 const limit = setTimeout(stop, left);
                 try {
-                    const hooks = { onOpen: () => { heard = Date.now(); clearTimeout(limit); }, onBytes: () => { heard = Date.now(); } };
+                    // Past the first bytes the stream's own silence limit (LIVE_STALE_MS) ends a try that stalls.
+                    const hooks = { onBytes: () => { heard = Date.now(); clearTimeout(limit); } };
                     for await (const e of api.liveEvents(id, attempt.signal, hooks)) onEvent(e, id);
                 } catch (err) {
                     if (isGone(err) && !ctrl.signal.aborted) { lost(id); return; }
@@ -488,19 +500,53 @@ export function useLiveTeacher() {
         let busy = false;
         /** The epoch the picture in the worker was grabbed in (one at a time: `busy`). */
         let grabbedIn = 0;
+        // A picture the server did not take is not counted as sent: the worker forgets what it
+        // sent, so the window goes again on the next beat even if it did not change.
+        const unsent = () => worker.postMessage({ type: 'forget' });
+        // Pictures go one upload at a time. A picture made while one is on its way waits, and a
+        // newer one takes its place: on a slow line the teacher gets the window as it is now, not
+        // a queue of what it was.
+        let waiting: { jpeg: ArrayBuffer; epoch: number } | null = null;
+        /** The upload on its way: one from before a pause is given up when the first picture after it comes. */
+        let onItsWay: { epoch: number; stop: () => void } | null = null;
+        let uploading = false;
+        const upload = async () => {
+            if (uploading) return;
+            uploading = true;
+            while (waiting && flowing.current && !sends.signal.aborted) {
+                const pic: { jpeg: ArrayBuffer; epoch: number } = waiting;
+                waiting = null;
+                // One grabbed before a pause is of a window the learner has moved on from.
+                if (pic.epoch !== epoch.current) { unsent(); continue; }
+                const one = new AbortController();
+                const stop = () => one.abort();
+                sends.signal.addEventListener('abort', stop);
+                const limit = setTimeout(stop, PICTURE_SEND_MS);
+                onItsWay = { epoch: pic.epoch, stop };
+                try {
+                    const res = await api.liveSend(id, 'frame', pic.jpeg, { epoch: pic.epoch, n: ++frameCount.current, signal: one.signal });
+                    if (res.status === 404) { lost(id); break; }
+                    // A newer picture waiting is what goes next; forgetting would send the window twice.
+                    if (!res.ok && !waiting) unsent();
+                } catch {
+                    if (!waiting) unsent();
+                } finally {
+                    onItsWay = null;
+                    clearTimeout(limit);
+                    sends.signal.removeEventListener('abort', stop);
+                }
+            }
+            uploading = false;
+        };
         worker.onmessage = async (e: MessageEvent<{ type: 'beat' | 'ready' | 'jpeg'; buffer?: ArrayBuffer }>) => {
             const msg = e.data;
             if (msg.type === 'ready') { busy = false; return; }
             if (msg.type === 'jpeg' && msg.buffer) {
-                // A picture the server did not take is not counted as sent: the worker forgets
-                // what it sent, so the window goes again on the next beat even if it did not change.
-                const unsent = () => worker.postMessage({ type: 'forget' });
-                // One grabbed before a pause is of a window the learner has moved on from.
                 if (!flowing.current || grabbedIn !== epoch.current) { unsent(); return; }
-                void api.liveSend(id, 'frame', msg.buffer, { epoch: grabbedIn, n: ++frameCount.current, signal: sends.signal }).then(
-                    (res) => { if (res.status === 404) lost(id); else if (!res.ok) unsent(); },
-                    unsent,
-                );
+                waiting = { jpeg: msg.buffer, epoch: grabbedIn };
+                // The server would refuse it anyway; the window as it is now goes in its place.
+                if (onItsWay && onItsWay.epoch !== grabbedIn) onItsWay.stop();
+                void upload();
                 return;
             }
             if (msg.type !== 'beat' || busy || !flowing.current || track.readyState !== 'live') return;
@@ -577,7 +623,9 @@ export function useLiveTeacher() {
             if (resuming) {
                 const s = await api.liveControl(id, 'resume');
                 if (cancelled()) throw stopped;
-                takeState(s);
+                // An answer older than an event already taken (the server paused it since): the
+                // event has set the page, and the answer moves nothing.
+                if (!takeState(s)) return;
             }
             flowing.current = true;
             show('live');
@@ -638,7 +686,7 @@ export function useLiveTeacher() {
             // Applied only if nothing changed meanwhile: sharing stopped, Pause pressed again or the
             // session ended each leave the page as they put it.
             if (idRef.current !== id || media.current !== m || held.current) return;
-            takeState(s);
+            if (!takeState(s)) return;
             if (s.state === 'live') { flowing.current = !!m; show('live'); }
         } catch (err) {
             if (isGone(err)) lost(id); // otherwise the event stream says what happened
