@@ -562,6 +562,9 @@ export function cached(db, sql) {
     return s.reader ? s.pluck(false) : s;
 }
 
+/** How many statements a connection holds (the gates watch it stay bounded). */
+export const cachedCount = (db) => STATEMENTS.get(db)?.size ?? 0;
+
 /**
  * What a sync needs of one library while it encodes or reads rows: its row
  * numbers by uuid and back (cached; a miss is asked again, since rows arrive),
@@ -1207,7 +1210,8 @@ export function applyRows(db, rows, ctx = wireContext(db)) {
  * @param {{ table: string, key: string, existing: number|null, row: Record<string, unknown> }} r
  */
 export function writeRow(ctx, r) {
-    const cols = Object.keys(r.row);
+    // Sorted: the sender's column order would otherwise make a statement per order.
+    const cols = Object.keys(r.row).sort();
     if (r.table === 'settings') {
         ctx.prep('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(r.key, r.row.value);
     } else if (r.existing != null) {

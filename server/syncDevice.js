@@ -103,7 +103,11 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
     })();
 }
 
-/** After a restored master: forget its old numbers, send everything, pull from the start. */
+/**
+ * After a restored master: forget its old numbers, send everything, pull from
+ * the start. One transaction: stopped halfway, the next round would find
+ * nothing to start over from and never send the whole library.
+ */
 function startOver(db, now) {
     ensureRoundTables(db);
     db.transaction(() => {
@@ -111,8 +115,8 @@ function startOver(db, now) {
         cached(db,'DELETE FROM sync_inbox').run();
         setMeta(db, 'pulled', '0');
         cached(db,"DELETE FROM sync_meta WHERE name = 'known'").run();
+        queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
     })();
-    queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
 }
 
 // ---- push --------------------------------------------------------------------------------
@@ -122,8 +126,10 @@ function startOver(db, now) {
  * topics parents first; then a new row's columns that name rows of a later
  * table (`LATE_COLUMNS`), and any line carrying them; gravestones last,
  * children before parents. Each entry: `wire` (what is sent) and `local`
- * (the line it clears, null for a late follow-up). A line whose row is no
- * longer here (taken by a delete applied from the master) is dropped.
+ * (the line it clears). A new row's early part `holds` its line: only its
+ * late follow-up, accepted, clears it, so a round cut between the two sends
+ * both again. A line whose row is no longer here (taken by a delete applied
+ * from the master) is dropped.
  */
 function collectLines(ctx) {
     const db = ctx.db;
@@ -148,10 +154,10 @@ function collectLines(ctx) {
         }
         const lateCols = LATE_COLUMNS[l.tbl] || [];
         if (l.grp === NEW_LINE) {
-            early.push({ wire: { ...head, v: omit(w.v, lateCols) }, local });
+            early.push({ wire: { ...head, v: omit(w.v, lateCols) }, local, holds: lateCols.length > 0 });
             if (lateCols.length) {
                 const g = columnGroup(l.tbl, lateCols[0]) ?? 'row';
-                late.push({ wire: { t: l.tbl, k: l.row_key, g, base: l.base, at: l.changed_at, v: pick(w.v, lateCols) }, local: null });
+                late.push({ wire: { t: l.tbl, k: l.row_key, g, base: l.base, at: l.changed_at, v: pick(w.v, lateCols) }, local });
             }
         } else {
             const cols = groupColumns(l.tbl, l.grp);
@@ -199,12 +205,12 @@ function takeAnswers(db, batch, res, tally, now) {
     if (!Array.isArray(res?.answers) || res.answers.length !== batch.length) throw new Error('the master answered a push with the wrong number of answers');
     const own = deviceId(db);
     quietly(db, () => {
-        batch.forEach(({ wire, local }, i) => {
+        batch.forEach(({ wire, local, holds }, i) => {
             const a = res.answers[i] || {};
             const same = local ? stillSent(db, local) : true;
             if (a.s === 'accepted') {
                 tally.accepted++;
-                if (local && same) clearLine(db, local);
+                if (local && same && !holds) clearLine(db, local);
                 return;
             }
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }

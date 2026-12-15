@@ -45,7 +45,8 @@ const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
 const { masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
 const { syncRound, queueWholeLibrary, roundState } = await import(B + 'syncDevice.js');
 const { enableSync, disableSync } = await import(B + 'syncChanges.js');
-const { DECLARATION_DIGESTS, WIRE_PROTOCOL } = await import(B + 'syncWire.js');
+const { DECLARATION_DIGESTS, WIRE_PROTOCOL, cachedCount, wireContext, writeRow } = await import(B + 'syncWire.js');
+const { MAX_PUSH_BYTES } = await import(B + 'syncProtocol.js');
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -404,6 +405,32 @@ console.log('--- clocks and faults ---');
     check('...the desktops send their libraries again: nothing lost, every copy the same', [titleOn(w.master, X), w.same()], ['Topic X', [0, 0]]);
     w.close();
 }
+{
+    // A new course whose push takes two requests: its late columns (the
+    // schedule naming topics) go in the second. Cut between the two, the
+    // course's line stays until they are in.
+    const w = world({ desktops: 1 });
+    const [d1] = w.ds;
+    const { P, X } = course(d1);
+    d1.stamp(() => {
+        const pid = idOf(d1, 'projects', P), at = d1.iso();
+        const put = d1.db.prepare('INSERT INTO nodes (uuid, project_id, title, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+        for (let i = 0; i < 600; i++) put.run(w.sim.rng.uuid(), pid, `Topic ${i}`, i + 2, at, at);
+        d1.run('UPDATE projects SET baseline_schedule = ? WHERE uuid = ?',
+            JSON.stringify({ generated_at: at, nodes: { [idOf(d1, 'nodes', X)]: { weight: 3 } } }), P);
+    });
+    const schedule = (c) => JSON.parse(c.one('SELECT baseline_schedule FROM projects WHERE uuid = ?', P)?.baseline_schedule ?? 'null')?.nodes;
+    w.later();
+    let calls = 0;
+    const cut = { ...w.net, push: (req) => { if (++calls === 2) throw new S.Fault('cut'); return w.net.push(req); } };
+    try { await syncRound(d1.db, cut, { now: d1.time() }); } catch { /* cut */ }
+    check('a round cut between two requests of one new course', [calls, w.master.one('SELECT COUNT(*) AS n FROM nodes').n > 0], [2, true]);
+    await w.settle();
+    check('...the course\'s schedule still reaches the master and stays on the desktop',
+        [schedule(w.master)?.[idOf(w.master, 'nodes', X)], schedule(d1)?.[idOf(d1, 'nodes', X)], kept(d1).length, w.same()],
+        [{ weight: 3 }, { weight: 3 }, 0, [0]]);
+    w.close();
+}
 
 // ============================================================================
 console.log('--- hostile requests ---');
@@ -421,6 +448,24 @@ console.log('--- hostile requests ---');
     check('a desktop library asked as a master: not_master', masterPull(d1.db, base, now).refused, 'not_master');
     const many = Array.from({ length: 501 }, () => ({ t: 'nodes', k: w.sim.rng.uuid(), g: 'gone', at: S.isoOf(w.sim.now) }));
     check('a push of more than 500 lines is refused whole', masterPush(w.master.db, { ...base, lines: many }, now).refused, 'bad_value');
+    const big = Array.from({ length: 3 }, () => ({ t: 'nodes', k: w.sim.rng.uuid(), g: 'row', at: S.isoOf(w.sim.now), v: { title: 'x'.repeat(MAX_PUSH_BYTES / 2) } }));
+    check('a push of several lines over the byte limit is refused whole', masterPush(w.master.db, { ...base, lines: big }, now).refused, 'bad_value');
+    check('...one line over it goes alone', Array.isArray(masterPush(w.master.db, { ...base, lines: big.slice(0, 1) }, now).answers), true);
+    const hello = (known) => masterHello(w.master.db, { ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], known }, now);
+    check('a hello whose known pair is not a number and a change is refused',
+        [{ seq: 1, change: {} }, { seq: 1, change: true }, { seq: 1 }, { seq: '1', change: 'x' }, 'x'].map(k => hello(k).refused),
+        ['bad_value', 'bad_value', 'bad_value', 'bad_value', 'bad_value']);
+    check('...none, or the empty pair, is a first hello', [hello(null).restored, hello({ seq: 0, change: null }).restored], [false, false]);
+    {
+        const X = w.sim.rng.uuid();
+        const n0 = cachedCount(w.master.db);
+        const r1 = { table: 'nodes', key: X, existing: 1, row: { title: 'a', position: 1 } };
+        const r2 = { table: 'nodes', key: X, existing: 1, row: { position: 2, title: 'b' } };
+        writeRow(wireContext(w.master.db, now), r1);
+        const n1 = cachedCount(w.master.db);
+        writeRow(wireContext(w.master.db, now), r2);
+        check('the same columns in another order reuse one statement', [n1 > n0, cachedCount(w.master.db) - n1], [true, 0]);
+    }
     const k = w.sim.rng.uuid(), at = S.isoOf(w.sim.now);
     const answers = masterPush(w.master.db, {
         ...base, lines: [

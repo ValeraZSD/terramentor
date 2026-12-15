@@ -42,7 +42,7 @@ import {
     readRow, readableTime, timeMs, wireContext, writeRow,
 } from './syncWire.js';
 import {
-    MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
+    MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
 } from './syncProtocol.js';
 
 const MASTER_SQL = `
@@ -180,6 +180,10 @@ function checkRequest(db, req) {
     return null;
 }
 
+/** None, the empty pair, or a number past 0 with its change's uuid. */
+const knownPairOk = (k) => k == null || (isPlainObject(k) && Number.isSafeInteger(k.seq)
+    && (k.seq === 0 ? k.change == null : k.seq > 0 && typeof k.change === 'string' && k.change.length <= 64));
+
 /**
  * The first message of a round. Refuses a protocol or a declaration this
  * build cannot serve (`update_needed`, and `side` says who must update).
@@ -194,11 +198,12 @@ export function masterHello(db, req, { now = Date.now() } = {}) {
     if (req.digest !== DECLARATION_DIGESTS[req.protocol]) {
         return { refused: 'update_needed', side: 'receiver', detail: 'a declaration this master does not know' };
     }
+    if (!knownPairOk(req.known)) return { refused: 'bad_value', detail: 'known is a number and a change, or none' };
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
         numberOwnChanges(ctx, now);
         const known = req.known;
-        const restored = !!(known && Number.isSafeInteger(known.seq) && known.seq > 0
+        const restored = !!(known && known.seq > 0
             && !ctx.prep('SELECT 1 FROM sync_log WHERE seq = ? AND change = ?').get(known.seq, known.change));
         const clock = Number.isFinite(req.clock) ? req.clock : null;
         return {
@@ -254,6 +259,10 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
     if (bad) return bad;
     if (!Array.isArray(req.lines) || req.lines.length > MAX_PUSH_LINES) {
         return { refused: 'bad_value', detail: `a push carries at most ${MAX_PUSH_LINES} lines` };
+    }
+    // Measured as the desktop cuts its batches (syncDevice.js `batches`): a larger single line goes alone.
+    if (req.lines.length > 1 && req.lines.reduce((n, l) => n + (JSON.stringify(l) ?? '').length, 0) > MAX_PUSH_BYTES) {
+        return { refused: 'bad_value', detail: `a push of several lines carries at most ${MAX_PUSH_BYTES} bytes` };
     }
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
