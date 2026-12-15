@@ -76,8 +76,12 @@ const flag = () => int(0, 1);
 const oneOf = (values) => ({ kind: 'enum', values: [...values] });
 /** A lowercase name from a list kept in code (a status, a source): letters, digits, `_`. */
 const word = (max = 64) => ({ kind: 'word', max });
-/** A time; `future` allows a date ahead (a card due later, a parked card's 9999). */
-const time = ({ future = false } = {}) => ({ kind: 'time', future });
+/**
+ * A time; `future` allows a date ahead (a card due later, a parked card's
+ * 9999); `utc` stores it as toISOString writes it, for a column compared
+ * with a clock as text.
+ */
+const time = ({ future = false, utc = false } = {}) => ({ kind: 'time', future, utc });
 const day = () => ({ kind: 'day' });
 const hour = () => ({ kind: 'hour' });
 const hash = () => ({ kind: 'hash' });
@@ -109,12 +113,15 @@ const dropped = (to, why) => ({ kind: 'dropped', to, why });
  *   mark(at, to)        a place in `to`'s numbering, as `mark` above
  *   keys(at, to)        the object at `at` is keyed by `to`'s row numbers
  *   forms(at, [...])    the value is text in one of the forms (see `form`)
+ *   dropped(at, to)     `to`'s row number, a table this protocol does not
+ *                       carry: removed on the wire, refused on arrival
  */
 const site = {
     id: (at, to) => ({ at, to, how: 'id' }),
     mark: (at, to) => ({ at, to, how: 'mark' }),
     keys: (at, to) => ({ at, to, how: 'keys' }),
     forms: (at, forms) => ({ at, forms, how: 'forms' }),
+    dropped: (at, to) => ({ at, to, how: 'dropped' }),
 };
 
 /**
@@ -143,7 +150,6 @@ const FEED_KEYS = [
 // ---- shapes a JSON column must have ---------------------------------------------
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isWeekdays = (v) => Array.isArray(v) && v.length <= 7 && v.every(d => Number.isInteger(d) && d >= 0 && d <= 7);
-const arrayOf = (pred) => (v) => Array.isArray(v) && v.every(pred);
 const anyJson = null;
 
 // ---- the declaration ------------------------------------------------------------
@@ -172,7 +178,8 @@ const DECLARATION = {
         generated_by: json(SHORT, [], isPlainObject),
         creation_pending_links: local('links this computer\'s model still owes the course it is writing'),
         creation_finished: flag(),
-        made_from: json(TEXT, [], isPlainObject),
+        // shortCourses.js: a course made from a chat's attachment names it by number.
+        made_from: json(TEXT, [site.dropped('$.attachment', 'chat_attachments')], isPlainObject),
         exam_on_screen: int(0, 1e6), exam_questions: int(0, 1e6), exam_minutes: int(0, 1e6), exam_pass: int(0, 1e6),
         look_back_skipped_at: time(), size_choice: word(),
         deleted_at: time(), deleted_by: deletedBy(),
@@ -197,7 +204,7 @@ const DECLARATION = {
     flashcards: {
         node_id: ref('nodes'), front: text(), back: text(), extra: text(), extra_front: text(),
         media: json(TEXT, [], anyJson), say: json(TEXT, [], anyJson),
-        difficulty: int(0, 10), last_reviewed: time(), next_review: time({ future: true }),
+        difficulty: int(0, 10), last_reviewed: time(), next_review: time({ future: true, utc: true }),
         review_count: int(0, 1e6), created_at: time(),
         ease_factor: real(0, 100), last_interval: int(0, 1e6),
         stability: real(0, 1e6), stability_fast: real(0, 1e6), fsrs_difficulty: real(0, 11),
@@ -414,16 +421,26 @@ export const keyColumn = (table) => (table === 'settings' ? 'key' : 'uuid');
  * when the declaration changes and the protocol does not.
  */
 export function declarationDigest() {
-    const plainOf = (spec) => JSON.stringify(spec, (key, v) => {
+    const parts = WIRE_TABLES.map(t => `${t}{${Object.keys(WIRE[t]).sort().map(c => `${c}=${specText(WIRE[t][c])}`).join(';')}}`);
+    parts.push(`rules ${specText(TABLE_RULES)}`, `settings ${specText(SERVER_SETTING_CHECKS)}`);
+    return createHash('sha256').update(`protocol ${WIRE_PROTOCOL}\n${parts.join('\n')}`).digest('hex');
+}
+
+/**
+ * A part of the declaration as the digest reads it. A check is its code and
+ * the limits it was made with (`made`): a changed body or limit is a changed
+ * declaration.
+ */
+export function specText(spec) {
+    return JSON.stringify(spec, (key, v) => {
         if (key === 'why') return undefined;
-        // A check is its code: a changed body is a changed declaration.
-        if (typeof v === 'function') return `fn:${v.name || 'anonymous'}:${createHash('sha256').update(String(v).replace(/\r\n/g, '\n')).digest('hex').slice(0, 16)}`;
+        if (typeof v === 'function') {
+            const code = createHash('sha256').update(String(v).replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
+            return `fn:${v.name || 'anonymous'}:${code}${v.madeWith ? `:${specText(v.madeWith)}` : ''}`;
+        }
         if (v instanceof RegExp) return `re:${v.source}`;
         return v;
     });
-    const parts = WIRE_TABLES.map(t => `${t}{${Object.keys(WIRE[t]).sort().map(c => `${c}=${plainOf(WIRE[t][c])}`).join(';')}}`);
-    parts.push(`rules ${plainOf(TABLE_RULES)}`, `settings ${plainOf(SERVER_SETTING_CHECKS)}`);
-    return createHash('sha256').update(`protocol ${WIRE_PROTOCOL}\n${parts.join('\n')}`).digest('hex');
 }
 
 /**
@@ -432,7 +449,7 @@ export function declarationDigest() {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: '502ff21316b75feb0bd6ed95f442b64811326652313622a0dd38fa818c838ff5',
+    1: '1e2435e165f13cc47339a434468a9d6f2541528c091029f4d2fd4f7fbb10e3ae',
 });
 
 /**
@@ -510,7 +527,7 @@ const compiledForms = (forms) => {
 /** The tables a JSON or text column names (caches aside). */
 function namedTables(spec) {
     if (spec.kind === 'json') {
-        return spec.ids.flatMap(site => (site.to ? [site.to]
+        return spec.ids.filter(site => site.how !== 'dropped').flatMap(site => (site.to ? [site.to]
             : compiledForms(site.forms || []).flatMap(f => f.parts.filter(p => p.kind === 'id').map(p => p.table))));
     }
     if (spec.kind === 'coded') return compiledForms(spec.forms).flatMap(f => f.parts.filter(p => p.kind === 'id').map(p => p.table));
@@ -532,14 +549,15 @@ export const LATE_COLUMNS = Object.freeze(Object.fromEntries(WIRE_TABLES.map(t =
  * numbers by uuid and back (cached; a miss is asked again, since rows arrive),
  * and what encoding had to leave out.
  */
-export function wireContext(db) {
+export function wireContext(db, { now = Date.now() } = {}) {
     const toUuid = new Map(), toId = new Map();
     const stmts = new Map();
     const prep = (sql) => { if (!stmts.has(sql)) stmts.set(sql, db.prepare(sql)); return stmts.get(sql); };
     const tableMap = (m, t) => { if (!m.has(t)) m.set(t, new Map()); return m.get(t); };
     const ctx = {
         db,
-        now: Date.now(),
+        /** This computer's clock, read once: a time past it by more than CLOCK_SKEW_MS is too far ahead. */
+        now,
         uuidOf(table, id) {
             const m = tableMap(toUuid, table);
             if (m.has(id)) return m.get(id);
@@ -630,7 +648,10 @@ function jsonToWire(ctx, table, column, spec, raw) {
         eachAt(box, parsePath(s.at), (holder, key) => {
             const v = holder[key];
             if (v == null) return;
-            if (s.how === 'keys') {
+            if (s.how === 'dropped') {
+                ctx.note('dropped', place);
+                setOrRemove(holder, key, null);
+            } else if (s.how === 'keys') {
                 if (!isPlainObject(v)) return;
                 const next = {};
                 for (const [k, x] of Object.entries(v)) {
@@ -694,6 +715,10 @@ export function encodeRow(ctx, table, row, { only = null, without = null } = {})
     return { t: table, k, v };
 }
 
+/** Rows and bytes one read of a table holds at most (a single larger row is read alone). */
+export const PAGE_ROWS = 2_000;
+export const PAGE_BYTES = 16 * 1_048_576;
+
 /**
  * Every row of `table` on the wire, in an order a receiver can write: nodes
  * parents first. Iterates, so a large library is never held in memory.
@@ -709,28 +734,38 @@ export function* encodeTable(ctx, table, how = {}) {
         }
         return;
     }
-    const sql = table === 'nodes'
+    // A page of row names with their sizes, then the rows themselves in reads
+    // of at most PAGE_BYTES: a page of whole documents could outgrow the heap.
+    // Collected, not iterated: a lookup needs the connection an open iterator
+    // would hold. Deleted rows travel too (their delete marks are columns).
+    const size = schemaOf(db, table).wide.map(c => `COALESCE(octet_length(t."${c}"), 0)`).join(' + ') || '0';
+    const keys = table === 'nodes'
         ? `WITH RECURSIVE depth(id, d) AS (
-             SELECT id, 0 FROM nodes WHERE parent_id IS NULL OR parent_id NOT IN (SELECT id FROM nodes)
-             UNION ALL SELECT n.id, depth.d + 1 FROM nodes n JOIN depth ON n.parent_id = depth.id)
-           SELECT n.* FROM nodes n JOIN depth ON depth.id = n.id WHERE n.uuid IS NOT NULL ORDER BY depth.d, n.id`
-        : `SELECT * FROM "${table}" WHERE uuid IS NOT NULL ORDER BY rowid`;
-    // Rows are collected a slice at a time: a lookup needs the connection that
-    // an open iterator would hold.
-    const SLICE = 2_000;
-    const stmt = db.prepare(`${sql} LIMIT ? OFFSET ?`);
-    for (let off = 0; ; off += SLICE) {
-        const rows = stmt.all(SLICE, off);
-        for (const r of rows) {
-            const w = encodeRow(ctx, table, r, how);
-            if (how.only && Object.values(w.v).every(x => x == null)) continue;
-            yield w;
+             SELECT id, 0 FROM nodes /* with deleted */ WHERE parent_id IS NULL OR parent_id NOT IN (SELECT id FROM nodes /* with deleted */)
+             UNION ALL SELECT t.id, depth.d + 1 FROM nodes /* with deleted */ t JOIN depth ON t.parent_id = depth.id)
+           SELECT t.rowid AS r, ${size} AS s FROM nodes /* with deleted */ t JOIN depth ON depth.id = t.id WHERE t.uuid IS NOT NULL ORDER BY depth.d, t.id`
+        : `SELECT t.rowid AS r, ${size} AS s FROM "${table}" t WHERE t.uuid IS NOT NULL ORDER BY t.rowid`;
+    const page = db.prepare(`${keys} LIMIT ? OFFSET ?`);
+    const read = db.prepare(`SELECT t.* FROM json_each(?) j JOIN "${table}" t ON t.rowid = j.value ORDER BY j.key`);
+    for (let off = 0; ; off += PAGE_ROWS) {
+        const named = page.all(PAGE_ROWS, off);
+        for (let i = 0; i < named.length;) {
+            const ids = [];
+            for (let bytes = 0; i < named.length && (!ids.length || bytes + named[i].s <= PAGE_BYTES); i++) {
+                ids.push(named[i].r);
+                bytes += named[i].s;
+            }
+            for (const r of read.all(JSON.stringify(ids))) yield encodeRow(ctx, table, r, how);
         }
-        if (rows.length < SLICE) break;
+        if (named.length < PAGE_ROWS) break;
     }
 }
 
-/** Every travelling row of the library, parents before the rows that point at them. */
+/**
+ * Every travelling row of the library, parents before the rows that point at
+ * them. The columns that name a later table follow in a last pass, for every
+ * row, empty or not: an empty one empties a copy that had a value.
+ */
 export function* encodeLibrary(ctx) {
     for (const t of WIRE_TABLES) yield* encodeTable(ctx, t, { without: LATE_COLUMNS[t] });
     for (const [t, cols] of Object.entries(LATE_COLUMNS)) yield* encodeTable(ctx, t, { only: cols });
@@ -756,8 +791,9 @@ class Refusal extends Error {
 }
 const refuse = (reason, column, detail) => { throw new Refusal(reason, column, detail); };
 
-// The forms SQLite's date functions read (an offset needs its colon).
-const ISO_TIME = /^\d{4}-\d\d-\d\d[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-]\d\d:\d\d)?$/;
+// The forms SQLite's date functions read: an offset needs its colon, and
+// julianday() reads no offset past 14 hours.
+const ISO_TIME = /^\d{4}-\d\d-\d\d[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-](0\d|1[0-4]):[0-5]\d)?$/;
 const DAY = /^\d{4}-\d\d-\d\d$/;
 const HOUR = /^\d{4}-\d\d-\d\dT\d\d$/;
 const WORD = /^[a-z][a-z0-9_]*$/;
@@ -776,6 +812,8 @@ const realDay = (s) => {
     const ms = Date.parse(`${s}T00:00:00Z`);
     return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s;
 };
+/** A time in a form SQLite reads, on a day the calendar has, not before 1970. */
+const readableTime = (x) => typeof x === 'string' && ISO_TIME.test(x) && realDay(x.slice(0, 10)) && timeMs(x) >= 0;
 
 /** Depth and keys a stranger's JSON must keep to. */
 function checkJsonTree(v, column, depth = 0) {
@@ -814,11 +852,10 @@ function readValue(ctx, table, column, spec, x) {
             if (typeof x !== 'number' || !Number.isFinite(x) || x < spec.min || x > spec.max) bad(`not a number from ${spec.min} to ${spec.max}`);
             return x;
         case 'time': {
-            if (typeof x !== 'string' || !ISO_TIME.test(x) || !realDay(x.slice(0, 10))) bad('not a time');
+            if (!readableTime(x)) bad('not a time');
             const ms = timeMs(x);
-            if (!Number.isFinite(ms) || ms < 0) bad('not a real time');
             if (!spec.future && ms > ctx.now + CLOCK_SKEW_MS) refuse('too_far_ahead', column, x);
-            return x;
+            return spec.utc ? new Date(ms).toISOString() : x;
         }
         case 'day':
             if (typeof x !== 'string' || !DAY.test(x) || !realDay(x)) bad('not a day');
@@ -896,6 +933,7 @@ function jsonToLocal(ctx, table, column, spec, x) {
         eachAt(box, parsePath(s.at), (holder, key) => {
             const v = holder[key];
             if (v == null) return;
+            if (s.how === 'dropped') refuse('bad_value', column, `${s.at} names a ${s.to} row, which does not travel`);
             if (s.how === 'keys') {
                 if (!isPlainObject(v)) refuse('bad_value', column, `${s.at} is not an object`);
                 const next = {};
@@ -931,6 +969,8 @@ function schemaOf(db, table) {
         const cols = db.prepare(`PRAGMA table_info("${table}")`).all();
         m.set(table, {
             names: new Set(cols.map(c => c.name)),
+            /** Columns that can hold text or bytes of any length: what a row's size is made of. */
+            wide: cols.filter(c => !/INT|REAL|FLOA|DOUB|NUM|BOOL/i.test(c.type)).map(c => c.name),
             required: cols.filter(c => c.notnull && c.dflt_value == null && !(c.pk && /INT/i.test(c.type))).map(c => c.name),
             notNull: new Set(cols.filter(c => c.notnull).map(c => c.name)),
         });
@@ -965,18 +1005,23 @@ function readSetting(ctx, w) {
     return { key, value };
 }
 
-const jsonCheck = (max, pred) => (value) => {
+/** A check that closes over limits carries them, so the digest reads them (`specText`). */
+const made = (check, madeWith) => Object.assign(check, { madeWith });
+const jsonCheck = (max, pred) => made((value) => {
     if (value.length > max) throw new Error(`longer than ${max}`);
     const parsed = JSON.parse(value);
     checkJsonTree(parsed, 'value');
     if (!pred(parsed)) throw new Error('not the shape this setting holds');
     return value;
-};
-const numberIn = (min, max, whole = false) => (value) => {
+}, { max, pred });
+const numberIn = (min, max, whole = false) => made((value) => {
     const n = Number(value);
     if (!/^-?\d+(\.\d+)?$/.test(value) || n < min || n > max || (whole && !Number.isInteger(n))) throw new Error(`not a number from ${min} to ${max}`);
     return value;
-};
+}, { min, max, whole });
+const yesOrNo = (v) => { if (!['0', '1', 'true', 'false'].includes(v)) throw new Error('not a yes or no'); return v; };
+/** The check makers, for the gate to prove their limits reach the digest. */
+export const CHECK_MAKERS = Object.freeze({ numberIn, jsonCheck });
 const isNumbers = (v) => (Array.isArray(v) ? v : isPlainObject(v) ? Object.values(v) : [null]).every(x => typeof x === 'number' && Number.isFinite(x));
 
 /**
@@ -988,10 +1033,10 @@ export const SERVER_SETTING_CHECKS = Object.freeze({
     fsrs_params: jsonCheck(4_096, isNumbers),
     bkt_params_meta: jsonCheck(16_384, isPlainObject),
     fsrs_params_meta: jsonCheck(16_384, isPlainObject),
-    onboarding_dismissed: (v) => { if (!['0', '1', 'true', 'false'].includes(v)) throw new Error('not a yes or no'); return v; },
-    first_lesson_read_at: (v) => { if (!ISO_TIME.test(v) || !Number.isFinite(timeMs(v))) throw new Error('not a time'); return v; },
+    onboarding_dismissed: yesOrNo,
+    first_lesson_read_at: (v) => { if (!readableTime(v)) throw new Error('not a time'); return v; },
     deck_new_per_day_: numberIn(0, 100_000, true),
-    teach_topics_: (v) => { if (!['0', '1', 'true', 'false'].includes(v)) throw new Error('not a yes or no'); return v; },
+    teach_topics_: yesOrNo,
     desired_retention_: numberIn(0.5, 0.999),
 });
 
@@ -1053,32 +1098,44 @@ export function readRow(ctx, w) {
  * Rules across one table's columns, on the row as it will stand once written
  * (the columns it holds here, with the ones sent over them). Each returns
  * `{ column, detail }` or null.
- * Study time: one device adds at most an hour to one clock hour, over every
- * topic and activity. Topics: a topic is never moved under itself or under a
- * topic below it (a cycle the tree's recursive walks would never leave).
+ * Study time: a new row names its device (the schema's default is this
+ * computer's own name), and one device adds at most an hour to one clock
+ * hour, over every topic and activity, as studyTime.js writes it. Topics: a
+ * topic's parent is in its course, and a topic is never moved under itself or
+ * under a topic below it (a cycle the tree's recursive walks would never leave).
  */
 const TABLE_RULES = {
-    study_time(ctx, row) {
+    study_time(ctx, row, existing) {
+        if (existing == null && row.device == null) return { column: 'device', detail: 'a new row names its device' };
         if (row.device == null || row.hour == null) return null;
         const others = ctx.prep('SELECT COALESCE(SUM(active_ms), 0) FROM study_time WHERE device = ? AND hour = ? AND uuid IS NOT ?')
             .pluck().get(row.device, row.hour, row.uuid);
         return others + (row.active_ms ?? 0) > HOUR_MS ? { column: 'active_ms', detail: 'more than an hour in one hour for one device' } : null;
     },
     nodes(ctx, row, existing) {
-        if (existing == null || row.parent_id == null) return null;
+        if (row.parent_id == null) return null;
+        const parentCourse = ctx.prep('SELECT project_id FROM nodes /* with deleted */ WHERE id = ?').pluck().get(row.parent_id);
+        if (parentCourse !== row.project_id) return { column: 'parent_id', detail: 'a parent in another course' };
+        if (existing == null) return null;
         // UNION, not UNION ALL: a cycle already here ends the walk.
-        const under = ctx.prep(`WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id WHERE n.parent_id IS NOT NULL)
+        const under = ctx.prep(`WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes /* with deleted */ n JOIN up ON n.id = up.id WHERE n.parent_id IS NOT NULL)
             SELECT 1 FROM up WHERE id = ?`).pluck().get(row.parent_id, row.id);
         return under ? { column: 'parent_id', detail: 'a topic under itself' } : null;
     },
 };
 
+/** SQLite's codes for a row that breaks a rule of the schema (a unique pair, a CHECK, a foreign key, a type). */
+const ROW_FAULTS = /^SQLITE_(CONSTRAINT|MISMATCH|TOOBIG)/;
+
 /**
  * Check and write wire rows into this library in one transaction that records
  * no change (rows a sync writes are not edits). A refused row is left out and
  * named; a row that breaks a rule of the schema itself (a unique pair, a
- * topic deleted here) is refused as `bad_value` with SQLite's words. A known
- * row has only the columns sent written over; a new one is inserted.
+ * topic deleted here) is refused as `bad_value` with SQLite's code and no
+ * column. Any other failure of the write (no room left, a locked or broken
+ * file) throws, and the whole batch is rolled back for the caller to send
+ * again. A known row has only the columns sent written over; a new one is
+ * inserted.
  * @returns {{ written: number, refused: Array<{ table: unknown, key: unknown, reason: string, column: string|null, detail: string }> }}
  */
 export function applyRows(db, rows, ctx = wireContext(db)) {
@@ -1106,8 +1163,10 @@ export function applyRows(db, rows, ctx = wireContext(db)) {
                 writeOne(r);
                 written++;
             } catch (e) {
-                if (!(e?.code?.startsWith?.('SQLITE_'))) throw e;
-                refused.push({ table: r.table, key: r.key, reason: 'bad_value', column: null, detail: String(e.message).slice(0, 300) });
+                // Only a rule of the schema is the row's fault; a full disk, a
+                // locked or broken file is this library's, and throws.
+                if (!ROW_FAULTS.test(e?.code ?? '')) throw e;
+                refused.push({ table: r.table, key: r.key, reason: 'bad_value', column: null, detail: `refused by the schema (${e.code})` });
             }
         }
     });

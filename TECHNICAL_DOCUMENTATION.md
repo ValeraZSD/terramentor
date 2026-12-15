@@ -150,13 +150,20 @@ uuid of the row they name, and back into this library's number on arrival; a
 place mark (`from`/`through`, `evidence_mark`) names the newest row at or before
 it. Pointers at the lesson stream's cache (`feed_items`) are left out and counted.
 Columns that are this computer's own state (declared `local`) stay home.
-Chats, assistant edits and item reports are not in protocol 1 (`LATER_TABLES`).
+Chats, assistant edits and item reports are not in protocol 1 (`LATER_TABLES`);
+a number naming one of them (a course's `made_from.attachment`) stays home too.
 A whole library goes parents first (`WIRE_TABLES` order, topics by depth; a
-course's JSON that names topics follows at the end, `LATE_COLUMNS`). On arrival
-each row is checked column by column and refused with a reason from `REASONS`
-(`unknown_table`, `unknown_column`, `bad_value`, `parent_missing`, `gone`,
-`too_far_ahead`, `over_plan`, `update_needed`) and the column; `applyRows` writes
-the rest inside `quietly()`, so a sync's writes leave no change-list line. The
+course's JSON that names topics follows at the end for every course, empty or
+not, `LATE_COLUMNS`), read at most 2,000 rows or 16 MB at a time. On arrival
+`readRow` checks each row column by column and refuses it with `unknown_table`,
+`unknown_column`, `bad_value`, `parent_missing` or `too_far_ahead` and, mostly,
+the column; `applyRows` writes the rest inside `quietly()`, so a sync's writes
+leave no change-list line. A row that breaks a rule of the schema itself is
+`bad_value` with SQLite's code and no column; a write that fails for the
+library's own reasons (no room left) throws and rolls the batch back for the
+caller to send again. `update_needed` answers a sender's protocol
+(`checkProtocol`), never a row; `gone` and `over_plan` are kept in `REASONS` for
+the steps that give them (the master's numbering, the plan limit). The
 declaration's digest is recorded per protocol (`DECLARATION_DIGESTS`); a build
 serves its protocol and the one before (`checkProtocol`). Nothing sends rows yet.
 Guard: `node tools/sync-wire-gates.mjs` (`--library <file>` also runs a read-only

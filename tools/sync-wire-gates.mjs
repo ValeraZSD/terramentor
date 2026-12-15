@@ -51,6 +51,9 @@ const SELF = fileURLToPath(import.meta.url);
 if (process.argv[2] === '--boot-only') {
     process.env.DB_PATH = process.argv[3];
     process.env.VAULT_ROOT = process.argv[4];
+    // Credentials a start moves out of the library go beside it, never to a
+    // file SECRETS_PATH in the caller's environment names.
+    process.env.SECRETS_PATH = `${process.argv[3]}.secrets.json`;
     const { default: bootDb } = await import(B + 'database.js');
     bootDb.close();
     process.exit(0);
@@ -58,13 +61,23 @@ if (process.argv[2] === '--boot-only') {
 
 const W = await import(B + 'syncWire.js');
 const { SYNC_TABLES, TRAVELLING_TABLES, LOOSE_POINTERS } = await import(B + 'syncTables.js');
-const { enableSync } = await import(B + 'syncChanges.js');
+const { enableSync, quietly } = await import(B + 'syncChanges.js');
 const { SETTING_SCOPES, settingSpec } = await import(B + 'settingsSchema.js');
 
+// One instant for the whole run, the size runs' too: every receiver's clock,
+// and every time "ahead" a case sends, is measured from it.
+const NOW = process.argv[2] === '--size-run' ? Number(process.argv[5]) : Date.now();
+const wctx = (conn) => W.wireContext(conn, { now: NOW });
+const apply = (conn, rows, ctx = wctx(conn)) => W.applyRows(conn, rows, ctx);
+
+// Every connection this run opens, closed before its scratch is removed:
+// on the way out, whatever stopped the run.
+const opened = new Set();
+const open = (file, options) => { const c = new Database(file, options); opened.add(c); return c; };
 const boot = (file, vault) => {
     const r = spawnSync(process.execPath, [SELF, '--boot-only', file, vault], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`could not make a library: ${r.stderr.slice(0, 2000)}`);
-    const conn = new Database(file);
+    const conn = open(file);
     conn.pragma('foreign_keys = ON');
     return conn;
 };
@@ -402,11 +415,15 @@ function compareLibraries(src, dst, { onProgress, only = null, strict = false } 
         const pointers = pointersOf(src, t);
         const cols = columnsOf(src, t).map(c => c.name).filter(c => !['id', 'uuid'].includes(c) && !(DEVICE_COLUMNS[t] || []).includes(c));
         const other = dst.prepare(`SELECT * FROM "${t}" WHERE uuid = ?`);
+        // A page of row names, each row read on its own: a page of whole
+        // documents could outgrow the heap.
         const SLICE = 2_000;
-        const page = src.prepare(`SELECT * FROM "${t}" WHERE uuid IS NOT NULL ORDER BY rowid LIMIT ? OFFSET ?`);
+        const page = src.prepare(`SELECT rowid FROM "${t}" WHERE uuid IS NOT NULL ORDER BY rowid LIMIT ? OFFSET ?`).pluck();
+        const one = src.prepare(`SELECT * FROM "${t}" WHERE rowid = ?`);
         for (let off = 0; ; off += SLICE) {
             const batch = page.all(SLICE, off);
-            for (const a of batch) {
+            for (const rowid of batch) {
+                const a = one.get(rowid);
                 if (only && !only.has(a.uuid)) continue;
                 rows++;
                 const b = other.get(a.uuid);
@@ -456,24 +473,28 @@ if (process.argv[2] === '--size-run') {
     const dst = new Database(dstFile);
     dst.pragma('foreign_keys = ON');
     const t0 = performance.now();
-    const ctx = W.wireContext(src);
-    const into = W.wireContext(dst);
+    const ctx = wctx(src);
+    const into = wctx(dst);
     let sent = 0, bytes = 0, written = 0;
     const refused = [];
-    let batch = [];
+    // A receiver takes a batch of at most 2,000 rows or 16 MB, whichever comes first.
+    let batch = [], batchBytes = 0;
     const flush = () => {
-        const r = W.applyRows(dst, batch, into);
+        const r = apply(dst, batch, into);
         written += r.written;
         refused.push(...r.refused.slice(0, 20 - Math.min(20, refused.length)));
         refused.total = (refused.total || 0) + r.refused.length;
         batch = [];
+        batchBytes = 0;
         sample('send');
     };
     for (const row of W.encodeLibrary(ctx)) {
         sent++;
-        bytes += JSON.stringify(row).length;
+        const size = JSON.stringify(row).length;
+        bytes += size;
+        if (batch.length && (batch.length >= 2_000 || batchBytes + size > 16 * 1048576)) flush();
         batch.push(row);
-        if (batch.length >= 2_000) flush();
+        batchBytes += size;
     }
     flush();
     const t1 = performance.now();
@@ -515,9 +536,17 @@ if (process.argv[2] === '--size-run') {
 
 // ============================================================================
 const scratch = mkdtempSync(join(tmpdir(), 'sync-wire-gates-'));
-// The owners of the copied lists open a library when imported: a scratch one.
+// The scratch goes whatever stops the run: with --library it holds a copy of a library.
+process.on('exit', () => {
+    for (const c of opened) { try { c.close(); } catch { /* already closed */ } }
+    try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a file the app's module still holds */ }
+});
+// The owners of the copied lists open a library when imported: a scratch one,
+// its credentials file beside it.
 process.env.DB_PATH = join(scratch, 'owners.db');
 process.env.VAULT_ROOT = join(scratch, 'vault-owners');
+process.env.SECRETS_PATH = join(scratch, 'owners.secrets.json');
+opened.add((await import(B + 'database.js')).default);
 const fresh = boot(join(scratch, 'fresh.db'), join(scratch, 'vault-fresh'));
 
 console.log('--- the declaration: every column of a carried table, and nothing else ---');
@@ -579,6 +608,19 @@ check('every library setting has a check on arrival',
     SETTING_SCOPES.library.filter(k => !settingSpec(k)?.validate && !W.SERVER_SETTING_CHECKS[k]), []);
 check('the declaration\'s digest is the one recorded for its protocol (a changed declaration is a new protocol)',
     W.declarationDigest(), W.DECLARATION_DIGESTS[W.WIRE_PROTOCOL]);
+{
+    // A check made with limits (a setting's range, a JSON setting's length and
+    // shape) is digested with them: a changed limit is a changed declaration.
+    const { numberIn, jsonCheck } = W.CHECK_MAKERS;
+    const isObj = (v) => typeof v === 'object', isArr = (v) => Array.isArray(v);
+    check('...the limits a check was made with are part of the digest', [
+        W.specText(numberIn(0.5, 0.999)) === W.specText(numberIn(0.5, 0.99)),
+        W.specText(numberIn(0, 10, true)) === W.specText(numberIn(0, 10)),
+        W.specText(jsonCheck(4_096, isObj)) === W.specText(jsonCheck(8_192, isObj)),
+        W.specText(jsonCheck(4_096, isObj)) === W.specText(jsonCheck(4_096, isArr)),
+        W.specText(numberIn(0, 10)) === W.specText(numberIn(0, 10)),
+    ], [false, false, false, false, true]);
+}
 check('every reason a sender can be shown is in the list once',
     W.REASONS.filter((r, i) => W.REASONS.indexOf(r) !== i), []);
 
@@ -593,7 +635,7 @@ console.log('--- the forms one at a time ---');
 {
     // A place mark survives its row: through a review that was undone it marks
     // the review before it.
-    const ctx = W.wireContext(libA);
+    const ctx = wctx(libA);
     const [R1, R2] = idsA.review_log;
     const r1 = uuidOfRow(libA, 'review_log', R1);
     check('a place mark at a row that exists is that row', ctx.markOf('review_log', R2), uuidOfRow(libA, 'review_log', R2));
@@ -607,6 +649,19 @@ console.log('--- the forms one at a time ---');
     const enc = W.encodeRow(ctx, 'mastery_evidence', { ...row, metadata: JSON.stringify({ quiz_id: 999_999_999, through: 5 }) });
     check('a number that names no row is sent as nothing, and counted; a mark before every row as 0',
         [JSON.parse(enc.v.metadata), ctx.left.dangling.get('mastery_evidence.metadata $.quiz_id')], [{ quiz_id: null, through: 0 }, 1]);
+    // shortCourses.js: a course made from a chat's attachment names it by
+    // number; attachments wait for a later protocol, so the name stays home.
+    const course = libA.prepare('SELECT * FROM projects WHERE id = ?').get(idsA.projects[0]);
+    const madeFrom = { kind: 'file', title: 'Notes', parts: [[1, 2]], topics: ['A'], attachment: 12 };
+    const sentCourse = W.encodeRow(wctx(libA), 'projects', { ...course, made_from: JSON.stringify(madeFrom) });
+    const { attachment, ...kept } = madeFrom;
+    void attachment;
+    check('a course\'s attachment number stays home, the rest of where it was made from travels',
+        JSON.parse(sentCourse.v.made_from), kept);
+    const asSent = (made_from) => W.readRow(wctx(libB), { t: 'projects', k: randomUUID(), v: { ...sentCourse.v, baseline_schedule: null, insights: null, made_from } });
+    check('...and one that arrives is refused, never read as this library\'s number',
+        [asSent(JSON.stringify(madeFrom)), asSent(JSON.stringify(kept))].map(r => (r.ok ? 'written' : `${r.reason} ${r.column}`)),
+        ['bad_value made_from', 'written']);
     const answer = libA.prepare('SELECT * FROM answer_log WHERE attempt_id LIKE ? ORDER BY id').all('probe:2990000000:%');
     const [g1, g2] = answer.map(r => W.encodeRow(ctx, 'answer_log', r).v.attempt_id);
     check('answers of a probe that is gone keep one attempt name, a stand-in uuid',
@@ -618,7 +673,7 @@ enableSync(libB);
 libA.prepare('DELETE FROM sync_changes').run();
 libB.prepare('DELETE FROM sync_changes').run();
 const ownA = ownRows(libA), ownB = ownRows(libB);
-const encodeAll = (conn) => { const ctx = W.wireContext(conn); return { rows: [...W.encodeLibrary(ctx)], ctx }; };
+const encodeAll = (conn) => { const ctx = wctx(conn); return { rows: [...W.encodeLibrary(ctx)], ctx }; };
 const sentA = encodeAll(libA), sentB = encodeAll(libB);
 check('every carried table has rows in the payload',
     W.WIRE_TABLES.filter(t => !sentA.rows.some(r => r.t === t)), []);
@@ -641,20 +696,28 @@ check('what was left out is the stream\'s rows; answers of gone rows travel with
         dangling: { 'answer_log.attempt_id': 3 },
     });
 {
-    const intoB = W.applyRows(libB, sentA.rows);
+    const intoB = apply(libB, sentA.rows);
     check('A\'s rows arrive in B, none refused', { written: intoB.written, refused: intoB.refused }, { written: sentA.rows.length, refused: [] });
     check('...and leave no line in B\'s change list', libB.prepare('SELECT COUNT(*) FROM sync_changes').pluck().get(), 0);
-    const intoA = W.applyRows(libA, sentB.rows);
+    const intoA = apply(libA, sentB.rows);
     check('B\'s rows arrive in A, none refused', { written: intoA.written, refused: intoA.refused }, { written: sentB.rows.length, refused: [] });
     const ab = compareLibraries(libA, libB, { only: ownA, strict: true }), ba = compareLibraries(libB, libA, { only: ownB, strict: true });
     check('every row of A reads the same in B', ab.diffs, []);
     check('every row of B reads the same in A', ba.diffs, []);
     check('...the comparison saw translated numbers, dropped stream refs and stand-ins for gone rows',
         [ab.translated > 50, ab.dropped, ba.dropped, ab.orphans, ba.orphans], [true, 6, 6, 3, 3]);
-    const again = W.applyRows(libB, sentA.rows);
+    const again = apply(libB, sentA.rows);
     check('the same rows sent again change nothing',
         [again.refused.length, compareLibraries(libA, libB, { only: ownA, strict: true }).diffCount, libB.prepare('SELECT COUNT(*) FROM flashcards').pluck().get()],
         [0, 0, libA.prepare('SELECT COUNT(*) FROM flashcards').pluck().get()]);
+    // A column sent in the last pass that is empty at the sender empties it here.
+    const course = libA.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(idsA.projects[1]);
+    quietly(libA, () => libA.prepare('UPDATE projects SET baseline_schedule = NULL, insights = NULL WHERE uuid = ?').run(course));
+    quietly(libB, () => libB.prepare('UPDATE projects SET baseline_schedule = ? WHERE uuid = ?').run('{"nodes":{}}', course));
+    const late = [...W.encodeLibrary(wctx(libA))].filter(r => r.t === 'projects' && r.k === course && 'baseline_schedule' in r.v);
+    apply(libB, late);
+    check('a course\'s schedule cleared at the sender is cleared on arrival',
+        [late.length, libB.prepare('SELECT baseline_schedule FROM projects WHERE uuid = ?').pluck().get(course)], [1, null]);
     check('both libraries stay whole', [libA.pragma('foreign_key_check').length, libB.pragma('foreign_key_check').length,
         libB.pragma('integrity_check', { simple: true })], [0, 0, 'ok']);
 }
@@ -664,9 +727,12 @@ console.log('--- every reason a row can earn ---');
 {
     const base = sentA.rows.find(r => r.t === 'nodes' && r.v.parent_id);
     const node = (v, extra = {}) => ({ t: 'nodes', k: randomUUID(), v: { ...base.v, ...v }, ...extra });
-    const ctx = W.wireContext(libB);
+    const ctx = wctx(libB);
     const reasonOf = (w) => { const r = W.readRow(ctx, w); return r.ok ? 'written' : `${r.reason}${r.column ? ` ${r.column}` : ''}`; };
-    const future = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    const future = new Date(NOW + 2 * 86_400_000).toISOString();
+    const otherCourse = sentA.rows.find(r => r.t === 'projects' && r.k !== base.v.project_id).k;
+    const { device: _device, ...noDevice } = sentA.rows.find(r => r.t === 'study_time').v;
+    void _device;
     const cases = {
         'a table that does not exist': [{ t: 'nope', k: randomUUID(), v: {} }, 'unknown_table'],
         'a table that stays home': [{ t: 'auth_sessions', k: randomUUID(), v: {} }, 'unknown_table'],
@@ -688,6 +754,12 @@ console.log('--- every reason a row can earn ---');
         'a course setting for a course this library does not have': [{ t: 'settings', k: `deck_new_per_day_${randomUUID()}`, v: { value: '10' } }, 'parent_missing key'],
         'a time a day and more ahead': [node({ created_at: future }), 'too_far_ahead created_at'],
         'a time SQLite cannot read (offset without its colon)': [node({ created_at: '2026-12-01T10:00+0100' }), 'bad_value created_at'],
+        'the widest offset SQLite reads (+14:00)': [node({ created_at: '2026-12-01T10:00+14:00' }), 'written'],
+        '...one past it, which SQLite reads as no time (+15:00)': [node({ created_at: '2026-12-01T10:00+15:00' }), 'bad_value created_at'],
+        '...in a setting that holds a time too': [{ t: 'settings', k: 'first_lesson_read_at', v: { value: '2026-12-01T10:00-15:00' } }, 'bad_value value'],
+        'a new topic under a topic of another course': [node({ project_id: otherCourse }), 'bad_value parent_id'],
+        'a topic moved to another course without its parent': [{ t: 'nodes', k: base.k, v: { project_id: otherCourse } }, 'bad_value parent_id'],
+        'a new study-time row that does not name its device': [{ t: 'study_time', k: randomUUID(), v: noDevice }, 'bad_value device'],
         'a day no calendar has': [node({ created_at: '2026-02-31 10:00:00' }), 'bad_value created_at'],
         'a delete mark naming no content table': [node({ deleted_by: `__proto__:${randomUUID()}` }), 'bad_value deleted_by'],
         '...or a sync table': [node({ deleted_by: `sync_changes:${randomUUID()}` }), 'bad_value deleted_by'],
@@ -713,13 +785,31 @@ console.log('--- every reason a row can earn ---');
     const device = randomUUID();
     const one = (ms) => ({ t: 'study_time', k: randomUUID(), v: { ...st.v, device, active_ms: ms, activity: 'reading' } });
     const forty = one(40 * 60_000);
-    check('study time within the hour is written', W.applyRows(libB, [forty]).refused, []);
+    check('study time within the hour is written', apply(libB, [forty]).refused, []);
     check('...a second row that takes the device past the hour is refused',
-        W.applyRows(libB, [{ ...one(30 * 60_000), v: { ...one(0).v, active_ms: 30 * 60_000, activity: 'cards' } }]).refused.map(r => `${r.reason} ${r.column}`), ['bad_value active_ms']);
+        apply(libB, [{ ...one(30 * 60_000), v: { ...one(0).v, active_ms: 30 * 60_000, activity: 'cards' } }]).refused.map(r => `${r.reason} ${r.column}`), ['bad_value active_ms']);
     check('...one that keeps it inside is written',
-        W.applyRows(libB, [{ ...one(15 * 60_000), v: { ...one(0).v, active_ms: 15 * 60_000, activity: 'cards' } }]).refused, []);
+        apply(libB, [{ ...one(15 * 60_000), v: { ...one(0).v, active_ms: 15 * 60_000, activity: 'cards' } }]).refused, []);
     check('...and an update of one column that takes it past is refused too',
-        W.applyRows(libB, [{ t: 'study_time', k: forty.k, v: { active_ms: 50 * 60_000 } }]).refused.map(r => `${r.reason} ${r.column}`), ['bad_value active_ms']);
+        apply(libB, [{ t: 'study_time', k: forty.k, v: { active_ms: 50 * 60_000 } }]).refused.map(r => `${r.reason} ${r.column}`), ['bad_value active_ms']);
+    // decks.js compares a due date with its clock as text: it is kept in one form.
+    const card = sentA.rows.find(r => r.t === 'flashcards');
+    const due = (next_review) => W.readRow(ctx, { t: 'flashcards', k: card.k, v: { next_review } }).row?.next_review;
+    check('a due date arrives in the form the deck compares, whatever form it was sent in',
+        ['2026-12-20T09:00:00+02:00', '2026-12-20 07:00:00', '2026-12-20T07:00Z', '9999-12-31T00:00:00Z', '2026-12-20T07:00:00.000Z'].map(due),
+        ['2026-12-20T07:00:00.000Z', '2026-12-20T07:00:00.000Z', '2026-12-20T07:00:00.000Z', '9999-12-31T00:00:00.000Z', '2026-12-20T07:00:00.000Z']);
+}
+{
+    // A library that runs out of room is the receiver's trouble, not the
+    // row's: the batch throws for the caller to try again, nothing is refused.
+    const full = boot(join(scratch, 'full.db'), join(scratch, 'vault-full'));
+    full.pragma(`max_page_count = ${full.pragma('page_count', { simple: true })}`);
+    const course = { ...sentA.rows.find(r => r.t === 'projects'), k: randomUUID() };
+    course.v = { ...course.v, baseline_schedule: null, insights: null, description: 'x'.repeat(150_000) };
+    let thrown = null, result = null;
+    try { result = apply(full, [course]); } catch (e) { thrown = e?.code ?? String(e); }
+    check('a library out of room throws for the caller to retry; the row is not refused as bad', [thrown, result], ['SQLITE_FULL', null]);
+    full.close();
 }
 
 // ============================================================================
@@ -733,7 +823,7 @@ console.log('--- the fuzz: malformed and hostile rows ---');
         null, 0, -1, 1.5, 2 ** 53, -(2 ** 60), Number.NaN, Number.POSITIVE_INFINITY, true, '', ' ', 'x'.repeat(5_000_001),
         "'; DROP TABLE nodes; --", 'Robert"); DELETE FROM settings; --', '\u0000', '\ud800', '0x10', '1e3',
         randomUUID(), randomUUID().toUpperCase(), nodeUuid, `${nodeUuid}x`, '9999-12-31T00:00:00.000Z', '2026-02-30',
-        new Date(Date.now() + 3 * 86_400_000).toISOString(), '{"__proto__":{"admin":true}}', '{"constructor":{"prototype":{}}}',
+        new Date(NOW + 3 * 86_400_000).toISOString(), '{"__proto__":{"admin":true}}', '{"constructor":{"prototype":{}}}',
         '[' .repeat(2_000) + ']'.repeat(2_000), '{"documentId":12}', '[{"node_id":12}]', 'fi-12', 'quiz:12', 'probe:1:2', 'drill:1:k:c2',
         [], {}, { a: 1 }, [1, 2], '{"nodes":{"12":{}}}', 'c12',
     ];
@@ -763,7 +853,7 @@ console.log('--- the fuzz: malformed and hostile rows ---');
     const before = fingerprint(libB, upTo);
     const tally = {};
     let crashed = null, accepted = 0, total = 0;
-    const ctx = W.wireContext(libB);
+    const ctx = wctx(libB);
     for (let i = 0; i < 4_000; i++) {
         const base = structuredClone(pick(sentA.rows));
         const w = { ...base, k: rand() < 0.5 ? randomUUID() : base.k };
@@ -782,7 +872,7 @@ console.log('--- the fuzz: malformed and hostile rows ---');
             const r = W.readRow(ctx, w);
             if (r.ok) {
                 accepted++;
-                const applied = W.applyRows(libB, [w], ctx);
+                const applied = apply(libB, [w], ctx);
                 for (const x of applied.refused) tally[x.reason] = (tally[x.reason] || 0) + 1;
             } else tally[r.reason] = (tally[r.reason] || 0) + 1;
         } catch (e) {
@@ -807,9 +897,8 @@ console.log('--- a library the size of a real one, inside a 256 MB heap ---');
     const libPath = process.argv[process.argv.indexOf('--library') + 1];
     const src = join(scratch, 'size-src.db');
     if (process.argv.includes('--library')) {
-        const live = new Database(libPath, { readonly: true, fileMustExist: true });
-        live.prepare('VACUUM INTO ?').run(src);
-        live.close();
+        const live = open(libPath, { readonly: true, fileMustExist: true });
+        try { live.prepare('VACUUM INTO ?').run(src); } finally { live.close(); }
         boot(src, join(scratch, 'vault-size-src')).close();
     } else {
         const conn = boot(src, join(scratch, 'vault-size-src'));
@@ -821,7 +910,7 @@ console.log('--- a library the size of a real one, inside a 256 MB heap ---');
     const dst = boot(join(scratch, 'size-dst.db'), join(scratch, 'vault-size-dst'));
     fillLibrary(dst, 7_000_000_000);
     dst.close();
-    const r = spawnSync(process.execPath, ['--max-old-space-size=256', SELF, '--size-run', src, join(scratch, 'size-dst.db')],
+    const r = spawnSync(process.execPath, ['--max-old-space-size=256', SELF, '--size-run', src, join(scratch, 'size-dst.db'), String(NOW)],
         { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     let out = null;
     try { out = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
@@ -836,6 +925,26 @@ console.log('--- a library the size of a real one, inside a 256 MB heap ---');
         check('...a comparison that looked at rows and their pointers', out.compared > 0 && out.translated > 0, true);
         check('...a heap under 256 MB', out.heapPeakMB < 256, true);
         check('...no JSON in it holds a row number under a key the declaration does not name', out.undeclaredIdKeys, []);
+    }
+}
+if (!process.argv.includes('--library')) {
+    // Ten documents of 12 million characters, 120 MB of text, through a 96 MB
+    // heap: neither the sender nor the receiver may hold a page of them at once.
+    const src = join(scratch, 'docs-src.db'), dstFile = join(scratch, 'docs-dst.db');
+    const conn = boot(src, join(scratch, 'vault-docs-src'));
+    const course = makeRow(conn, 'projects');
+    for (let i = 0; i < 10; i++) makeRow(conn, 'documents', { project_id: course, node_id: null, content: `page ${i} of a long book. `.repeat(480_000) });
+    conn.close();
+    boot(dstFile, join(scratch, 'vault-docs-dst')).close();
+    const r = spawnSync(process.execPath, ['--max-old-space-size=96', SELF, '--size-run', src, dstFile, String(NOW)],
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    let out = null;
+    try { out = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
+    check('documents larger together than the heap go through it', r.status, 0);
+    if (!out) console.log(r.stderr.slice(-1500));
+    else {
+        console.log(`        ${out.sent} rows, ${out.payloadMB} MB on the wire in ${out.sendMs} ms; heap peak ${out.heapPeakMB} MB`);
+        check('...every row written and read the same', [out.written === out.sent, out.refused, out.diffs], [true, [], []]);
     }
 }
 
