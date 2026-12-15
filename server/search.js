@@ -392,7 +392,7 @@ const corpusResourcesStmt = db.prepare(`
     ORDER BY r.id
 `);
 // A topic's own text, for the snippet of one that made the cut.
-const nodeTextStmt = db.prepare('SELECT title, description, notes FROM nodes WHERE id = ?');
+const nodeTextStmt = db.prepare('SELECT title, description, notes FROM live_nodes WHERE id = ?');
 
 let corpus = null;
 let corpusTimer = null;
@@ -451,7 +451,7 @@ function searchNodes(tokens, words, projectId, limit, withNotes = true) {
         const project = projectMeta(pCache, r.project_id);
         const snippet = bestField === 'title'
             ? ''
-            : nodeTextStmt.get(r.id)[bestField].slice(0, 120).replace(/\n/g, ' ');
+            : (nodeTextStmt.get(r.id)?.[bestField] ?? '').slice(0, 120).replace(/\n/g, ' ');
         const matchRanges = findMatchRanges(tokens.join(' '), snippet || r.title);
 
         return {
