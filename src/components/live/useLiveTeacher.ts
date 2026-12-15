@@ -46,12 +46,20 @@ const tabSession = {
 /**
  * The tab running a session holds a Web Lock named for it until the session is over or the tab
  * closes. "Duplicate tab" copies sessionStorage, so the copy finds the session id there too; the
- * lock, held by the first tab, tells it the session is not its own.
+ * lock, held by the first tab, tells it the session is not its own. Taking the lock is the check,
+ * so two tabs that ask at once cannot both win.
  */
 const lockName = (id: string) => `tm-live-session-${id}`;
-const lockHeld = async (id: string): Promise<boolean> => {
-    try { return !!(await navigator.locks?.query())?.held?.some(l => l.name === lockName(id)); } catch { return false; }
-};
+/** Takes the session's lock unless another tab holds it: the call that releases it, or null. */
+const takeLock = (id: string): Promise<(() => void) | null> => new Promise(resolve => {
+    let release = () => { };
+    const held = new Promise<void>(r => { release = r; });
+    navigator.locks.request(lockName(id), { ifAvailable: true }, lock => {
+        resolve(lock ? release : null);
+        return lock ? held : undefined;
+    // Where locks are refused, the session id kept by this tab decides alone.
+    }).catch(() => resolve(() => { }));
+});
 
 /** The server answered that no such session runs. */
 const isGone = (err: unknown) => (err as { status?: number } | null)?.status === 404;
@@ -89,8 +97,8 @@ export function useLiveTeacher() {
     const events = useRef<AbortController | null>(null);
     /** False once the page has gone: a start still on its way stops and ends what it opened. */
     const alive = useRef(true);
-    /** The Web Lock this tab holds for its session, and how to let it go. */
-    const ownLock = useRef<{ id: string; release: () => void } | null>(null);
+    /** The Web Lock this tab holds or is taking for its session, whether it got it, and how to let it go. */
+    const ownLock = useRef<{ id: string; got: Promise<boolean>; release: () => void } | null>(null);
     const playhead = useRef(0);
     const voices = useRef(new Set<AudioBufferSourceNode>());
     const markTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -171,15 +179,30 @@ export function useLiveTeacher() {
         void m.ctx.close().catch(() => { });
     }, [silence]);
 
-    const claim = useCallback((id: string) => {
-        if (ownLock.current?.id === id) return;
+    /** Makes this tab the session's owner unless another tab is; says whether it is. */
+    const claim = useCallback((id: string): Promise<boolean> => {
+        if (ownLock.current?.id === id) return ownLock.current.got;
         ownLock.current?.release();
-        ownLock.current = null;
-        if (!navigator.locks) return;
-        let release = () => { };
-        const held = new Promise<void>(r => { release = r; });
-        void navigator.locks.request(lockName(id), () => held).catch(() => { });
-        ownLock.current = { id, release };
+        let dropped = false;
+        const entry = { id, got: Promise.resolve(true), release: () => { dropped = true; } };
+        ownLock.current = entry;
+        if (!navigator.locks) return entry.got;
+        entry.got = (async () => {
+            // A reloaded page's old document can hold the lock a moment longer; another tab holds it for good.
+            let release = await takeLock(id);
+            if (!release && !dropped) {
+                await new Promise(r => setTimeout(r, 500));
+                if (!dropped) release = await takeLock(id);
+            }
+            if (!release || dropped) {
+                release?.();
+                if (ownLock.current === entry) ownLock.current = null;
+                return false;
+            }
+            entry.release = release;
+            return true;
+        })();
+        return entry.got;
     }, []);
     const releaseLock = useCallback(() => { ownLock.current?.release(); ownLock.current = null; }, []);
 
@@ -263,8 +286,7 @@ export function useLiveTeacher() {
             const s = await api.liveStatus();
             setStatus(s);
             const running = s.session && s.session.state !== 'ended' ? s.session : null;
-            const ours = running && tabSession.get() === running.id
-                && (ownLock.current?.id === running.id || !(await lockHeld(running.id)));
+            const ours = running && tabSession.get() === running.id && await claim(running.id);
             const mine = ours ? running : null;
             setLevel(mine?.helpLevel ?? s.defaultHelpLevel);
             if (mine) {
@@ -272,7 +294,6 @@ export function useLiveTeacher() {
                 // paused, for a window, and this page keeps it from being
                 // ended as abandoned.
                 idRef.current = mine.id;
-                claim(mine.id);
                 setSession(mine);
                 setReadAt(Date.now());
                 setPhase('share-stopped');
@@ -444,7 +465,7 @@ export function useLiveTeacher() {
                 if (!alive.current) throw left;
                 idRef.current = id;
                 tabSession.set(id);
-                claim(id);
+                void claim(id);
                 setSession(s);
                 setReadAt(Date.now());
             }
