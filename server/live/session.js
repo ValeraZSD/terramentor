@@ -3,8 +3,9 @@
 //
 // The page sends the microphone and frames of one shared window; the session
 // passes them to the engine (at most one changed frame a second; a close-up
-// the teacher asks for, and the window as it is on a resume, go at once) and passes the
-// engine's voice, words and marks back to every page watching. What the app
+// the teacher asks for goes at once; a picture from before a pause is never
+// sent after it) and passes the engine's voice, words and marks back to every
+// page watching. What the app
 // owns here, whatever engine runs:
 //   - help is counted from what the app saw happen (a mark drawn on a page
 //     that was watching, a turn the teacher spoke), never from the model's
@@ -15,7 +16,9 @@
 //     been gone past `orphanMs` ends, one with no change on screen and
 //     nothing heard for `idleMs` pauses, and so does one with nothing heard
 //     for `unheardMs` however much the window moves (a playing video, a
-//     clock); a paused engine holds no socket;
+//     clock); "heard" is any words the engine transcribed from the
+//     microphone, so speech it picks up from speakers counts too; a paused
+//     engine holds no socket;
 //   - the teacher's notes are kept in its standing instructions, so they
 //     outlive the engine's capped context window.
 //
@@ -28,6 +31,13 @@ import { proactiveVideoFor, teacherInstructions } from './instructions.js';
 /** At most one changed frame a second reaches the engine (its documented rate for video). */
 const FRAME_GAP_MS = 1000;
 const MAX_NOTES = 40;
+
+/** Runs `fn` after `ms` without keeping the process up; returns the call that cancels it. */
+const runLater = (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref?.();
+    return () => clearTimeout(t);
+};
 
 /**
  * @typedef {{
@@ -49,11 +59,12 @@ const MAX_NOTES = 40;
  *   orphanMs?: number,
  *   idleMs?: number,
  *   unheardMs?: number,
+ *   later?: (fn: () => void, ms: number) => () => void,
  *   onUsage?: (usage: Record<string, unknown>) => void,
  *   onEnd?: (summary: Record<string, unknown>) => void,
  * }} opts
  */
-export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, unheardMs = 1_800_000, onUsage, onEnd }) {
+export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, unheardMs = 1_800_000, later = runLater, onUsage, onEnd }) {
     const id = randomBytes(12).toString('hex');
     let level = helpLevel;
     /** @type {'connecting' | 'live' | 'paused' | 'ended'} */
@@ -80,9 +91,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
 
     /** @type {Buffer | null} */
     let lastSent = null;
-    /** @type {ReturnType<typeof setTimeout> | null} */
+    /** Cancels the wait for the newest frame. @type {(() => void) | null} */
     let frameTimer = null;
-    const stopFrameTimer = () => { if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; } };
+    const stopFrameTimer = () => { if (frameTimer) { frameTimer(); frameTimer = null; } };
     const sendFrame = (/** @type {Buffer} */ jpeg) => {
         stopFrameTimer();
         lastFrameSent = now();
@@ -92,11 +103,10 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** The newest frame goes once the gap has passed, unless it already went. */
     const sendNewestLater = () => {
         if (frameTimer) return;
-        frameTimer = setTimeout(() => {
+        frameTimer = later(() => {
             frameTimer = null;
             if (state === 'live' && lastFrame && lastFrame !== lastSent) sendFrame(lastFrame);
         }, Math.max(0, FRAME_GAP_MS - (now() - lastFrameSent)));
-        frameTimer.unref?.();
     };
 
     const send = (/** @type {Record<string, unknown>} */ e) => {
@@ -138,6 +148,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             let closeUp;
             try { closeUp = await crop(lastFrame, call.box); } catch { return refuse('that area could not be enlarged'); }
             if (state === 'ended') return;
+            // A paused engine takes no picture, so the close-up would never follow the answer.
+            if (state !== 'live') return refuse('the session was paused before the close-up could be shown');
             const b = call.box;
             answer({ result: `The next picture is the area ${b.left},${b.top} to ${b.right},${b.bottom} enlarged; the live window follows after it.` }, 'WHEN_IDLE');
             sendFrame(closeUp);
@@ -170,6 +182,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             case 'said':
                 return send({ type: 'said', text: e.text });
             case 'heard':
+                // A transcript with no words in it is not the learner talking.
+                if (!String(e.text ?? '').trim()) return;
                 lastActivity = now();
                 lastHeard = now();
                 return send({ type: 'heard', text: e.text });
@@ -193,6 +207,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // Paused before the engine is told, so the link it takes down is not reported as a reconnect.
         state = 'paused';
         why = reason;
+        // The page sends nothing while paused, so the last picture is from before the pause: it is
+        // not sent again on resume, nor cropped for a closer look, once the learner has moved on.
+        lastFrame = null;
         engine.pause();
         // A turn cut off by the pause never completes; the next reply is a turn of its own.
         speaking = false;
@@ -247,7 +264,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
          * @param {Buffer} jpeg
          */
         frame(jpeg) {
-            if (state === 'ended') return;
+            if (state === 'ended' || state === 'paused') return;
             lastFrame = jpeg;
             lastActivity = now();
             if (state !== 'live') return;
@@ -270,8 +287,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             state = 'live';
             why = '';
             lastActivity = lastHeard = now();
-            // The window may have changed while paused and then gone still: the teacher sees it as it is now.
-            if (lastFrame) sendFrame(lastFrame);
+            // The page sends the window whole on its next beat, so the teacher sees it as it is now;
+            // nothing from before the pause goes ahead of it.
             sayState();
         },
         end,

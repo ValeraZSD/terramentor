@@ -1221,12 +1221,14 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   free-tier key sends to improve its products. The setting belongs to the device, never synced.
 - **Where it connects.** One WebSocket from the server (never the browser) to
   `wss://generativelanguage.googleapis.com`, opened when you start a session and closed when you
-  pause or end it, when nothing in the window has changed and nothing has been heard for 10
-  minutes or nothing has been heard for 30 minutes (a pause), when no page has had the session open for 30 seconds (an end), or when
-  the Labs switch is turned off (an end, within 5 seconds). It goes through `safeWebSocket` in
-  `server/netSafety.js`: the host is vetted and its address pinned like every other outbound
-  request. A long session reconnects to the same host when Google asks it to; a paused one
-  holds no connection.
+  pause or end it, and also on its own: a pause when nothing in the window has changed and
+  nothing has been heard for 10 minutes; a pause when nothing has been heard for 30 minutes,
+  however much the window changes ("heard" is any words transcribed from the microphone, so
+  speech it picks up from your speakers counts too); an end when no page has had the session
+  open for 30 seconds; an end, within 5 seconds, when the Labs switch is turned off. It goes
+  through `safeWebSocket` in `server/netSafety.js`: the host is vetted and its address pinned
+  like every other outbound request. A long session reconnects to the same host when Google
+  asks it to; a paused one holds no connection.
 - **The key.** The Gemini key saved in Settings, and only one saved for Google's address
   (`https://generativelanguage.googleapis.com`), read on the server through `server/secrets.js`
   and sent in the `x-goog-api-key` header of that connection, never in an address, a log line or
@@ -1236,8 +1238,8 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   1600 px on the long side, and the server passes on at most one changed picture a second (it
   refuses one over 4096 px on a side, or one whose size it cannot read); when the teacher asks
   to look closer, an enlarged crop of the newest picture at once, followed by that picture
-  again; after a pause, the window as it is then; the help level you chose and the teacher's own notes
-  from this session. The app refuses a whole-screen share before anything is sent. When you
+  again (a picture from before a pause is neither sent nor enlarged after it); the help level
+  you chose and the teacher's own notes from this session. The app refuses a whole-screen share before anything is sent. When you
   press the browser's own "Stop sharing", the page asks the server to pause the session.
   Nothing from your library is sent.
 - **What the teacher is told to keep.** Its own notes go back into its standing instructions

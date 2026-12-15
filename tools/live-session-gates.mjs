@@ -33,8 +33,9 @@
 //      engine with what it drew, counts each drawn mark as help, keeps notes
 //      in the teacher's instructions (they outlive the context window), crops
 //      the newest frame for a closer look, and passes at most one frame a
-//      second; a resume shows the teacher the window as it is now, and a turn
-//      cut off by a pause is not counted as the next one;
+//      second; a picture from before a pause is neither sent nor cropped
+//      after it, a close-up asked for as the session pauses is refused, and
+//      a turn cut off by a pause is not counted as the next one;
 //   6. live time is counted by the server while the engine link is up, and
 //      only then; a session whose page is gone is ended (a slow connect does
 //      not count as gone), one with no change on screen and nothing heard for
@@ -398,6 +399,24 @@ section('4. the Gemini adapter: reconnecting');
     ok('a fresh session is not sent answers to the old one\'s calls', !answered(FakeSocket.all[2]).length, JSON.stringify(answered(FakeSocket.all[2])));
     engine.close();
 }
+{
+    // A pause before Google gave any handle: the resume starts afresh, however short the pause.
+    FakeSocket.all = [];
+    const { engine } = makeEngine({});
+    const p = engine.start(config);
+    await settle();
+    FakeSocket.all[0].say({ setupComplete: {} });
+    await p;
+    engine.pause();
+    engine.answer('c-unresumable', 'point', { shown: 'a point' }, 'SILENT');
+    engine.resume();
+    await settle();
+    FakeSocket.all[1].say({ setupComplete: {} });
+    await settle();
+    const sent = FakeSocket.all[1].sent.filter(m => m.toolResponse);
+    ok('with no handle to resume, a fresh session is not sent the old calls\' answers', !FakeSocket.all[1].setup()?.sessionResumption?.handle && !sent.length, JSON.stringify(sent));
+    engine.close();
+}
 
 // ---------------------------------------------------------------------------
 // A stand-in engine for the session: records what the session asks of it and
@@ -497,11 +516,19 @@ section('5. the session: marks, notes, a closer look, frames');
     clock += 2000;
     const turns = s.state().help.turns;
     f.emit({ type: 'audio', data: 'AAAA' });
+    s.frame(Buffer.from('before-pause'));
+    const sentBefore = f.frames.length;
     s.pause();
     s.frame(Buffer.from('changed-while-paused'));
-    ok('a frame that comes while paused is not sent', f.frames.at(-1)?.toString() !== 'changed-while-paused');
+    ok('a frame that comes while paused is not sent', f.frames.length === sentBefore);
+    clock += 1500;
     s.resume();
-    ok('a resume sends the window as it is now', f.frames.at(-1)?.toString() === 'changed-while-paused');
+    ok('a resume sends no picture from before it', f.frames.length === sentBefore, f.frames.slice(sentBefore).map(String).join(','));
+    f.emit({ type: 'tool', id: 't7', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 400, right: 400 } } });
+    await settle();
+    ok('nor crops one for a closer look', /no (frame|picture)/i.test(JSON.stringify(f.answers.find(a => a.id === 't7')?.response)) && crops.at(-1)?.jpeg.toString() !== 'before-pause');
+    s.frame(Buffer.from('after-resume'));
+    ok('the window the page sends after a resume goes at once', f.frames.at(-1)?.toString() === 'after-resume');
     f.emit({ type: 'audio', data: 'AAAA' });
     ok('a turn cut off by a pause is not counted as the next one', s.state().help.turns === turns + 2, `${turns} -> ${s.state().help.turns}`);
 
@@ -519,6 +546,25 @@ section('5. the session: marks, notes, a closer look, frames');
     s.audio(Buffer.from([1]));
     ok('nothing reaches the engine after the end', f.audio.length === 0);
     detach();
+}
+
+{
+    // A close-up still being made when the session pauses: a paused engine takes no picture, so
+    // the answer may not promise one.
+    const f = fakeEngine();
+    let finishCrop = () => {};
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: () => new Promise(r => { finishCrop = () => r(Buffer.from('crop')); }) });
+    await s.start();
+    s.attach(() => {});
+    s.frame(Buffer.from('window'));
+    f.emit({ type: 'tool', id: 'p1', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 400, right: 400 } } });
+    await settle();
+    s.pause();
+    finishCrop();
+    await settle();
+    const said = JSON.stringify(f.answers.find(a => a.id === 'p1')?.response);
+    ok('a close-up ready only after a pause is refused, not promised', /paused/.test(said) && !/next picture/i.test(said) && !f.frames.some(b => b.toString() === 'crop'), said);
+    s.end('learner');
 }
 
 section('6. the session: live time, a page gone, a quiet screen');
@@ -598,6 +644,10 @@ for (const [what, act] of [
     clock = 3_300_000; s.frame(Buffer.from('b')); s.tick();
     clock = 3_700_000; s.frame(Buffer.from('c')); s.tick();
     ok('a word heard starts the 30 minutes again', f.paused === 1 && s.state().state === 'live', s.state().why);
+    clock = 4_100_000; s.frame(Buffer.from('d')); s.tick();
+    clock = 4_500_000; s.frame(Buffer.from('e')); f.emit({ type: 'heard', text: '  ' }); s.tick();
+    clock = 4_602_000; s.frame(Buffer.from('f')); s.tick();
+    ok('a transcript with no words in it is not heard', f.paused === 2 && s.state().why === 'unheard', `${f.paused} ${s.state().why}`);
     s.end('learner');
 }
 {
@@ -613,9 +663,12 @@ for (const [what, act] of [
     ok('a page that never attaches still ends it', s.state().state === 'ended' && s.state().why === 'page-gone');
 }
 {
-    // A pause takes the link down on purpose; a state says whether the link is up.
+    // A pause takes the link down on purpose; a state says whether the link is up. The real engine
+    // reconnects on its own time after a resume, so this one does too.
     const f = fakeEngine();
     const page = [];
+    const factory = f.factory;
+    f.factory = (onEvent) => ({ ...factory(onEvent), resume: () => { f.resumed++; setImmediate(() => onEvent({ type: 'link', up: true })); } });
     const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.alloc(0) });
     await s.start();
     s.attach((e) => page.push(e));
@@ -623,7 +676,9 @@ for (const [what, act] of [
     s.pause();
     ok('a pause reaches the page as a pause, with no reconnect before it', page.length === 1 && page[0].type === 'state' && page[0].state === 'paused', JSON.stringify(page.map(e => `${e.type}:${e.state ?? e.up}`)));
     s.resume();
-    ok('a live state says the link is up', page.filter(e => e.type === 'state').at(-1)?.link === true);
+    ok('a resume says live with the link not up yet', page.at(-1)?.type === 'state' && page.at(-1)?.state === 'live' && page.at(-1)?.link === false, JSON.stringify(page.at(-1)));
+    await settle();
+    ok('the link coming up is said with a live state that has it up', page.filter(e => e.type === 'state').at(-1)?.link === true && page.at(-1)?.type === 'link' && page.at(-1)?.up === true, JSON.stringify(page.slice(-2)));
     f.emit({ type: 'link', up: false });
     page.length = 0;
     s.setHelpLevel('coach');
@@ -634,15 +689,22 @@ for (const [what, act] of [
     // The last change before the window goes still reaches the teacher once the gap has passed.
     let clock = 0;
     const f = fakeEngine();
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.alloc(0) });
+    /** @type {{ fn: () => void, ms: number, cancelled: boolean }[]} */
+    const waits = [];
+    const later = (fn, ms) => { const w = { fn, ms, cancelled: false }; waits.push(w); return () => { w.cancelled = true; }; };
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, later, crop: async () => Buffer.alloc(0) });
     await s.start();
     s.attach(() => {});
     s.frame(Buffer.from('first'));
     clock += 300;
     s.frame(Buffer.from('last'));
-    ok('a change inside the gap waits', f.frames.length === 1);
-    await new Promise(r => setTimeout(r, 900));
+    ok('a change inside the gap waits for the rest of the gap', f.frames.length === 1 && waits.length === 1 && waits[0].ms === 700, JSON.stringify(waits.map(w => w.ms)));
+    clock += 700;
+    waits[0].fn();
     ok('then goes by itself, with no newer frame to carry it', f.frames.at(-1)?.toString() === 'last', f.frames.map(String).join(','));
+    s.frame(Buffer.from('again'));
+    s.pause();
+    ok('a pause cancels the wait', waits.at(-1)?.cancelled === true);
     s.end('learner');
 }
 
@@ -778,15 +840,10 @@ try {
     const tickers = routeTicker().slice(timersBefore);
     ok('starting a session starts the route\'s checks every 5 seconds, on one timer', tickers.length === 1, tickers.length);
     const tick = tickers[0] ?? (() => {});
-    // A page watches, so the check that ends a session with no page leaves this one be.
-    const labsCtrl = new AbortController();
-    const labsSse = await fetch(`${base}/api/live/sessions/${labsId}/events`, { signal: labsCtrl.signal });
-    await streamText(labsSse.body).readFor(100);
     tick();
     ok('with the switch on, the checks leave a session running', routeEngine.closed === 0 && (await call('GET', '/api/live')).json?.session?.id === labsId);
     await call('PUT', '/api/settings/labs_screen_teacher', { value: 'off' });
     tick();
-    labsCtrl.abort();
     r = await call('GET', '/api/live');
     ok('the Labs switch turned off ends a running session', routeEngine.closed === 1 && r.json?.session === null, r.text);
     await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
@@ -817,6 +874,7 @@ try {
 } finally {
     setLiveEngineForTest(null);
     await new Promise(r => server.close(r));
+    globalThis.setInterval = realSetInterval;
 }
 
 // ---------------------------------------------------------------------------
