@@ -269,6 +269,20 @@ await block('2. paging through the whole visit', async () => {
             const viaLong = await ask([...Array(250).fill(dutch), ...heldCourses(page1.items)]);
             check('...and a list past the 200 cap keeps its END, the block the reader is in',
                 courseOf(firstOf(viaLong.items)) === physics, named(blocksOf(viaLong.items)));
+
+            // One feed asked for the same course's pace twice, and asked again on
+            // the next request with nothing changed (server/scheduling.js).
+            const { paceComputations } = await import(S + 'scheduling.js');
+            const computed = () => (typeof paceComputations === 'function' ? paceComputations() : NaN);
+            const dated = db.prepare('SELECT COUNT(*) AS n FROM live_projects projects WHERE start_date IS NOT NULL AND deadline IS NOT NULL').get().n;
+            db.prepare('UPDATE projects SET name = name WHERE id = ?').run(physics);
+            const before = computed();
+            await ask(null);
+            const fresh = computed() - before;
+            await ask(null);
+            check(`over HTTP, a feed works each course's pace out at most once (${dated} dated courses)`,
+                fresh > 0 && fresh <= dated, `${fresh}`);
+            check('...and the next feed, with nothing written, works none out again', computed() - before === fresh, `${computed() - before - fresh}`);
         } finally {
             await new Promise(ok => server.close(ok));
         }

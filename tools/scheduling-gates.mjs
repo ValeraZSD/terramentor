@@ -510,5 +510,113 @@ check(`control: the new plan has work due today (${dueToday} rows)`, dueToday > 
 check('a plan made today is on track on its first day, with nothing expected yet',
     freshPace.paceStatus === 'on_track' && freshPace.expectedProgress === 0, `${freshPace.paceStatus} ${freshPace.expectedProgress} ${freshPace.message}`);
 
+// ---- pace is worked out once until something it reads changes ---------------
+// One /api/feed asked `calculatePace` for the same course twice and every
+// screen asked again on its next request with nothing changed. It is kept per
+// course, day and zone until a write touches what it reads. Each write below is
+// one the app makes; after it the pace must be the new one, checked against
+// `projectProgress` and the rows, never against an earlier pace.
+console.log('\n--- pace is worked out once, and never served stale ---');
+const { paceComputations } = await import('../server/scheduling.js');
+const { setProjectTeaches } = await import('../server/nodeRole.js');
+const computed = () => (typeof paceComputations === 'function' ? paceComputations() : NaN);
+const memoId = Number(db.prepare("INSERT INTO projects (name) VALUES ('memo')").run().lastInsertRowid);
+const memoRoot = mkIn(memoId, 'Unit', null, 0);
+const memoTopics = [0, 1, 2, 3].map(i => mkIn(memoId, `Memo topic ${i + 1}`, memoRoot, i));
+addCards(memoTopics[2], 4, 0); // untaught with cards: weighs 4
+const memoAlloc = allocateSchedule(memoId, WIN_START, WIN_END, EVERY_DAY);
+persistSchedule(memoId, memoAlloc.assignments, memoAlloc.baselineSnapshot, { startDate: WIN_START, deadline: WIN_END, studyDays: EVERY_DAY });
+const actualOf = (pid) => Math.round(projectProgress(pid).fraction * 100);
+const paceOn = (pid) => calculatePace(pid, ON_TODAY);
+
+const firstMemo = paceOn(memoId);
+let counted = computed();
+const secondMemo = paceOn(memoId);
+check('asked twice with nothing written, it is worked out once', computed() === counted, `${counted} -> ${computed()}`);
+check('…and the second answer is the first', JSON.stringify(secondMemo) === JSON.stringify(firstMemo));
+secondMemo.actualProgress = 999;
+check('a caller changing its copy does not change the next answer', paceOn(memoId).actualProgress === firstMemo.actualProgress);
+
+// An answer closes a topic.
+counted = computed();
+db.prepare("UPDATE nodes SET status = 'completed', completed_at = ? WHERE id = ?").run(new Date().toISOString(), memoTopics[0]);
+const afterAnswer = paceOn(memoId);
+check('after an answer closes a topic, pace is worked out again', computed() === counted + 1, `${counted} -> ${computed()}`);
+check('…and reads the closed topic', afterAnswer.completedLeaves === 1 && afterAnswer.actualProgress === actualOf(memoId)
+    && afterAnswer.actualProgress !== firstMemo.actualProgress, `${afterAnswer.completedLeaves} ${afterAnswer.actualProgress} vs ${actualOf(memoId)}`);
+
+// A review meets a card.
+const memoCard = db.prepare('SELECT id FROM flashcards WHERE node_id = ? ORDER BY id LIMIT 1').get(memoTopics[2]).id;
+db.prepare('UPDATE flashcards SET review_count = 1, last_reviewed = ? WHERE id = ?').run(new Date().toISOString(), memoCard);
+const afterReview = paceOn(memoId);
+check('after a review meets a card, pace reads it', afterReview.actualProgress === actualOf(memoId)
+    && afterReview.actualProgress !== afterAnswer.actualProgress, `${afterReview.actualProgress} vs ${actualOf(memoId)}`);
+
+// A topic moved to another course, and the course's dates moved.
+const elsewhere = Number(db.prepare("INSERT INTO projects (name) VALUES ('elsewhere')").run().lastInsertRowid);
+db.prepare('UPDATE nodes SET project_id = ?, parent_id = NULL WHERE id = ?').run(elsewhere, memoTopics[3]);
+const afterMove = paceOn(memoId);
+check('after a topic moves to another course, pace counts one topic fewer',
+    afterMove.totalLeaves === firstMemo.totalLeaves - 1 && afterMove.actualProgress === actualOf(memoId), `${afterMove.totalLeaves} of ${firstMemo.totalLeaves}`);
+const LATER_END = addDays(WIN_END, 20);
+db.prepare('UPDATE projects SET deadline = ? WHERE id = ?').run(LATER_END, memoId);
+const afterDates = paceOn(memoId);
+check('after its deadline moves, pace reads the new window', afterDates.deadline === LATER_END && afterDates.totalDays === afterMove.totalDays + 20,
+    `${afterDates.deadline} ${afterDates.totalDays}`);
+
+// The day turns, and the zone changes.
+counted = computed();
+const tomorrowPace = calculatePace(memoId, { today: addDays(TODAY, 1), timeZone: 'UTC' });
+check('on the next day it is worked out again, a day further in', computed() === counted + 1 && tomorrowPace.elapsedDays === afterDates.elapsedDays + 1,
+    `${tomorrowPace.elapsedDays} vs ${afterDates.elapsedDays}`);
+// Each check below starts from the course's pace for TODAY in UTC being kept.
+paceOn(memoId);
+counted = computed();
+calculatePace(memoId, { today: TODAY, timeZone: 'Pacific/Kiritimati' });
+check('in another time zone it is worked out again', computed() === counted + 1);
+
+// A question bank makes a topic taught: it weighs one, not its four cards.
+paceOn(memoId);
+db.prepare("INSERT INTO quizzes (node_id, title, questions) VALUES (?, 'Bank', '[]')").run(memoTopics[2]);
+const afterQuiz = paceOn(memoId);
+check('after a question bank is added, pace reads the topic\'s new weight', afterQuiz.actualProgress === actualOf(memoId)
+    && afterQuiz.actualProgress !== afterDates.actualProgress, `${afterQuiz.actualProgress} vs ${afterDates.actualProgress}`);
+
+// The "teaches" setting turns a deck of named sections into a course.
+const namedBefore = paceOn(namedId);
+setProjectTeaches(namedId, true);
+const namedTaught = paceOn(namedId);
+check('after a deck is set to be taught, pace is counted in topics', namedBefore.basis === 'cards' && namedTaught.basis === 'topics',
+    `${namedBefore.basis} -> ${namedTaught.basis}`);
+setProjectTeaches(namedId, false);
+check('…and back in cards when it is not', paceOn(namedId).basis === 'cards');
+
+// A write that rolls back leaves the pace it had.
+const beforeRollback = paceOn(memoId);
+try {
+    db.transaction(() => {
+        db.prepare("UPDATE nodes SET status = 'completed', completed_at = ? WHERE id = ?").run(new Date().toISOString(), memoTopics[1]);
+        const inside = paceOn(memoId);
+        if (inside.completedLeaves !== beforeRollback.completedLeaves + 1) throw new Error('control: the write is not seen inside');
+        throw new Error('roll back');
+    })();
+} catch (err) {
+    check('control: the write inside the transaction was seen there', err.message === 'roll back', err.message);
+}
+const afterRollback = paceOn(memoId);
+check('after a rolled-back write, pace is the one from before it', afterRollback.completedLeaves === beforeRollback.completedLeaves
+    && afterRollback.actualProgress === actualOf(memoId), `${afterRollback.completedLeaves} vs ${beforeRollback.completedLeaves}`);
+
+// Another connection to the library (a second process) closes a topic.
+{
+    const { default: Database } = await import('better-sqlite3');
+    const other = new Database(process.env.DB_PATH);
+    other.prepare("UPDATE nodes SET status = 'completed', completed_at = ? WHERE id = ?").run(new Date().toISOString(), memoTopics[1]);
+    other.close();
+    const afterOther = paceOn(memoId);
+    check('after another connection closes a topic, pace reads it', afterOther.completedLeaves === afterRollback.completedLeaves + 1
+        && afterOther.actualProgress === actualOf(memoId), `${afterOther.completedLeaves}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail === 0 ? 0 : 1);
