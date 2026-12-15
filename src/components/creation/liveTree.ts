@@ -307,8 +307,15 @@ export function buildLiveTreeFromDB(
     }
 ): LiveNode[] {
     const tops = rows.filter(r => (r.parent_id === null || r.parent_id === 0) && !r.is_note);
-    const kidsOf = (parentId: number) =>
-        rows.filter(r => r.parent_id === parentId && !r.is_note);
+    // Grouped once, in the rows' order: a filter per parent read every row
+    // for every row, at every step of a long course's creation.
+    const kids = new Map<number, typeof rows>();
+    for (const r of rows) {
+        if (r.parent_id == null || r.is_note) continue;
+        const list = kids.get(r.parent_id);
+        if (list) list.push(r); else kids.set(r.parent_id, [r]);
+    }
+    const kidsOf = (parentId: number) => kids.get(parentId) ?? [];
 
     const inBuild = BUILD_LOOP_PHASES.has(status.phase || '');
     const catIdx = inBuild ? (status.currentCategoryIndex ?? null) : null;
