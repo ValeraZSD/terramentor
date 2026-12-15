@@ -27,6 +27,12 @@ const seeds = arg('seeds', Infinity);
 const steps = arg('steps', 600);
 const minutes = arg('minutes', 15);
 const watch = process.argv.includes('--watch');
+for (const [name, v] of Object.entries({ first, seeds, steps, minutes })) {
+    if (!(v > 0) && !(name === 'first' && v === 0)) {
+        console.log(`--${name} must be a number above 0 (got ${process.argv[process.argv.indexOf(`--${name}`) + 1]})`);
+        process.exit(2);
+    }
+}
 
 const template = S.bootTemplate();
 const t0 = Date.now();
@@ -47,6 +53,10 @@ console.log(`sync simulator: seeds ${first}..${first + r.seeds - 1} (${r.seeds} 
     + `${r.merged} merged, ${r.refused} refused, ${r.rows} rows at the end, ${s} s`);
 console.log(`  moves: ${Object.entries(r.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}`);
 console.log(`  kept versions by reason: ${Object.entries(r.reasons).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+if (!r.seeds) {
+    console.log('no seed ran');
+    process.exit(1);
+}
 if (r.failed.length) {
     console.log(`FAILED seeds: ${r.failed.map(f => f.seed).join(', ')} (repeat one: node tools/sync-sim.mjs --first N --seeds 1 --watch)`);
     process.exit(1);

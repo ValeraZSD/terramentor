@@ -555,7 +555,16 @@ export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, u
     const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, copies: 0, failed: [] };
     const kinds = {}, reasons = {};
     for (let s = first; s < first + seeds && Date.now() < untilMs; s++) {
-        const r = await runSeed(template, s, { steps });
+        let r;
+        try {
+            r = await runSeed(template, s, { steps });
+        } catch (e) {
+            // A throw the seed did not expect still names the seed that found it.
+            total.seeds++;
+            total.failed.push({ seed: s, problems: [String(e?.stack ?? e).slice(0, 3000)] });
+            log(`seed ${s} FAILED (threw)\n  ${String(e?.stack ?? e).slice(0, 3000)}`);
+            continue;
+        }
         total.seeds++;
         for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows']) total[k] += r.counts[k] ?? 0;
         total.copies += r.copies;
