@@ -36,6 +36,16 @@ export function rememberNodeText(id: number, written: Partial<NodeText>): void {
     });
 }
 
+const rereads = new Set<() => void>();
+
+/**
+ * The outline was read again from the server: an open topic reads its text
+ * again too, as whatever changed the course may have rewritten it.
+ */
+export function outlineReread(): void {
+    for (const reread of rereads) reread();
+}
+
 /** Read a topic's text from the server, and keep it. */
 export async function readNodeText(id: number): Promise<NodeText> {
     const { description, notes } = await api.getNodeText(id);
@@ -56,7 +66,8 @@ export type NodeTextState = {
 };
 
 /**
- * The text of the topic `id`, read each time a topic is opened. A kept copy
+ * The text of the topic `id`, read each time a topic is opened, and again when
+ * the outline is read again (outlineReread). A kept copy
  * shows at once and the fresh one replaces it; with no copy kept nothing is
  * shown until the server answers, so an editor never opens empty over text
  * that is there. A topic the outline says has no text (`hasText` false) shows
@@ -86,6 +97,9 @@ export function useNodeText(id: number | null, hasText: boolean | undefined): No
     useEffect(() => {
         if (id == null) { asked.current++; setState({ id: null, text: null, error: null, loading: false }); return; }
         void load(id);
+        const reread = () => { void load(id); };
+        rereads.add(reread);
+        return () => { rereads.delete(reread); };
     }, [id, load]);
 
     const reload = useCallback(async () => { if (id != null) await load(id); }, [id, load]);

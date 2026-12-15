@@ -9,7 +9,7 @@ import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
 import { createdToast } from './utils/outlineWords';
-import { rememberNodeText } from './utils/nodeText';
+import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
@@ -3420,6 +3420,9 @@ export const useStore = create<AppState>((set, get) => ({
         const now = new Set(nodes.map(n => n.id));
         const gone = (id: number | null) => id != null && before.has(id) && !now.has(id);
         if (gone(get().selectedNodeId) || gone(get().studyNodeId)) void get().selectNode(null);
+        // What made this refresh (an assistant edit, an import) may have
+        // rewritten the open topic's text, which the outline does not carry.
+        outlineReread();
     },
 
     loadResources: async (nodeId) => {
