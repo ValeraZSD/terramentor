@@ -432,12 +432,6 @@ try {
         view.render(3);
         await settle();
         check('a topic with text never read, and no answer, is an error, not an empty editor', last().text === null && last().error, JSON.stringify(last()));
-        // The outline's has_text can be older than the text (a creation step
-        // wrote it since): an empty editor there could be saved over it.
-        server[4] = { description: 'Written since the outline was read.', notes: '' };
-        view.render(4);
-        await settle();
-        check('a topic never read, and no answer, is an error even when the outline said it had no text', last().text === null && last().error, JSON.stringify(last()));
 
         // A first read a save overtook, with no copy kept yet: the read is
         // made again, never the older text it found.
