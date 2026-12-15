@@ -105,7 +105,7 @@ try {
                 b.onResolve({ filter: /^(\.\.\/)+api$/ }, to('api'));
                 b.onResolve({ filter: /^\.\/connections\/ConnectionsPanel$/ }, to('connections'));
                 b.onResolve({ filter: /^\.\.\/ModelPicker$/ }, to('picker'));
-                b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|JobModelsSection|ThinkingSlider)$/ }, to('nothing'));
+                b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|JobModelsSection|ThinkingSlider|LabsPanel)$/ }, to('nothing'));
                 b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js', resolveDir: ROOT }));
             },
         }],
