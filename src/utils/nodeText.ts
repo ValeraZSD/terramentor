@@ -38,6 +38,8 @@ export function rememberNodeText(id: number, written: Partial<NodeText>): void {
     newest.set(id, ++tick);
     const was = kept.get(id);
     if (!was) {
+        // A save of other fields (status, title) leaves no entry behind.
+        if (written.description === undefined && written.notes === undefined) return;
         const fields: Partial<NodeText> = { ...savedUnkept.get(id) };
         if (written.description !== undefined) fields.description = written.description;
         if (written.notes !== undefined) fields.notes = written.notes;
