@@ -82,8 +82,11 @@ const CHOICE_ALIASES: Record<string, string[]> = {
 const ON_WORDS = ['on', 'true', 'yes', '1', 'enabled'];
 const OFF_WORDS = ['off', 'false', 'no', '0', 'disabled'];
 
-const isChoiceKey = (key: string): key is ChoiceKey => Object.prototype.hasOwnProperty.call(CHOICE_SETTINGS, key);
-const isSwitchKey = (key: string): key is SwitchKey => Object.prototype.hasOwnProperty.call(SWITCH_SETTINGS, key);
+const owns = (table: object, key: string) => Object.prototype.hasOwnProperty.call(table, key);
+const isChoiceKey = (key: string): key is ChoiceKey => owns(CHOICE_SETTINGS, key);
+const isSwitchKey = (key: string): key is SwitchKey => owns(SWITCH_SETTINGS, key);
+/** A table's own entry: `constructor` is a word a marker's value can spell. */
+const ownEntry = <T,>(table: Record<string, T>, key: string): T | undefined => (owns(table, key) ? table[key] : undefined);
 
 export interface SettingChange {
     key: SettingKey;
@@ -165,7 +168,7 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
         const word = alias === 'motion' && key === 'reduce_motion'
             ? (ON_WORDS.includes(v) ? 'reduce' : OFF_WORDS.includes(v) ? 'full' : v)
             : v;
-        const stored = word in values ? word : CHOICE_ALIASES[word]?.find(c => c in values);
+        const stored = owns(values, word) ? word : ownEntry(CHOICE_ALIASES, word)?.find(c => owns(values, c));
         if (!stored) return null;
         return {
             key: alias, value: stored,
@@ -188,7 +191,7 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
     }
 
     if (key === 'theme_tint' || key === 'page_colour' || key === 'page_color' || key === 'tint') {
-        const named = TINT_NAMES[value.toLowerCase()];
+        const named = ownEntry(TINT_NAMES, value.toLowerCase());
         const hex = named ?? (/^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : null);
         if (!hex) return null;
         const pretty = named ? value.toLowerCase().replace(/^./, c => c.toUpperCase()) : hex;
@@ -196,7 +199,7 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
     }
 
     if (key === 'accent_color' || key === 'accent') {
-        const named = ACCENT_NAMES[value.toLowerCase()];
+        const named = ownEntry(ACCENT_NAMES, value.toLowerCase());
         const hex = named ?? (/^#[0-9a-f]{6}$/i.test(value) ? value.toUpperCase() : null);
         if (!hex) return null;
         const pretty = named ? value.toLowerCase().replace(/^./, c => c.toUpperCase()) : hex;

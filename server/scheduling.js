@@ -1,5 +1,5 @@
 import db from './database.js';
-import { isPagination } from './nodeRole.js';
+import { isPagination, TEACH_PREFIX } from './nodeRole.js';
 import { projectProgress, projectCountsInCards } from './progress.js';
 import { headStartsForProject, scheduleShare } from './headStart.js';
 import { learnerTimeZone, localDate, studyToday } from './studyDay.js';
@@ -201,7 +201,7 @@ function today() {
 
 function getProjectNodes(projectId) {
     return db.prepare(`
-        SELECT id, parent_id, title, description, status, position, is_note, role,
+        SELECT id, parent_id, title, status, position, is_note, role,
                estimated_weight, scheduled_start, scheduled_end, completed_at, updated_at
         FROM live_nodes nodes
         WHERE project_id = ?
@@ -812,16 +812,67 @@ function layOpenFromToday(projectId, deadline, studyDays) {
     return { success: true, assignments, warnings, stats };
 }
 
+const paceMemo = new Map();
+let paceComputed = 0;
+let paceInputsVersion = 0;
+
+// Every table `workOutPace` reads, through the topic dates, progress and the
+// course's shape: a write to any row moves the version. The settings it reads
+// are each course's "teaches" switch. TEMP triggers: this connection only.
+// Made at load, as topicDates.js does: made by a first call inside a
+// transaction, a rollback would take them away.
+db.function('pace_inputs_changed', { deterministic: false }, () => {
+    paceInputsVersion += 1;
+    return null;
+});
+{
+    const tables = ['projects', 'nodes', 'flashcards', 'quizzes', 'node_mastery'];
+    const teach = (row) => `${row}.key LIKE '${TEACH_PREFIX}%'`;
+    db.exec([
+        ...tables.flatMap(t => ['INSERT', 'UPDATE', 'DELETE'].map(op =>
+            `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_${t}_${op.toLowerCase()} AFTER ${op} ON ${t}
+             BEGIN SELECT pace_inputs_changed(); END;`)),
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_insert AFTER INSERT ON settings WHEN ${teach('NEW')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_update AFTER UPDATE ON settings WHEN ${teach('NEW')} OR ${teach('OLD')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_delete AFTER DELETE ON settings WHEN ${teach('OLD')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+    ].join('\n'));
+}
+
 /**
  * Pace / drift of a project: expected vs actual progress.
  *
  * `today`/`timeZone` default to the learner's; a caller reading the plan for another day passes it,
  * so the shared layout (`plan_nodes`) stays on that day.
  *
+ * It is worked out once per course, day and zone, and kept until a write
+ * touches what it reads: one feed asked twice for the same course, and every
+ * screen asked again on its next request with nothing changed.
+ *
  * @param {number} projectId
  * @returns {{ hasSchedule, onTrack, expectedProgress, actualProgress, daysBehind, studyDaysBehind, paceStatus, message }}
  */
 export function calculatePace(projectId, { today: todayStr = today(), timeZone = learnerTimeZone() } = {}) {
+    // `data_version` moves when another connection to the library commits.
+    const key = `${todayStr}|${timeZone}|${paceInputsVersion}|${db.pragma('data_version', { simple: true })}`;
+    const kept = paceMemo.get(Number(projectId));
+    if (kept?.key === key) return { ...kept.pace };
+    const pace = workOutPace(projectId, todayStr, timeZone);
+    paceComputed += 1;
+    // A pace read inside a transaction may see writes it then rolls back,
+    // and the rollback moves no version back.
+    if (!db.inTransaction) paceMemo.set(Number(projectId), { key, pace });
+    return { ...pace };
+}
+
+/** How many times pace has been worked out rather than reused, for the gates. */
+export function paceComputations() {
+    return paceComputed;
+}
+
+function workOutPace(projectId, todayStr, timeZone) {
     const project = db.prepare(`
         SELECT start_date, deadline, study_days, baseline_schedule
         FROM live_projects projects WHERE id = ?

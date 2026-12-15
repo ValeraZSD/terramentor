@@ -393,8 +393,11 @@ different cases, covered with the other limits under "What is NOT protected".
     ChatGPT sign-in, pulling or deleting a local model): those stay with this computer or a password session. A connected device cannot read or change the API key, which
     needs the password. With no password, whoever is in (a connected device, the owner's
     Tailscale) may also connect or remove devices: no password means the owner trusts
-    whoever reaches the app that way. On the plain-HTTP local-network path the key crosses
-    the network in clear, like a password does, and like every cookie it is sent to any other
+    whoever reaches the app that way. With a password set, a connected device's key alone
+    removes only that device itself and cannot turn the Tailscale switch: removing another
+    device or changing the switch takes this computer or a password session, so a stolen
+    key cannot lock the owner's other devices out. On the plain-HTTP local-network path the
+    key crosses the network in clear, like a password does, and like every cookie it is sent to any other
     site on the same host name whatever its port.
   - The **computer's own Tailscale account**, **only while no password is set**:
     `tailscale serve` strips any incoming `Tailscale-User-Login` and sets the real one (none for

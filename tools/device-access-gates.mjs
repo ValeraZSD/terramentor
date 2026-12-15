@@ -23,7 +23,8 @@
 //      device's key, never the key.
 //   4. With a password set: Tailscale lets nobody in (its header is one any
 //      program on this computer could send), a code costs the password, a
-//      connected device cannot reach the API key, and a changed password ends
+//      connected device cannot reach the API key, removes no device but itself
+//      and leaves the Tailscale switch alone, and a changed password ends
 //      every connected device but the one that changed it.
 //   5. The pure parts: which `tailscale serve` site is ours (never a Funnel
 //      one), which port to take, an unreadable serve status refuses, a tagged
@@ -431,6 +432,8 @@ let phoneCookie = '';
     ok('the library holds the key\'s SHA-256, never the key',
         rows[0].token_hash === crypto.createHash('sha256').update(key).digest('hex') && !JSON.stringify(rows).includes(key));
     ok('the list marks the device asking as the current one', (await call('/api/devices', { from: PHONE, cookie: phoneCookie })).body?.devices?.[0]?.current === true);
+    ok('…and, with no password, offers it Remove on every row',
+        ((await call('/api/devices', { from: PHONE, cookie: phoneCookie })).body?.devices ?? []).every(d => d.removable === true));
 
     // Ten minutes.
     const lateCode = await freshCode();
@@ -642,6 +645,35 @@ console.log('\n--- with a password set ---');
     ok('"Turn it on" asks for it as well, and runs nothing without it',
         (await call('/api/devices/tailscale/serve', { method: 'POST', cookie: session })).status === 403 && cli.served.length === servedBefore);
     cli.serveStatus = null;
+
+    // With a password set, a device key alone is not the owner: it may end
+    // itself, never another device, and may not flip the Tailscale switch.
+    const codeNow = async () => codeOf(await call('/api/devices/pair', { method: 'POST', host: PC, cookie: session, body: { password: 'correct horse' } }));
+    const pairFrom = async (from) => cookieOf(await call('/api/auth/pair', { method: 'POST', from, body: { code: await codeNow() } }), 'sp_dev');
+    const idOf = async (from, cookie) => (await call('/api/devices', { from, cookie })).body?.devices?.find(d => d.current)?.id;
+    const otherId = await idOf('192.168.1.70', otherCookie2);
+    const byKey = await call(`/api/devices/${otherId}`, { method: 'DELETE', from: PHONE, cookie: phoneCookie });
+    ok('with a password set, a device key alone may not remove another device',
+        byKey.status === 403 && (await call('/api/projects', { from: '192.168.1.70', cookie: otherCookie2 })).status === 200, byKey.status);
+    const keyList = (await call('/api/devices', { from: PHONE, cookie: phoneCookie })).body?.devices ?? [];
+    ok('…and its list offers Remove on its own row only',
+        keyList.length > 1 && keyList.every(d => d.removable === d.current), JSON.stringify(keyList.map(d => [d.current, d.removable])));
+    ok('…while a password session\'s list offers it on every row',
+        ((await call('/api/devices', { from: PHONE, cookie: session })).body?.devices ?? []).every(d => d.removable === true));
+    const trustRow = () => db.prepare("SELECT value FROM settings WHERE key = 'auth_tailscale_trust'").get()?.value;
+    const trustBefore = trustRow();
+    const flip = await call('/api/devices/tailscale', { method: 'PUT', from: PHONE, cookie: phoneCookie, body: { on: trustBefore !== 'on' } });
+    ok('…nor flip the Tailscale switch', flip.status === 403 && trustRow() === trustBefore, `${flip.status} ${trustBefore} -> ${trustRow()}`);
+    const spare = await pairFrom('192.168.1.73');
+    const spareId = await idOf('192.168.1.73', spare);
+    ok('…while a password session on the phone removes one',
+        (await call(`/api/devices/${spareId}`, { method: 'DELETE', from: PHONE, cookie: session })).body?.ok === true
+        && (await call('/api/projects', { from: '192.168.1.73', cookie: spare })).status === 401);
+    const leaving = await pairFrom('192.168.1.74');
+    const leavingId = await idOf('192.168.1.74', leaving);
+    ok('…and a device removes itself with its key alone',
+        (await call(`/api/devices/${leavingId}`, { method: 'DELETE', from: '192.168.1.74', cookie: leaving })).body?.ok === true
+        && (await call('/api/projects', { from: '192.168.1.74', cookie: leaving })).status === 401);
 
     const changed = await call('/api/auth/change', { method: 'POST', from: PHONE, cookie: phoneCookie, body: { currentPassword: 'correct horse', newPassword: 'battery staple' } });
     ok('the connected phone changes the password', changed.status === 200, JSON.stringify(changed.body));

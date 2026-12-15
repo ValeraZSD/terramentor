@@ -3273,6 +3273,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "\"{{title}}\" aus dem Vault entfernen? Der extrahierte Text wird nicht mehr für den KI-Kontext verwendet.",
   "Remove {{name}}": "{{name}} entfernen",
   "Remove {{name}}?": "{{name}} entfernen?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Ein anderes Gerät entfernst du am Computer selbst oder nach der Anmeldung mit dem Passwort.",
   "Remove device": "Gerät entfernen",
   "Remove file": "Datei entfernen",
   "Remove it to send without it.": "Entferne sie, um ohne sie zu senden.",

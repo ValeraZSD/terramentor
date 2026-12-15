@@ -3273,6 +3273,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "«{{title}}» از مخزن حذف شود؟ متن استخراج‌شده آن دیگر برای زمینه هوش مصنوعی استفاده نخواهد شد.",
   "Remove {{name}}": "حذف {{name}}",
   "Remove {{name}}?": "{{name}} حذف شود؟",
+  "Remove another device on the computer itself, or after signing in with the password.": "دستگاه دیگری را روی خود رایانه حذف کنید، یا پس از ورود با گذرواژه.",
   "Remove device": "حذف دستگاه",
   "Remove file": "حذف فایل",
   "Remove it to send without it.": "آن را بردارید تا بدون آن ارسال شود.",

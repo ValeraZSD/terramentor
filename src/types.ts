@@ -3027,6 +3027,9 @@ export interface ConnectedDevice {
     lastSeenAt: string | null;
     /** The device this page is open on. */
     current: boolean;
+    /** Whether this page may remove it: with a password set, a device's key
+     *  alone removes only itself. */
+    removable: boolean;
 }
 
 /** What the lock screen may say about Tailscale (`/api/auth/status`). */

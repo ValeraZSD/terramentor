@@ -3036,6 +3036,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "Gỡ \"{{title}}\" khỏi kho lưu trữ? Văn bản đã trích xuất của tệp này sẽ không còn được dùng làm ngữ cảnh cho AI nữa.",
   "Remove {{name}}": "Gỡ bỏ {{name}}",
   "Remove {{name}}?": "Gỡ bỏ {{name}}?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Xóa thiết bị khác ngay trên máy tính, hoặc sau khi đăng nhập bằng mật khẩu.",
   "Remove device": "Gỡ thiết bị",
   "Remove file": "Xóa tệp",
   "Remove it to send without it.": "Gỡ bỏ tệp này để gửi mà không kèm nó.",

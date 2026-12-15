@@ -3036,6 +3036,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "Hapus \"{{title}}\" dari ruang simpan? Teks hasil ekstraksinya tidak akan lagi digunakan sebagai konteks AI.",
   "Remove {{name}}": "Hapus {{name}}",
   "Remove {{name}}?": "Hapus {{name}}?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Hapus perangkat lain di komputer itu sendiri, atau setelah masuk dengan kata sandi.",
   "Remove device": "Hapus perangkat",
   "Remove file": "Hapus berkas",
   "Remove it to send without it.": "Hapus lampiran untuk mengirim tanpanya.",

@@ -4221,6 +4221,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "إزالة «{{title}}» من الخزنة؟ لن يستخدم نصه المستخرج بعد الآن سياقا للذكاء الاصطناعي.",
   "Remove {{name}}": "إزالة {{name}}",
   "Remove {{name}}?": "إزالة {{name}}؟",
+  "Remove another device on the computer itself, or after signing in with the password.": "أزِل جهازًا آخر من الكمبيوتر نفسه، أو بعد تسجيل الدخول بكلمة المرور.",
   "Remove device": "إزالة الجهاز",
   "Remove file": "إزالة الملف",
   "Remove it to send without it.": "يمكن إزالته للإرسال من دونه.",
