@@ -453,6 +453,21 @@ try {
         check('a first read a save overtook, with nothing kept, shows what was saved', last().text?.notes === 'saved first', JSON.stringify(last()));
         check('…from the read and the save, with no read made again', reads === readsBefore5 + 1, `${reads - readsBefore5} reads`);
 
+        // A save of the status changes no text: the read it lands beside is kept.
+        delay = 60;
+        server[6] = { description: 'Pitch.', notes: '' };
+        view.render(6);
+        probe.rememberNodeText(6, { status: 'completed' });
+        await probe.act(() => new Promise(r => setTimeout(r, 200)));
+        delay = 5;
+        view.render(2);
+        await settle();
+        reachable = false;
+        view.render(6);
+        await settle();
+        check('a status save during a first read still lets that read be kept', last().text?.description === 'Pitch.' && !last().error, JSON.stringify(last()));
+        reachable = true;
+
         view.unmount();
         const after = reads;
         probe.act(() => probe.outlineReread());

@@ -30,20 +30,24 @@ export function keptNodeText(id: number): NodeText | undefined {
 const newest = new Map<number, number>();
 let tick = 0;
 
-/** Fields saved for a topic with no kept copy yet, until a read keeps one. */
-const savedUnkept = new Map<number, Partial<NodeText>>();
+/** Reads out per topic. */
+const reading = new Map<number, number>();
+/** Text saved, while a read is out, for a topic with no kept copy: what the
+ *  read it overtook answers with, written over what it found. */
+const savedUnkept = new Map<number, { at: number; fields: Partial<NodeText> }>();
 
-/** A save went through: the kept copy says what was written. */
+/** A save went through: the kept copy says what was written. A save of other
+ *  fields (status, title) changes no text, and leaves every read standing. */
 export function rememberNodeText(id: number, written: Partial<NodeText>): void {
+    if (written.description === undefined && written.notes === undefined) return;
     newest.set(id, ++tick);
     const was = kept.get(id);
     if (!was) {
-        // A save of other fields (status, title) leaves no entry behind.
-        if (written.description === undefined && written.notes === undefined) return;
-        const fields: Partial<NodeText> = { ...savedUnkept.get(id) };
+        if (!reading.get(id)) return;
+        const fields: Partial<NodeText> = { ...savedUnkept.get(id)?.fields };
         if (written.description !== undefined) fields.description = written.description;
         if (written.notes !== undefined) fields.notes = written.notes;
-        savedUnkept.set(id, fields);
+        savedUnkept.set(id, { at: tick, fields });
         return;
     }
     keep(id, {
@@ -70,12 +74,21 @@ export function outlineReread(): void {
 export async function readNodeText(id: number): Promise<NodeText> {
     const mine = ++tick;
     newest.set(id, mine);
-    const { description, notes } = await api.getNodeText(id);
-    const text = { description: description ?? '', notes: notes ?? '' };
-    if (newest.get(id) !== mine) return kept.get(id) ?? { ...text, ...savedUnkept.get(id) };
-    savedUnkept.delete(id);
-    keep(id, text);
-    return text;
+    reading.set(id, (reading.get(id) ?? 0) + 1);
+    try {
+        const { description, notes } = await api.getNodeText(id);
+        const text = { description: description ?? '', notes: notes ?? '' };
+        if (newest.get(id) !== mine) {
+            const saved = savedUnkept.get(id);
+            return kept.get(id) ?? (saved && saved.at > mine ? { ...text, ...saved.fields } : text);
+        }
+        keep(id, text);
+        return text;
+    } finally {
+        const left = (reading.get(id) ?? 1) - 1;
+        if (left > 0) reading.set(id, left);
+        else { reading.delete(id); savedUnkept.delete(id); }
+    }
 }
 
 export type NodeTextState = {
