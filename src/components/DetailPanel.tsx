@@ -16,7 +16,7 @@ import TopicEvidence from './evidence/TopicEvidence';
 import TopicLesson from './TopicLesson';
 import StatusBadge from './StatusBadge';
 import ExternalSearchButton from './ExternalSearchButton';
-import { FileText, Circle, Clock, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck } from 'lucide-react';
+import { FileText, Circle, Clock, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { uiLocale } from '../utils/locale';
@@ -384,8 +384,8 @@ export default function DetailPanel() {
                         {/* Overview (topics) / Material (notes) — the shared curriculum
                             text. Same markdown editor as My notes; this is what the
                             feed teaches and what ships on export. Read when
-                            the topic opens; until then nothing, a line after a
-                            moment, or the shared waiting card. */}
+                            the topic opens; until then nothing, a centred
+                            spinner after a moment, or the shared waiting card. */}
                         <div>
                             {textShown ? (
                                 <MarkdownNotes
@@ -412,7 +412,9 @@ export default function DetailPanel() {
                                     onRetry={reloadText}
                                 />
                             ) : textSlow ? (
-                                <p role="status" className="py-3 text-sm text-slate-500 dark:text-slate-400">{t("Loading…")}</p>
+                                <p role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-slate-500 dark:text-slate-400">
+                                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> {t("Loading…")}
+                                </p>
                             ) : null}
                         </div>
 
