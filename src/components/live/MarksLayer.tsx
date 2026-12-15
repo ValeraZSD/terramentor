@@ -30,12 +30,10 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
     };
     const inX = (v: number, margin: number) => keep(v, margin, room.left, width + room.right);
     const inY = (v: number, margin: number) => keep(v, margin, room.top, height + room.bottom);
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     /** A label's widest, 18rem, in px at the learner's text size. */
-    const labelMax = 18 * rem;
-    /** The most text-sm lines (1.25rem) a label holds inside its py-1 (0.5rem) and the frame, rim and
-     *  margin (4 px) included. */
-    const labelLines = Math.max(1, Math.floor((height + room.top + room.bottom - 4 - 0.5 * rem) / (1.25 * rem)));
+    const labelMax = 18 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    /** A label's tallest: the frame and the room above and below it, less its rim and margin (4 px). */
+    const labelTall = height + room.top + room.bottom - 4;
     return (
         <div className="pointer-events-none absolute inset-0" aria-hidden="true">
             <svg width={width} height={height} className="absolute inset-0 overflow-visible">
@@ -103,7 +101,7 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
                 const toRight = width + room.right - p.x - 4, toLeft = p.x + room.left - 4;
                 const openLeft = toRight < labelMax && toLeft > toRight;
                 const maxWidth = Math.max(0, Math.min(labelMax, openLeft ? toLeft : toRight));
-                return <MarkLabel key={m.id} text={m.text!} x={p.x} top={(half) => inY(p.y, half + 2)} maxWidth={maxWidth} lines={labelLines} openLeft={openLeft} />;
+                return <MarkLabel key={m.id} text={m.text!} x={p.x} top={(half) => inY(p.y, half + 2)} maxWidth={maxWidth} maxHeight={labelTall} openLeft={openLeft} />;
             })}
         </div>
     );
@@ -114,12 +112,23 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
  * lines), so its top and bottom stay inside the frame too. `top` takes half that height. In a frame
  * too short for every line, the label keeps the lines that fit and ends the last one in an ellipsis.
  */
-function MarkLabel({ text, x, top, maxWidth, lines, openLeft }: { text: string; x: number; top: (half: number) => number; maxWidth: number; lines: number; openLeft: boolean }) {
+function MarkLabel({ text, x, top, maxWidth, maxHeight, openLeft }: { text: string; x: number; top: (half: number) => number; maxWidth: number; maxHeight: number; openLeft: boolean }) {
     const ref = useRef<HTMLDivElement>(null);
-    // One line until it is measured.
+    const textRef = useRef<HTMLSpanElement>(null);
+    // One line until it is measured; every line until the frame is measured against.
     const [half, setHalf] = useState(14);
+    const [lines, setLines] = useState<number | undefined>(undefined);
     useLayoutEffect(() => {
-        const h = ref.current?.offsetHeight;
+        const box = ref.current, words = textRef.current;
+        if (!box || !words) return;
+        // From the drawn style, so the learner's line spacing (up to 1.8) is counted, not text-sm's 1.25rem.
+        const own = getComputedStyle(words), pad = getComputedStyle(box);
+        const size = parseFloat(own.fontSize) || 14;
+        const lineHeight = own.lineHeight.endsWith('px') ? parseFloat(own.lineHeight)
+            : own.lineHeight === 'normal' ? 1.2 * size : (parseFloat(own.lineHeight) || 1.25) * size;
+        const fit = Math.max(1, Math.floor((maxHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom)) / lineHeight));
+        if (fit !== lines) setLines(fit);
+        const h = box.offsetHeight;
         if (h && Math.abs(h / 2 - half) > 0.5) setHalf(h / 2);
     });
     return (
@@ -129,7 +138,7 @@ function MarkLabel({ text, x, top, maxWidth, lines, openLeft }: { text: string; 
             style={{ left: x, top: top(half), maxWidth, transform: openLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
         >
             {/* Clamped inside the padding, so no line past the last kept one shows in it. */}
-            <span style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: lines, overflow: 'hidden' }}>{text}</span>
+            <span ref={textRef} style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: lines, overflow: 'hidden' }}>{text}</span>
         </div>
     );
 }
