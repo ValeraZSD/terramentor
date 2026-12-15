@@ -237,7 +237,7 @@ const stubs = {
     api: 'export const api = {\n'
         + '  async *createProjectWithAI() { for (const f of globalThis.__frames) yield f; },\n'
         + '  async getCreationStatus() { return { generations: [] }; },\n'
-        + '  async getNodes() { return []; },\n'
+        + '  async getNodeTitles() { return []; },\n'
         + '  async cancelProjectWithAI() {},\n'
         + '};\n',
     store: 'export const useStore = { getState: () => ({ loadProjects() {}, addToast() {} }) };\n',
