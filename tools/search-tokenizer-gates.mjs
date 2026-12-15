@@ -15,6 +15,16 @@
 //
 // Neither failed loudly: search returned "nothing found", which is what it also
 // says when there is genuinely nothing.
+//
+// The second half is the library search itself (`searchAll`, the top bar's
+// search) on a small scratch library: what it finds and in which order, by the
+// fixture's own titles, and that it follows every write. The search keeps the
+// library's text between searches (it was read out of SQLite and lowered for
+// every search, ~300 ms a search on a 5,000-topic library); a write through
+// the app's connection, a write by another connection, a rename, a delete and
+// a new link must each show in the next search, and searches with no write
+// between them must read the library once (`searchCorpusBuilds`). Red on the
+// code before the kept text (15 Dec 2026): the reading count does not exist.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +35,9 @@ const dbScratch = mkdtempSync(join(tmpdir(), 'search-tokenizer-db-'));
 process.env.DB_PATH = join(dbScratch, 'test.db');
 process.env.VAULT_ROOT = join(dbScratch, 'vault');
 process.on('exit', () => { try { rmSync(dbScratch, { recursive: true, force: true }); } catch { /* Windows holds the open database */ } });
-const { extractWords } = await import('../server/search.js');
+const search = await import('../server/search.js');
+const { extractWords, searchAll } = search;
+const { default: db } = await import('../server/database.js');
 
 let failures = 0;
 let passed = 0;
@@ -56,6 +68,64 @@ check('punctuation still splits', extractWords('de/het, man!'), ['de', 'het', 'm
 check('single letters still dropped', extractWords('a b cd'), ['cd']);
 check('empty query stays empty', extractWords('   '), []);
 check('punctuation-only stays empty', extractWords('!!! ???'), []);
+
+// --- the library search -----------------------------------------------------
+// A topic's text is long, as a taught topic's is: a word in it is found by
+// `contains`, and a misspelt word must not reach it by trigram similarity.
+const filler = (seed) => Array.from({ length: 60 }, (_, i) => `${seed} paragraph ${i} explains one more idea with ordinary words`).join('. ');
+const physics = db.prepare("INSERT INTO projects (name, position) VALUES ('Physics course', 0)").run().lastInsertRowid;
+const biology = db.prepare("INSERT INTO projects (name, position) VALUES ('Biology course', 1)").run().lastInsertRowid;
+const addNode = db.prepare('INSERT INTO nodes (project_id, title, description, notes, is_note, position) VALUES (?, ?, ?, ?, ?, 0)');
+const node = (project, title, description = null, notes = null, isNote = 0) => addNode.run(project, title, description, notes, isNote).lastInsertRowid;
+const energy = node(physics, 'Energy and work', `${filler('Mechanics')}. Kinetic energy is half the mass times the speed squared.`);
+node(physics, 'Momentum', `${filler('Collisions')}. Energy is conserved only in an elastic collision.`);
+const leaf = node(biology, 'Photosynthesis', filler('Plants'), 'my own mnemonic: zebrafinch');
+node(biology, 'Нидерландский язык', 'Курс с нуля');
+node(physics, 'Energy in a note', null, null, 1);
+const addResource = db.prepare('INSERT INTO resources (node_id, title, url, type) VALUES (?, ?, ?, ?)');
+const link = addResource.run(energy, 'Work and power explained', 'https://example.org/joule-lesson', 'article').lastInsertRowid;
+
+const titles = (res, kind = 'nodes') => res[kind].map(r => r.title);
+check('a misspelt word finds the short title (trigram)', titles(searchAll('enrgy')), ['Energy and work']);
+check('a title match ranks above a match in a topic\'s text', titles(searchAll('energy')), ['Energy and work', 'Momentum']);
+const kinetic = searchAll('kinetic').nodes;
+check('a word only in the long text is found there', kinetic.map(r => [r.title, r.matchField]), [['Energy and work', 'description']]);
+check('… its snippet is the text\'s start', kinetic[0]?.snippet, filler('Mechanics').slice(0, 120));
+check('a word only in the notes is found by the app', titles(searchAll('zebrafinch')), ['Photosynthesis']);
+check('… and not by a reader without the notes', titles(searchAll('zebrafinch', { notes: false })), []);
+check('a word in Cyrillic finds its topic', titles(searchAll('язык')), ['Нидерландский язык']);
+check('a note is never a result', titles(searchAll('note')), []);
+check('a search in one course stays in it', titles(searchAll('energy', { projectId: biology })), []);
+check('a link is found by its title', titles(searchAll('power'), 'resources'), ['Work and power explained']);
+check('… and by its address', titles(searchAll('joule'), 'resources'), ['Work and power explained']);
+
+// --- the next search sees every write ----------------------------------------
+const builds = () => (typeof search.searchCorpusBuilds === 'function' ? search.searchCorpusBuilds() : NaN);
+searchAll('energy');
+let before = builds();
+searchAll('photosynthesis');
+searchAll('momentum', { projectId: physics });
+check('searches with no write between them read the library once', builds() - before, 0);
+
+db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Chlorophyll and light', leaf);
+before = builds();
+check('a renamed topic is found by its new title', titles(searchAll('chlorophyll')), ['Chlorophyll and light']);
+check('… and no longer by its old one', titles(searchAll('photosynthesis')), []);
+check('… after reading the library again, once', builds() - before, 1);
+
+db.prepare('UPDATE resources SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), link);
+check('a deleted link is gone from the next search', titles(searchAll('power'), 'resources'), []);
+addResource.run(leaf, 'Light reactions video', 'https://example.org/thylakoid', 'video');
+check('a new link is in the next search', titles(searchAll('thylakoid'), 'resources'), ['Light reactions video']);
+
+// Another connection: a tool, a second server process, the MCP server.
+const Database = (await import('better-sqlite3')).default;
+const other = new Database(process.env.DB_PATH);
+const added = other.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, 0)').run(biology, 'Mitochondria').lastInsertRowid;
+check('a topic another connection wrote is found', titles(searchAll('mitochondria')), ['Mitochondria']);
+other.prepare('UPDATE nodes SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), added);
+check('… and gone once that connection deletes it', titles(searchAll('mitochondria')), []);
+other.close();
 
 // `tools/run-gates.mjs` reads the assertion count out of this line with
 // /(\d+)\s+(?:passed|\w*\s?assertions)/i — without it the suite is reported
