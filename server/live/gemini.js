@@ -34,6 +34,10 @@ import { safeWebSocket } from '../netSafety.js';
 export const GEMINI_LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 /** The address a saved Gemini key is bound to (server/aiConnections.js): only a key bound there goes to this socket. */
 export const GEMINI_KEY_ORIGIN = 'https://generativelanguage.googleapis.com';
+/** Google's model code for Gemini 4 Live, released 2 December 2026 with no
+ *  shutdown date set; it is served only over this Live API WebSocket, not
+ *  generateContent (https://ai.google.dev/gemini-api/docs/models and
+ *  https://ai.google.dev/gemini-api/docs/deprecations). */
 export const GEMINI_LIVE_MODEL = 'models/gemini-4-live';
 /** The context window's cap. A turn is billed for the whole window; at one
  *  sharp frame a second (280 tokens) and speech (25 a second) the trigger is
