@@ -1,0 +1,96 @@
+// A topic's text, read when the topic is opened.
+//
+// The course outline carries no topic's Overview, Material or notes: they were
+// most of a written course's payload, and it is sent again after every move,
+// save and creation step. The topic panel reads a topic's text here instead.
+// What was read is kept for the session, so a topic opened before shows its
+// text at once, also while the computer cannot be reached, and a save updates
+// the kept copy.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '../api';
+import type { NodeText } from '../types';
+
+const kept = new Map<number, NodeText>();
+/** Topics kept at most; the oldest read goes first. */
+const KEEP = 300;
+
+function keep(id: number, text: NodeText): void {
+    kept.delete(id);
+    kept.set(id, text);
+    if (kept.size > KEEP) kept.delete(kept.keys().next().value!);
+}
+
+/** The text last read or saved for a topic, if any this session. */
+export function keptNodeText(id: number): NodeText | undefined {
+    return kept.get(id);
+}
+
+/** A save went through: the kept copy says what was written. */
+export function rememberNodeText(id: number, written: Partial<NodeText>): void {
+    const was = kept.get(id);
+    if (!was) return;
+    keep(id, {
+        description: written.description ?? was.description,
+        notes: written.notes ?? was.notes,
+    });
+}
+
+/** Read a topic's text from the server, and keep it. */
+export async function readNodeText(id: number): Promise<NodeText> {
+    const { description, notes } = await api.getNodeText(id);
+    const text = { description: description ?? '', notes: notes ?? '' };
+    keep(id, text);
+    return text;
+}
+
+export type NodeTextState = {
+    /** The text to show; null while it is read the first time, or could not be. */
+    text: NodeText | null;
+    /** The last read failed, and there is no kept copy to show instead. */
+    error: unknown;
+    /** A read is out. */
+    loading: boolean;
+    /** Ask again (Try again, or the computer came back). */
+    reload: () => Promise<void>;
+};
+
+/**
+ * The text of the topic `id`, read each time a topic is opened. A kept copy
+ * shows at once and the fresh one replaces it; with no copy kept nothing is
+ * shown until the server answers, so an editor never opens empty over text
+ * that is there. A topic the outline says has no text (`hasText` false) shows
+ * as empty when its read fails: there is nothing on the server to lose.
+ */
+export function useNodeText(id: number | null, hasText: boolean | undefined): NodeTextState {
+    const [state, setState] = useState<{ id: number | null; text: NodeText | null; error: unknown; loading: boolean }>(
+        () => ({ id, text: id == null ? null : kept.get(id) ?? null, error: null, loading: id != null }),
+    );
+    const hasTextRef = useRef(hasText);
+    hasTextRef.current = hasText;
+    const asked = useRef(0);
+
+    const load = useCallback(async (nodeId: number) => {
+        const seq = ++asked.current;
+        setState(s => ({ id: nodeId, text: s.id === nodeId ? s.text : kept.get(nodeId) ?? null, error: null, loading: true }));
+        try {
+            const text = await readNodeText(nodeId);
+            if (seq === asked.current) setState({ id: nodeId, text, error: null, loading: false });
+        } catch (e) {
+            if (seq !== asked.current) return;
+            const fallback = kept.get(nodeId) ?? (hasTextRef.current === false ? { description: '', notes: '' } : null);
+            setState({ id: nodeId, text: fallback, error: fallback ? null : e, loading: false });
+        }
+    }, []);
+
+    useEffect(() => {
+        if (id == null) { asked.current++; setState({ id: null, text: null, error: null, loading: false }); return; }
+        void load(id);
+    }, [id, load]);
+
+    const reload = useCallback(async () => { if (id != null) await load(id); }, [id, load]);
+    // Until the effect above has run for a new id, the last topic's text must
+    // not show under the new one's title.
+    if (state.id !== id) return { text: id == null ? null : kept.get(id) ?? null, error: null, loading: id != null, reload };
+    return { text: state.text, error: state.error, loading: state.loading, reload };
+}

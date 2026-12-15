@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -9,6 +9,7 @@ import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
 import { createdToast } from './utils/outlineWords';
+import { rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
@@ -1393,7 +1394,7 @@ interface AppState {
     /** Put the wrap dialog's topic in a new phase or section named `title`; false when it failed (a toast says so). */
     wrapTopic: (title: string) => Promise<boolean>;
     closeWrapAsk: () => void;
-    updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => Promise<boolean>;
+    updateNode: (id: number, updates: NodeUpdate) => Promise<boolean>;
     skipNode: (id: number) => Promise<boolean>;
     deleteNode: (id: number) => Promise<void>;
     moveNode: (id: number, parentId: number | null, position: number) => Promise<void>;
@@ -3273,6 +3274,7 @@ export const useStore = create<AppState>((set, get) => ({
     updateNode: async (id, updates) => {
         try {
             await api.updateNode(id, updates);
+            rememberNodeText(id, updates);
             await get().refreshNodes();
             const projectId = get().currentProjectId;
             if (projectId) {

@@ -13,7 +13,7 @@ import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
@@ -965,10 +965,14 @@ export const api = {
 
     // Nodes
     getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
+    /** The rows by name only, for the creation screen's tree. */
+    getNodeTitles: (projectId: number) => request<NodeTitle[]>(`/projects/${projectId}/nodes?shape=titles`),
+    /** A topic's Overview (a note's Material) and notes, which the outline leaves out. */
+    getNodeText: (id: number) => request<NodeText & { id: number }>(`/nodes/${id}/text`),
     // `first_topic` makes a phase together with its first topic, in one write.
     createNode: (nodeData: Partial<Node> & { first_topic?: string }) =>
         request<Node & { first_topic?: Node }>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
-    updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
+    updateNode: (id: number, updates: NodeUpdate) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
     // `removed`: the phase or section that went with it, having held nothing else.
     deleteNode: (id: number) => request<{ success: boolean; removed?: EmptiedRow | null }>(`/nodes/${id}`, { method: 'DELETE' }),
     deleteEffect: (id: number) => request<{ removes: EmptiedRow | null }>(`/nodes/${id}/delete-effect`),

@@ -90,6 +90,65 @@ const plan = db.prepare(`EXPLAIN QUERY PLAN ${projectProgressSource()}`).all(cou
 check('the single-project query searches the project index', plan.some((d) => /SEARCH (n|nodes) USING (COVERING )?INDEX \S*project/i.test(d)), plan.join(' | '));
 check('…and never scans every node', !plan.some((d) => /^SCAN (n|nodes)\b/.test(d)), plan.join(' | '));
 
+// ---- the course outline (GET /api/projects/:id/nodes) ----------------------
+// The tree's payload carries card counts per topic. Grouped over the whole
+// library they cost 5.6 ms of a 1,274-topic course's read on a library of
+// 22,700 cards, against 2.0 ms grouped over the course's own cards. And it
+// carries no topic's text: that is read when the topic is opened.
+const nodesRoute = await import('../server/routes/nodes.js');
+check('the outline query is exported for this check', typeof nodesRoute.outlineSource === 'function');
+if (typeof nodesRoute.outlineSource === 'function') {
+    const outlinePlan = db.prepare(`EXPLAIN QUERY PLAN ${nodesRoute.outlineSource()}`).all({ projectId: course }).map((r) => r.detail);
+    check('the outline\'s card count searches the cards by topic', outlinePlan.some((d) => /SEARCH (f|flashcards) USING (COVERING )?INDEX \S*flashcards_node/i.test(d)), outlinePlan.join(' | '));
+    check('…and never scans every card in the library', !outlinePlan.some((d) => /^SCAN (f|flashcards)\b/.test(d)), outlinePlan.join(' | '));
+}
+
+const { createServer } = await import('node:http');
+const { createApp } = await import('../server/app.js');
+const server = createServer(createApp());
+const port = await new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
+const api = async (path, init) => {
+    const res = await fetch(`http://127.0.0.1:${port}/api${path}`, init);
+    return { status: res.status, body: await res.json().catch(() => null) };
+};
+try {
+    const taught = db.prepare("SELECT id FROM nodes WHERE project_id = ? AND title = 'Taught topic'").get(course).id;
+    const carded = db.prepare("SELECT id FROM nodes WHERE project_id = ? AND title = 'Carded topic'").get(course).id;
+    db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run('My own words.', carded);
+
+    const { status, body: rows } = await api(`/projects/${course}/nodes`);
+    check('the outline is served', status === 200 && Array.isArray(rows), `status ${status}`);
+    const list = Array.isArray(rows) ? rows : [];
+    const textKeys = list.filter((n) => 'description' in n || 'notes' in n).map((n) => n.title);
+    check('no row of the outline carries a topic\'s text', list.length > 0 && textKeys.length === 0, textKeys.join(', '));
+    const byId = new Map(list.map((n) => [n.id, n]));
+    check('has_text says which topics have text: an Overview, or notes', byId.get(taught)?.has_text === true && byId.get(carded)?.has_text === true
+        && list.filter((n) => n.has_text).length === 2, JSON.stringify(list.map((n) => [n.title, n.has_text])));
+    check('the card counts are the course\'s own', byId.get(carded)?.cards === 12 && byId.get(carded)?.seen === 5,
+        JSON.stringify(byId.get(carded)));
+    check('a taught topic still weighs one unit', byId.get(taught)?.taught === 1, JSON.stringify(byId.get(taught)));
+
+    const text = await api(`/nodes/${taught}/text`);
+    check('an opened topic gets its Overview', text.status === 200 && text.body?.description === 'x'.repeat(2000) && text.body?.notes === '',
+        `status ${text.status}`);
+    const notes = await api(`/nodes/${carded}/text`);
+    check('…and the learner\'s notes', notes.body?.notes === 'My own words.' && notes.body?.description === '', JSON.stringify(notes.body));
+    check('a topic that is not there is a 404', (await api('/nodes/999999/text')).status === 404);
+
+    const titles = await api(`/projects/${course}/nodes?shape=titles`);
+    check('shape=titles sends the rows by name only', titles.status === 200 && titles.body?.length === list.length
+        && titles.body.every((n) => Object.keys(n).sort().join() === 'id,is_note,parent_id,position,title'), JSON.stringify(titles.body?.[0]));
+    check('an unknown shape is refused', (await api(`/projects/${course}/nodes?shape=all`)).status === 400);
+
+    const sec = db.prepare("SELECT id FROM nodes WHERE project_id = ? AND title = 'Section'").get(course).id;
+    const order = db.prepare('SELECT id FROM nodes WHERE parent_id = ? ORDER BY position').all(sec).map((r) => r.id).reverse();
+    const moved = await api('/nodes/reorder', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nodeIds: order, parentId: sec }) });
+    check('a reorder answers with the outline, no text', moved.status === 200 && Array.isArray(moved.body?.nodes) && moved.body.nodes.length > 0
+        && moved.body.nodes.every((n) => !('description' in n) && !('notes' in n)), `status ${moved.status}`);
+} finally {
+    server.close();
+}
+
 db.close();
 rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

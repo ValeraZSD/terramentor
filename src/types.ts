@@ -151,15 +151,16 @@ export interface Project {
  *  read back as 0/1 (`Project.deadline_fixed`). */
 export type ProjectUpdate = Omit<Partial<Project>, 'deadline_fixed'> & { deadline_fixed?: boolean };
 
+/** A row of a course's outline (`GET /api/projects/:id/nodes`). It carries no
+ *  text: a topic's Overview (a note's Material) and notes are `NodeText`, read
+ *  when the topic is opened (`src/utils/nodeText.ts`). */
 export interface Node {
     id: number;
-    /** Portable global identity (RFC-4122 v4); see Project.uuid. */
-    uuid?: string;
     project_id: number;
     parent_id: number | null;
     title: string;
-    description: string;
-    notes: string;
+    /** The topic has an Overview, Material or notes to read when it is opened. */
+    has_text?: boolean;
     status: 'not_started' | 'in_progress' | 'completed' | 'skipped';
     is_note: number;
     /** What this node IS: something to know, or a slice of an imported deck's
@@ -194,10 +195,22 @@ export interface Node {
     scheduled_start: string | null;
     scheduled_end: string | null;
     estimated_weight: number | null;
-    completed_at: string | null;
-    created_at: string;
-    updated_at: string;
 }
+
+/** A topic's text, which the outline leaves out (`GET /api/nodes/:id/text`). */
+export interface NodeText {
+    /** The Overview, or a note's Material: public, what the feed teaches. */
+    description: string;
+    /** The learner's own notes: private. */
+    notes: string;
+}
+
+/** A row by name only (`GET /api/projects/:id/nodes?shape=titles`): what the
+ *  creation screen's tree draws. */
+export type NodeTitle = Pick<Node, 'id' | 'parent_id' | 'title' | 'is_note' | 'position'>;
+
+/** What `PUT /api/nodes/:id` takes. */
+export type NodeUpdate = Partial<Node & NodeText> & { override?: boolean };
 
 export interface TreeNode extends Node {
     children: TreeNode[];
