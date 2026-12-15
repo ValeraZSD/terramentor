@@ -137,6 +137,12 @@ const TABLE_LIST = [
     // Legacy tables; nothing creates them.
     ['generation_state', { class: 'device', legacy: true }],
     ['resource_cache', { class: 'device', legacy: true }],
+    // The change list and what goes with it (server/syncChanges.js); made only
+    // when sync is turned on.
+    ['sync_changes', { class: 'device' }],
+    ['sync_rows', { class: 'device' }],
+    ['sync_meta', { class: 'device' }],
+    ['sync_quiet', { class: 'device' }],
 ];
 
 export const SYNC_TABLES = Object.freeze(Object.fromEntries(TABLE_LIST));
@@ -155,6 +161,85 @@ export const CONTENT_TABLES = ['projects', 'nodes', 'resources', 'flashcards', '
 
 /** Whether rows of `table` may leave this library. Unknown tables never do. */
 export const isSyncedTable = (table) => SYNCED_CLASSES.has(SYNC_TABLES[table]?.class);
+
+/**
+ * The tables whose changes the change list records (server/syncChanges.js),
+ * parents first. `config` is left out: a library that could re-point another
+ * copy's model requests could collect that copy's key, so each copy keeps its
+ * own model set-up.
+ */
+export const TRAVELLING_TABLES = TABLE_LIST
+    .filter(([, t]) => ['content', 'history', 'counter', 'settings'].includes(t.class))
+    .map(([name]) => name);
+
+/**
+ * Which columns change together, per table. A change list line names a row and
+ * one group; two copies that changed different groups of one row both keep
+ * their change. Columns that must never be written apart share a group (a
+ * card's schedule: `stability` and `stability_fast` are one memory state,
+ * server/cardWrite.js). Every column not named here is in DEFAULT_GROUP, and
+ * the soft-delete mark of a CONTENT_TABLES row is in 'deleted'.
+ */
+export const CHANGE_GROUPS = Object.freeze({
+    projects: { place: ['position'] },
+    nodes: { place: ['project_id', 'parent_id', 'position'], progress: ['status', 'completed_at'] },
+    resources: { place: ['node_id', 'position'], progress: ['completed'] },
+    flashcards: {
+        place: ['node_id'],
+        schedule: ['difficulty', 'last_reviewed', 'next_review', 'review_count', 'ease_factor', 'last_interval',
+            'stability', 'stability_fast', 'fsrs_difficulty', 'state', 'lapses', 'learning_steps'],
+    },
+    quizzes: { place: ['node_id'] },
+});
+
+/**
+ * Columns whose change alone is no edit, so it writes no line: this process's
+ * own state (`ai_generating`, a topic's unsent chat draft, a file's place in
+ * this computer's search index), and `updated_at`, which is bumped with every
+ * real edit and would otherwise put a second group on each one.
+ */
+export const UNRECORDED_COLUMNS = Object.freeze({
+    projects: ['ai_generating', 'updated_at'],
+    nodes: ['chat_draft', 'updated_at'],
+    documents: ['embedding_status'],
+    chat_conversations: ['updated_at'],
+});
+
+/**
+ * Columns that hold another row's id with no foreign key behind them, so the
+ * schema does not say they point; the plain id columns a derived name reads
+ * (`derive.parents`) are pointers already. A string names the table; `by`
+ * names the column whose value picks it (assistantEdits.js, outlineEdits.js).
+ */
+export const LOOSE_POINTERS = Object.freeze({
+    exam_paper_parts: { quiz_id: 'quizzes' },
+    review_log: { reclaimed_from: 'flashcards' },
+    answer_log: { instrument_id: 'instruments' },
+    assistant_edits: {
+        target_id: { by: 'kind', tables: { project: 'projects', outline: 'projects', topic: 'nodes', link: 'nodes', attachment: 'chat_attachments' } },
+    },
+});
+
+export const DEFAULT_GROUP = 'row';
+/** The group of a line for a row that is new to the list's last trade, and of a gravestone. */
+export const NEW_LINE = 'new';
+export const GONE_LINE = 'gone';
+
+/**
+ * The group a change to `table.column` is recorded under, or null when the
+ * column records nothing (the row's own id and uuid, a settings row's key, an
+ * unrecorded column). A uuid that is set or changed is recorded as a new row.
+ */
+export function changeGroupOf(table, column) {
+    if (!TRAVELLING_TABLES.includes(table)) return null;
+    if (column === 'id' || column === 'uuid' || (table === 'settings' && column === 'key')) return null;
+    if (UNRECORDED_COLUMNS[table]?.includes(column)) return null;
+    if (CONTENT_TABLES.includes(table) && (column === 'deleted_at' || column === 'deleted_by')) return 'deleted';
+    for (const [group, cols] of Object.entries(CHANGE_GROUPS[table] || {})) {
+        if (cols.includes(column)) return group;
+    }
+    return DEFAULT_GROUP;
+}
 
 /** What `study_time.device` holds for time measured here before devices had ids. */
 export const LOCAL_DEVICE = 'local';

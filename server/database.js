@@ -10,6 +10,7 @@ import {
   ACTIVE_KEY, ACTIVE_KEY_ORIGIN, COMPACT_PENDING, credentialsHeldInLibrary, getSecret, moveSecretsOutOfLibrary, scrubLibraryCopy, secretsFile, setSecret,
 } from './secrets.js';
 import { CONTENT_TABLES, FIRST_UUID_TABLES, LOCAL_DEVICE, UUID_SQL, UUID_TABLES, deriveMissingUuids } from './syncTables.js';
+import { liftChangeTriggers, restoreChangeTriggers, syncIsOn } from './syncChanges.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { bootMark } from './bootTimes.js';
 import { stampUnstampedLessons } from './topicSource.js';
@@ -273,6 +274,19 @@ function backupBeforeMigrations() {
 }
 
 backupBeforeMigrations();
+
+// With sync on, the change list's triggers (server/syncChanges.js) come off
+// while the schema steps below run and go back once they are done (at the end
+// of this file): a migration is the same on every copy, so it is no edit to
+// send, and a trigger naming a column would make its DROP COLUMN fail. The
+// copy above keeps them. Not fatal: with the triggers still on, a migration
+// records lines it need not, and the next start tries again.
+try {
+  const marked = liftChangeTriggers(db);
+  if (marked?.length) console.log(`[Sync] Change triggers were missing on ${marked.join(', ')}: marked for a compare with the master`);
+} catch (e) {
+  console.error(`[Sync] Could not lift the change triggers before migrating (${e.code || 'error'}): ${e.message}`);
+}
 
 // Every schema step (column added, table rebuilt or renamed) writes its name here
 // with the version that ran it. A library from before the ledger lacks its earlier
@@ -2143,9 +2157,10 @@ try {
   }
   // While one computer writes the table, (topic, hour, activity) is unique. This
   // index says so, and a build from before `device` needs it for its `ON
-  // CONFLICT (node_id, hour, activity)`. The change that first stores a second
-  // device's rows must drop it in the same step. Nothing stores one yet.
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_study_time_one_device ON study_time(node_id, hour, activity)');
+  // CONFLICT (node_id, hour, activity)`. Turning sync on drops it, so another
+  // device's rows can sit beside this one's (syncChanges.js enableSync); it is
+  // not made again while sync is on.
+  if (!syncIsOn(db)) db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_study_time_one_device ON study_time(node_id, hour, activity)');
 } catch (e) {
   console.error('[Migration] study_time device key (non-fatal):', e.message);
 }
@@ -2866,6 +2881,16 @@ try {
   // Not fatal: the library is migrated. Without the stamp the next start only
   // takes one more copy than it needed.
   console.error(`[DB] Could not record the version and schema this start left (${e.code || 'error'}): ${e.message}`);
+}
+
+// The change triggers lifted before the migrations go back, made from the
+// tables as they are now (a column a migration added is in them). Last, so no
+// schema step above records. If this fails the library records nothing until
+// a start succeeds, and that start marks every table for a compare.
+try {
+  restoreChangeTriggers(db);
+} catch (e) {
+  console.error(`[Sync] Could not put the change triggers back (${e.code || 'error'}): ${e.message}`);
 }
 bootMark('schema');
 

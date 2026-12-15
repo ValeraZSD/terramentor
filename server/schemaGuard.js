@@ -48,11 +48,16 @@ export function migrationCodeId() {
     }
 }
 
-/** The library's schema as a hash: every table, index, view and trigger the migrations own. */
+/**
+ * The library's schema as a hash: every table, index, view and trigger the
+ * migrations own. Sync's own (`sync_*`, server/syncChanges.js) are made when
+ * sync is turned on, not by a migration, and are left out.
+ */
 export function schemaFingerprint(db) {
     const rows = db.prepare(`
         SELECT type, name, tbl_name, sql FROM sqlite_master
         WHERE name NOT LIKE 'sqlite!_%' ESCAPE '!' AND name NOT LIKE 'vec!_%' ESCAPE '!'
+          AND name NOT LIKE 'sync!_%' ESCAPE '!'
         ORDER BY type, name`).all();
     const hash = createHash('sha256');
     for (const r of rows) hash.update(`${r.type}\0${r.name}\0${r.tbl_name}\0${r.sql ?? ''}\n`);
