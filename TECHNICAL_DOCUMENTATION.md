@@ -141,6 +141,34 @@ REPLACE on a travelling table is refused by the guard, since its delete fires no
 trigger. `enableSync()` is the switch; no setting or screen calls it in this
 build. Guard: `node tools/sync-change-gates.mjs`.
 
+**Rows on the wire (protocol 1).** `server/syncWire.js` turns a row of a
+travelling table into `{ t, k, v }` and back: `t` the table, `k` its uuid (a
+setting's key), `v` every column `WIRE` declares. No row number travels. Pointers,
+in a column or inside JSON and text (a course's planned dates keyed by topic, a
+lesson part's sources, evidence metadata, attempt subjects, flag refs), become the
+uuid of the row they name, and back into this library's number on arrival; a
+place mark (`from`/`through`, `evidence_mark`) names the newest row at or before
+it. Pointers at the lesson stream's cache (`feed_items`) are left out and counted.
+Columns that are this computer's own state (declared `local`) stay home.
+Chats, assistant edits and item reports are not in protocol 1 (`LATER_TABLES`);
+a number naming one of them (a course's `made_from.attachment`) stays home too.
+A whole library goes parents first (`WIRE_TABLES` order, topics by depth; a
+course's JSON that names topics follows at the end for every course, empty or
+not, `LATE_COLUMNS`), read at most 2,000 rows or 16 MB at a time. On arrival
+`readRow` checks each row column by column and refuses it with `unknown_table`,
+`unknown_column`, `bad_value`, `parent_missing` or `too_far_ahead` and, mostly,
+the column; `applyRows` writes the rest inside `quietly()`, so a sync's writes
+leave no change-list line. A row that breaks a rule of the schema itself is
+`bad_value` with SQLite's code and no column; a write that fails for the
+library's own reasons (no room left) throws and rolls the batch back for the
+caller to send again. `update_needed` answers a sender's protocol
+(`checkProtocol`), never a row; `gone` and `over_plan` are kept in `REASONS` for
+the steps that give them (the master's numbering, the plan limit). The
+declaration's digest is recorded per protocol (`DECLARATION_DIGESTS`); a build
+serves its protocol and the one before (`checkProtocol`). Nothing sends rows yet.
+Guard: `node tools/sync-wire-gates.mjs` (`--library <file>` also runs a read-only
+copy of a real library through it inside a 256 MB heap).
+
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
 Two mirrors must agree: `LEAF_NODE` / `OPEN_LEAF` in `server/today.js` and `isLeafNode` /
@@ -1091,7 +1119,7 @@ and a route an earlier one answers first.
 | Area | Routes |
 |---|---|
 | Projects | `/projects`, `/projects/:id`, `/projects/reorder`, `/projects/:id/pace`, `/projects/:projectId/study-dashboard`, `/projects/:projectId/daily-plan` (no screen or gate requests it since the Dashboard's daily list was removed; the gates call `generateDailyPlan` directly), `/projects/:projectId/completion` (+ `/seen`), `/projects/:projectId/teaching` |
-| Nodes | `/projects/:projectId/nodes`, `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/wrap`, `/nodes/:id/undo-move`, `/nodes/:id/delete-effect`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
+| Nodes | `/projects/:projectId/nodes` (the outline: no topic's Overview or notes, a `has_text` flag instead; `?shape=titles` for id, parent, title, kind and position only), `/nodes/:id/text` (one topic's Overview and notes, read when it opens), `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/wrap`, `/nodes/:id/undo-move`, `/nodes/:id/delete-effect`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
 | Scheduling | `/projects/:id/schedule` (POST/DELETE), `/projects/:id/recalibrate`, `/schedule/overview` |
 | Mock exams, look back | `/projects/:projectId/mock-exams` (+ `/draw`), `/projects/:projectId/exam`, `/mock-exams/papers/:paperId` (+ `/sittings`), `/mock-sittings/:id` (+ `/answers`, `/scores`, `/pause`, `/resume`, `/stop`, `/finish`, `/away`), `/projects/:projectId/look-back` (GET offer, POST start, + `/skip`) |
 | Feed | `/feed` (`?projectId=` / `?nodeId=` scopes), `/feed/consume`, `/feed/items/:id`, `/feed/nodes/:id/pre-questions`, `/feed/lessons/:id/explain`, `/projects/:projectId/ghost-questions` |

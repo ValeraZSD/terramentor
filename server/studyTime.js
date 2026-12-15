@@ -83,6 +83,7 @@ function statements() {
         rememberFlush: db.prepare('INSERT OR IGNORE INTO study_time_flushes (id, at) VALUES (?, ?)'),
         forgetFlushes: db.prepare('DELETE FROM study_time_flushes WHERE at < ?'),
         nodeExists: db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?'),
+        deviceHour: db.prepare('SELECT COALESCE(SUM(active_ms), 0) FROM study_time WHERE device = ? AND hour = ?').pluck(),
         add: db.prepare(`
             INSERT INTO study_time (node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (node_id, hour, activity, device)
@@ -194,7 +195,12 @@ export function recordStudyTime(body, { now = Date.now() } = {}) {
         for (const raw of entries) {
             const e = validEntry(raw, now);
             if (!e || !s.nodeExists.get(e.nodeId)) { dropped++; continue; }
-            s.add.run(e.nodeId, e.hour, e.activity, e.ms, device);
+            // One device studies at most an hour in an hour, over every topic
+            // and activity (two pages open at once count once); a synced copy
+            // holds every device to the same (syncWire.js).
+            const ms = Math.min(e.ms, HOUR_MS - s.deviceHour.get(device, e.hour));
+            if (ms <= 0) { dropped++; continue; }
+            s.add.run(e.nodeId, e.hour, e.activity, ms, device);
             written++;
         }
         return { duplicate: false, written, dropped };

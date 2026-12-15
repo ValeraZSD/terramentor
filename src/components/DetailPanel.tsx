@@ -16,12 +16,14 @@ import TopicEvidence from './evidence/TopicEvidence';
 import TopicLesson from './TopicLesson';
 import StatusBadge from './StatusBadge';
 import ExternalSearchButton from './ExternalSearchButton';
-import { FileText, Circle, Clock, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck } from 'lucide-react';
+import { FileText, Circle, Clock, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { uiLocale } from '../utils/locale';
 import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
+import { LoadFailed, useReloadOnReturn } from './LoadFailed';
+import { useNodeText } from '../utils/nodeText';
 
 type Tab = 'details' | 'questions';
 
@@ -67,13 +69,36 @@ export default function DetailPanel() {
     useEffect(() => {
         if (node) {
             setTitle(node.title);
-            setDescription(node.description);
-            setNotes(node.notes || '');
             setStatus(node.status);
             setIsNote(!!node.is_note);
             setEditingTitle(false);
         }
-    }, [node?.id, node?.notes]);
+    }, [node?.id]);
+
+    // The Overview and notes are not in the outline: they are read when the
+    // topic opens (utils/nodeText.ts). The editors open only on the text read
+    // for THIS topic, so neither ever shows empty over text that is there,
+    // nor another topic's.
+    const { text, error: textError, stale: textStale, loading: textLoading, reload: reloadText } = useNodeText(selectedNodeId);
+    const [textFor, setTextFor] = useState<number | null>(null);
+    useEffect(() => {
+        if (!text || selectedNodeId == null) { setTextFor(null); return; }
+        setDescription(text.description);
+        setNotes(text.notes);
+        setTextFor(selectedNodeId);
+    }, [selectedNodeId, text?.description, text?.notes]);
+    const textShown = textFor != null && textFor === selectedNodeId;
+    // A kept copy shown because the read failed is read again when the server is back.
+    useReloadOnReturn(!!textError || textStale, reloadText, textLoading);
+    // A read that takes a moment says so; one that answers at once flashes nothing.
+    const [textSlow, setTextSlow] = useState(false);
+    const waitingForText = textLoading && !text;
+    useEffect(() => {
+        setTextSlow(false);
+        if (!waitingForText) return;
+        const timer = window.setTimeout(() => setTextSlow(true), 300);
+        return () => window.clearTimeout(timer);
+    }, [waitingForText, selectedNodeId]);
 
     // Sync status changes from Categories to Details panel
     useEffect(() => {
@@ -358,23 +383,39 @@ export default function DetailPanel() {
 
                         {/* Overview (topics) / Material (notes) — the shared curriculum
                             text. Same markdown editor as My notes; this is what the
-                            feed teaches and what ships on export. */}
+                            feed teaches and what ships on export. Read when
+                            the topic opens; until then nothing, a centred
+                            spinner after a moment, or the shared waiting card. */}
                         <div>
-                            <MarkdownNotes
-                                key={`overview-${selectedNodeId}`}
-                                value={description}
-                                onChange={setDescription}
-                                onSave={handleDescriptionSave}
-                                label={isNote ? t("Material") : t("Overview")}
-                                icon={isNote ? FileText : BookOpen}
-                                badge="public"
-                                nodeId={selectedNodeId ?? undefined}
-                                surface={isNote ? 'material' : 'overview'}
-                                explainTitle={node?.title}
-                                placeholder={isNote
-                                    ? t("Add the reading / material for this topic…")
-                                    : t("Add an overview — what this covers and why…")}
-                            />
+                            {textShown ? (
+                                <MarkdownNotes
+                                    key={`overview-${selectedNodeId}`}
+                                    value={description}
+                                    onChange={setDescription}
+                                    onSave={handleDescriptionSave}
+                                    label={isNote ? t("Material") : t("Overview")}
+                                    icon={isNote ? FileText : BookOpen}
+                                    badge="public"
+                                    nodeId={selectedNodeId ?? undefined}
+                                    surface={isNote ? 'material' : 'overview'}
+                                    explainTitle={node?.title}
+                                    placeholder={isNote
+                                        ? t("Add the reading / material for this topic…")
+                                        : t("Add an overview — what this covers and why…")}
+                                />
+                            ) : textError ? (
+                                <LoadFailed
+                                    compact
+                                    title={t("Couldn't load this topic's text")}
+                                    waiting={t("Waiting for this topic's text")}
+                                    error={textError}
+                                    onRetry={reloadText}
+                                />
+                            ) : textSlow ? (
+                                <p role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-slate-500 dark:text-slate-400">
+                                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> {t("Loading…")}
+                                </p>
+                            ) : null}
                         </div>
 
                         {/* A topic learned by sight: its photos, under the text
@@ -516,7 +557,7 @@ export default function DetailPanel() {
                         {/* My notes — the learner's private markdown annotations.
                             Hidden on note-nodes: a note IS material, so private
                             sub-notes on it would be dead weight. */}
-                        {!isNote && (
+                        {!isNote && textShown && (
                             <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
                                 <MarkdownNotes
                                     key={selectedNodeId}
