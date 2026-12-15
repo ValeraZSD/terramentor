@@ -68,7 +68,7 @@ export function outlineSource(filters = []) {
                    SUM(CASE WHEN f.review_count > 0 AND f.last_reviewed IS NOT NULL THEN 1 ELSE 0 END) AS seen,
                    SUM(CASE WHEN f.origin = 'lesson' THEN 1 ELSE 0 END) AS lesson_cards
             FROM live_flashcards f
-            WHERE f.node_id IN (SELECT id FROM nodes WHERE project_id = @projectId)
+            WHERE f.node_id IN (SELECT id FROM live_nodes WHERE project_id = @projectId)
             GROUP BY f.node_id
         ) fc ON fc.node_id = n.id
         WHERE ${['n.project_id = @projectId', ...filters].join(' AND ')} ORDER BY n.position
