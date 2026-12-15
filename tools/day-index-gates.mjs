@@ -77,12 +77,13 @@ let server = null;
 const done = () => {
     try { server?.close(); } catch { /* already closed */ }
     try { db.close(); } catch { /* already closed */ }
-    rmSync(scratch, { recursive: true, force: true });
+    try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a handle still open; the runner sweeps its temp folder */ }
 };
 
 // ---- a small library -------------------------------------------------------
 
-const NOW = new Date().toISOString();
+// A fixed past instant, outside both days counted below, so no count depends on the day the gate runs.
+const NOW = '2026-01-01T12:00:00.000Z';
 const mkProject = (name, kind) => Number(db.prepare('INSERT INTO projects (name, kind, position) VALUES (?, ?, 0)').run(name, kind).lastInsertRowid);
 const mkNode = (projectId, parentId, title, extra = {}) => Number(db.prepare(
     'INSERT INTO nodes (project_id, parent_id, title, position, status, completed_at) VALUES (?, ?, ?, 0, ?, ?)',
@@ -203,11 +204,14 @@ for (const { table, column } of counted.values()) {
         const scanned = realPrepare(`SELECT COUNT(*) AS c FROM ${table} NOT INDEXED ${where}`).get(day.start, day.end).c;
         const expected = realPrepare(`SELECT ${column} AS v FROM ${table} WHERE ${column} IS NOT NULL`).all()
             .filter(({ v }) => { const t = instant(v); return t >= day.startMs && t < day.endMs; }).length;
+        // The range is served by an index, and that index is on julianday(column), not some other expression.
+        const used = plan.map(d => /^SEARCH \S+ USING (?:COVERING )?INDEX (\S+) \(<expr>>\? AND <expr><\?\)/.exec(d)?.[1]).find(Boolean);
+        const usedSql = used ? realPrepare('SELECT sql FROM sqlite_master WHERE type = \'index\' AND name = ?').get(used)?.sql ?? '' : '';
         check(`${table}.${column}, ${zone} ${date}: the count uses an index on julianday(${column})`,
-            plan.some(d => /^SEARCH \S+ USING (?:COVERING )?INDEX \S+ \(<expr>>\? AND <expr><\?\)/.test(d)), plan.join(' | '));
+            usedSql.replace(/\s+/g, '').includes(`(julianday(${column}))`), `${plan.join(' | ')} — ${usedSql || 'no index'}`);
         check(`${table}.${column}, ${zone} ${date}: indexed ${indexed} = full scan ${scanned} = JS ${expected}`,
             // Nine rows written inside the day: three shapes each at its start, a second after it and a second before its end.
-            indexed === scanned && scanned === expected && expected >= 9);
+            indexed === scanned && scanned === expected && expected === 9);
     }
 }
 
