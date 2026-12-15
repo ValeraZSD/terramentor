@@ -1055,40 +1055,71 @@ section('8. the outbound guard for the engine socket');
 {
     const { safeWebSocket, boundClose } = await import('../server/netSafety.js');
     {
-        // A close the peer never answers is cut after its wait; one answered in time is not.
-        const fake = () => {
-            const handlers = [];
-            return { readyState: 1, closes: 0, addEventListener: (_t, fn) => handlers.push(fn), close() { this.closes++; }, fire() { for (const h of handlers) h(); } };
+        // On a clock the test moves, so no assertion reads the real one: timers run only when
+        // `advance` passes their instant, in order, whatever the machine's load.
+        const real = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval, clearTimeout: globalThis.clearTimeout, clearInterval: globalThis.clearInterval };
+        let at = 0;
+        let due = [];
+        const add = (fn, ms, every) => { const t = { fn, when: at + ms, every, unref() { return t; } }; due.push(t); return t; };
+        const drop = (t) => { due = due.filter(x => x !== t); };
+        const advance = (ms) => {
+            const until = at + ms;
+            for (;;) {
+                const next = due.filter(t => t.when <= until).sort((a, b) => a.when - b.when)[0];
+                if (!next) break;
+                at = next.when;
+                if (next.every) next.when += next.every; else drop(next);
+                next.fn();
+            }
+            at = until;
         };
-        const silent = fake();
-        let cut = 0;
-        boundClose(silent, () => { cut++; }, 20);
-        silent.close(1000, 'ended');
-        await new Promise(r => setTimeout(r, 60));
-        ok('a close the peer never answers is cut after the wait', silent.closes === 1 && cut === 1, `closes ${silent.closes}, cut ${cut}`);
-        const answered = fake();
-        let cut2 = 0;
-        boundClose(answered, () => { cut2++; }, 20);
-        answered.close(1000);
-        answered.fire();
-        await new Promise(r => setTimeout(r, 60));
-        ok('a close answered in time is not cut', cut2 === 0, `cut ${cut2}`);
-        // A Close the peer sends is answered by undici with no event: the socket only turns CLOSING.
-        const left = fake();
-        let cut3 = 0;
-        boundClose(left, () => { cut3++; }, 20, 5);
-        left.readyState = 2;
-        await new Promise(r => setTimeout(r, 80));
-        ok('a close the peer began and never finished is cut after the wait', cut3 === 1, `cut ${cut3}`);
-        const finished = fake();
-        let cut4 = 0;
-        boundClose(finished, () => { cut4++; }, 20, 5);
-        finished.readyState = 2;
-        await new Promise(r => setTimeout(r, 8));
-        finished.readyState = 3;
-        finished.fire();
-        await new Promise(r => setTimeout(r, 60));
-        ok('a close the peer began and finished is not cut', cut4 === 0, `cut ${cut4}`);
+        Object.assign(globalThis, { setTimeout: (fn, ms) => add(fn, ms, 0), setInterval: (fn, ms) => add(fn, ms, ms), clearTimeout: drop, clearInterval: drop });
+        try {
+            const fake = () => {
+                const handlers = [];
+                return { readyState: 1, closes: 0, addEventListener: (_t, fn) => handlers.push(fn), close() { this.closes++; }, fire() { for (const h of handlers) h(); } };
+            };
+            // Our close the peer never answers is cut at the wait; one answered in time is not.
+            const silent = fake();
+            let cut = 0;
+            boundClose(silent, () => { cut++; }, 5000, 1000);
+            silent.close(1000, 'ended');
+            advance(4999);
+            const early = cut;
+            advance(1);
+            ok('a close the peer never answers is cut after the wait, not before', silent.closes === 1 && early === 0 && cut === 1, `closes ${silent.closes}, cut ${early} then ${cut}`);
+            const answered = fake();
+            let cut2 = 0;
+            boundClose(answered, () => { cut2++; }, 5000, 1000);
+            answered.close(1000);
+            advance(100);
+            answered.fire();
+            advance(10000);
+            ok('a close answered in time is not cut', cut2 === 0, `cut ${cut2}`);
+            // A Close the peer sends is answered by undici with no event: the socket only turns CLOSING,
+            // seen at the next look, and cut the wait after that.
+            const left = fake();
+            let cut3 = 0;
+            boundClose(left, () => { cut3++; }, 5000, 1000);
+            advance(500);
+            left.readyState = 2;
+            advance(500 + 4999);
+            const early3 = cut3;
+            advance(1);
+            ok('a close the peer began and never finished is cut the wait after it is seen', early3 === 0 && cut3 === 1, `cut ${early3} then ${cut3}`);
+            const finished = fake();
+            let cut4 = 0;
+            boundClose(finished, () => { cut4++; }, 5000, 1000);
+            finished.readyState = 2;
+            advance(1000 + 2000);
+            finished.readyState = 3;
+            finished.fire();
+            advance(10000);
+            ok('a close the peer began and finished is not cut', cut4 === 0, `cut ${cut4}`);
+            ok('a finished close leaves no timer behind', !due.length, `${due.length} left`);
+        } finally {
+            Object.assign(globalThis, real);
+        }
     }
     // Each refused for its own reason: a refusal for some other cause (no network here) proves nothing.
     const refusal = async (url) => { try { await safeWebSocket(url); return 'opened'; } catch (e) { return String(e?.message || e); } };
