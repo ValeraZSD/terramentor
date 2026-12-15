@@ -2,21 +2,10 @@ import db from './database.js';
 import { GUESS_BY_FORMAT } from './answerFormats.js';
 import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading.js';
 import { statementCache } from './statements.js';
+import { BKT_PARAMS, MIN_ASSESSMENT_QUESTIONS, bktBatch, bktStep, foldObservation } from './masteryFold.js';
 
-export const BKT_PARAMS = {
-    // The prior for a topic's FIRST ASSESSMENT only. Single feed answers update
-    // from the stored score, so an unprobed topic still begins at 0.0 (a 0.3
-    // start would read 65% after one lucky guess and trip the decay logic). An
-    // assessment of MIN_GATE_QUESTIONS or more on a never-measured topic starts
-    // from this nominal prior instead: from the 0.01 floor the batch likelihood
-    // would under-read a clearly passed assessment.
-    p_L0: 0.3,      // BKT prior for a first assessment (see updateMasteryFromAttempt)
-    p_T: 0.1,       // Transition probability (learning rate per attempt)
-    p_G: 0.2,       // Guess probability (correct answer without knowing)
-    p_S: 0.1,       // Slip probability (incorrect answer despite knowing)
-    p_K_MIN: 0.01,  // Floor for knowledge probability
-    p_K_MAX: 0.99,  // Ceiling for knowledge probability
-};
+// The arithmetic lives in masteryFold.js, which a sync master can run on the library it serves.
+export { BKT_PARAMS };
 
 /** Ranges a fitted rate may take — what server/bktOptimizer.js searches over. */
 export const BKT_FIT_BOUNDS = { p_T: [0.02, 0.5], p_S: [0.02, 0.3] };
@@ -71,28 +60,7 @@ export const guessOfEvidence = (meta) => (typeof meta?.guess === 'number' && met
  * @returns {{ p_K_posterior, p_L_updated }}
  */
 export function bktUpdate(p_K_prior, correct, { p_G: p_G_override, p_T: p_T_override, p_S: p_S_override } = {}) {
-    const { p_S, p_T } = activeRates({ p_T: p_T_override, p_S: p_S_override });
-    const p_G = typeof p_G_override === 'number' && p_G_override > 0 && p_G_override < 1
-        ? p_G_override
-        : BKT_PARAMS.p_G;
-
-    const p_obs_given_know = correct ? (1 - p_S) : p_S;
-    const p_obs_given_not_know = correct ? p_G : (1 - p_G);
-
-    const p_know_and_obs = p_K_prior * p_obs_given_know;
-    const p_not_know_and_obs = (1 - p_K_prior) * p_obs_given_not_know;
-
-    const p_obs = p_know_and_obs + p_not_know_and_obs;
-
-    if (p_obs === 0) return { p_K_posterior: p_K_prior, p_L_updated: p_K_prior };
-
-    const p_K_given_obs = p_know_and_obs / p_obs;
-
-    const p_L_updated = p_K_given_obs + (1 - p_K_given_obs) * p_T;
-
-    const p_K_posterior = Math.max(BKT_PARAMS.p_K_MIN, Math.min(BKT_PARAMS.p_K_MAX, p_L_updated));
-
-    return { p_K_posterior, p_L_updated: p_K_posterior };
+    return bktStep(p_K_prior, correct, { p_G: p_G_override, ...activeRates({ p_T: p_T_override, p_S: p_S_override }) });
 }
 
 /**
@@ -106,21 +74,7 @@ export function bktUpdate(p_K_prior, correct, { p_G: p_G_override, p_T: p_T_over
  * Log-space so 20 questions cannot underflow.
  */
 export function bktBatchUpdate(p_K_prior, score, total, { p_G: p_G_override, p_T: p_T_override, p_S: p_S_override } = {}) {
-    const { p_K_MIN, p_K_MAX } = BKT_PARAMS;
-    const { p_S, p_T } = activeRates({ p_T: p_T_override, p_S: p_S_override });
-    const p_G = typeof p_G_override === 'number' && p_G_override > 0 && p_G_override < 1
-        ? p_G_override
-        : BKT_PARAMS.p_G;
-    const prior = Math.max(p_K_MIN, Math.min(p_K_MAX, Number(p_K_prior) || 0));
-    const wrong = total - score;
-    const logKnow = score * Math.log(1 - p_S) + wrong * Math.log(p_S);
-    const logNot = score * Math.log(p_G) + wrong * Math.log(1 - p_G);
-    const m = Math.max(logKnow, logNot);
-    const a = prior * Math.exp(logKnow - m);
-    const b = (1 - prior) * Math.exp(logNot - m);
-    const posterior = a / (a + b);
-    const learned = posterior + (1 - posterior) * p_T;
-    return Math.max(p_K_MIN, Math.min(p_K_MAX, learned));
+    return bktBatch(p_K_prior, score, total, { p_G: p_G_override, ...activeRates({ p_T: p_T_override, p_S: p_S_override }) });
 }
 
 // Statements are prepared once, on first use, never at import (the reason
@@ -253,32 +207,13 @@ const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadat
     `).run(nodeId, evidenceType, score, total, metadata ? JSON.stringify(metadata) : null).lastInsertRowid);
 
     // With a known item format, its guess floor replaces the global default: a
-    // correct true/false is weaker evidence than a correct calculation.
-    const p_G = guessOfEvidence(metadata);
-    let currentP;
-    if (total >= MIN_GATE_QUESTIONS) {
-        // An ASSESSMENT: one sitting, one observation, one transition
-        // (bktBatchUpdate). A never-measured topic starts from the nominal
-        // prior; one with evidence starts from its score; a seeded prior counts
-        // when above the nominal one and is lifted to it when below, so
-        // borrowed evidence helps and never handicaps.
-        const cold = (record.total_attempts || 0) === 0;
-        const prior = cold
-            ? Math.max(record.mastery_score || 0, BKT_PARAMS.p_L0)
-            : record.mastery_score;
-        currentP = bktBatchUpdate(prior, score, total, { p_G });
-    } else {
-        // Single feed answers, and anything shorter than an assessment, update
-        // per question from the stored score.
-        currentP = record.mastery_score;
-        for (let i = 0; i < total; i++) {
-            const correct = i < score;
-            currentP = bktUpdate(currentP, correct, { p_G }).p_K_posterior;
-        }
-    }
-
-    const newTotalAttempts = record.total_attempts + total;
-    const newCorrectAttempts = record.correct_attempts + score;
+    // correct true/false is weaker evidence than a correct calculation. An
+    // ASSESSMENT is one sitting, one observation, one transition; a seeded
+    // prior counts when above the nominal one (masteryFold.js).
+    const folded = foldObservation(record, score, total, { p_G: guessOfEvidence(metadata), ...activeRates() });
+    const currentP = folded.mastery_score;
+    const newTotalAttempts = folded.total_attempts;
+    const newCorrectAttempts = folded.correct_attempts;
 
     db.prepare(`
         UPDATE node_mastery
@@ -303,7 +238,7 @@ const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadat
  * Minimum questions an assessment must have to count as "strong" raw-score evidence.
  * Guards against a 1-question quiz trivially clearing the gate.
  */
-export const MIN_GATE_QUESTIONS = 4;
+export const MIN_GATE_QUESTIONS = MIN_ASSESSMENT_QUESTIONS;
 
 /**
  * How far card ratings and drills alone can carry the number a learner SEES
