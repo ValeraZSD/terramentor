@@ -34,13 +34,14 @@
 // No database import: the gates and a server both hand in their connection.
 
 import { GONE_LINE, NEW_LINE } from './syncTables.js';
-import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, quietly, syncIsOn } from './syncChanges.js';
 import {
     DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, wireContext, writeRow,
 } from './syncWire.js';
 import {
     CLOCK_WARN_MS, HELD_REASONS, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
+    sameValues,
 } from './syncProtocol.js';
 
 const INBOX_SQL = `
@@ -188,8 +189,21 @@ function batches(entries) {
     return out;
 }
 
-const stillSent = (db, local) => !!cached(db,'SELECT 1 FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ? AND changed_at = ?')
-    .get(local.tbl, local.row_key, local.grp, local.changed_at);
+/**
+ * Whether the line went up as it stands: still there with its time, and the
+ * row still holds what was sent. The app answers requests while a push waits,
+ * and an edit then may leave the line as it was (a new row's line takes no
+ * later time; two edits can share a millisecond): the line stays for the next
+ * round instead of being cleared over an edit the master never saw.
+ */
+function stillSent(ctx, local, wire) {
+    const db = ctx.db;
+    if (!cached(db,'SELECT 1 FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ? AND changed_at = ?')
+        .get(local.tbl, local.row_key, local.grp, local.changed_at)) return false;
+    if (wire.v === undefined) return true;
+    const now = encodeByKey(ctx, wire.t, wire.k);
+    return !!now && sameValues(now.v, wire.v, Object.keys(wire.v));
+}
 const clearLine = (db, local) => cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ? AND changed_at = ?')
     .run(local.tbl, local.row_key, local.grp, local.changed_at);
 
@@ -201,13 +215,14 @@ function toInbox(db, t, k, seq, v) {
 }
 
 /** Take one push's answers: clear what went, keep what lost, queue the master's rows. */
-function takeAnswers(db, batch, res, tally, now) {
+function takeAnswers(ctx, batch, res, tally, now) {
+    const db = ctx.db;
     if (!Array.isArray(res?.answers) || res.answers.length !== batch.length) throw new Error('the master answered a push with the wrong number of answers');
     const own = deviceId(db);
     quietly(db, () => {
         batch.forEach(({ wire, local, holds }, i) => {
             const a = res.answers[i] || {};
-            const same = local ? stillSent(db, local) : true;
+            const same = local ? stillSent(ctx, local, wire) : true;
             if (a.s === 'accepted') {
                 tally.accepted++;
                 if (local && same && !holds) clearLine(db, local);
@@ -216,8 +231,9 @@ function takeAnswers(db, batch, res, tally, now) {
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
             if (a.s === 'merged') tally.merged++; else tally.refused++;
             if (!same) return;
-            if (local) clearLine(db, local);
             const lost = a.s === 'refused' || a.lost;
+            // A new row's early part that stood (merged, not lost) still holds its line for the late part.
+            if (local && !(holds && !lost)) clearLine(db, local);
             if (lost && wire.v) {
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
@@ -338,7 +354,10 @@ function applyInbox(ctx, now, fault) {
         const gone = (e) => {
             const groups = waiting.get(keyOf(e.tbl, e.row_key));
             // An edit of ours to this row goes up first; the master answers it.
-            if (groups && [...groups].some(g => g !== GONE_LINE)) return;
+            // The gravestone stays in the inbox meanwhile.
+            if (groups && [...groups].some(g => g !== GONE_LINE)) { e.putOff = true; return; }
+            // A setting that stays on this computer is never the master's to remove.
+            if (e.tbl === 'settings' && settingScope(e.row_key) !== 'library') return;
             if (present(db, e.tbl, e.row_key)) removeWithCare(e);
             else cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
         };
@@ -359,7 +378,7 @@ function applyInbox(ctx, now, fault) {
         }
         fault?.('applying');
         const drop = cached(db,'DELETE FROM sync_inbox WHERE tbl = ? AND row_key = ? AND seq = ?');
-        for (const e of entries) if (e.done) drop.run(e.tbl, e.row_key, e.seq);
+        for (const e of entries) if (e.done && !e.putOff) drop.run(e.tbl, e.row_key, e.seq);
     });
     const left = cached(db,'SELECT COUNT(*) FROM sync_inbox').pluck().get();
     return { applied, waiting: left };
@@ -399,7 +418,7 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
         if (!res || res.refused) return { paused: res ?? { refused: 'no answer' }, ...tally };
         tally.sent += batch.length;
         fault?.('pushed');
-        takeAnswers(db, batch, res, tally, now);
+        takeAnswers(ctx, batch, res, tally, now);
     }
 
     for (let after = Number(metaOf(db, 'pulled') ?? 0); ;) {
@@ -411,7 +430,9 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
         if (!page.more) break;
         fault?.('page');
     }
-    const { applied, waiting } = applyInbox(ctx, now, fault);
+    // A fresh context: a uuid read before the push may name another row now
+    // (an import while the requests waited).
+    const { applied, waiting } = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
     setMeta(db, 'last_round_at', isoOf(now));
     return {
         ...tally, applied, waiting, restored: !!hello.restored,

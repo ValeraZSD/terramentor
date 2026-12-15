@@ -79,7 +79,7 @@ const KEPT_SQL = `
     kept_at TEXT NOT NULL,
     data TEXT
   );
-  CREATE INDEX IF NOT EXISTS idx_sync_kept_row ON sync_kept(tbl, row_key);
+  CREATE INDEX IF NOT EXISTS sync_kept_row_idx ON sync_kept(tbl, row_key);
 `;
 
 /** The kept-versions table, on either side. */

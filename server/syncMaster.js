@@ -35,7 +35,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
-import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, enableSync } from './syncChanges.js';
 import {
     DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
@@ -55,7 +55,7 @@ const MASTER_SQL = `
     device TEXT NOT NULL,
     at TEXT NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS idx_sync_log_row ON sync_log(tbl, row_key, seq);
+  CREATE INDEX IF NOT EXISTS sync_log_row_idx ON sync_log(tbl, row_key, seq);
   CREATE TABLE IF NOT EXISTS sync_heads (
     tbl TEXT NOT NULL,
     row_key TEXT NOT NULL,
@@ -64,7 +64,7 @@ const MASTER_SQL = `
     at TEXT NOT NULL,
     PRIMARY KEY (tbl, row_key)
   ) WITHOUT ROWID;
-  CREATE INDEX IF NOT EXISTS idx_sync_heads_seq ON sync_heads(seq);
+  CREATE INDEX IF NOT EXISTS sync_heads_seq_idx ON sync_heads(seq);
 `;
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
@@ -448,6 +448,8 @@ function judge(ctx, device, line, now, final) {
     if (typeof k !== 'string' || (t === 'settings' ? !/^[A-Za-z0-9_-]{1,200}$/.test(k) : !isUuid(k))) {
         return refusedAnswer(ctx, null, null, 'bad_value', null, 'a row is named by a lowercase uuid');
     }
+    // A setting that stays on its computer is neither written nor removed here.
+    if (t === 'settings' && settingScope(k) !== 'library') return refusedAnswer(ctx, t, k, 'unknown_column', 'key', `${k} stays on its computer`);
     if (!groupsOf(t).includes(g)) return refusedAnswer(ctx, t, k, 'bad_value', null, `not a group of ${t}`);
     if (line.base != null && !(Number.isSafeInteger(line.base) && line.base >= 0)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a base is a number');
     if (!readableTime(line.at)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'when the edit was made');
@@ -463,7 +465,10 @@ function judge(ctx, device, line, now, final) {
     if (g === GONE_LINE) {
         if (line.v !== undefined) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a gravestone carries no columns');
         if (!exists) {
-            return head?.gone ? { s: 'accepted', seq: head.seq } : refusedAnswer(ctx, t, k, 'bad_value', null, 'no such row here');
+            if (head?.gone) return { s: 'accepted', seq: head.seq };
+            // Never here (a master back from a backup): the delete is recorded
+            // all the same, so an older copy of the row sent later stays out.
+            return { s: 'accepted', seq: append(ctx, t, k, GONE_LINE, device, at) };
         }
         // A row put back under its uuid after this delete stands.
         if (rival && rival.at > at) return { s: 'merged', lost: true, ...standing(ctx, t, k) };

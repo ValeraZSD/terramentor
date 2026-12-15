@@ -164,6 +164,7 @@ console.log('--- the round ---');
         const p = masterPull(w.master.db, { ...req, after, limit: 5 }, { now: w.sim.now });
         pages.push(p.rows.length);
         check(`page after ${after}: every number past it, in order`, p.rows.every((r, i) => r.s > after && (i === 0 || r.s > p.rows[i - 1].s)), true);
+        if (p.more && !(p.through > after)) { check(`page after ${after}: more pages move \`through\` on`, p.through, `> ${after}`); break; }
         after = p.through; more = p.more;
     }
     const heads = w.master.one('SELECT COUNT(*) AS n FROM sync_heads').n;
@@ -379,10 +380,12 @@ console.log('--- clocks and faults ---');
     // Killed after the push, before the answer was taken: sent again, no harm.
     w.later(); rename(d1, X, 'Lost answer');
     w.later();
-    try { await w.sync(d1, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch { /* cut */ }
+    let cutAt = null;
+    try { await w.sync(d1, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { cutAt = e instanceof S.Fault ? e.message : String(e); }
     const m = logCount(w);
-    await w.sync(d1);
-    check('a push whose answer never came is sent again and gets no second number', [logCount(w), titleOn(w.master, X)], [m, 'Lost answer']);
+    const again = await w.sync(d1);
+    check('a push whose answer never came is sent again and gets no second number',
+        [cutAt, again.sent > 0, logCount(w), titleOn(w.master, X)], ['pushed', true, m, 'Lost answer']);
     check('...every copy the same', [await w.settle(), w.same()], [true, [0, 0]]);
     w.close();
 }
@@ -431,6 +434,81 @@ console.log('--- clocks and faults ---');
         [{ weight: 3 }, { weight: 3 }, 0, [0]]);
     w.close();
 }
+{
+    // The same course sent again whole (after a restored master): its early
+    // part wins over another copy's older rename (`merged`, not lost), and the
+    // round is cut before the late part. The changed schedule still goes up.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { P, X } = course(d1);
+    d1.stamp(() => {
+        const pid = idOf(d1, 'projects', P), at = d1.iso();
+        const put = d1.db.prepare('INSERT INTO nodes (uuid, project_id, title, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+        for (let i = 0; i < 600; i++) put.run(w.sim.rng.uuid(), pid, `Topic ${i}`, i + 2, at, at);
+    });
+    await w.settle();
+    w.later(); d2.stamp(() => d2.run("UPDATE projects SET name = 'Renamed on two', updated_at = ? WHERE uuid = ?", d2.iso(), P));
+    await w.sync(d2);
+    w.later();
+    d1.stamp(() => d1.run('UPDATE projects SET baseline_schedule = ?, updated_at = ? WHERE uuid = ?',
+        JSON.stringify({ generated_at: d1.iso(), nodes: { [idOf(d1, 'nodes', X)]: { weight: 5 } } }), d1.iso(), P));
+    queueWholeLibrary(d1.db, { at: d1.iso() });
+    w.later();
+    let calls = 0;
+    const answers = [];
+    const cut = { ...w.net, push: (req) => {
+        if (++calls === 2) throw new S.Fault('cut');
+        const res = w.net.push(req);
+        answers.push(...res.answers.filter((a, i) => req.lines[i].k === P).map(a => [a.s, a.lost ?? null]));
+        return res;
+    } };
+    try { await syncRound(d1.db, cut, { now: d1.time() }); } catch { /* cut */ }
+    check('a course sent whole wins over an older rename, merged', answers, [['merged', false]]);
+    await w.settle();
+    const weightOn = (c) => JSON.parse(c.one('SELECT baseline_schedule FROM projects WHERE uuid = ?', P).baseline_schedule ?? 'null')?.nodes?.[idOf(c, 'nodes', X)];
+    check('...cut before its late part, the schedule still reaches the master', [weightOn(w.master), weightOn(d1), w.same()], [{ weight: 5 }, { weight: 5 }, [0, 0]]);
+    w.close();
+}
+{
+    // The app answers a request while a push waits for its answer: a rename
+    // of a topic whose new line is out leaves that line as it was.
+    const w = world({ desktops: 1 });
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    w.later();
+    const meanwhile = { ...w.net, push: (req) => {
+        const res = w.net.push(req);
+        d1.db.prepare("UPDATE nodes SET title = 'Renamed meanwhile' WHERE uuid = ?").run(X);
+        return res;
+    } };
+    await syncRound(d1.db, meanwhile, { now: d1.time() });
+    check('a rename made while its new topic was being pushed stays on the desktop', titleOn(d1, X), 'Renamed meanwhile');
+    await w.settle();
+    check('...and reaches the master', [titleOn(w.master, X), w.same()], ['Renamed meanwhile', [0]]);
+    w.close();
+}
+{
+    // A delete for good pulled while this copy edits the row: put off until
+    // the edit has gone up, and still counted as waiting.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d2.stamp(() => S.purgeRow(d2, 'nodes', idOf(d2, 'nodes', X)));
+    await w.sync(d2);
+    w.later();
+    const meanwhile = { ...w.net, pull: (req) => {
+        const page = w.net.pull(req);
+        if (!titleOn(d1, X)?.startsWith('Edited')) rename(d1, X, 'Edited while pulling');
+        return page;
+    } };
+    const r = await syncRound(d1.db, meanwhile, { now: d1.time() });
+    check('a gravestone put off for an edit still waits in the inbox', [titleOn(d1, X), r.waiting > 0], ['Edited while pulling', true]);
+    await w.settle();
+    check('...the next round removes the row and keeps the edit', [titleOn(d1, X), kept(d1).some(k => k.reason === 'gone' && k.data?.title === 'Edited while pulling'), w.same()],
+        [undefined, true, [0, 0]]);
+    w.close();
+}
 
 // ============================================================================
 console.log('--- hostile requests ---');
@@ -450,7 +528,8 @@ console.log('--- hostile requests ---');
     check('a push of more than 500 lines is refused whole', masterPush(w.master.db, { ...base, lines: many }, now).refused, 'bad_value');
     const big = Array.from({ length: 3 }, () => ({ t: 'nodes', k: w.sim.rng.uuid(), g: 'row', at: S.isoOf(w.sim.now), v: { title: 'x'.repeat(MAX_PUSH_BYTES / 2) } }));
     check('a push of several lines over the byte limit is refused whole', masterPush(w.master.db, { ...base, lines: big }, now).refused, 'bad_value');
-    check('...one line over it goes alone', Array.isArray(masterPush(w.master.db, { ...base, lines: big.slice(0, 1) }, now).answers), true);
+    const alone = { ...big[0], v: { title: 'x'.repeat(MAX_PUSH_BYTES + 10) } };
+    check('...one line over it goes alone: judged, not refused whole', masterPush(w.master.db, { ...base, lines: [alone] }, now).answers?.length, 1);
     const hello = (known) => masterHello(w.master.db, { ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], known }, now);
     check('a hello whose known pair is not a number and a change is refused',
         [{ seq: 1, change: {} }, { seq: 1, change: true }, { seq: 1 }, { seq: '1', change: 'x' }, 'x'].map(k => hello(k).refused),
@@ -466,6 +545,16 @@ console.log('--- hostile requests ---');
         writeRow(wireContext(w.master.db, now), r2);
         check('the same columns in another order reuse one statement', [n1 > n0, cachedCount(w.master.db) - n1], [true, 0]);
     }
+    w.master.run("INSERT INTO settings (key, value) VALUES ('theme', 'dark') ON CONFLICT(key) DO UPDATE SET value = 'dark'");
+    const local = masterPush(w.master.db, { ...base, lines: [{ t: 'settings', k: 'theme', g: 'gone', at: S.isoOf(w.sim.now) }] }, now).answers[0];
+    check('a delete of a setting that stays on its computer is refused, the setting stays',
+        [local.s, local.reason, w.master.one("SELECT value FROM settings WHERE key = 'theme'")?.value], ['refused', 'unknown_column', 'dark']);
+    const unseen = w.sim.rng.uuid();
+    const tomb = masterPush(w.master.db, { ...base, lines: [{ t: 'projects', k: unseen, g: 'gone', at: S.isoOf(w.sim.now) }] }, now).answers[0];
+    const older = masterPush(w.master.db, { ...base, lines: [{ t: 'projects', k: unseen, g: 'new', at: S.isoOf(w.sim.now - MIN),
+        v: { name: 'Older copy', status: 'active', created_at: S.isoOf(w.sim.now - MIN), updated_at: S.isoOf(w.sim.now - MIN) } }] }, now).answers[0];
+    check('a delete for good of a row the master never saw is recorded; an older copy of it is then refused',
+        [tomb.s, older.s, older.reason, w.master.one('SELECT COUNT(*) AS n FROM projects WHERE uuid = ?', unseen).n], ['accepted', 'refused', 'gone', 0]);
     const k = w.sim.rng.uuid(), at = S.isoOf(w.sim.now);
     const answers = masterPush(w.master.db, {
         ...base, lines: [
@@ -511,10 +600,11 @@ console.log('--- declarations ---');
 console.log('--- the simulator, a short seeded run ---');
 {
     const seeds = Number(process.env.SYNC_SIM_SEEDS || 16), steps = 250;
+    if (!Number.isSafeInteger(seeds) || seeds < 1) throw new Error(`SYNC_SIM_SEEDS must be a whole number above 0, not ${process.env.SYNC_SIM_SEEDS}`);
     const t0 = Date.now();
     const r = await S.runSeeds(template, { first: 1, seeds, steps, log: (m) => console.log(m.slice(0, 3000)) });
     const ms = Date.now() - t0;
-    check('every seed ends with every copy the same as the master, whole, nothing lost unseen', r.failed.map(f => f.seed), []);
+    check('every seed ends with every copy the same as the master, whole, nothing lost unseen', [r.seeds, r.failed.map(f => f.seed)], [seeds, []]);
     console.log(`  simulator: ${r.seeds} seeds x ${steps} steps, ${r.copies} copies (2 to 4 a seed), ${r.moves} moves, ${r.rounds} rounds `
         + `(${r.faults} cut short), ${r.restores} masters restored, ${r.merged} merged, ${r.refused} refused, ${(ms / 1000).toFixed(1)} s`);
 }
@@ -531,8 +621,9 @@ if (libraryArg > 0) {
         src.close();
         console.log(`--- a library file of ${(statSync(copy).size / 1e6).toFixed(1)} MB through a master ---`);
         const r = spawnSync(process.execPath, ['--max-old-space-size=256', SELF, '--size-run', copy, dir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-        process.stdout.write(r.stdout);
-        if (r.status !== 0) { fail++; console.log(' FAIL  the size run ended with status', r.status); }
+        if (r.error) { fail++; console.log(' FAIL  the size run did not start:', r.error.message); }
+        else if (r.stdout) process.stdout.write(r.stdout);
+        if (r.error) { /* counted */ } else if (r.status !== 0) { fail++; console.log(' FAIL  the size run ended with status', r.status); }
         else pass += Number(/(\d+) passed/.exec(r.stdout)?.[1] ?? 0);
     } finally {
         rmSync(dir, { recursive: true, force: true });
