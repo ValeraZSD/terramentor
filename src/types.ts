@@ -159,7 +159,8 @@ export interface Node {
     project_id: number;
     parent_id: number | null;
     title: string;
-    /** The topic has an Overview, Material or notes to read when it is opened. */
+    /** The topic had an Overview, Material or notes when the outline was read.
+     *  A hint only: the topic panel always reads the text itself. */
     has_text?: boolean;
     status: 'not_started' | 'in_progress' | 'completed' | 'skipped';
     is_note: number;

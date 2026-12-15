@@ -314,6 +314,32 @@ section('Escape while an input method is composing belongs to the input method')
     act(() => root4.unmount());
 }
 
+section('a draft is kept when the same topic\'s text is read again and changed');
+{
+    const root6 = createRoot(host);
+    const show = (value, nodeId) => act(() => root6.render(h(React.Fragment, null,
+        h(MarkdownNotes, { value, onChange() { }, onSave, label: 'My notes', nodeId }),
+        h(ConfirmDialog))));
+    saves = []; saveMode = 'sync';
+    show('Server text', 20);
+    await flush();
+    await startEditing('My draft');
+    show('Server text, rewritten', 20);
+    await flush();
+    check('a changed re-read of the same topic leaves the draft in the editor', textarea()?.value === 'My draft', textarea() ? textarea().value : 'editor closed');
+    click(buttonNamed(/Save/));
+    await flush();
+    check('…and Save writes the draft', saves.at(-1) === 'My draft', JSON.stringify(saves));
+    show('Server text, again', 20);
+    await flush();
+    check('a clean editor takes the text read again', /Server text, again/.test(host.textContent), host.textContent.slice(0, 80));
+    await startEditing('Draft for topic 20');
+    show('Topic 21', 21);
+    await flush();
+    check('another topic still resets the editor to its own text', !textarea() && /Topic 21/.test(host.textContent) && !/Draft for topic 20/.test(host.textContent), host.textContent.slice(0, 80));
+    act(() => root6.unmount());
+}
+
 section('the word count counts words in languages written without spaces');
 {
     const root5 = createRoot(host);

@@ -338,9 +338,9 @@ try {
                     export { outlineReread, rememberNodeText };
                     export function mount(el, seen) {
                         const root = createRoot(el);
-                        const render = (id, hasText) => React.act(() => root.render(React.createElement(Probe, { id, hasText })));
-                        function Probe({ id, hasText }) {
-                            const s = useNodeText(id, hasText);
+                        const render = (id) => React.act(() => root.render(React.createElement(Probe, { id })));
+                        function Probe({ id }) {
+                            const s = useNodeText(id);
                             seen.push({ id, text: s.text, error: !!s.error, stale: s.stale, loading: s.loading });
                             return null;
                         }
@@ -363,12 +363,12 @@ try {
         const view = probe.mount(host, seen);
         const last = () => seen.at(-1);
 
-        view.render(1, true);
+        view.render(1);
         check('before the first answer no text shows', last().text === null && last().loading, JSON.stringify(last()));
         await settle();
         check('an opened topic shows its Overview and notes', last().text?.description === 'Waves carry energy.' && last().text?.notes === 'mine', JSON.stringify(last()));
 
-        view.render(2, true);
+        view.render(2);
         check('another topic never shows the last one\'s text while it is read', seen.filter(s => s.id === 2).every(s => s.text?.description !== 'Waves carry energy.'), JSON.stringify(seen.filter(s => s.id === 2)));
         await settle();
 
@@ -376,13 +376,13 @@ try {
         // copy would lose a draft typed there when the fresh text arrived.
         server[1] = { description: 'Waves carry energy and momentum.', notes: 'mine' };
         const from = seen.length;
-        view.render(1, true);
+        view.render(1);
         await settle();
         const reopened = seen.slice(from).filter(s => s.id === 1);
         check('a topic opened again shows nothing until its fresh read answers, never the older kept copy',
             reopened.every(s => s.text === null || s.text.description === 'Waves carry energy and momentum.') && last().text?.description === 'Waves carry energy and momentum.',
             JSON.stringify(reopened));
-        view.render(2, true);
+        view.render(2);
         await settle();
 
         // Something else rewrote the open topic, then the outline was read again.
@@ -399,14 +399,14 @@ try {
         check('a read again that fails keeps the text on screen', last().text?.description === 'Light bends at a boundary.' && !last().error, JSON.stringify(last()));
         check('…and marks it to be read again when the server is back', last().stale === true, JSON.stringify(last()));
 
-        view.render(1, true);
+        view.render(1);
         await settle();
         check('a topic read before shows its kept text while the server cannot be reached', last().text?.description === 'Waves carry energy and momentum.' && !last().error, JSON.stringify(last()));
 
         probe.rememberNodeText(1, { notes: 'mine, longer' });
-        view.render(2, true);
+        view.render(2);
         await settle();
-        view.render(1, true);
+        view.render(1);
         await settle();
         check('a save updates the kept copy shown while the server cannot be reached', last().text?.notes === 'mine, longer', JSON.stringify(last()));
 
@@ -421,23 +421,36 @@ try {
         delay = 5;
         check('a read a save overtook shows what was saved, not the older text it found', last().text?.notes === 'mine, longer still', JSON.stringify(last()));
         check('a read that answers is no longer marked to be read again', last().stale === false, JSON.stringify(last()));
-        view.render(2, true);
+        view.render(2);
         await settle();
         reachable = false;
-        view.render(1, true);
+        view.render(1);
         await settle();
         check('…and keeps what was saved for the next open', last().text?.notes === 'mine, longer still', JSON.stringify(last()));
 
         server[3] = { description: 'Sound.', notes: '' };
-        view.render(3, true);
+        view.render(3);
         await settle();
         check('a topic with text never read, and no answer, is an error, not an empty editor', last().text === null && last().error, JSON.stringify(last()));
-        server[4] = { description: '', notes: '' };
-        view.render(4, false);
+        // The outline's has_text can be older than the text (a creation step
+        // wrote it since): an empty editor there could be saved over it.
+        server[4] = { description: 'Written since the outline was read.', notes: '' };
+        view.render(4);
         await settle();
-        check('a topic the outline says has no text opens empty when the read fails', last().text?.description === '' && !last().error, JSON.stringify(last()));
+        check('a topic never read, and no answer, is an error even when the outline said it had no text', last().text === null && last().error, JSON.stringify(last()));
 
+        // A first read a save overtook, with no copy kept yet: the read is
+        // made again, never the older text it found.
         reachable = true;
+        delay = 60;
+        server[5] = { description: 'Echo.', notes: '' };
+        view.render(5);
+        server[5] = { description: 'Echo.', notes: 'saved first' };
+        probe.rememberNodeText(5, { notes: 'saved first' });
+        await probe.act(() => new Promise(r => setTimeout(r, 200)));
+        delay = 5;
+        check('a first read a save overtook, with nothing kept, shows what was saved', last().text?.notes === 'saved first', JSON.stringify(last()));
+
         view.unmount();
         const after = reads;
         probe.act(() => probe.outlineReread());

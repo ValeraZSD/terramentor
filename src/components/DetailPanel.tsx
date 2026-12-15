@@ -79,7 +79,7 @@ export default function DetailPanel() {
     // topic opens (utils/nodeText.ts). The editors open only on the text read
     // for THIS topic, so neither ever shows empty over text that is there,
     // nor another topic's.
-    const { text, error: textError, stale: textStale, loading: textLoading, reload: reloadText } = useNodeText(selectedNodeId, node?.has_text);
+    const { text, error: textError, stale: textStale, loading: textLoading, reload: reloadText } = useNodeText(selectedNodeId);
     const [textFor, setTextFor] = useState<number | null>(null);
     useEffect(() => {
         if (!text || selectedNodeId == null) { setTextFor(null); return; }

@@ -53,14 +53,15 @@ export function outlineReread(): void {
 
 /**
  * Read a topic's text from the server, and keep it. A read a save overtook
- * answers with what was saved, never the older text it found.
+ * answers with what was saved, never the older text it found: the kept copy,
+ * or, with none kept yet, a read made again.
  */
 export async function readNodeText(id: number): Promise<NodeText> {
     const mine = ++tick;
     newest.set(id, mine);
     const { description, notes } = await api.getNodeText(id);
     const text = { description: description ?? '', notes: notes ?? '' };
-    if (newest.get(id) !== mine) return kept.get(id) ?? text;
+    if (newest.get(id) !== mine) return kept.get(id) ?? readNodeText(id);
     keep(id, text);
     return text;
 }
@@ -70,7 +71,7 @@ export type NodeTextState = {
     text: NodeText | null;
     /** The last read failed, and there is no kept copy to show instead. */
     error: unknown;
-    /** The last read failed and a kept (or empty) copy shows instead: read again when the server is back. */
+    /** The last read failed and the kept copy shows instead: read again when the server is back. */
     stale: boolean;
     /** A read is out. */
     loading: boolean;
@@ -83,17 +84,15 @@ export type NodeTextState = {
  * the outline is read again (outlineReread). Nothing shows until this open's
  * read answers, so an editor never opens on text the server has since
  * replaced (a draft typed there would be reset when the fresh text arrived),
- * nor empty over text that is there. When the read fails the kept copy shows;
- * a topic the outline says has no text (`hasText` false) shows as empty:
- * there is nothing on the server to lose. A re-read keeps what is on screen
- * until it answers.
+ * nor empty over text that is there. When the read fails the kept copy shows,
+ * and with none kept, the failure: the outline's `has_text` can be older than
+ * the text, so it never stands in for a read. A re-read keeps what is on
+ * screen until it answers.
  */
-export function useNodeText(id: number | null, hasText: boolean | undefined): NodeTextState {
+export function useNodeText(id: number | null): NodeTextState {
     const [state, setState] = useState<{ id: number | null; text: NodeText | null; error: unknown; stale: boolean; loading: boolean }>(
         () => ({ id, text: null, error: null, stale: false, loading: id != null }),
     );
-    const hasTextRef = useRef(hasText);
-    hasTextRef.current = hasText;
     const asked = useRef(0);
 
     const load = useCallback(async (nodeId: number) => {
@@ -104,8 +103,12 @@ export function useNodeText(id: number | null, hasText: boolean | undefined): No
             if (seq === asked.current) setState({ id: nodeId, text, error: null, stale: false, loading: false });
         } catch (e) {
             if (seq !== asked.current) return;
-            const fallback = kept.get(nodeId) ?? (hasTextRef.current === false ? { description: '', notes: '' } : null);
-            setState({ id: nodeId, text: fallback, error: fallback ? null : e, stale: !!fallback, loading: false });
+            // The kept copy, else what this open already shows (an editor with
+            // a draft stays open even if the copy left the keep).
+            setState(s => {
+                const fallback = kept.get(nodeId) ?? (s.id === nodeId ? s.text : null);
+                return { id: nodeId, text: fallback, error: fallback ? null : e, stale: !!fallback, loading: false };
+            });
         }
     }, []);
 
