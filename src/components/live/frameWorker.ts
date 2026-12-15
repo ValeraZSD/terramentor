@@ -6,8 +6,9 @@
 // and sent back for the server.
 //
 // A blinking text cursor changes the picture every half second and back: a
-// picture that matches either of the last two sent is not a change.
-import { THUMB_HEIGHT, THUMB_WIDTH, frameChanged, toGrey } from '../../utils/liveCapture';
+// return to the picture sent before the last counts as a change only once it
+// has held for a few beats (`pictureToSend`).
+import { THUMB_HEIGHT, THUMB_WIDTH, noPicturesSent, pictureSent, pictureToSend, toThumb } from '../../utils/liveCapture';
 
 /** A frame's long edge. The engine sees small text at this size; more only costs upload. */
 const MAX_EDGE = 1600;
@@ -18,16 +19,15 @@ type In = { type: 'start' } | { type: 'stop' } | { type: 'forget' } | { type: 'f
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 let beat: ReturnType<typeof setInterval> | null = null;
-let sent: Uint8Array[] = [];
+let sent = noPicturesSent();
 const thumbCanvas = new OffscreenCanvas(THUMB_WIDTH, THUMB_HEIGHT);
 const thumbCtx = thumbCanvas.getContext('2d', { willReadFrequently: true })!;
 
 async function onFrame(bitmap: ImageBitmap): Promise<void> {
     try {
         thumbCtx.drawImage(bitmap, 0, 0, THUMB_WIDTH, THUMB_HEIGHT);
-        const thumb = toGrey(thumbCtx.getImageData(0, 0, THUMB_WIDTH, THUMB_HEIGHT).data);
-        if (sent.some(prev => !frameChanged(prev, thumb))) return;
-        sent = [thumb, ...sent].slice(0, 2);
+        const thumb = toThumb(thumbCtx.getImageData(0, 0, THUMB_WIDTH, THUMB_HEIGHT).data);
+        if (!pictureToSend(sent, thumb)) return;
         const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
         const w = Math.max(1, Math.round(bitmap.width * scale));
         const h = Math.max(1, Math.round(bitmap.height * scale));
@@ -36,7 +36,10 @@ async function onFrame(bitmap: ImageBitmap): Promise<void> {
         const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: JPEG_QUALITY });
         const buffer = await blob.arrayBuffer();
         scope.postMessage({ type: 'jpeg', buffer, width: bitmap.width, height: bitmap.height }, [buffer]);
-    } finally {
+        // Counted as sent only once it was encoded and handed over: a picture the encoder
+        // refused goes again on the next beat.
+        pictureSent(sent, thumb);
+    } catch { /* the next beat tries again */ } finally {
         bitmap.close();
         scope.postMessage({ type: 'ready' });
     }
@@ -49,7 +52,7 @@ scope.onmessage = (e: MessageEvent<In>) => {
     } else if (m.type === 'stop') {
         if (beat) { clearInterval(beat); beat = null; }
     } else if (m.type === 'forget') {
-        sent = [];
+        sent = noPicturesSent();
     } else if (m.type === 'frame') {
         void onFrame(m.bitmap);
     }

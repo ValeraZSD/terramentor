@@ -2,11 +2,17 @@
 // Pure functions, so a gate can run them without a browser
 // (tools/live-session-gates.mjs, section 9).
 
-/** The size of the grey thumbnail two frames are compared at. */
+/** The size of the colour thumbnail two frames are compared at. */
 export const THUMB_WIDTH = 128;
 export const THUMB_HEIGHT = 72;
-/** A thumbnail pixel that moved less than this is sensor or encoder noise. */
+/** A thumbnail colour channel that moved less than this is sensor or encoder noise. */
 const PIXEL_NOISE = 10;
+/**
+ * Beats a return to the picture sent before the last must hold before it is
+ * sent: a blinking text cursor flips back within one beat, a closed dialog
+ * stays closed. Three beats (1.5 s) outlast any cursor's half of a blink.
+ */
+export const RETURN_BEATS = 3;
 
 export type ShareProblem = 'screen' | 'unknown';
 
@@ -23,9 +29,10 @@ export function shareProblem(settings: { displaySurface?: string }): ShareProble
 }
 
 /**
- * Whether a frame differs from an earlier one enough to send. Both are grey
- * thumbnails of the same size; one pixel past the noise is a change (a typed
- * character moves a pixel well past it at this size).
+ * Whether a frame differs from an earlier one enough to send. Both are colour
+ * thumbnails of the same size; one channel of one pixel past the noise is a
+ * change (a typed character moves a pixel well past it at this size, and a
+ * red that turns a green of the same brightness moves two channels).
  */
 export function frameChanged(prev: Uint8Array | Uint8ClampedArray | null, next: Uint8Array | Uint8ClampedArray): boolean {
     if (!prev || prev.length !== next.length) return true;
@@ -35,13 +42,39 @@ export function frameChanged(prev: Uint8Array | Uint8ClampedArray | null, next: 
     return false;
 }
 
-/** RGBA pixels to the grey values `frameChanged` compares. */
-export function toGrey(rgba: Uint8ClampedArray): Uint8Array {
-    const out = new Uint8Array(rgba.length / 4);
-    for (let i = 0, j = 0; j < out.length; i += 4, j++) {
-        out[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+/** RGBA pixels to the RGB values `frameChanged` compares (alpha says nothing on a screen). */
+export function toThumb(rgba: Uint8ClampedArray): Uint8Array {
+    const out = new Uint8Array((rgba.length / 4) * 3);
+    for (let i = 0, j = 0; j < out.length; i += 4, j += 3) {
+        out[j] = rgba[i];
+        out[j + 1] = rgba[i + 1];
+        out[j + 2] = rgba[i + 2];
     }
     return out;
+}
+
+/** The last two pictures sent, and how many beats in a row the window has looked like the older one. */
+export interface SentPictures { last: Uint8Array | null; before: Uint8Array | null; back: number }
+export const noPicturesSent = (): SentPictures => ({ last: null, before: null, back: 0 });
+
+/**
+ * Whether this beat's thumbnail is sent. The same as the last picture: no. The
+ * same as the one before it: only once it has held for RETURN_BEATS beats, so
+ * a blinking cursor is not sent twice a second but a dialog closed back onto
+ * the earlier view is. Anything else: yes. Record what was sent with
+ * `pictureSent`, once it was encoded.
+ */
+export function pictureToSend(sent: SentPictures, thumb: Uint8Array): boolean {
+    if (sent.last && !frameChanged(sent.last, thumb)) { sent.back = 0; return false; }
+    if (sent.before && !frameChanged(sent.before, thumb)) return ++sent.back >= RETURN_BEATS;
+    sent.back = 0;
+    return true;
+}
+
+export function pictureSent(sent: SentPictures, thumb: Uint8Array): void {
+    sent.before = sent.last;
+    sent.last = thumb;
+    sent.back = 0;
 }
 
 /** The engine hears 16 kHz. */

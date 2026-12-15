@@ -9,6 +9,9 @@ export interface LiveState {
     state: 'connecting' | 'live' | 'paused' | 'ended';
     /** Why it is paused or ended: `learner`, `idle`, `unheard`, `page-gone`, `labs-off`, `engine`, `engine-error`. */
     why: string;
+    /** Counts the pauses; audio and pictures name the one they were captured in, and the server
+     *  refuses any from before the newest pause. */
+    epoch: number;
     helpLevel: LiveHelpLevel;
     liveMs: number;
     /** Whether the engine link is up as this state is sent (down while it reconnects). */

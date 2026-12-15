@@ -2,12 +2,21 @@
 // (src/components/live/useLiveTeacher.ts), which turns them into the 16 kHz
 // 16-bit audio the engine hears. A plain file: an audio worklet is loaded by
 // address, outside the bundle.
+//
+// The page sends `{ gen }` when the learner resumes: the samples gathered so
+// far (from while paused) are dropped, and every batch after carries the new
+// `gen`, so a batch posted before the message arrived is told apart and dropped
+// by the page too.
 class LiveMic extends AudioWorkletProcessor {
-    constructor() {
+    constructor(options) {
         super();
         this.size = Math.round(sampleRate / 10);
         this.buf = new Float32Array(this.size);
         this.n = 0;
+        this.gen = options?.processorOptions?.gen ?? 0;
+        this.port.onmessage = (e) => {
+            if (typeof e.data?.gen === 'number') { this.gen = e.data.gen; this.n = 0; }
+        };
     }
 
     process(inputs) {
@@ -16,7 +25,7 @@ class LiveMic extends AudioWorkletProcessor {
             for (let i = 0; i < ch.length; i++) {
                 this.buf[this.n++] = ch[i];
                 if (this.n === this.size) {
-                    this.port.postMessage(this.buf, [this.buf.buffer]);
+                    this.port.postMessage({ gen: this.gen, samples: this.buf }, [this.buf.buffer]);
                     this.buf = new Float32Array(this.size);
                     this.n = 0;
                 }

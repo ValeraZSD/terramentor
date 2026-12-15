@@ -670,6 +670,9 @@ interface ChatStreamHandlers {
  * state, never the state itself.
  */
 export const SSE_STALE_MS = 50_000;
+/** The screen teacher's stream (server keep-alive every 15 s) is given up sooner: a page that cannot
+ *  hear its session must stop sending within its 35-second limit (useLiveTeacher). */
+export const LIVE_STALE_MS = 20_000;
 
 /**
  * The filename a download should be saved under, read off `Content-Disposition`.
@@ -1037,17 +1040,24 @@ export const api = {
     liveStart: (helpLevel: LiveHelpLevel) => request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel }), timeout: 45000 }),
     liveHelp: (id: string, level: LiveHelpLevel) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/help`, { method: 'POST', body: JSON.stringify({ level }) }),
     liveControl: (id: string, action: 'pause' | 'resume' | 'end') => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}' }),
-    /** Microphone audio (16 kHz 16-bit) or one JPEG frame, as raw bytes. A lost one is not sent again: the next is newer. */
-    liveSend: (id: string, kind: 'audio' | 'frame', body: ArrayBuffer | Blob) => apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/${kind}`, {
-        method: 'POST', body, headers: { 'Content-Type': kind === 'audio' ? 'application/octet-stream' : 'image/jpeg' },
-    }, true),
-    /** The session's events, until it ends or `signal` fires; `onOpen` runs once the stream is up.
-     *  A refusal throws with its `status` (404: no such session is running). */
-    liveEvents: async function* (id: string, signal: AbortSignal, onOpen?: () => void): AsyncGenerator<LiveEvent> {
+    /** Microphone audio (16 kHz 16-bit) or one JPEG frame, as raw bytes. A lost one is not sent again: the next is newer.
+     *  `epoch` is the session's epoch it was captured in and `n` a picture's number (both checked by the server:
+     *  409 `stale` for media from before a pause or a picture overtaken by a newer one). */
+    liveSend: (id: string, kind: 'audio' | 'frame', body: ArrayBuffer | Blob, at: { epoch: number; n?: number; signal?: AbortSignal }) => {
+        const q = new URLSearchParams({ e: String(at.epoch) });
+        if (at.n !== undefined) q.set('n', String(at.n));
+        return apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/${kind}?${q}`, {
+            method: 'POST', body, signal: at.signal, headers: { 'Content-Type': kind === 'audio' ? 'application/octet-stream' : 'image/jpeg' },
+        }, true);
+    },
+    /** The session's events, until it ends, `signal` fires or the stream goes silent past
+     *  LIVE_STALE_MS; `onOpen` runs once the stream is up, `onBytes` on everything it brings
+     *  (keep-alives too). A refusal throws with its `status` (404: no such session is running). */
+    liveEvents: async function* (id: string, signal: AbortSignal, { onOpen, onBytes }: { onOpen?: () => void; onBytes?: () => void } = {}): AsyncGenerator<LiveEvent> {
         const res = await apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/events`, { signal }, true);
         if (!res.ok || !res.body) throw Object.assign(new Error(`API error: ${res.status}`), { status: res.status });
         onOpen?.();
-        for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: SSE_STALE_MS })) yield json as LiveEvent;
+        for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as LiveEvent;
     },
 
     getSettings: () => request<Record<string, string>>('/settings'),
