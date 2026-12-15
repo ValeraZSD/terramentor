@@ -124,6 +124,19 @@ beside the position and the draw reads it, so a bank the answer check has
 rewritten keeps its memory. Import honours a file's question and card uuids; export
 writes them. Guard: `node tools/item-identity-gates.mjs`.
 
+**Change list (only while sync is on).** `server/syncChanges.js` records which
+rows of the travelling tables (`TRAVELLING_TABLES` in `server/syncTables.js`:
+content, history, study time and library settings; never model set-up) changed:
+one line per row and column group (`CHANGE_GROUPS`), with the master's number the
+row had when the edit began and the time of the latest edit. A new row is one
+`new` line, written when its uuid is set; a row removed for good, by a delete or a
+cascade, leaves a dated `gone` line. Plain-SQL triggers do the recording, so every
+write path and an older build that opens the library record too. With sync off
+there is no table and no trigger. Writes inside `quietly()` and the start-up
+migrations (the triggers are lifted for them) record nothing; a trigger found
+missing at a start is made again and its table marked for a compare. Nothing in
+the app turns sync on yet. Guard: `node tools/sync-change-gates.mjs`.
+
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
 Two mirrors must agree: `LEAF_NODE` / `OPEN_LEAF` in `server/today.js` and `isLeafNode` /

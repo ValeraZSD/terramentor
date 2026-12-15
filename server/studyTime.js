@@ -22,6 +22,7 @@
 
 import db from './database.js';
 import { dayBounds, learnerTimeZone, localDate, studyDay, studyToday } from './studyDay.js';
+import { studyTimeDevice } from './syncChanges.js';
 
 export const STUDY_ACTIVITIES = ['reading', 'questions', 'cards', 'checks', 'paper'];
 
@@ -83,7 +84,7 @@ function statements() {
         forgetFlushes: db.prepare('DELETE FROM study_time_flushes WHERE at < ?'),
         nodeExists: db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?'),
         add: db.prepare(`
-            INSERT INTO study_time (node_id, hour, activity, active_ms) VALUES (?, ?, ?, ?)
+            INSERT INTO study_time (node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (node_id, hour, activity, device)
             DO UPDATE SET active_ms = MIN(active_ms + excluded.active_ms, ${MAX_ROW_MS})
         `),
@@ -188,10 +189,12 @@ export function recordStudyTime(body, { now = Date.now() } = {}) {
             return { duplicate: true, written: 0, dropped: 0 };
         }
         let written = 0, dropped = 0;
+        // Each device adds to its own row: this one's id while sync is on.
+        const device = studyTimeDevice(db);
         for (const raw of entries) {
             const e = validEntry(raw, now);
             if (!e || !s.nodeExists.get(e.nodeId)) { dropped++; continue; }
-            s.add.run(e.nodeId, e.hour, e.activity, e.ms);
+            s.add.run(e.nodeId, e.hour, e.activity, e.ms, device);
             written++;
         }
         return { duplicate: false, written, dropped };
