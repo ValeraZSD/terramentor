@@ -3746,6 +3746,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "Видалити «{{title}}» зі сховища? Його витягнутий текст більше не використовуватиметься для контексту ШІ.",
   "Remove {{name}}": "Видалити {{name}}",
   "Remove {{name}}?": "Видалити {{name}}?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Інший пристрій можна видалити на самому комп'ютері або після входу з паролем.",
   "Remove device": "Видалити пристрій",
   "Remove file": "Видалити файл",
   "Remove it to send without it.": "Приберіть файл, щоб надіслати без нього.",

@@ -3035,6 +3035,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "从资料库中移除“{{title}}”？其提取的文本将不再用于 AI 上下文。",
   "Remove {{name}}": "移除 {{name}}",
   "Remove {{name}}?": "移除 {{name}}？",
+  "Remove another device on the computer itself, or after signing in with the password.": "要移除其他设备，请在这台电脑上操作，或用密码登录后再移除。",
   "Remove device": "移除设备",
   "Remove file": "移除文件",
   "Remove it to send without it.": "将其移除后即可发送。",

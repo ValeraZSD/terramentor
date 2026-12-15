@@ -3509,6 +3509,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "Rimuovere \"{{title}}\" dalla cassaforte? Il suo testo estratto non sarà più utilizzato per il contesto dell'IA.",
   "Remove {{name}}": "Rimuovi {{name}}",
   "Remove {{name}}?": "Rimuovere {{name}}?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Rimuovi un altro dispositivo dal computer stesso, oppure dopo aver effettuato l'accesso con la password.",
   "Remove device": "Rimuovi dispositivo",
   "Remove file": "Rimuovi file",
   "Remove it to send without it.": "Rimuovilo per inviare senza.",

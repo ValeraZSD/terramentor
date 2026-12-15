@@ -348,7 +348,8 @@ section('the device list offers Remove only where the server would take it');
 {
     // A phone in by its key alone, with a password set: it may remove itself,
     // not the tablet (server/routes/devices.js answers 403 there).
-    const at = '2026-12-01T10:00:00.000Z';
+    const HOW_TO_REMOVE = 'Remove another device on the computer itself, or after signing in with the password.';
+    const at ='2026-12-01T10:00:00.000Z';
     globalThis.__api = {
         getDevices: async () => ({
             devices: [
@@ -366,6 +367,16 @@ section('the device list offers Remove only where the server would take it');
         check('control: both devices are listed', !!rowOf('Phone') && !!rowOf('Tablet'));
         check('this device keeps its Remove', removeIn('Phone'));
         check('…another device it may not remove shows none', !removeIn('Tablet'), rowOf('Tablet')?.textContent);
+        const hints = el.textContent.split(HOW_TO_REMOVE).length - 1;
+        check('…and the list says once how to remove it', hints === 1, `said ${hints} times`);
+    });
+    // The same list where every row keeps its Remove: nothing to explain.
+    const all = { devices: (await globalThis.__api.getDevices()).devices.map(d => ({ ...d, removable: true })), tailscale: { login: null, on: false, served: false } };
+    globalThis.__api = { getDevices: async () => all };
+    await mounted('OtherDevices, this computer or a password session', () => h(OtherDevices, { active: true }), async (el) => {
+        await flush();
+        check('control: the list shows', el.textContent.includes('Tablet'));
+        check('…with Remove on every row it says nothing about removing', !el.textContent.includes(HOW_TO_REMOVE));
     });
 }
 

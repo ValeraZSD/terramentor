@@ -3509,6 +3509,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "Remover \"{{title}}\" do cofre? O seu texto extraído já não será utilizado para o contexto da IA.",
   "Remove {{name}}": "Remover {{name}}",
   "Remove {{name}}?": "Remover {{name}}?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Remova outro dispositivo no próprio computador ou depois de entrar com a senha.",
   "Remove device": "Remover dispositivo",
   "Remove file": "Remover ficheiro",
   "Remove it to send without it.": "Remova-o para enviar sem ele.",

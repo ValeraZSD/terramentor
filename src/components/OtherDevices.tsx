@@ -306,6 +306,12 @@ export default function OtherDevices({ active }: { active: boolean }) {
                 {devices && devices.length > 0 && (
                     <div>
                     <p className="px-4 pt-4 text-sm font-medium text-slate-500 dark:text-slate-400">{t("Connected devices")}</p>
+                    {/* Said once, where Remove is missing from a row: how to get it. */}
+                    {devices.some(d => !d.removable) && (
+                        <p className="px-4 pt-1 text-sm text-slate-500 dark:text-slate-400">
+                            {t("Remove another device on the computer itself, or after signing in with the password.")}
+                        </p>
+                    )}
                     <ul className="divide-y divide-slate-100 dark:divide-slate-700/60" aria-label={t("Connected devices")}>
                         {devices.map(d => (
                             <li key={d.id} className="p-4 flex items-center gap-3">

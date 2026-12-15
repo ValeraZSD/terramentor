@@ -3035,6 +3035,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "นำ \"{{title}}\" ออกจากคลังไฟล์หรือไม่? ข้อความที่ดึงไว้จะไม่ถูกใช้เป็นบริบทให้ AI อีกต่อไป",
   "Remove {{name}}": "นำ {{name}} ออก",
   "Remove {{name}}?": "นำ {{name}} ออกหรือไม่?",
+  "Remove another device on the computer itself, or after signing in with the password.": "ลบอุปกรณ์อื่นได้ที่คอมพิวเตอร์เครื่องนั้นเอง หรือหลังจากลงชื่อเข้าใช้ด้วยรหัสผ่าน",
   "Remove device": "นำอุปกรณ์ออก",
   "Remove file": "นำไฟล์ออก",
   "Remove it to send without it.": "นำออกเพื่อส่งโดยไม่มีรายการนี้",
