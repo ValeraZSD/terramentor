@@ -7,10 +7,12 @@ export type LiveHelpLevel = 'ask' | 'stuck' | 'coach';
 export interface LiveState {
     id: string;
     state: 'connecting' | 'live' | 'paused' | 'ended';
-    /** Why it is paused or ended: `learner`, `idle`, `page-gone`, `labs-off`, `engine`, `engine-error`. */
+    /** Why it is paused or ended: `learner`, `idle`, `unheard`, `page-gone`, `labs-off`, `engine`, `engine-error`. */
     why: string;
     helpLevel: LiveHelpLevel;
     liveMs: number;
+    /** Whether the engine link is up as this state is sent (down while it reconnects). */
+    link?: boolean;
     help: { marks: number; turns: number };
     notes: string[];
 }

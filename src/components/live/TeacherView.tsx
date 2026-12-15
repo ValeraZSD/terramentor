@@ -293,7 +293,7 @@ function StatusLine({ live }: { live: Live }) {
     const running = live.phase === 'live' && live.linkUp;
     let label: React.ReactNode;
     if (live.phase === 'starting') label = <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Connecting")}</>;
-    else if (live.phase === 'paused') label = <>{live.session?.why === 'idle' ? withWord(t("Paused: nothing changed for 10 minutes")) : t("Paused: nothing is sent")}</>;
+    else if (live.phase === 'paused') label = <>{live.session?.why === 'idle' ? withWord(t("Paused: nothing seen or heard for 10 minutes")) : live.session?.why === 'unheard' ? withWord(t("Paused: nothing heard for 30 minutes")) : t("Paused: nothing is sent")}</>;
     else if (!live.linkUp) label = <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Reconnecting")}</>;
     else label = <><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" aria-hidden="true" />{t("Live")}</>;
     return (

@@ -43,6 +43,16 @@ const tabSession = {
     clear: () => { try { sessionStorage.removeItem(TAB_KEY); } catch { /* as above */ } },
 };
 
+/**
+ * The tab running a session holds a Web Lock named for it until the session is over or the tab
+ * closes. "Duplicate tab" copies sessionStorage, so the copy finds the session id there too; the
+ * lock, held by the first tab, tells it the session is not its own.
+ */
+const lockName = (id: string) => `tm-live-session-${id}`;
+const lockHeld = async (id: string): Promise<boolean> => {
+    try { return !!(await navigator.locks?.query())?.held?.some(l => l.name === lockName(id)); } catch { return false; }
+};
+
 /** The server answered that no such session runs. */
 const isGone = (err: unknown) => (err as { status?: number } | null)?.status === 404;
 
@@ -77,6 +87,10 @@ export function useLiveTeacher() {
     /** Audio and frames go to the server only while this is true (live, not paused). */
     const flowing = useRef(false);
     const events = useRef<AbortController | null>(null);
+    /** False once the page has gone: a start still on its way stops and ends what it opened. */
+    const alive = useRef(true);
+    /** The Web Lock this tab holds for its session, and how to let it go. */
+    const ownLock = useRef<{ id: string; release: () => void } | null>(null);
     const playhead = useRef(0);
     const voices = useRef(new Set<AudioBufferSourceNode>());
     const markTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -157,19 +171,32 @@ export function useLiveTeacher() {
         void m.ctx.close().catch(() => { });
     }, [silence]);
 
+    const claim = useCallback((id: string) => {
+        if (ownLock.current?.id === id) return;
+        ownLock.current?.release();
+        ownLock.current = null;
+        if (!navigator.locks) return;
+        let release = () => { };
+        const held = new Promise<void>(r => { release = r; });
+        void navigator.locks.request(lockName(id), () => held).catch(() => { });
+        ownLock.current = { id, release };
+    }, []);
+    const releaseLock = useCallback(() => { ownLock.current?.release(); ownLock.current = null; }, []);
+
     /** The session is over: the summary is shown. Said once, by whichever of the stream, the answer
      *  to End or a lost connection comes first. */
     const finish = useCallback((id: string, s: Omit<LiveSummary, 'error'>) => {
         if (idRef.current !== id) return;
         idRef.current = null;
         if (tabSession.get() === id) tabSession.clear();
+        releaseLock();
         events.current?.abort();
         stopMedia();
         dropMark(null);
         closeLines();
         setSummary({ ...s, error: lastError.current });
         setPhase('ended');
-    }, [closeLines, dropMark, stopMedia]);
+    }, [closeLines, dropMark, releaseLock, stopMedia]);
 
     /** The page cannot reach its session any more (asleep, offline, the server restarted): the server
      *  has ended it or will, so the page ends it too, and asks the server once more in case it can. */
@@ -188,7 +215,7 @@ export function useLiveTeacher() {
                 setSession(s);
                 setReadAt(Date.now());
                 setLevel(s.helpLevel);
-                if (s.state === 'live') { flowing.current = !!media.current; setLinkUp(true); if (phaseRef.current !== 'share-stopped') setPhase('live'); }
+                if (s.state === 'live') { flowing.current = !!media.current; setLinkUp(s.link !== false); if (phaseRef.current !== 'share-stopped') setPhase('live'); }
                 else if (s.state === 'paused') { flowing.current = false; if (phaseRef.current !== 'share-stopped') setPhase('paused'); }
                 return;
             }
@@ -236,13 +263,16 @@ export function useLiveTeacher() {
             const s = await api.liveStatus();
             setStatus(s);
             const running = s.session && s.session.state !== 'ended' ? s.session : null;
-            const mine = running && tabSession.get() === running.id ? running : null;
+            const ours = running && tabSession.get() === running.id
+                && (ownLock.current?.id === running.id || !(await lockHeld(running.id)));
+            const mine = ours ? running : null;
             setLevel(mine?.helpLevel ?? s.defaultHelpLevel);
             if (mine) {
                 // This tab's session, left running by a reload: it waits,
                 // paused, for a window, and this page keeps it from being
                 // ended as abandoned.
                 idRef.current = mine.id;
+                claim(mine.id);
                 setSession(mine);
                 setReadAt(Date.now());
                 setPhase('share-stopped');
@@ -253,6 +283,7 @@ export function useLiveTeacher() {
                 setPhase('elsewhere');
             } else {
                 tabSession.clear();
+                releaseLock();
                 if (s.labs !== 'on') setPhase('off');
                 else if (!s.engine.ready) setPhase('no-key');
                 else setPhase('ready');
@@ -260,7 +291,7 @@ export function useLiveTeacher() {
         } catch {
             setPhase('unreached');
         }
-    }, [follow]);
+    }, [claim, follow, releaseLock]);
 
     /** Ends the session another tab or window runs, so one can start here. */
     const endElsewhere = useCallback(async () => {
@@ -390,24 +421,35 @@ export function useLiveTeacher() {
         const resuming = phaseRef.current === 'share-stopped' && idRef.current;
         setPhase('starting');
         const got = await capture(ctx);
+        if (!alive.current) {
+            // The page was left while the picker was open.
+            if (got) for (const t of [...got.display.getTracks(), ...got.mic.getTracks()]) t.stop();
+            void ctx.close().catch(() => { });
+            return;
+        }
         if (!got) {
             void ctx.close().catch(() => { });
             setPhase(resuming ? 'share-stopped' : 'ready');
             return;
         }
         setStream(got.display);
+        const left = new Error('the page was left');
+        let opened: string | null = null;
         try {
             let id = idRef.current;
             if (!resuming || !id) {
                 setLines([]); setSummary(null); lastError.current = null;
                 const s = await api.liveStart(level);
-                id = s.id;
+                opened = id = s.id;
+                if (!alive.current) throw left;
                 idRef.current = id;
                 tabSession.set(id);
+                claim(id);
                 setSession(s);
                 setReadAt(Date.now());
             }
             media.current = await wire(got, id);
+            if (!alive.current) throw left;
             follow(id);
             if (resuming) {
                 const s = await api.liveControl(id, 'resume');
@@ -423,8 +465,18 @@ export function useLiveTeacher() {
                 void ctx.close().catch(() => { });
                 setStream(null);
             }
+            if (!alive.current) {
+                // Left while starting: what this start opened is ended, as leaving ends a running one.
+                const gone = idRef.current ?? opened;
+                if (gone) void api.liveControl(gone, 'end').catch(() => { });
+                idRef.current = null;
+                tabSession.clear();
+                releaseLock();
+                events.current?.abort();
+                return;
+            }
             // A session opened here and then left without a page would run until the orphan timer.
-            if (!resuming && idRef.current) { void api.liveControl(idRef.current, 'end').catch(() => { }); idRef.current = null; tabSession.clear(); }
+            if (!resuming && idRef.current) { void api.liveControl(idRef.current, 'end').catch(() => { }); idRef.current = null; tabSession.clear(); releaseLock(); }
             events.current?.abort();
             const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
             // Another tab started one first: say so, as on opening the page.
@@ -433,7 +485,7 @@ export function useLiveTeacher() {
             if (resuming) await refresh();
             else setPhase('ready');
         }
-    }, [capture, follow, level, refresh, stopMedia, wire]);
+    }, [capture, claim, follow, level, refresh, releaseLock, stopMedia, wire]);
 
     const pause = useCallback(async () => {
         const id = idRef.current;
@@ -476,13 +528,18 @@ export function useLiveTeacher() {
     const again = useCallback(() => { setSummary(null); setLines([]); setMarks([]); void refresh(); }, [refresh]);
 
     // Leaving the page ends the session: the window copy and the microphone go with it.
-    useEffect(() => () => {
-        const id = idRef.current;
-        events.current?.abort();
-        stopMedia();
-        for (const t of markTimers.current.values()) clearTimeout(t);
-        if (id) { void api.liveControl(id, 'end').catch(() => { }); tabSession.clear(); }
-    }, [stopMedia]);
+    useEffect(() => {
+        alive.current = true;
+        return () => {
+            alive.current = false;
+            const id = idRef.current;
+            events.current?.abort();
+            stopMedia();
+            for (const t of markTimers.current.values()) clearTimeout(t);
+            if (id) { void api.liveControl(id, 'end').catch(() => { }); tabSession.clear(); }
+            releaseLock();
+        };
+    }, [releaseLock, stopMedia]);
 
     return { status, phase, problem, session, readAt, linkUp, lines, marks, summary, stream, level, start, pause, resume, end, changeLevel, again, refresh, endElsewhere };
 }
