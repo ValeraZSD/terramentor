@@ -52,7 +52,25 @@ const INBOX_SQL = `
     body TEXT,
     PRIMARY KEY (tbl, row_key)
   ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS sync_counts (
+    row_key TEXT PRIMARY KEY,
+    review_count INTEGER NOT NULL,
+    lapses INTEGER NOT NULL
+  ) WITHOUT ROWID;
 `;
+
+// A card's review_count and lapses as this copy last took them from the
+// master. A schedule line sends how far each moved since (`add`), and the
+// master adds that to its own (syncMaster.js, card schedules): two copies
+// that rated one card apart both count.
+const COUNTERS = ['review_count', 'lapses'];
+const countsOf = (db, k) => cached(db, 'SELECT review_count, lapses FROM sync_counts WHERE row_key = ?').get(k) ?? null;
+function setCounts(db, k, v) {
+    if (!COUNTERS.every(c => Number.isSafeInteger(v?.[c]))) return;
+    cached(db, `INSERT INTO sync_counts (row_key, review_count, lapses) VALUES (?, ?, ?)
+        ON CONFLICT (row_key) DO UPDATE SET review_count = excluded.review_count, lapses = excluded.lapses`).run(k, v.review_count, v.lapses);
+}
+const dropCounts = (db, k) => cached(db, 'DELETE FROM sync_counts WHERE row_key = ?').run(k);
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
 const tableOrder = (t) => WIRE_TABLES.indexOf(t);
@@ -86,6 +104,7 @@ const setKnown = (db, head) => { if (head && Number.isSafeInteger(head.seq)) set
  */
 export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
     if (!syncIsOn(db)) throw new Error('sync is off for this library');
+    ensureRoundTables(db);
     const ctx = wireContext(db);
     db.transaction(() => {
         const put = cached(db,`INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at) VALUES (?, ?, '${NEW_LINE}', NULL, ?)
@@ -101,6 +120,8 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
             WHERE grp = '${NEW_LINE}' AND tbl IN (${WIRE_LIST})`).run();
         cached(db,`DELETE FROM sync_changes WHERE grp NOT IN ('${NEW_LINE}', '${GONE_LINE}') AND tbl IN (${WIRE_LIST})`).run();
         cached(db,`UPDATE sync_changes SET base = NULL WHERE tbl IN (${WIRE_LIST})`).run();
+        // Every card goes whole: its counts as they stand, no step.
+        cached(db, 'DELETE FROM sync_counts').run();
     })();
 }
 
@@ -164,6 +185,8 @@ function collectLines(ctx) {
         } else {
             const cols = groupColumns(l.tbl, l.grp);
             const entry = { wire: { ...head, v: pick(w.v, cols) }, local };
+            const was = l.tbl === 'flashcards' && l.grp === 'schedule' ? countsOf(db, l.row_key) : null;
+            if (was) entry.wire.add = Object.fromEntries(COUNTERS.map(c => [c, (Number(w.v[c]) || 0) - was[c]]));
             (cols.some(c => lateCols.includes(c)) ? late : early).push(entry);
         }
     }
@@ -227,6 +250,7 @@ function takeAnswers(ctx, batch, res, tally, now) {
             if (a.s === 'accepted') {
                 tally.accepted++;
                 if (local && same && !holds) clearLine(db, local);
+                if (wire.t === 'flashcards' && same && wire.v && COUNTERS.every(c => Object.hasOwn(wire.v, c))) setCounts(db, wire.k, wire.v);
                 return;
             }
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
@@ -235,7 +259,9 @@ function takeAnswers(ctx, batch, res, tally, now) {
             const lost = a.s === 'refused' || a.lost;
             // A new row's early part that stood (merged, not lost) still holds its line for the late part.
             if (local && !(holds && !lost)) clearLine(db, local);
-            if (lost && wire.v) {
+            // A schedule that gave way to a later rating is no lost version: its rating is in the history.
+            const ratedApart = a.s === 'merged' && wire.t === 'flashcards' && wire.g === 'schedule';
+            if (lost && wire.v && !ratedApart) {
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
                     detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: wire.v,
@@ -323,6 +349,7 @@ function applyInbox(ctx, now, fault) {
                 throw err;
             }
             if (partial) { e.lateDone = true; return 'partial'; }
+            if (e.tbl === 'flashcards' && COUNTERS.every(c => Object.hasOwn(v, c))) setCounts(db, e.row_key, v);
             setRev(db, e.tbl, e.row_key, e.seq);
             applied++;
             return true;
@@ -341,6 +368,7 @@ function applyInbox(ctx, now, fault) {
             }
             removeHere(db, e.tbl, e.row_key);
             cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
+            if (e.tbl === 'flashcards') dropCounts(db, e.row_key);
             for (const g of guarded) {
                 if (present(db, g.t, g.k)) continue;
                 keepVersion(db, { table: g.t, key: g.k, group: [...g.groups].join(','), device: own, reason: 'gone',

@@ -26,14 +26,17 @@
 //   - a row that arrives under a deleted parent is stored deleted with it (the
 //     mark and time softDelete.js would give it), a row deleted here takes its
 //     live children along, and a row restored here brings back what it took;
-//   - a move that would put a topic under itself is refused (readRow).
+//   - a move that would put a topic under itself is refused (readRow);
+//   - a card's schedule goes by its later rating, its counters add up (see
+//     "card schedules" below).
 //
-// Not here: card schedules and counters and mastery (P3b), files (P4), which
+// Not here: mastery (P3b, next), files (P4), which
 // computer may connect and how often (the site, H1).
 //
 // No database import: the gates and a server both hand in their connection.
 
 import { randomUUID } from 'node:crypto';
+import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, enableSync } from './syncChanges.js';
@@ -437,6 +440,71 @@ const rowExists = (ctx, t, k) => !!(t === 'settings'
 
 const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c)).map(c => [c, v[c]]));
 
+// ---- card schedules (plan 5.5) -----------------------------------------------------------
+//
+// A card's schedule is judged by its rating, not by when the line was sent:
+//   - only the scheduler's own bounds are checked (FSRS7_MODEL_BOUNDS, as
+//     scheduleBounds.js checks a tab's write first). Never the card's history
+//     here: an honest copy that rated offline would fail a check against the
+//     master's "before";
+//   - two copies that rated the same card apart: the schedule whose
+//     last_reviewed is later stands, and both review rows stay. An undo puts
+//     an older last_reviewed back, so an undo that arrives after another
+//     copy's rating removes its review row (its own gravestone line) and
+//     leaves that schedule alone;
+//   - review_count and lapses are added up: the line's `add` says how much
+//     each moved on the sending copy since it last took the card from here.
+//     They are not recounted from the history, which does not explain every
+//     card's counts (an import, a reset).
+// A sent schedule that gave way is no lost version: its rating is in the history.
+
+const COUNTERS = ['review_count', 'lapses'];
+const addOk = (a) => isPlainObject(a) && Object.keys(a).length > 0
+    && Object.entries(a).every(([c, n]) => COUNTERS.includes(c) && Number.isSafeInteger(n) && Math.abs(n) <= 1e6);
+
+/** The first schedule column outside what the scheduler can hold, or null. */
+function outOfBounds(v) {
+    for (const c of ['stability', 'stability_fast', 'last_interval']) {
+        if (typeof v[c] === 'number' && v[c] > FSRS7_MODEL_BOUNDS.sMax) return c;
+    }
+    const d = v.fsrs_difficulty;
+    if (typeof d === 'number' && (d < FSRS7_MODEL_BOUNDS.dMin || d > FSRS7_MODEL_BOUNDS.dMax)) return 'fsrs_difficulty';
+    return null;
+}
+
+const ratedMs = (iso) => (typeof iso === 'string' && readableTime(iso) ? timeMs(iso) : -Infinity);
+
+function judgeSchedule(ctx, device, line, at, rival, head) {
+    const { t, k } = line;
+    const before = encodeByKey(ctx, t, k)?.v ?? {};
+    // The same line sent again (its answer was lost): its counters are in already.
+    const again = !!ctx.prep(`SELECT 1 FROM sync_log WHERE tbl = ? AND row_key = ? AND grp = 'schedule' AND device = ? AND at = ? AND seq > ?`)
+        .get(t, k, device, at, line.base ?? 0);
+    const wins = !again && (!rival || ratedMs(line.v.last_reviewed) > ratedMs(before.last_reviewed));
+    const v = wins ? { ...line.v } : {};
+    if (line.add && !again) {
+        for (const c of COUNTERS) {
+            if (line.add[c] !== undefined) v[c] = Math.max(0, (Number(before[c]) || 0) + line.add[c]);
+        }
+    }
+    if (Object.keys(v).length && !sameValues(before, v, Object.keys(v))) {
+        const r = readRow(ctx, { t, k, v });
+        if (!r.ok) return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
+        try {
+            ctx.db.transaction(() => writeRow(ctx, r))();
+        } catch (e) {
+            if (!isRowFault(e)) throw e;
+            return refusedAnswer(ctx, t, k, 'bad_value', null, `refused by the schema (${e.code})`);
+        }
+        harvest(ctx, device, at);
+    }
+    const after = encodeByKey(ctx, t, k)?.v ?? null;
+    const seq = headOf(ctx, t, k)?.seq ?? head?.seq ?? null;
+    const sent = Object.keys(line.v);
+    if (after && sameValues(after, line.v, sent)) return { s: 'accepted', seq };
+    return { s: 'merged', lost: !wins && !again, seq, row: after };
+}
+
 /**
  * One line, judged and written. Returns its answer; null when it names a row
  * this push may still bring (`final` false), to be tried again.
@@ -454,13 +522,22 @@ function judge(ctx, device, line, now, final) {
     if (line.base != null && !(Number.isSafeInteger(line.base) && line.base >= 0)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a base is a number');
     if (!readableTime(line.at)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'when the edit was made');
     for (const extra of Object.keys(line)) {
-        if (!['t', 'k', 'g', 'base', 'at', 'v'].includes(extra)) return refusedAnswer(ctx, t, k, 'bad_value', null, `unexpected ${extra.slice(0, 64)}`);
+        if (!['t', 'k', 'g', 'base', 'at', 'v', 'add'].includes(extra)) return refusedAnswer(ctx, t, k, 'bad_value', null, `unexpected ${extra.slice(0, 64)}`);
+    }
+    const isSchedule = t === 'flashcards' && g === 'schedule';
+    if (line.add !== undefined && !(isSchedule && addOk(line.add))) {
+        return refusedAnswer(ctx, t, k, 'bad_value', null, 'add carries whole review_count and lapses steps, on a card\'s schedule');
+    }
+    if (t === 'flashcards' && isPlainObject(line.v)) {
+        const off = outOfBounds(line.v);
+        if (off) return refusedAnswer(ctx, t, k, 'bad_value', off, 'outside what the scheduler can hold');
     }
     // An edit dated past this clock happened now, as far as anyone can tell.
     const at = isoOf(Math.min(timeMs(line.at), now));
     const exists = rowExists(ctx, t, k);
     const head = headOf(ctx, t, k);
     const rival = rivalOf(ctx, t, k, g, line.base, device);
+    if (isSchedule && exists && isPlainObject(line.v)) return judgeSchedule(ctx, device, line, at, rival, head);
 
     if (g === GONE_LINE) {
         if (line.v !== undefined) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a gravestone carries no columns');

@@ -308,7 +308,9 @@ export const MOVES = {
         return true;
     },
     undo(c) {
-        const r = c.pick('SELECT id, uuid, card_id FROM review_log ORDER BY uuid');
+        // The app undoes the rating just made, on the copy that made it.
+        const own = c.all('SELECT id, uuid, card_id FROM review_log ORDER BY uuid').filter(r => c.sim.created.get(r.uuid)?.copy === c.name);
+        const r = own.length ? c.sim.rng.pick(own) : null;
         if (!r) return false;
         c.run('DELETE FROM review_log WHERE id = ?', r.id);
         c.run('UPDATE flashcards SET review_count = MAX(0, review_count - 1), state = 0 WHERE id = ?', r.card_id);
@@ -483,6 +485,15 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         for (const [k, v] of want) if (got.get(k) !== v) diffs.push(`${k}: ${columnDiff(v, got.get(k), d.name)}`);
         for (const k of got.keys()) if (!want.has(k)) diffs.push(`${k} only on ${d.name}`);
         if (diffs.length) problems.push(`${d.name} differs from the master in ${diffs.length} rows:\n    ${diffs.slice(0, 4).join('\n    ')}`);
+    }
+    // Every count here comes from a rating (+1 and a review row) or an undo
+    // (-1, the row gone), so on the master a card's review_count is its rows,
+    // however the ratings and undos of two copies crossed. Not after a restored
+    // master: its compare takes each card whole from one copy (plan 5.5).
+    if (!counts.restores) {
+        const off = master.db.prepare(`SELECT f.uuid, f.review_count AS n, (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id) AS rows
+            FROM flashcards f /* with deleted */ WHERE f.review_count <> (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id)`).all();
+        if (off.length) problems.push(`${off.length} cards count other than their reviews on the master: ${off.slice(0, 3).map(o => `${o.uuid} ${o.n} for ${o.rows}`).join(', ')}`);
     }
     const kept = new Set();
     counts.reasons = {};

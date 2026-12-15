@@ -628,6 +628,132 @@ console.log('--- declarations ---');
 }
 
 // ============================================================================
+console.log('--- cards: ratings, undos and counters ---');
+/** A rating of card `C` on `c` now: its review row and its schedule. Returns the review row's uuid. */
+function rateOn(c, C, { rating = 3, stability = 6 } = {}) {
+    return c.stamp(() => {
+        const R = c.sim.rng.uuid();
+        const id = idOf(c, 'flashcards', C);
+        c.run(`INSERT INTO review_log (uuid, card_id, reviewed_at, rating, state_before, elapsed_days, scheduled_days, stability_before, difficulty_before, stability_after, difficulty_after)
+            VALUES (?, ?, ?, ?, 2, 1, 3, 1, 5, ?, 5)`, R, id, c.iso(), rating, stability);
+        c.run(`UPDATE flashcards SET state = 2, stability = ?, fsrs_difficulty = 5, review_count = review_count + 1,
+            lapses = lapses + ?, last_reviewed = ?, next_review = ? WHERE id = ?`,
+        stability, rating === 1 ? 1 : 0, c.iso(), S.isoOf(c.time() + stability * 24 * S.HOUR), id);
+        return R;
+    });
+}
+/** Undo of review row `R` on `c`: the row goes, the schedule goes back to `was`, and an `undo` event is written. */
+function undoOn(c, R, was) {
+    c.stamp(() => {
+        const r = c.one('SELECT id, card_id, rating FROM review_log WHERE uuid = ?', R);
+        c.run('DELETE FROM review_log WHERE id = ?', r.id);
+        c.run(`UPDATE flashcards SET state = ?, stability = ?, fsrs_difficulty = ?, last_reviewed = ?, next_review = ?,
+            review_count = MAX(0, review_count - 1), lapses = MAX(0, lapses - ?) WHERE id = ?`,
+        was.state, was.stability, was.fsrs_difficulty, was.last_reviewed, was.next_review, r.rating === 1 ? 1 : 0, r.card_id);
+        c.run("INSERT INTO schedule_events (uuid, card_id, kind, schedule, review_uuid, created_at) VALUES (?, ?, 'undo', ?, ?, ?)",
+            c.sim.rng.uuid(), r.card_id, JSON.stringify(was), R, c.iso());
+    });
+}
+const cardOn = (c, C) => c.one('SELECT state, stability, fsrs_difficulty, last_reviewed, next_review, review_count, lapses FROM flashcards WHERE uuid = ?', C);
+const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcards f ON f.id = r.card_id WHERE f.uuid = ? ORDER BY r.uuid', C).map(r => r.uuid);
+{
+    // Both rated the same card while apart: the later rating's schedule
+    // stands, both ratings stay, and the counters add up.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); const R2 = rateOn(d2, C, { rating: 3, stability: 6 });
+    w.later(); const R1 = rateOn(d1, C, { rating: 1, stability: 2 });
+    const d1Card = cardOn(d1, C);
+    await w.sync(d2); await w.sync(d1);
+    check('both rated apart: settled', await w.settle(), true);
+    check('...every copy reads the same', w.same(), [0, 0]);
+    const m = cardOn(w.master, C);
+    check('...the later rating\'s schedule stands', [m.stability, m.last_reviewed, m.next_review], [d1Card.stability, d1Card.last_reviewed, d1Card.next_review]);
+    check('...review_count and lapses are added up', [m.review_count, m.lapses], [2, 1]);
+    check('...both ratings stay in the history', reviewsOn(w.master, C), [R1, R2].sort());
+    check('...the earlier rating is not kept as a lost version', [...kept(d1), ...kept(d2)].filter(k => k.tbl === 'flashcards').length, 0);
+    w.close();
+}
+{
+    // The same, the earlier rating arriving last.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d2, C, { stability: 6 });
+    w.later(); rateOn(d1, C, { stability: 9 });
+    await w.sync(d1); await w.sync(d2);
+    await w.settle();
+    const m = cardOn(w.master, C);
+    check('the earlier rating arriving last moves no schedule, its count adds', [m.stability, m.review_count, w.same()], [9, 2, [0, 0]]);
+    w.close();
+}
+{
+    // A late undo: rated on one copy, rated again on the other, then the first
+    // rating undone before its copy heard of the second.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    const was = cardOn(d1, C);
+    w.later(); const R1 = rateOn(d1, C, { stability: 4 });
+    await w.settle();
+    w.later(); const R2 = rateOn(d2, C, { stability: 7 });
+    const d2Card = cardOn(d2, C);
+    await w.sync(d2);
+    w.later(); undoOn(d1, R1, { state: was.state, stability: was.stability, fsrs_difficulty: was.fsrs_difficulty, last_reviewed: was.last_reviewed, next_review: was.next_review });
+    await w.sync(d1);
+    check('a late undo: settled', await w.settle(), true);
+    const m = cardOn(w.master, C);
+    check('...its review row is gone, the other rating stays', reviewsOn(w.master, C), [R2]);
+    check('...the schedule of the other rating stands', [m.stability, m.last_reviewed], [d2Card.stability, d2Card.last_reviewed]);
+    check('...the counter loses the one undone rating', m.review_count, 1);
+    check('...the undo event travels', w.master.all("SELECT review_uuid FROM schedule_events WHERE kind = 'undo'").map(r => r.review_uuid), [R1]);
+    check('...every copy reads the same', w.same(), [0, 0]);
+    w.close();
+}
+{
+    // An undo with no rival puts the schedule back everywhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    const was = cardOn(d1, C);
+    w.later(); const R1 = rateOn(d1, C, { stability: 4 });
+    await w.settle();
+    w.later(); undoOn(d1, R1, { state: was.state, stability: was.stability, fsrs_difficulty: was.fsrs_difficulty, last_reviewed: was.last_reviewed, next_review: was.next_review });
+    await w.settle();
+    const m = cardOn(w.master, C);
+    check('an undo nobody raced: the schedule and count go back on every copy', [m.stability, m.last_reviewed, m.review_count, reviewsOn(d2, C), w.same()],
+        [was.stability, was.last_reviewed, 0, [], [0, 0]]);
+    w.close();
+}
+{
+    // Schedules the scheduler cannot hold are refused; the bounds alone are
+    // checked, never the card's history.
+    const w = world();
+    const [d1] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    const seq = w.master.one("SELECT seq FROM sync_heads WHERE row_key = ?", C).seq;
+    const at = S.isoOf(w.sim.now);
+    const line = (v, extra = {}) => ({ t: 'flashcards', k: C, g: 'schedule', base: seq, at, v, ...extra });
+    const push = (lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCOL, device: d1.device, lines }, { now: w.sim.now }).answers
+        .map(a => [a.s, a.reason ?? null, a.column ?? null]);
+    check('a stability past the model\'s bound is refused', push([line({ stability: 40000 })]), [['refused', 'bad_value', 'stability']]);
+    check('a difficulty outside the model\'s bounds is refused', push([line({ fsrs_difficulty: 0.5 })]), [['refused', 'bad_value', 'fsrs_difficulty']]);
+    check('a rating dated two days past the master\'s clock is refused', push([line({ last_reviewed: S.isoOf(w.sim.now + 48 * S.HOUR) })]),
+        [['refused', 'too_far_ahead', 'last_reviewed']]);
+    check('a stability far above anything in the history stands (bounds only)', push([line({ state: 2, stability: 900, last_reviewed: at })]), [['accepted', null, null]]);
+    check('counters added: a non-integer is refused', push([line({ review_count: 1 }, { add: { review_count: 0.5 } })]), [['refused', 'bad_value', null]]);
+    check('counters added: an unknown counter is refused', push([line({ review_count: 1 }, { add: { stability: 1 } })]), [['refused', 'bad_value', null]]);
+    check('counters added: never below zero', (push([line({ review_count: 0 }, { add: { review_count: -5 } })]),
+    cardOn(w.master, C).review_count), 0);
+    w.close();
+}
+
 console.log('--- the simulator, a short seeded run ---');
 {
     const seeds = Number(process.env.SYNC_SIM_SEEDS || 16), steps = 250;
