@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import db, { NOW_ISO } from './database.js';
 import { CONTENT_TABLES } from './syncTables.js';
+import { recordChildLines } from './syncChanges.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { clearProjectSetting } from './projectSettings.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
@@ -155,6 +156,9 @@ export function releaseUuid(table, uuid) {
     const fresh = randomUUID();
     db.transaction(() => {
         prep(`UPDATE ${table} SET uuid = ? WHERE id = ?`).run(fresh, row.id);
+        // With sync on, every row that points at this one now points at a new
+        // name: each gets its line (the row's own lines come from its trigger).
+        recordChildLines(db, table, row.id);
         for (const t of CONTENT_TABLES) {
             prep(`UPDATE ${t} SET deleted_by = ? WHERE deleted_by = ? AND deleted_at IS NOT NULL`).run(`${table}:${fresh}`, `${table}:${uuid}`);
         }

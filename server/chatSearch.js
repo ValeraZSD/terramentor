@@ -166,7 +166,10 @@ function foldChar(c) {
     // Only a Latin letter loses its marks: Russian й is not и.
     return (/^\p{Script=Latin}/u.test(d) ? d.replace(/\p{M}+/gu, '') : c).toLowerCase();
 }
-const fold = (s) => Array.from(s, foldChar).join('');
+// Plain ASCII has no marks and no ё, so folding it is lowering it; that is most
+// words, and folding char by char was most of a search's time (the snippets).
+const ASCII_ONLY = /^[\0-\x7f]*$/;
+const fold = (s) => (ASCII_ONLY.test(s) ? s.toLowerCase() : Array.from(s, foldChar).join(''));
 const WORD_RE = /[\p{L}\p{N}\p{M}]+/gu;
 const wordsOf = (s) => fold(s).match(WORD_RE) || [];
 
@@ -306,9 +309,10 @@ export function listConversations() {
 export function snippetOf(content, terms, { words: span = SNIPPET_WORDS, lead = SNIPPET_LEAD, chars = SNIPPET_CHARS, answers = wordAnswers } = {}) {
     const text = searchableText(content);
     const parts = terms.flatMap(wordsOf);
-    const words = [...text.matchAll(WORD_RE)].map(m => ({
-        start: m.index, end: m.index + m[0].length, hit: parts.some(p => answers(fold(m[0]), p)),
-    }));
+    const words = [...text.matchAll(WORD_RE)].map(m => {
+        const folded = fold(m[0]);
+        return { start: m.index, end: m.index + m[0].length, hit: parts.some(p => answers(folded, p)) };
+    });
     if (!words.length) return { snippet: text.slice(0, chars), ranges: [] };
     const first = Math.max(0, words.findIndex(w => w.hit));
     let from = Math.max(0, first - lead);
