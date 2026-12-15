@@ -35,7 +35,8 @@
 //   * a start (the migrations) leaves no lines, puts back a missing trigger and
 //     marks its table for a compare, and a migration's DROP COLUMN still runs;
 //   * an older build (a plain connection, no app code) still records;
-//   * turning sync off removes every sync table and trigger.
+//   * turning sync off removes every sync table and trigger, and folds every
+//     device's study time into this library's own rows, index restored.
 //
 // No model calls, no network. Scratch database and vault, set IN-PROCESS
 // before anything is imported.
@@ -544,9 +545,27 @@ const boot = (file) => spawnSync(process.execPath, [fileURLToPath(import.meta.ur
 
 // ============================================================================
 console.log('--- turning sync off ---');
+// Time from this device and another for one topic, hour and activity, and
+// time from this device alone for another activity.
+const offNode = makeRow('nodes');
+const addTime = db.prepare("INSERT INTO study_time (node_id, hour, activity, active_ms, device) VALUES (?, '2026-12-02T09', ?, ?, ?)");
+addTime.run(offNode, 'cards', 40_000, sync.deviceId(db));
+addTime.run(offNode, 'cards', 2_000, 'other-device');
+addTime.run(offNode, 'reading', 7_000, sync.deviceId(db));
+const timeTotal = () => db.prepare('SELECT SUM(active_ms) FROM study_time').pluck().get();
+const totalBefore = timeTotal();
 sync.disableSync(db);
 check('turning sync off removes every sync table and trigger', syncObjects(db), []);
 check('...and sync is off', sync.syncIsOn(db), false);
+check("...its study time is this library's own again, none of it lost",
+    [db.prepare("SELECT COUNT(*) FROM study_time WHERE device <> 'local'").pluck().get(), timeTotal()], [0, totalBefore]);
+check('...one row per topic, hour and activity, the devices added together',
+    db.prepare('SELECT activity, active_ms FROM study_time WHERE node_id = ? ORDER BY activity').all(offNode),
+    [{ activity: 'cards', active_ms: 42_000 }, { activity: 'reading', active_ms: 7_000 }]);
+check('...each with a name',
+    db.prepare('SELECT COUNT(*) FROM study_time WHERE uuid IS NULL').pluck().get(), 0);
+check('...and the one-device index is back',
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_study_time_one_device'").get(), true);
 check('...and the schema the next start compares with is the one it left', stampedFingerprint(), schemaFingerprint(db));
 makeRow('flashcards');
 check('...writes after it make none', syncObjects(db), []);

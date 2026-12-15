@@ -293,11 +293,25 @@ export function enableSync(db) {
     return device;
 }
 
-/** Turn it off: every sync trigger and table goes; the rows and their names stay. */
+/**
+ * Turn it off: every sync trigger and table goes; the rows and their names
+ * stay. Study time is this library's own again: each topic, hour and activity
+ * becomes one 'local' row holding every device's time, so the one-device index
+ * (and an older build's upsert, which names it) is back.
+ */
 export function disableSync(db) {
     db.transaction(() => {
         for (const name of ourTriggers(db)) db.exec(`DROP TRIGGER IF EXISTS "${name}"`);
         for (const t of SYNC_TABLE_NAMES) db.exec(`DROP TABLE IF EXISTS ${t}`);
+        db.prepare(`INSERT INTO study_time (node_id, hour, activity, active_ms, device)
+            SELECT node_id, hour, activity, SUM(active_ms), ? FROM study_time WHERE device <> ?
+            GROUP BY node_id, hour, activity
+            ON CONFLICT (node_id, hour, activity, device) DO UPDATE SET active_ms = active_ms + excluded.active_ms`)
+            .run(LOCAL_DEVICE, LOCAL_DEVICE);
+        db.prepare('DELETE FROM study_time WHERE device <> ?').run(LOCAL_DEVICE);
+        const before = schemaFingerprint(db);
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_study_time_one_device ON study_time(node_id, hour, activity)');
+        db.prepare("UPDATE settings SET value = ? WHERE key = 'schema_fingerprint' AND value = ?").run(schemaFingerprint(db), before);
     })();
 }
 
