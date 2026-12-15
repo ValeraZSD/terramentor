@@ -372,6 +372,19 @@ try {
         check('another topic never shows the last one\'s text while it is read', seen.filter(s => s.id === 2).every(s => s.text?.description !== 'Waves carry energy.'), JSON.stringify(seen.filter(s => s.id === 2)));
         await settle();
 
+        // Rewritten on the server while closed: an editor opened on the kept
+        // copy would lose a draft typed there when the fresh text arrived.
+        server[1] = { description: 'Waves carry energy and momentum.', notes: 'mine' };
+        const from = seen.length;
+        view.render(1, true);
+        await settle();
+        const reopened = seen.slice(from).filter(s => s.id === 1);
+        check('a topic opened again shows nothing until its fresh read answers, never the older kept copy',
+            reopened.every(s => s.text === null || s.text.description === 'Waves carry energy and momentum.') && last().text?.description === 'Waves carry energy and momentum.',
+            JSON.stringify(reopened));
+        view.render(2, true);
+        await settle();
+
         // Something else rewrote the open topic, then the outline was read again.
         server[2] = { description: 'Light bends at a boundary.', notes: '' };
         const before = reads;
@@ -387,14 +400,14 @@ try {
 
         view.render(1, true);
         await settle();
-        check('a topic read before shows its kept text while the server cannot be reached', last().text?.description === 'Waves carry energy.' && !last().error, JSON.stringify(last()));
+        check('a topic read before shows its kept text while the server cannot be reached', last().text?.description === 'Waves carry energy and momentum.' && !last().error, JSON.stringify(last()));
 
         probe.rememberNodeText(1, { notes: 'mine, longer' });
         view.render(2, true);
         await settle();
         view.render(1, true);
-        check('a save updates the kept copy shown at once', seen.filter(s => s.id === 1).at(-1).text?.notes === 'mine, longer', JSON.stringify(seen.at(-1)));
         await settle();
+        check('a save updates the kept copy shown while the server cannot be reached', last().text?.notes === 'mine, longer', JSON.stringify(last()));
 
         // A slow read reaches the server, then a save overtakes it.
         reachable = true;

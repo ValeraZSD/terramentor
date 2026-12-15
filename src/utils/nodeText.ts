@@ -3,9 +3,9 @@
 // The course outline carries no topic's Overview, Material or notes: they were
 // most of a written course's payload, and it is sent again after every move,
 // save and creation step. The topic panel reads a topic's text here instead.
-// What was read is kept for the session, so a topic opened before shows its
-// text at once, also while the computer cannot be reached, and a save updates
-// the kept copy.
+// What was read is kept for the session, so a topic opened before still shows
+// its text while the computer cannot be reached, and a save updates the kept
+// copy.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
@@ -78,15 +78,17 @@ export type NodeTextState = {
 
 /**
  * The text of the topic `id`, read each time a topic is opened, and again when
- * the outline is read again (outlineReread). A kept copy
- * shows at once and the fresh one replaces it; with no copy kept nothing is
- * shown until the server answers, so an editor never opens empty over text
- * that is there. A topic the outline says has no text (`hasText` false) shows
- * as empty when its read fails: there is nothing on the server to lose.
+ * the outline is read again (outlineReread). Nothing shows until this open's
+ * read answers, so an editor never opens on text the server has since
+ * replaced (a draft typed there would be reset when the fresh text arrived),
+ * nor empty over text that is there. When the read fails the kept copy shows;
+ * a topic the outline says has no text (`hasText` false) shows as empty:
+ * there is nothing on the server to lose. A re-read keeps what is on screen
+ * until it answers.
  */
 export function useNodeText(id: number | null, hasText: boolean | undefined): NodeTextState {
     const [state, setState] = useState<{ id: number | null; text: NodeText | null; error: unknown; loading: boolean }>(
-        () => ({ id, text: id == null ? null : kept.get(id) ?? null, error: null, loading: id != null }),
+        () => ({ id, text: null, error: null, loading: id != null }),
     );
     const hasTextRef = useRef(hasText);
     hasTextRef.current = hasText;
@@ -94,7 +96,7 @@ export function useNodeText(id: number | null, hasText: boolean | undefined): No
 
     const load = useCallback(async (nodeId: number) => {
         const seq = ++asked.current;
-        setState(s => ({ id: nodeId, text: s.id === nodeId ? s.text : kept.get(nodeId) ?? null, error: null, loading: true }));
+        setState(s => ({ id: nodeId, text: s.id === nodeId ? s.text : null, error: null, loading: true }));
         try {
             const text = await readNodeText(nodeId);
             if (seq === asked.current) setState({ id: nodeId, text, error: null, loading: false });
@@ -116,6 +118,6 @@ export function useNodeText(id: number | null, hasText: boolean | undefined): No
     const reload = useCallback(async () => { if (id != null) await load(id); }, [id, load]);
     // Until the effect above has run for a new id, the last topic's text must
     // not show under the new one's title.
-    if (state.id !== id) return { text: id == null ? null : kept.get(id) ?? null, error: null, loading: id != null, reload };
+    if (state.id !== id) return { text: null, error: null, loading: id != null, reload };
     return { text: state.text, error: state.error, loading: state.loading, reload };
 }
