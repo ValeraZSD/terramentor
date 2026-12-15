@@ -1222,7 +1222,7 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
 - **Where it connects.** One WebSocket from the server (never the browser) to
   `wss://generativelanguage.googleapis.com`, opened when you start a session and closed when you
   pause or end it, when nothing in the window has changed and nothing has been heard for 10
-  minutes (a pause), when no page has had the session open for 30 seconds (an end), or when
+  minutes or nothing has been heard for 30 minutes (a pause), when no page has had the session open for 30 seconds (an end), or when
   the Labs switch is turned off (an end, within 5 seconds). It goes through `safeWebSocket` in
   `server/netSafety.js`: the host is vetted and its address pinned like every other outbound
   request. A long session reconnects to the same host when Google asks it to; a paused one
@@ -1233,12 +1233,18 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   an answer to the page.
 - **What it sends.** Your microphone, as 16 kHz audio, while a session is live; pictures of the
   window or tab you picked, which the page sends only when something in it changed, up to
-  1600 px on the long side, and the server passes on at most one a second (it refuses one
-  over 8192 px on a side); when the teacher asks to look closer, an enlarged crop of the newest
-  picture, followed by that picture again; the help level you chose and the teacher's own notes
+  1600 px on the long side, and the server passes on at most one changed picture a second (it
+  refuses one over 4096 px on a side, or one whose size it cannot read); when the teacher asks
+  to look closer, an enlarged crop of the newest picture at once, followed by that picture
+  again; after a pause, the window as it is then; the help level you chose and the teacher's own notes
   from this session. The app refuses a whole-screen share before anything is sent. When you
   press the browser's own "Stop sharing", the page asks the server to pause the session.
   Nothing from your library is sent.
+- **What the teacher is told to keep.** Its own notes go back into its standing instructions
+  for the rest of the session (up to 40), so they outlive its capped memory. A note is written by
+  the model and can echo text that was on the shared window, so a window built to steer the
+  teacher can leave notes that keep steering it until the session ends. The notes are shown to
+  you as they are written and are gone when the session ends.
 - **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
   said and the notes live in memory and are gone when the session ends. The activity log
   records one line per session as numbers only (minutes, marks, turns, and why it ended).

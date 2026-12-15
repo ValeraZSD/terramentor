@@ -8,8 +8,8 @@ const CLOSE_UP_EDGE = 1024;
 const MAX_SCALE = 4;
 /** The widest or tallest frame taken. The page sends at most 1600 px; a few
  *  hundred bytes of JPEG can claim 65535 x 65535, which would take gigabytes
- *  to decode for a closer look. */
-export const MAX_FRAME_EDGE = 8192;
+ *  to decode for a closer look (4096 x 4096 decodes to 64 MB). */
+export const MAX_FRAME_EDGE = 4096;
 
 /** Start-of-frame markers (baseline, progressive, lossless, arithmetic); C4, C8 and CC are other segments. */
 const SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);

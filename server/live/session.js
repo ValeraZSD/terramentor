@@ -2,7 +2,8 @@
 // the other, and what the app itself observes in between.
 //
 // The page sends the microphone and frames of one shared window; the session
-// passes them to the engine (at most one frame a second) and passes the
+// passes them to the engine (at most one changed frame a second; a close-up
+// the teacher asks for, and the window as it is on a resume, go at once) and passes the
 // engine's voice, words and marks back to every page watching. What the app
 // owns here, whatever engine runs:
 //   - help is counted from what the app saw happen (a mark drawn on a page
@@ -11,18 +12,20 @@
 //   - live time is counted here, while the engine link is up, so a meter can
 //     trust it;
 //   - nothing runs on the learner's key unattended: a session whose page has
-//     been gone past `orphanMs` ends, and one with no change on screen and
-//     nothing heard for `idleMs` pauses (a paused engine holds no socket);
+//     been gone past `orphanMs` ends, one with no change on screen and
+//     nothing heard for `idleMs` pauses, and so does one with nothing heard
+//     for `unheardMs` however much the window moves (a playing video, a
+//     clock); a paused engine holds no socket;
 //   - the teacher's notes are kept in its standing instructions, so they
 //     outlive the engine's capped context window.
 //
-// `tick()` runs those two checks; the route calls it every few seconds.
+// `tick()` runs those checks; the route calls it every few seconds.
 
 import { randomBytes } from 'node:crypto';
 import { LIVE_TOOLS, describeMark, readToolCall } from './tools.js';
 import { proactiveVideoFor, teacherInstructions } from './instructions.js';
 
-/** At most one frame a second reaches the engine (its documented limit). */
+/** At most one changed frame a second reaches the engine (its documented rate for video). */
 const FRAME_GAP_MS = 1000;
 const MAX_NOTES = 40;
 
@@ -45,11 +48,12 @@ const MAX_NOTES = 40;
  *   now?: () => number,
  *   orphanMs?: number,
  *   idleMs?: number,
+ *   unheardMs?: number,
  *   onUsage?: (usage: Record<string, unknown>) => void,
  *   onEnd?: (summary: Record<string, unknown>) => void,
  * }} opts
  */
-export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, onUsage, onEnd }) {
+export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, unheardMs = 1_800_000, onUsage, onEnd }) {
     const id = randomBytes(12).toString('hex');
     let level = helpLevel;
     /** @type {'connecting' | 'live' | 'paused' | 'ended'} */
@@ -59,6 +63,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     const pages = new Set();
     let pageGoneSince = now();
     let lastActivity = now();
+    let lastHeard = now();
     let lastFrameSent = -Infinity;
     /** @type {Buffer | null} */
     let lastFrame = null;
@@ -98,7 +103,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         for (const write of pages) { try { write(e); } catch { /* a page that went away is detached by its route */ } }
     };
     const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
-    const snapshot = () => ({ id, state, why, helpLevel: level, liveMs: liveNow(), help: { ...help }, notes: [...notes] });
+    // `link`: whether the engine link is up now, so a state sent during a reconnect does not read as linked.
+    const snapshot = () => ({ id, state, why, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes] });
     const sayState = () => send({ type: 'state', ...snapshot() });
     const instructions = () => teacherInstructions({ level, notes });
 
@@ -165,6 +171,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 return send({ type: 'said', text: e.text });
             case 'heard':
                 lastActivity = now();
+                lastHeard = now();
                 return send({ type: 'heard', text: e.text });
             case 'tool':
                 onTool(e).catch((err) => console.error('[live] tool failed:', err?.message || err));
@@ -183,11 +190,12 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     function pause(reason = 'learner') {
         if (state !== 'live') return;
         stopFrameTimer();
+        // Paused before the engine is told, so the link it takes down is not reported as a reconnect.
+        state = 'paused';
+        why = reason;
         engine.pause();
         // A turn cut off by the pause never completes; the next reply is a turn of its own.
         speaking = false;
-        state = 'paused';
-        why = reason;
         sayState();
     }
 
@@ -210,7 +218,13 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         async start() {
             engine = startEngine(onEvent);
             await engine.start({ instructions: instructions(), tools: LIVE_TOOLS, proactiveVideo: proactiveVideoFor(level) });
-            if (state === 'connecting') { state = 'live'; lastActivity = now(); sayState(); }
+            if (state === 'connecting') {
+                state = 'live';
+                lastActivity = lastHeard = now();
+                // The page attaches once the start is answered: a slow connect is not time it was gone.
+                if (!pages.size) pageGoneSince = now();
+                sayState();
+            }
         },
         state: snapshot,
         /** A page starts watching; returns the call that stops it. @param {PageWriter} write */
@@ -255,7 +269,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             engine.resume();
             state = 'live';
             why = '';
-            lastActivity = now();
+            lastActivity = lastHeard = now();
             // The window may have changed while paused and then gone still: the teacher sees it as it is now.
             if (lastFrame) sendFrame(lastFrame);
             sayState();
@@ -264,7 +278,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         tick() {
             if (state === 'ended') return;
             if (!pages.size && now() - pageGoneSince > orphanMs) return end('page-gone');
-            if (state === 'live' && now() - lastActivity > idleMs) pause('idle');
+            if (state === 'live' && now() - lastActivity > idleMs) return pause('idle');
+            if (state === 'live' && now() - lastHeard > unheardMs) pause('unheard');
         },
     };
 }

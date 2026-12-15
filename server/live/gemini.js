@@ -354,8 +354,9 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             if (wanted !== 'paused') return;
             wanted = 'open';
             attempts = 0;
-            // A handle lasts two hours: after a longer pause a new session starts, with the notes in its instructions.
-            if (now() - pausedAt > HANDLE_TTL_MS) handle = '';
+            // A handle lasts two hours: after a longer pause a new session starts, with the notes in its
+            // instructions, and answers to the old session's calls would name calls it never made.
+            if (now() - pausedAt > HANDLE_TTL_MS) { handle = ''; heldAnswers = []; }
             connect();
         },
         close() {

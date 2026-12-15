@@ -60,8 +60,6 @@ function tickLive() {
     else current.tick();
 }
 
-/** Tests run the checks without waiting for the timer. */
-export const tickLiveForTest = tickLive;
 
 /** @param {import('express').Response} res @param {number} status @param {string} reason @param {string} key */
 const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(key), reason });
@@ -149,7 +147,9 @@ app.post('/api/live/sessions/:id/frame', theSession, rawFrame, (req, res) => {
     const isJpeg = Buffer.isBuffer(body) && body.length > 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
     if (!isJpeg) return res.status(400).json(apiError('expected a JPEG picture'));
     const size = jpegSize(body);
-    if (size && (size.width > MAX_FRAME_EDGE || size.height > MAX_FRAME_EDGE)) return res.status(400).json(apiError(`a frame is at most ${MAX_FRAME_EDGE} px on a side`));
+    // A picture whose size cannot be read is not a picture the page made.
+    if (!size) return res.status(400).json(apiError('expected a whole JPEG picture'));
+    if (size.width > MAX_FRAME_EDGE || size.height > MAX_FRAME_EDGE) return res.status(400).json(apiError(`a frame is at most ${MAX_FRAME_EDGE} px on a side`));
     /** @type {any} */ (req).liveSession.frame(body);
     res.status(204).end();
 });
