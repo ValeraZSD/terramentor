@@ -30,9 +30,10 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-    GONE_LINE, LOCAL_DEVICE, NEW_LINE, SYNC_TABLES, TRAVELLING_TABLES, changeGroupOf, deriveMissingUuids,
+    GONE_LINE, LOCAL_DEVICE, LOOSE_POINTERS, NEW_LINE, SYNC_TABLES, TRAVELLING_TABLES, changeGroupOf, deriveMissingUuids,
 } from './syncTables.js';
 import { SETTING_FAMILIES, SETTING_SCOPES } from './settingsSchema.js';
+import { schemaFingerprint } from './schemaGuard.js';
 
 /** The change list. */
 export const CHANGES_TABLE = 'sync_changes';
@@ -282,7 +283,11 @@ export function enableSync(db) {
         setMeta(db, 'enabled_at', nowIso());
         db.prepare('UPDATE study_time SET device = ?, uuid = NULL WHERE device = ?').run(device, LOCAL_DEVICE);
         deriveMissingUuids(db, 'study_time');
+        // The index is part of the schema the next start compares with what the
+        // last one left (schemaGuard.js); restamped, dropping it takes no copy.
+        const before = schemaFingerprint(db);
         db.exec('DROP INDEX IF EXISTS idx_study_time_one_device');
+        db.prepare("UPDATE settings SET value = ? WHERE key = 'schema_fingerprint' AND value = ?").run(schemaFingerprint(db), before);
         restoreChangeTriggers(db);
     })();
     return device;
@@ -300,19 +305,20 @@ export function disableSync(db) {
  * Run `fn` in one write transaction with recording off: for rows a sync
  * writes, which are not edits. With one writer connection nothing else writes
  * inside it, so no real edit hides behind the flag. The flag goes with the
- * transaction, also when `fn` throws.
+ * transaction, also when `fn` throws; a call inside another leaves it to the
+ * outer one.
  * @template T
  * @param {() => T} fn
  * @returns {T}
  */
 export function quietly(db, fn) {
     return db.transaction(() => {
-        const on = syncIsOn(db);
-        if (on) db.prepare('INSERT INTO sync_quiet (one) VALUES (1) ON CONFLICT DO NOTHING').run();
+        const set = syncIsOn(db)
+            && db.prepare('INSERT INTO sync_quiet (one) VALUES (1) ON CONFLICT DO NOTHING').run().changes === 1;
         try {
             return fn();
         } finally {
-            if (on) db.prepare('DELETE FROM sync_quiet').run();
+            if (set) db.prepare('DELETE FROM sync_quiet').run();
         }
     })();
 }
@@ -320,23 +326,31 @@ export function quietly(db, fn) {
 /**
  * A line for every row that points at `table` row `id`, in the group of the
  * column that points: after the row took a new uuid, each of them points at a
- * new name. Pointers are the foreign keys and the plain id columns a derived
- * name reads (syncTables.js `derive.parents`). Returns the lines written.
+ * new name. Pointers are the foreign keys, the plain id columns a derived
+ * name reads (syncTables.js `derive.parents`) and the declared loose ones
+ * (`LOOSE_POINTERS`). Returns the lines written.
  */
 export function recordChildLines(db, table, id) {
     if (!syncIsOn(db) || db.prepare('SELECT 1 FROM sync_quiet').get()) return 0;
-    const edges = new Set();
+    // `child.column` → the SQL that keeps only rows whose pointer means `table`.
+    const edges = new Map();
     for (const child of TRAVELLING_TABLES) {
         if (child === 'settings') continue;
         for (const fk of db.prepare(`PRAGMA foreign_key_list("${plain(child)}")`).all()) {
-            if (fk.table === table && (!fk.to || fk.to === 'id')) edges.add(`${child}.${fk.from}`);
+            if (fk.table === table && (!fk.to || fk.to === 'id')) edges.set(`${child}.${fk.from}`, '');
         }
         for (const [col, parent] of SYNC_TABLES[child].derive?.parents || []) {
-            if (parent === table) edges.add(`${child}.${col}`);
+            if (parent === table) edges.set(`${child}.${col}`, '');
+        }
+        for (const [col, to] of Object.entries(LOOSE_POINTERS[child] || {})) {
+            if (to === table) edges.set(`${child}.${col}`, '');
+            if (typeof to === 'string') continue;
+            const kinds = Object.keys(to.tables).filter(k => to.tables[k] === table).map(k => `'${plain(k)}'`);
+            if (kinds.length) edges.set(`${child}.${col}`, ` AND c.${plain(to.by)} IN (${kinds.join(', ')})`);
         }
     }
     let written = 0;
-    for (const edge of edges) {
+    for (const [edge, only] of edges) {
         const [child, col] = edge.split('.');
         const group = changeGroupOf(child, col);
         if (!group) continue;
@@ -344,7 +358,7 @@ export function recordChildLines(db, table, id) {
         written += db.prepare(`INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
             SELECT '${C}', c.uuid, '${G}', (SELECT rev FROM sync_rows r WHERE r.tbl = '${C}' AND r.row_key = c.uuid), ${NOW}
             FROM ${C} c
-            WHERE c.${K} = ? AND c.uuid IS NOT NULL AND ${noNewLine(C, 'c.uuid')}
+            WHERE c.${K} = ? AND c.uuid IS NOT NULL AND ${noNewLine(C, 'c.uuid')}${only}
             ON CONFLICT (tbl, row_key, grp) DO UPDATE SET changed_at = excluded.changed_at`).run(id).changes;
     }
     return written;

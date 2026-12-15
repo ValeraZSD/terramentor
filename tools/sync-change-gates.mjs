@@ -23,9 +23,13 @@
 //   * a line keeps the base it began with and the time of the latest edit;
 //   * settings: library rows record, device rows never do;
 //   * a uuid handed over (softDelete.js releaseUuid) leaves a gravestone, a
-//     new line and a line for every row that points at the renamed one;
-//   * writes applied under the flag row leave no lines, and the flag is gone
-//     after, also when the work throws;
+//     new line and a line for every row that points at the renamed one,
+//     also through a pointer with no foreign key behind it;
+//   * no server code REPLACEs a travelling row (that delete fires no trigger);
+//   * writes applied under the flag row leave no lines, also after a nested
+//     call, and the flag is gone after, also when the work throws;
+//   * turning sync on or off leaves the schema stamp a start compares with
+//     matching, so the next start takes no copy;
 //   * study time: turning sync on gives this library's time a device id and
 //     new names, drops the one-device index, and new time carries the device;
 //   * a start (the migrations) leaves no lines, puts back a missing trigger and
@@ -36,13 +40,14 @@
 // No model calls, no network. Scratch database and vault, set IN-PROCESS
 // before anything is imported.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const B = new URL('../server/', import.meta.url).href;
+const SERVER_DIR = fileURLToPath(B);
 
 // Open a library in its own process: the migrations run when database.js is
 // first imported, so that is the only honest way to exercise them.
@@ -60,8 +65,10 @@ process.env.VAULT_ROOT = join(scratch, 'vault');
 
 const { default: db } = await import(B + 'database.js');
 const {
-    SYNC_TABLES, TRAVELLING_TABLES, CHANGE_GROUPS, UNRECORDED_COLUMNS, LOCAL_DEVICE, changeGroupOf,
+    SYNC_TABLES, TRAVELLING_TABLES, CHANGE_GROUPS, UNRECORDED_COLUMNS, LOOSE_POINTERS, LOCAL_DEVICE, changeGroupOf,
 } = await import(B + 'syncTables.js');
+const { schemaFingerprint } = await import(B + 'schemaGuard.js');
+const stampedFingerprint = () => db.prepare("SELECT value FROM settings WHERE key = 'schema_fingerprint'").pluck().get();
 const sync = await import(B + 'syncChanges.js');
 const { settingScope } = await import(B + 'settingsSchema.js');
 const { softDelete, releaseUuid } = await import(B + 'softDelete.js');
@@ -105,6 +112,37 @@ check('a column sits in one group at most',
         const all = Object.values(groups).flat();
         return all.filter((c, i) => all.indexOf(c) !== i || (UNRECORDED_COLUMNS[t] || []).includes(c)).map(c => `${t}.${c}`);
     }), []);
+// A column that holds another row's id with no foreign key behind it is
+// invisible to the schema; a handed-over uuid must still reach its rows.
+check('every integer `_id` column with no foreign key is a derived name\'s parent or a declared pointer',
+    TRAVELLING_TABLES.flatMap(t => columnsOf(db, t)
+        .filter(c => !c.pk && /_id$/.test(c.name) && /INT/i.test(c.type))
+        .filter(c => !fksOf(db, t).some(f => f.from === c.name))
+        .filter(c => !(SYNC_TABLES[t].derive?.parents || []).some(([col]) => col === c.name))
+        .filter(c => !LOOSE_POINTERS[t]?.[c.name])
+        .map(c => `${t}.${c.name}`)), []);
+check('every declared pointer exists and names travelling tables',
+    Object.entries(LOOSE_POINTERS).flatMap(([t, cols]) => Object.entries(cols).flatMap(([c, to]) => {
+        const targets = typeof to === 'string' ? [to] : Object.values(to.tables);
+        const kindCol = typeof to === 'string' ? null : to.by;
+        return [!columnsOf(db, t).some(x => x.name === c), kindCol && !columnsOf(db, t).some(x => x.name === kindCol),
+            ...targets.map(x => !TRAVELLING_TABLES.includes(x))].some(Boolean) ? [`${t}.${c}`] : [];
+    })), []);
+// A REPLACE deletes the old row without firing its delete triggers (recursive
+// triggers are off), so the row would go with no gravestone.
+{
+    const tables = new Set(TRAVELLING_TABLES);
+    const hits = [];
+    for (const f of readdirSync(SERVER_DIR, { recursive: true }).filter(f => /\.(js|mjs)$/.test(f))) {
+        const src = readFileSync(join(SERVER_DIR, f), 'utf8');
+        for (const m of src.matchAll(/\b(?:INSERT\s+OR\s+REPLACE|REPLACE)\s+INTO\s+"?(\w+)/gi)) {
+            if (tables.has(m[1])) hits.push(`${f}: ${m[0]}`);
+        }
+    }
+    check('no server code REPLACEs a row in a travelling table', hits, []);
+    check('no travelling table resolves a conflict by REPLACE',
+        TRAVELLING_TABLES.filter(t => /ON\s+CONFLICT\s+REPLACE/i.test(db.prepare("SELECT group_concat(sql, ' ') FROM sqlite_master WHERE tbl_name = ?").pluck().get(t) || '')), []);
+}
 
 // ============================================================================
 console.log('--- sync off: no list, no trigger ---');
@@ -215,6 +253,9 @@ console.log('--- turning sync on ---');
 const device = sync.enableSync(db);
 check('turning sync on gives this library a device id', V4.test(device), true);
 check('...the same one when asked again', [sync.deviceId(db), sync.enableSync(db)], [device, device]);
+// The index it drops is part of the schema a start compares; restamped, the
+// next start sees no schema change and takes no copy of the library.
+check('...and the schema the next start compares with is the one it left', stampedFingerprint(), schemaFingerprint(db));
 check('sync is on', sync.syncIsOn(db), true);
 check('the list starts empty', lines(), []);
 const triggers = sync.changeTriggers(db);
@@ -380,6 +421,35 @@ console.log('--- a uuid handed over ---');
     check('...(the gate found rows that point at it)', pointing.length >= 3, true);
     check('...and the list is well formed', malformed(), []);
 }
+// Named here column by column, not read from the declaration: the schema has
+// no foreign key behind these, so only a list kept by hand finds them.
+{
+    const uuidOf = (t, id) => db.prepare(`SELECT uuid FROM "${t}" WHERE rowid = ?`).pluck().get(id);
+    const p = makeRow('projects');
+    const n = makeRow('nodes', { project_id: p });
+    const card = makeRow('flashcards', { node_id: n });
+    const other = makeRow('flashcards', { node_id: n });
+    const reclaimed = makeRow('review_log', { card_id: other, reclaimed_from: card });
+    const topicEdit = makeRow('assistant_edits', { kind: 'topic', target_id: n });
+    const linkEdit = makeRow('assistant_edits', { kind: 'link', target_id: n });
+    const courseEdit = makeRow('assistant_edits', { kind: 'project', target_id: n });
+    // A uuid is handed over only when its course is gone too.
+    softDelete('projects', p);
+    check('(the card and its topic went with the course)',
+        [!!db.prepare('SELECT deleted_at FROM flashcards WHERE id = ?').pluck().get(card), !!db.prepare('SELECT deleted_at FROM nodes WHERE id = ?').pluck().get(n)], [true, true]);
+    clear();
+    releaseUuid('flashcards', uuidOf('flashcards', card));
+    check('a card handed over: the review reclaimed from it has a line',
+        lines().includes(`review_log|${uuidOf('review_log', reclaimed)}|${changeGroupOf('review_log', 'reclaimed_from')}`), true);
+    clear();
+    releaseUuid('nodes', uuidOf('nodes', n));
+    const got = lines();
+    check("a topic handed over: the assistant's edits to it have lines",
+        [got.includes(`assistant_edits|${uuidOf('assistant_edits', topicEdit)}|row`), got.includes(`assistant_edits|${uuidOf('assistant_edits', linkEdit)}|row`)], [true, true]);
+    check('...but not an edit to a course with the same number',
+        got.includes(`assistant_edits|${uuidOf('assistant_edits', courseEdit)}|row`), false);
+    check('...and the list is well formed', malformed(), []);
+}
 
 // ============================================================================
 console.log('--- the flag row: applied changes are not edits ---');
@@ -401,6 +471,13 @@ console.log('--- the flag row: applied changes are not edits ---');
     const q = makeRow('projects');
     check('...and the next edit records again', lines().filter(l => l.startsWith('projects|')).length, 1);
     db.prepare('DELETE FROM projects WHERE id = ?').run(q);
+    clear();
+    sync.quietly(db, () => {
+        sync.quietly(db, () => makeRow('projects'));
+        makeRow('projects');
+    });
+    check('work under the flag that calls work under the flag stays quiet after the inner call', lines(), []);
+    check('...and the flag is gone after', db.prepare('SELECT COUNT(*) FROM sync_quiet').pluck().get(), 0);
 }
 
 // ============================================================================
@@ -470,6 +547,7 @@ console.log('--- turning sync off ---');
 sync.disableSync(db);
 check('turning sync off removes every sync table and trigger', syncObjects(db), []);
 check('...and sync is off', sync.syncIsOn(db), false);
+check('...and the schema the next start compares with is the one it left', stampedFingerprint(), schemaFingerprint(db));
 makeRow('flashcards');
 check('...writes after it make none', syncObjects(db), []);
 {

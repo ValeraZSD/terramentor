@@ -205,6 +205,21 @@ export const UNRECORDED_COLUMNS = Object.freeze({
     chat_conversations: ['updated_at'],
 });
 
+/**
+ * Columns that hold another row's id with no foreign key behind them, so the
+ * schema does not say they point; the plain id columns a derived name reads
+ * (`derive.parents`) are pointers already. A string names the table; `by`
+ * names the column whose value picks it (assistantEdits.js, outlineEdits.js).
+ */
+export const LOOSE_POINTERS = Object.freeze({
+    exam_paper_parts: { quiz_id: 'quizzes' },
+    review_log: { reclaimed_from: 'flashcards' },
+    answer_log: { instrument_id: 'instruments' },
+    assistant_edits: {
+        target_id: { by: 'kind', tables: { project: 'projects', outline: 'projects', topic: 'nodes', link: 'nodes', attachment: 'chat_attachments' } },
+    },
+});
+
 export const DEFAULT_GROUP = 'row';
 /** The group of a line for a row that is new to the list's last trade, and of a gravestone. */
 export const NEW_LINE = 'new';

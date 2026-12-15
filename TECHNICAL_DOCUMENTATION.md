@@ -134,8 +134,12 @@ cascade, leaves a dated `gone` line. Plain-SQL triggers do the recording, so eve
 write path and an older build that opens the library record too. With sync off
 there is no table and no trigger. Writes inside `quietly()` and the start-up
 migrations (the triggers are lifted for them) record nothing; a trigger found
-missing at a start is made again and its table marked for a compare. Nothing in
-the app turns sync on yet. Guard: `node tools/sync-change-gates.mjs`.
+missing at a start is made again and its table marked for a compare. A column
+that holds another row's id with no foreign key behind it is declared in
+`LOOSE_POINTERS`, so a handed-over uuid reaches the rows that point at it; a
+REPLACE on a travelling table is refused by the guard, since its delete fires no
+trigger. `enableSync()` is the switch; no setting or screen calls it in this
+build. Guard: `node tools/sync-change-gates.mjs`.
 
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
