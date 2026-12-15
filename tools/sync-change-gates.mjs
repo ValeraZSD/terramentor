@@ -73,7 +73,7 @@ const stampedFingerprint = () => db.prepare("SELECT value FROM settings WHERE ke
 const sync = await import(B + 'syncChanges.js');
 const { settingScope } = await import(B + 'settingsSchema.js');
 const { softDelete, releaseUuid } = await import(B + 'softDelete.js');
-const { recordStudyTime } = await import(B + 'studyTime.js');
+const { recordStudyTime, MAX_ROW_MS } = await import(B + 'studyTime.js');
 
 const Database = db.constructor;
 
@@ -554,7 +554,14 @@ addTime.run(offNode, 'cards', 2_000, 'other-device');
 addTime.run(offNode, 'reading', 7_000, sync.deviceId(db));
 const timeTotal = () => db.prepare('SELECT SUM(active_ms) FROM study_time').pluck().get();
 const totalBefore = timeTotal();
+// Two devices' time for one hour that adds up to more than the hour.
+const fullNode = makeRow('nodes');
+addTime.run(fullNode, 'cards', MAX_ROW_MS - 600_000, sync.deviceId(db));
+addTime.run(fullNode, 'cards', 1_200_000, 'other-device');
 sync.disableSync(db);
+check('...a row of folded time holds at most the hour it is in, as every row does',
+    db.prepare('SELECT active_ms FROM study_time WHERE node_id = ?').pluck().all(fullNode), [MAX_ROW_MS]);
+db.prepare('DELETE FROM study_time WHERE node_id = ?').run(fullNode);
 check('turning sync off removes every sync table and trigger', syncObjects(db), []);
 check('...and sync is off', sync.syncIsOn(db), false);
 check("...its study time is this library's own again, none of it lost",

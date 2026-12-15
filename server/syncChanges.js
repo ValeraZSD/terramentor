@@ -40,6 +40,9 @@ export const CHANGES_TABLE = 'sync_changes';
 
 // database.js NOW_ISO, which this module cannot import.
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+// studyTime.js MAX_ROW_MS (a study-time row holds at most its hour), which this
+// module cannot import; the gate checks the two agree.
+const HOUR_MS = 3_600_000;
 const PLAIN = /^[a-z_][a-z0-9_]*$/;
 const SETTING_KEY = /^[A-Za-z0-9_]+$/;
 const plain = (s, re = PLAIN) => {
@@ -304,9 +307,9 @@ export function disableSync(db) {
         for (const name of ourTriggers(db)) db.exec(`DROP TRIGGER IF EXISTS "${name}"`);
         for (const t of SYNC_TABLE_NAMES) db.exec(`DROP TABLE IF EXISTS ${t}`);
         db.prepare(`INSERT INTO study_time (node_id, hour, activity, active_ms, device)
-            SELECT node_id, hour, activity, SUM(active_ms), ? FROM study_time WHERE device <> ?
+            SELECT node_id, hour, activity, MIN(SUM(active_ms), ${HOUR_MS}), ? FROM study_time WHERE device <> ?
             GROUP BY node_id, hour, activity
-            ON CONFLICT (node_id, hour, activity, device) DO UPDATE SET active_ms = active_ms + excluded.active_ms`)
+            ON CONFLICT (node_id, hour, activity, device) DO UPDATE SET active_ms = MIN(active_ms + excluded.active_ms, ${HOUR_MS})`)
             .run(LOCAL_DEVICE, LOCAL_DEVICE);
         db.prepare('DELETE FROM study_time WHERE device <> ?').run(LOCAL_DEVICE);
         const before = schemaFingerprint(db);
