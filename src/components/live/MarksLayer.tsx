@@ -30,8 +30,12 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
     };
     const inX = (v: number, margin: number) => keep(v, margin, room.left, width + room.right);
     const inY = (v: number, margin: number) => keep(v, margin, room.top, height + room.bottom);
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     /** A label's widest, 18rem, in px at the learner's text size. */
-    const labelMax = 18 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    const labelMax = 18 * rem;
+    /** The most text-sm lines (1.25rem) a label holds inside its py-1 (0.5rem) and the frame, rim and
+     *  margin (4 px) included. */
+    const labelLines = Math.max(1, Math.floor((height + room.top + room.bottom - 4 - 0.5 * rem) / (1.25 * rem)));
     return (
         <div className="pointer-events-none absolute inset-0" aria-hidden="true">
             <svg width={width} height={height} className="absolute inset-0 overflow-visible">
@@ -99,7 +103,7 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
                 const toRight = width + room.right - p.x - 4, toLeft = p.x + room.left - 4;
                 const openLeft = toRight < labelMax && toLeft > toRight;
                 const maxWidth = Math.max(0, Math.min(labelMax, openLeft ? toLeft : toRight));
-                return <MarkLabel key={m.id} text={m.text!} x={p.x} top={(half) => inY(p.y, half + 2)} maxWidth={maxWidth} openLeft={openLeft} />;
+                return <MarkLabel key={m.id} text={m.text!} x={p.x} top={(half) => inY(p.y, half + 2)} maxWidth={maxWidth} lines={labelLines} openLeft={openLeft} />;
             })}
         </div>
     );
@@ -107,9 +111,10 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
 
 /**
  * A label centred on its place, moved in by what its drawn height needs (a long one wraps to several
- * lines), so its top and bottom stay inside the frame too. `top` takes half that height.
+ * lines), so its top and bottom stay inside the frame too. `top` takes half that height. In a frame
+ * too short for every line, the label keeps the lines that fit and ends the last one in an ellipsis.
  */
-function MarkLabel({ text, x, top, maxWidth, openLeft }: { text: string; x: number; top: (half: number) => number; maxWidth: number; openLeft: boolean }) {
+function MarkLabel({ text, x, top, maxWidth, lines, openLeft }: { text: string; x: number; top: (half: number) => number; maxWidth: number; lines: number; openLeft: boolean }) {
     const ref = useRef<HTMLDivElement>(null);
     // One line until it is measured.
     const [half, setHalf] = useState(14);
@@ -123,7 +128,8 @@ function MarkLabel({ text, x, top, maxWidth, openLeft }: { text: string; x: numb
             className="absolute w-max rounded-lg px-2.5 py-1 text-sm font-medium text-white shadow-lg [overflow-wrap:anywhere]"
             style={{ left: x, top: top(half), maxWidth, transform: openLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
         >
-            {text}
+            {/* Clamped inside the padding, so no line past the last kept one shows in it. */}
+            <span style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: lines, overflow: 'hidden' }}>{text}</span>
         </div>
     );
 }
