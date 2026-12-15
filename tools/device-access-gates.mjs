@@ -432,6 +432,8 @@ let phoneCookie = '';
     ok('the library holds the key\'s SHA-256, never the key',
         rows[0].token_hash === crypto.createHash('sha256').update(key).digest('hex') && !JSON.stringify(rows).includes(key));
     ok('the list marks the device asking as the current one', (await call('/api/devices', { from: PHONE, cookie: phoneCookie })).body?.devices?.[0]?.current === true);
+    ok('…and, with no password, offers it Remove on every row',
+        ((await call('/api/devices', { from: PHONE, cookie: phoneCookie })).body?.devices ?? []).every(d => d.removable === true));
 
     // Ten minutes.
     const lateCode = await freshCode();
@@ -653,6 +655,11 @@ console.log('\n--- with a password set ---');
     const byKey = await call(`/api/devices/${otherId}`, { method: 'DELETE', from: PHONE, cookie: phoneCookie });
     ok('with a password set, a device key alone may not remove another device',
         byKey.status === 403 && (await call('/api/projects', { from: '192.168.1.70', cookie: otherCookie2 })).status === 200, byKey.status);
+    const keyList = (await call('/api/devices', { from: PHONE, cookie: phoneCookie })).body?.devices ?? [];
+    ok('…and its list offers Remove on its own row only',
+        keyList.length > 1 && keyList.every(d => d.removable === d.current), JSON.stringify(keyList.map(d => [d.current, d.removable])));
+    ok('…while a password session\'s list offers it on every row',
+        ((await call('/api/devices', { from: PHONE, cookie: session })).body?.devices ?? []).every(d => d.removable === true));
     const trustRow = () => db.prepare("SELECT value FROM settings WHERE key = 'auth_tailscale_trust'").get()?.value;
     const trustBefore = trustRow();
     const flip = await call('/api/devices/tailscale', { method: 'PUT', from: PHONE, cookie: phoneCookie, body: { on: trustBefore !== 'on' } });

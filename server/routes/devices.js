@@ -16,7 +16,12 @@ const app = routeTable('devices');
 
 app.get('/api/devices', wrap(async (req, res) => {
     res.json({
-        devices: listDevices().map(d => ({ ...d, current: req.device?.id === d.id })),
+        // `removable`: whether this request may remove it (mayRemoveOthers
+        // below), so the list offers Remove only where the press would work.
+        devices: listDevices().map(d => {
+            const current = req.device?.id === d.id;
+            return { ...d, current, removable: current || mayRemoveOthers(req) };
+        }),
         // `served`: reachable through Tailscale at all; the switch alone does
         // not tell.
         tailscale: await (async () => {
@@ -79,12 +84,14 @@ function offerAt(base) {
     return { url: `${base}/#pair=${code}`, expiresAt };
 }
 
+// With a password set, a device let in by its key alone is not the owner: it
+// may end itself, but another device stays the computer's or the password's to
+// end, or a stolen key could lock the owner's phone out.
+const mayRemoveOthers = (req) => !isAuthEnabled() || ownerPresent(req);
+
 app.delete('/api/devices/:id', (req, res) => {
-    // With a password set, a device let in by its key alone is not the owner:
-    // it may end itself, but another device stays the computer's or the
-    // password's to end, or a stolen key could lock the owner's phone out.
     const itself = req.device != null && String(req.device.id) === req.params.id;
-    if (isAuthEnabled() && !ownerPresent(req) && !itself) {
+    if (!mayRemoveOthers(req) && !itself) {
         return res.status(403).json(keyed('Only on the computer itself, or with the password'));
     }
     if (!removeDevice(req.params.id)) return res.status(404).json(keyed('No such device'));

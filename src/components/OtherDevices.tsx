@@ -320,9 +320,13 @@ export default function OtherDevices({ active }: { active: boolean }) {
                                         {d.lastSeenAt && date(d.lastSeenAt) !== date(d.createdAt) && <> · {t("last used {{date}}", { date: date(d.lastSeenAt) })}</>}
                                     </p>
                                 </div>
-                                <Button variant="danger" onClick={() => remove(d)} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}>
-                                    {t("Remove")}
-                                </Button>
+                                {/* A device in by its key alone, with a password set,
+                                    may remove only itself (server/routes/devices.js). */}
+                                {d.removable && (
+                                    <Button variant="danger" onClick={() => remove(d)} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}>
+                                        {t("Remove")}
+                                    </Button>
+                                )}
                             </li>
                         ))}
                     </ul>

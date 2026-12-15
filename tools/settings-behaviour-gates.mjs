@@ -344,6 +344,32 @@ section('the Tailscale row with its switch off (a new library) does not say the 
 }
 
 // ---------------------------------------------------------------------------
+section('the device list offers Remove only where the server would take it');
+{
+    // A phone in by its key alone, with a password set: it may remove itself,
+    // not the tablet (server/routes/devices.js answers 403 there).
+    const at = '2026-12-01T10:00:00.000Z';
+    globalThis.__api = {
+        getDevices: async () => ({
+            devices: [
+                { id: 1, name: 'Phone', via: 'qr', createdAt: at, lastSeenAt: at, current: true, removable: true },
+                { id: 2, name: 'Tablet', via: 'qr', createdAt: at, lastSeenAt: at, current: false, removable: false },
+            ],
+            tailscale: { login: null, on: false, served: false },
+        }),
+    };
+    globalThis.__setState({ authEnabled: true, showConfirm: async () => false, addToast() { } });
+    await mounted('OtherDevices, a device key with a password set', () => h(OtherDevices, { active: true }), async (el) => {
+        await flush();
+        const rowOf = (name) => [...el.querySelectorAll('li')].find(li => li.textContent.includes(name));
+        const removeIn = (name) => [...(rowOf(name)?.querySelectorAll('button') ?? [])].some(b => /^Remove$/.test(b.textContent.trim()));
+        check('control: both devices are listed', !!rowOf('Phone') && !!rowOf('Tablet'));
+        check('this device keeps its Remove', removeIn('Phone'));
+        check('…another device it may not remove shows none', !removeIn('Tablet'), rowOf('Tablet')?.textContent);
+    });
+}
+
+// ---------------------------------------------------------------------------
 section('a switch whose save fails goes where the stored value is, whatever order the answers come in');
 {
     // On its own (it has no imports), so `--base` can say it is not there yet.
