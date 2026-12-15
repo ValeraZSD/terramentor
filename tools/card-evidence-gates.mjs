@@ -203,6 +203,35 @@ const afterStamp = db.prepare('SELECT last_updated FROM node_mastery WHERE node_
 check('studying the cards marks the topic as freshly seen',
     afterStamp.last_updated > '2020-01-02', `${beforeStamp?.last_updated} -> ${afterStamp.last_updated}`);
 
+// ---- ratings are named by uuid, never by row number -------------------------
+//
+// With sync, review rows and evidence rows arrive from another copy and take
+// this library's next row numbers: a row number says when a row ARRIVED, not
+// when it was rated. An observation names the reviews it covered by uuid.
+const synced = mkNode('Rated on two computers', ROLE_TOPIC);
+const syncedCards = Array.from({ length: 12 }, () => mkCard(synced));
+const uuidOfReview = (id) => db.prepare('SELECT uuid FROM review_log WHERE id = ?').get(id).uuid;
+const local = [0, 1].map(i => review(syncedCards[i], 3));
+// Four ratings made and counted on another copy arrive after them.
+const arrived = [2, 3, 4, 5].map(i => review(syncedCards[i], 3));
+db.prepare(`INSERT INTO mastery_evidence (node_id, evidence_type, score, total, metadata) VALUES (?, 'flashcard', 4, 4, ?)`)
+    .run(synced, JSON.stringify({ source: 'review', from: arrived[0], through: arrived.at(-1), reviews: arrived.map(uuidOfReview) }));
+const ownRows = () => evidenceRows(synced).filter(r => JSON.parse(r.metadata).reviews?.some(u => !arrived.map(uuidOfReview).includes(u)));
+[6, 7].forEach(i => { review(syncedCards[i], 1); recordCardEvidence(syncedCards[i]); });
+const own = ownRows();
+eq('ratings made here before others arrived still count', own.length, 1);
+eq('…all four of ours, none of the arrived ones', own[0] && JSON.parse(own[0].metadata).reviews.length, 4);
+check('…named by uuid', own[0] && JSON.parse(own[0].metadata).reviews.includes(uuidOfReview(local[0])), own[0]?.metadata);
+eq('…scored by our answers only', own[0]?.score, 2);
+// An observation written before uuids (only `through`) still covers its span.
+const older = mkNode('Counted before uuids', ROLE_TOPIC);
+const olderCards = Array.from({ length: 8 }, () => mkCard(older));
+const before = [0, 1, 2, 3].map(i => review(olderCards[i], 3));
+db.prepare(`INSERT INTO mastery_evidence (node_id, evidence_type, score, total, metadata) VALUES (?, 'flashcard', 4, 4, ?)`)
+    .run(older, JSON.stringify({ source: 'review', from: before[0], through: before.at(-1) }));
+[4, 5, 6, 7].forEach(i => { review(olderCards[i], 2); recordCardEvidence(olderCards[i]); });
+eq('an observation with only a row span still covers it', evidenceRows(older).map(r => r.total).join(','), '4,4');
+
 // ---- report -----------------------------------------------------------------
 
 console.log(`\n${pass} passed, ${fail} failed`);

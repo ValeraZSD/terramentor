@@ -8,9 +8,13 @@
 // rule an assessment follows (`bktBatchUpdate`): per-card BKT updates would put a
 // transition between every two cards and make the result depend on card order.
 //
-// `review_log` is the source, keyed on the last flushed row id: it is written for
-// every rating, undo removes from it, and double counting is impossible across
-// restarts, imports and copied databases.
+// `review_log` is the source: it is written for every rating and undo removes
+// from it. Each observation names the reviews it covered by uuid (`reviews` in
+// its metadata), so a review is counted once however rows arrive: with sync, a
+// row number says when a row reached this library, not when it was rated, and a
+// rating counted on another computer arrives with its observation. An
+// observation written before uuids names only its row span (`from`..`through`),
+// which still covers the rows of the library it was written in.
 //
 // Not counted:
 //
@@ -53,19 +57,18 @@ const cardNodeStmt = db.prepare(`
     WHERE f.id = ?
 `);
 
-// The last review accounted for, per topic, read from the evidence row's metadata:
-// which reviews an observation covered is a property of that observation.
-const lastCoveredStmt = db.prepare(`
+// Which reviews are accounted for, per topic, read from the evidence rows'
+// metadata: which reviews an observation covered is a property of that observation.
+const coveredStmt = db.prepare(`
     SELECT metadata FROM mastery_evidence
     WHERE node_id = ? AND evidence_type = 'flashcard'
-    ORDER BY id DESC LIMIT 1
 `);
 
 // A card the learner reported (server/itemReports.js) counts neither way: none
 // of its ratings while the report stands, and once they have edited it, none
 // made of the version they reported (`reviewsThrough`, the newest rating then).
 const pendingStmt = db.prepare(`
-    SELECT rl.id AS id, rl.rating AS rating
+    SELECT rl.id AS id, rl.uuid AS uuid, rl.rating AS rating
     FROM review_log rl JOIN live_flashcards f ON f.id = rl.card_id
     WHERE f.node_id = ? AND rl.source = 'app' AND rl.id > ?
       AND NOT EXISTS (
@@ -74,20 +77,27 @@ const pendingStmt = db.prepare(`
           AND (r.rewrite IS NULL OR json_extract(r.rewrite, '$.state') IS NOT 'edited'
                OR rl.id <= COALESCE(json_extract(r.undo, '$.reviewsThrough'), 0))
       )
-    ORDER BY rl.id ASC
-    LIMIT ?
+    ORDER BY rl.reviewed_at ASC, rl.uuid ASC
 `);
 
-/** The id of the newest review already folded into this topic's estimate. */
-function lastCoveredReview(nodeId) {
-    const row = lastCoveredStmt.get(nodeId);
-    if (!row?.metadata) return 0;
-    try {
-        const through = JSON.parse(row.metadata)?.through;
-        return Number.isInteger(through) ? through : 0;
-    } catch {
-        return 0;
+/**
+ * The reviews already folded into this topic's estimate: the uuids its
+ * observations name, and the newest row an observation from before uuids
+ * covered (every row up to it is counted).
+ */
+function coveredReviews(nodeId) {
+    const uuids = new Set();
+    let through = 0;
+    for (const row of coveredStmt.all(nodeId)) {
+        let meta = null;
+        try { meta = JSON.parse(row.metadata); } catch { /* unreadable: covers nothing */ }
+        if (Array.isArray(meta?.reviews)) {
+            for (const u of meta.reviews) if (typeof u === 'string') uuids.add(u);
+        } else if (Number.isInteger(meta?.through)) {
+            through = Math.max(through, meta.through);
+        }
     }
+    return { uuids, through };
 }
 
 /**
@@ -101,14 +111,22 @@ export function recordCardEvidence(cardId) {
     const card = cardNodeStmt.get(cardId);
     if (!card?.nodeId || isPagination(card)) return null;
 
-    const pending = pendingStmt.all(card.nodeId, lastCoveredReview(card.nodeId), CARD_EVIDENCE_MAX_BATCH);
+    const covered = coveredReviews(card.nodeId);
+    const pending = [];
+    for (const r of pendingStmt.iterate(card.nodeId, covered.through)) {
+        if (covered.uuids.has(r.uuid)) continue;
+        pending.push(r);
+        if (pending.length >= CARD_EVIDENCE_MAX_BATCH) break;
+    }
     if (pending.length < MIN_GATE_QUESTIONS) return null;
 
     const score = pending.filter(r => cardAnswerIsCorrect(r.rating)).length;
     const result = updateMasteryFromAttempt(card.nodeId, score, pending.length, 'flashcard', {
         source: 'review',
-        from: pending[0].id,
-        through: pending.at(-1).id,
+        // The row span stays for readers of a span (itemReports.js); `reviews` is what counts.
+        from: Math.min(...pending.map(r => r.id)),
+        through: Math.max(...pending.map(r => r.id)),
+        reviews: pending.map(r => r.uuid),
     });
     // The usual mastery fields plus the observation itself; unread on the rating
     // path, returned so a flush is testable.
