@@ -1,0 +1,528 @@
+// server/syncMaster.js — the master copy of a library: it numbers every change
+// it accepts, judges two copies that changed the same thing, and answers a
+// desktop's hello, push and pull (server/syncProtocol.js has the messages).
+//
+// The master is a library like any other, with the change list on
+// (syncChanges.js): the site's own edits leave lines there, which become
+// numbered changes in the device's name of the master itself at the start of
+// every request. A pushed row is written with the change triggers on, so the
+// lines it leaves (the row's groups, and a gravestone for every row a delete
+// for good cascades to) are exactly what the push changed; each becomes one
+// numbered change in the pusher's name. A row equal to what the master holds
+// changes nothing and gets no number, so a push sent twice is harmless.
+//
+//   sync_log    every numbered change: its number, its uuid, the row and group,
+//               the device behind it and when the edit was made (cut to this
+//               clock when the device's ran ahead)
+//   sync_heads  each row's newest number, and whether it is gone
+//
+// The rules (plan 5.4), per line, against the newest change to the same group
+// of the same row made by ANOTHER device after the line's base:
+//   - none: the line is written;
+//   - one: the later edit wins by its time; the master's version that loses is
+//     kept in `sync_kept`, the desktop keeps its own when it loses;
+//   - a delete for good wins against any edit; only a row put back under its
+//     uuid after the gravestone's time stands against it;
+//   - a row that arrives under a deleted parent is stored deleted with it (the
+//     mark and time softDelete.js would give it), a row deleted here takes its
+//     live children along, and a row restored here brings back what it took;
+//   - a move that would put a topic under itself is refused (readRow).
+//
+// Not here: card schedules and counters and mastery (P3b), files (P4), which
+// computer may connect and how often (the site, H1).
+//
+// No database import: the gates and a server both hand in their connection.
+
+import { randomUUID } from 'node:crypto';
+import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
+import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
+import { deviceId, enableSync } from './syncChanges.js';
+import {
+    DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
+    readRow, readableTime, timeMs, wireContext, writeRow,
+} from './syncWire.js';
+import {
+    MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
+} from './syncProtocol.js';
+
+const MASTER_SQL = `
+  CREATE TABLE IF NOT EXISTS sync_log (
+    seq INTEGER PRIMARY KEY,
+    change TEXT NOT NULL UNIQUE,
+    tbl TEXT NOT NULL,
+    row_key TEXT NOT NULL,
+    grp TEXT NOT NULL,
+    device TEXT NOT NULL,
+    at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS sync_log_row_idx ON sync_log(tbl, row_key, seq);
+  CREATE TABLE IF NOT EXISTS sync_heads (
+    tbl TEXT NOT NULL,
+    row_key TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    gone INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (tbl, row_key)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS sync_heads_seq_idx ON sync_heads(seq);
+`;
+
+const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
+const tableOrder = (t) => WIRE_TABLES.indexOf(t);
+
+/** Whether this library is a master. */
+export function isMaster(db) {
+    return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_log'").get()
+        && db.prepare("SELECT value FROM sync_meta WHERE name = 'role'").pluck().get() === 'master';
+}
+
+// ---- the log ---------------------------------------------------------------------
+
+/** One numbered change; returns its number. */
+function append(ctx, t, k, g, device, at) {
+    const seq = Number(ctx.prep('INSERT INTO sync_log (change, tbl, row_key, grp, device, at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(randomUUID(), t, k, g, device, at).lastInsertRowid);
+    ctx.prep(`INSERT INTO sync_heads (tbl, row_key, seq, gone, at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (tbl, row_key) DO UPDATE SET seq = excluded.seq, gone = excluded.gone, at = excluded.at`)
+        .run(t, k, seq, g === GONE_LINE ? 1 : 0, at);
+    return seq;
+}
+
+/** The newest number and its change's uuid: what a desktop remembers. */
+function headPair(ctx) {
+    const r = ctx.prep('SELECT seq, change FROM sync_log ORDER BY seq DESC LIMIT 1').get();
+    return r ? { seq: r.seq, change: r.change } : { seq: 0, change: null };
+}
+
+const headOf = (ctx, t, k) => ctx.prep('SELECT seq, gone, at FROM sync_heads WHERE tbl = ? AND row_key = ?').get(t, k) ?? null;
+
+/** Lines of travelling tables the change triggers left, gravestones last. */
+function pendingLines(ctx) {
+    return ctx.prep(`SELECT tbl, row_key, grp, changed_at FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).all()
+        .sort((a, b) => (a.grp === GONE_LINE) - (b.grp === GONE_LINE) || tableOrder(a.tbl) - tableOrder(b.tbl)
+            || a.row_key.localeCompare(b.row_key) || a.grp.localeCompare(b.grp));
+}
+const clearLines = (ctx) => ctx.prep(`DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
+
+/** Every line a write left, numbered in `device`'s name at `at`. */
+function harvest(ctx, device, at) {
+    for (const l of pendingLines(ctx)) append(ctx, l.tbl, l.row_key, l.grp, device, at);
+    clearLines(ctx);
+}
+
+/** The site's own edits since the last request, numbered in the master's own name, each at its time. */
+function numberOwnChanges(ctx, now) {
+    const own = deviceId(ctx.db);
+    const lines = pendingLines(ctx).sort((a, b) => a.changed_at.localeCompare(b.changed_at)
+        || (a.grp === GONE_LINE) - (b.grp === GONE_LINE) || tableOrder(a.tbl) - tableOrder(b.tbl));
+    for (const l of lines) {
+        const ms = readableTime(l.changed_at) ? timeMs(l.changed_at) : now;
+        append(ctx, l.tbl, l.row_key, l.grp, own, isoOf(Math.min(ms, now)));
+    }
+    clearLines(ctx);
+}
+
+/**
+ * Make this library the master: the change list on, the log, and one
+ * numbered change for every travelling row it holds now, so a desktop that
+ * connects later pulls all of it. Asked again, nothing changes. Returns the
+ * master's device id.
+ */
+export function enableMaster(db, { now = Date.now() } = {}) {
+    enableSync(db);
+    if (isMaster(db)) return deviceId(db);
+    const device = deviceId(db);
+    db.transaction(() => {
+        db.exec(MASTER_SQL);
+        ensureKept(db);
+        db.prepare("INSERT INTO sync_meta (name, value) VALUES ('role', 'master') ON CONFLICT(name) DO UPDATE SET value = excluded.value").run();
+        const ctx = wireContext(db, { now });
+        const at = isoOf(now);
+        for (const t of WIRE_TABLES) {
+            for (const k of rowKeys(ctx, t)) append(ctx, t, k, NEW_LINE, device, at);
+        }
+        clearLines(ctx);
+    })();
+    return device;
+}
+
+/** The names of every travelling row of `t`, topics parents first. */
+function rowKeys(ctx, t) {
+    if (t === 'settings') {
+        return ctx.prep('SELECT key FROM settings ORDER BY key').pluck().all().filter(k => encodeByKey(ctx, 'settings', k));
+    }
+    if (t === 'nodes') {
+        const ordered = ctx.prep(`WITH RECURSIVE depth(id, d) AS (
+                SELECT id, 0 FROM nodes /* with deleted */ WHERE parent_id IS NULL
+                UNION SELECT n.id, depth.d + 1 FROM nodes /* with deleted */ n JOIN depth ON n.parent_id = depth.id WHERE depth.d < 10000)
+            SELECT n.uuid FROM nodes /* with deleted */ n JOIN (SELECT id, MIN(d) AS d FROM depth GROUP BY id) x ON x.id = n.id
+            WHERE n.uuid IS NOT NULL ORDER BY x.d, n.id`).pluck().all();
+        const seen = new Set(ordered);
+        // Topics in a cycle (a broken library) are numbered too, last.
+        for (const u of ctx.prep('SELECT uuid FROM nodes /* with deleted */ WHERE uuid IS NOT NULL ORDER BY id').pluck().all()) {
+            if (!seen.has(u)) ordered.push(u);
+        }
+        return ordered;
+    }
+    return ctx.prep(`SELECT uuid FROM "${t}" WHERE uuid IS NOT NULL ORDER BY rowid`).pluck().all();
+}
+
+// ---- requests ----------------------------------------------------------------------
+
+/** What every request must carry; null when it may go on. */
+function checkRequest(db, req) {
+    if (!isMaster(db)) return { refused: 'not_master', detail: 'this library is not a sync master' };
+    if (!req || typeof req !== 'object') return { refused: 'bad_value', detail: 'a request is an object' };
+    const p = checkProtocol(req.protocol);
+    if (p) return { refused: p.reason, side: p.side, detail: p.detail };
+    if (!isUuid(req.device)) return { refused: 'bad_value', detail: 'a device is named by a lowercase uuid' };
+    if (req.device === deviceId(db)) return { refused: 'bad_value', detail: 'that is this master\'s own name' };
+    return null;
+}
+
+/** None, the empty pair, or a number past 0 with its change's uuid. */
+const knownPairOk = (k) => k == null || (isPlainObject(k) && Number.isSafeInteger(k.seq)
+    && (k.seq === 0 ? k.change == null : k.seq > 0 && typeof k.change === 'string' && k.change.length <= 64));
+
+/**
+ * The first message of a round. Refuses a protocol or a declaration this
+ * build cannot serve (`update_needed`, and `side` says who must update).
+ * `restored` is true when the desktop's newest known pair (number and
+ * change uuid) is not in this log: the master came back from a backup, so the
+ * desktop must send its whole library for a compare instead of trusting its
+ * last number.
+ */
+export function masterHello(db, req, { now = Date.now() } = {}) {
+    const bad = checkRequest(db, req);
+    if (bad) return bad;
+    if (req.digest !== DECLARATION_DIGESTS[req.protocol]) {
+        return { refused: 'update_needed', side: 'receiver', detail: 'a declaration this master does not know' };
+    }
+    if (!knownPairOk(req.known)) return { refused: 'bad_value', detail: 'known is a number and a change, or none' };
+    return db.transaction(() => {
+        const ctx = wireContext(db, { now });
+        numberOwnChanges(ctx, now);
+        const known = req.known;
+        const restored = !!(known && known.seq > 0
+            && !ctx.prep('SELECT 1 FROM sync_log WHERE seq = ? AND change = ?').get(known.seq, known.change));
+        const clock = Number.isFinite(req.clock) ? req.clock : null;
+        return {
+            protocol: WIRE_PROTOCOL, master: deviceId(db), clock: now,
+            clockOff: clock == null ? null : clock - now, head: headPair(ctx), restored,
+        };
+    })();
+}
+
+/**
+ * Rows whose newest number is past `after`, oldest first, each as it stands
+ * now (or `gone`), in a page of at most `limit` rows and MAX_PULL_BYTES.
+ * `through` is the last number in the page: the desktop asks again after it
+ * while `more` is true.
+ */
+export function masterPull(db, req, { now = Date.now() } = {}) {
+    const bad = checkRequest(db, req);
+    if (bad) return bad;
+    const after = Number.isSafeInteger(req.after) && req.after > 0 ? req.after : 0;
+    const limit = Number.isSafeInteger(req.limit) ? Math.max(1, Math.min(MAX_PULL_ROWS, req.limit)) : MAX_PULL_ROWS;
+    return db.transaction(() => {
+        const ctx = wireContext(db, { now });
+        numberOwnChanges(ctx, now);
+        const heads = ctx.prep('SELECT tbl, row_key, seq, gone FROM sync_heads WHERE seq > ? ORDER BY seq LIMIT ?').all(after, limit);
+        const rows = [];
+        let bytes = 0, through = after;
+        for (const h of heads) {
+            const w = h.gone ? null : encodeByKey(ctx, h.tbl, h.row_key);
+            const row = w ? { s: h.seq, t: h.tbl, k: h.row_key, v: w.v } : { s: h.seq, t: h.tbl, k: h.row_key, gone: true };
+            const size = JSON.stringify(row).length;
+            if (rows.length && bytes + size > MAX_PULL_BYTES) break;
+            rows.push(row);
+            bytes += size;
+            through = h.seq;
+        }
+        const more = !!ctx.prep('SELECT 1 FROM sync_heads WHERE seq > ? LIMIT 1').get(through);
+        return { rows, through, more, head: headPair(ctx) };
+    })();
+}
+
+/**
+ * Judge and write a desktop's lines, in order, in one transaction. Each gets
+ * an answer: `accepted` (written as sent, or already so) with the row's
+ * number; `merged` (another device changed the same thing too: `lost` says
+ * whether the desktop's version gave way, `row` is the row as it stands here,
+ * which the desktop takes); `refused` with a reason, and the row as it stands
+ * here (`row`, or `gone` when there is none) for the desktop to take. A line
+ * that names a row sent later in the same push is tried again after it.
+ * `fault` is for the simulator: called before the transaction commits.
+ */
+export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
+    const bad = checkRequest(db, req);
+    if (bad) return bad;
+    if (!Array.isArray(req.lines) || req.lines.length > MAX_PUSH_LINES) {
+        return { refused: 'bad_value', detail: `a push carries at most ${MAX_PUSH_LINES} lines` };
+    }
+    // Measured as the desktop cuts its batches (syncDevice.js `batches`): a larger single line goes alone.
+    if (req.lines.length > 1 && req.lines.reduce((n, l) => n + (JSON.stringify(l) ?? '').length, 0) > MAX_PUSH_BYTES) {
+        return { refused: 'bad_value', detail: `a push of several lines carries at most ${MAX_PUSH_BYTES} bytes` };
+    }
+    return db.transaction(() => {
+        const ctx = wireContext(db, { now });
+        numberOwnChanges(ctx, now);
+        const answers = new Array(req.lines.length);
+        let pending = req.lines.map((_, i) => i);
+        for (;;) {
+            const again = [];
+            for (const i of pending) {
+                const a = judge(ctx, req.device, req.lines[i], now, false);
+                if (a) answers[i] = a; else again.push(i);
+            }
+            if (!again.length) break;
+            if (again.length === pending.length) {
+                for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
+                break;
+            }
+            pending = again;
+        }
+        fault?.('judged');
+        return { answers, head: headPair(ctx) };
+    })();
+}
+
+// ---- one line ------------------------------------------------------------------------
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** The row as it stands here, for an answer that is not `accepted`. */
+function standing(ctx, t, k) {
+    const head = headOf(ctx, t, k);
+    const w = encodeByKey(ctx, t, k);
+    return w ? { seq: head?.seq ?? null, row: w.v } : { seq: head?.seq ?? null, row: null, gone: true };
+}
+
+const refusedAnswer = (ctx, t, k, reason, column, detail) => ({
+    s: 'refused', reason, column: column ?? null, detail: String(detail ?? '').slice(0, 300),
+    ...(WIRE[t] && typeof k === 'string' ? standing(ctx, t, k) : { seq: null, row: null, gone: true }),
+});
+
+/**
+ * The newest change by another device to the same group of row (t, k) after
+ * `base`. A whole new row meets every group; a gravestone meets only a row put
+ * back after it (`new`).
+ */
+function rivalOf(ctx, t, k, g, base, device) {
+    const groups = g === GONE_LINE ? "grp = 'new'" : g === NEW_LINE ? '1' : "(grp = ? OR grp = 'new')";
+    const args = [t, k, base ?? 0, device, ...(g === GONE_LINE || g === NEW_LINE ? [] : [g])];
+    return ctx.prep(`SELECT at, device FROM sync_log WHERE tbl = ? AND row_key = ? AND seq > ? AND device <> ? AND ${groups}
+        ORDER BY at DESC, seq DESC LIMIT 1`).get(...args) ?? null;
+}
+
+/** The delete mark a row takes from a deleted parent (softDelete.js gives the same). */
+const inheritedMark = (table, row) => (row.deleted_by && row.deleted_by !== 'app' ? row.deleted_by : `${table}:${row.uuid}`);
+
+// What a deleted row takes with it, as softDelete.js TAKES has it: [table,
+// WHERE over `?` = the row's id]. tools/sync-master-gates.mjs compares the two.
+// They reach deleted rows on purpose; the marks sit outside the strings, which
+// stay the same text as softDelete.js's.
+const SUBTREE = ['WITH RECURSIVE sub(id) AS (',
+    '        SELECT id FROM nodes WHERE id = ?', /* with deleted */
+    '        UNION ALL SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)', /* with deleted */
+].join('\n');
+export const TAKES = Object.freeze({
+    projects: [
+        ['nodes', 'project_id = ?'],
+        ['resources', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'], /* with deleted */
+        ['flashcards', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'], /* with deleted */
+        ['quizzes', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'], /* with deleted */
+    ],
+    nodes: [
+        ['nodes', `id IN (${SUBTREE} SELECT id FROM sub) AND id <> ?`],
+        ['resources', `node_id IN (${SUBTREE} SELECT id FROM sub)`],
+        ['flashcards', `node_id IN (${SUBTREE} SELECT id FROM sub)`],
+        ['quizzes', `node_id IN (${SUBTREE} SELECT id FROM sub)`],
+    ],
+    resources: [], flashcards: [], quizzes: [],
+});
+const argsFor = (where, id) => Array((where.match(/\?/g) || []).length).fill(id);
+
+/**
+ * A live row about to be written under a deleted topic or course is written
+ * deleted with it: that parent's time, and the mark that brings it back with
+ * the parent's Restore. Returns whether the row was changed.
+ */
+function underDeletedParent(ctx, t, r) {
+    if (!['nodes', 'resources', 'flashcards', 'quizzes'].includes(t)) return false;
+    const before = r.existing != null ? ctx.prep(`SELECT * FROM "${t}" WHERE uuid = ?`).get(r.key) : {};
+    const row = { ...before, ...r.row };
+    if (row.deleted_at != null) return false;
+    const parents = t === 'nodes' ? [['nodes', row.parent_id], ['projects', row.project_id]] : [['nodes', row.node_id]];
+    for (const [pt, id] of parents) {
+        if (id == null) continue;
+        const p = ctx.prep(`SELECT uuid, deleted_at, deleted_by FROM "${pt}" /* with deleted */ WHERE id = ?`).get(id);
+        if (p?.deleted_at) {
+            r.row.deleted_at = p.deleted_at;
+            r.row.deleted_by = inheritedMark(pt, p);
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * After a write: a deleted row takes its live children along, as softDelete()
+ * does; a row brought back brings back what its delete took, as restore()
+ * does.
+ */
+function settleDeletes(ctx, t, k, wasDeleted) {
+    if (!CONTENT_TABLES.includes(t)) return;
+    const row = ctx.prep(`SELECT * FROM "${t}" WHERE uuid = ?`).get(k);
+    if (!row) return;
+    if (row.deleted_at) {
+        const mark = inheritedMark(t, row);
+        for (const [ct, where] of TAKES[t]) {
+            ctx.prep(`UPDATE ${ct} SET deleted_at = ?, deleted_by = ? WHERE deleted_at IS NULL AND ${where}`)
+                .run(row.deleted_at, mark, ...argsFor(where, row.id));
+        }
+    } else if (wasDeleted) {
+        for (const ct of CONTENT_TABLES) {
+            ctx.prep(`UPDATE ${ct} SET deleted_at = NULL, deleted_by = NULL WHERE deleted_by = ? AND deleted_at IS NOT NULL`).run(`${t}:${k}`);
+        }
+    }
+}
+
+// The mark a deleted row ought to carry, from its parent: the mark of the
+// nearest deleted one (its own name if it was deleted on its own), or none
+// when its parents are live. One copy never breaks this; two deletes merged
+// from two copies can (a card keeping its course's mark under a topic deleted
+// on its own), and the course's Restore would then bring the card back under
+// a deleted topic.
+const markFrom = (table, a) => `CASE WHEN ${a}.deleted_at IS NULL THEN NULL
+    WHEN ${a}.deleted_by IS NOT NULL AND ${a}.deleted_by <> 'app' THEN ${a}.deleted_by ELSE '${table}:' || ${a}.uuid END`;
+const OWED_MARK = {
+    nodes: `COALESCE((SELECT ${markFrom('nodes', 'p')} FROM nodes p /* with deleted */ WHERE p.id = x.parent_id),
+        (SELECT ${markFrom('projects', 'q')} FROM projects q /* with deleted */ WHERE q.id = x.project_id))`,
+    resources: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p /* with deleted */ WHERE p.id = x.node_id)`,
+    flashcards: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p /* with deleted */ WHERE p.id = x.node_id)`,
+    quizzes: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p /* with deleted */ WHERE p.id = x.node_id)`,
+};
+const fixMarks = (ctx, t, where, args) => ctx.prep(`UPDATE ${t} AS x SET deleted_by = ${OWED_MARK[t]}
+    WHERE x.deleted_at IS NOT NULL AND x.deleted_by IS NOT NULL AND x.deleted_by <> 'app'
+      AND x.deleted_by IS NOT ${OWED_MARK[t]} AND (${where})`).run(...args).changes;
+
+/** After a write: row (t, k) and the rows under it carry the marks their parents give. */
+function settleMarks(ctx, t, k) {
+    if (!TAKES[t]) return;
+    if (OWED_MARK[t]) fixMarks(ctx, t, 'x.uuid = ?', [k]);
+    const id = ctx.prep(`SELECT id FROM "${t}" WHERE uuid = ?`).pluck().get(k);
+    if (id == null) return;
+    for (const [ct, where] of TAKES[t] || []) {
+        // A topic's mark reaches its children's children one level per pass.
+        for (let pass = 0; pass < 64 && fixMarks(ctx, ct, where, argsFor(where, id)); pass++);
+    }
+}
+
+/** Remove row (t, k) for good, as a purge does: the cascade, and a course's own settings. */
+function removeRow(ctx, t, k) {
+    if (t === 'settings') {
+        ctx.prep('DELETE FROM settings WHERE key = ?').run(k);
+        return;
+    }
+    ctx.prep(`DELETE FROM "${t}" WHERE uuid = ?`).run(k);
+    if (t === 'projects') {
+        for (const prefix of PROJECT_SETTING_PREFIXES) ctx.prep('DELETE FROM settings WHERE key = ?').run(prefix + k);
+    }
+}
+
+const rowExists = (ctx, t, k) => !!(t === 'settings'
+    ? ctx.prep('SELECT 1 FROM settings WHERE key = ?').get(k)
+    : ctx.prep(`SELECT 1 FROM "${t}" WHERE uuid = ?`).get(k));
+
+const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c)).map(c => [c, v[c]]));
+
+/**
+ * One line, judged and written. Returns its answer; null when it names a row
+ * this push may still bring (`final` false), to be tried again.
+ */
+function judge(ctx, device, line, now, final) {
+    const t = line?.t, k = line?.k, g = line?.g;
+    if (!isPlainObject(line)) return refusedAnswer(ctx, null, null, 'bad_value', null, 'a line is an object');
+    if (typeof t !== 'string' || !Object.hasOwn(WIRE, t)) return refusedAnswer(ctx, null, null, 'unknown_table', null, typeof t === 'string' ? t.slice(0, 64) : typeof t);
+    if (typeof k !== 'string' || (t === 'settings' ? !/^[A-Za-z0-9_-]{1,200}$/.test(k) : !isUuid(k))) {
+        return refusedAnswer(ctx, null, null, 'bad_value', null, 'a row is named by a lowercase uuid');
+    }
+    // A setting that stays on its computer is neither written nor removed here.
+    if (t === 'settings' && settingScope(k) !== 'library') return refusedAnswer(ctx, t, k, 'unknown_column', 'key', `${k} stays on its computer`);
+    if (!groupsOf(t).includes(g)) return refusedAnswer(ctx, t, k, 'bad_value', null, `not a group of ${t}`);
+    if (line.base != null && !(Number.isSafeInteger(line.base) && line.base >= 0)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a base is a number');
+    if (!readableTime(line.at)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'when the edit was made');
+    for (const extra of Object.keys(line)) {
+        if (!['t', 'k', 'g', 'base', 'at', 'v'].includes(extra)) return refusedAnswer(ctx, t, k, 'bad_value', null, `unexpected ${extra.slice(0, 64)}`);
+    }
+    // An edit dated past this clock happened now, as far as anyone can tell.
+    const at = isoOf(Math.min(timeMs(line.at), now));
+    const exists = rowExists(ctx, t, k);
+    const head = headOf(ctx, t, k);
+    const rival = rivalOf(ctx, t, k, g, line.base, device);
+
+    if (g === GONE_LINE) {
+        if (line.v !== undefined) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a gravestone carries no columns');
+        if (!exists) {
+            if (head?.gone) return { s: 'accepted', seq: head.seq };
+            // Never here (a master back from a backup): the delete is recorded
+            // all the same, so an older copy of the row sent later stays out.
+            return { s: 'accepted', seq: append(ctx, t, k, GONE_LINE, device, at) };
+        }
+        // A row put back under its uuid after this delete stands.
+        if (rival && rival.at > at) return { s: 'merged', lost: true, ...standing(ctx, t, k) };
+        removeRow(ctx, t, k);
+        harvest(ctx, device, at);
+        return { s: 'accepted', seq: headOf(ctx, t, k)?.seq ?? null };
+    }
+
+    if (!isPlainObject(line.v)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a line carries its columns');
+    if (g !== NEW_LINE) {
+        const allowed = groupColumns(t, g);
+        const stray = Object.keys(line.v).find(c => !allowed.includes(c));
+        if (stray !== undefined) return refusedAnswer(ctx, t, k, 'unknown_column', stray.slice(0, 64), `not a column of group ${g}`);
+    }
+    const sent = Object.keys(line.v);
+    if (!exists) {
+        if (head?.gone && !(g === NEW_LINE && at > head.at)) return refusedAnswer(ctx, t, k, 'gone', null, 'removed for good here');
+        if (g !== NEW_LINE) return refusedAnswer(ctx, t, k, 'bad_value', null, 'no such row here');
+    }
+    let before = null;
+    if (exists && rival) {
+        before = encodeByKey(ctx, t, k)?.v ?? null;
+        // The master's version is newer (or as new: a tie keeps what is here).
+        if (!(at > rival.at)) {
+            if (before && sameValues(before, line.v, sent)) return { s: 'accepted', seq: head?.seq ?? null };
+            return { s: 'merged', lost: true, ...standing(ctx, t, k) };
+        }
+    }
+    const r = readRow(ctx, { t, k, v: line.v });
+    if (!r.ok) {
+        if (r.reason === 'parent_missing' && !final) return null;
+        return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
+    }
+    const wasDeleted = CONTENT_TABLES.includes(t) && exists
+        && ctx.prep(`SELECT deleted_at FROM "${t}" WHERE uuid = ?`).pluck().get(k) != null;
+    try {
+        ctx.db.transaction(() => {
+            underDeletedParent(ctx, t, r);
+            writeRow(ctx, r);
+            settleDeletes(ctx, t, k, wasDeleted);
+            settleMarks(ctx, t, k);
+        })();
+    } catch (e) {
+        if (!isRowFault(e)) throw e;
+        return refusedAnswer(ctx, t, k, 'bad_value', null, `refused by the schema (${e.code})`);
+    }
+    harvest(ctx, device, at);
+    if (before && !sameValues(before, line.v, sent)) {
+        keepVersion(ctx.db, { table: t, key: k, group: g, device: rival.device, reason: 'conflict', at: isoOf(now), data: pick(before, sent) });
+    }
+    const after = encodeByKey(ctx, t, k)?.v ?? null;
+    const seq = headOf(ctx, t, k)?.seq ?? null;
+    if (rival || !after || !sameValues(after, line.v, sent)) {
+        return { s: 'merged', lost: false, seq, row: after, ...(after ? {} : { gone: true }) };
+    }
+    return { s: 'accepted', seq };
+}

@@ -165,9 +165,72 @@ caller to send again. `update_needed` answers a sender's protocol
 (`checkProtocol`), never a row; `gone` and `over_plan` are kept in `REASONS` for
 the steps that give them (the master's numbering, the plan limit). The
 declaration's digest is recorded per protocol (`DECLARATION_DIGESTS`); a build
-serves its protocol and the one before (`checkProtocol`). Nothing sends rows yet.
+serves its protocol and the one before (`checkProtocol`). A map keyed by rows
+goes in uuid order, so the same map reads the same from every copy.
 Guard: `node tools/sync-wire-gates.mjs` (`--library <file>` also runs a read-only
 copy of a real library through it inside a 256 MB heap).
+
+**The master and the round (protocol 1).** `server/syncMaster.js` makes a library
+the master (`enableMaster`): it numbers every change it accepts in `sync_log`
+(number, change uuid, row, group, device, edit time) and keeps each row's newest
+number in `sync_heads`. It answers three requests (`server/syncProtocol.js` has
+the limits): `masterHello` refuses a protocol or declaration it cannot serve
+(`update_needed`) and says whether the desktop's newest known pair (number and
+change uuid) is missing from its log, which means it came back from a backup;
+`masterPush` judges at most 500 lines in one transaction and answers each
+`accepted`, `merged` (with the row as it now stands, and whether the desktop's
+version gave way) or `refused` with a reason; `masterPull` serves the rows whose
+newest number is past the desktop's, at most 500 rows a page, the page cut where
+its rows' JSON text passes 2 MB, counted as `JSON.stringify` length
+(UTF-16 code units, not bytes; one larger row goes alone), a row removed for
+good as a gravestone. A push of several lines is held to the same 2 MB. A pushed row is written with the change triggers on and
+the lines it leaves (its groups, and a gravestone for every row a delete for good
+cascades to) become numbered changes in the pusher's name; a row equal to what
+the master holds leaves no line, so a push sent twice gets no second number. The
+site's own edits are numbered in the master's own name at the start of every
+request. The rules, per row and column group, against the newest change by
+another device since the line's base: the later edit wins by its time, a tie
+keeps the master's, and an edit dated past the master's clock counts as made now;
+the version that loses is kept in `sync_kept` on the side that gave it up (an
+edit time alone is not kept). A delete for good beats an edit; only a row put
+back under its uuid after it stands. A delete for good of a row the master never
+held (a master back from a backup) is recorded all the same, so an older copy of
+the row sent later stays out. A setting that stays on its computer is neither
+written nor removed by a line. A row arriving under a deleted topic or
+course is stored deleted with the mark that topic's Restore clears, a row deleted
+here takes its live children along, a restored one brings back what it took, and
+every row deleted along with a parent carries the mark of its nearest deleted
+parent (a row put in the bin on its own keeps its own deletion), so two deletes
+merged from two copies cannot leave a Restore that revives a card under a
+deleted topic. A move that puts a topic under itself is refused. Settings travel
+per key; study time per device. `updated_at` of courses and topics is its own
+group (`edited`), so a write that changes only it travels too; chats record theirs
+the same way for the protocol that will carry them. One case is left to the
+transport: a push whose answer was lost, sent again from a computer whose clock
+is ahead, is judged at the second arrival's time, so an edit another computer
+made between the two arrivals can give way to it.
+`server/syncDevice.js` runs one desktop round (`syncRound`): hello, then its
+lines in batches the master can write in order (tables parents first, topics by
+depth, gravestones last), then the answers (an accepted line is cleared, a lost
+or refused one is kept in `sync_kept` and the master's row taken; a line stays
+for the next round when it is held (`update_needed`, `over_plan`), when the row
+changed while the push waited, or when it is a new row's early part whose late
+part, the course JSON naming topics, has not been accepted yet), then pull
+pages into `sync_inbox`, then one quiet transaction applying them; a group with
+a line still waiting keeps this copy's columns until the master has judged it,
+and a gravestone for a row with such a line stays in the inbox until it has.
+A round cut short anywhere is safe to run again. After a restored master the
+desktop forgets its numbers and sends its whole library (`queueWholeLibrary`,
+also the first connection of a library only one computer holds). Statements are
+prepared once per connection (`cached`). Nothing in the app starts a round yet.
+Guards: `node tools/sync-master-gates.mjs` (the rules one by one, faults,
+hostile requests, and a short run of the simulator in `tools/lib/syncSim.mjs`:
+two to four copies edit apart, sync in random order with faults, clocks hours
+off and masters restored from backups, and must end identical, whole and with
+nothing lost unseen; `--library <file>` also sends a read-only copy of a real
+library through a master into an empty desktop and prints time and peak memory)
+and `node tools/sync-sim.mjs`, the long run, nightly on new seeds
+(`.github/workflows/sync-sim-nightly.yml`).
 
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).

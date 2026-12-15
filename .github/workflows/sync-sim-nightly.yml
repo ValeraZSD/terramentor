@@ -1,0 +1,50 @@
+name: Sync simulator
+
+# The long run of the sync simulator (tools/sync-sim.mjs): copies of one
+# library edit apart and sync with one master in random order, with faults,
+# clocks hours off and masters restored from backups, and must end the same.
+# Every night on new seeds, and by hand. The normal gates run a short seeded
+# run of it on every pull request (tools/sync-master-gates.mjs); this one looks
+# further. It is not a required check: a seed that fails tonight names itself
+# in the log, and `node tools/sync-sim.mjs --first N --seeds 1 --watch` repeats
+# it anywhere. No model calls, no network after the install.
+
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'How long to run, in minutes (at most 25: the job stops at 30, setup included)'
+        default: '15'
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  simulate:
+    name: Sync simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Simulate
+        env:
+          MINUTES: ${{ inputs.minutes || '15' }}
+        run: node tools/sync-sim.mjs --minutes "$MINUTES"

@@ -68,7 +68,9 @@ const TABLES_SQL = `
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS sync_quiet (one INTEGER PRIMARY KEY CHECK (one = 1));
 `;
-const SYNC_TABLE_NAMES = ['sync_changes', 'sync_rows', 'sync_quiet', 'sync_meta'];
+// With the round's and the master's own tables (syncDevice.js, syncMaster.js),
+// which turning sync off drops too.
+const SYNC_TABLE_NAMES = ['sync_changes', 'sync_rows', 'sync_quiet', 'sync_meta', 'sync_inbox', 'sync_kept', 'sync_log', 'sync_heads'];
 
 /** Whether sync is on for this library: its tables exist. */
 export function syncIsOn(db) {
