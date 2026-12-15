@@ -539,8 +539,8 @@ export async function safeFetch(rawUrl, init = {}) {
  * only, no credentials in the address, the host vetted (never this machine or
  * its network, unless `ALLOW_PRIVATE_FETCH`), and the connection pinned to the
  * vetted addresses. A WebSocket handshake follows no redirect. The Agent lives
- * as long as the socket: one socket, one Agent, closed with it. A close the
- * peer never answers is cut after `WS_CLOSE_WAIT_MS` (`boundClose`).
+ * as long as the socket: one socket, one Agent, closed with it. A closing
+ * handshake, ours or the peer's, that does not finish is cut after `WS_CLOSE_WAIT_MS` (`boundClose`).
  * @param {string | URL} rawUrl
  * @param {{ headers?: Record<string, string> }} [init]
  */
@@ -569,25 +569,43 @@ export async function safeWebSocket(rawUrl, { headers } = {}) {
     return ws;
 }
 
-/** How long a live socket waits, after it sends its Close frame, for the peer's. */
+/** How long a live socket waits for a closing handshake to finish. */
 export const WS_CLOSE_WAIT_MS = 5000;
+/** How often a live socket looks for a Close the peer began. */
+export const WS_CLOSE_POLL_MS = 1000;
 
 /**
- * Bounds a WebSocket's closing handshake. undici's `close()` sends the Close
- * frame and waits for the peer's with no timer, so a peer that never answers
- * keeps the socket (and its Agent) open. `ms` after a `close()` with no
+ * Bounds a WebSocket's closing handshake, from either side. undici's `close()`
+ * sends the Close frame and waits for the peer's with no timer; a Close the
+ * peer sends is answered, the socket turns CLOSING (readyState 2) and no event
+ * fires until the peer ends the connection. Either way a peer that keeps the
+ * connection open keeps the socket (and its Agent) open. `ms` after our
+ * `close()`, or after CLOSING is seen (looked for every `poll` ms), with no
  * 'close' event yet, `cut` runs: it destroys the transport, and the 'close'
  * event that follows closes the Agent.
- * @param {{ close: (code?: number, reason?: string) => void, addEventListener: (type: 'close', fn: () => void) => void }} ws
- * @param {() => void} cut @param {number} [ms]
+ * @param {{ readyState: number, close: (code?: number, reason?: string) => void, addEventListener: (type: 'close', fn: () => void) => void }} ws
+ * @param {() => void} cut @param {number} [ms] @param {number} [poll]
  */
-export function boundClose(ws, cut, ms = WS_CLOSE_WAIT_MS) {
+export function boundClose(ws, cut, ms = WS_CLOSE_WAIT_MS, poll = WS_CLOSE_POLL_MS) {
     let closed = false;
-    ws.addEventListener('close', () => { closed = true; });
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let timer = null;
+    const watch = setInterval(() => { if (ws.readyState === 2) arm(); }, poll);
+    watch.unref?.();
+    function arm() {
+        clearInterval(watch);
+        if (closed || timer) return;
+        timer = setTimeout(() => { if (!closed) cut(); }, ms);
+        timer.unref?.();
+    }
+    ws.addEventListener('close', () => {
+        closed = true;
+        clearInterval(watch);
+        if (timer) clearTimeout(timer);
+    });
     const close = ws.close.bind(ws);
     ws.close = (code, reason) => {
         close(code, reason);
-        if (closed) return;
-        setTimeout(() => { if (!closed) cut(); }, ms).unref?.();
+        arm();
     };
 }

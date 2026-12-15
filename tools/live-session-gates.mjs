@@ -1058,7 +1058,7 @@ section('8. the outbound guard for the engine socket');
         // A close the peer never answers is cut after its wait; one answered in time is not.
         const fake = () => {
             const handlers = [];
-            return { closes: 0, addEventListener: (_t, fn) => handlers.push(fn), close() { this.closes++; }, fire() { for (const h of handlers) h(); } };
+            return { readyState: 1, closes: 0, addEventListener: (_t, fn) => handlers.push(fn), close() { this.closes++; }, fire() { for (const h of handlers) h(); } };
         };
         const silent = fake();
         let cut = 0;
@@ -1073,6 +1073,22 @@ section('8. the outbound guard for the engine socket');
         answered.fire();
         await new Promise(r => setTimeout(r, 60));
         ok('a close answered in time is not cut', cut2 === 0, `cut ${cut2}`);
+        // A Close the peer sends is answered by undici with no event: the socket only turns CLOSING.
+        const left = fake();
+        let cut3 = 0;
+        boundClose(left, () => { cut3++; }, 20, 5);
+        left.readyState = 2;
+        await new Promise(r => setTimeout(r, 80));
+        ok('a close the peer began and never finished is cut after the wait', cut3 === 1, `cut ${cut3}`);
+        const finished = fake();
+        let cut4 = 0;
+        boundClose(finished, () => { cut4++; }, 20, 5);
+        finished.readyState = 2;
+        await new Promise(r => setTimeout(r, 8));
+        finished.readyState = 3;
+        finished.fire();
+        await new Promise(r => setTimeout(r, 60));
+        ok('a close the peer began and finished is not cut', cut4 === 0, `cut ${cut4}`);
     }
     // Each refused for its own reason: a refusal for some other cause (no network here) proves nothing.
     const refusal = async (url) => { try { await safeWebSocket(url); return 'opened'; } catch (e) { return String(e?.message || e); } };

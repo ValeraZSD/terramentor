@@ -1229,8 +1229,8 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   Labs switch is turned off, also while a session is still connecting. A connection still being
   opened when you pause or end is closed as soon as it opens, before anything is sent on it. It goes
   through `safeWebSocket` in `server/netSafety.js`: the host is vetted and its address pinned
-  like every other outbound request, and a close the other end does not answer within 5 seconds
-  is cut there. A long session reconnects to the same host when Google
+  like every other outbound request, and a close that does not finish within 6 seconds, whichever
+  end began it, is cut there. A long session reconnects to the same host when Google
   asks it to; a paused one holds no connection.
 - **The key.** The Gemini key saved in Settings, and only one saved for Google's address
   (`https://generativelanguage.googleapis.com`), read on the server through `server/secrets.js`
