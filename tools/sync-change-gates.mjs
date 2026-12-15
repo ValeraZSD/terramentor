@@ -545,6 +545,20 @@ const boot = (file) => spawnSync(process.execPath, [fileURLToPath(import.meta.ur
     const second = new Database(FILE, { readonly: true });
     check('...leaves no line and marks nothing', [lines(second), second.prepare("SELECT COUNT(*) FROM sync_meta WHERE name LIKE 'compare:%'").pluck().get()], [[], 0]);
     second.close();
+
+    // A start that died after lifting the triggers and before restoring them:
+    // edits made since went unrecorded, so every table is marked for a compare.
+    const died = new Database(FILE);
+    sync.liftChangeTriggers(died);
+    died.close();
+    check('a start after one that died half-way succeeds', boot(FILE).status, 0);
+    const third = new Database(FILE, { readonly: true });
+    check('...marks every travelling table for a compare',
+        third.prepare("SELECT substr(name, 9) FROM sync_meta WHERE name LIKE 'compare:%' ORDER BY 1").pluck().all(), [...TRAVELLING_TABLES].sort());
+    check('...has its triggers back and the half-way mark gone',
+        [syncObjects(third).filter(o => o.startsWith('trigger ')).length === sync.changeTriggers(third).size,
+            third.prepare("SELECT COUNT(*) FROM sync_meta WHERE name = 'lifted'").pluck().get()], [true, 0]);
+    third.close();
 }
 
 // ============================================================================
