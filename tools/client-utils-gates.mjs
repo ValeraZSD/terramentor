@@ -320,11 +320,14 @@ try {
         const server = { 1: { description: 'Waves carry energy.', notes: 'mine' }, 2: { description: 'Light bends.', notes: '' } };
         let reachable = true;
         let reads = 0;
+        let delay = 5;
         g.__getNodeText = async (id) => {
             reads++;
-            await new Promise(r => setTimeout(r, 5));
+            // What the server holds when the read reaches it, answered a moment later.
+            const row = { id, ...server[id] };
+            await new Promise(r => setTimeout(r, delay));
             if (!reachable) throw new Error('offline');
-            return { id, ...server[id] };
+            return row;
         };
         const probe = await bundle('nodeText', {
             stdin: {
@@ -392,6 +395,23 @@ try {
         view.render(1, true);
         check('a save updates the kept copy shown at once', seen.filter(s => s.id === 1).at(-1).text?.notes === 'mine, longer', JSON.stringify(seen.at(-1)));
         await settle();
+
+        // A slow read reaches the server, then a save overtakes it.
+        reachable = true;
+        delay = 60;
+        server[1] = { description: 'Waves carry energy.', notes: 'mine, longer' };
+        probe.act(() => probe.outlineReread());
+        server[1] = { description: 'Waves carry energy.', notes: 'mine, longer still' };
+        probe.rememberNodeText(1, { notes: 'mine, longer still' });
+        await probe.act(() => new Promise(r => setTimeout(r, 120)));
+        delay = 5;
+        check('a read a save overtook shows what was saved, not the older text it found', last().text?.notes === 'mine, longer still', JSON.stringify(last()));
+        view.render(2, true);
+        await settle();
+        reachable = false;
+        view.render(1, true);
+        await settle();
+        check('…and keeps what was saved for the next open', last().text?.notes === 'mine, longer still', JSON.stringify(last()));
 
         server[3] = { description: 'Sound.', notes: '' };
         view.render(3, true);

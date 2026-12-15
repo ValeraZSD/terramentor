@@ -26,8 +26,13 @@ export function keptNodeText(id: number): NodeText | undefined {
     return kept.get(id);
 }
 
+/** Per topic, the newest read or save: a read that answers after a newer one is not kept. */
+const newest = new Map<number, number>();
+let tick = 0;
+
 /** A save went through: the kept copy says what was written. */
 export function rememberNodeText(id: number, written: Partial<NodeText>): void {
+    newest.set(id, ++tick);
     const was = kept.get(id);
     if (!was) return;
     keep(id, {
@@ -46,10 +51,16 @@ export function outlineReread(): void {
     for (const reread of rereads) reread();
 }
 
-/** Read a topic's text from the server, and keep it. */
+/**
+ * Read a topic's text from the server, and keep it. A read a save overtook
+ * answers with what was saved, never the older text it found.
+ */
 export async function readNodeText(id: number): Promise<NodeText> {
+    const mine = ++tick;
+    newest.set(id, mine);
     const { description, notes } = await api.getNodeText(id);
     const text = { description: description ?? '', notes: notes ?? '' };
+    if (newest.get(id) !== mine) return kept.get(id) ?? text;
     keep(id, text);
     return text;
 }
