@@ -2821,6 +2821,23 @@ try {
   console.error(`[Migration] Marking courses written in one call as finished failed (${e.code || 'error'}): ${e.message}`);
 }
 
+// The day's counters (IN_DAY, server/studyDay.js) compare julianday(col),
+// because these columns hold two timestamp shapes. A function of a column
+// cannot use the column's own index; an index on the same expression serves
+// the compare as written, so a counter on /api/today and /api/feed reads the
+// day's rows, not its whole table. flashcards' created_at serves the pace's earliest card
+// (MIN(julianday(created_at)), server/pace.js) the same way. A new IN_DAY
+// column gets its line here (tools/day-index-gates.mjs fails until it does).
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_flashcards_reviewed_day ON flashcards(julianday(last_reviewed));
+  CREATE INDEX IF NOT EXISTS idx_flashcards_created_day ON flashcards(julianday(created_at));
+  CREATE INDEX IF NOT EXISTS idx_review_log_reviewed_day ON review_log(julianday(reviewed_at));
+  CREATE INDEX IF NOT EXISTS idx_nodes_completed_day ON nodes(julianday(completed_at));
+  CREATE INDEX IF NOT EXISTS idx_mastery_evidence_created_day ON mastery_evidence(julianday(created_at));
+  CREATE INDEX IF NOT EXISTS idx_feed_items_consumed_day ON feed_items(julianday(consumed_at));
+  CREATE INDEX IF NOT EXISTS idx_quiz_attempts_created_day ON quiz_attempts(julianday(created_at));
+`);
+
 // The schema is now current for this build. Recorded LAST, after every CREATE
 // TABLE, every `addColumnIfMissing` and every table rebuild above — a stamp
 // written earlier would mark the database as migrated by a run that then threw
