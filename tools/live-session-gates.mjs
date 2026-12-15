@@ -70,6 +70,9 @@ const scratch = mkdtempSync(join(tmpdir(), 'live-session-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.DATA_DIR = scratch;
+// The credentials file too: the route gates save a Gemini key, and an inherited SECRETS_PATH
+// names the operator's real one.
+process.env.SECRETS_PATH = join(scratch, 'test.secrets.json');
 
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
@@ -298,6 +301,7 @@ section('4. the Gemini adapter: reconnecting');
     await settle();
     ok('nothing reconnects after close', FakeSocket.all.length === 5);
     ok('the end is reported once, with no error', events.filter(e => e.type === 'closed').length === 1 && !events.find(e => e.type === 'closed').error);
+    ok('a setup that carried the newest instructions is followed by no update (the new level\'s too)', FakeSocket.all.length === 5 && FakeSocket.all.every(s => s.sent.every(m => !m.contextUpdate)));
 }
 {
     FakeSocket.all = [];
@@ -415,6 +419,33 @@ section('4. the Gemini adapter: reconnecting');
     await settle();
     const sent = FakeSocket.all[1].sent.filter(m => m.toolResponse);
     ok('with no handle to resume, a fresh session is not sent the old calls\' answers', !FakeSocket.all[1].setup()?.sessionResumption?.handle && !sent.length, JSON.stringify(sent));
+    engine.close();
+}
+
+{
+    // While a socket is replaced: the audio held is counted in the bytes it carries, and a change of
+    // instructions made after the new setup went out follows once it is answered.
+    FakeSocket.all = [];
+    const { engine } = makeEngine();
+    const p = engine.start(config);
+    await settle();
+    FakeSocket.all[0].say({ setupComplete: {} });
+    await p;
+    FakeSocket.all[0].say({ sessionResumptionUpdate: { newHandle: 'h-hold', resumable: true } });
+    FakeSocket.all[0].say({ goAway: {} });
+    await settle();
+    const next = FakeSocket.all[1];
+    ok('the new socket has its setup before any update', !!next.setup() && next.sent.length === 1);
+    for (let i = 0; i < 600; i++) engine.audio(Buffer.alloc(3200, i % 251));
+    engine.instruct('Teach. Note: stuck on exporting.');
+    ok('instructions changed during the setup are not sent into it', next.sent.length === 1);
+    next.say({ setupComplete: {} });
+    await settle();
+    const held = next.sent.filter(m => m.realtimeInput?.audio);
+    ok('a replaced socket gets at most three seconds of the audio held', held.length === 30, held.length);
+    ok('the newest audio is the audio kept', held.at(-1)?.realtimeInput.audio.data === Buffer.alloc(3200, 599 % 251).toString('base64'));
+    const update = next.sent.findIndex(m => m.contextUpdate?.systemInstruction?.parts?.[0]?.text === 'Teach. Note: stuck on exporting.');
+    ok('the changed instructions follow the setup, before the held audio', update === 1, update);
     engine.close();
 }
 
@@ -567,6 +598,66 @@ section('5. the session: marks, notes, a closer look, frames');
     s.end('learner');
 }
 
+{
+    // A close-up that spans a pause and resume, one the engine cancelled, one ready while the link
+    // is being renewed: none is shown, and only a crop that finishes in the clear is promised.
+    const f = fakeEngine();
+    let finishCrop = () => {};
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: () => new Promise(r => { finishCrop = () => r(Buffer.from('crop')); }) });
+    await s.start();
+    s.attach(() => {});
+    const box = { top: 0, left: 0, bottom: 400, right: 400 };
+    const look = async (id, between) => {
+        s.frame(Buffer.from(`window-${id}`));
+        f.emit({ type: 'tool', id, name: 'look_closer', args: { box } });
+        await settle();
+        between();
+        finishCrop();
+        await settle();
+        return JSON.stringify(f.answers.find(a => a.id === id)?.response ?? null);
+    };
+    let said = await look('q1', () => { s.pause(); s.resume(); });
+    ok('a close-up begun before a pause and ready after the resume is refused', /paused/.test(said) && !f.frames.some(b => String(b) === 'crop'), said);
+    said = await look('q2', () => f.emit({ type: 'cancel', ids: ['q2'] }));
+    ok('a close-up the engine cancelled is neither answered nor shown', said === 'null' && !f.frames.some(b => String(b) === 'crop'), said);
+    said = await look('q3', () => f.emit({ type: 'link', up: false }));
+    ok('a close-up ready while the link is renewed is refused, not promised', /renewed/.test(said) && !f.frames.some(b => String(b) === 'crop'), said);
+    f.emit({ type: 'link', up: true });
+    said = await look('q4', () => {});
+    ok('one ready in the clear is promised and shown', /next picture/i.test(said) && String(f.frames.at(-1)) === 'crop', said);
+    s.end('learner');
+}
+
+{
+    // Each pause starts an epoch: media captured before it is refused after it, a picture overtaken
+    // by a newer one is refused, and the first picture after a resume is not held back by the gap.
+    let clock = 5_000_000;
+    const f = fakeEngine();
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('crop') });
+    await s.start();
+    s.attach(() => {});
+    ok('a session starts in epoch 0, and its state says so', s.state().epoch === 0);
+    ok('audio of the current epoch is taken', s.audio(Buffer.from([1, 2]), 0) === true && f.audio.length === 1);
+    ok('a picture of it is taken', s.frame(Buffer.from('n2'), { epoch: 0, n: 2 }) === true && f.frames.length === 1);
+    clock += 1500;
+    ok('a picture overtaken by a newer one is refused', s.frame(Buffer.from('n1'), { epoch: 0, n: 1 }) === false && f.frames.length === 1);
+    ok('the next newer one is taken', s.frame(Buffer.from('n3'), { epoch: 0, n: 3 }) === true && String(f.frames.at(-1)) === 'n3');
+    s.pause();
+    ok('a pause starts a new epoch', s.state().epoch === 1);
+    s.resume();
+    ok('audio captured before the pause is refused after the resume', s.audio(Buffer.from([1, 2]), 0) === false && f.audio.length === 1);
+    ok('so is a picture', s.frame(Buffer.from('old'), { epoch: 0, n: 4 }) === false && !f.frames.some(b => String(b) === 'old'));
+    ok('the first picture after a resume goes at once, inside the gap', s.frame(Buffer.from('fresh'), { epoch: 1, n: 1 }) === true && String(f.frames.at(-1)) === 'fresh');
+    s.frame(Buffer.from('fresh-2'), { epoch: 1, n: 2 });
+    ok('the next one keeps to the gap', String(f.frames.at(-1)) === 'fresh');
+    ok('audio of the new epoch is taken', s.audio(Buffer.from([3, 4]), 1) === true && f.audio.length === 2);
+    // A reloaded page counts from 1 again; its pause on loading was not heard, so the session is live.
+    clock += 1500;
+    s.resume();
+    ok('a resume while live lets a reloaded page\'s count from 1 in', s.state().state === 'live' && s.frame(Buffer.from('reloaded'), { epoch: 1, n: 1 }) === true && String(f.frames.at(-1)) === 'reloaded');
+    s.end('learner');
+}
+
 section('6. the session: live time, a page gone, a quiet screen');
 {
     let clock = 0;
@@ -661,6 +752,18 @@ for (const [what, act] of [
     ok('a connect that took 25 s leaves the page its 30 s to attach', s.state().state === 'live', s.state().why);
     clock += 21_000; s.tick();
     ok('a page that never attaches still ends it', s.state().state === 'ended' && s.state().why === 'page-gone');
+}
+{
+    // The route's ticker runs from the start of the connect: a tick while a connect takes past the
+    // grace is not a page gone (none could attach yet).
+    let clock = 0;
+    const f = fakeEngine();
+    let s;
+    const slower = (onEvent) => { const e = f.factory(onEvent); const begin = e.start; e.start = async (c) => { clock += 40_000; s.tick(); return begin(c); }; return e; };
+    s = createLiveSession({ startEngine: slower, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.alloc(0), orphanMs: 30_000 });
+    await s.start();
+    ok('a tick during a 40 s connect does not end it as page-gone', s.state().state === 'live', s.state().why);
+    s.end('learner');
 }
 {
     // A pause takes the link down on purpose; a state says whether the link is up. The real engine
@@ -770,6 +873,8 @@ const streamText = (body) => {
     return s;
 };
 let routeEngine = null;
+/** The event streams the gates open, aborted however the gates end. */
+const streams = [];
 let gotKey = null;
 setLiveEngineForTest((key) => { gotKey = key; routeEngine = fakeEngine(); return routeEngine.factory; });
 try {
@@ -797,6 +902,7 @@ try {
     ok('one session at a time', r.status === 409 && r.json?.reason === 'busy');
 
     const ctrl = new AbortController();
+    streams.push(ctrl);
     const sse = await fetch(`${base}/api/live/sessions/${id}/events`, { signal: ctrl.signal });
     ok('the event stream opens', sse.status === 200 && /text\/event-stream/.test(sse.headers.get('content-type') || ''));
     const stream = streamText(sse.body);
@@ -804,22 +910,39 @@ try {
     await stream.readFor(300);
     ok('the page hears the state and the mark', stream.text.includes('"type":"state"') && stream.text.includes('"type":"mark"'), stream.text.slice(0, 300));
 
-    r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(3200), 'application/octet-stream');
+    const media = (kind, query) => `/api/live/sessions/${id}/${kind}?${query}`;
+    r = await call('POST', media('audio', 'e=0'), Buffer.alloc(3200), 'application/octet-stream');
     ok('audio is taken', r.status === 204 && routeEngine.audio.length === 1 && routeEngine.audio[0].length === 3200, r.text);
-    r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(200_000), 'application/octet-stream');
+    r = await call('POST', media('audio', 'e=0'), Buffer.alloc(200_000), 'application/octet-stream');
     ok('an audio chunk past the limit is refused', r.status === 413, r.status);
-    r = await call('POST', `/api/live/sessions/${id}/frame`, jpegHeader(160, 90), 'image/jpeg');
+    r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(3200), 'application/octet-stream');
+    ok('audio that does not name its epoch is refused', r.status === 400 && routeEngine.audio.length === 1, r.status);
+    r = await call('POST', media('frame', 'e=0&n=1'), jpegHeader(160, 90), 'image/jpeg');
     ok('a JPEG frame is taken', r.status === 204 && routeEngine.frames.length === 1, r.status);
-    r = await call('POST', `/api/live/sessions/${id}/frame`, Buffer.from('not a picture'), 'image/jpeg');
+    r = await call('POST', media('frame', 'e=0'), jpegHeader(160, 90), 'image/jpeg');
+    ok('a frame that does not say its number is refused', r.status === 400 && routeEngine.frames.length === 1, r.status);
+    r = await call('POST', media('frame', 'e=0&n=2'), Buffer.from('not a picture'), 'image/jpeg');
     ok('a frame that is not a JPEG is refused', r.status === 400);
-    r = await call('POST', `/api/live/sessions/${id}/frame`, Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg');
+    r = await call('POST', media('frame', 'e=0&n=2'), Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg');
     ok('a JPEG whose size cannot be read is refused', r.status === 400 && routeEngine.frames.length === 1, r.status);
-    r = await call('POST', `/api/live/sessions/${id}/frame`, jpegHeader(4097, 100), 'image/jpeg');
+    r = await call('POST', media('frame', 'e=0&n=2'), jpegHeader(4097, 100), 'image/jpeg');
     ok('a frame wider than 4096 px is refused', r.status === 400 && routeEngine.frames.length === 1, r.status);
-    r = await call('POST', `/api/live/sessions/${id}/frame`, jpegHeader(100, 65535), 'image/jpeg');
+    r = await call('POST', media('frame', 'e=0&n=2'), jpegHeader(100, 65535), 'image/jpeg');
     ok('a frame taller than 4096 px is refused', r.status === 400 && routeEngine.frames.length === 1, r.status);
-    r = await call('POST', `/api/live/sessions/${id}/frame`, jpegHeader(4096, 4096), 'image/jpeg');
+    r = await call('POST', media('frame', 'e=0&n=2'), jpegHeader(4096, 4096), 'image/jpeg');
     ok('a frame of 4096 px a side is taken', r.status === 204, r.status);
+    r = await call('POST', media('frame', 'e=0&n=1'), jpegHeader(160, 90), 'image/jpeg');
+    ok('a picture that arrives after a newer one is refused as stale', r.status === 409 && r.json?.reason === 'stale', r.text);
+    await call('POST', `/api/live/sessions/${id}/pause`, {});
+    r = await call('POST', `/api/live/sessions/${id}/resume`, {});
+    ok('a resume answers with the new epoch', r.json?.epoch === 1, r.text);
+    r = await call('POST', media('audio', 'e=0'), Buffer.alloc(3200), 'application/octet-stream');
+    ok('audio captured before the pause is refused after the resume', r.status === 409 && r.json?.reason === 'stale' && routeEngine.audio.length === 1, r.text);
+    r = await call('POST', media('frame', 'e=0&n=3'), jpegHeader(160, 90), 'image/jpeg');
+    ok('so is a picture', r.status === 409 && r.json?.reason === 'stale', r.text);
+    const framesBefore = routeEngine.frames.length;
+    r = await call('POST', media('frame', 'e=1&n=1'), jpegHeader(160, 90), 'image/jpeg');
+    ok('a picture of the new epoch is taken and sent', r.status === 204 && routeEngine.frames.length === framesBefore + 1, r.status);
     r = await call('POST', `/api/live/sessions/${id}/help`, { level: 'ask' });
     ok('the help level changes', r.status === 200 && routeEngine.reconfigs.at(-1)?.proactiveVideo === false);
     r = await call('POST', `/api/live/sessions/nope/audio`, Buffer.alloc(10), 'application/octet-stream');
@@ -848,6 +971,35 @@ try {
     ok('the Labs switch turned off ends a running session', routeEngine.closed === 1 && r.json?.session === null, r.text);
     await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
 
+    // A slow connect: the switch turned off while it waits ends it, whether a check runs first or not.
+    let finishStart = () => {};
+    let slowClosed = 0;
+    setLiveEngineForTest(() => (onEvent) => ({
+        start: () => new Promise((resolve, reject) => {
+            finishStart = (ok) => (ok ? resolve() : reject(Object.assign(new Error('closed before it was ready'), { kind: 'dropped' })));
+        }),
+        audio() {}, frame() {}, answer() {}, instruct() {}, reconfigure() {}, pause() {}, resume() {},
+        close: () => { slowClosed++; finishStart(false); onEvent({ type: 'closed' }); },
+    }));
+    const slowTimers = routeTicker().length;
+    let slow = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    for (let i = 0; i < 100 && routeTicker().length === slowTimers; i++) await new Promise(res => setTimeout(res, 5));
+    const slowTick = routeTicker()[slowTimers];
+    ok('the checks run while a session is still connecting', typeof slowTick === 'function');
+    await call('PUT', '/api/settings/labs_screen_teacher', { value: 'off' });
+    slowTick?.();
+    r = await slow;
+    ok('the switch turned off during a slow connect ends it, and the start says why', r.status === 409 && r.json?.reason === 'labs-off' && slowClosed === 1, r.text);
+    await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
+    const slowTimers2 = routeTicker().length;
+    slow = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    for (let i = 0; i < 100 && routeTicker().length === slowTimers2; i++) await new Promise(res => setTimeout(res, 5));
+    await call('PUT', '/api/settings/labs_screen_teacher', { value: 'off' });
+    finishStart(true);
+    r = await slow;
+    ok('turned off between two checks, a connect that succeeds still ends before the page is answered', r.status === 409 && r.json?.reason === 'labs-off' && slowClosed === 2 && (await call('GET', '/api/live')).json?.session === null, r.text);
+    await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
+
     // The real adapter behind the route, its socket faked: what the engine says
     // on the way out reaches the page without the key, even when it quotes it.
     setLiveEngineForTest((key) => (onEvent) => geminiEngine({ key, onEvent, open: (url, init) => new FakeSocket(url, init), retryDelaysMs: [] }));
@@ -863,6 +1015,7 @@ try {
     r = await pending;
     const echoId = r.json?.id;
     const echoCtrl = new AbortController();
+    streams.push(echoCtrl);
     const echo = await fetch(`${base}/api/live/sessions/${echoId}/events`, { signal: echoCtrl.signal });
     const echoed = streamText(echo.body);
     await echoed.readFor(200);
@@ -873,6 +1026,8 @@ try {
     echoCtrl.abort();
 } finally {
     setLiveEngineForTest(null);
+    // A stream left open by a step that threw would keep the server from closing.
+    for (const c of streams) c.abort();
     await new Promise(r => server.close(r));
     globalThis.setInterval = realSetInterval;
 }
@@ -900,7 +1055,7 @@ section('9. the page: what it shares and sends');
 {
     const out = join(scratch, 'liveCapture.mjs');
     await esbuild.build({ entryPoints: [join(ROOT, 'src/utils/liveCapture.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'silent' });
-    const { shareProblem, frameChanged, toPcm16 } = await import(pathToFileURL(out).href);
+    const { shareProblem, frameChanged, toPcm16, toThumb, noPicturesSent, pictureToSend, pictureSent, RETURN_BEATS } = await import(pathToFileURL(out).href);
     ok('a window may be shared', shareProblem({ displaySurface: 'window' }) === null);
     ok('a browser tab may be shared', shareProblem({ displaySurface: 'browser' }) === null);
     ok('a whole screen is refused', shareProblem({ displaySurface: 'monitor' }) === 'screen');
@@ -914,6 +1069,29 @@ section('9. the page: what it shares and sends');
     const c = new Uint8Array(64 * 36).fill(101);
     ok('sensor noise alone is not a change', frameChanged(a, c) === false);
     ok('the first picture is always sent', frameChanged(null, a) === true);
+
+    // Red to a green of the same brightness: a grey thumbnail would read the same.
+    const rgba = (r, g, b) => new Uint8ClampedArray(16 * 4).map((_, i) => [r, g, b, 255][i % 4]);
+    ok('a colour that changes at the same brightness is a change', frameChanged(toThumb(rgba(255, 0, 0)), toThumb(rgba(0, 130, 0))) === true);
+    ok('the same colour is not', frameChanged(toThumb(rgba(40, 90, 200)), toThumb(rgba(42, 88, 203))) === false);
+
+    // What is sent of a window: a blinking cursor (A, B, A, B...) after one send each, a dialog
+    // closed back onto the earlier view once it holds, a picture the encoder refused again.
+    const thumb = (v) => new Uint8Array(48).fill(v);
+    const A = thumb(10), B = thumb(200), C = thumb(100);
+    let sent = noPicturesSent();
+    const beat = (t) => { const go = pictureToSend(sent, t); if (go) pictureSent(sent, t); return go; };
+    ok('the first picture goes', beat(A) === true);
+    ok('a change goes', beat(B) === true);
+    const blinks = [A, B, A, B, A, A, B, B, A, B].map(beat);
+    ok('a cursor blinking between the two is not sent again, even caught twice in a row', blinks.every(go => !go), JSON.stringify(blinks));
+    sent = noPicturesSent();
+    beat(A); beat(C);
+    const back = [A, A, A].map(beat);
+    ok(`a return to the earlier view is sent once it holds for ${RETURN_BEATS} beats`, back.join() === 'false,false,true', back.join());
+    ok('after which the view it left is the earlier one', beat(C) === false && beat(C) === false && beat(C) === true);
+    sent = noPicturesSent();
+    ok('a picture not recorded as sent (the encoder refused it) goes on the next beat', pictureToSend(sent, A) === true && pictureToSend(sent, A) === true);
 
     const samples = new Float32Array(480).fill(0.5);
     const pcm = toPcm16(samples, 48000);

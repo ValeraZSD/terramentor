@@ -426,8 +426,9 @@ export function settingsForConnection(id, { model } = {}) {
  *  chat model: the live teacher's engine. '' when none holds a key for that
  *  address. Never leaves the server. */
 export function savedKeyOf(kind, origin) {
-    const rows = allRows().filter(r => r.kind === kind && !!origin && r.key_origin === origin);
+    // Reconciled first: it can add a row or bind a key to its address, and the rows read must show that.
     const activeId = reconcile();
+    const rows = allRows().filter(r => r.kind === kind && !!origin && r.key_origin === origin);
     rows.sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId));
     for (const r of rows) {
         const { key } = keyOf(r);

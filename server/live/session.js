@@ -5,7 +5,9 @@
 // passes them to the engine (at most one changed frame a second; a close-up
 // the teacher asks for goes at once; a picture from before a pause is never
 // sent after it) and passes the engine's voice, words and marks back to every
-// page watching. What the app
+// page watching. Each pause starts a new `epoch`: the page names the epoch its
+// audio or picture was captured in, and anything from an earlier one (an
+// upload still on its way when the learner paused) is refused. What the app
 // owns here, whatever engine runs:
 //   - help is counted from what the app saw happen (a mark drawn on a page
 //     that was watching, a turn the teacher spoke), never from the model's
@@ -78,6 +80,12 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     let lastFrameSent = -Infinity;
     /** @type {Buffer | null} */
     let lastFrame = null;
+    /** Counts the pauses: media captured before the newest one is not taken after it. */
+    let epoch = 0;
+    /** The page's number for the newest picture taken since the last resume: an older one that arrives late is refused. */
+    let lastFrameN = 0;
+    /** Close-ups being made, by the teacher's call id; a call the engine cancels is dropped from it. */
+    const looking = new Set();
     let liveMs = 0;
     /** @type {number | null} */
     let linkUpAt = null;
@@ -114,7 +122,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     };
     const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
     // `link`: whether the engine link is up now, so a state sent during a reconnect does not read as linked.
-    const snapshot = () => ({ id, state, why, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes] });
+    const snapshot = () => ({ id, state, why, epoch, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes] });
+    /** Whether media the page captured in epoch `e` may still be taken (none named: the current one). */
+    const inEpoch = (/** @type {number | undefined} */ e) => e === undefined || e === epoch;
     const sayState = () => send({ type: 'state', ...snapshot() });
     const instructions = () => teacherInstructions({ level, notes });
 
@@ -145,11 +155,19 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         }
         if (call.kind === 'look') {
             if (!lastFrame) return refuse('no picture of the window yet');
+            const from = epoch;
+            looking.add(callId);
             let closeUp;
-            try { closeUp = await crop(lastFrame, call.box); } catch { return refuse('that area could not be enlarged'); }
-            if (state === 'ended') return;
-            // A paused engine takes no picture, so the close-up would never follow the answer.
-            if (state !== 'live') return refuse('the session was paused before the close-up could be shown');
+            try { closeUp = await crop(lastFrame, call.box); } catch { looking.delete(callId); return refuse('that area could not be enlarged'); }
+            // A call the engine cancelled while the crop was made is neither answered nor shown.
+            if (!looking.delete(callId) || state === 'ended') return;
+            // A crop begun before a pause is refused, even after a resume: a paused engine takes no
+            // picture, and the window it shows is one the learner has since moved on from. (A
+            // close-up cannot start while paused: a pause drops the last picture.)
+            if (epoch !== from) return refuse('the session was paused before the close-up could be shown');
+            // While the link is being replaced, the engine's one waiting picture is the newest window,
+            // which would take the close-up's place behind the answer that promised it.
+            if (linkUpAt === null) return refuse('the connection was being renewed; ask again in a moment');
             const b = call.box;
             answer({ result: `The next picture is the area ${b.left},${b.top} to ${b.right},${b.bottom} enlarged; the live window follows after it.` }, 'WHEN_IDLE');
             sendFrame(closeUp);
@@ -190,6 +208,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             case 'tool':
                 onTool(e).catch((err) => console.error('[live] tool failed:', err?.message || err));
                 return;
+            case 'cancel':
+                for (const callId of e.ids || []) looking.delete(String(callId));
+                return;
             case 'usage':
                 onUsage?.(e.usage);
                 return;
@@ -210,6 +231,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // The page sends nothing while paused, so the last picture is from before the pause: it is
         // not sent again on resume, nor cropped for a closer look, once the learner has moved on.
         lastFrame = null;
+        // A new epoch: audio and pictures still on their way from before the pause are refused.
+        epoch++;
         engine.pause();
         // A turn cut off by the pause never completes; the next reply is a turn of its own.
         speaking = false;
@@ -253,23 +276,38 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 if (!pages.size) pageGoneSince = now();
             };
         },
-        /** @param {Buffer} pcm */
-        audio(pcm) {
+        /**
+         * Microphone audio captured in epoch `at`. False when it is from before
+         * the newest pause, so the route can say so.
+         * @param {Buffer} pcm @param {number} [at]
+         */
+        audio(pcm, at) {
+            if (!inEpoch(at)) return false;
             if (state === 'live') engine.audio(pcm);
+            return true;
         },
         /**
          * A changed frame of the shared window (the page sends only changes).
          * One inside the gap waits for it to pass, so the last change before
-         * the screen goes still always reaches the teacher.
-         * @param {Buffer} jpeg
+         * the screen goes still always reaches the teacher. `n` is the page's
+         * count of pictures: uploads can overtake each other, and an older
+         * picture arriving after a newer one is refused, as is one captured
+         * before the newest pause. False when refused for either.
+         * @param {Buffer} jpeg @param {{ epoch?: number, n?: number }} [from]
          */
-        frame(jpeg) {
-            if (state === 'ended' || state === 'paused') return;
+        frame(jpeg, { epoch: at, n } = {}) {
+            if (!inEpoch(at)) return false;
+            if (state === 'ended' || state === 'paused') return true;
+            if (n !== undefined) {
+                if (n <= lastFrameN) return false;
+                lastFrameN = n;
+            }
             lastFrame = jpeg;
             lastActivity = now();
-            if (state !== 'live') return;
+            if (state !== 'live') return true;
             if (now() - lastFrameSent >= FRAME_GAP_MS) sendFrame(jpeg);
             else sendNewestLater();
+            return true;
         },
         /** @param {string} next */
         setHelpLevel(next) {
@@ -282,19 +320,26 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         },
         pause,
         resume() {
+            // The count starts again at every resume, a resume while live included: a reloaded page
+            // counts from 1, and if the pause it sent on loading was never heard, the session is
+            // still live here and the old count would refuse every picture. (Pictures sent while
+            // paused are not counted.)
+            lastFrameN = 0;
             if (state !== 'paused') return;
             engine.resume();
             state = 'live';
             why = '';
             lastActivity = lastHeard = now();
             // The page sends the window whole on its next beat, so the teacher sees it as it is now;
-            // nothing from before the pause goes ahead of it.
+            // nothing from before the pause goes ahead of it, and no gap from then holds it back.
+            lastFrameSent = -Infinity;
             sayState();
         },
         end,
         tick() {
             if (state === 'ended') return;
-            if (!pages.size && now() - pageGoneSince > orphanMs) return end('page-gone');
+            // No page can attach before the start is answered, so a connect still running is not a page gone.
+            if (state !== 'connecting' && !pages.size && now() - pageGoneSince > orphanMs) return end('page-gone');
             if (state === 'live' && now() - lastActivity > idleMs) return pause('idle');
             if (state === 'live' && now() - lastHeard > unheardMs) pause('unheard');
         },

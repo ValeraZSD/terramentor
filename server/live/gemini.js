@@ -56,6 +56,9 @@ const HANDLE_TTL_MS = 110 * 60_000;
  * @typedef {Error & { kind?: string }} EngineError
  */
 
+/** New standing instructions for a session already set up. @param {string} text */
+const instructionsMessage = (text) => JSON.stringify({ contextUpdate: { systemInstruction: { parts: [{ text }] } } });
+
 /**
  * The `setup` message for one connection.
  * @param {EngineConfig & { handle?: string }} c
@@ -145,9 +148,12 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     /** Each connect() takes a number; one that a newer connect, a pause or a close overtook drops its socket. */
     let connectGen = 0;
     let pausedAt = 0;
-    /** @type {string[]} */
+    /** Audio waiting for the link, each message with the PCM bytes it carries. @type {{ msg: string, bytes: number }[]} */
     let heldAudio = [];
     let heldAudioBytes = 0;
+    /** The instructions the engine was last given (in a setup or an update): a change made while a setup
+     *  was being answered is sent once it is. */
+    let givenInstructions = '';
     /** @type {string | null} */
     let heldFrame = null;
     /** @type {string[]} */
@@ -179,7 +185,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
 
     function flushHeld() {
         for (const a of heldAnswers) sendNow(a);
-        for (const a of heldAudio) sendNow(a);
+        for (const a of heldAudio) sendNow(a.msg);
         if (heldFrame) sendNow(heldFrame);
         heldAudio = []; heldAudioBytes = 0; heldFrame = null; heldAnswers = [];
     }
@@ -203,6 +209,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         try { sock.binaryType = 'arraybuffer'; } catch { }
         const sendSetup = () => {
             if (sock !== ws) return;
+            givenInstructions = config.instructions;
             sendNow(JSON.stringify(geminiSetup({ ...config, handle })));
         };
         // A socket can be open already by the time `open` resolves.
@@ -242,6 +249,8 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             ready = true;
             everReady = true;
             attempts = 0;
+            // Instructions changed after the setup went out (a new level, a note) are not in it.
+            if (config.instructions !== givenInstructions) sendNow(instructionsMessage(config.instructions));
             emit({ type: 'link', up: true });
             flushHeld();
             if (starting) { const s = starting; starting = null; s.resolve(); }
@@ -308,11 +317,10 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             if (wanted !== 'open') return;
             const msg = JSON.stringify({ realtimeInput: { audio: { data: pcm.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
             if (ready && sendNow(msg)) return;
-            heldAudio.push(msg);
+            heldAudio.push({ msg, bytes: pcm.length });
             heldAudioBytes += pcm.length;
             while (heldAudioBytes > HOLD_AUDIO_BYTES && heldAudio.length > 1) {
-                const dropped = heldAudio.shift() || '';
-                heldAudioBytes -= Math.round(dropped.length * 0.75);
+                heldAudioBytes -= heldAudio.shift()?.bytes ?? 0;
             }
         },
         /** @param {Buffer} jpeg */
@@ -335,7 +343,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         /** New standing instructions for the rest of the session. @param {string} instructions */
         instruct(instructions) {
             config = { ...config, instructions };
-            if (ready) sendNow(JSON.stringify({ contextUpdate: { systemInstruction: { parts: [{ text: instructions }] } } }));
+            if (ready && sendNow(instructionsMessage(instructions))) givenInstructions = instructions;
         },
         /** A change the engine takes only at setup: reconnect with the handle. @param {Partial<EngineConfig>} c */
         reconfigure(c) {

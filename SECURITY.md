@@ -1224,8 +1224,10 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   pause or end it, and also on its own: a pause when nothing in the window has changed and
   nothing has been heard for 10 minutes; a pause when nothing has been heard for 30 minutes,
   however much the window changes ("heard" is any words transcribed from the microphone, so
-  speech it picks up from your speakers counts too); an end when no page has had the session
-  open for 30 seconds; an end, within 5 seconds, when the Labs switch is turned off. It goes
+  speech it picks up from your speakers counts too); an end once no page has had the session
+  open for 30 seconds after it connected (checked every 5 seconds, so within 35); an end, within 5 seconds, when the
+  Labs switch is turned off, also while a session is still connecting. A connection still being
+  opened when you pause or end is closed as soon as it opens, before anything is sent on it. It goes
   through `safeWebSocket` in `server/netSafety.js`: the host is vetted and its address pinned
   like every other outbound request. A long session reconnects to the same host when Google
   asks it to; a paused one holds no connection.
@@ -1240,16 +1242,21 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   to look closer, an enlarged crop of the newest picture at once, followed by that picture
   again (a picture from before a pause is neither sent nor enlarged after it); the help level
   you chose and the teacher's own notes from this session. The app refuses a whole-screen share before anything is sent. When you
-  press the browser's own "Stop sharing", the page asks the server to pause the session.
+  press Pause or the browser's own "Stop sharing", the page asks the server to pause the session,
+  again if no answer comes (three tries, 2 seconds apart), and again whenever the server reports
+  the session live while the page holds it.
   Nothing from your library is sent.
 - **What the teacher is told to keep.** Its own notes go back into its standing instructions
   for the rest of the session (up to 40), so they outlive its capped memory. A note is written by
   the model and can echo text that was on the shared window, so a window built to steer the
   teacher can leave notes that keep steering it until the session ends. The notes are shown to
-  you as they are written and are gone when the session ends.
+  you as they are written; the teacher stops being given them when the session ends.
 - **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
-  said and the notes live in memory and are gone when the session ends. The activity log
-  records one line per session as numbers only (minutes, marks, turns, and why it ended).
+  said and the notes live in memory. The server drops them when the session ends; the page keeps
+  what was said and the notes on the session's summary until you start another session or leave
+  the page. When the activity log is on, it records one line per session: how long it ran, its
+  live minutes, marks and turns, and why it ended (such as `learner` or `labs-off`), never the
+  audio, the pictures, the words or the notes.
 - **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
   app is the live time it was connected.
 
@@ -1430,7 +1437,10 @@ about ten minutes:
    was started with `ALLOW_PRIVATE_FETCH=1`; cloud metadata addresses stay refused): a page link's
    redirect may reach another host, a caption request's only one on `youtube.com`.
    With the screen teacher turned on under Labs, a session you start holds one connection to
-   `generativelanguage.googleapis.com` while it is live, and none when no session is live.
+   `generativelanguage.googleapis.com` while it is live, and none once it is paused or ended (a
+   connection still being opened at that moment closes as soon as it opens). If the AI features
+   above also use a Gemini key, they reach the same host: check the teacher with them pointed
+   elsewhere.
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.

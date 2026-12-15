@@ -5,14 +5,19 @@
 //   GET  /api/live                        the switch, whether a key is saved, the session
 //   POST /api/live/sessions               start one ({ helpLevel })
 //   GET  /api/live/sessions/:id/events    the page's event stream (SSE)
-//   POST /api/live/sessions/:id/audio     16 kHz 16-bit mono PCM, raw bytes
-//   POST /api/live/sessions/:id/frame     one JPEG of the shared window, raw bytes
+//   POST /api/live/sessions/:id/audio?e=  16 kHz 16-bit mono PCM, raw bytes
+//   POST /api/live/sessions/:id/frame?e=&n=  one JPEG of the shared window, raw bytes
+//
+// `e` is the session's epoch the media was captured in (a pause starts a new
+// one) and `n` the page's count of pictures: media from before a pause, or a
+// picture overtaken by a newer one, is refused with 409 `stale`.
 //   POST /api/live/sessions/:id/help      { level }
 //   POST /api/live/sessions/:id/pause | resume | end
 //
 // Nothing of a session is written to disk: the transcript and the teacher's
-// notes live in memory and are gone when it ends. The activity log gets one
-// line per session (minutes and counts, no content).
+// notes live in memory, and the server drops them when it ends (the page keeps
+// its summary until it starts another or is left). The activity log, when on,
+// gets one line per session (minutes, counts and why it ended; no content).
 
 import express from 'express';
 import { routeTable } from './routeTable.js';
@@ -98,18 +103,23 @@ app.post('/api/live/sessions', async (req, res) => {
         },
     });
     current = session;
+    // The checks run from the start, so the Labs switch turned off during a slow connect ends it too.
+    if (!ticker) { ticker = setInterval(tickLive, TICK_MS); ticker.unref?.(); }
+    const labsOff = () => refuse(res, 409, 'labs-off', k('Turn on the screen teacher in Settings, under AI & Models, first.'));
     try {
         await session.start();
     } catch (err) {
         session.end('engine-error');
         if (current === session) current = null;
+        if (!labsOn()) return labsOff();
         const kind = /** @type {any} */ (err)?.kind;
         if (kind === 'key') return refuse(res, 502, 'key', k('Gemini refused the key. Check it in Settings, under AI & Models.'));
         if (kind === 'quota') return refuse(res, 502, 'quota', k('The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.'));
         return refuse(res, 502, 'engine', k('The screen teacher could not reach Gemini. Try again in a moment.'));
     }
+    // Turned off while it connected, between two checks: it ends before the page sends anything.
+    if (!labsOn()) { session.end('labs-off'); return labsOff(); }
     if (current !== session) return refuse(res, 502, 'engine', k('The screen teacher could not reach Gemini. Try again in a moment.'));
-    if (!ticker) { ticker = setInterval(tickLive, TICK_MS); ticker.unref?.(); }
     res.json(session.state());
 });
 
@@ -133,24 +143,33 @@ app.get('/api/live/sessions/:id/events', theSession, (req, res) => {
     res.on('close', () => { stopKeepAlive(); detach(); });
 });
 
+/** A whole number from the query, or null. @param {unknown} v */
+const count = (v) => { const n = typeof v === 'string' && /^\d{1,15}$/.test(v) ? Number(v) : NaN; return Number.isSafeInteger(n) ? n : null; };
+/** @param {import('express').Response} res */
+const stale = (res) => res.status(409).json({ ...apiError('captured before the session last paused, or overtaken by a newer picture'), reason: 'stale' });
+
 const rawAudio = express.raw({ type: 'application/octet-stream', limit: AUDIO_LIMIT });
 app.post('/api/live/sessions/:id/audio', theSession, rawAudio, (req, res) => {
     const body = req.body;
+    const epoch = count(req.query.e);
+    if (epoch === null) return res.status(400).json(apiError('expected the epoch the audio was captured in'));
     if (!Buffer.isBuffer(body) || !body.length || body.length % 2) return res.status(400).json(apiError('expected 16-bit PCM audio'));
-    /** @type {any} */ (req).liveSession.audio(body);
+    if (!(/** @type {any} */ (req).liveSession.audio(body, epoch))) return stale(res);
     res.status(204).end();
 });
 
 const rawFrame = express.raw({ type: 'image/jpeg', limit: FRAME_LIMIT });
 app.post('/api/live/sessions/:id/frame', theSession, rawFrame, (req, res) => {
     const body = req.body;
+    const epoch = count(req.query.e), n = count(req.query.n);
+    if (epoch === null || !n) return res.status(400).json(apiError('expected the epoch and number of the picture'));
     const isJpeg = Buffer.isBuffer(body) && body.length > 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
     if (!isJpeg) return res.status(400).json(apiError('expected a JPEG picture'));
     const size = jpegSize(body);
     // A picture whose size cannot be read is not a picture the page made.
     if (!size) return res.status(400).json(apiError('expected a whole JPEG picture'));
     if (size.width > MAX_FRAME_EDGE || size.height > MAX_FRAME_EDGE) return res.status(400).json(apiError(`a frame is at most ${MAX_FRAME_EDGE} px on a side`));
-    /** @type {any} */ (req).liveSession.frame(body);
+    if (!(/** @type {any} */ (req).liveSession.frame(body, { epoch, n }))) return stale(res);
     res.status(204).end();
 });
 
