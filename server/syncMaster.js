@@ -320,15 +320,18 @@ const inheritedMark = (table, row) => (row.deleted_by && row.deleted_by !== 'app
 
 // What a deleted row takes with it, as softDelete.js TAKES has it: [table,
 // WHERE over `?` = the row's id]. tools/sync-master-gates.mjs compares the two.
-const SUBTREE = `WITH RECURSIVE sub(id) AS (
-        SELECT id FROM nodes WHERE id = ?
-        UNION ALL SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)`;
+// They reach deleted rows on purpose; the marks sit outside the strings, which
+// stay the same text as softDelete.js's.
+const SUBTREE = ['WITH RECURSIVE sub(id) AS (',
+    '        SELECT id FROM nodes WHERE id = ?', /* with deleted */
+    '        UNION ALL SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)', /* with deleted */
+].join('\n');
 export const TAKES = Object.freeze({
     projects: [
         ['nodes', 'project_id = ?'],
-        ['resources', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'],
-        ['flashcards', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'],
-        ['quizzes', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'],
+        ['resources', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'], /* with deleted */
+        ['flashcards', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'], /* with deleted */
+        ['quizzes', 'node_id IN (SELECT id FROM nodes WHERE project_id = ?)'], /* with deleted */
     ],
     nodes: [
         ['nodes', `id IN (${SUBTREE} SELECT id FROM sub) AND id <> ?`],
@@ -394,11 +397,11 @@ function settleDeletes(ctx, t, k, wasDeleted) {
 const markFrom = (table, a) => `CASE WHEN ${a}.deleted_at IS NULL THEN NULL
     WHEN ${a}.deleted_by IS NOT NULL AND ${a}.deleted_by <> 'app' THEN ${a}.deleted_by ELSE '${table}:' || ${a}.uuid END`;
 const OWED_MARK = {
-    nodes: `COALESCE((SELECT ${markFrom('nodes', 'p')} FROM nodes p WHERE p.id = x.parent_id),
-        (SELECT ${markFrom('projects', 'q')} FROM projects q WHERE q.id = x.project_id))`,
-    resources: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p WHERE p.id = x.node_id)`,
-    flashcards: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p WHERE p.id = x.node_id)`,
-    quizzes: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p WHERE p.id = x.node_id)`,
+    nodes: `COALESCE((SELECT ${markFrom('nodes', 'p')} FROM nodes p /* with deleted */ WHERE p.id = x.parent_id),
+        (SELECT ${markFrom('projects', 'q')} FROM projects q /* with deleted */ WHERE q.id = x.project_id))`,
+    resources: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p /* with deleted */ WHERE p.id = x.node_id)`,
+    flashcards: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p /* with deleted */ WHERE p.id = x.node_id)`,
+    quizzes: `(SELECT ${markFrom('nodes', 'p')} FROM nodes p /* with deleted */ WHERE p.id = x.node_id)`,
 };
 const fixMarks = (ctx, t, where, args) => ctx.prep(`UPDATE ${t} AS x SET deleted_by = ${OWED_MARK[t]}
     WHERE x.deleted_at IS NOT NULL AND x.deleted_by IS NOT NULL AND x.deleted_by <> 'app'
