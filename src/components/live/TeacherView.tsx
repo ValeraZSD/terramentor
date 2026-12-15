@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CircleStop, Loader2, Pause, Play, ScreenShare } from 'lucide-react';
+import { CircleStop, Loader2, Pause, Play, ScreenShare, Settings as SettingsIcon } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
@@ -37,12 +37,21 @@ function useLevels() {
     ];
 }
 
+/** What the chosen level means, in one line under the choice. */
+function LevelHint({ level }: { level: LiveHelpLevel }) {
+    const { t } = useTranslation();
+    const text = level === 'ask' ? t("It speaks only when you talk to it.")
+        : level === 'coach' ? t("It comments on your steps as you work.")
+            : t("It stays quiet while you make progress and speaks up when you seem stuck.");
+    return <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">{text}</p>;
+}
+
 function problemText(p: LiveProblem, t: (k: string) => string): string | null {
     if (!p) return null;
     switch (p.kind) {
         case 'screen': return t("That was a whole screen. Pick one window or one browser tab, so the teacher sees only what you are learning.");
         case 'unknown': return t("This browser did not say what was shared, so nothing was sent. Pick one window or one browser tab.");
-        case 'mic': return t("The teacher needs your microphone to hear you. Allow it in the browser's address bar, then share again.");
+        case 'mic': return t("The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.");
         case 'no-share': return null;
         case 'server': return p.text || t("The screen teacher could not start. Try again in a moment.");
     }
@@ -54,6 +63,12 @@ function StartPanel({ live }: { live: Live }) {
     const levels = useLevels();
     const fmt = useNumberFormat();
     const problem = problemText(live.problem, t);
+    // A refusal the learner puts right in Settings gets the way there.
+    const reason = live.problem?.kind === 'server' ? live.problem.reason : undefined;
+    const fix = reason === 'key' ? { label: t("Check the key in Settings"), to: '/settings#ai' }
+        : reason === 'no-key' ? { label: t("Add a Gemini key"), to: '/settings#ai' }
+            : reason === 'labs-off' ? { label: t("Turn it on in Settings"), to: '/settings#ai/labs-screen-teacher' }
+                : null;
     const starting = live.phase === 'starting';
 
     if (live.phase === 'loading') return <div className="h-full" aria-busy="true" />;
@@ -67,10 +82,14 @@ function StartPanel({ live }: { live: Live }) {
         actions = <Button variant="primary" onClick={() => void live.refresh()}>{t("Try again")}</Button>;
     } else if (live.phase === 'off') {
         body = <p>{t("The screen teacher is a Labs feature and is turned off. Turn it on in Settings, under AI & Models.")}</p>;
-        actions = <Button variant="primary" onClick={() => navigate('/settings#ai/labs-screen-teacher')}>{t("Open Settings")}</Button>;
+        actions = <Button variant="primary" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#ai/labs-screen-teacher')}>{t("Turn it on in Settings")}</Button>;
     } else if (live.phase === 'no-key') {
         body = <p>{t("The screen teacher runs on Google's Gemini Live and needs a Gemini key on a paid plan. Add one in Settings, under AI & Models.")}</p>;
-        actions = <Button variant="primary" onClick={() => navigate('/settings#ai')}>{t("Add a Gemini key")}</Button>;
+        actions = <Button variant="primary" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#ai')}>{t("Add a Gemini key")}</Button>;
+    } else if (live.phase === 'elsewhere') {
+        title = t("Running in another tab");
+        body = <p>{t("A screen teacher session is running in another tab or window. Go on there, or end it here to start a new one.")}</p>;
+        actions = <Button variant="neutral" icon={<CircleStop className="w-4 h-4" aria-hidden="true" />} onClick={() => void live.endElsewhere()}>{t("End that session")}</Button>;
     } else if (live.phase === 'share-stopped') {
         title = t("Sharing stopped");
         body = <p>{t("The session is paused and nothing is sent. Share a window to go on.")}</p>;
@@ -87,11 +106,9 @@ function StartPanel({ live }: { live: Live }) {
         body = (
             <>
                 {s.error && <p className="font-medium text-red-700 dark:text-red-300">{endedError(s.error, t)}</p>}
-                {s.why === 'page-gone' && <p>{t("It ended because this page was closed.")}</p>}
-                <p>
-                    {s.liveMs < 60000 ? t("Less than a minute with the teacher.") : withWord(t("{{minutes}} min with the teacher.", { minutes: fmt(minutes) }))}
-                    {s.marks > 0 && <> {withWord(t("{{marks}} marks on your window.", { count: s.marks, marks: fmt(s.marks) }))}</>}
-                </p>
+                {s.why === 'page-gone' && <p>{t("It ended because this page lost its connection to Terramentor.")}</p>}
+                {s.why === 'labs-off' && <p>{t("It ended because the screen teacher was turned off in Settings.")}</p>}
+                <p>{s.liveMs < 60000 ? t("Less than a minute with the teacher.") : withWord(t("{{minutes}} min with the teacher.", { minutes: fmt(minutes) }))}</p>
                 {s.notes.length > 0 && (
                     <div>
                         <h2 className="mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">{t("The teacher's notes")}</h2>
@@ -100,7 +117,12 @@ function StartPanel({ live }: { live: Live }) {
                 )}
             </>
         );
-        actions = <Button variant="primary" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={live.again}>{t("Start another")}</Button>;
+        actions = (
+            <>
+                {s.error === 'key' && <Button variant="neutral" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#ai')}>{t("Check the key in Settings")}</Button>}
+                <Button variant="primary" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={live.again}>{t("Start another")}</Button>
+            </>
+        );
     } else {
         // Ready, or starting while the browser's picker is open.
         body = (
@@ -109,10 +131,16 @@ function StartPanel({ live }: { live: Live }) {
                 <div>
                     <p id="live-level-label" className="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">{t("When it speaks up")}</p>
                     <SegmentedControl label={t("When it speaks up")} value={live.level} options={levels} onChange={(v) => void live.changeLevel(v)} size="md" block="narrow" />
+                    <LevelHint level={live.level} />
                 </div>
             </>
         );
-        actions = <Button variant="primary" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} busy={starting} onClick={() => void live.start()}>{t("Share a window")}</Button>;
+        actions = (
+            <>
+                {fix && <Button variant="neutral" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate(fix.to)}>{fix.label}</Button>}
+                <Button variant="primary" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} busy={starting} onClick={() => void live.start()}>{t("Share a window")}</Button>
+            </>
+        );
     }
 
     return (
@@ -231,6 +259,7 @@ function Stage({ live }: { live: Live }) {
                 <div className="rounded-xl bg-white p-3 shadow-sm dark:bg-slate-800">
                     <p className="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">{t("When it speaks up")}</p>
                     <SegmentedControl label={t("When it speaks up")} value={live.level} options={levels} onChange={(v) => void live.changeLevel(v)} size="sm" block />
+                    <LevelHint level={live.level} />
                 </div>
                 <Captions lines={live.lines} />
                 {live.session && live.session.notes.length > 0 && (
@@ -264,7 +293,7 @@ function StatusLine({ live }: { live: Live }) {
     const running = live.phase === 'live' && live.linkUp;
     let label: React.ReactNode;
     if (live.phase === 'starting') label = <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Connecting")}</>;
-    else if (live.phase === 'paused') label = <>{live.session?.why === 'idle' ? withWord(t("Paused: nothing changed for 10 minutes")) : t("Paused")}</>;
+    else if (live.phase === 'paused') label = <>{live.session?.why === 'idle' ? withWord(t("Paused: nothing changed for 10 minutes")) : t("Paused: nothing is sent")}</>;
     else if (!live.linkUp) label = <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Reconnecting")}</>;
     else label = <><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" aria-hidden="true" />{t("Live")}</>;
     return (

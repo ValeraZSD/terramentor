@@ -248,8 +248,6 @@ const enPlurals: Record<string, string> = {
     "{{length}} decks become topics_other": "{{length}} decks become topics",
     "{{length}} questions_one": "{{length}} question",
     "{{length}} questions_other": "{{length}} questions",
-    "{{marks}} marks on your window._one": "{{marks}} mark on your window.",
-    "{{marks}} marks on your window._other": "{{marks}} marks on your window.",
     "{{min}} of {{length}} cards_one": "{{min}} of {{length}} card",
     "{{min}} of {{length}} cards_other": "{{min}} of {{length}} cards",
     "{{n}} cards are still new._one": "{{n}} card is still new.",

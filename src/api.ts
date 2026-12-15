@@ -1041,10 +1041,12 @@ export const api = {
     liveSend: (id: string, kind: 'audio' | 'frame', body: ArrayBuffer | Blob) => apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/${kind}`, {
         method: 'POST', body, headers: { 'Content-Type': kind === 'audio' ? 'application/octet-stream' : 'image/jpeg' },
     }, true),
-    /** The session's events, until it ends or `signal` fires. */
-    liveEvents: async function* (id: string, signal: AbortSignal): AsyncGenerator<LiveEvent> {
+    /** The session's events, until it ends or `signal` fires; `onOpen` runs once the stream is up.
+     *  A refusal throws with its `status` (404: no such session is running). */
+    liveEvents: async function* (id: string, signal: AbortSignal, onOpen?: () => void): AsyncGenerator<LiveEvent> {
         const res = await apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/events`, { signal }, true);
-        if (!res.ok || !res.body) throw new Error(`API error: ${res.status}`);
+        if (!res.ok || !res.body) throw Object.assign(new Error(`API error: ${res.status}`), { status: res.status });
+        onOpen?.();
         for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: SSE_STALE_MS })) yield json as LiveEvent;
     },
 

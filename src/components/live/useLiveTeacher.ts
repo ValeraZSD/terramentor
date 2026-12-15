@@ -11,6 +11,7 @@ import type { LiveEvent, LiveHelpLevel, LiveMark, LiveState, LiveStatus } from '
 
 export type LivePhase =
     | 'loading' | 'unreached' | 'off' | 'no-key'
+    | 'elsewhere'      // a session runs that another tab or window started
     | 'ready'          // nothing running: pick a window to start
     | 'starting'       // the picker, the microphone, the engine getting ready
     | 'live' | 'paused'
@@ -20,14 +21,30 @@ export type LivePhase =
 /** Why the last try to start did not: shown on the start panel, then cleared. */
 export type LiveProblem =
     | { kind: 'screen' } | { kind: 'unknown' } | { kind: 'mic' } | { kind: 'no-share' }
-    | { kind: 'server'; text: string } | null;
+    | { kind: 'server'; text: string; reason?: string } | null;
 
 export interface LiveLine { who: 'teacher' | 'learner'; text: string; open: boolean }
-export interface LiveSummary { liveMs: number; marks: number; notes: string[]; why: string; error: string | null }
+export interface LiveSummary { liveMs: number; notes: string[]; why: string; error: string | null }
 
 /** The teacher speaks 24 kHz. */
 const VOICE_RATE = 24000;
 const MAX_LINES = 60;
+/** A page that cannot reach its session's events for this long stops waiting: the server ends a
+ *  session no page has open after 30 seconds, and checks every 5. */
+const GIVE_UP_MS = 35_000;
+/** Microphone audio waiting to be sent, in 100 ms chunks: past two seconds behind, the oldest goes. */
+const MAX_AUDIO_QUEUE = 20;
+
+/** The session this tab started, so a reload takes it back and another tab leaves it alone. */
+const TAB_KEY = 'tm-live-session';
+const tabSession = {
+    get: (): string | null => { try { return sessionStorage.getItem(TAB_KEY); } catch { return null; } },
+    set: (id: string) => { try { sessionStorage.setItem(TAB_KEY, id); } catch { /* private mode: a reload leaves it */ } },
+    clear: () => { try { sessionStorage.removeItem(TAB_KEY); } catch { /* as above */ } },
+};
+
+/** The server answered that no such session runs. */
+const isGone = (err: unknown) => (err as { status?: number } | null)?.status === 404;
 
 /** Chromium's frame grabber; absent from the DOM types. */
 type GrabFrame = { grabFrame(): Promise<ImageBitmap> };
@@ -66,6 +83,10 @@ export function useLiveTeacher() {
     const lastError = useRef<string | null>(null);
     const phaseRef = useRef<LivePhase>('loading');
     phaseRef.current = phase;
+    const sessionRef = useRef<LiveState | null>(null);
+    sessionRef.current = session;
+    const readAtRef = useRef(0);
+    readAtRef.current = readAt;
 
     // ---- the teacher's voice -------------------------------------------------
     const silence = useCallback(() => {
@@ -136,7 +157,31 @@ export function useLiveTeacher() {
         void m.ctx.close().catch(() => { });
     }, [silence]);
 
-    const onEvent = useCallback((e: LiveEvent) => {
+    /** The session is over: the summary is shown. Said once, by whichever of the stream, the answer
+     *  to End or a lost connection comes first. */
+    const finish = useCallback((id: string, s: Omit<LiveSummary, 'error'>) => {
+        if (idRef.current !== id) return;
+        idRef.current = null;
+        if (tabSession.get() === id) tabSession.clear();
+        events.current?.abort();
+        stopMedia();
+        dropMark(null);
+        closeLines();
+        setSummary({ ...s, error: lastError.current });
+        setPhase('ended');
+    }, [closeLines, dropMark, stopMedia]);
+
+    /** The page cannot reach its session any more (asleep, offline, the server restarted): the server
+     *  has ended it or will, so the page ends it too, and asks the server once more in case it can. */
+    const lost = useCallback((id: string) => {
+        if (idRef.current !== id) return;
+        void api.liveControl(id, 'end').catch(() => { });
+        const s = sessionRef.current;
+        const sinceRead = phaseRef.current === 'live' ? Date.now() - readAtRef.current : 0;
+        finish(id, { liveMs: (s?.liveMs ?? 0) + sinceRead, notes: s?.notes ?? [], why: 'page-gone' });
+    }, [finish]);
+
+    const onEvent = useCallback((e: LiveEvent, id: string) => {
         switch (e.type) {
             case 'state': {
                 const { type: _type, ...s } = e;
@@ -158,55 +203,71 @@ export function useLiveTeacher() {
             case 'note': setSession(prev => (prev ? { ...prev, notes: [...prev.notes, e.text] } : prev)); return;
             case 'error': lastError.current = e.kind; return;
             case 'ended':
-                events.current?.abort();
-                stopMedia();
-                dropMark(null);
-                closeLines();
-                idRef.current = null;
-                setSummary({ liveMs: e.summary.liveMs, marks: e.summary.help.marks, notes: e.summary.notes, why: e.summary.why, error: lastError.current });
-                setPhase('ended');
+                finish(id, { liveMs: e.summary.liveMs, notes: e.summary.notes, why: e.summary.why });
                 return;
         }
-    }, [addMark, closeLines, dropMark, play, say, silence, stopMedia]);
+    }, [addMark, closeLines, dropMark, finish, play, say, silence]);
 
-    /** Follows the session's events; a dropped stream is picked up again while the session runs. */
+    /** Follows the session's events. A dropped stream is picked up again while the session runs;
+     *  the server saying it is gone, or no stream for GIVE_UP_MS, ends it here too. */
     const follow = useCallback((id: string) => {
         events.current?.abort();
         const ctrl = new AbortController();
         events.current = ctrl;
         void (async () => {
-            for (let tries = 0; tries < 5 && !ctrl.signal.aborted && idRef.current === id; tries++) {
+            let downSince = Date.now();
+            while (!ctrl.signal.aborted && idRef.current === id) {
+                let opened = false;
                 try {
-                    for await (const e of api.liveEvents(id, ctrl.signal)) { tries = 0; onEvent(e); }
-                } catch { /* reconnect below */ }
+                    for await (const e of api.liveEvents(id, ctrl.signal, () => { opened = true; })) onEvent(e, id);
+                } catch (err) {
+                    if (isGone(err) && !ctrl.signal.aborted) { lost(id); return; }
+                }
                 if (ctrl.signal.aborted || idRef.current !== id) return;
+                if (opened) downSince = Date.now();
+                else if (Date.now() - downSince > GIVE_UP_MS) { lost(id); return; }
                 await new Promise(r => setTimeout(r, 1000));
             }
         })();
-    }, [onEvent]);
+    }, [lost, onEvent]);
 
     const refresh = useCallback(async () => {
         try {
             const s = await api.liveStatus();
             setStatus(s);
-            setLevel(s.session?.helpLevel ?? s.defaultHelpLevel);
-            if (s.session && s.session.state !== 'ended') {
-                // A session left running (this page was reloaded): it waits,
+            const running = s.session && s.session.state !== 'ended' ? s.session : null;
+            const mine = running && tabSession.get() === running.id ? running : null;
+            setLevel(mine?.helpLevel ?? s.defaultHelpLevel);
+            if (mine) {
+                // This tab's session, left running by a reload: it waits,
                 // paused, for a window, and this page keeps it from being
                 // ended as abandoned.
-                idRef.current = s.session.id;
-                setSession(s.session);
+                idRef.current = mine.id;
+                setSession(mine);
                 setReadAt(Date.now());
                 setPhase('share-stopped');
-                follow(s.session.id);
-                if (s.session.state === 'live') void api.liveControl(s.session.id, 'pause').catch(() => { });
-            } else if (s.labs !== 'on') setPhase('off');
-            else if (!s.engine.ready) setPhase('no-key');
-            else setPhase('ready');
+                follow(mine.id);
+                if (mine.state === 'live') void api.liveControl(mine.id, 'pause').catch(() => { });
+            } else if (running) {
+                // Another tab's or window's: left alone (adopting it would pause it under that tab).
+                setPhase('elsewhere');
+            } else {
+                tabSession.clear();
+                if (s.labs !== 'on') setPhase('off');
+                else if (!s.engine.ready) setPhase('no-key');
+                else setPhase('ready');
+            }
         } catch {
             setPhase('unreached');
         }
     }, [follow]);
+
+    /** Ends the session another tab or window runs, so one can start here. */
+    const endElsewhere = useCallback(async () => {
+        const id = status?.session?.id;
+        if (id) await api.liveControl(id, 'end').catch(() => { });
+        await refresh();
+    }, [refresh, status]);
 
     useEffect(() => { void refresh(); }, [refresh]);
 
@@ -251,10 +312,26 @@ export function useLiveTeacher() {
         m.ctx.createMediaStreamSource(m.mic).connect(micNode);
         // A node nothing listens to is never run: it plays into a silent gain.
         micNode.connect(mute).connect(m.ctx.destination);
+        // Audio goes in order, one chunk at a time; a chunk lost on the way is not sent again.
+        const queue: ArrayBuffer[] = [];
+        let sending = false;
+        const pump = async () => {
+            if (sending) return;
+            sending = true;
+            while (queue.length && flowing.current) {
+                const chunk = queue.shift()!;
+                try {
+                    const res = await api.liveSend(id, 'audio', chunk);
+                    if (res.status === 404) { lost(id); break; }
+                } catch { /* the next chunk is newer */ }
+            }
+            sending = false;
+        };
         micNode.port.onmessage = (e: MessageEvent<Float32Array>) => {
-            if (!flowing.current) return;
-            const pcm = toPcm16(e.data, m.ctx.sampleRate);
-            void api.liveSend(id, 'audio', pcm.buffer as ArrayBuffer).catch(() => { });
+            if (!flowing.current) { queue.length = 0; return; }
+            queue.push(toPcm16(e.data, m.ctx.sampleRate).buffer as ArrayBuffer);
+            if (queue.length > MAX_AUDIO_QUEUE) queue.splice(0, queue.length - MAX_AUDIO_QUEUE);
+            void pump();
         };
 
         const worker = new Worker(new URL('./frameWorker.ts', import.meta.url), { type: 'module' });
@@ -275,7 +352,14 @@ export function useLiveTeacher() {
             const msg = e.data;
             if (msg.type === 'ready') { busy = false; return; }
             if (msg.type === 'jpeg' && msg.buffer) {
-                if (flowing.current) void api.liveSend(id, 'frame', msg.buffer).catch(() => { });
+                // A picture the server did not take is not counted as sent: the worker forgets
+                // what it sent, so the window goes again on the next beat even if it did not change.
+                const unsent = () => worker.postMessage({ type: 'forget' });
+                if (!flowing.current) { unsent(); return; }
+                void api.liveSend(id, 'frame', msg.buffer).then(
+                    (res) => { if (res.status === 404) lost(id); else if (!res.ok) unsent(); },
+                    unsent,
+                );
                 return;
             }
             if (msg.type !== 'beat' || busy || !flowing.current || track.readyState !== 'live') return;
@@ -296,7 +380,7 @@ export function useLiveTeacher() {
             setPhase('share-stopped');
         });
         return { ...m, micNode, worker };
-    }, [stopMedia]);
+    }, [lost, stopMedia]);
 
     /** Share a window and start a session, or go on with the one waiting for a window. */
     const start = useCallback(async () => {
@@ -319,6 +403,7 @@ export function useLiveTeacher() {
                 const s = await api.liveStart(level);
                 id = s.id;
                 idRef.current = id;
+                tabSession.set(id);
                 setSession(s);
                 setReadAt(Date.now());
             }
@@ -339,9 +424,12 @@ export function useLiveTeacher() {
                 setStream(null);
             }
             // A session opened here and then left without a page would run until the orphan timer.
-            if (!resuming && idRef.current) { void api.liveControl(idRef.current, 'end').catch(() => { }); idRef.current = null; }
+            if (!resuming && idRef.current) { void api.liveControl(idRef.current, 'end').catch(() => { }); idRef.current = null; tabSession.clear(); }
             events.current?.abort();
-            setProblem({ kind: 'server', text: err instanceof Error ? err.message : '' });
+            const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
+            // Another tab started one first: say so, as on opening the page.
+            if (!resuming && reason === 'busy') { await refresh(); return; }
+            setProblem({ kind: 'server', text: err instanceof Error ? err.message : '', reason });
             if (resuming) await refresh();
             else setPhase('ready');
         }
@@ -352,28 +440,37 @@ export function useLiveTeacher() {
         if (!id) return;
         flowing.current = false;
         silence();
-        try { setSession(await api.liveControl(id, 'pause')); setReadAt(Date.now()); setPhase('paused'); } catch { flowing.current = true; }
-    }, [silence]);
+        try { setSession(await api.liveControl(id, 'pause')); setReadAt(Date.now()); setPhase('paused'); } catch (err) {
+            if (isGone(err)) lost(id); else flowing.current = true;
+        }
+    }, [lost, silence]);
 
     const resume = useCallback(async () => {
         const id = idRef.current;
         if (!id) return;
         media.current?.worker.postMessage({ type: 'forget' });
-        try { setSession(await api.liveControl(id, 'resume')); setReadAt(Date.now()); flowing.current = true; setPhase('live'); } catch { /* the event stream says what happened */ }
-    }, []);
+        try { setSession(await api.liveControl(id, 'resume')); setReadAt(Date.now()); flowing.current = true; setPhase('live'); } catch (err) {
+            if (isGone(err)) lost(id); // otherwise the event stream says what happened
+        }
+    }, [lost]);
 
     const end = useCallback(async () => {
         const id = idRef.current;
         if (!id) { stopMedia(); return; }
-        try { await api.liveControl(id, 'end'); } catch { /* the stream or the orphan timer ends it */ }
-    }, [stopMedia]);
+        try {
+            const s = await api.liveControl(id, 'end');
+            finish(id, { liveMs: s.liveMs, notes: s.notes, why: s.why });
+        } catch { lost(id); }
+    }, [finish, lost, stopMedia]);
 
     const changeLevel = useCallback(async (next: LiveHelpLevel) => {
         setLevel(next);
         const id = idRef.current;
         if (!id) return;
-        try { setSession(await api.liveHelp(id, next)); } catch { /* the next state event puts it right */ }
-    }, []);
+        try { setSession(await api.liveHelp(id, next)); } catch (err) {
+            if (isGone(err)) lost(id); // otherwise the next state event puts it right
+        }
+    }, [lost]);
 
     /** Back to the start panel after a summary. */
     const again = useCallback(() => { setSummary(null); setLines([]); setMarks([]); void refresh(); }, [refresh]);
@@ -384,8 +481,8 @@ export function useLiveTeacher() {
         events.current?.abort();
         stopMedia();
         for (const t of markTimers.current.values()) clearTimeout(t);
-        if (id) void api.liveControl(id, 'end').catch(() => { });
+        if (id) { void api.liveControl(id, 'end').catch(() => { }); tabSession.clear(); }
     }, [stopMedia]);
 
-    return { status, phase, problem, session, readAt, linkUp, lines, marks, summary, stream, level, start, pause, resume, end, changeLevel, again, refresh };
+    return { status, phase, problem, session, readAt, linkUp, lines, marks, summary, stream, level, start, pause, resume, end, changeLevel, again, refresh, endElsewhere };
 }
