@@ -220,11 +220,14 @@ function Stage({ live }: { live: Live }) {
         ? Math.round(box.frameWidth * Math.min(box.sourceHeight / box.sourceWidth, 1)) + 2 * MAT
         : 0;
 
+    // A fitted stage is never lower than one label line (MarksLayer's text-sm, its py-1 and 2 px rim
+    // each side), read in `lh` at the label's size, so a very wide, short window at a large text size
+    // and the widest line spacing still shows a whole label instead of a cut one.
     return (
         <div ref={frame} className={`flex h-full min-h-[32rem] gap-3 p-3 ${wide ? 'flex-row' : 'flex-col'}`}>
             <h1 className="sr-only">{t("Screen teacher")}</h1>
             <section aria-label={t("Your shared window")} className={`flex min-w-0 flex-col overflow-hidden rounded-xl bg-white shadow-sm dark:bg-slate-800 ${fitted ? 'shrink-0' : 'min-h-[20rem] flex-1'}`}>
-                <div className={`relative bg-slate-900 dark:bg-slate-800 ${fitted ? '' : 'min-h-0 flex-1'}`} style={fitted ? { height: fitted } : undefined}>
+                <div className={`relative bg-slate-900 text-sm dark:bg-slate-800 ${fitted ? 'min-h-[calc(1lh_+_0.5rem_+_4px)]' : 'min-h-0 flex-1'}`} style={fitted ? { height: fitted } : undefined}>
                     {/* A mat of MAT px around the picture: a mark at the picture's edge overhangs into it
                         instead of being pushed off the thing it marks. */}
                     <div className="absolute" style={{ inset: MAT }}>
