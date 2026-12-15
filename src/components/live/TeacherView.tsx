@@ -296,9 +296,10 @@ function StatusLine({ live }: { live: Live }) {
     else if (live.phase === 'paused') label = <>{live.session?.why === 'idle' ? withWord(t("Paused: nothing seen or heard for 10 minutes")) : live.session?.why === 'unheard' ? withWord(t("Paused: nothing heard for 30 minutes")) : t("Paused: nothing is sent")}</>;
     else if (!live.linkUp) label = <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Reconnecting")}</>;
     else label = <><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" aria-hidden="true" />{t("Live")}</>;
+    // Only the state is announced: the clock beside it ticks every second and is read when asked for.
     return (
-        <p className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-100" role="status">
-            {label}
+        <p className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-100">
+            <span role="status" className="flex items-center gap-2">{label}</span>
             {live.phase !== 'starting' && <span aria-hidden="true" className="text-slate-400">·</span>}
             {live.phase !== 'starting' && <span className="text-slate-600 dark:text-slate-300"><Clock session={live.session} readAt={live.readAt} running={running} /></span>}
         </p>

@@ -28,16 +28,22 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     const [paid, setPaid] = useState(false);
     const [failed, setFailed] = useState(false);
     const save = useRef(switchSaver()).current;
+    /** Writes go one after another, so the last press is what the server keeps; a failed one does not block the next. */
+    const writes = useRef<Promise<unknown>>(Promise.resolve());
     const hintId = useId();
     const paidId = useId();
 
+    // The settings are read once when Settings opens, and the switch takes no press before that
+    // read succeeds: a late read cannot move it after a press, and after a failed read it is not
+    // offered as a confirmed off.
     useEffect(() => {
         if (snapshot?.ok) setOn(snapshot.values.labs_screen_teacher === 'on');
     }, [snapshot]);
 
     const write = async (next: boolean) => {
         setFailed(false);
-        try { await save(next, setOn, () => api.setSetting('labs_screen_teacher', next ? 'on' : 'off')); }
+        const put = () => (writes.current = writes.current.catch(() => { }).then(() => api.setSetting('labs_screen_teacher', next ? 'on' : 'off')));
+        try { await save(next, setOn, put); }
         catch { setFailed(true); }
     };
 
@@ -55,7 +61,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
                     hint={<span id={hintId}>{t("Share one window and a teacher on Gemini Live talks you through it, marking the copy of the window shown in Terramentor.")}</span>}
-                    control={<Switch checked={on} onChange={(next) => { if (next) setAsking(true); else void write(false); }} label={t("Screen teacher")} describedBy={hintId} />}
+                    control={<Switch checked={on} disabled={!snapshot?.ok} onChange={(next) => { if (next) setAsking(true); else void write(false); }} label={t("Screen teacher")} describedBy={hintId} />}
                     more={on ? (
                         <div className="flex justify-end">
                             <Button size="sm" variant="neutral" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/teacher')}>{t("Open the screen teacher")}</Button>

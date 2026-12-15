@@ -29,6 +29,8 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
     };
     const inX = (v: number, margin: number) => keep(v, margin, room.left, width + room.right);
     const inY = (v: number, margin: number) => keep(v, margin, room.top, height + room.bottom);
+    /** A label's widest, 18rem, in px at the learner's text size. */
+    const labelMax = 18 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
     return (
         <div className="pointer-events-none absolute inset-0" aria-hidden="true">
             <svg width={width} height={height} className="absolute inset-0 overflow-visible">
@@ -46,8 +48,19 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
                     if (m.kind === 'arrow' && m.from && m.to) {
                         const at = (p: LivePoint) => { const q = px(p); return { x: inX(q.x, 6), y: inY(q.y, 6) }; };
                         const a = at(m.from), b = at(m.to);
+                        const length = Math.hypot(b.x - a.x, b.y - a.y);
+                        // Ends that land together have no direction to show: the place is marked as a point.
+                        if (length < 2) {
+                            return (
+                                <g key={m.id}>
+                                    <circle cx={b.x} cy={b.y} r={15} fill="none" stroke={RIM} strokeWidth={7} />
+                                    <circle cx={b.x} cy={b.y} r={15} fill="none" stroke={INK} strokeWidth={4} />
+                                </g>
+                            );
+                        }
                         const angle = Math.atan2(b.y - a.y, b.x - a.x);
-                        const head = 16;
+                        // A short arrow gets a head no longer than itself, so the line never runs back past its start.
+                        const head = Math.min(16, length);
                         const p1 = `${b.x},${b.y}`;
                         const p2 = `${b.x - head * Math.cos(angle - 0.45)},${b.y - head * Math.sin(angle - 0.45)}`;
                         const p3 = `${b.x - head * Math.cos(angle + 0.45)},${b.y - head * Math.sin(angle + 0.45)}`;
@@ -80,13 +93,17 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
             {marks.filter(m => m.kind === 'label' && m.at && m.text).map((m) => {
                 const p = px(m.at!);
                 const c = { x: p.x, y: inY(p.y, 16) };
-                // Kept inside the picture: a label at the right edge opens to the left.
-                const openLeft = c.x > width * 0.7;
+                // Kept inside the frame: a label opens to the right unless it would not fit there and the
+                // left has more room, and it is never wider than the room on its side, so a long word
+                // wraps instead of being cut off by the frame.
+                const toRight = width + room.right - c.x - 4, toLeft = c.x + room.left - 4;
+                const openLeft = toRight < labelMax && toLeft > toRight;
+                const maxWidth = Math.max(0, Math.min(labelMax, openLeft ? toLeft : toRight));
                 return (
                     <div
                         key={m.id}
-                        className="absolute max-w-[18rem] rounded-lg px-2.5 py-1 text-sm font-medium text-white shadow-lg"
-                        style={{ left: c.x, top: c.y, transform: openLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
+                        className="absolute rounded-lg px-2.5 py-1 text-sm font-medium text-white shadow-lg [overflow-wrap:anywhere]"
+                        style={{ left: c.x, top: c.y, maxWidth, transform: openLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
                     >
                         {m.text}
                     </div>
