@@ -485,6 +485,21 @@ console.log('--- clocks and faults ---');
     check('a rename made while its new topic was being pushed stays on the desktop', titleOn(d1, X), 'Renamed meanwhile');
     await w.settle();
     check('...and reaches the master', [titleOn(w.master, X), w.same()], ['Renamed meanwhile', [0]]);
+
+    // A new course goes in two parts (its JSON naming topics comes last); the
+    // second part's answer must not clear the line over a rename either.
+    const { P } = course(d1, 'Course before');
+    w.later();
+    const nameOn = (c) => c.one('SELECT name FROM projects WHERE uuid = ?', P)?.name;
+    const renaming = { ...w.net, push: (req) => {
+        const res = w.net.push(req);
+        d1.db.prepare("UPDATE projects SET name = 'Course renamed meanwhile' WHERE uuid = ?").run(P);
+        return res;
+    } };
+    await syncRound(d1.db, renaming, { now: d1.time() });
+    check('a rename made while its new course was being pushed stays on the desktop', nameOn(d1), 'Course renamed meanwhile');
+    await w.settle();
+    check('...and reaches the master', [nameOn(w.master), w.same()], ['Course renamed meanwhile', [0]]);
     w.close();
 }
 {
@@ -528,8 +543,6 @@ console.log('--- hostile requests ---');
     check('a push of more than 500 lines is refused whole', masterPush(w.master.db, { ...base, lines: many }, now).refused, 'bad_value');
     const big = Array.from({ length: 3 }, () => ({ t: 'nodes', k: w.sim.rng.uuid(), g: 'row', at: S.isoOf(w.sim.now), v: { title: 'x'.repeat(MAX_PUSH_BYTES / 2) } }));
     check('a push of several lines over the byte limit is refused whole', masterPush(w.master.db, { ...base, lines: big }, now).refused, 'bad_value');
-    const alone = { ...big[0], v: { title: 'x'.repeat(MAX_PUSH_BYTES + 10) } };
-    check('...one line over it goes alone: judged, not refused whole', masterPush(w.master.db, { ...base, lines: [alone] }, now).answers?.length, 1);
     const hello = (known) => masterHello(w.master.db, { ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], known }, now);
     check('a hello whose known pair is not a number and a change is refused',
         [{ seq: 1, change: {} }, { seq: 1, change: true }, { seq: 1 }, { seq: '1', change: 'x' }, 'x'].map(k => hello(k).refused),
@@ -573,6 +586,13 @@ console.log('--- hostile requests ---');
         [answers.map(a => [a.s, a.reason]), w.master.one('SELECT COUNT(*) AS n FROM nodes').n],
         [[['refused', 'unknown_table'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value'],
             ['refused', 'unknown_column'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value'], ['refused', 'bad_value']], 0]);
+    // No column holds 2 MB (text stops at 200,000 characters), so a line that
+    // large is judged on its own and refused for its column, never refused whole.
+    const { X: held } = course(w.master, 'Held here');
+    const later = { now: w.sim.now + MIN };
+    const alone = masterPush(w.master.db, { ...base, lines: [{ t: 'nodes', k: held, g: 'row', at: S.isoOf(later.now), v: { title: 'x'.repeat(MAX_PUSH_BYTES + 10) } }] }, later).answers;
+    check('...one line over the byte limit goes alone: judged on its own, refused for its column',
+        [alone?.length, alone?.[0]?.s, alone?.[0]?.reason, alone?.[0]?.column], [1, 'refused', 'bad_value', 'title']);
     w.close();
 }
 

@@ -31,7 +31,8 @@ const watch = process.argv.includes('--watch');
 const MAX_MINUTES = 25;
 const bad = [
     !(Number.isSafeInteger(first) && first >= 0) && 'first',
-    !(seeds === Infinity || (Number.isSafeInteger(seeds) && seeds > 0)) && 'seeds',
+    // Left out, --seeds is open-ended and the deadline ends the run; given, it is a count.
+    !((seeds === Infinity && !process.argv.includes('--seeds')) || (Number.isSafeInteger(seeds) && seeds > 0)) && 'seeds',
     !(Number.isSafeInteger(steps) && steps > 0) && 'steps',
     !(Number.isFinite(minutes) && minutes > 0 && minutes <= MAX_MINUTES) && 'minutes',
 ].filter(Boolean);

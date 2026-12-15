@@ -155,10 +155,11 @@ function collectLines(ctx) {
         }
         const lateCols = LATE_COLUMNS[l.tbl] || [];
         if (l.grp === NEW_LINE) {
-            early.push({ wire: { ...head, v: omit(w.v, lateCols) }, local, holds: lateCols.length > 0 });
+            // Both parts of a split new row check the whole row before clearing its one line.
+            early.push({ wire: { ...head, v: omit(w.v, lateCols) }, local, holds: lateCols.length > 0, sent: w.v });
             if (lateCols.length) {
                 const g = columnGroup(l.tbl, lateCols[0]) ?? 'row';
-                late.push({ wire: { t: l.tbl, k: l.row_key, g, base: l.base, at: l.changed_at, v: pick(w.v, lateCols) }, local });
+                late.push({ wire: { t: l.tbl, k: l.row_key, g, base: l.base, at: l.changed_at, v: pick(w.v, lateCols) }, local, sent: w.v });
             }
         } else {
             const cols = groupColumns(l.tbl, l.grp);
@@ -196,13 +197,13 @@ function batches(entries) {
  * later time; two edits can share a millisecond): the line stays for the next
  * round instead of being cleared over an edit the master never saw.
  */
-function stillSent(ctx, local, wire) {
+function stillSent(ctx, local, wire, sent = wire.v) {
     const db = ctx.db;
     if (!cached(db,'SELECT 1 FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ? AND changed_at = ?')
         .get(local.tbl, local.row_key, local.grp, local.changed_at)) return false;
-    if (wire.v === undefined) return true;
+    if (sent === undefined) return true;
     const now = encodeByKey(ctx, wire.t, wire.k);
-    return !!now && sameValues(now.v, wire.v, Object.keys(wire.v));
+    return !!now && sameValues(now.v, sent, Object.keys(sent));
 }
 const clearLine = (db, local) => cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ? AND changed_at = ?')
     .run(local.tbl, local.row_key, local.grp, local.changed_at);
@@ -220,9 +221,9 @@ function takeAnswers(ctx, batch, res, tally, now) {
     if (!Array.isArray(res?.answers) || res.answers.length !== batch.length) throw new Error('the master answered a push with the wrong number of answers');
     const own = deviceId(db);
     quietly(db, () => {
-        batch.forEach(({ wire, local, holds }, i) => {
+        batch.forEach(({ wire, local, holds, sent }, i) => {
             const a = res.answers[i] || {};
-            const same = local ? stillSent(ctx, local, wire) : true;
+            const same = local ? stillSent(ctx, local, wire, sent) : true;
             if (a.s === 'accepted') {
                 tally.accepted++;
                 if (local && same && !holds) clearLine(db, local);

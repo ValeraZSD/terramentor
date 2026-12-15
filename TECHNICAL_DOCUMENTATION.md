@@ -181,7 +181,8 @@ change uuid) is missing from its log, which means it came back from a backup;
 `accepted`, `merged` (with the row as it now stands, and whether the desktop's
 version gave way) or `refused` with a reason; `masterPull` serves the rows whose
 newest number is past the desktop's, at most 500 rows a page, the page cut where
-its rows' JSON text passes 2 MB (one larger row goes alone), a row removed for
+its rows' JSON text passes 2 MB, counted as `JSON.stringify` length
+(UTF-16 code units, not bytes; one larger row goes alone), a row removed for
 good as a gravestone. A push of several lines is held to the same 2 MB. A pushed row is written with the change triggers on and
 the lines it leaves (its groups, and a gravestone for every row a delete for good
 cascades to) become numbered changes in the pusher's name; a row equal to what
