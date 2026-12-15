@@ -118,6 +118,16 @@ check('a deleted link is gone from the next search', titles(searchAll('power'), 
 addResource.run(leaf, 'Light reactions video', 'https://example.org/thylakoid', 'video');
 check('a new link is in the next search', titles(searchAll('thylakoid'), 'resources'), ['Light reactions video']);
 
+// A search inside a transaction that is then rolled back: a rollback moves
+// neither the write count nor data_version, so what it read must not be kept.
+searchAll('light');
+db.exec('BEGIN');
+db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Zeta rolled back', leaf);
+check('a search inside a transaction sees its write', titles(searchAll('zeta')), ['Zeta rolled back']);
+db.exec('ROLLBACK');
+check('… and after a rollback the write is gone from the next search', titles(searchAll('zeta')), []);
+check('… and the topic is found by its title again', titles(searchAll('chlorophyll')), ['Chlorophyll and light']);
+
 // Another connection: a tool, a second server process, the MCP server.
 const Database = (await import('better-sqlite3')).default;
 const other = new Database(process.env.DB_PATH);

@@ -402,20 +402,28 @@ function libraryStamp() {
     return `${dataVersionStmt.get()}:${totalChangesStmt.get()}`;
 }
 
+function readCorpus(stamp) {
+    corpusBuilds++;
+    return {
+        stamp,
+        nodes: corpusNodesStmt.all().map(r => ({
+            id: r.id, project_id: r.project_id, title: r.title, status: r.status,
+            fields: { title: searchField(r.title), description: searchField(r.description), notes: searchField(r.notes) },
+        })),
+        resources: corpusResourcesStmt.all().map(r => ({
+            ...r, fields: { title: searchField(r.title), url: searchField(r.url) },
+        })),
+    };
+}
+
 function searchCorpus() {
     const stamp = libraryStamp();
     if (corpus?.stamp !== stamp) {
-        corpusBuilds++;
-        corpus = {
-            stamp,
-            nodes: corpusNodesStmt.all().map(r => ({
-                id: r.id, project_id: r.project_id, title: r.title, status: r.status,
-                fields: { title: searchField(r.title), description: searchField(r.description), notes: searchField(r.notes) },
-            })),
-            resources: corpusResourcesStmt.all().map(r => ({
-                ...r, fields: { title: searchField(r.title), url: searchField(r.url) },
-            })),
-        };
+        // Inside an open transaction the rows read may be rolled back, and a
+        // rollback moves neither number of the stamp: read them for this
+        // search only, never kept.
+        if (db.inTransaction) return readCorpus(stamp);
+        corpus = readCorpus(stamp);
     }
     if (corpusTimer) corpusTimer.refresh();
     else {

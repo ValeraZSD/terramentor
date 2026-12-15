@@ -23,7 +23,8 @@ const { searchAll } = await import(new URL(`file:///${root.replace(/\\/g, '/')}/
 // Words from a fixed generator, so every run seeds the same library and a
 // topic's text has as many distinct trigrams as prose does.
 let seed = 20261215;
-const next = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed; };
+// 32-bit arithmetic (Math.imul): a plain product passes 2^53 and loses the low bits.
+const next = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed >>> 8; };
 const SYLLABLES = ['ka', 'lo', 'mer', 'tin', 'sor', 'va', 'pel', 'dru', 'ix', 'on', 'sta', 'qui', 'ber', 'nal', 'fo', 'gem', 'rha', 'ut', 'wex', 'zy'];
 const word = () => Array.from({ length: 2 + (next() % 3) }, () => SYLLABLES[next() % SYLLABLES.length]).join('');
 const sentence = (n) => Array.from({ length: n }, word).join(' ');
