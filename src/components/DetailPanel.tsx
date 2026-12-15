@@ -79,7 +79,7 @@ export default function DetailPanel() {
     // topic opens (utils/nodeText.ts). The editors open only on the text read
     // for THIS topic, so neither ever shows empty over text that is there,
     // nor another topic's.
-    const { text, error: textError, loading: textLoading, reload: reloadText } = useNodeText(selectedNodeId, node?.has_text);
+    const { text, error: textError, stale: textStale, loading: textLoading, reload: reloadText } = useNodeText(selectedNodeId, node?.has_text);
     const [textFor, setTextFor] = useState<number | null>(null);
     useEffect(() => {
         if (!text || selectedNodeId == null) { setTextFor(null); return; }
@@ -88,7 +88,8 @@ export default function DetailPanel() {
         setTextFor(selectedNodeId);
     }, [selectedNodeId, text?.description, text?.notes]);
     const textShown = textFor != null && textFor === selectedNodeId;
-    useReloadOnReturn(!!textError, reloadText, textLoading);
+    // A kept copy shown because the read failed is read again when the server is back.
+    useReloadOnReturn(!!textError || textStale, reloadText, textLoading);
     // A read that takes a moment says so; one that answers at once flashes nothing.
     const [textSlow, setTextSlow] = useState(false);
     const waitingForText = textLoading && !text;

@@ -70,6 +70,8 @@ export type NodeTextState = {
     text: NodeText | null;
     /** The last read failed, and there is no kept copy to show instead. */
     error: unknown;
+    /** The last read failed and a kept (or empty) copy shows instead: read again when the server is back. */
+    stale: boolean;
     /** A read is out. */
     loading: boolean;
     /** Ask again (Try again, or the computer came back). */
@@ -87,8 +89,8 @@ export type NodeTextState = {
  * until it answers.
  */
 export function useNodeText(id: number | null, hasText: boolean | undefined): NodeTextState {
-    const [state, setState] = useState<{ id: number | null; text: NodeText | null; error: unknown; loading: boolean }>(
-        () => ({ id, text: null, error: null, loading: id != null }),
+    const [state, setState] = useState<{ id: number | null; text: NodeText | null; error: unknown; stale: boolean; loading: boolean }>(
+        () => ({ id, text: null, error: null, stale: false, loading: id != null }),
     );
     const hasTextRef = useRef(hasText);
     hasTextRef.current = hasText;
@@ -96,19 +98,19 @@ export function useNodeText(id: number | null, hasText: boolean | undefined): No
 
     const load = useCallback(async (nodeId: number) => {
         const seq = ++asked.current;
-        setState(s => ({ id: nodeId, text: s.id === nodeId ? s.text : null, error: null, loading: true }));
+        setState(s => ({ id: nodeId, text: s.id === nodeId ? s.text : null, error: null, stale: s.id === nodeId && s.stale, loading: true }));
         try {
             const text = await readNodeText(nodeId);
-            if (seq === asked.current) setState({ id: nodeId, text, error: null, loading: false });
+            if (seq === asked.current) setState({ id: nodeId, text, error: null, stale: false, loading: false });
         } catch (e) {
             if (seq !== asked.current) return;
             const fallback = kept.get(nodeId) ?? (hasTextRef.current === false ? { description: '', notes: '' } : null);
-            setState({ id: nodeId, text: fallback, error: fallback ? null : e, loading: false });
+            setState({ id: nodeId, text: fallback, error: fallback ? null : e, stale: !!fallback, loading: false });
         }
     }, []);
 
     useEffect(() => {
-        if (id == null) { asked.current++; setState({ id: null, text: null, error: null, loading: false }); return; }
+        if (id == null) { asked.current++; setState({ id: null, text: null, error: null, stale: false, loading: false }); return; }
         void load(id);
         const reread = () => { void load(id); };
         rereads.add(reread);
@@ -118,6 +120,6 @@ export function useNodeText(id: number | null, hasText: boolean | undefined): No
     const reload = useCallback(async () => { if (id != null) await load(id); }, [id, load]);
     // Until the effect above has run for a new id, the last topic's text must
     // not show under the new one's title.
-    if (state.id !== id) return { text: null, error: null, loading: id != null, reload };
-    return { text: state.text, error: state.error, loading: state.loading, reload };
+    if (state.id !== id) return { text: null, error: null, stale: false, loading: id != null, reload };
+    return { text: state.text, error: state.error, stale: state.stale, loading: state.loading, reload };
 }

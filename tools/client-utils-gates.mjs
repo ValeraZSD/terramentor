@@ -341,7 +341,7 @@ try {
                         const render = (id, hasText) => React.act(() => root.render(React.createElement(Probe, { id, hasText })));
                         function Probe({ id, hasText }) {
                             const s = useNodeText(id, hasText);
-                            seen.push({ id, text: s.text, error: !!s.error, loading: s.loading });
+                            seen.push({ id, text: s.text, error: !!s.error, stale: s.stale, loading: s.loading });
                             return null;
                         }
                         return { render, unmount: () => React.act(() => root.unmount()) };
@@ -397,6 +397,7 @@ try {
         probe.act(() => probe.outlineReread());
         await settle();
         check('a read again that fails keeps the text on screen', last().text?.description === 'Light bends at a boundary.' && !last().error, JSON.stringify(last()));
+        check('…and marks it to be read again when the server is back', last().stale === true, JSON.stringify(last()));
 
         view.render(1, true);
         await settle();
@@ -419,6 +420,7 @@ try {
         await probe.act(() => new Promise(r => setTimeout(r, 120)));
         delay = 5;
         check('a read a save overtook shows what was saved, not the older text it found', last().text?.notes === 'mine, longer still', JSON.stringify(last()));
+        check('a read that answers is no longer marked to be read again', last().stale === false, JSON.stringify(last()));
         view.render(2, true);
         await settle();
         reachable = false;
