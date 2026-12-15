@@ -349,7 +349,7 @@ section('the device list offers Remove only where the server would take it');
     // A phone in by its key alone, with a password set: it may remove itself,
     // not the tablet (server/routes/devices.js answers 403 there).
     const HOW_TO_REMOVE = 'Remove another device on the computer itself, or after signing in with the password.';
-    const at ='2026-12-01T10:00:00.000Z';
+    const at = '2026-12-01T10:00:00.000Z';
     globalThis.__api = {
         getDevices: async () => ({
             devices: [
