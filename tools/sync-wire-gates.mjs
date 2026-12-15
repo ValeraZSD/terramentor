@@ -809,6 +809,16 @@ console.log('--- every reason a row can earn ---');
     let thrown = null, result = null;
     try { result = apply(full, [course]); } catch (e) { thrown = e?.code ?? String(e); }
     check('a library out of room throws for the caller to retry; the row is not refused as bad', [thrown, result], ['SQLITE_FULL', null]);
+    // Topics already in a cycle (a broken library) have no place in a parents-first
+    // order: they stay home, counted, never dropped without a word.
+    full.pragma('max_page_count = 1073741823');
+    const home = makeRow(full, 'projects');
+    const a = makeRow(full, 'nodes', { project_id: home, parent_id: null });
+    const b = makeRow(full, 'nodes', { project_id: home, parent_id: a });
+    makeRow(full, 'nodes', { project_id: home, parent_id: null });
+    full.prepare('UPDATE nodes SET parent_id = ? WHERE id = ?').run(b, a);
+    const ctx = wctx(full);
+    check('topics in a cycle stay home and are counted', [[...W.encodeTable(ctx, 'nodes')].length, ctx.left.dangling.get('nodes.parent_id (in a cycle)')], [1, 2]);
     full.close();
 }
 

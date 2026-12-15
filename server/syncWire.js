@@ -578,7 +578,7 @@ export function wireContext(db, { now = Date.now() } = {}) {
         },
         /** What encoding left out, by place: `{ dropped, dangling }` → Map('table.column path' → count). */
         left: { dropped: new Map(), dangling: new Map() },
-        note(kind, place) { this.left[kind].set(place, (this.left[kind].get(place) || 0) + 1); },
+        note(kind, place, n = 1) { this.left[kind].set(place, (this.left[kind].get(place) || 0) + n); },
         prep,
     };
     return ctx;
@@ -747,6 +747,7 @@ export function* encodeTable(ctx, table, how = {}) {
         : `SELECT t.rowid AS r, ${size} AS s FROM "${table}" t WHERE t.uuid IS NOT NULL ORDER BY t.rowid`;
     const page = db.prepare(`${keys} LIMIT ? OFFSET ?`);
     const read = db.prepare(`SELECT t.* FROM json_each(?) j JOIN "${table}" t ON t.rowid = j.value ORDER BY j.key`);
+    let sent = 0;
     for (let off = 0; ; off += PAGE_ROWS) {
         const named = page.all(PAGE_ROWS, off);
         for (let i = 0; i < named.length;) {
@@ -755,9 +756,15 @@ export function* encodeTable(ctx, table, how = {}) {
                 ids.push(named[i].r);
                 bytes += named[i].s;
             }
-            for (const r of read.all(JSON.stringify(ids))) yield encodeRow(ctx, table, r, how);
+            for (const r of read.all(JSON.stringify(ids))) { sent++; yield encodeRow(ctx, table, r, how); }
         }
         if (named.length < PAGE_ROWS) break;
+    }
+    // Topics in a cycle (a broken library) are reached from no root: they
+    // stay home, counted.
+    if (table === 'nodes') {
+        const cycled = db.prepare('SELECT COUNT(*) FROM nodes /* with deleted */ WHERE uuid IS NOT NULL').pluck().get() - sent;
+        if (cycled > 0) ctx.note('dangling', 'nodes.parent_id (in a cycle)', cycled);
     }
 }
 
