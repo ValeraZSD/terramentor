@@ -16,7 +16,7 @@
 
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { Agent, fetch as undiciFetch } from 'undici';
+import { Agent, WebSocket as UndiciWebSocket, fetch as undiciFetch } from 'undici';
 
 const ALLOW_PRIVATE = process.env.ALLOW_PRIVATE_FETCH === '1';
 const MAX_REDIRECTS = 3;
@@ -532,4 +532,27 @@ export async function safeFetch(rawUrl, init = {}) {
         return res;
     }
     throw new Error(`too many redirects (>${MAX_REDIRECTS})`);
+}
+
+/**
+ * A WebSocket to a live AI engine, held to the same rules as `safeFetch`: `wss:`
+ * only, no credentials in the address, the host vetted (never this machine or
+ * its network, unless `ALLOW_PRIVATE_FETCH`), and the connection pinned to the
+ * vetted addresses. A WebSocket handshake follows no redirect. The Agent lives
+ * as long as the socket: one socket, one Agent, closed with it.
+ * @param {string | URL} rawUrl
+ * @param {{ headers?: Record<string, string> }} [init]
+ */
+export async function safeWebSocket(rawUrl, { headers } = {}) {
+    let url;
+    try { url = new URL(String(rawUrl)); } catch { throw new Error('not a valid URL'); }
+    if (url.protocol !== 'wss:') throw new Error(`scheme "${url.protocol}" is not allowed for a live socket (wss only)`);
+    const asHttps = new URL(url);
+    asHttps.protocol = 'https:';
+    const vetted = await vetUrl(asHttps.toString());
+    const addresses = vetted.addresses ?? await resolveHost(vetted.host);
+    const dispatcher = new Agent({ connect: { lookup: pinnedLookup(vetted.host, addresses) } });
+    const ws = new UndiciWebSocket(url.toString(), /** @type {any} */ ({ dispatcher, headers }));
+    ws.addEventListener('close', () => { dispatcher.close().catch(() => {}); });
+    return ws;
 }

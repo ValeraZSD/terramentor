@@ -1,0 +1,631 @@
+// tools/live-session-gates.mjs — the live screen teacher's server side: the
+// engine adapter, the session that relays it, and the routes the page uses.
+//
+// Run:  node tools/live-session-gates.mjs
+//
+// A live session sends the learner's microphone and one shared window to an AI
+// engine and plays its voice back. The engine socket runs through this server,
+// never from the page: the key stays in the credentials file, the outbound
+// rules see the connection, the page's policy stays closed, and the server
+// counts the live time itself. Against the real modules, a fake engine socket
+// (nothing billed, nothing leaves the machine) and a scratch library, this
+// asserts:
+//
+//   1. the tools the teacher may call (point, ring, arrow, label, clear,
+//      look_closer, note) take positions from 0 to 1000 across the shared
+//      picture, and a call outside that, or with text too long, is refused
+//      with a reason the model can read;
+//   2. the learner's help level decides whether the engine may speak up on
+//      what it sees: "only when I ask" turns it off;
+//   3. the Gemini adapter's first message asks for a capped context window,
+//      sharp frames, voice out, both transcripts, the tools as non-blocking,
+//      and no thinking level that would refuse tool scheduling; the key goes in
+//      a header, never in the address; audio, frames and tool answers have the
+//      shapes the engine reads;
+//   4. the adapter keeps the newest resumable handle, reconnects with it when
+//      the engine says it is going away or the socket drops, holds the
+//      learner's audio over the gap, and never reconnects after a refused key,
+//      after a pause or after it was closed;
+//   5. the session draws a mark only on a page that is watching, answers the
+//      engine with what it drew, counts each drawn mark as help, keeps notes
+//      in the teacher's instructions (they outlive the context window), crops
+//      the newest frame for a closer look, and passes at most one frame a
+//      second;
+//   6. live time is counted by the server while the engine link is up, and
+//      only then; a session whose page is gone is ended, one with no change
+//      on screen and nothing heard is paused, so nothing runs on the key
+//      unattended;
+//   7. the routes: off until the Labs switch is on, refused with no Gemini
+//      key, one session at a time, size limits on audio and frames, the key in
+//      no answer and no event;
+//   8. the outbound guard for the engine socket refuses a plain ws:, a private
+//      or loopback host and credentials in the address;
+//   9. the page refuses a whole-screen share (a window or a tab only), skips
+//      frames that did not change, and turns microphone samples into 16 kHz
+//      16-bit audio.
+
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+const scratch = mkdtempSync(join(tmpdir(), 'live-session-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+let pass = 0, fail = 0;
+const ok = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${String(extra).slice(0, 400)}` : ''}`); }
+};
+const section = (s) => console.log(`\n${s}`);
+const tick = () => new Promise(r => setImmediate(r));
+const settle = async (n = 5) => { for (let i = 0; i < n; i++) await tick(); };
+
+const { LIVE_TOOLS, readToolCall } = await import('../server/live/tools.js');
+const { HELP_LEVELS, DEFAULT_HELP_LEVEL, proactiveVideoFor, teacherInstructions } = await import('../server/live/instructions.js');
+const { geminiEngine, GEMINI_LIVE_URL } = await import('../server/live/gemini.js');
+const { createLiveSession } = await import('../server/live/session.js');
+
+// ---------------------------------------------------------------------------
+section('1. the teacher\'s tools');
+{
+    const names = LIVE_TOOLS.map(t => t.name).sort();
+    ok('the seven tools are offered', JSON.stringify(names) === JSON.stringify(['arrow', 'clear', 'label', 'look_closer', 'note', 'point', 'ring']), names);
+    ok('every tool has a description and an object of parameters',
+        LIVE_TOOLS.every(t => t.description.length > 20 && t.parameters?.type === 'object'));
+
+    const ring = readToolCall('ring', { box: { top: 100, left: 200, bottom: 160, right: 420 }, why: 'The export button' });
+    ok('a ring on a box is a mark', ring.kind === 'mark' && ring.mark.kind === 'ring' && ring.mark.box.left === 200 && ring.mark.why === 'The export button', JSON.stringify(ring));
+    const swapped = readToolCall('ring', { box: { top: 160, left: 420, bottom: 100, right: 200 } });
+    ok('a box given corner-first the other way round is put in order', swapped.kind === 'mark' && swapped.mark.box.top === 100 && swapped.mark.box.right === 420, JSON.stringify(swapped));
+    ok('a box with no area is refused', !!readToolCall('ring', { box: { top: 100, left: 200, bottom: 100, right: 420 } }).error);
+    ok('a position past 1000 is refused', !!readToolCall('point', { at: { x: 1400, y: 10 } }).error);
+    ok('a position that is not a number is refused', !!readToolCall('point', { at: { x: 'left', y: 10 } }).error);
+    const point = readToolCall('point', { at: { x: 500, y: 250.4 } });
+    ok('a point is a mark with whole positions', point.kind === 'mark' && point.mark.at.x === 500 && point.mark.at.y === 250, JSON.stringify(point));
+    const arrow = readToolCall('arrow', { from: { x: 10, y: 10 }, to: { x: 600, y: 700 } });
+    ok('an arrow keeps both ends', arrow.kind === 'mark' && arrow.mark.from.x === 10 && arrow.mark.to.y === 700);
+    ok('a label needs its words', !!readToolCall('label', { at: { x: 10, y: 10 } }).error);
+    ok('a label longer than a caption is refused', !!readToolCall('label', { at: { x: 10, y: 10 }, text: 'x'.repeat(200) }).error);
+    const timed = readToolCall('point', { at: { x: 1, y: 1 }, seconds: 9000 });
+    ok('a mark stays at most five minutes', timed.kind === 'mark' && timed.mark.seconds === 300, JSON.stringify(timed));
+    ok('a mark with no time given gets one', readToolCall('point', { at: { x: 1, y: 1 } }).mark.seconds > 0);
+    ok('clear with no id clears all', readToolCall('clear', {}).kind === 'clear' && readToolCall('clear', {}).id === null);
+    ok('clear names one mark', readToolCall('clear', { id: 'm3' }).id === 'm3');
+    const look = readToolCall('look_closer', { box: { top: 0, left: 0, bottom: 500, right: 500 } });
+    ok('look_closer takes a box', look.kind === 'look' && look.box.bottom === 500);
+    ok('a note keeps its words', readToolCall('note', { text: 'Tried unlinking twice' }).text === 'Tried unlinking twice');
+    ok('an empty note is refused', !!readToolCall('note', { text: '   ' }).error);
+    ok('an unknown tool is refused by name', /unknown/i.test(readToolCall('click', {}).error || ''));
+    ok('arguments that are not an object are refused', !!readToolCall('point', null).error);
+}
+
+// ---------------------------------------------------------------------------
+section('2. help levels');
+{
+    ok('three levels, "when I\'m stuck" by default', HELP_LEVELS.length === 3 && HELP_LEVELS.includes(DEFAULT_HELP_LEVEL) && DEFAULT_HELP_LEVEL === 'stuck');
+    ok('"only when I ask" does not let the engine speak up on what it sees', proactiveVideoFor('ask') === false);
+    ok('"when I\'m stuck" and "coach me" do', proactiveVideoFor('stuck') === true && proactiveVideoFor('coach') === true);
+    const texts = HELP_LEVELS.map(l => teacherInstructions({ level: l }));
+    ok('each level gives the teacher different instructions', new Set(texts).size === 3);
+    const withNotes = teacherInstructions({ level: 'stuck', notes: ['Learner mixes up J-cut and L-cut'] });
+    ok('notes ride in the instructions', withNotes.includes('Learner mixes up J-cut and L-cut'));
+}
+
+// ---------------------------------------------------------------------------
+// A stand-in for the engine's WebSocket: the same events and methods the
+// adapter uses, the server's side played by the test.
+class FakeSocket {
+    static all = [];
+    constructor(url, init) {
+        this.url = url; this.init = init; this.sent = []; this.readyState = 0; this.listeners = {}; this.closedByClient = false;
+        FakeSocket.all.push(this);
+        queueMicrotask(() => { if (this.readyState === 0) { this.readyState = 1; this.emit('open', {}); } });
+    }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); }
+    emit(type, e) { for (const fn of [...(this.listeners[type] || [])]) fn(e); }
+    send(text) { if (this.readyState !== 1) throw new Error('not open'); this.sent.push(JSON.parse(text)); }
+    close(code = 1000, reason = '') {
+        if (this.readyState >= 2) return;
+        this.closedByClient = true; this.readyState = 3;
+        queueMicrotask(() => this.emit('close', { code, reason, wasClean: true }));
+    }
+    say(obj) { this.emit('message', { data: JSON.stringify(obj) }); }
+    sayBinary(obj) { this.emit('message', { data: new TextEncoder().encode(JSON.stringify(obj)).buffer }); }
+    drop(code, reason = '') { this.readyState = 3; this.emit('close', { code, reason, wasClean: false }); }
+    setup() { return this.sent.find(m => m.setup)?.setup; }
+}
+const lastSocket = () => FakeSocket.all[FakeSocket.all.length - 1];
+
+const KEY = 'AIzaFAKE-live-session-gate-key-0042';
+function makeEngine() {
+    const events = [];
+    const engine = geminiEngine({
+        key: KEY,
+        open: (url, init) => new FakeSocket(url, init),
+        onEvent: (e) => events.push(e),
+        retryDelaysMs: [0, 0, 0],
+    });
+    return { engine, events };
+}
+const config = { instructions: 'Teach.', tools: LIVE_TOOLS, proactiveVideo: true };
+
+section('3. the Gemini adapter: what it sends');
+{
+    FakeSocket.all = [];
+    const { engine, events } = makeEngine();
+    let started = false;
+    const p = engine.start(config).then(() => { started = true; });
+    await settle();
+    const s = lastSocket();
+    ok('it opens the engine\'s live address', s.url.startsWith(GEMINI_LIVE_URL) && GEMINI_LIVE_URL.startsWith('wss://generativelanguage.googleapis.com/'), s.url);
+    ok('the key is not in the address', !s.url.includes(KEY));
+    const header = Object.entries(s.init?.headers || {}).find(([k]) => k.toLowerCase() === 'x-goog-api-key');
+    ok('the key goes in a header', header?.[1] === KEY);
+    const setup = s.setup();
+    ok('the first message is the setup', !!setup && s.sent[0].setup === setup);
+    ok('it names the live model', setup.model === 'models/gemini-4-live', setup.model);
+    ok('it asks for voice out', JSON.stringify(setup.generationConfig?.responseModalities) === '["AUDIO"]');
+    ok('frames at the sharp resolution small text needs', setup.generationConfig?.mediaResolution === 'MEDIA_RESOLUTION_HIGH');
+    const trigger = Number(setup.contextWindowCompression?.triggerTokens);
+    const target = Number(setup.contextWindowCompression?.slidingWindow?.targetTokens);
+    ok('the context window is capped (each turn is billed for all of it)', trigger > 0 && trigger <= 32000 && target > 0 && target < trigger, JSON.stringify(setup.contextWindowCompression));
+    const level = setup.generationConfig?.thinkingConfig?.thinkingLevel;
+    ok('no thinking level that refuses tool scheduling', level === undefined || level === 'MINIMAL', level);
+    const decl = setup.tools?.[0]?.functionDeclarations || [];
+    ok('every tool is declared', decl.length === LIVE_TOOLS.length);
+    ok('every tool is non-blocking (the teacher keeps talking while it draws)', decl.every(d => d.behavior === 'NON_BLOCKING'));
+    ok('both transcripts are asked for', !!setup.inputAudioTranscription && !!setup.outputAudioTranscription);
+    ok('speaking up on what it sees follows the help level', setup.proactivity?.proactiveVideo === true);
+    ok('resumption is asked for from the start', !!setup.sessionResumption && !setup.sessionResumption.handle);
+    ok('the instructions are the system instruction', setup.systemInstruction?.parts?.[0]?.text === 'Teach.');
+    ok('start waits for the engine to be ready', started === false);
+    s.say({ setupComplete: {} });
+    await p;
+    ok('start resolves once the setup is complete', started === true);
+    ok('the link is reported up', events.some(e => e.type === 'link' && e.up === true));
+
+    engine.audio(Buffer.from([1, 2, 3, 4]));
+    const audio = s.sent.at(-1)?.realtimeInput?.audio;
+    ok('microphone audio is 16 kHz PCM, base64', audio?.mimeType === 'audio/pcm;rate=16000' && audio?.data === Buffer.from([1, 2, 3, 4]).toString('base64'), JSON.stringify(s.sent.at(-1)));
+    engine.frame(Buffer.from([0xff, 0xd8, 0xff]));
+    const video = s.sent.at(-1)?.realtimeInput?.video;
+    ok('a frame is a JPEG', video?.mimeType === 'image/jpeg' && video?.data === Buffer.from([0xff, 0xd8, 0xff]).toString('base64'));
+    engine.answer('call-1', 'ring', { shown: 'yes' }, 'SILENT');
+    const fr = s.sent.at(-1)?.toolResponse?.functionResponses?.[0];
+    ok('a tool answer carries its id and name', fr?.id === 'call-1' && fr?.name === 'ring');
+    ok('its scheduling rides inside the response', fr?.response?.scheduling === 'SILENT' && fr?.response?.shown === 'yes', JSON.stringify(fr));
+    engine.instruct('Teach again, with notes.');
+    const cu = s.sent.at(-1)?.contextUpdate;
+    ok('new instructions go as a context update, not a new session', cu?.systemInstruction?.parts?.[0]?.text === 'Teach again, with notes.' && FakeSocket.all.length === 1);
+
+    section('3b. the Gemini adapter: what it hears');
+    const pcm = Buffer.from([9, 9, 9, 9]).toString('base64');
+    s.say({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm } }] }, outputTranscription: { text: 'Look at the ' } } });
+    s.sayBinary({ serverContent: { inputTranscription: { text: 'how do I unlink' } } });
+    s.say({ serverContent: { interrupted: true } });
+    s.say({ serverContent: { turnComplete: true } });
+    s.say({ toolCall: { functionCalls: [{ id: 'a', name: 'point', args: { at: { x: 1, y: 2 } } }, { id: 'b', name: 'note', args: { text: 'n' } }] } });
+    s.say({ toolCallCancellation: { ids: ['a'] } });
+    s.say({ usageMetadata: { promptTokenCount: 1200, responseTokenCount: 80, totalTokenCount: 1280 } });
+    const kinds = events.map(e => e.type);
+    ok('the teacher\'s voice comes through as 24 kHz audio', events.some(e => e.type === 'audio' && e.data === pcm));
+    ok('what the teacher says is transcribed', events.some(e => e.type === 'said' && e.text === 'Look at the '));
+    ok('what the learner says is transcribed (a binary frame too)', events.some(e => e.type === 'heard' && e.text === 'how do I unlink'));
+    ok('an interruption is passed on', kinds.includes('interrupted'));
+    ok('a finished turn is passed on', kinds.includes('turn'));
+    const tools = events.filter(e => e.type === 'tool');
+    ok('each tool call is its own event with id, name and arguments', tools.length === 2 && tools[0].id === 'a' && tools[0].args.at.y === 2 && tools[1].name === 'note');
+    ok('a cancelled tool call is passed on', events.some(e => e.type === 'cancel' && e.ids[0] === 'a'));
+    ok('token counts are passed on as the engine gave them', events.some(e => e.type === 'usage' && e.usage.promptTokenCount === 1200));
+    engine.close();
+}
+
+section('4. the Gemini adapter: reconnecting');
+{
+    FakeSocket.all = [];
+    const { engine, events } = makeEngine();
+    const p = engine.start(config);
+    await settle();
+    FakeSocket.all[0].say({ setupComplete: {} });
+    await p;
+    const first = FakeSocket.all[0];
+    first.say({ sessionResumptionUpdate: { newHandle: 'h-1', resumable: true } });
+    first.say({ sessionResumptionUpdate: { newHandle: '', resumable: false } });
+    first.say({ goAway: { timeLeft: '10s' } });
+    await settle();
+    ok('going away opens a second socket', FakeSocket.all.length === 2);
+    const second = FakeSocket.all[1];
+    ok('it resumes with the newest resumable handle', second.setup()?.sessionResumption?.handle === 'h-1', JSON.stringify(second.setup()?.sessionResumption));
+    ok('the old socket is closed', first.readyState === 3);
+    engine.audio(Buffer.from([5, 5]));
+    ok('audio during the gap is not sent before the engine is ready', !second.sent.some(m => m.realtimeInput));
+    second.say({ setupComplete: {} });
+    await settle();
+    ok('the held audio follows once it is ready', second.sent.some(m => m.realtimeInput?.audio?.data === Buffer.from([5, 5]).toString('base64')));
+    ok('a reconnect is reported', events.some(e => e.type === 'link' && e.up === false) && events.filter(e => e.type === 'link' && e.up).length === 2);
+
+    second.say({ sessionResumptionUpdate: { newHandle: 'h-2', resumable: true } });
+    second.drop(1011, 'Internal error');
+    await settle();
+    ok('a dropped socket with a handle reconnects', FakeSocket.all.length === 3 && FakeSocket.all[2].setup()?.sessionResumption?.handle === 'h-2');
+    FakeSocket.all[2].say({ setupComplete: {} });
+    await settle();
+
+    engine.pause();
+    await settle();
+    ok('pause closes the socket (nothing is billed while paused)', FakeSocket.all[2].readyState === 3);
+    ok('pause is not followed by a reconnect', FakeSocket.all.length === 3);
+    engine.audio(Buffer.from([7]));
+    engine.resume();
+    await settle();
+    ok('resume opens a socket with the handle', FakeSocket.all.length === 4 && FakeSocket.all[3].setup()?.sessionResumption?.handle === 'h-2');
+    FakeSocket.all[3].say({ setupComplete: {} });
+    await settle();
+    ok('audio spoken while paused is never sent', !FakeSocket.all[3].sent.some(m => m.realtimeInput?.audio?.data === Buffer.from([7]).toString('base64')));
+
+    engine.reconfigure({ instructions: 'Only when asked.', proactiveVideo: false });
+    await settle();
+    const re = FakeSocket.all[4]?.setup();
+    ok('a new help level that changes speaking up reconnects with the handle', re?.proactivity?.proactiveVideo === false && re?.sessionResumption?.handle === 'h-2' && re?.systemInstruction?.parts?.[0]?.text === 'Only when asked.');
+    FakeSocket.all[4].say({ setupComplete: {} });
+    await settle();
+    engine.close();
+    await settle();
+    ok('close closes the socket', FakeSocket.all[4].readyState === 3);
+    FakeSocket.all[4].emit('close', { code: 1006 });
+    await settle();
+    ok('nothing reconnects after close', FakeSocket.all.length === 5);
+    ok('the end is reported once, with no error', events.filter(e => e.type === 'closed').length === 1 && !events.find(e => e.type === 'closed').error);
+}
+{
+    FakeSocket.all = [];
+    const { engine, events } = makeEngine();
+    const p = engine.start(config).then(() => null, (e) => e);
+    await settle();
+    FakeSocket.all[0].drop(1007, 'API key not valid. Please pass a valid API key.');
+    const err = await p;
+    await settle();
+    ok('a refused key fails the start, said as a key problem', err?.kind === 'key', err && JSON.stringify({ kind: err.kind, m: err.message }));
+    ok('a refused key is never retried', FakeSocket.all.length === 1);
+    ok('the key is not in the error', !String(err?.message).includes(KEY));
+    ok('the close is reported with its kind', events.some(e => e.type === 'closed' && e.error?.kind === 'key'));
+}
+{
+    FakeSocket.all = [];
+    const { engine, events } = makeEngine();
+    const p = engine.start(config);
+    await settle();
+    FakeSocket.all[0].say({ setupComplete: {} });
+    await p;
+    FakeSocket.all[0].drop(1011, 'Deadline expired');
+    await settle();
+    ok('a dropped socket with no handle ends the session, with the reason', FakeSocket.all.length === 1 && events.some(e => e.type === 'closed' && e.error));
+}
+{
+    FakeSocket.all = [];
+    const { engine } = makeEngine();
+    const p = engine.start(config).then(() => null, (e) => e);
+    await settle();
+    FakeSocket.all[0].drop(1008, 'You exceeded your current quota (RESOURCE_EXHAUSTED)');
+    const err = await p;
+    ok('a spent quota is said as such', err?.kind === 'quota', err?.kind);
+}
+
+// ---------------------------------------------------------------------------
+// A stand-in engine for the session: records what the session asks of it and
+// lets the test speak for it.
+function fakeEngine() {
+    const f = { started: null, audio: [], frames: [], answers: [], instructs: [], reconfigs: [], paused: 0, resumed: 0, closed: 0, emit: null };
+    f.factory = (onEvent) => {
+        f.emit = onEvent;
+        return {
+            start: async (cfg) => { f.started = cfg; onEvent({ type: 'link', up: true }); },
+            audio: (b) => f.audio.push(b),
+            frame: (b) => f.frames.push(b),
+            answer: (id, name, response, scheduling) => f.answers.push({ id, name, response, scheduling }),
+            instruct: (t) => f.instructs.push(t),
+            reconfigure: (c) => f.reconfigs.push(c),
+            pause: () => { f.paused++; onEvent({ type: 'link', up: false }); },
+            resume: () => { f.resumed++; onEvent({ type: 'link', up: true }); },
+            close: () => { f.closed++; onEvent({ type: 'link', up: false }); onEvent({ type: 'closed' }); },
+        };
+    };
+    return f;
+}
+
+section('5. the session: marks, notes, a closer look, frames');
+{
+    let clock = 1_000_000;
+    const f = fakeEngine();
+    const crops = [];
+    const s = createLiveSession({
+        startEngine: f.factory, helpLevel: 'stuck', now: () => clock,
+        crop: async (jpeg, box) => { crops.push({ jpeg, box }); return Buffer.from('crop'); },
+    });
+    await s.start();
+    ok('the engine starts with the level\'s instructions and every tool', f.started?.instructions === teacherInstructions({ level: 'stuck' }) && f.started?.tools?.length === LIVE_TOOLS.length);
+    ok('"when I\'m stuck" lets it speak up on what it sees', f.started?.proactiveVideo === true);
+
+    f.emit({ type: 'tool', id: 't0', name: 'ring', args: { box: { top: 1, left: 1, bottom: 50, right: 50 } } });
+    await settle();
+    ok('with no page watching, a mark is answered as not shown', /not (shown|open)/i.test(JSON.stringify(f.answers[0]?.response)), JSON.stringify(f.answers[0]));
+    ok('a mark nobody saw is not counted as help', s.state().help.marks === 0);
+
+    const page = [];
+    const detach = s.attach((e) => page.push(e));
+    ok('a page that attaches is told the state at once', page[0]?.type === 'state' && page[0].helpLevel === 'stuck');
+    f.emit({ type: 'tool', id: 't1', name: 'ring', args: { box: { top: 100, left: 200, bottom: 160, right: 420 }, why: 'Export' } });
+    await settle();
+    const mark = page.find(e => e.type === 'mark');
+    ok('the page gets the mark with an id', mark?.mark?.kind === 'ring' && /^m\d+$/.test(mark.mark.id) && mark.mark.why === 'Export');
+    const answer = f.answers.find(a => a.id === 't1');
+    ok('the engine is told what was drawn and its id', answer?.name === 'ring' && JSON.stringify(answer.response).includes(mark?.mark?.id));
+    ok('a mark answer does not make the teacher announce it', answer?.scheduling === 'SILENT');
+    ok('a drawn mark counts as help', s.state().help.marks === 1);
+
+    f.emit({ type: 'tool', id: 't2', name: 'point', args: { at: { x: 5000, y: 1 } } });
+    await settle();
+    ok('a bad mark is answered with the reason, and nothing is drawn', /1000/.test(JSON.stringify(f.answers.find(a => a.id === 't2')?.response)) && page.filter(e => e.type === 'mark').length === 1);
+
+    f.emit({ type: 'tool', id: 't3', name: 'clear', args: {} });
+    await settle();
+    ok('clear reaches the page', page.some(e => e.type === 'clear' && e.id === null));
+
+    f.emit({ type: 'tool', id: 't4', name: 'note', args: { text: 'Struggles with unlinking audio' } });
+    await settle();
+    ok('a note reaches the page', page.some(e => e.type === 'note' && e.text === 'Struggles with unlinking audio'));
+    ok('a note goes into the teacher\'s instructions', f.instructs.at(-1)?.includes('Struggles with unlinking audio'));
+
+    f.emit({ type: 'tool', id: 't5', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 400, right: 400 } } });
+    await settle();
+    ok('a closer look with no frame yet says so', /no (frame|picture)/i.test(JSON.stringify(f.answers.find(a => a.id === 't5')?.response)));
+    s.frame(Buffer.from('frame-1'));
+    ok('a frame goes to the engine', f.frames.length === 1);
+    clock += 400;
+    s.frame(Buffer.from('frame-2'));
+    ok('a second frame within the second is not sent', f.frames.length === 1);
+    clock += 700;
+    s.frame(Buffer.from('frame-3'));
+    ok('one after the second is', f.frames.length === 2);
+    clock += 1000;
+    f.emit({ type: 'tool', id: 't6', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 400, right: 400 } } });
+    await settle();
+    ok('a closer look crops the newest frame', crops.at(-1)?.jpeg.toString() === 'frame-3' && crops.at(-1)?.box.bottom === 400);
+    ok('the crop goes to the engine as the next picture', f.frames.at(-1)?.toString() === 'crop');
+    ok('the answer says the next picture is the close-up', /next/i.test(JSON.stringify(f.answers.find(a => a.id === 't6')?.response)));
+
+    f.emit({ type: 'audio', data: 'AAAA' });
+    f.emit({ type: 'said', text: 'Try the ' });
+    f.emit({ type: 'heard', text: 'ok' });
+    f.emit({ type: 'interrupted' });
+    ok('voice, words and interruptions reach the page', ['audio', 'said', 'heard', 'interrupted'].every(t => page.some(e => e.type === t)));
+
+    s.setHelpLevel('coach');
+    ok('a level that keeps speaking up changes only the instructions', f.reconfigs.length === 0 && f.instructs.at(-1)?.includes(teacherInstructions({ level: 'coach' }).slice(0, 40)));
+    s.setHelpLevel('ask');
+    ok('"only when I ask" reconnects with speaking up off', f.reconfigs.at(-1)?.proactiveVideo === false);
+    ok('the page hears the new level', page.filter(e => e.type === 'state').at(-1)?.helpLevel === 'ask');
+
+    s.end('learner');
+    await settle();
+    const ended = page.find(e => e.type === 'ended');
+    ok('ending tells the page, with the help counted and the notes', ended?.summary?.help?.marks === 1 && ended?.summary?.notes?.[0] === 'Struggles with unlinking audio');
+    ok('ending closes the engine', f.closed === 1);
+    s.audio(Buffer.from([1]));
+    ok('nothing reaches the engine after the end', f.audio.length === 0);
+    detach();
+}
+
+section('6. the session: live time, a page gone, a quiet screen');
+{
+    let clock = 0;
+    const f = fakeEngine();
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.alloc(0), orphanMs: 30_000, idleMs: 600_000 });
+    await s.start();
+    s.attach(() => {});
+    clock = 60_000;
+    s.pause();
+    clock = 100_000;
+    ok('pausing pauses the engine', f.paused === 1);
+    ok('paused time is not counted', s.state().liveMs === 60_000, s.state().liveMs);
+    s.resume();
+    clock = 130_000;
+    ok('live time counts again after resume', s.state().liveMs === 90_000, s.state().liveMs);
+    s.end('learner');
+    clock = 500_000;
+    ok('nothing is counted after the end', s.state().liveMs === 90_000);
+}
+{
+    let clock = 0;
+    const f = fakeEngine();
+    const page = [];
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.alloc(0), orphanMs: 30_000, idleMs: 600_000 });
+    await s.start();
+    const detach = s.attach((e) => page.push(e));
+    clock = 20_000; s.tick();
+    detach();
+    clock = 40_000; s.tick();
+    ok('a page gone for less than the grace keeps the session', f.closed === 0);
+    clock = 51_000; s.tick();
+    ok('a page gone past the grace ends it', f.closed === 1 && s.state().state === 'ended' && s.state().why === 'page-gone');
+}
+{
+    let clock = 0;
+    const f = fakeEngine();
+    const page = [];
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.alloc(0), orphanMs: 30_000, idleMs: 600_000 });
+    await s.start();
+    s.attach((e) => page.push(e));
+    clock = 300_000; s.frame(Buffer.from('x')); s.tick();
+    clock = 800_000; f.emit({ type: 'heard', text: 'hm' }); s.tick();
+    ok('a changed frame or a word heard keeps the session live', f.paused === 0);
+    clock = 1_401_000; s.tick();
+    ok('ten minutes with no change and nothing heard pauses it', f.paused === 1 && s.state().state === 'paused' && s.state().why === 'idle');
+    ok('the page is told why', page.filter(e => e.type === 'state').at(-1)?.why === 'idle');
+    s.end('learner');
+}
+{
+    const f = fakeEngine();
+    const page = [];
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.alloc(0) });
+    await s.start();
+    s.attach((e) => page.push(e));
+    f.emit({ type: 'closed', error: { kind: 'quota', message: 'quota' } });
+    await settle();
+    ok('an engine that ends with an error ends the session and says why', s.state().state === 'ended' && page.some(e => e.type === 'error' && e.kind === 'quota'));
+}
+
+{
+    const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+    const { cropFrame } = await import('../server/live/crop.js');
+    const c = createCanvas(200, 100);
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 200, 100);
+    g.fillStyle = '#ff0000'; g.fillRect(100, 50, 100, 50);
+    const closeUp = await cropFrame(await c.encode('jpeg', 90), { top: 500, left: 500, bottom: 1000, right: 1000 });
+    const img = await loadImage(closeUp);
+    const probe = createCanvas(img.width, img.height).getContext('2d');
+    probe.drawImage(img, 0, 0);
+    const [r, gr, b] = probe.getImageData(img.width >> 1, img.height >> 1, 1, 1).data;
+    ok('a closer look is the named quarter, enlarged', closeUp[0] === 0xff && closeUp[1] === 0xd8 && img.width === 400 && img.height === 200 && r > 200 && gr < 60 && b < 60, `${img.width}x${img.height} rgb ${r},${gr},${b}`);
+}
+
+// ---------------------------------------------------------------------------
+section('7. the routes');
+const { setLiveEngineForTest } = await import('../server/routes/live.js');
+const { addConnection } = await import('../server/aiConnections.js');
+const { createApp } = await import('../server/app.js');
+const server = createServer(createApp());
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const call = async (method, path, body, type = 'application/json') => {
+    const res = await fetch(`${base}${path}`, {
+        method, headers: body === undefined ? {} : { 'content-type': type },
+        body: body === undefined ? undefined : (type === 'application/json' ? JSON.stringify(body) : body),
+    });
+    const text = await res.text();
+    let json = null; try { json = JSON.parse(text); } catch { }
+    return { status: res.status, json, text };
+};
+let routeEngine = null;
+let gotKey = null;
+setLiveEngineForTest((key) => { gotKey = key; routeEngine = fakeEngine(); return routeEngine.factory; });
+try {
+    let r = await call('GET', '/api/live');
+    ok('the teacher is off until the Labs switch is on', r.status === 200 && r.json?.labs === 'off', r.text);
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    ok('a session cannot start while it is off', r.status === 409 && r.json?.reason === 'labs-off', r.text);
+    r = await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
+    ok('the Labs switch is a setting the page may write', r.status === 200, r.text);
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    ok('with no Gemini key it says so', r.status === 409 && r.json?.reason === 'no-key', r.text);
+    addConnection({ kind: 'gemini', apiKey: KEY, model: 'gemini-x' });
+    r = await call('GET', '/api/live');
+    ok('a saved Gemini key makes the engine ready', r.json?.engine?.ready === true && !r.text.includes(KEY), r.text);
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'loud' });
+    ok('an unknown help level is refused', r.status === 400);
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'coach' });
+    const id = r.json?.id;
+    ok('a session starts', r.status === 200 && typeof id === 'string' && id.length >= 16, r.text);
+    ok('the engine got the key from the credentials file', gotKey === KEY);
+    ok('the start answer holds no key', !r.text.includes(KEY));
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'coach' });
+    ok('one session at a time', r.status === 409 && r.json?.reason === 'busy');
+
+    const ctrl = new AbortController();
+    const sse = await fetch(`${base}/api/live/sessions/${id}/events`, { signal: ctrl.signal });
+    ok('the event stream opens', sse.status === 200 && /text\/event-stream/.test(sse.headers.get('content-type') || ''));
+    const reader = sse.body.getReader();
+    let streamed = '';
+    const readFor = async (ms) => {
+        const until = Date.now() + ms;
+        while (Date.now() < until) {
+            const chunk = await Promise.race([reader.read(), new Promise(r => setTimeout(() => r(null), until - Date.now()))]);
+            if (!chunk || chunk.done) break;
+            streamed += new TextDecoder().decode(chunk.value);
+        }
+    };
+    routeEngine.emit({ type: 'tool', id: 'x1', name: 'point', args: { at: { x: 10, y: 20 } } });
+    await readFor(300);
+    ok('the page hears the state and the mark', streamed.includes('"type":"state"') && streamed.includes('"type":"mark"'), streamed.slice(0, 300));
+    ok('no event carries the key', !streamed.includes(KEY));
+
+    r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(3200), 'application/octet-stream');
+    ok('audio is taken', r.status === 204 && routeEngine.audio.length === 1 && routeEngine.audio[0].length === 3200, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(200_000), 'application/octet-stream');
+    ok('an audio chunk past the limit is refused', r.status === 413, r.status);
+    r = await call('POST', `/api/live/sessions/${id}/frame`, Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg');
+    ok('a JPEG frame is taken', r.status === 204 && routeEngine.frames.length === 1);
+    r = await call('POST', `/api/live/sessions/${id}/frame`, Buffer.from('not a picture'), 'image/jpeg');
+    ok('a frame that is not a JPEG is refused', r.status === 400);
+    r = await call('POST', `/api/live/sessions/${id}/help`, { level: 'ask' });
+    ok('the help level changes', r.status === 200 && routeEngine.reconfigs.at(-1)?.proactiveVideo === false);
+    r = await call('POST', `/api/live/sessions/nope/audio`, Buffer.alloc(10), 'application/octet-stream');
+    ok('another session id is not found', r.status === 404);
+    r = await call('POST', `/api/live/sessions/${id}/end`, {});
+    ok('the session ends', r.status === 200 && routeEngine.closed === 1);
+    await readFor(300);
+    ok('the page hears the end', streamed.includes('"type":"ended"'));
+    r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(10), 'application/octet-stream');
+    ok('an ended session takes nothing', r.status === 404);
+    r = await call('GET', '/api/live');
+    ok('no session is left on', r.json?.session === null, r.text);
+    ctrl.abort();
+} finally {
+    setLiveEngineForTest(null);
+    await new Promise(r => server.close(r));
+}
+
+// ---------------------------------------------------------------------------
+section('8. the outbound guard for the engine socket');
+{
+    const { safeWebSocket } = await import('../server/netSafety.js');
+    const refused = async (url) => { try { await safeWebSocket(url); return false; } catch { return true; } };
+    ok('a plain ws: address is refused', await refused('ws://generativelanguage.googleapis.com/ws'));
+    ok('a loopback host is refused', await refused('wss://127.0.0.1/ws'));
+    ok('a private host is refused', await refused('wss://192.168.1.10/ws'));
+    ok('credentials in the address are refused', await refused('wss://user:pw@generativelanguage.googleapis.com/ws'));
+    ok('an http address is refused', await refused('https://generativelanguage.googleapis.com/ws'));
+}
+
+// ---------------------------------------------------------------------------
+section('9. the page: what it shares and sends');
+{
+    const out = join(scratch, 'liveCapture.mjs');
+    await esbuild.build({ entryPoints: [join(ROOT, 'src/utils/liveCapture.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'silent' });
+    const { shareProblem, frameChanged, toPcm16 } = await import(pathToFileURL(out).href);
+    ok('a window may be shared', shareProblem({ displaySurface: 'window' }) === null);
+    ok('a browser tab may be shared', shareProblem({ displaySurface: 'browser' }) === null);
+    ok('a whole screen is refused', shareProblem({ displaySurface: 'monitor' }) === 'screen');
+    ok('a share that does not say what it is is refused', shareProblem({}) === 'unknown');
+
+    const a = new Uint8Array(64 * 36).fill(100);
+    const b = new Uint8Array(64 * 36).fill(100);
+    ok('an unchanged picture is not sent again', frameChanged(a, b) === false);
+    b.fill(220, 0, 64 * 4);
+    ok('a picture where a row changed is', frameChanged(a, b) === true);
+    const c = new Uint8Array(64 * 36).fill(101);
+    ok('sensor noise alone is not a change', frameChanged(a, c) === false);
+    ok('the first picture is always sent', frameChanged(null, a) === true);
+
+    const samples = new Float32Array(480).fill(0.5);
+    const pcm = toPcm16(samples, 48000);
+    ok('48 kHz becomes 16 kHz', pcm.length === 160, pcm.length);
+    ok('as 16-bit samples', pcm instanceof Int16Array && Math.abs(pcm[10] - 16384) < 2, pcm[10]);
+    const loud = toPcm16(new Float32Array(16).fill(4), 16000);
+    ok('a clipped sample stays in range', loud[0] === 32767);
+}
+
+try { rmSync(scratch, { recursive: true, force: true }); } catch { }
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

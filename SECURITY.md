@@ -133,6 +133,10 @@ different cases, covered with the other limits under "What is NOT protected".
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight".
+  - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
+    Models → Labs), described under "The screen teacher". While a session runs, and only then,
+    the server holds one connection to Google's Gemini Live and sends it your voice and pictures
+    of the one window or tab you shared.
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -1207,6 +1211,35 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
 
+## The screen teacher
+
+A Labs feature: a teacher that watches one window or tab you share, listens to you, talks back
+and draws marks on a copy of that window inside the app (`server/live/`, `server/routes/live.js`).
+
+- **Off by default.** Settings → AI & Models → Labs → "Screen teacher". Turning it on asks you to
+  confirm that the Gemini key you saved is on a paid plan, because Google may use what a
+  free-tier key sends to improve its products. The setting belongs to the device, never synced.
+- **Where it connects.** One WebSocket from the server (never the browser) to
+  `wss://generativelanguage.googleapis.com`, opened when you start a session and closed when you
+  pause or end it, when nothing in the window has changed and nothing has been heard for 10
+  minutes, or when the page that started it is gone for 30 seconds. It goes through
+  `safeWebSocket` in `server/netSafety.js`: the host is vetted and its address pinned like every
+  other outbound request. A long session reconnects to the same host when Google asks it to.
+- **The key.** The Gemini key saved in Settings, read on the server through `server/secrets.js`
+  and sent in the `x-goog-api-key` header of that connection, never in an address, a log line or
+  an answer to the page.
+- **What it sends.** Your microphone, as 16 kHz audio, while a session is live; pictures of the
+  window or tab you picked, at most one a second and only when something in it changed, up to
+  1600 px on the long side; an enlarged crop of one of those pictures when the teacher asks to
+  look closer; the help level you chose and the teacher's own notes from this session. The app
+  refuses a whole-screen share before anything is sent, and the browser's own "Stop sharing"
+  pauses the session. Nothing from your library is sent.
+- **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
+  said and the notes live in memory and are gone when the session ends. The activity log
+  records one line per session as numbers only (minutes, marks, turns, and why it ended).
+- **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
+  app is the live time it was connected.
+
 ## The MCP server (an agent in another app)
 
 `mcp/` is an optional MCP server (`docs/MCP.md`). It lets an agent harness on this computer,
@@ -1383,6 +1416,8 @@ about ten minutes:
    each vetted like the first address (never your own machine or network, unless the server
    was started with `ALLOW_PRIVATE_FETCH=1`; cloud metadata addresses stay refused): a page link's
    redirect may reach another host, a caption request's only one on `youtube.com`.
+   With the screen teacher turned on under Labs, a session you start holds one connection to
+   `generativelanguage.googleapis.com` while it is live, and none when no session is live.
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.

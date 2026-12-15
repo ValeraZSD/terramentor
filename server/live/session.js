@@ -1,0 +1,266 @@
+// One live teaching session: the engine on one side, the learner's page on
+// the other, and what the app itself observes in between.
+//
+// The page sends the microphone and frames of one shared window; the session
+// passes them to the engine (at most one frame a second) and passes the
+// engine's voice, words and marks back to every page watching. What the app
+// owns here, whatever engine runs:
+//   - help is counted from what the app saw happen (a mark drawn on a page
+//     that was watching, a turn the teacher spoke), never from the model's
+//     account of itself;
+//   - live time is counted here, while the engine link is up, so a meter can
+//     trust it;
+//   - nothing runs on the learner's key unattended: a session whose page has
+//     been gone past `orphanMs` ends, and one with no change on screen and
+//     nothing heard for `idleMs` pauses (a paused engine holds no socket);
+//   - the teacher's notes are kept in its standing instructions, so they
+//     outlive the engine's capped context window.
+//
+// `tick()` runs those two checks; the route calls it every few seconds.
+
+import { randomBytes } from 'node:crypto';
+import { LIVE_TOOLS, describeMark, readToolCall } from './tools.js';
+import { proactiveVideoFor, teacherInstructions } from './instructions.js';
+
+/** At most one frame a second reaches the engine (its documented limit). */
+const FRAME_GAP_MS = 1000;
+const MAX_NOTES = 40;
+
+/**
+ * @typedef {{
+ *   start: (c: { instructions: string, tools: readonly any[], proactiveVideo: boolean }) => Promise<void>,
+ *   audio: (b: Buffer) => void, frame: (b: Buffer) => void,
+ *   answer: (id: string, name: string, response: Record<string, unknown>, scheduling?: 'INTERRUPT' | 'WHEN_IDLE' | 'SILENT') => void,
+ *   instruct: (t: string) => void, reconfigure: (c: { instructions?: string, proactiveVideo?: boolean }) => void,
+ *   pause: () => void, resume: () => void, close: () => void,
+ * }} Engine
+ * @typedef {(e: Record<string, unknown>) => void} PageWriter
+ */
+
+/**
+ * @param {{
+ *   startEngine: (onEvent: (e: any) => void) => Engine,
+ *   helpLevel: string,
+ *   crop: (jpeg: Buffer, box: { top: number, left: number, bottom: number, right: number }) => Promise<Buffer>,
+ *   now?: () => number,
+ *   orphanMs?: number,
+ *   idleMs?: number,
+ *   onUsage?: (usage: Record<string, unknown>) => void,
+ *   onEnd?: (summary: Record<string, unknown>) => void,
+ * }} opts
+ */
+export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, onUsage, onEnd }) {
+    const id = randomBytes(12).toString('hex');
+    let level = helpLevel;
+    /** @type {'connecting' | 'live' | 'paused' | 'ended'} */
+    let state = 'connecting';
+    let why = '';
+    /** @type {Set<PageWriter>} */
+    const pages = new Set();
+    let pageGoneSince = now();
+    let lastActivity = now();
+    let lastFrameSent = -Infinity;
+    /** @type {Buffer | null} */
+    let lastFrame = null;
+    let liveMs = 0;
+    /** @type {number | null} */
+    let linkUpAt = null;
+    let speaking = false;
+    let markCount = 0;
+    const help = { marks: 0, turns: 0 };
+    /** @type {string[]} */
+    const notes = [];
+    /** @type {Engine} */
+    let engine;
+
+    /** @type {Buffer | null} */
+    let lastSent = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let frameTimer = null;
+    const stopFrameTimer = () => { if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; } };
+    const sendFrame = (/** @type {Buffer} */ jpeg) => {
+        stopFrameTimer();
+        lastFrameSent = now();
+        lastSent = jpeg;
+        engine.frame(jpeg);
+    };
+    /** The newest frame goes once the gap has passed, unless it already went. */
+    const sendNewestLater = () => {
+        if (frameTimer) return;
+        frameTimer = setTimeout(() => {
+            frameTimer = null;
+            if (state === 'live' && lastFrame && lastFrame !== lastSent) sendFrame(lastFrame);
+        }, Math.max(0, FRAME_GAP_MS - (now() - lastFrameSent)));
+        frameTimer.unref?.();
+    };
+
+    const send = (/** @type {Record<string, unknown>} */ e) => {
+        for (const write of pages) { try { write(e); } catch { /* a page that went away is detached by its route */ } }
+    };
+    const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
+    const snapshot = () => ({ id, state, why, helpLevel: level, liveMs: liveNow(), help: { ...help }, notes: [...notes] });
+    const sayState = () => send({ type: 'state', ...snapshot() });
+    const instructions = () => teacherInstructions({ level, notes });
+
+    /** @param {{ id: string, name: string, args: unknown }} call */
+    async function onTool({ id: callId, name, args }) {
+        const call = readToolCall(name, args);
+        const answer = (/** @type {Record<string, unknown>} */ r, /** @type {'WHEN_IDLE' | 'SILENT'} */ s) => engine.answer(callId, name, r, s);
+        // Told to the model, never shown to the learner, so English.
+        const refuse = (/** @type {string} */ why) => answer({ error: why }, 'WHEN_IDLE');
+        if ('error' in call) return refuse(call.error);
+        if (call.kind === 'mark') {
+            if (!pages.size) return refuse('not shown: the learner\'s copy of the window is not open');
+            const mark = { ...call.mark, id: `m${++markCount}` };
+            send({ type: 'mark', mark });
+            help.marks++;
+            return answer({ shown: describeMark(mark), id: mark.id }, 'SILENT');
+        }
+        if (call.kind === 'clear') {
+            send({ type: 'clear', id: call.id });
+            return answer({ cleared: call.id || 'all' }, 'SILENT');
+        }
+        if (call.kind === 'note') {
+            notes.push(call.text);
+            if (notes.length > MAX_NOTES) notes.shift();
+            send({ type: 'note', text: call.text });
+            engine.instruct(instructions());
+            return answer({ noted: true }, 'SILENT');
+        }
+        if (call.kind === 'look') {
+            if (!lastFrame) return refuse('no picture of the window yet');
+            let closeUp;
+            try { closeUp = await crop(lastFrame, call.box); } catch { return refuse('that area could not be enlarged'); }
+            if (state === 'ended') return;
+            const b = call.box;
+            answer({ result: `The next picture is the area ${b.left},${b.top} to ${b.right},${b.bottom} enlarged; the live window follows after it.` }, 'WHEN_IDLE');
+            sendFrame(closeUp);
+            sendNewestLater();
+        }
+    }
+
+    /** @param {any} e */
+    function onEvent(e) {
+        switch (e.type) {
+            case 'link':
+                if (e.up && linkUpAt === null) linkUpAt = now();
+                if (!e.up && linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; }
+                // A link down while live is a reconnect the page shows; a
+                // pause or an end takes it down on purpose and says so itself.
+                // The state goes first, so the page's clock stops (or starts
+                // again) on the server's count; the link after it, because a
+                // live state alone reads as linked.
+                if (state === 'live') { sayState(); send({ type: 'link', up: !!e.up }); }
+                return;
+            case 'audio':
+                if (!speaking) { speaking = true; help.turns++; }
+                return send({ type: 'audio', data: e.data });
+            case 'turn':
+                speaking = false;
+                return send({ type: 'turn' });
+            case 'interrupted':
+                speaking = false;
+                return send({ type: 'interrupted' });
+            case 'said':
+                return send({ type: 'said', text: e.text });
+            case 'heard':
+                lastActivity = now();
+                return send({ type: 'heard', text: e.text });
+            case 'tool':
+                onTool(e).catch((err) => console.error('[live] tool failed:', err?.message || err));
+                return;
+            case 'usage':
+                onUsage?.(e.usage);
+                return;
+            case 'closed':
+                if (state === 'ended') return;
+                if (e.error) send({ type: 'error', kind: e.error.kind, message: e.error.message });
+                return end(e.error ? 'engine-error' : 'engine');
+        }
+    }
+
+    /** Close the engine link (nothing is billed while paused); resume reconnects. */
+    function pause(reason = 'learner') {
+        if (state !== 'live') return;
+        stopFrameTimer();
+        engine.pause();
+        state = 'paused';
+        why = reason;
+        sayState();
+    }
+
+    /** @param {string} reason */
+    function end(reason) {
+        if (state === 'ended') return;
+        state = 'ended';
+        why = reason;
+        stopFrameTimer();
+        try { engine?.close(); } catch { }
+        if (linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; }
+        lastFrame = null;
+        const summary = { liveMs, help: { ...help }, notes: [...notes], why };
+        send({ type: 'ended', summary });
+        onEnd?.(summary);
+    }
+
+    return {
+        id,
+        async start() {
+            engine = startEngine(onEvent);
+            await engine.start({ instructions: instructions(), tools: LIVE_TOOLS, proactiveVideo: proactiveVideoFor(level) });
+            if (state === 'connecting') { state = 'live'; lastActivity = now(); sayState(); }
+        },
+        state: snapshot,
+        /** A page starts watching; returns the call that stops it. @param {PageWriter} write */
+        attach(write) {
+            pages.add(write);
+            try { write({ type: 'state', ...snapshot() }); } catch { }
+            return () => {
+                pages.delete(write);
+                if (!pages.size) pageGoneSince = now();
+            };
+        },
+        /** @param {Buffer} pcm */
+        audio(pcm) {
+            if (state === 'live') engine.audio(pcm);
+        },
+        /**
+         * A changed frame of the shared window (the page sends only changes).
+         * One inside the gap waits for it to pass, so the last change before
+         * the screen goes still always reaches the teacher.
+         * @param {Buffer} jpeg
+         */
+        frame(jpeg) {
+            if (state === 'ended') return;
+            lastFrame = jpeg;
+            lastActivity = now();
+            if (state !== 'live') return;
+            if (now() - lastFrameSent >= FRAME_GAP_MS) sendFrame(jpeg);
+            else sendNewestLater();
+        },
+        /** @param {string} next */
+        setHelpLevel(next) {
+            if (state === 'ended' || next === level) return;
+            const before = proactiveVideoFor(level);
+            level = next;
+            if (proactiveVideoFor(level) !== before) engine.reconfigure({ instructions: instructions(), proactiveVideo: proactiveVideoFor(level) });
+            else engine.instruct(instructions());
+            sayState();
+        },
+        pause,
+        resume() {
+            if (state !== 'paused') return;
+            engine.resume();
+            state = 'live';
+            why = '';
+            lastActivity = now();
+            sayState();
+        },
+        end,
+        tick() {
+            if (state === 'ended') return;
+            if (!pages.size && now() - pageGoneSince > orphanMs) return end('page-gone');
+            if (state === 'live' && now() - lastActivity > idleMs) pause('idle');
+        },
+    };
+}

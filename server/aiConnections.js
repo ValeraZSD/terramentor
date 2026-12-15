@@ -421,6 +421,20 @@ export function settingsForConnection(id, { model } = {}) {
     };
 }
 
+/** The key of a saved connection of `kind` (the one in use first, else the
+ *  oldest that holds one), for a service that is not the chat model: the live
+ *  teacher's engine. '' when none holds a key. Never leaves the server. */
+export function savedKeyOf(kind) {
+    const rows = allRows().filter(r => r.kind === kind);
+    const activeId = reconcile();
+    rows.sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId));
+    for (const r of rows) {
+        const { key } = keyOf(r);
+        if (key) return key;
+    }
+    return '';
+}
+
 /** The keyring as the client may see it: no key, no token, ever. */
 export function listConnections() {
     const activeId = reconcile();
