@@ -209,6 +209,20 @@ the same way for the protocol that will carry them. One case is left to the
 transport: a push whose answer was lost, sent again from a computer whose clock
 is ahead, is judged at the second arrival's time, so an edit another computer
 made between the two arrivals can give way to it.
+A card's schedule is judged by its rating instead: only the scheduler's own
+bounds are checked (never the card's history, which an honest copy that rated
+offline would fail); when two copies rated one card apart, the schedule with the
+later `last_reviewed` stands and both review rows stay; an undo puts an older
+schedule back, so an undo arriving after another copy's rating removes its own
+review row and leaves that schedule alone. `review_count` and `lapses` add up:
+each copy remembers them as it last took the card from the master
+(`sync_counts`) and its schedule line says how far each moved since (`add`); a
+line sent twice is not counted twice. A schedule that gave way is not kept in
+`sync_kept`: its rating is in the history. After a restored master the compare
+takes each card whole, so two ratings made apart just then count once. Card
+evidence names the reviews it covered by uuid (`cardEvidence.js`), and a claim
+marks the topic's newest evidence by its time (`claims.js`), since a row number
+says when a row reached this library, not when it was made.
 `server/syncDevice.js` runs one desktop round (`syncRound`): hello, then its
 lines in batches the master can write in order (tables parents first, topics by
 depth, gravestones last), then the answers (an accepted line is cleared, a lost
