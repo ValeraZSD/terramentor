@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { LiveMark, LivePoint } from './liveTypes';
 
 /**
@@ -92,23 +93,37 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
             </svg>
             {marks.filter(m => m.kind === 'label' && m.at && m.text).map((m) => {
                 const p = px(m.at!);
-                const c = { x: p.x, y: inY(p.y, 16) };
                 // Kept inside the frame: a label opens to the right unless it would not fit there and the
                 // left has more room, and it is never wider than the room on its side, so a long word
                 // wraps instead of being cut off by the frame.
-                const toRight = width + room.right - c.x - 4, toLeft = c.x + room.left - 4;
+                const toRight = width + room.right - p.x - 4, toLeft = p.x + room.left - 4;
                 const openLeft = toRight < labelMax && toLeft > toRight;
                 const maxWidth = Math.max(0, Math.min(labelMax, openLeft ? toLeft : toRight));
-                return (
-                    <div
-                        key={m.id}
-                        className="absolute rounded-lg px-2.5 py-1 text-sm font-medium text-white shadow-lg [overflow-wrap:anywhere]"
-                        style={{ left: c.x, top: c.y, maxWidth, transform: openLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
-                    >
-                        {m.text}
-                    </div>
-                );
+                return <MarkLabel key={m.id} text={m.text!} x={p.x} top={(half) => inY(p.y, half + 2)} maxWidth={maxWidth} openLeft={openLeft} />;
             })}
+        </div>
+    );
+}
+
+/**
+ * A label centred on its place, moved in by what its drawn height needs (a long one wraps to several
+ * lines), so its top and bottom stay inside the frame too. `top` takes half that height.
+ */
+function MarkLabel({ text, x, top, maxWidth, openLeft }: { text: string; x: number; top: (half: number) => number; maxWidth: number; openLeft: boolean }) {
+    const ref = useRef<HTMLDivElement>(null);
+    // One line until it is measured.
+    const [half, setHalf] = useState(14);
+    useLayoutEffect(() => {
+        const h = ref.current?.offsetHeight;
+        if (h && Math.abs(h / 2 - half) > 0.5) setHalf(h / 2);
+    });
+    return (
+        <div
+            ref={ref}
+            className="absolute w-max rounded-lg px-2.5 py-1 text-sm font-medium text-white shadow-lg [overflow-wrap:anywhere]"
+            style={{ left: x, top: top(half), maxWidth, transform: openLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
+        >
+            {text}
         </div>
     );
 }

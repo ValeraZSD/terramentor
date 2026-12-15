@@ -30,6 +30,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     const save = useRef(switchSaver()).current;
     /** Writes go one after another, so the last press is what the server keeps; a failed one does not block the next. */
     const writes = useRef<Promise<unknown>>(Promise.resolve());
+    /** Counts the presses: only the newest write's answer says whether the panel shows "not saved". */
+    const pressed = useRef(0);
     const hintId = useId();
     const paidId = useId();
 
@@ -41,10 +43,12 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     }, [snapshot]);
 
     const write = async (next: boolean) => {
+        const mine = ++pressed.current;
         setFailed(false);
         const put = () => (writes.current = writes.current.catch(() => { }).then(() => api.setSetting('labs_screen_teacher', next ? 'on' : 'off')));
+        // An earlier press that fails after a later one was made does not report the later one as unsaved.
         try { await save(next, setOn, put); }
-        catch { setFailed(true); }
+        catch { if (pressed.current === mine) setFailed(true); }
     };
 
     const confirm = async () => {
