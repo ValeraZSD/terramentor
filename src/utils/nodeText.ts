@@ -30,11 +30,20 @@ export function keptNodeText(id: number): NodeText | undefined {
 const newest = new Map<number, number>();
 let tick = 0;
 
+/** Fields saved for a topic with no kept copy yet, until a read keeps one. */
+const savedUnkept = new Map<number, Partial<NodeText>>();
+
 /** A save went through: the kept copy says what was written. */
 export function rememberNodeText(id: number, written: Partial<NodeText>): void {
     newest.set(id, ++tick);
     const was = kept.get(id);
-    if (!was) return;
+    if (!was) {
+        const fields: Partial<NodeText> = { ...savedUnkept.get(id) };
+        if (written.description !== undefined) fields.description = written.description;
+        if (written.notes !== undefined) fields.notes = written.notes;
+        savedUnkept.set(id, fields);
+        return;
+    }
     keep(id, {
         description: written.description ?? was.description,
         notes: written.notes ?? was.notes,
@@ -54,14 +63,15 @@ export function outlineReread(): void {
 /**
  * Read a topic's text from the server, and keep it. A read a save overtook
  * answers with what was saved, never the older text it found: the kept copy,
- * or, with none kept yet, a read made again.
+ * or, with none kept yet, what it found with the saved fields written over.
  */
 export async function readNodeText(id: number): Promise<NodeText> {
     const mine = ++tick;
     newest.set(id, mine);
     const { description, notes } = await api.getNodeText(id);
     const text = { description: description ?? '', notes: notes ?? '' };
-    if (newest.get(id) !== mine) return kept.get(id) ?? readNodeText(id);
+    if (newest.get(id) !== mine) return kept.get(id) ?? { ...text, ...savedUnkept.get(id) };
+    savedUnkept.delete(id);
     keep(id, text);
     return text;
 }

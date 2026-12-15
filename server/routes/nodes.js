@@ -137,7 +137,7 @@ app.get('/api/projects/:projectId/nodes', (req, res) => {
 
 // A topic's text, read when it is opened: the Overview (or a note's
 // Material) and the learner's own notes, which the outline leaves out.
-const nodeTextStmt = lazyStatement('SELECT id, description, notes FROM live_nodes nodes WHERE id = ?');
+const nodeTextStmt = lazyStatement('SELECT id, description, notes FROM live_nodes WHERE id = ?');
 app.get('/api/nodes/:id/text', (req, res) => {
     const row = nodeTextStmt().get(req.params.id);
     if (!row) return res.status(404).json(keyed('Node not found'));

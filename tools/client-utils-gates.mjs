@@ -444,12 +444,14 @@ try {
         reachable = true;
         delay = 60;
         server[5] = { description: 'Echo.', notes: '' };
+        const readsBefore5 = reads;
         view.render(5);
         server[5] = { description: 'Echo.', notes: 'saved first' };
         probe.rememberNodeText(5, { notes: 'saved first' });
         await probe.act(() => new Promise(r => setTimeout(r, 200)));
         delay = 5;
         check('a first read a save overtook, with nothing kept, shows what was saved', last().text?.notes === 'saved first', JSON.stringify(last()));
+        check('…from the read and the save, with no read made again', reads === readsBefore5 + 1, `${reads - readsBefore5} reads`);
 
         view.unmount();
         const after = reads;
