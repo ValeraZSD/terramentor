@@ -23,9 +23,9 @@
 // No database import: the gates and a server both hand in their connection.
 
 import { createHash } from 'node:crypto';
-import { LOOSE_POINTERS, SYNC_TABLES, TRAVELLING_TABLES } from './syncTables.js';
+import { LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
 import { SETTINGS, settingScope, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
-import { quietly } from './syncChanges.js';
+import { deviceId, quietly } from './syncChanges.js';
 
 /** The wire's own version, apart from the app's. A changed declaration is a new number. */
 export const WIRE_PROTOCOL = 1;
@@ -125,9 +125,13 @@ const site = {
  * `whole: true` drops the whole value when it holds a `{~table}`: a key that
  * would otherwise read the same for every row. `oneWay: true` is a form the
  * app also writes with the uuid itself: the number becomes the uuid, which
- * stays a uuid on arrival.
+ * stays a uuid on arrival. `orphans: true` is a form whose text must outlive
+ * the rows it names (an attempt's name, kept after its probe is retaken): a
+ * number naming no row travels as a stand-in uuid (`standIn`), and a uuid
+ * naming no row here stays as it is.
  */
-const form = (pattern, { whole = false, oneWay = false } = {}) => ({ pattern, whole, oneWay });
+const form = (pattern, { whole = false, oneWay = false, orphans = false } = {}) => ({ pattern, whole, oneWay, orphans });
+const KEPT = { orphans: true };
 
 // The lesson stream's item keys (feed.js), inside evidence and attempt subjects.
 const FEED_KEYS = [
@@ -308,18 +312,20 @@ const DECLARATION = {
     answer_attempts: {
         surface: word(), attempt_id: text(256),
         // `subject` names what was answered (mastery.js recordOnce): a quiz, a
-        // topic (a drill names it bare), a mock exam's part or finish, or a
-        // stream card as `kind|key|topic`.
+        // topic (a drill names it bare), a mock exam's part or finish, a
+        // stream card as `kind|key|topic`, or a photo by its uuid, bare
+        // (photoPractice.js). It is matched against a retried attempt only,
+        // so it outlives what it names (`orphans`).
         outcome: json(TEXT, [
             site.id('$.id', 'quiz_attempts'), site.id('$.evidence_id', 'mastery_evidence'),
             site.id('$.mastery.evidence_id', 'mastery_evidence'),
             site.id('$.claimId', 'mastery_claims'), site.id('$.nodeId', 'nodes'),
         ], anyJson),
         subject: coded(SHORT, [
-            form('node:{nodes}'), form('quiz:{quizzes}'), form('part:{mock_sittings}:{exam_paper_parts}'), form('finish:{mock_sittings}'),
-            form('{nodes}'),
-            ...FEED_KEYS.map(([p, o]) => form(`{*}|${p}|{nodes?}`, o)),
-            form('{*}|{**}|{nodes?}'),
+            form('node:{nodes}', KEPT), form('quiz:{quizzes}', KEPT), form('part:{mock_sittings}:{exam_paper_parts}', KEPT),
+            form('finish:{mock_sittings}', KEPT), form('{nodes}', KEPT),
+            ...FEED_KEYS.map(([p, o]) => form(`{*}|${p}|{nodes?}`, { ...o, ...KEPT })),
+            form('{*}|{**}|{nodes?}', KEPT),
         ]),
         created_at: time(),
     },
@@ -328,7 +334,7 @@ const DECLARATION = {
     // paper's attempt (by uuid, by number in a row written before it had one).
     answer_log: {
         surface: oneOf(list('answerLog.js#ANSWER_SURFACES')),
-        attempt_id: coded(256, [form('probe:{placement_probes}:{n}'), form('paper:{paper_attempts}', { oneWay: true })]),
+        attempt_id: coded(256, [form('probe:{placement_probes}:{n}', KEPT), form('paper:{paper_attempts}', { oneWay: true, ...KEPT })]),
         answer_index: int(0, 1e6), node_id: ref('nodes'),
         item_ref: coded(SHORT, [
             form('fi:{~feed_items}', { whole: true }), form('drill:{nodes}:{**}:c{flashcards}'), form('drill:{nodes}:{**}'),
@@ -410,11 +416,13 @@ export const keyColumn = (table) => (table === 'settings' ? 'key' : 'uuid');
 export function declarationDigest() {
     const plainOf = (spec) => JSON.stringify(spec, (key, v) => {
         if (key === 'why') return undefined;
-        if (typeof v === 'function') return `fn:${v.name || 'anonymous'}`;
+        // A check is its code: a changed body is a changed declaration.
+        if (typeof v === 'function') return `fn:${v.name || 'anonymous'}:${createHash('sha256').update(String(v).replace(/\r\n/g, '\n')).digest('hex').slice(0, 16)}`;
         if (v instanceof RegExp) return `re:${v.source}`;
         return v;
     });
     const parts = WIRE_TABLES.map(t => `${t}{${Object.keys(WIRE[t]).sort().map(c => `${c}=${plainOf(WIRE[t][c])}`).join(';')}}`);
+    parts.push(`rules ${plainOf(TABLE_RULES)}`, `settings ${plainOf(SERVER_SETTING_CHECKS)}`);
     return createHash('sha256').update(`protocol ${WIRE_PROTOCOL}\n${parts.join('\n')}`).digest('hex');
 }
 
@@ -424,7 +432,7 @@ export function declarationDigest() {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'c60a0726a4c4e6534229a25a2076eac5b46050d781f51f4ef55941cf62ddc8ff',
+    1: '502ff21316b75feb0bd6ed95f442b64811326652313622a0dd38fa818c838ff5',
 });
 
 /**
@@ -560,10 +568,26 @@ export function wireContext(db) {
 
 // ---- encoding: a local row to the wire ----------------------------------------------
 
-/** One id inside a form or a JSON site, local to wire: a uuid, or null when the row is not here. */
+/**
+ * One id, local to wire: a uuid, or null when the row is not here. A place
+ * mark with no row at or before it (claims.js writes 0 for a topic with no
+ * evidence yet) is the place before every row: 0 on the wire too.
+ */
 function idToWire(ctx, table, id, how) {
     if (id == null) return null;
-    return how === 'mark' ? ctx.markOf(table, id) : ctx.uuidOf(table, id);
+    return how === 'mark' ? ctx.markOf(table, id) ?? 0 : ctx.uuidOf(table, id);
+}
+
+/**
+ * A stand-in uuid for a row number that names no row here (a placement probe
+ * retaken, a paper attempt deleted) inside text that must keep it: the
+ * answers of one gone attempt stay one attempt. Seeded by the sending
+ * library's device id, so two copies' gone rows never share one.
+ */
+function standIn(ctx, table, id) {
+    ctx.seed ??= deviceId(ctx.db) ?? 'library';
+    const h = createHash('sha256').update(`${ctx.seed}|${table}|${id}`).digest('hex');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
 /**
@@ -585,7 +609,8 @@ function formToWire(ctx, forms, value, place) {
                 if (f.whole) return { value: null };
                 continue;
             }
-            const u = ctx.uuidOf(p.table, Number(v));
+            let u = ctx.uuidOf(p.table, Number(v));
+            if (!u && f.orphans) { ctx.note('dangling', place); u = standIn(ctx, p.table, v); }
             if (!u) { lost = true; break; }
             out += u;
         }
@@ -620,7 +645,7 @@ function jsonToWire(ctx, table, column, spec, raw) {
             } else {
                 const id = asId(v);
                 const u = id == null ? null : idToWire(ctx, s.to, id, s.how);
-                if (!u) ctx.note('dangling', place);
+                if (u == null) ctx.note('dangling', place);
                 holder[key] = u;
             }
         });
@@ -653,7 +678,7 @@ export function encodeRow(ctx, table, row, { only = null, without = null } = {})
             case 'dropped': if (x != null) ctx.note('dropped', `${table}.${c}`); continue;
             case 'ref': case 'mark': {
                 const u = x == null ? null : idToWire(ctx, spec.to, x, spec.kind === 'mark' ? 'mark' : 'id');
-                if (x != null && !u) ctx.note('dangling', `${table}.${c}`);
+                if (x != null && u == null) ctx.note('dangling', `${table}.${c}`);
                 v[c] = u;
                 break;
             }
@@ -731,7 +756,8 @@ class Refusal extends Error {
 }
 const refuse = (reason, column, detail) => { throw new Refusal(reason, column, detail); };
 
-const ISO_TIME = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d{1,9})?)?(Z|[+-]\d\d:?\d\d)?$/;
+// The forms SQLite's date functions read (an offset needs its colon).
+const ISO_TIME = /^\d{4}-\d\d-\d\d[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-]\d\d:\d\d)?$/;
 const DAY = /^\d{4}-\d\d-\d\d$/;
 const HOUR = /^\d{4}-\d\d-\d\dT\d\d$/;
 const WORD = /^[a-z][a-z0-9_]*$/;
@@ -788,7 +814,7 @@ function readValue(ctx, table, column, spec, x) {
             if (typeof x !== 'number' || !Number.isFinite(x) || x < spec.min || x > spec.max) bad(`not a number from ${spec.min} to ${spec.max}`);
             return x;
         case 'time': {
-            if (typeof x !== 'string' || !ISO_TIME.test(x)) bad('not a time');
+            if (typeof x !== 'string' || !ISO_TIME.test(x) || !realDay(x.slice(0, 10))) bad('not a time');
             const ms = timeMs(x);
             if (!Number.isFinite(ms) || ms < 0) bad('not a real time');
             if (!spec.future && ms > ctx.now + CLOCK_SKEW_MS) refuse('too_far_ahead', column, x);
@@ -811,10 +837,11 @@ function readValue(ctx, table, column, spec, x) {
         case 'deleted_by': {
             if (x === 'app') return x;
             const [t, u, ...more] = typeof x === 'string' ? x.split(':') : [];
-            if (more.length || !SYNC_TABLES[t] || !isUuid(u)) bad('not a delete mark');
+            if (more.length || !TRAVELLING_TABLES.includes(t) || !isUuid(u)) bad('not a delete mark');
             return x;
         }
         case 'ref': case 'mark': {
+            if (spec.kind === 'mark' && x === 0) return 0;
             if (!isUuid(x)) bad('a pointer is a uuid');
             const id = ctx.idOf(spec.to, x);
             if (id == null) refuse('parent_missing', column, `${spec.to} ${x}`);
@@ -847,6 +874,7 @@ function codedToLocal(ctx, column, spec, x) {
             const v = m[g++];
             if (p.kind !== 'id' || v === '') { out += v; continue; }
             const id = ctx.idOf(p.table, v);
+            if (id == null && f.orphans) { out += v; continue; }
             if (id == null) refuse('parent_missing', column, `${p.table} ${v}`);
             out += id;
         }
@@ -882,6 +910,7 @@ function jsonToLocal(ctx, table, column, spec, x) {
                 if (typeof v !== 'string') return;
                 holder[key] = codedToLocal(ctx, column, { forms: s.forms }, v);
             } else {
+                if (s.how === 'mark' && v === 0) return;
                 if (!isUuid(v)) refuse('bad_value', column, `${s.at} holds a uuid`);
                 const id = ctx.idOf(s.to, v);
                 if (id == null) refuse('parent_missing', column, `${s.to} ${v}`);
@@ -977,7 +1006,7 @@ export function readRow(ctx, w) {
     const table = w?.t, key = w?.k;
     try {
         if (!isPlainObject(w)) refuse('bad_value', null, 'a row is an object');
-        if (typeof table !== 'string' || !Object.hasOwn(WIRE, table)) refuse('unknown_table', null, String(table).slice(0, 64));
+        if (typeof table !== 'string' || !Object.hasOwn(WIRE, table)) refuse('unknown_table', null, typeof table === 'string' ? table.slice(0, 64) : typeof table);
         if (!isPlainObject(w.v)) refuse('bad_value', null, 'a row carries its columns');
         for (const extra of Object.keys(w)) if (!['t', 'k', 'v'].includes(extra)) refuse('bad_value', null, `unexpected ${extra.slice(0, 64)}`);
         if (table === 'settings') {
@@ -1002,8 +1031,12 @@ export function readRow(ctx, w) {
             const missing = schema.required.find(c => c !== 'uuid' && !(c in row));
             if (missing) refuse('bad_value', missing, 'a new row needs it');
         }
-        const rule = TABLE_RULES[table]?.(ctx, { ...row, uuid: key }, existing);
-        if (rule) refuse('bad_value', null, rule);
+        if (TABLE_RULES[table]) {
+            // Judged on the row as it will stand: what it holds here, with what was sent over it.
+            const before = existing == null ? {} : ctx.prep(`SELECT * FROM "${table}" WHERE uuid = ?`).get(key);
+            const rule = TABLE_RULES[table](ctx, { ...before, ...row, uuid: key }, existing);
+            if (rule) refuse('bad_value', rule.column, rule.detail);
+        }
         return { ok: true, table, key, existing, row };
     } catch (e) {
         if (!(e instanceof Refusal)) throw e;
@@ -1017,18 +1050,26 @@ export function readRow(ctx, w) {
 }
 
 /**
- * Rules across one table's columns, on the row as it will be written.
+ * Rules across one table's columns, on the row as it will stand once written
+ * (the columns it holds here, with the ones sent over them). Each returns
+ * `{ column, detail }` or null.
  * Study time: one device adds at most an hour to one clock hour, over every
- * topic and activity.
+ * topic and activity. Topics: a topic is never moved under itself or under a
+ * topic below it (a cycle the tree's recursive walks would never leave).
  */
 const TABLE_RULES = {
-    study_time(ctx, row, existing) {
+    study_time(ctx, row) {
         if (row.device == null || row.hour == null) return null;
         const others = ctx.prep('SELECT COALESCE(SUM(active_ms), 0) FROM study_time WHERE device = ? AND hour = ? AND uuid IS NOT ?')
             .pluck().get(row.device, row.hour, row.uuid);
-        const mine = row.active_ms ?? (existing == null ? 0
-            : ctx.prep('SELECT active_ms FROM study_time WHERE uuid = ?').pluck().get(row.uuid) ?? 0);
-        return others + mine > HOUR_MS ? 'more than an hour in one hour for one device' : null;
+        return others + (row.active_ms ?? 0) > HOUR_MS ? { column: 'active_ms', detail: 'more than an hour in one hour for one device' } : null;
+    },
+    nodes(ctx, row, existing) {
+        if (existing == null || row.parent_id == null) return null;
+        // UNION, not UNION ALL: a cycle already here ends the walk.
+        const under = ctx.prep(`WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id WHERE n.parent_id IS NOT NULL)
+            SELECT 1 FROM up WHERE id = ?`).pluck().get(row.parent_id, row.id);
+        return under ? { column: 'parent_id', detail: 'a topic under itself' } : null;
     },
 };
 

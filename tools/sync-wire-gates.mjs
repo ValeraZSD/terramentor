@@ -228,6 +228,8 @@ function fillLibrary(conn, base) {
     at({ ok: true }, `card|fi-${F}|`);
     at({ ok: true }, `card|fc-${C}|${N}`);
     at({ ok: true }, `photo|photo:${randomUUID()}|${N}`);
+    // photoPractice.js: a photo answer names the photo by its uuid, bare
+    at({ ok: true }, uuidOfRow(conn, 'node_photos', ids.node_photos[0]));
     // answerLog.js: the ref a flag sends, and the attempt it belongs to
     const al = (o) => makeRow(conn, 'answer_log', o);
     al({ item_ref: `fi:${F}` });
@@ -236,11 +238,19 @@ function fillLibrary(conn, base) {
     al({ item_ref: `probe:${PP}:2`, attempt_id: `probe:${PP}:2` });
     al({ item_ref: `card:${C2}`, attempt_id: `paper:${PA}`, answer_index: 0 });
     al({ item_ref: `q:${randomUUID()}`, attempt_id: `paper:${uuidOfRow(conn, 'paper_attempts', PA)}`, answer_index: 1, facets: j({ claimId: MC }), instrument_id: I });
+    // placement.js deletes a probe when placement is taken again; its answers
+    // stay, two of one gone attempt (and a paper attempt deleted the same way)
+    const goneProbe = base + 990_000_000, gonePaper = base + 991_000_000;
+    al({ item_ref: `q:${randomUUID()}`, attempt_id: `probe:${goneProbe}:1`, answer_index: 0 });
+    al({ item_ref: `q:${randomUUID()}`, attempt_id: `probe:${goneProbe}:1`, answer_index: 1 });
+    al({ item_ref: `q:${randomUUID()}`, attempt_id: `paper:${gonePaper}`, answer_index: 0 });
     // plain pointers with no foreign key
     set('exam_paper_parts', EP, { quiz_id: Q });
     set('review_log', R2, { reclaimed_from: C2 });
     set('question_log', ids.question_log[0], { node_id: N2 });
     set('mastery_claims', MC, { evidence_mark: E2 });
+    // claims.js: a claim on a topic with no evidence yet marks the place before every row
+    set('mastery_claims', ids.mastery_claims[1], { evidence_mark: 0 });
     set('paper_attempts', PA, { feed_item_id: F });
     // library settings, one keyed by its course
     const pu = uuidOfRow(conn, 'projects', P);
@@ -280,6 +290,13 @@ function* numbersIn(v) {
     if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { yield* numbersIn(k); yield* numbersIn(x); }
 }
 
+/** An array nested `n` deep: a hostile value that turns a careless String() into a stack overflow. */
+function deepArray(n) {
+    let v = [];
+    for (let i = 0; i < n; i++) v = [v];
+    return v;
+}
+
 // ---- compare two libraries by meaning ------------------------------------------------
 const UUID_OR_NUMBER = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)/;
 const isDigits = (v) => (typeof v === 'number' && Number.isInteger(v)) || (typeof v === 'string' && /^\d+$/.test(v));
@@ -288,7 +305,7 @@ const STREAM_REF = /(^|\|)(fi|saved)-\d+(\||$)|^fi:\d+$/;
 
 /**
  * Compare every row of `src` (carried tables) with the row of the same name in
- * `dst`. Returns { rows, diffs (first 30), diffCount, dropped, translated }.
+ * `dst`. Returns { rows, diffs (first 30), diffCount, dropped, translated, orphans }.
  * `strict`: every number that is a row number of `src` must name the same row
  * in `dst`, also when it reads the same (for libraries whose numbers never
  * overlap; in a real library small counts and pages share numbers with rows).
@@ -311,13 +328,17 @@ function compareLibraries(src, dst, { onProgress, only = null, strict = false } 
         };
     };
     const srcUuid = memo(src), dstUuid = memo(dst);
-    let translated = 0, dropped = 0, diffCount = 0, rows = 0;
+    let translated = 0, dropped = 0, orphans = 0, diffCount = 0, rows = 0;
     const diffs = [];
     const diff = (where, a, b) => { diffCount++; if (diffs.length < 30) diffs.push({ where, src: String(a).slice(0, 160), dst: String(b).slice(0, 160) }); };
-    // Two numbers, or a number and a uuid, that name one row.
+    // A uuid that names no row on its side: a stand-in for a row that is gone.
+    const namesNothing = (u) => !idTables.some(t => dst.prepare(`SELECT 1 FROM "${t}" WHERE uuid = ?`).pluck().get(u));
+    // Two numbers, or a number and a uuid, that name one row (or a gone row
+    // and its stand-in, counted).
     const same = (a, b) => {
         if (typeof b === 'string' && W.isUuid(b) && isDigits(a)) {
             if (idTables.some(t => srcUuid(t, a) === b)) { translated++; return true; }
+            if (namesNothing(b)) { orphans++; return true; }
             return false;
         }
         if (!isDigits(a) || !isDigits(b)) return false;
@@ -399,7 +420,7 @@ function compareLibraries(src, dst, { onProgress, only = null, strict = false } 
                             : MARKS[t]?.[c] ? src.prepare(`SELECT uuid FROM "${to}" WHERE id <= ? ORDER BY id DESC LIMIT 1`).pluck().get(a[c]) ?? null
                                 : srcUuid(to, a[c]);
                         const ub = b[c] == null ? null : dstUuid(to, b[c]);
-                        if (ua !== ub) diff(where, `${a[c]}→${ua}`, `${b[c]}→${ub}`);
+                        if (ua !== ub || (a[c] == null) !== (b[c] == null)) diff(where, `${a[c]}→${ua}`, `${b[c]}→${ub}`);
                         else if (a[c] != null) translated++;
                         continue;
                     }
@@ -413,7 +434,7 @@ function compareLibraries(src, dst, { onProgress, only = null, strict = false } 
             if (batch.length < SLICE) break;
         }
     }
-    return { rows, diffs, diffCount, dropped, translated };
+    return { rows, diffs, diffCount, dropped, translated, orphans };
 }
 
 // ---- the size run: its own process, a 256 MB heap ---------------------------------------
@@ -577,12 +598,19 @@ console.log('--- the forms one at a time ---');
     const r1 = uuidOfRow(libA, 'review_log', R1);
     check('a place mark at a row that exists is that row', ctx.markOf('review_log', R2), uuidOfRow(libA, 'review_log', R2));
     check('...at a number with no row, the row before it', ctx.markOf('review_log', R2 + 1_000), uuidOfRow(libA, 'review_log', R2));
-    check('...before the first row, nothing', ctx.markOf('review_log', R1 - 1), null);
+    check('...before the first row, no row', ctx.markOf('review_log', R1 - 1), null);
     void r1;
+    const claim = libA.prepare('SELECT * FROM mastery_claims WHERE id = ?').get(idsA.mastery_claims[1]);
+    check('...a mark before every row (claims.js writes 0) travels as 0, not as nothing',
+        [claim.evidence_mark, W.encodeRow(ctx, 'mastery_claims', claim).v.evidence_mark], [0, 0]);
     const row = libA.prepare('SELECT * FROM mastery_evidence WHERE id = ?').get(idsA.mastery_evidence[0]);
     const enc = W.encodeRow(ctx, 'mastery_evidence', { ...row, metadata: JSON.stringify({ quiz_id: 999_999_999, through: 5 }) });
-    check('a number that names no row is sent as nothing, and counted',
-        [JSON.parse(enc.v.metadata), ctx.left.dangling.get('mastery_evidence.metadata $.quiz_id')], [{ quiz_id: null, through: null }, 1]);
+    check('a number that names no row is sent as nothing, and counted; a mark before every row as 0',
+        [JSON.parse(enc.v.metadata), ctx.left.dangling.get('mastery_evidence.metadata $.quiz_id')], [{ quiz_id: null, through: 0 }, 1]);
+    const answer = libA.prepare('SELECT * FROM answer_log WHERE attempt_id LIKE ? ORDER BY id').all('probe:2990000000:%');
+    const [g1, g2] = answer.map(r => W.encodeRow(ctx, 'answer_log', r).v.attempt_id);
+    check('answers of a probe that is gone keep one attempt name, a stand-in uuid',
+        [answer.length, g1 === g2, /^probe:[0-9a-f-]{36}:1$/.test(g1)], [2, true, true]);
 }
 
 enableSync(libA);
@@ -602,14 +630,15 @@ check('every carried table has rows in the payload',
     }
     check('no number in any payload is a row number of either library', leaks, []);
 }
-check('what was left out is the stream\'s rows, and nothing dangles',
+check('what was left out is the stream\'s rows; answers of gone rows travel with stand-ins',
     { dropped: Object.fromEntries(sentA.ctx.left.dropped), dangling: Object.fromEntries(sentA.ctx.left.dangling) },
     {
         dropped: {
             'paper_attempts.feed_item_id': 1, 'mastery_evidence.metadata $.key': 2,
             'answer_attempts.subject': 2, 'answer_log.item_ref': 1,
         },
-        dangling: {},
+        // the answers of the gone probe and paper attempt, sent with stand-ins
+        dangling: { 'answer_log.attempt_id': 3 },
     });
 {
     const intoB = W.applyRows(libB, sentA.rows);
@@ -620,7 +649,8 @@ check('what was left out is the stream\'s rows, and nothing dangles',
     const ab = compareLibraries(libA, libB, { only: ownA, strict: true }), ba = compareLibraries(libB, libA, { only: ownB, strict: true });
     check('every row of A reads the same in B', ab.diffs, []);
     check('every row of B reads the same in A', ba.diffs, []);
-    check('...the comparison saw translated numbers and dropped stream refs', [ab.translated > 50, ab.dropped, ba.dropped], [true, 6, 6]);
+    check('...the comparison saw translated numbers, dropped stream refs and stand-ins for gone rows',
+        [ab.translated > 50, ab.dropped, ba.dropped, ab.orphans, ba.orphans], [true, 6, 6, 3, 3]);
     const again = W.applyRows(libB, sentA.rows);
     check('the same rows sent again change nothing',
         [again.refused.length, compareLibraries(libA, libB, { only: ownA, strict: true }).diffCount, libB.prepare('SELECT COUNT(*) FROM flashcards').pluck().get()],
@@ -657,6 +687,13 @@ console.log('--- every reason a row can earn ---');
         'a pointer at a row this library does not have': [node({ parent_id: randomUUID() }), 'parent_missing parent_id'],
         'a course setting for a course this library does not have': [{ t: 'settings', k: `deck_new_per_day_${randomUUID()}`, v: { value: '10' } }, 'parent_missing key'],
         'a time a day and more ahead': [node({ created_at: future }), 'too_far_ahead created_at'],
+        'a time SQLite cannot read (offset without its colon)': [node({ created_at: '2026-12-01T10:00+0100' }), 'bad_value created_at'],
+        'a day no calendar has': [node({ created_at: '2026-02-31 10:00:00' }), 'bad_value created_at'],
+        'a delete mark naming no content table': [node({ deleted_by: `__proto__:${randomUUID()}` }), 'bad_value deleted_by'],
+        '...or a sync table': [node({ deleted_by: `sync_changes:${randomUUID()}` }), 'bad_value deleted_by'],
+        'a topic moved under itself': [{ t: 'nodes', k: base.k, v: { parent_id: base.k } }, 'bad_value parent_id'],
+        'a topic moved under its own child': [{ t: 'nodes', k: base.v.parent_id, v: { parent_id: base.k } }, 'bad_value parent_id'],
+        'a table name nested 100,000 deep': [{ t: deepArray(100_000), k: randomUUID(), v: {} }, 'unknown_table'],
     };
     // A row number where JSON names a row: the lesson part's source by number.
     const lesson = cases['a row number inside JSON'][0];
@@ -675,10 +712,14 @@ console.log('--- every reason a row can earn ---');
     const st = sentA.rows.find(r => r.t === 'study_time');
     const device = randomUUID();
     const one = (ms) => ({ t: 'study_time', k: randomUUID(), v: { ...st.v, device, active_ms: ms, activity: 'reading' } });
-    const first = W.applyRows(libB, [one(40 * 60_000)]);
-    check('study time within the hour is written', first.refused, []);
+    const forty = one(40 * 60_000);
+    check('study time within the hour is written', W.applyRows(libB, [forty]).refused, []);
     check('...a second row that takes the device past the hour is refused',
-        W.applyRows(libB, [{ ...one(30 * 60_000), v: { ...one(0).v, active_ms: 30 * 60_000, activity: 'cards' } }]).refused.map(r => r.reason), ['bad_value']);
+        W.applyRows(libB, [{ ...one(30 * 60_000), v: { ...one(0).v, active_ms: 30 * 60_000, activity: 'cards' } }]).refused.map(r => `${r.reason} ${r.column}`), ['bad_value active_ms']);
+    check('...one that keeps it inside is written',
+        W.applyRows(libB, [{ ...one(15 * 60_000), v: { ...one(0).v, active_ms: 15 * 60_000, activity: 'cards' } }]).refused, []);
+    check('...and an update of one column that takes it past is refused too',
+        W.applyRows(libB, [{ t: 'study_time', k: forty.k, v: { active_ms: 50 * 60_000 } }]).refused.map(r => `${r.reason} ${r.column}`), ['bad_value active_ms']);
 }
 
 // ============================================================================
@@ -696,7 +737,8 @@ console.log('--- the fuzz: malformed and hostile rows ---');
         '[' .repeat(2_000) + ']'.repeat(2_000), '{"documentId":12}', '[{"node_id":12}]', 'fi-12', 'quiz:12', 'probe:1:2', 'drill:1:k:c2',
         [], {}, { a: 1 }, [1, 2], '{"nodes":{"12":{}}}', 'c12',
     ];
-    const tables = [...W.WIRE_TABLES, 'nope', 'sqlite_master', 'chat_messages', 'auth_sessions', 'ai_connections', '__proto__', 'constructor'];
+    const tables = [...W.WIRE_TABLES, 'nope', 'sqlite_master', 'chat_messages', 'auth_sessions', 'ai_connections', '__proto__', 'constructor',
+        deepArray(100_000), { t: 'nodes' }, 7, null];
     // Per table: a carried table's own columns on the rows it had, every row of any other.
     const fingerprint = (conn, upTo = {}) => {
         const out = {};
