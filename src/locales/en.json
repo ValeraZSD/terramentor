@@ -3272,6 +3272,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.",
   "Remove {{name}}": "Remove {{name}}",
   "Remove {{name}}?": "Remove {{name}}?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Remove another device on the computer itself, or after signing in with the password.",
   "Remove device": "Remove device",
   "Remove file": "Remove file",
   "Remove it to send without it.": "Remove it to send without it.",

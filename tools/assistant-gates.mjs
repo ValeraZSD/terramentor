@@ -700,6 +700,9 @@ section('the server records only the changes the client applies');
     check('a refused marker does not take one of the three places',
         settingKeysIn('[[set:theme:purple]] [[set:ui_scale:120]] [[set:contrast:more]] [[set:motion:reduce]]').join(',') === 'ui_scale,contrast,motion');
     check('a key spelled like an object property is nothing', settingKeysIn('[[set:constructor:on]] [[set:contrast:none]]').length === 0);
+    const protoValues = ['accent:constructor', 'page colour:__proto__', 'contrast:toString', 'motion:constructor', 'line_spacing:hasOwnProperty']
+        .filter((m) => splitSettingChanges(`[[set:${m}]]`).changes.length > 0);
+    check('…nor a value spelled like one: the client applies none of them', protoValues.length === 0, protoValues.join(', '));
 
     // Every key and alias against every value either side knows, plus refusals.
     const keys = ['theme', 'theme_tint', 'page colour', 'page_color', 'tint', 'accent_color', 'accent', 'ui_scale', 'scale', 'text size',
@@ -711,6 +714,8 @@ section('the server records only the changes the client applies');
         'system', 'light', 'Dark', 'auto', 'AUTO', 'automatic', 'warm', 'purple',
         'standard', 'more', 'full', 'reduce', 'normal', 'wider', 'widest', 'default', 'high', 'higher', 'reduced', 'less', 'none', 'double',
         'on', 'off', 'yes', 'no', 'true', 'false', '1', '0', 'enabled', 'disabled', 'loud',
+        // Every plain object has these: a table read with `in` or `[]` takes them.
+        'constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf',
         '49', '50', '79', '80', '100', '120%', '160', '161', '200', '201', '900', '1e2', 'abc', '49.5', '79.5', '160.5', '200.5', '50%',
         '#0e7490', '#ABCDEF', '#abc', 'red2', ...accentNames, ...tintNames,
         ...LANGUAGES.flatMap(l => [l.code, l.name, l.name.toUpperCase()]), 'xx', 'English language',

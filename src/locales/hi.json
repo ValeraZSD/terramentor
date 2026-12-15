@@ -3272,6 +3272,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "वॉल्ट से \"{{title}}\" हटाएँ? इसका निकाला गया टेक्स्ट अब AI संदर्भ के लिए उपयोग नहीं होगा।",
   "Remove {{name}}": "{{name}} हटाएँ",
   "Remove {{name}}?": "{{name}} हटाएँ?",
+  "Remove another device on the computer itself, or after signing in with the password.": "किसी दूसरे डिवाइस को कंप्यूटर पर ही हटाएँ, या पासवर्ड से साइन इन करने के बाद।",
   "Remove device": "डिवाइस हटाएँ",
   "Remove file": "फ़ाइल हटाएँ",
   "Remove it to send without it.": "इसके बिना भेजने के लिए इसे हटा दें।",

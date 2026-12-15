@@ -3272,6 +3272,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "\"{{title}}\" uit de kluis verwijderen? De geëxtraheerde tekst wordt niet langer gebruikt voor AI-context.",
   "Remove {{name}}": "{{name}} verwijderen",
   "Remove {{name}}?": "{{name}} verwijderen?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Verwijder een ander apparaat op de computer zelf, of nadat je met het wachtwoord bent ingelogd.",
   "Remove device": "Apparaat verwijderen",
   "Remove file": "Bestand verwijderen",
   "Remove it to send without it.": "Verwijder het om zonder te versturen.",

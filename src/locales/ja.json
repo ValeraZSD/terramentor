@@ -3035,6 +3035,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "「{{title}}」を保管庫から削除しますか？抽出されたテキストはAIのコンテキストとして使用されなくなります。",
   "Remove {{name}}": "{{name}}を削除",
   "Remove {{name}}?": "{{name}} を削除しますか？",
+  "Remove another device on the computer itself, or after signing in with the password.": "ほかのデバイスを削除するには、コンピューター本体で操作するか、パスワードでサインインしてください。",
   "Remove device": "デバイスを削除",
   "Remove file": "ファイルを削除",
   "Remove it to send without it.": "削除すると、そのファイルなしで送信できます。",

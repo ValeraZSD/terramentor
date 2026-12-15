@@ -3272,6 +3272,7 @@
   "Remove \"{{title}}\" from the vault? Its extracted text will no longer be used for AI context.": "\"{{title}}\" kasadan kaldırılsın mı? Çıkarılan metni artık yapay zekâ bağlamı için kullanılmayacak.",
   "Remove {{name}}": "Kaldır: {{name}}",
   "Remove {{name}}?": "Kaldırılsın mı: {{name}}?",
+  "Remove another device on the computer itself, or after signing in with the password.": "Başka bir cihazı bilgisayarın kendisinden ya da parolayla oturum açtıktan sonra kaldırın.",
   "Remove device": "Cihazı kaldır",
   "Remove file": "Dosyayı kaldır",
   "Remove it to send without it.": "Onsuz göndermek için kaldırın.",
