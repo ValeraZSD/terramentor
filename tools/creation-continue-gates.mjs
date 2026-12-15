@@ -766,7 +766,7 @@ const clientStubs = {
     api: 'export const api = {\n'
         + '  async *createProjectWithAI() { for (const f of globalThis.__frames) yield f; },\n'
         + '  async *continueCreation() { const fr = globalThis.__frames2; for (let i = 0; i < fr.length; i++) { yield fr[i]; if (i === globalThis.__holdAt) await globalThis.__hold; } },\n'
-        + '  async getNodes() { return globalThis.__nodes; },\n'
+        + '  async getNodeTitles() { return globalThis.__nodes; },\n'
         + '  async getCreationStatus() { return { generations: [] }; },\n'
         + '  async cancelProjectWithAI() {},\n'
         + '  async dismissTask() {},\n'

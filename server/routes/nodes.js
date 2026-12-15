@@ -24,51 +24,38 @@ import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartsForProject } from '../headStart.js';
 import { markLearnerEdit } from '../courseUpdate.js';
+import { lazyStatement, statementCache } from '../statements.js';
 
 const app = routeTable('nodes');
 
 // Query params are an API contract: an unrecognised one is rejected, not
 // ignored, because a 200 with unfiltered rows reads as a successful filter.
-const NODES_QUERY_PARAMS = ['status', 'leavesOnly'];
+const NODES_QUERY_PARAMS = ['status', 'leavesOnly', 'shape'];
+// `shape=titles`: only what draws a course's rows by name (the creation
+// screen's tree), none of the figures.
+const NODES_SHAPES = ['titles'];
 
-app.get('/api/projects/:projectId/nodes', (req, res) => {
-    const unknown = Object.keys(req.query).filter(k => !NODES_QUERY_PARAMS.includes(k));
-    if (unknown.length > 0) {
-        return res.status(400).json({
-            ...apiError(`Unknown query parameter(s): ${unknown.join(', ')}`),
-            supported: NODES_QUERY_PARAMS,
-        });
-    }
+// What the outline draws, and nothing it does not: a topic's Overview,
+// Material and notes stay on the server until the topic is opened
+// (`GET /api/nodes/:id/text`); `has_text` says whether there is any. The text
+// was most of a written course's payload, and the creation screen asked for
+// the whole list again each time its front moved.
+const OUTLINE_COLUMNS = `n.id, n.project_id, n.parent_id, n.title, n.status, n.is_note, n.role, n.position,
+    n.scheduled_start, n.scheduled_end, n.estimated_weight,
+    (IFNULL(LENGTH(n.description), 0) + IFNULL(LENGTH(n.notes), 0) > 0) AS has_text`;
+const TITLE_COLUMNS = 'n.id, n.parent_id, n.title, n.is_note, n.position';
 
-    const { status, leavesOnly } = req.query;
-    if (status !== undefined && !VALID_NODE_STATUSES.includes(status)) {
-        return res.status(400).json({
-            ...apiError(`Invalid status "${status}"`),
-            valid: VALID_NODE_STATUSES,
-        });
-    }
-
-    const filters = ['n.project_id = ?'];
-    const values = [req.params.projectId];
-    if (status !== undefined) {
-        filters.push('n.status = ?');
-        values.push(status);
-    }
-    // Opt-in leaf scope: the unit progress counts are based on, so a caller can
-    // reproduce node_count/completed_count.
-    if (leavesOnly === 'true') filters.push(LEAF_NODE);
-
-    // The card counts ride along so the tree's rollup uses the server's progress
-    // rule (`topicFraction`, server/progress.js). Aggregated once, not per row:
-    // a correlated subquery would run per row. `attempts` is the learner's own
-    // answers on the node (a seeded prior has none), which keeps a high-mastery
-    // topic from reading "Not started" (`leafStatus`, src/utils/tree.ts;
-    // `LEAF_STATUS`, server/today.js).
-    refreshTopicDates();
-    const nodes = db.prepare(`
-        SELECT n.id, n.uuid, n.project_id, n.parent_id, n.title, n.description, n.notes, n.status,
-               n.is_note, n.role, n.position, n.scheduled_start, n.scheduled_end, n.estimated_weight,
-               n.completed_at, n.created_at, n.updated_at,
+// The card counts ride along so the tree's rollup uses the server's progress
+// rule (`topicFraction`, server/progress.js). Aggregated once, not per row:
+// a correlated subquery would run per row. The grouping reads only this
+// course's cards: SQLite does not push the outer `project_id` into it, so
+// without its own filter it grouped every card in the library. `attempts` is
+// the learner's own answers on the node (a seeded prior has none), which
+// keeps a high-mastery topic from reading "Not started" (`leafStatus`,
+// src/utils/tree.ts; `LEAF_STATUS`, server/today.js).
+export function outlineSource(filters = []) {
+    return `
+        SELECT ${OUTLINE_COLUMNS},
                COALESCE(fc.cards, 0) AS cards, COALESCE(fc.seen, 0) AS seen,
                COALESCE(fc.lesson_cards, 0) AS lesson_cards,
                COALESCE(nm.total_attempts, 0) AS attempts,
@@ -80,10 +67,54 @@ app.get('/api/projects/:projectId/nodes', (req, res) => {
                    COUNT(*) AS cards,
                    SUM(CASE WHEN f.review_count > 0 AND f.last_reviewed IS NOT NULL THEN 1 ELSE 0 END) AS seen,
                    SUM(CASE WHEN f.origin = 'lesson' THEN 1 ELSE 0 END) AS lesson_cards
-            FROM live_flashcards f GROUP BY f.node_id
+            FROM live_flashcards f
+            WHERE f.node_id IN (SELECT id FROM live_nodes WHERE project_id = @projectId)
+            GROUP BY f.node_id
         ) fc ON fc.node_id = n.id
-        WHERE ${filters.join(' AND ')} ORDER BY n.position
-    `).all(...values);
+        WHERE ${['n.project_id = @projectId', ...filters].join(' AND ')} ORDER BY n.position
+    `;
+}
+const outlineStatement = statementCache();
+const titlesStmt = lazyStatement(`SELECT ${TITLE_COLUMNS} FROM live_nodes n WHERE n.project_id = ? ORDER BY n.position`);
+
+app.get('/api/projects/:projectId/nodes', (req, res) => {
+    const unknown = Object.keys(req.query).filter(k => !NODES_QUERY_PARAMS.includes(k));
+    if (unknown.length > 0) {
+        return res.status(400).json({
+            ...apiError(`Unknown query parameter(s): ${unknown.join(', ')}`),
+            supported: NODES_QUERY_PARAMS,
+        });
+    }
+
+    const { status, leavesOnly, shape } = req.query;
+    if (status !== undefined && !VALID_NODE_STATUSES.includes(status)) {
+        return res.status(400).json({
+            ...apiError(`Invalid status "${status}"`),
+            valid: VALID_NODE_STATUSES,
+        });
+    }
+    if (shape !== undefined) {
+        if (!NODES_SHAPES.includes(shape)) {
+            return res.status(400).json({ ...apiError(`Invalid shape "${shape}"`), valid: NODES_SHAPES });
+        }
+        if (status !== undefined || leavesOnly !== undefined) {
+            return res.status(400).json(apiError('shape=titles takes no filter'));
+        }
+        return res.json(titlesStmt().all(req.params.projectId));
+    }
+
+    const filters = [];
+    const values = { projectId: req.params.projectId };
+    if (status !== undefined) {
+        filters.push('n.status = @status');
+        values.status = status;
+    }
+    // Opt-in leaf scope: the unit progress counts are based on, so a caller can
+    // reproduce node_count/completed_count.
+    if (leavesOnly === 'true') filters.push(LEAF_NODE);
+
+    refreshTopicDates();
+    const nodes = outlineStatement(outlineSource(filters)).all(values);
     // `provable`: the gate would pass this topic now (`canProve`,
     // server/readyToProve.js). Asked only of open topics with evidence ending
     // today or earlier; today is included so a page left open past midnight
@@ -98,9 +129,19 @@ app.get('/api/projects/:projectId/nodes', (req, res) => {
     const headStarts = headStartsForProject(Number(req.params.projectId));
     res.json(nodes.map(n => ({
         ...n,
+        has_text: n.has_text === 1,
         provable: provable.has(n.id),
         head_start: headStarts.get(n.id)?.source ?? null,
     })));
+});
+
+// A topic's text, read when it is opened: the Overview (or a note's
+// Material) and the learner's own notes, which the outline leaves out.
+const nodeTextStmt = lazyStatement('SELECT id, description, notes FROM live_nodes WHERE id = ?');
+app.get('/api/nodes/:id/text', (req, res) => {
+    const row = nodeTextStmt().get(req.params.id);
+    if (!row) return res.status(404).json(keyed('Node not found'));
+    res.json({ id: row.id, description: row.description ?? '', notes: row.notes ?? '' });
 });
 
 let provableTopics = null;
@@ -119,7 +160,9 @@ const nodeParentStmt = db.prepare('SELECT parent_id, uuid, is_note FROM live_nod
 const firstChildStmt = db.prepare('SELECT * FROM live_nodes nodes WHERE parent_id = ? ORDER BY position LIMIT 1');
 const nodeAuthoredStmt = db.prepare('SELECT title, description, is_note FROM live_nodes nodes WHERE id = ?');
 const siblingGroupStmt = db.prepare('SELECT id, position FROM live_nodes nodes WHERE project_id = ? AND parent_id IS ? ORDER BY position, id');
-const projectNodesStmt = db.prepare('SELECT * FROM live_nodes nodes WHERE project_id = ? ORDER BY position');
+// The course's rows after a move, in the outline's columns (no text).
+const projectNodesStmt = db.prepare(`SELECT ${OUTLINE_COLUMNS} FROM live_nodes n WHERE n.project_id = ? ORDER BY n.position`);
+const projectOutline = (projectId) => projectNodesStmt.all(projectId).map(n => ({ ...n, has_text: n.has_text === 1 }));
 const nodeNoteStmt = db.prepare('SELECT is_note FROM live_nodes nodes WHERE id = ?');
 
 // A phase or section a move emptied is removed with it: a childless row would
@@ -200,7 +243,7 @@ app.put('/api/nodes/reorder', (req, res) => {
     })();
     for (const n of movedOut) markLearnerEdit('node', n.uuid, ['parent']);
     if (removed.length) scheduleNodeSync();
-    res.json({ success: true, nodes: projectNodesStmt.all(projectId), removed });
+    res.json({ success: true, nodes: projectOutline(projectId), removed });
 });
 
 // Where a new node may hang: an existing project, and either the root or a node
@@ -538,7 +581,7 @@ app.put('/api/nodes/:id/move', (req, res) => {
         markLearnerEdit('node', node.uuid, ['parent']);
         scheduleNodeSync();
     }
-    res.json(projectNodesStmt.all(node.project_id));
+    res.json(projectOutline(node.project_id));
 });
 
 const moveNodeStmt = db.prepare('UPDATE nodes SET parent_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
@@ -610,7 +653,7 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
     if (moving && moving.parent_id !== container.id) markLearnerEdit('node', moving.uuid, ['parent']);
     scheduleNodeSync();
     scheduleSearchWords();
-    res.json({ container, nodes: projectNodesStmt.all(node.project_id), removed });
+    res.json({ container, nodes: projectOutline(node.project_id), removed });
 });
 
 /**
@@ -659,7 +702,7 @@ app.post('/api/nodes/:id/undo-move', (req, res) => {
     removedByMove.delete(removedId);
     markLearnerEdit('node', node.uuid, ['parent']);
     scheduleNodeSync();
-    res.json(projectNodesStmt.all(node.project_id));
+    res.json(projectOutline(node.project_id));
 });
 
 // Put a restored row before the first sibling numbered at or after it; siblings

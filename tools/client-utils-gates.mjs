@@ -17,6 +17,10 @@
 //      chunk arriving last must not win, on screen or in what is stored; a chunk
 //      that failed to load must not leave `<html lang>`, `Intl` and the device
 //      cache naming a language the words are not in.
+//   4. A topic's text, read when the topic opens (the outline carries none):
+//      nothing shows before the first answer, a failed read never shows an
+//      empty editor over text that is there, and an outline read again (an
+//      assistant edit, an import) reads the open topic's text again.
 //
 // Each section puts back the globals it set; the `finally` does so again if one
 // throws.
@@ -300,6 +304,170 @@ try {
         check('a single pick is written', writes.join(' ') === 'ui_language=pt', writes.join(' '));
         delete g.__api;
         delete g.__apply;
+    }
+
+    // -----------------------------------------------------------------------
+    section('a topic\'s text is read when it opens, and again when the outline is');
+    {
+        const { window } = newDom();
+        const doc = window.document;
+        setGlobals({
+            window, document: doc, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node,
+            MutationObserver: window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true,
+            getComputedStyle: window.getComputedStyle.bind(window),
+        });
+        // The server: what each topic holds now, and whether it answers.
+        const server = { 1: { description: 'Waves carry energy.', notes: 'mine' }, 2: { description: 'Light bends.', notes: '' } };
+        let reachable = true;
+        let reads = 0;
+        let delay = 5;
+        g.__getNodeText = async (id) => {
+            reads++;
+            // What the server holds when the read reaches it, answered a moment later.
+            const row = { id, ...server[id] };
+            await new Promise(r => setTimeout(r, delay));
+            if (!reachable) throw new Error('offline');
+            return row;
+        };
+        const probe = await bundle('nodeText', {
+            stdin: {
+                contents: `
+                    import * as React from 'react';
+                    import { createRoot } from 'react-dom/client';
+                    import { useNodeText, outlineReread, rememberNodeText } from './src/utils/nodeText';
+                    export { outlineReread, rememberNodeText };
+                    export function mount(el, seen) {
+                        const root = createRoot(el);
+                        const render = (id) => React.act(() => root.render(React.createElement(Probe, { id })));
+                        function Probe({ id }) {
+                            const s = useNodeText(id);
+                            seen.push({ id, text: s.text, error: !!s.error, stale: s.stale, loading: s.loading });
+                            return null;
+                        }
+                        return { render, unmount: () => React.act(() => root.unmount()) };
+                    }
+                    export const act = (fn) => React.act(fn);`,
+                resolveDir: repo, loader: 'tsx',
+            },
+            plugins: [{ name: 'stub-api', setup(b) {
+                b.onResolve({ filter: /^\.\.\/api$/ }, () => ({ path: 'api', namespace: 'stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+                    contents: 'export const api = { getNodeText: (id) => globalThis.__getNodeText(id) };', loader: 'js',
+                }));
+            } }],
+        });
+        const settle = () => probe.act(() => new Promise(r => setTimeout(r, 30)));
+        const host = doc.createElement('div');
+        doc.body.append(host);
+        const seen = [];
+        const view = probe.mount(host, seen);
+        const last = () => seen.at(-1);
+
+        view.render(1);
+        check('before the first answer no text shows', last().text === null && last().loading, JSON.stringify(last()));
+        await settle();
+        check('an opened topic shows its Overview and notes', last().text?.description === 'Waves carry energy.' && last().text?.notes === 'mine', JSON.stringify(last()));
+
+        view.render(2);
+        check('another topic never shows the last one\'s text while it is read', seen.filter(s => s.id === 2).every(s => s.text?.description !== 'Waves carry energy.'), JSON.stringify(seen.filter(s => s.id === 2)));
+        await settle();
+
+        // Rewritten on the server while closed: an editor opened on the kept
+        // copy would lose a draft typed there when the fresh text arrived.
+        server[1] = { description: 'Waves carry energy and momentum.', notes: 'mine' };
+        const from = seen.length;
+        view.render(1);
+        await settle();
+        const reopened = seen.slice(from).filter(s => s.id === 1);
+        check('a topic opened again shows nothing until its fresh read answers, never the older kept copy',
+            reopened.every(s => s.text === null || s.text.description === 'Waves carry energy and momentum.') && last().text?.description === 'Waves carry energy and momentum.',
+            JSON.stringify(reopened));
+        view.render(2);
+        await settle();
+
+        // Something else rewrote the open topic, then the outline was read again.
+        server[2] = { description: 'Light bends at a boundary.', notes: '' };
+        const before = reads;
+        probe.act(() => probe.outlineReread());
+        await settle();
+        check('an outline read again reads the open topic\'s text again', reads === before + 1, `${reads - before} reads`);
+        check('…and shows what the server holds now', last().text?.description === 'Light bends at a boundary.', JSON.stringify(last()));
+
+        reachable = false;
+        probe.act(() => probe.outlineReread());
+        await settle();
+        check('a read again that fails keeps the text on screen', last().text?.description === 'Light bends at a boundary.' && !last().error, JSON.stringify(last()));
+        check('…and marks it to be read again when the server is back', last().stale === true, JSON.stringify(last()));
+
+        view.render(1);
+        await settle();
+        check('a topic read before shows its kept text while the server cannot be reached', last().text?.description === 'Waves carry energy and momentum.' && !last().error, JSON.stringify(last()));
+
+        probe.rememberNodeText(1, { notes: 'mine, longer' });
+        view.render(2);
+        await settle();
+        view.render(1);
+        await settle();
+        check('a save updates the kept copy shown while the server cannot be reached', last().text?.notes === 'mine, longer', JSON.stringify(last()));
+
+        // A slow read reaches the server, then a save overtakes it.
+        reachable = true;
+        delay = 60;
+        server[1] = { description: 'Waves carry energy.', notes: 'mine, longer' };
+        probe.act(() => probe.outlineReread());
+        server[1] = { description: 'Waves carry energy.', notes: 'mine, longer still' };
+        probe.rememberNodeText(1, { notes: 'mine, longer still' });
+        await probe.act(() => new Promise(r => setTimeout(r, 120)));
+        delay = 5;
+        check('a read a save overtook shows what was saved, not the older text it found', last().text?.notes === 'mine, longer still', JSON.stringify(last()));
+        check('a read that answers is no longer marked to be read again', last().stale === false, JSON.stringify(last()));
+        view.render(2);
+        await settle();
+        reachable = false;
+        view.render(1);
+        await settle();
+        check('…and keeps what was saved for the next open', last().text?.notes === 'mine, longer still', JSON.stringify(last()));
+
+        server[3] = { description: 'Sound.', notes: '' };
+        view.render(3);
+        await settle();
+        check('a topic with text never read, and no answer, is an error, not an empty editor', last().text === null && last().error, JSON.stringify(last()));
+
+        // A first read a save overtook, with no copy kept yet: the read is
+        // made again, never the older text it found.
+        reachable = true;
+        delay = 60;
+        server[5] = { description: 'Echo.', notes: '' };
+        const readsBefore5 = reads;
+        view.render(5);
+        server[5] = { description: 'Echo.', notes: 'saved first' };
+        probe.rememberNodeText(5, { notes: 'saved first' });
+        await probe.act(() => new Promise(r => setTimeout(r, 200)));
+        delay = 5;
+        check('a first read a save overtook, with nothing kept, shows what was saved', last().text?.notes === 'saved first', JSON.stringify(last()));
+        check('…from the read and the save, with no read made again', reads === readsBefore5 + 1, `${reads - readsBefore5} reads`);
+
+        // A save of the status changes no text: the read it lands beside is kept.
+        delay = 60;
+        server[6] = { description: 'Pitch.', notes: '' };
+        view.render(6);
+        probe.rememberNodeText(6, { status: 'completed' });
+        await probe.act(() => new Promise(r => setTimeout(r, 200)));
+        delay = 5;
+        view.render(2);
+        await settle();
+        reachable = false;
+        view.render(6);
+        await settle();
+        check('a status save during a first read still lets that read be kept', last().text?.description === 'Pitch.' && !last().error, JSON.stringify(last()));
+        reachable = true;
+
+        view.unmount();
+        const after = reads;
+        probe.act(() => probe.outlineReread());
+        await new Promise(r => setTimeout(r, 30));
+        check('a closed panel reads nothing when the outline is read again', reads === after, `${reads - after} reads`);
+        delete g.__getNodeText;
     }
 } finally {
     restoreGlobals();
