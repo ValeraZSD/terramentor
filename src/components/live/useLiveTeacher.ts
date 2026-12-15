@@ -712,11 +712,17 @@ export function useLiveTeacher() {
         if (!id) return;
         try {
             const s = await api.liveHelp(id, next);
-            if (idRef.current === id) takeState(s);
+            if (idRef.current !== id) return;
+            // Taken as the state event is: the answer is newer than the event for the same change,
+            // which is then refused, so what the state means for the page (paused, a pause to say
+            // again) is applied here. Not while starting: nothing is wired yet, and the start puts
+            // the page right once it is.
+            if (phaseRef.current === 'starting') takeState(s);
+            else onEvent({ type: 'state', ...s }, id);
         } catch (err) {
             if (isGone(err)) lost(id); // otherwise the next state event puts it right
         }
-    }, [lost, takeState]);
+    }, [lost, onEvent, takeState]);
 
     /** Back to the start panel after a summary. */
     const again = useCallback(() => { setSummary(null); setLines([]); setMarks([]); void refresh(); }, [refresh]);
