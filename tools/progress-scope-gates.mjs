@@ -146,7 +146,9 @@ try {
     check('a reorder answers with the outline, no text', moved.status === 200 && Array.isArray(moved.body?.nodes) && moved.body.nodes.length > 0
         && moved.body.nodes.every((n) => !('description' in n) && !('notes' in n)), `status ${moved.status}`);
 } finally {
-    server.close();
+    // Awaited: process.exit while a socket is still closing aborts Node on
+    // Windows (libuv UV_HANDLE_CLOSING) after every check passed.
+    await new Promise((r) => { server.closeAllConnections(); server.close(() => r()); });
 }
 
 db.close();
