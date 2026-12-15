@@ -6,11 +6,13 @@ export type LiveHelpLevel = 'ask' | 'stuck' | 'coach';
 
 export interface LiveState {
     id: string;
+    /** Numbers every state the session makes, so one that arrives after a newer one is not taken. */
+    seq: number;
     state: 'connecting' | 'live' | 'paused' | 'ended';
     /** Why it is paused or ended: `learner`, `idle`, `unheard`, `page-gone`, `labs-off`, `engine`, `engine-error`. */
     why: string;
-    /** Counts the pauses; audio and pictures name the one they were captured in, and the server
-     *  refuses any from before the newest pause. */
+    /** Counts the pauses (and resumes while live); audio and pictures name the one they were
+     *  captured in, and the server refuses any from before the newest. */
     epoch: number;
     helpLevel: LiveHelpLevel;
     liveMs: number;

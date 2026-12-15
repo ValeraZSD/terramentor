@@ -5,7 +5,7 @@
 // passes them to the engine (at most one changed frame a second; a close-up
 // the teacher asks for goes at once; a picture from before a pause is never
 // sent after it) and passes the engine's voice, words and marks back to every
-// page watching. Each pause starts a new `epoch`: the page names the epoch its
+// page watching. Each pause (and a resume while live) starts a new `epoch`: the page names the epoch its
 // audio or picture was captured in, and anything from an earlier one (an
 // upload still on its way when the learner paused) is refused. What the app
 // owns here, whatever engine runs:
@@ -80,7 +80,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     let lastFrameSent = -Infinity;
     /** @type {Buffer | null} */
     let lastFrame = null;
-    /** Counts the pauses: media captured before the newest one is not taken after it. */
+    /** Counts the pauses and resumes while live: media captured before the newest is not taken after it. */
     let epoch = 0;
     /** The page's number for the newest picture taken since the last resume: an older one that arrives late is refused. */
     let lastFrameN = 0;
@@ -122,7 +122,10 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     };
     const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
     // `link`: whether the engine link is up now, so a state sent during a reconnect does not read as linked.
-    const snapshot = () => ({ id, state, why, epoch, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes] });
+    // `seq` numbers every state made: answers and events reach the page on separate connections, and
+    // one made before the newest it has taken would roll it back (an older epoch, a pause undone).
+    let seq = 0;
+    const snapshot = () => ({ id, seq: ++seq, state, why, epoch, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes] });
     /** Whether media the page captured in epoch `e` may still be taken (none named: the current one). */
     const inEpoch = (/** @type {number | undefined} */ e) => e === undefined || e === epoch;
     const sayState = () => send({ type: 'state', ...snapshot() });
@@ -158,13 +161,16 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             const from = epoch;
             looking.add(callId);
             let closeUp;
-            try { closeUp = await crop(lastFrame, call.box); } catch { looking.delete(callId); return refuse('that area could not be enlarged'); }
-            // A call the engine cancelled while the crop was made is neither answered nor shown.
+            let failed = false;
+            try { closeUp = await crop(lastFrame, call.box); } catch { failed = true; }
+            // A call the engine cancelled while the crop was made is neither answered nor shown, nor
+            // refused when the crop failed.
             if (!looking.delete(callId) || state === 'ended') return;
+            if (failed) return refuse('that area could not be enlarged');
             // A crop begun before a pause is refused, even after a resume: a paused engine takes no
             // picture, and the window it shows is one the learner has since moved on from. (A
             // close-up cannot start while paused: a pause drops the last picture.)
-            if (epoch !== from) return refuse('the session was paused before the close-up could be shown');
+            if (epoch !== from) return refuse('the session was paused or restarted before the close-up could be shown');
             // While the link is being replaced, the engine's one waiting picture is the newest window,
             // which would take the close-up's place behind the answer that promised it.
             if (linkUpAt === null) return refuse('the connection was being renewed; ask again in a moment');
@@ -323,8 +329,15 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             // The count starts again at every resume, a resume while live included: a reloaded page
             // counts from 1, and if the pause it sent on loading was never heard, the session is
             // still live here and the old count would refuse every picture. (Pictures sent while
-            // paused are not counted.)
+            // paused are not counted.) A resume while live also starts a new epoch, as a pause
+            // would have: a picture counted on the old count and still on its way is refused
+            // rather than taken after the new count's first.
             lastFrameN = 0;
+            if (state === 'live') {
+                epoch++;
+                sayState();
+                return;
+            }
             if (state !== 'paused') return;
             engine.resume();
             state = 'live';

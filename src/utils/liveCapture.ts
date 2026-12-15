@@ -108,3 +108,14 @@ export function fromPcm16Base64(data: string): Float32Array<ArrayBuffer> {
     for (let i = 0; i < out.length; i++) out[i] = view.getInt16(i * 2, true) / 32768;
     return out;
 }
+
+/**
+ * Whether a session state from the server may replace the one the page took
+ * last. Answers and events come on separate connections and can land out of
+ * order; the server numbers every state it makes (`seq`), so one made before
+ * the newest taken is old news: taking it would undo a pause or bring back an
+ * old epoch. Another session's state always takes over.
+ */
+export function takesOver(last: { id: string; seq: number } | null, next: { id: string; seq: number }): boolean {
+    return !last || last.id !== next.id || next.seq >= last.seq;
+}

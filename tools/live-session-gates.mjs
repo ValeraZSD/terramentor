@@ -73,6 +73,9 @@ process.env.DATA_DIR = scratch;
 // The credentials file too: the route gates save a Gemini key, and an inherited SECRETS_PATH
 // names the operator's real one.
 process.env.SECRETS_PATH = join(scratch, 'test.secrets.json');
+// The outbound guard is tested as it ships: an inherited ALLOW_PRIVATE_FETCH=1 (a LAN wiki) would
+// let the refusal checks try real connections.
+delete process.env.ALLOW_PRIVATE_FETCH;
 
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
@@ -602,17 +605,20 @@ section('5. the session: marks, notes, a closer look, frames');
     // A close-up that spans a pause and resume, one the engine cancelled, one ready while the link
     // is being renewed: none is shown, and only a crop that finishes in the clear is promised.
     const f = fakeEngine();
-    let finishCrop = () => {};
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: () => new Promise(r => { finishCrop = () => r(Buffer.from('crop')); }) });
+    let finishCrop = () => {}, failCrop = () => {};
+    const s = createLiveSession({
+        startEngine: f.factory, helpLevel: 'stuck',
+        crop: () => new Promise((r, j) => { finishCrop = () => r(Buffer.from('crop')); failCrop = () => j(new Error('no crop')); }),
+    });
     await s.start();
     s.attach(() => {});
     const box = { top: 0, left: 0, bottom: 400, right: 400 };
-    const look = async (id, between) => {
+    const look = async (id, between, done = () => finishCrop()) => {
         s.frame(Buffer.from(`window-${id}`));
         f.emit({ type: 'tool', id, name: 'look_closer', args: { box } });
         await settle();
         between();
-        finishCrop();
+        done();
         await settle();
         return JSON.stringify(f.answers.find(a => a.id === id)?.response ?? null);
     };
@@ -625,6 +631,10 @@ section('5. the session: marks, notes, a closer look, frames');
     f.emit({ type: 'link', up: true });
     said = await look('q4', () => {});
     ok('one ready in the clear is promised and shown', /next picture/i.test(said) && String(f.frames.at(-1)) === 'crop', said);
+    said = await look('q5', () => f.emit({ type: 'cancel', ids: ['q5'] }), () => failCrop());
+    ok('a cancelled close-up whose crop fails is not answered either', said === 'null', said);
+    said = await look('q6', () => {}, () => failCrop());
+    ok('a crop that fails on a call still wanted is refused', /could not be enlarged/.test(said), said);
     s.end('learner');
 }
 
@@ -635,7 +645,9 @@ section('5. the session: marks, notes, a closer look, frames');
     const f = fakeEngine();
     const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('crop') });
     await s.start();
-    s.attach(() => {});
+    /** @type {any[]} */
+    const states = [];
+    s.attach((e) => { if (e.type === 'state') states.push(e); });
     ok('a session starts in epoch 0, and its state says so', s.state().epoch === 0);
     ok('audio of the current epoch is taken', s.audio(Buffer.from([1, 2]), 0) === true && f.audio.length === 1);
     ok('a picture of it is taken', s.frame(Buffer.from('n2'), { epoch: 0, n: 2 }) === true && f.frames.length === 1);
@@ -653,8 +665,14 @@ section('5. the session: marks, notes, a closer look, frames');
     ok('audio of the new epoch is taken', s.audio(Buffer.from([3, 4]), 1) === true && f.audio.length === 2);
     // A reloaded page counts from 1 again; its pause on loading was not heard, so the session is live.
     clock += 1500;
+    s.frame(Buffer.from('n9'), { epoch: 1, n: 9 });
+    clock += 1500;
     s.resume();
-    ok('a resume while live lets a reloaded page\'s count from 1 in', s.state().state === 'live' && s.frame(Buffer.from('reloaded'), { epoch: 1, n: 1 }) === true && String(f.frames.at(-1)) === 'reloaded');
+    const fresh = s.state();
+    ok('a resume while live starts a new epoch, and the page is told', fresh.state === 'live' && fresh.epoch === 2 && states.at(-1)?.epoch === 2, JSON.stringify(states.at(-1)));
+    ok('it lets a reloaded page\'s count from 1 in', s.frame(Buffer.from('reloaded'), { epoch: 2, n: 1 }) === true && String(f.frames.at(-1)) === 'reloaded');
+    ok('a picture counted on the old count and still on its way is refused', s.frame(Buffer.from('late'), { epoch: 1, n: 10 }) === false && !f.frames.some(b => String(b) === 'late'));
+    ok('every state the session makes is numbered after the one before', states.length >= 3 && states.every((e, i) => i === 0 || e.seq > states[i - 1].seq) && s.state().seq > states.at(-1).seq, states.map(e => e.seq).join(','));
     s.end('learner');
 }
 
@@ -1035,7 +1053,27 @@ try {
 // ---------------------------------------------------------------------------
 section('8. the outbound guard for the engine socket');
 {
-    const { safeWebSocket } = await import('../server/netSafety.js');
+    const { safeWebSocket, boundClose } = await import('../server/netSafety.js');
+    {
+        // A close the peer never answers is cut after its wait; one answered in time is not.
+        const fake = () => {
+            const handlers = [];
+            return { closes: 0, addEventListener: (_t, fn) => handlers.push(fn), close() { this.closes++; }, fire() { for (const h of handlers) h(); } };
+        };
+        const silent = fake();
+        let cut = 0;
+        boundClose(silent, () => { cut++; }, 20);
+        silent.close(1000, 'ended');
+        await new Promise(r => setTimeout(r, 60));
+        ok('a close the peer never answers is cut after the wait', silent.closes === 1 && cut === 1, `closes ${silent.closes}, cut ${cut}`);
+        const answered = fake();
+        let cut2 = 0;
+        boundClose(answered, () => { cut2++; }, 20);
+        answered.close(1000);
+        answered.fire();
+        await new Promise(r => setTimeout(r, 60));
+        ok('a close answered in time is not cut', cut2 === 0, `cut ${cut2}`);
+    }
     // Each refused for its own reason: a refusal for some other cause (no network here) proves nothing.
     const refusal = async (url) => { try { await safeWebSocket(url); return 'opened'; } catch (e) { return String(e?.message || e); } };
     let why = await refusal('ws://generativelanguage.googleapis.com/ws');
@@ -1055,7 +1093,11 @@ section('9. the page: what it shares and sends');
 {
     const out = join(scratch, 'liveCapture.mjs');
     await esbuild.build({ entryPoints: [join(ROOT, 'src/utils/liveCapture.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'silent' });
-    const { shareProblem, frameChanged, toPcm16, toThumb, noPicturesSent, pictureToSend, pictureSent, RETURN_BEATS } = await import(pathToFileURL(out).href);
+    const { shareProblem, frameChanged, toPcm16, toThumb, noPicturesSent, pictureToSend, pictureSent, RETURN_BEATS, takesOver } = await import(pathToFileURL(out).href);
+    ok('the first state the page hears is taken', takesOver(null, { id: 'a', seq: 4 }));
+    ok('a newer state of the same session is taken', takesOver({ id: 'a', seq: 4 }, { id: 'a', seq: 5 }));
+    ok('one made before the state taken last is not (a late answer cannot undo a pause)', !takesOver({ id: 'a', seq: 5 }, { id: 'a', seq: 4 }));
+    ok('another session\'s state always is', takesOver({ id: 'a', seq: 9 }, { id: 'b', seq: 1 }));
     ok('a window may be shared', shareProblem({ displaySurface: 'window' }) === null);
     ok('a browser tab may be shared', shareProblem({ displaySurface: 'browser' }) === null);
     ok('a whole screen is refused', shareProblem({ displaySurface: 'monitor' }) === 'screen');

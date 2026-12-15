@@ -1229,7 +1229,8 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   Labs switch is turned off, also while a session is still connecting. A connection still being
   opened when you pause or end is closed as soon as it opens, before anything is sent on it. It goes
   through `safeWebSocket` in `server/netSafety.js`: the host is vetted and its address pinned
-  like every other outbound request. A long session reconnects to the same host when Google
+  like every other outbound request, and a close the other end does not answer within 5 seconds
+  is cut there. A long session reconnects to the same host when Google
   asks it to; a paused one holds no connection.
 - **The key.** The Gemini key saved in Settings, and only one saved for Google's address
   (`https://generativelanguage.googleapis.com`), read on the server through `server/secrets.js`
@@ -1253,8 +1254,8 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   you as they are written; the teacher stops being given them when the session ends.
 - **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
   said and the notes live in memory. The server drops them when the session ends; the page keeps
-  what was said and the notes on the session's summary until you start another session or leave
-  the page. When the activity log is on, it records one line per session: how long it ran, its
+  what was said and the notes in its memory until you start another session or leave the page,
+  and shows the notes on the session's summary. When the activity log is on, it records one line per session: how long it ran, its
   live minutes, marks and turns, and why it ended (such as `learner` or `labs-off`), never the
   audio, the pictures, the words or the notes.
 - **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
