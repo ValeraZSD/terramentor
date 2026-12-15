@@ -27,11 +27,18 @@ const seeds = arg('seeds', Infinity);
 const steps = arg('steps', 600);
 const minutes = arg('minutes', 15);
 const watch = process.argv.includes('--watch');
-for (const [name, v] of Object.entries({ first, seeds, steps, minutes })) {
-    if (!(v > 0) && !(name === 'first' && v === 0)) {
-        console.log(`--${name} must be a number above 0 (got ${process.argv[process.argv.indexOf(`--${name}`) + 1]})`);
-        process.exit(2);
-    }
+// The nightly job stops at 30 minutes, setup included.
+const MAX_MINUTES = 25;
+const bad = [
+    !(Number.isSafeInteger(first) && first >= 0) && 'first',
+    !(seeds === Infinity || (Number.isSafeInteger(seeds) && seeds > 0)) && 'seeds',
+    !(Number.isSafeInteger(steps) && steps > 0) && 'steps',
+    !(Number.isFinite(minutes) && minutes > 0 && minutes <= MAX_MINUTES) && 'minutes',
+].filter(Boolean);
+if (bad.length) {
+    console.log(bad.map(n => `--${n}: ${process.argv[process.argv.indexOf(`--${n}`) + 1]} is not allowed `
+        + (n === 'minutes' ? `(above 0, at most ${MAX_MINUTES})` : '(a whole number)')).join('\n'));
+    process.exit(2);
 }
 
 const template = S.bootTemplate();

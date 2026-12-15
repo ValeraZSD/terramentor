@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: 'How long to run'
+        description: 'How long to run, in minutes (at most 25: the job stops at 30, setup included)'
         default: '15'
 
 concurrency:

@@ -57,7 +57,8 @@ const { PROJECT_SETTING_PREFIXES } = await import(B + 'settingsSchema.js');
 /** Run the app's start on `file` (made empty, or migrated), in a child process. */
 export function bootLibrary(file, vault = `${file}.vault`) {
     const r = spawnSync(process.execPath, [SELF, '--boot-only', file, vault], { encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(`could not make a library: ${r.stderr.slice(0, 2000)}`);
+    if (r.error) throw new Error(`could not start the app to make a library: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`could not make a library: ${String(r.stderr ?? '').slice(0, 2000)}`);
 }
 
 /** An empty library as the app's start makes it, serialized. */
