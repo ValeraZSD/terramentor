@@ -184,6 +184,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (state !== 'live') return;
         stopFrameTimer();
         engine.pause();
+        // A turn cut off by the pause never completes; the next reply is a turn of its own.
+        speaking = false;
         state = 'paused';
         why = reason;
         sayState();
@@ -254,6 +256,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             state = 'live';
             why = '';
             lastActivity = now();
+            // The window may have changed while paused and then gone still: the teacher sees it as it is now.
+            if (lastFrame) sendFrame(lastFrame);
             sayState();
         },
         end,

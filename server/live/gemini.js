@@ -32,6 +32,8 @@
 import { safeWebSocket } from '../netSafety.js';
 
 export const GEMINI_LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+/** The address a saved Gemini key is bound to (server/aiConnections.js): only a key bound there goes to this socket. */
+export const GEMINI_KEY_ORIGIN = 'https://generativelanguage.googleapis.com';
 export const GEMINI_LIVE_MODEL = 'models/gemini-4-live';
 /** The context window's cap. A turn is billed for the whole window; at one
  *  sharp frame a second (280 tokens) and speech (25 a second) the trigger is
@@ -41,6 +43,8 @@ export const CONTEXT_CAP = Object.freeze({ triggerTokens: 24000, targetTokens: 1
 /** The learner's audio held while a socket is replaced: three seconds. */
 const HOLD_AUDIO_BYTES = 3 * 16000 * 2;
 const SETUP_TIMEOUT_MS = 20000;
+/** How long a paused session keeps its resumption handle: under the two hours Google gives one. */
+const HANDLE_TTL_MS = 110 * 60_000;
 
 /**
  * @typedef {{ name: string, description: string, parameters: object }} ToolSpec
@@ -119,9 +123,10 @@ function textOf(data) {
  *   onEvent: (e: any) => void,
  *   open?: (url: string, init: { headers: Record<string, string> }) => any,
  *   retryDelaysMs?: number[],
+ *   now?: () => number,
  * }} opts
  */
-export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs = [500, 1500, 4000] }) {
+export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs = [500, 1500, 4000], now = Date.now }) {
     /** @type {EngineConfig} */
     let config = { instructions: '', tools: [], proactiveVideo: true };
     let handle = '';
@@ -133,6 +138,9 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     let wanted = 'open';
     let attempts = 0;
     let closedSaid = false;
+    /** Each connect() takes a number; one that a newer connect, a pause or a close overtook drops its socket. */
+    let connectGen = 0;
+    let pausedAt = 0;
     /** @type {string[]} */
     let heldAudio = [];
     let heldAudioBytes = 0;
@@ -173,16 +181,19 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     }
 
     async function connect() {
+        const gen = ++connectGen;
         let sock;
         try {
             sock = await open(GEMINI_LIVE_URL, { headers: { 'x-goog-api-key': key } });
         } catch (err) {
-            if (wanted !== 'open') return;
+            if (wanted !== 'open' || gen !== connectGen) return;
             const e = engineError('unreachable', /** @type {Error} */ (err)?.message || 'could not reach the engine', key);
             if (!everReady) return sayClosed(e);
             return retryOr(e);
         }
-        if (wanted !== 'open') { try { sock.close(1000); } catch { } return; }
+        // A newer connect (a reconnect, a change of setup), a pause or a close took over while this one opened:
+        // two sockets would be two sessions billed on the key.
+        if (wanted !== 'open' || gen !== connectGen) { try { sock.close(1000); } catch { } return; }
         ws = sock;
         ready = false;
         try { sock.binaryType = 'arraybuffer'; } catch { }
@@ -330,6 +341,8 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         pause() {
             if (wanted !== 'open') return;
             wanted = 'paused';
+            connectGen++;
+            pausedAt = now();
             heldAudio = []; heldAudioBytes = 0; heldFrame = null;
             const old = ws;
             ws = null;
@@ -341,12 +354,15 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             if (wanted !== 'paused') return;
             wanted = 'open';
             attempts = 0;
+            // A handle lasts two hours: after a longer pause a new session starts, with the notes in its instructions.
+            if (now() - pausedAt > HANDLE_TTL_MS) handle = '';
             connect();
         },
         close() {
             if (wanted === 'closed') return;
             const was = wanted;
             wanted = 'closed';
+            connectGen++;
             if (ws && was !== 'paused') {
                 try { ws.close(1000, 'ended'); } catch { sayClosed(); }
             } else {

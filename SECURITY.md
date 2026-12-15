@@ -1222,18 +1222,23 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
 - **Where it connects.** One WebSocket from the server (never the browser) to
   `wss://generativelanguage.googleapis.com`, opened when you start a session and closed when you
   pause or end it, when nothing in the window has changed and nothing has been heard for 10
-  minutes, or when the page that started it is gone for 30 seconds. It goes through
-  `safeWebSocket` in `server/netSafety.js`: the host is vetted and its address pinned like every
-  other outbound request. A long session reconnects to the same host when Google asks it to.
-- **The key.** The Gemini key saved in Settings, read on the server through `server/secrets.js`
+  minutes (a pause), when no page has had the session open for 30 seconds (an end), or when
+  the Labs switch is turned off (an end, within 5 seconds). It goes through `safeWebSocket` in
+  `server/netSafety.js`: the host is vetted and its address pinned like every other outbound
+  request. A long session reconnects to the same host when Google asks it to; a paused one
+  holds no connection.
+- **The key.** The Gemini key saved in Settings, and only one saved for Google's address
+  (`https://generativelanguage.googleapis.com`), read on the server through `server/secrets.js`
   and sent in the `x-goog-api-key` header of that connection, never in an address, a log line or
   an answer to the page.
 - **What it sends.** Your microphone, as 16 kHz audio, while a session is live; pictures of the
-  window or tab you picked, at most one a second and only when something in it changed, up to
-  1600 px on the long side; an enlarged crop of one of those pictures when the teacher asks to
-  look closer; the help level you chose and the teacher's own notes from this session. The app
-  refuses a whole-screen share before anything is sent, and the browser's own "Stop sharing"
-  pauses the session. Nothing from your library is sent.
+  window or tab you picked, which the page sends only when something in it changed, up to
+  1600 px on the long side, and the server passes on at most one a second (it refuses one
+  over 8192 px on a side); when the teacher asks to look closer, an enlarged crop of the newest
+  picture, followed by that picture again; the help level you chose and the teacher's own notes
+  from this session. The app refuses a whole-screen share before anything is sent. When you
+  press the browser's own "Stop sharing", the page asks the server to pause the session.
+  Nothing from your library is sent.
 - **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
   said and the notes live in memory and are gone when the session ends. The activity log
   records one line per session as numbers only (minutes, marks, turns, and why it ended).

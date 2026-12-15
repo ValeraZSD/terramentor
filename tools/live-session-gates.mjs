@@ -25,19 +25,26 @@
 //   4. the adapter keeps the newest resumable handle, reconnects with it when
 //      the engine says it is going away or the socket drops, holds the
 //      learner's audio over the gap, and never reconnects after a refused key,
-//      after a pause or after it was closed;
+//      after a pause or after it was closed; a socket that opens after a newer
+//      connect, a pause or a close took over is closed at once (two sockets
+//      would be two sessions billed), and a handle older than Google keeps one
+//      is dropped on resume;
 //   5. the session draws a mark only on a page that is watching, answers the
 //      engine with what it drew, counts each drawn mark as help, keeps notes
 //      in the teacher's instructions (they outlive the context window), crops
 //      the newest frame for a closer look, and passes at most one frame a
-//      second;
+//      second; a resume shows the teacher the window as it is now, and a turn
+//      cut off by a pause is not counted as the next one;
 //   6. live time is counted by the server while the engine link is up, and
 //      only then; a session whose page is gone is ended, one with no change
 //      on screen and nothing heard is paused, so nothing runs on the key
 //      unattended;
 //   7. the routes: off until the Labs switch is on, refused with no Gemini
-//      key, one session at a time, size limits on audio and frames, the key in
-//      no answer and no event;
+//      key (or one saved for another address), one session at a time, size
+//      limits on audio and frames (a frame claiming more than 8192 px a side
+//      is refused before anything decodes it), the Labs switch turned off ends
+//      a running session, the key in no answer and no event, even when the
+//      engine's refusal quotes it;
 //   8. the outbound guard for the engine socket refuses a plain ws:, a private
 //      or loopback host and credentials in the address;
 //   9. the page refuses a whole-screen share (a window or a tab only), skips
@@ -71,7 +78,7 @@ const settle = async (n = 5) => { for (let i = 0; i < n; i++) await tick(); };
 
 const { LIVE_TOOLS, readToolCall } = await import('../server/live/tools.js');
 const { HELP_LEVELS, DEFAULT_HELP_LEVEL, proactiveVideoFor, teacherInstructions } = await import('../server/live/instructions.js');
-const { geminiEngine, GEMINI_LIVE_URL } = await import('../server/live/gemini.js');
+const { geminiEngine, GEMINI_LIVE_URL, GEMINI_KEY_ORIGIN } = await import('../server/live/gemini.js');
 const { createLiveSession } = await import('../server/live/session.js');
 
 // ---------------------------------------------------------------------------
@@ -147,13 +154,14 @@ class FakeSocket {
 const lastSocket = () => FakeSocket.all[FakeSocket.all.length - 1];
 
 const KEY = 'AIzaFAKE-live-session-gate-key-0042';
-function makeEngine() {
+function makeEngine({ open = (url, init) => new FakeSocket(url, init), now } = {}) {
     const events = [];
     const engine = geminiEngine({
         key: KEY,
-        open: (url, init) => new FakeSocket(url, init),
+        open,
         onEvent: (e) => events.push(e),
         retryDelaysMs: [0, 0, 0],
+        ...(now ? { now } : {}),
     });
     return { engine, events };
 }
@@ -292,13 +300,15 @@ section('4. the Gemini adapter: reconnecting');
     const { engine, events } = makeEngine();
     const p = engine.start(config).then(() => null, (e) => e);
     await settle();
-    FakeSocket.all[0].drop(1007, 'API key not valid. Please pass a valid API key.');
+    // The engine's refusal quotes the key back, as a proxy or a future message might.
+    FakeSocket.all[0].drop(1007, `API key not valid: ${KEY}. Please pass a valid API key.`);
     const err = await p;
     await settle();
     ok('a refused key fails the start, said as a key problem', err?.kind === 'key', err && JSON.stringify({ kind: err.kind, m: err.message }));
     ok('a refused key is never retried', FakeSocket.all.length === 1);
-    ok('the key is not in the error', !String(err?.message).includes(KEY));
-    ok('the close is reported with its kind', events.some(e => e.type === 'closed' && e.error?.kind === 'key'));
+    ok('a refusal that quotes the key keeps its words, without the key', /API key not valid: \[key\]/.test(String(err?.message)) && !String(err?.message).includes(KEY), err?.message);
+    const closed = events.find(e => e.type === 'closed');
+    ok('the close is reported with its kind, without the key', closed?.error?.kind === 'key' && !JSON.stringify(closed).includes(KEY), JSON.stringify(closed));
 }
 {
     FakeSocket.all = [];
@@ -319,6 +329,64 @@ section('4. the Gemini adapter: reconnecting');
     FakeSocket.all[0].drop(1008, 'You exceeded your current quota (RESOURCE_EXHAUSTED)');
     const err = await p;
     ok('a spent quota is said as such', err?.kind === 'quota', err?.kind);
+}
+{
+    // Sockets that take their time to open: a reconnect starts, a pause and a
+    // resume start another, and the first one opens last.
+    FakeSocket.all = [];
+    const pending = [];
+    let deferred = false;
+    const open = (url, init) => {
+        if (!deferred) return new FakeSocket(url, init);
+        return new Promise((resolve) => pending.push(() => resolve(new FakeSocket(url, init))));
+    };
+    const { engine } = makeEngine({ open });
+    const p = engine.start(config);
+    await settle();
+    FakeSocket.all[0].say({ setupComplete: {} });
+    await p;
+    FakeSocket.all[0].say({ sessionResumptionUpdate: { newHandle: 'h-race', resumable: true } });
+    deferred = true;
+    FakeSocket.all[0].say({ goAway: { timeLeft: '1s' } });
+    await settle();
+    engine.pause();
+    engine.resume();
+    await settle();
+    ok('two connects are waiting to open', pending.length === 2, pending.length);
+    pending[1]();
+    await settle();
+    pending[0]();
+    await settle();
+    const late = FakeSocket.all[2], current = FakeSocket.all[1];
+    ok('a socket that opens after a newer connect is closed at once', late?.closedByClient === true && !late.sent.length, late && JSON.stringify({ closed: late.closedByClient, sent: late.sent.length }));
+    ok('the newer one carries the session', !!current?.setup() && current.setup().sessionResumption?.handle === 'h-race' && !current.closedByClient);
+    ok('only one socket is open on the key', FakeSocket.all.filter(x => x.readyState === 1 && !x.closedByClient).length === 1);
+    engine.close();
+}
+{
+    // A pause longer than a handle lives: the session starts afresh.
+    FakeSocket.all = [];
+    let clock = 0;
+    const { engine } = makeEngine({ now: () => clock });
+    const p = engine.start(config);
+    await settle();
+    FakeSocket.all[0].say({ setupComplete: {} });
+    await p;
+    FakeSocket.all[0].say({ sessionResumptionUpdate: { newHandle: 'h-old', resumable: true } });
+    engine.pause();
+    clock += 100 * 60_000;
+    engine.resume();
+    await settle();
+    ok('a resume within the handle\'s life keeps it', FakeSocket.all[1]?.setup()?.sessionResumption?.handle === 'h-old');
+    FakeSocket.all[1].say({ setupComplete: {} });
+    await settle();
+    engine.pause();
+    clock += 111 * 60_000;
+    engine.resume();
+    await settle();
+    const fresh = FakeSocket.all[2]?.setup();
+    ok('a resume after a pause longer than a handle lives starts without it', !!fresh && !fresh.sessionResumption?.handle, JSON.stringify(fresh?.sessionResumption));
+    engine.close();
 }
 
 // ---------------------------------------------------------------------------
@@ -342,6 +410,12 @@ function fakeEngine() {
     };
     return f;
 }
+
+/** The start of a JPEG that says it is w x h: a marker segment, then the frame header. */
+const jpegHeader = (w, h) => Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+    0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+]);
 
 section('5. the session: marks, notes, a closer look, frames');
 {
@@ -410,6 +484,17 @@ section('5. the session: marks, notes, a closer look, frames');
     f.emit({ type: 'interrupted' });
     ok('voice, words and interruptions reach the page', ['audio', 'said', 'heard', 'interrupted'].every(t => page.some(e => e.type === t)));
 
+    clock += 2000;
+    const turns = s.state().help.turns;
+    f.emit({ type: 'audio', data: 'AAAA' });
+    s.pause();
+    s.frame(Buffer.from('changed-while-paused'));
+    ok('a frame that comes while paused is not sent', f.frames.at(-1)?.toString() !== 'changed-while-paused');
+    s.resume();
+    ok('a resume sends the window as it is now', f.frames.at(-1)?.toString() === 'changed-while-paused');
+    f.emit({ type: 'audio', data: 'AAAA' });
+    ok('a turn cut off by a pause is not counted as the next one', s.state().help.turns === turns + 2, `${turns} -> ${s.state().help.turns}`);
+
     s.setHelpLevel('coach');
     ok('a level that keeps speaking up changes only the instructions', f.reconfigs.length === 0 && f.instructs.at(-1)?.includes(teacherInstructions({ level: 'coach' }).slice(0, 40)));
     s.setHelpLevel('ask');
@@ -459,18 +544,21 @@ section('6. the session: live time, a page gone, a quiet screen');
     clock = 51_000; s.tick();
     ok('a page gone past the grace ends it', f.closed === 1 && s.state().state === 'ended' && s.state().why === 'page-gone');
 }
-{
+for (const [what, act] of [
+    ['a changed frame', (s) => s.frame(Buffer.from('x'))],
+    ['a word heard', (s, f) => f.emit({ type: 'heard', text: 'hm' })],
+]) {
     let clock = 0;
     const f = fakeEngine();
     const page = [];
     const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.alloc(0), orphanMs: 30_000, idleMs: 600_000 });
     await s.start();
     s.attach((e) => page.push(e));
-    clock = 300_000; s.frame(Buffer.from('x')); s.tick();
-    clock = 800_000; f.emit({ type: 'heard', text: 'hm' }); s.tick();
-    ok('a changed frame or a word heard keeps the session live', f.paused === 0);
-    clock = 1_401_000; s.tick();
-    ok('ten minutes with no change and nothing heard pauses it', f.paused === 1 && s.state().state === 'paused' && s.state().why === 'idle');
+    clock = 500_000; act(s, f); s.tick();
+    clock = 1_000_000; s.tick();
+    ok(`${what} keeps the session live for ten more minutes`, f.paused === 0);
+    clock = 1_101_000; s.tick();
+    ok(`ten minutes after ${what}, with nothing since, it pauses`, f.paused === 1 && s.state().state === 'paused' && s.state().why === 'idle');
     ok('the page is told why', page.filter(e => e.type === 'state').at(-1)?.why === 'idle');
     s.end('learner');
 }
@@ -498,12 +586,18 @@ section('6. the session: live time, a page gone, a quiet screen');
     probe.drawImage(img, 0, 0);
     const [r, gr, b] = probe.getImageData(img.width >> 1, img.height >> 1, 1, 1).data;
     ok('a closer look is the named quarter, enlarged', closeUp[0] === 0xff && closeUp[1] === 0xd8 && img.width === 400 && img.height === 200 && r > 200 && gr < 60 && b < 60, `${img.width}x${img.height} rgb ${r},${gr},${b}`);
+    const { jpegSize } = await import('../server/live/crop.js');
+    const size = jpegSize(await c.encode('jpeg', 90));
+    ok('a JPEG\'s size is read from its header', size?.width === 200 && size?.height === 100, JSON.stringify(size));
+    const bomb = await cropFrame(jpegHeader(65535, 65535), { top: 0, left: 0, bottom: 10, right: 10 }).then(() => 'decoded', (e) => e.message);
+    ok('a frame that claims to be huge is refused before it is decoded for a closer look', bomb === 'not a frame that can be enlarged', bomb);
 }
 
 // ---------------------------------------------------------------------------
 section('7. the routes');
 const { setLiveEngineForTest } = await import('../server/routes/live.js');
-const { addConnection } = await import('../server/aiConnections.js');
+const { addConnection, savedKeyOf } = await import('../server/aiConnections.js');
+const { tickLiveForTest } = await import('../server/routes/live.js');
 const { createApp } = await import('../server/app.js');
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -516,6 +610,25 @@ const call = async (method, path, body, type = 'application/json') => {
     const text = await res.text();
     let json = null; try { json = JSON.parse(text); } catch { }
     return { status: res.status, json, text };
+};
+/** An event stream read in slices of time. A read that outlasts its slice is kept for the next
+ *  one, so no chunk is lost between them. */
+const streamText = (body) => {
+    const reader = body.getReader();
+    let pending = null;
+    const s = { text: '' };
+    s.readFor = async (ms) => {
+        const until = Date.now() + ms;
+        while (Date.now() < until) {
+            pending ||= reader.read();
+            const chunk = await Promise.race([pending, new Promise(res => setTimeout(() => res(null), until - Date.now()))]);
+            if (!chunk) break;
+            pending = null;
+            if (chunk.done) break;
+            s.text += new TextDecoder().decode(chunk.value);
+        }
+    };
+    return s;
 };
 let routeEngine = null;
 let gotKey = null;
@@ -530,6 +643,8 @@ try {
     r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     ok('with no Gemini key it says so', r.status === 409 && r.json?.reason === 'no-key', r.text);
     addConnection({ kind: 'gemini', apiKey: KEY, model: 'gemini-x' });
+    ok('a saved Gemini key is bound to Google\'s address', savedKeyOf('gemini', GEMINI_KEY_ORIGIN) === KEY);
+    ok('it is given out for no other address', savedKeyOf('gemini', 'https://example.com') === '' && savedKeyOf('gemini') === '');
     r = await call('GET', '/api/live');
     ok('a saved Gemini key makes the engine ready', r.json?.engine?.ready === true && !r.text.includes(KEY), r.text);
     r = await call('POST', '/api/live/sessions', { helpLevel: 'loud' });
@@ -545,20 +660,10 @@ try {
     const ctrl = new AbortController();
     const sse = await fetch(`${base}/api/live/sessions/${id}/events`, { signal: ctrl.signal });
     ok('the event stream opens', sse.status === 200 && /text\/event-stream/.test(sse.headers.get('content-type') || ''));
-    const reader = sse.body.getReader();
-    let streamed = '';
-    const readFor = async (ms) => {
-        const until = Date.now() + ms;
-        while (Date.now() < until) {
-            const chunk = await Promise.race([reader.read(), new Promise(r => setTimeout(() => r(null), until - Date.now()))]);
-            if (!chunk || chunk.done) break;
-            streamed += new TextDecoder().decode(chunk.value);
-        }
-    };
+    const stream = streamText(sse.body);
     routeEngine.emit({ type: 'tool', id: 'x1', name: 'point', args: { at: { x: 10, y: 20 } } });
-    await readFor(300);
-    ok('the page hears the state and the mark', streamed.includes('"type":"state"') && streamed.includes('"type":"mark"'), streamed.slice(0, 300));
-    ok('no event carries the key', !streamed.includes(KEY));
+    await stream.readFor(300);
+    ok('the page hears the state and the mark', stream.text.includes('"type":"state"') && stream.text.includes('"type":"mark"'), stream.text.slice(0, 300));
 
     r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(3200), 'application/octet-stream');
     ok('audio is taken', r.status === 204 && routeEngine.audio.length === 1 && routeEngine.audio[0].length === 3200, r.text);
@@ -568,19 +673,59 @@ try {
     ok('a JPEG frame is taken', r.status === 204 && routeEngine.frames.length === 1);
     r = await call('POST', `/api/live/sessions/${id}/frame`, Buffer.from('not a picture'), 'image/jpeg');
     ok('a frame that is not a JPEG is refused', r.status === 400);
+    r = await call('POST', `/api/live/sessions/${id}/frame`, jpegHeader(9000, 100), 'image/jpeg');
+    ok('a frame wider than 8192 px is refused', r.status === 400 && routeEngine.frames.length === 1, r.status);
+    r = await call('POST', `/api/live/sessions/${id}/frame`, jpegHeader(100, 65535), 'image/jpeg');
+    ok('a frame taller than 8192 px is refused', r.status === 400 && routeEngine.frames.length === 1, r.status);
+    r = await call('POST', `/api/live/sessions/${id}/frame`, jpegHeader(8192, 8192), 'image/jpeg');
+    ok('a frame of 8192 px a side is taken', r.status === 204, r.status);
     r = await call('POST', `/api/live/sessions/${id}/help`, { level: 'ask' });
     ok('the help level changes', r.status === 200 && routeEngine.reconfigs.at(-1)?.proactiveVideo === false);
     r = await call('POST', `/api/live/sessions/nope/audio`, Buffer.alloc(10), 'application/octet-stream');
     ok('another session id is not found', r.status === 404);
     r = await call('POST', `/api/live/sessions/${id}/end`, {});
     ok('the session ends', r.status === 200 && routeEngine.closed === 1);
-    await readFor(300);
-    ok('the page hears the end', streamed.includes('"type":"ended"'));
+    await stream.readFor(300);
+    ok('the page hears the end', stream.text.includes('"type":"ended"'));
     r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(10), 'application/octet-stream');
     ok('an ended session takes nothing', r.status === 404);
     r = await call('GET', '/api/live');
     ok('no session is left on', r.json?.session === null, r.text);
     ctrl.abort();
+
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    const labsId = r.json?.id;
+    tickLiveForTest();
+    ok('with the switch on, the checks leave a session running', routeEngine.closed === 0 && (await call('GET', '/api/live')).json?.session?.id === labsId);
+    await call('PUT', '/api/settings/labs_screen_teacher', { value: 'off' });
+    tickLiveForTest();
+    r = await call('GET', '/api/live');
+    ok('the Labs switch turned off ends a running session', routeEngine.closed === 1 && r.json?.session === null, r.text);
+    await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
+
+    // The real adapter behind the route, its socket faked: what the engine says
+    // on the way out reaches the page without the key, even when it quotes it.
+    setLiveEngineForTest((key) => (onEvent) => geminiEngine({ key, onEvent, open: (url, init) => new FakeSocket(url, init), retryDelaysMs: [] }));
+    const socketOpened = async () => { for (let i = 0; i < 400 && !FakeSocket.all.length; i++) await new Promise(res => setTimeout(res, 5)); return FakeSocket.all[0]; };
+    FakeSocket.all = [];
+    let pending = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    (await socketOpened()).drop(1007, `API key not valid: ${KEY}`);
+    r = await pending;
+    ok('a key refused at the start is said as such, without the key', r.status === 502 && r.json?.reason === 'key' && !r.text.includes(KEY), r.text);
+    FakeSocket.all = [];
+    pending = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    (await socketOpened()).say({ setupComplete: {} });
+    r = await pending;
+    const echoId = r.json?.id;
+    const echoCtrl = new AbortController();
+    const echo = await fetch(`${base}/api/live/sessions/${echoId}/events`, { signal: echoCtrl.signal });
+    const echoed = streamText(echo.body);
+    await echoed.readFor(200);
+    FakeSocket.all[0].drop(1008, `PERMISSION_DENIED: API key ${KEY} was revoked`);
+    await echoed.readFor(300);
+    ok('the engine\'s refusal reaches the page as an error, then the end', echoed.text.includes('"type":"error"') && echoed.text.includes('"type":"ended"'), echoed.text.slice(-300));
+    ok('no event carries the key, even when the engine quoted it', echoed.text.includes('[key]') && !echoed.text.includes(KEY), echoed.text.slice(-300));
+    echoCtrl.abort();
 } finally {
     setLiveEngineForTest(null);
     await new Promise(r => server.close(r));
@@ -590,12 +735,18 @@ try {
 section('8. the outbound guard for the engine socket');
 {
     const { safeWebSocket } = await import('../server/netSafety.js');
-    const refused = async (url) => { try { await safeWebSocket(url); return false; } catch { return true; } };
-    ok('a plain ws: address is refused', await refused('ws://generativelanguage.googleapis.com/ws'));
-    ok('a loopback host is refused', await refused('wss://127.0.0.1/ws'));
-    ok('a private host is refused', await refused('wss://192.168.1.10/ws'));
-    ok('credentials in the address are refused', await refused('wss://user:pw@generativelanguage.googleapis.com/ws'));
-    ok('an http address is refused', await refused('https://generativelanguage.googleapis.com/ws'));
+    // Each refused for its own reason: a refusal for some other cause (no network here) proves nothing.
+    const refusal = async (url) => { try { await safeWebSocket(url); return 'opened'; } catch (e) { return String(e?.message || e); } };
+    let why = await refusal('ws://generativelanguage.googleapis.com/ws');
+    ok('a plain ws: address is refused', /scheme "ws:" is not allowed for a live socket \(wss only\)/.test(why), why);
+    why = await refusal('wss://127.0.0.1/ws');
+    ok('a loopback host is refused', /"127\.0\.0\.1" resolves to a private or loopback address/.test(why), why);
+    why = await refusal('wss://192.168.1.10/ws');
+    ok('a private host is refused', /"192\.168\.1\.10" resolves to a private or loopback address/.test(why), why);
+    why = await refusal('wss://user:pw@generativelanguage.googleapis.com/ws');
+    ok('credentials in the address are refused', /must not contain credentials/.test(why), why);
+    why = await refusal('https://generativelanguage.googleapis.com/ws');
+    ok('an https address is refused', /scheme "https:" is not allowed for a live socket \(wss only\)/.test(why), why);
 }
 
 // ---------------------------------------------------------------------------

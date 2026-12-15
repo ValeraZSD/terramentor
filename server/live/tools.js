@@ -35,7 +35,7 @@ const box = (what) => ({
     properties: { top: { type: 'number' }, left: { type: 'number' }, bottom: { type: 'number' }, right: { type: 'number' } },
     required: ['top', 'left', 'bottom', 'right'],
 });
-const why = { type: 'string', description: `A few words shown beside the mark, such as the control's name (at most ${WHY_MAX} characters).` };
+const why = { type: 'string', description: `What the mark shows, in a few words, such as the control's name (at most ${WHY_MAX} characters). It is not drawn: a screen reader reads it to the learner. For words on the screen, use label.` };
 const seconds = { type: 'number', description: `How long the mark stays, in seconds (1 to ${MAX_SECONDS}; ${DEFAULT_SECONDS} when left out).` };
 const element = {
     type: 'object',

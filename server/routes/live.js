@@ -21,14 +21,14 @@ import { apiError, k, keyed } from '../clientError.js';
 import { getSetting } from '../settingsStore.js';
 import { savedKeyOf } from '../aiConnections.js';
 import { logActivity } from '../activityLog.js';
-import { cropFrame } from '../live/crop.js';
-import { geminiEngine } from '../live/gemini.js';
+import { MAX_FRAME_EDGE, cropFrame, jpegSize } from '../live/crop.js';
+import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { createLiveSession } from '../live/session.js';
 import { DEFAULT_HELP_LEVEL, HELP_LEVELS, isHelpLevel } from '../live/instructions.js';
 
 const app = routeTable('live');
 
-/** How often the session checks for a page gone and a quiet screen. */
+/** How often the session checks for a page gone, a quiet screen and the Labs switch turned off. */
 const TICK_MS = 5000;
 /** 0.1 s of 16 kHz 16-bit audio is 3,200 bytes; a page sends about that. */
 const AUDIO_LIMIT = '64kb';
@@ -51,12 +51,23 @@ let current = null;
 let ticker = null;
 
 const labsOn = () => getSetting('labs_screen_teacher', 'off') === 'on';
+const geminiKey = () => savedKeyOf('gemini', GEMINI_KEY_ORIGIN);
+
+/** The session's checks; the Labs switch turned off ends it. */
+function tickLive() {
+    if (!current) return;
+    if (!labsOn()) current.end('labs-off');
+    else current.tick();
+}
+
+/** Tests run the checks without waiting for the timer. */
+export const tickLiveForTest = tickLive;
 
 /** @param {import('express').Response} res @param {number} status @param {string} reason @param {string} key */
 const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(key), reason });
 
 app.get('/api/live', (_req, res) => {
-    const ready = Boolean(savedKeyOf('gemini'));
+    const ready = Boolean(geminiKey());
     res.json({
         labs: labsOn() ? 'on' : 'off',
         engine: { kind: 'gemini', ready },
@@ -70,7 +81,7 @@ app.post('/api/live/sessions', async (req, res) => {
     const level = req.body?.helpLevel ?? DEFAULT_HELP_LEVEL;
     if (!isHelpLevel(level)) return res.status(400).json({ ...apiError('unknown help level'), reason: 'bad-level' });
     if (!labsOn()) return refuse(res, 409, 'labs-off', k('Turn on the screen teacher in Settings, under AI & Models, first.'));
-    const key = savedKeyOf('gemini');
+    const key = geminiKey();
     if (!key) return refuse(res, 409, 'no-key', k('The screen teacher runs on Google\'s Gemini Live and needs a Gemini key on a paid plan. Add one in Settings, under AI & Models.'));
     if (current) return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.'));
 
@@ -100,7 +111,7 @@ app.post('/api/live/sessions', async (req, res) => {
         return refuse(res, 502, 'engine', k('The screen teacher could not reach Gemini. Try again in a moment.'));
     }
     if (current !== session) return refuse(res, 502, 'engine', k('The screen teacher could not reach Gemini. Try again in a moment.'));
-    if (!ticker) { ticker = setInterval(() => current?.tick(), TICK_MS); ticker.unref?.(); }
+    if (!ticker) { ticker = setInterval(tickLive, TICK_MS); ticker.unref?.(); }
     res.json(session.state());
 });
 
@@ -137,6 +148,8 @@ app.post('/api/live/sessions/:id/frame', theSession, rawFrame, (req, res) => {
     const body = req.body;
     const isJpeg = Buffer.isBuffer(body) && body.length > 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
     if (!isJpeg) return res.status(400).json(apiError('expected a JPEG picture'));
+    const size = jpegSize(body);
+    if (size && (size.width > MAX_FRAME_EDGE || size.height > MAX_FRAME_EDGE)) return res.status(400).json(apiError(`a frame is at most ${MAX_FRAME_EDGE} px on a side`));
     /** @type {any} */ (req).liveSession.frame(body);
     res.status(204).end();
 });
