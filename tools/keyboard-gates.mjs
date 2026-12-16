@@ -305,6 +305,20 @@ await esbuild.build({
                 React.act(() => r.render(React.createElement(Host)));
                 return { saved, unmount: () => React.act(() => r.unmount()) };
             };
+            // An inline rename: leaving the box commits the name and closes it.
+            globalThis.__mountRename = (el) => {
+                const r = createRoot(el);
+                let focuses = 0;
+                function Host() {
+                    const [editing, setEditing] = React.useState(true);
+                    const [name, setName] = React.useState('Week 1');
+                    return editing
+                        ? React.createElement('input', { id: 'rename', value: name, onChange: (e) => setName(e.target.value), onFocus: () => { focuses++; }, onBlur: () => setEditing(false) })
+                        : React.createElement('span', { id: 'renamed' }, name);
+                }
+                React.act(() => r.render(React.createElement(Host)));
+                return { focuses: () => focuses, unmount: () => React.act(() => r.unmount()) };
+            };
             globalThis.__act = (fn) => React.act(fn);
             globalThis.__mountMenu = (el) => {
                 const r = createRoot(el);
@@ -409,14 +423,18 @@ section('Ctrl/⌘+S: which presses are it, and the field saves as if left');
         check('NOT a plain s, nor Ctrl with another key',
             !isSaveShortcut(s({})) && !isSaveShortcut({ key: 'd', code: 'KeyD', ctrlKey: true }));
 
+        const settle = () => new Promise((ok) => setTimeout(ok, 0));
         for (const tag of ['textarea', 'input']) {
             const host = doc.createElement('div'); doc.body.append(host);
             const m = globalThis.__mountSaveField(host, tag);
             const field = doc.getElementById('save-field');
             globalThis.__act(() => field.focus());
             field.setSelectionRange(2, 7);
-            let did;
-            globalThis.__act(() => { did = saveFocusedField(doc); });
+            // Outside act: React then schedules as in a browser (its commit in
+            // a microtask), which is the order the refocus depends on.
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            const did = saveFocusedField(doc);
+            await settle();
             check(`${tag}: the field saves, as on leaving it`, did === true && m.saved.length === 1 && m.saved[0] === 'I study at night',
                 JSON.stringify({ did, saved: m.saved }));
             check(`${tag}: focus is back in it, to type on`, doc.activeElement === field && field.dataset.focused === 'true',
@@ -428,10 +446,20 @@ section('Ctrl/⌘+S: which presses are it, and the field saves as if left');
         const btn = doc.createElement('button'); doc.body.append(btn); btn.focus();
         check('focus on a button: nothing to save, focus stays', saveFocusedField(doc) === false && doc.activeElement === btn);
         btn.remove();
-        // A field whose leaving closes it (an inline rename) is not brought back.
-        const gone = doc.createElement('input'); doc.body.append(gone); gone.focus();
-        gone.addEventListener('blur', () => gone.remove());
-        check('a field that closes on leaving stays closed', saveFocusedField(doc) === true && !gone.isConnected);
+        // An inline rename closes when left; React takes it out of the page a
+        // microtask after the blur, so a refocus made at once would land on a
+        // box about to go (its focus handlers run again on a closing box).
+        const rHost = doc.createElement('div'); doc.body.append(rHost);
+        const ren = globalThis.__mountRename(rHost);
+        globalThis.__act(() => doc.getElementById('rename').focus());
+        const closing = saveFocusedField(doc);
+        await settle();
+        check('an inline rename closes as on leaving it, and is not brought back',
+            closing === true && !doc.getElementById('rename') && doc.getElementById('renamed')?.textContent === 'Week 1'
+            && (doc.activeElement === doc.body || doc.activeElement === null), `${doc.activeElement?.tagName}`);
+        check('...and the closing box is never focused again on its way out', ren.focuses() === 1, `${ren.focuses()} focuses`);
+        ren.unmount(); rHost.remove();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     }
 }
 

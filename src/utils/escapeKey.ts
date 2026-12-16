@@ -129,9 +129,11 @@ export function isSaveShortcut(e: { key: string; code?: string; ctrlKey?: boolea
 /**
  * Ctrl+S while typing: save the field now. The app's fields save when focus
  * leaves them ("Saved when you leave the box"), so the field is left and taken
- * back at once, with the caret or selection where it was. A field whose leaving
- * closes it (an inline rename) is not brought back. Returns whether a field
- * was focused.
+ * back, with the caret or selection where it was. Taken back in a microtask:
+ * React commits what the blur set (an inline rename closing itself) in a
+ * microtask queued during the blur, so by then a field that closed is out of
+ * the page and stays closed, and focus that the leaving moved elsewhere stays
+ * there. Returns whether a field was focused.
  */
 export function saveFocusedField(doc: Document = document): boolean {
     const el = doc.activeElement as HTMLElement | null;
@@ -148,15 +150,19 @@ export function saveFocusedField(doc: Document = document): boolean {
         start = field.selectionStart; end = field.selectionEnd; direction = field.selectionDirection;
     }
     el.blur();
-    if (!el.isConnected) return true;
-    el.focus({ preventScroll: true });
-    if (range) {
-        const sel = doc.getSelection();
-        sel?.removeAllRanges();
-        sel?.addRange(range);
-    } else if (start !== null && end !== null) {
-        try { field.setSelectionRange(start, end, direction ?? undefined); } catch { /* no caret on this type */ }
-    }
+    queueMicrotask(() => {
+        if (!el.isConnected) return;
+        const now = doc.activeElement;
+        if (now && now !== doc.body) return;
+        el.focus({ preventScroll: true });
+        if (range) {
+            const sel = doc.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(range);
+        } else if (start !== null && end !== null) {
+            try { field.setSelectionRange(start, end, direction ?? undefined); } catch { /* no caret on this type */ }
+        }
+    });
     return true;
 }
 
