@@ -92,8 +92,14 @@ export function connectHelper({ exe, args = [], spawn = nodeSpawn, onEvent = () 
         }
         if (ANSWERS.has(m.t) && m.re != null) {
             const w = waiting.get(m.re);
-            // An answer to a question nobody is waiting for (given up on, or never asked) is dropped.
-            if (w) { waiting.delete(m.re); w.cancel(); w.resolve(m); }
+            // An answer to a question nobody is waiting for (given up on, or never asked) is dropped. The
+            // helper failing at a question is an error for whoever asked, not an answer with nothing in it.
+            if (w) {
+                waiting.delete(m.re);
+                w.cancel();
+                if (m.t === 'error') w.reject(Object.assign(new Error(`the screen teacher helper failed: ${m.why}`), { kind: 'failed' }));
+                else w.resolve(m);
+            }
             return;
         }
         onEvent(m);
@@ -157,7 +163,8 @@ export function connectHelper({ exe, args = [], spawn = nodeSpawn, onEvent = () 
 
     /**
      * A question; resolves with its answer, or rejects with `kind` 'timeout'
-     * after `ms`, or 'gone' if the helper exits first.
+     * after `ms`, 'failed' if the helper answers that it failed at it, or
+     * 'gone' if the helper exits first.
      * @param {string} t @param {Record<string, unknown>} [fields] @param {number} [ms]
      */
     function request(t, fields = {}, ms = 5000) {

@@ -59,6 +59,7 @@ const runLater = (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
  *   answer: (id: string, name: string, response: Record<string, unknown>, scheduling?: 'INTERRUPT' | 'WHEN_IDLE' | 'SILENT') => void,
  *   instruct: (t: string) => void, reconfigure: (c: { instructions?: string, proactiveVideo?: boolean }) => void,
  *   pause: () => void, resume: () => void, close: () => void,
+ *   dropAudio?: () => void, dropFrame?: () => void,
  * }} Engine
  * @typedef {(e: Record<string, unknown>) => void} PageWriter
  * @typedef {{
@@ -146,7 +147,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (frameTimer) return;
         frameTimer = later(() => {
             frameTimer = null;
-            if (state === 'live' && lastFrame && lastFrame !== lastSent) sendFrame(lastFrame);
+            if (state === 'live' && !held && lastFrame && lastFrame !== lastSent) sendFrame(lastFrame);
         }, Math.max(0, FRAME_GAP_MS - (now() - lastFrameSent)));
     };
 
@@ -228,11 +229,13 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             // picture, and the window it shows is one the learner has since moved on from. (A
             // close-up cannot start while paused: a pause drops the last picture.)
             if (epoch !== from) return refuse('the session was paused or restarted before the close-up could be shown');
+            // A password field took the focus while it was made: no picture goes until it is left.
+            if (held) return refuse('a password field has the focus; nothing is shown until it is left');
             // While the link is being replaced, the engine's one waiting picture is the newest window,
             // which would take the close-up's place behind the answer that promised it.
             if (linkUpAt === null) return refuse('the connection was being renewed; ask again in a moment');
             const b = call.box;
-            answer({ result: `The next picture is the area ${b.left},${b.top} to ${b.right},${b.bottom} enlarged; the live window follows after it.` }, 'WHEN_IDLE');
+            answer({ result: `The next picture is the area ${b.left},${b.top} to ${b.right},${b.bottom} of the window enlarged; the live window follows after it. Marks still take places on the whole window.` }, 'WHEN_IDLE');
             sendFrame(closeUp);
             sendNewestLater();
         }
@@ -300,8 +303,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // A new epoch: audio and pictures still on their way from before the pause are refused.
         epoch++;
         engine.pause();
-        // A turn cut off by the pause never completes; the next reply is a turn of its own.
+        // A turn cut off by the pause never completes; the next reply is a turn of its own, on the strip too.
         speaking = false;
+        captionTurnOver = true;
         sayState();
     }
 
@@ -369,7 +373,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
          */
         frame(jpeg, { epoch: at, n } = {}) {
             if (!inEpoch(at)) return false;
-            if (state === 'ended' || state === 'paused') return true;
+            if (state === 'ended' || state === 'paused' || held) return true;
             if (n !== undefined) {
                 if (n <= lastFrameN) return false;
                 lastFrameN = n;
@@ -420,6 +424,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         mute(on) {
             if (state === 'ended' || muted === !!on) return;
             muted = !!on;
+            // Audio taken just before, still waiting for a link being renewed, goes no further either.
+            if (muted) engine?.dropAudio?.();
             sayState();
         },
         /**
@@ -432,25 +438,44 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             if (what === 'mute' || what === 'unmute') return api.mute(what === 'mute');
             if (what === 'stop') return end(via);
         },
-        /** A password field has the focus in the watched window (the helper sends no pictures meanwhile). @param {boolean} on */
+        /**
+         * A password field has the focus in the watched window (the helper sends no pictures meanwhile).
+         * Nothing taken before goes after it either: the picture waiting for the gap, one waiting for a
+         * link being renewed, and a close-up being made. On release the helper sends the window whole.
+         * @param {boolean} on
+         */
         held(on) {
             if (state === 'ended' || held === !!on) return;
             held = !!on;
+            if (held) {
+                stopFrameTimer();
+                lastFrame = null;
+                engine?.dropFrame?.();
+            }
             sayState();
         },
         /** The watched window was closed: paused until the learner picks another. */
         windowGone() {
             if (state === 'ended') return;
             windowNow = null;
+            // The closed window's password field no longer holds anything back; a new window's says so itself.
+            held = false;
+            lastFrame = null;
             if (state === 'live') pause('window-gone');
             else sayState();
         },
-        /** The learner picked another window after one was closed. @param {{ app: string, title: string, key?: string | null }} w */
+        /**
+         * The learner picked another window after one was closed: the session goes on with it, also when
+         * it had been paused before the window closed. Its pictures are counted afresh, and none of the
+         * closed window's is kept for a close-up.
+         * @param {{ app: string, title: string, key?: string | null }} w
+         */
         useWindow(w) {
             if (state === 'ended') return;
+            const waiting = windowNow === null;
             windowNow = { app: w.app, title: w.title, key: w.key ?? null };
-            held = false;
-            if (state === 'paused' && why === 'window-gone') api.resume();
+            if (waiting) { lastFrameN = 0; lastFrame = null; }
+            if (state === 'paused' && waiting) api.resume();
             else sayState();
         },
         tick() {

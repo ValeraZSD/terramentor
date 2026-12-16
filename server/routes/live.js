@@ -92,14 +92,25 @@ let helperIdle = null;
 /** The strip's words and colours of the window session, for a window picked after the first. */
 let stripLook = { labels: readStripLabels(undefined), look: readLook(undefined) };
 
+/** The helper being started, which every caller that needs it meanwhile waits for. @type {Promise<void> | null} */
+let helperStarting = null;
+/** When the helper last could not be had at all (no copy in the package, and none could be built). */
+let helperMissingAt = -Infinity;
+/** How long the page offers browser sharing instead after that; then the helper is tried again. */
+const HELPER_MISSING_MS = 60_000;
+
 /** Tests swap the helper for a stand-in; `null` puts the real one back. */
 export function setLiveHelperForTest(/** @type {typeof helperForTest} */ fn) {
     helperForTest = fn;
     helperLink = null;
+    helperMissingAt = -Infinity;
 }
 
-/** Whether this server can watch a window: the desktop app, on Windows 10 2004 or later. */
-const helperAvailable = () => isDesktop() && (helperForTest !== null || helperSupported().ok);
+/**
+ * Whether this server can watch a window: the desktop app, on Windows 10 2004 or later, with a helper
+ * it has or can build (one that failed to build a minute ago is not offered until it is tried again).
+ */
+const helperAvailable = () => isDesktop() && (helperForTest !== null || helperSupported().ok) && Date.now() - helperMissingAt >= HELPER_MISSING_MS;
 
 /** Only on the computer itself, with the owner proof under the desktop launcher. */
 const onThisComputer = (/** @type {any} */ req, /** @type {any} */ res, /** @type {any} */ next) => {
@@ -123,10 +134,14 @@ function onHelperEvent(from, e) {
         return;
     }
     if (!session) {
-        // The window closed as the helper answered a start's watch, before the session was made.
+        // The window closed, or a password field in it had the focus, as the helper answered a start's
+        // watch, before the session was made.
         if (startingWindow && e.t === 'target' && e.state === 'gone') goneWhileStarting = true;
+        if (startingWindow && e.t === 'held') heldWhileStarting = e.on === true;
         return;
     }
+    // The window picked to go on with closed before its pick was answered.
+    if (replacingWindow && e.t === 'target' && e.state === 'gone') goneWhileReplacing = true;
     if (e.t === 'frame') {
         const jpeg = Buffer.from(e.jpeg, 'base64');
         const size = jpegSize(jpeg);
@@ -152,24 +167,53 @@ function idleHelper() {
     helperIdle = () => clearTimeout(t);
 }
 
-/** The running helper, started when needed. Throws when it cannot start. */
+/** Starts the helper and waits until it says it is ready. Throws when it cannot start; `kind` 'no-helper' when there is none to start. */
+async function startHelper() {
+    const exe = helperForTest ? '' : helperExe();
+    if (exe === null) throw Object.assign(new Error('no helper'), { kind: 'no-helper' });
+    /** @type {HelperLink | null} */
+    let made = null;
+    const onEvent = (/** @type {any} */ e) => onHelperEvent(made, e);
+    made = helperForTest ? helperForTest(onEvent) : connectHelper({ exe, onEvent });
+    helperLink = made;
+    const link = made;
+    const ready = await Promise.race([link.ready.then(() => true, () => false), new Promise(r => setTimeout(r, HELPER_READY_MS, false))]);
+    if (!ready) { link.stop(); if (helperLink === link) helperLink = null; throw new Error('the helper did not start'); }
+}
+
+/**
+ * The running helper, started when needed; a caller that comes while it starts waits for the same
+ * start. Throws when it cannot start, or has gone by the time it is ready.
+ */
 async function useHelper() {
-    if (!helperLink || !helperLink.alive()) {
-        const exe = helperForTest ? '' : helperExe();
-        if (exe === null) throw new Error('no helper');
-        /** @type {HelperLink | null} */
-        let made = null;
-        const onEvent = (/** @type {any} */ e) => onHelperEvent(made, e);
-        made = helperForTest ? helperForTest(onEvent) : connectHelper({ exe, onEvent });
-        helperLink = made;
-        const link = made;
-        const ready = await Promise.race([link.ready.then(() => true, () => false), new Promise(r => setTimeout(r, HELPER_READY_MS, false))]);
-        if (!ready) { link.stop(); if (helperLink === link) helperLink = null; throw new Error('the helper did not start'); }
+    if (!helperStarting && (!helperLink || !helperLink.alive())) {
+        helperStarting = startHelper().finally(() => { helperStarting = null; });
     }
-    const link = /** @type {HelperLink} */ (helperLink);
+    if (helperStarting) {
+        try { await helperStarting; } catch (err) {
+            if (/** @type {any} */ (err)?.kind === 'no-helper') helperMissingAt = Date.now();
+            throw err;
+        }
+    }
+    const link = helperLink;
+    if (!link || !link.alive()) throw new Error('the helper did not start');
     idleHelper();
     return link;
 }
+
+/**
+ * A watch the helper may still take up after its answer was given up on is stopped, unless a session
+ * started since may have asked for one of its own: the helper takes its lines in order, so this ends
+ * the late watch and nothing asked after it.
+ * @param {HelperLink | null} link @param {LiveSession | null} session
+ */
+function unwatchLate(link, session) {
+    if (startingWindow || (current && current !== session)) return;
+    try { if (link?.alive()) link.send('unwatch'); } catch { }
+}
+
+/** @param {import('express').Response} res */
+const noHelper = (res) => refuse(res, 409, 'no-helper', k('Watching a window needs the desktop app on Windows 10 version 2004 or later.'));
 
 /** The window, as the session draws on it and tells it the state. @param {HelperLink} link @returns {import('../live/session.js').Surface} */
 const windowSurface = (link) => ({
@@ -216,9 +260,17 @@ const seenBy = (req, s) => (s.mode === 'window' && !isLocalRequest(req)
 let startingWindow = false;
 /** The helper said the window closed while that start waited: the session starts paused for another. */
 let goneWhileStarting = false;
+/** The helper said a password field in the window had the focus while that start waited: the session starts held. */
+let heldWhileStarting = false;
+/** A window picked to go on with, waiting for the helper; another pick meanwhile is refused. */
+let replacingWindow = false;
+/** The helper said that window closed while its pick waited: it is not taken up. */
+let goneWhileReplacing = false;
 
 app.get('/api/live', (req, res) => {
     const ready = Boolean(geminiKey());
+    // Windows' titles and the session's state are for whoever asked, not for any cache on the way.
+    res.set('Cache-Control', 'no-store');
     res.json({
         labs: labsOn() ? 'on' : 'off',
         engine: { kind: 'gemini', ready },
@@ -230,12 +282,15 @@ app.get('/api/live', (req, res) => {
 });
 
 app.get('/api/live/windows', onThisComputer, async (_req, res) => {
-    if (!helperAvailable()) return refuse(res, 409, 'no-helper', k('Watching a window needs the desktop app on Windows 10 version 2004 or later.'));
+    res.set('Cache-Control', 'no-store');
+    if (!helperAvailable()) return noHelper(res);
     try {
         const link = await useHelper();
         const r = await link.request('windows', {}, WINDOWS_WAIT_MS);
         res.json({ windows: Array.isArray(r.list) ? r.list : [], key: link.key ?? null });
-    } catch {
+    } catch (err) {
+        // No helper at all: the page goes back to sharing through the browser.
+        if (/** @type {any} */ (err)?.kind === 'no-helper') return noHelper(res);
         refuse(res, 502, 'helper', k('The screen teacher could not list your windows. Try again in a moment.'));
     }
 });
@@ -250,7 +305,7 @@ app.post('/api/live/sessions', async (req, res) => {
     if (onWindow) {
         if (!isLocalRequest(req)) return res.status(403).json({ ...keyed(k('Only on the computer itself')), reason: 'not-local' });
         if (!isWindowId(windowId)) return res.status(400).json({ ...apiError('expected a window from the list'), reason: 'bad-window' });
-        if (!helperAvailable()) return refuse(res, 409, 'no-helper', k('Watching a window needs the desktop app on Windows 10 version 2004 or later.'));
+        if (!helperAvailable()) return noHelper(res);
         labels = readStripLabels(req.body?.labels);
         if (!labels) return res.status(400).json({ ...apiError('the strip\'s words were not understood'), reason: 'bad-labels' });
     }
@@ -270,12 +325,14 @@ app.post('/api/live/sessions', async (req, res) => {
         // cannot have the helper swap the window under this one.
         startingWindow = true;
         goneWhileStarting = false;
+        heldWhileStarting = false;
         try {
             link = await useHelper();
             watching = await link.request('watch', { id: windowId, epoch: 0, labels, look }, WATCH_WAIT_MS);
-        } catch {
+        } catch (err) {
             // A watch answered after its wait would leave the helper watching for no session.
             try { if (link?.alive()) link.send('unwatch'); } catch { }
+            if (/** @type {any} */ (err)?.kind === 'no-helper') return noHelper(res);
             return refuse(res, 502, 'helper', k('The screen teacher could not watch that window. Try again in a moment.'));
         } finally {
             startingWindow = false;
@@ -306,6 +363,7 @@ app.post('/api/live/sessions', async (req, res) => {
         },
     });
     current = session;
+    if (link && heldWhileStarting) { heldWhileStarting = false; session.held(true); }
     if (link && goneWhileStarting) { goneWhileStarting = false; session.windowGone(); }
     // The checks run from the start, so the Labs switch turned off during a slow connect ends it too.
     if (!ticker) { ticker = setInterval(tickLive, TICK_MS); ticker.unref?.(); }
@@ -411,30 +469,46 @@ app.post('/api/live/sessions/:id/resume', theSession, (req, res) => {
 
 app.post('/api/live/sessions/:id/mute', theSession, (req, res) => {
     const session = /** @type {any} */ (req).liveSession;
-    session.mute(req.body?.on === true);
+    const on = req.body?.on;
+    if (typeof on !== 'boolean') return res.status(400).json({ ...apiError('expected on: true or false'), reason: 'bad-mute' });
+    session.mute(on);
     res.json(session.state());
 });
 
 app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req, res) => {
-    const session = /** @type {any} */ (req).liveSession;
+    const session = /** @type {LiveSession} */ (/** @type {any} */ (req).liveSession);
     if (session.state().mode !== 'window') return res.status(409).json({ ...apiError('this session is not watching a window'), reason: 'not-window' });
     const windowId = req.body?.window;
     if (!isWindowId(windowId)) return res.status(400).json({ ...apiError('expected a window from the list'), reason: 'bad-window' });
+    // Only once the watched window has closed, and one pick at a time: the helper puts the new
+    // window in place of the one it watches.
+    const couldNot = k('The screen teacher could not watch that window. Try again in a moment.');
+    if (session.state().window !== null) return refuse(res, 409, 'has-window', couldNot);
+    if (replacingWindow) return refuse(res, 409, 'switching', couldNot);
+    replacingWindow = true;
+    goneWhileReplacing = false;
     let watching;
     /** @type {HelperLink | null} */
     let link = null;
     try {
         link = await useHelper();
         watching = await link.request('watch', { id: windowId, epoch: session.state().epoch, ...stripLook }, WATCH_WAIT_MS);
-    } catch {
-        return refuse(res, 502, 'helper', k('The screen teacher could not watch that window. Try again in a moment.'));
+    } catch (err) {
+        // A watch answered after its wait would leave the helper watching a window the session does not know.
+        unwatchLate(link, session);
+        if (/** @type {any} */ (err)?.kind === 'no-helper') return noHelper(res);
+        return refuse(res, 502, 'helper', couldNot);
+    } finally {
+        replacingWindow = false;
     }
     if (!watching?.ok) return refuse(res, 409, 'window-gone', k('That window is no longer open. Pick it again from the list.'));
     if (session.state().state === 'ended') {
         // Ended while the helper looked for the window: it stops again, unless a session started since has it.
-        if (!current && !startingWindow) { try { if (link.alive()) link.send('unwatch'); } catch { } }
+        unwatchLate(link, session);
         return res.status(404).json(apiError('no such screen teacher session'));
     }
+    // Closed again before the answer came: the helper has already let it go.
+    if (goneWhileReplacing) { goneWhileReplacing = false; return refuse(res, 409, 'window-gone', k('That window is no longer open. Pick it again from the list.')); }
     session.useWindow({ app: watching.app, title: watching.title, key: watching.key ?? null });
     res.json(session.state());
 });

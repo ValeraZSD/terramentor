@@ -227,14 +227,23 @@ section('2. the link to the helper process');
     await settle();
     ok('a question with no answer is given up on after its time', gaveUp?.kind === 'timeout', String(gaveUp));
 
-    const before = logs.length;
-    child.stdout.write(`${'x'.repeat(P.MAX_LINE_FROM_HELPER + 10)}`);
+    let failedAt = null;
+    link.request('windows', {}, 5000).then(() => { failedAt = 'answered'; }, (e) => { failedAt = e; });
     await settle();
-    child.stdout.write('\n');
+    child.say({ t: 'error', re: child.written.at(-1).q, why: 'windows failed' });
+    await settle();
+    ok('the helper failing at a question is an error for whoever asked, not an empty answer', failedAt?.kind === 'failed', String(failedAt));
+
+    const before = logs.length;
+    // A line the helper would otherwise take whole (its extra field is ignored), only too long.
+    const big = JSON.stringify({ t: 'held', on: false, pad: 'x'.repeat(P.MAX_LINE_FROM_HELPER) });
+    child.stdout.write(big.slice(0, 1000));
+    await settle();
+    child.stdout.write(`${big.slice(1000)}\n`);
     child.say({ t: 'held', on: true });
     await settle();
-    ok('an oversized line is dropped', !events.some(e => e.t === 'x'));
-    ok('and the next line still arrives', events.some(e => e.t === 'held' && e.on === true), JSON.stringify(events));
+    ok('an oversized line is dropped', !events.some(e => e.t === 'held' && e.on === false), JSON.stringify(events.map(e => e.t)));
+    ok('and the next line still arrives', events.some(e => e.t === 'held' && e.on === true), JSON.stringify(events.map(e => e.t)));
     child.say('{"t":"press","what":"rm -rf","via":"strip","title":"Secret window"}');
     await settle();
     const said = logs.slice(before).join('\n');
@@ -387,6 +396,73 @@ section('3. the session in window mode');
     ok('End on the strip ends it', s.state().state === 'ended' && s.state().why === 'strip');
 }
 {
+    // A password field taking the focus stops what was taken before it as well: the picture waiting
+    // for the gap, the one the engine holds while its link is renewed, and a close-up being made.
+    const f = fakeEngine();
+    const w = fakeSurface();
+    const drops = { frame: 0, audio: 0 };
+    const withDrops = (onEvent) => ({ ...f.factory(onEvent), dropFrame: () => { drops.frame++; }, dropAudio: () => { drops.audio++; } });
+    const timers = [];
+    let clock = 9_000_000;
+    let cropDone = () => { };
+    const s = createLiveSession({
+        startEngine: withDrops, helpLevel: 'stuck', now: () => clock,
+        later: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return () => { t.on = false; }; },
+        crop: () => new Promise(r => { cropDone = () => r(Buffer.from('crop')); }),
+        surface: w.surface, window: { app: 'Notepad', title: 'Untitled - Notepad' },
+    });
+    await s.start();
+    s.frame(jpegHeader(800, 600), { epoch: 0, n: 1 });
+    clock += 200;
+    s.frame(jpegHeader(800, 601), { epoch: 0, n: 2 });
+    const sent = f.frames.length;
+    f.emit({ type: 'tool', id: 'lk', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 500, right: 500 } } });
+    await settle();
+    s.held(true);
+    for (const t of timers.filter(x => x.on)) { t.on = false; t.fn(); }
+    cropDone();
+    await settle();
+    ok('a password field taking the focus stops the picture waiting for the gap', f.frames.length === sent, `${sent} -> ${f.frames.length}`);
+    ok('and the one the engine holds for a link being renewed', drops.frame === 1, drops.frame);
+    const look = JSON.stringify(f.answers.find(a => a.id === 'lk')?.response);
+    ok('and a close-up begun before it is refused, not shown', f.frames.length === sent && /password/.test(look), look);
+    s.held(false);
+    clock += 1500;
+    s.frame(jpegHeader(800, 600), { epoch: 0, n: 3 });
+    ok('let go, the next picture from the helper goes', f.frames.length === sent + 1, f.frames.length);
+
+    s.mute(true);
+    ok('a mute drops the audio the engine holds for a link being renewed', drops.audio === 1, drops.audio);
+    s.mute(false);
+
+    f.emit({ type: 'said', text: 'Open the File me' });
+    s.pause('learner');
+    s.resume();
+    f.emit({ type: 'said', text: 'Good.' });
+    ok('words after a pause start a new caption on the strip', w.captions.at(-1) === 'Good.', w.captions.at(-1));
+
+    // Paused by the learner, then the window closed: picking another goes on with it.
+    s.held(true);
+    s.pause('learner');
+    s.windowGone();
+    ok('a closed window\'s password field holds nothing back any more', s.state().held === false && s.state().window === null);
+    // The new window's helper says its password field has the focus before its pick is answered.
+    s.held(true);
+    s.useWindow({ app: 'Paint', title: 'Untitled - Paint' });
+    ok('a window picked after one closed during a pause goes on, live, on that window', s.state().state === 'live' && s.state().window?.app === 'Paint', JSON.stringify(s.state()));
+    ok('and keeps the hold its helper told of first', s.state().held === true);
+    s.held(false);
+    clock += 1500;
+    const before = f.frames.length;
+    s.frame(jpegHeader(640, 480), { epoch: s.state().epoch, n: 1 });
+    ok('its pictures are counted afresh: its first goes', f.frames.length === before + 1, `${before} -> ${f.frames.length}`);
+    s.end('learner');
+
+    const told = teacherInstructions({ level: 'stuck', where: 'window' });
+    ok('the teacher is told a mark\'s place is on the whole window, also after a close-up, and which marks take a control\'s name',
+        /whole window, never on a close-up/.test(told) && /for a point or a ring/.test(told), told);
+}
+{
     // The window closed while the session connected: paused for another once live, never live on nothing.
     const f = fakeEngine();
     /** @type {() => void} */
@@ -431,19 +507,21 @@ const call = async (method, path, body, { owner = true, headers = {}, type = 'ap
     });
     const text = await res.text();
     let json = null; try { json = JSON.parse(text); } catch { }
-    return { status: res.status, json, text };
+    return { status: res.status, json, text, headers: res.headers };
 };
 
 /** A stand-in helper link, as server/live/helper.js makes one. */
 function fakeLink() {
     // `hold`: a promise every watch waits on before it answers; `watchFails`: a watch that is never
     // answered in time, as the real link's wait gives up.
-    const l = { asked: [], sent: [], stopped: 0, events: null, windows: [{ id: '123', title: 'Untitled - Notepad', app: 'Notepad', icon: null }], alive: true, hold: null, watchFails: false };
+    // `isReady` false: questions fail until it is ready, as the real helper answers none before then.
+    const l = { asked: [], sent: [], stopped: 0, events: null, windows: [{ id: '123', title: 'Untitled - Notepad', app: 'Notepad', icon: null }], alive: true, hold: null, watchFails: false, isReady: true };
     l.link = {
         ready: Promise.resolve({ v: 1 }),
         key: 'Ctrl+Alt+Shift+P',
         alive: () => l.alive,
         request: async (t, fields) => {
+            if (!l.isReady) throw new Error('the helper is not ready');
             l.asked.push({ t, ...fields });
             if (t === 'windows') return { t: 'windows', list: l.windows };
             if (t === 'watch') {
@@ -451,6 +529,8 @@ function fakeLink() {
                 if (l.watchFails) throw new Error('the helper did not answer in time');
                 // The window closes as the watch is answered: its "gone" is heard before the start goes on.
                 if (l.goneOnWatch) { l.goneOnWatch = false; l.events({ t: 'target', state: 'gone' }); }
+                // A password field has the focus in it: the helper reports the hold before it answers.
+                if (l.heldOnWatch) { l.heldOnWatch = false; l.events({ t: 'held', on: true }); }
                 const w = l.windows.find(x => x.id === fields.id);
                 return w ? { t: 'watching', ok: true, app: w.app, title: w.title, key: 'Ctrl+Alt+Shift+P' } : { t: 'watching', ok: false, why: 'gone' };
             }
@@ -480,8 +560,22 @@ try {
     r = await call('GET', '/api/live/windows', undefined, { headers: { 'x-forwarded-for': '203.0.113.9' } });
     ok('a request relayed by a proxy does not get it, proof or not', r.status === 401 || r.status === 403, r.status);
     ok('neither reached the helper', helper.asked.length === 0, JSON.stringify(helper.asked));
-    r = await call('GET', '/api/live/windows');
+    // The helper starts on the first ask; a second ask while it starts waits for the same start.
+    let readyNow = () => { };
+    helper.isReady = false;
+    helper.link.ready = new Promise(res => { readyNow = () => { helper.isReady = true; res({ v: 1 }); }; });
+    const firstAsk = call('GET', '/api/live/windows');
+    await until(() => helper.events !== null, 2000);
+    const secondAsk = call('GET', '/api/live/windows');
+    await wait(150);
+    readyNow();
+    r = await firstAsk;
+    const r2 = await secondAsk;
     ok('the owner on this computer gets the windows and the pause key', r.status === 200 && r.json?.windows?.[0]?.app === 'Notepad' && r.json?.key === 'Ctrl+Alt+Shift+P', r.text);
+    ok('an ask that comes while the helper starts waits for the same start', r2.status === 200 && r2.json?.windows?.length === 1, r2.text);
+    const state0 = await call('GET', '/api/live');
+    ok('neither the session\'s state nor the window list is kept by a cache on the way', r.headers.get('cache-control') === 'no-store' && state0.headers.get('cache-control') === 'no-store',
+        `${r.headers.get('cache-control')} / ${state0.headers.get('cache-control')}`);
 
     const start = { helpLevel: 'stuck', window: '123', labels: { live: 'Watching' }, look: { theme: 'dark', accent: '#0369a1', dir: 'ltr' } };
     r = await call('POST', '/api/live/sessions', start, { owner: false });
@@ -538,15 +632,16 @@ try {
 
     r = await call('POST', `/api/live/sessions/${id}/frame?e=0&n=1`, jpegHeader(160, 90), { type: 'image/jpeg' });
     ok('a page cannot send pictures into a window session', r.status === 409 && r.json?.reason === 'window-mode' && routeEngine.frames.length === 0, r.text);
-    helper.events({ t: 'frame', epoch: 0, n: 1, w: 640, h: 400, jpeg: jpegHeader(640, 400).toString('base64') });
+    // First, with no picture sent yet, so the one-a-second gap cannot hide a picture taken in.
+    helper.events({ t: 'frame', epoch: 0, n: 1, w: 640, h: 400, jpeg: jpegHeader(6000, 400).toString('base64') });
+    ok('a picture whose JPEG is larger than it says is dropped', routeEngine.frames.length === 0);
+    helper.events({ t: 'frame', epoch: 0, n: 2, w: 640, h: 400, jpeg: jpegHeader(640, 400).toString('base64') });
     ok('the helper\'s picture reaches the teacher', routeEngine.frames.length === 1);
-    helper.events({ t: 'frame', epoch: 0, n: 2, w: 640, h: 400, jpeg: jpegHeader(6000, 400).toString('base64') });
-    ok('one whose JPEG is larger than it says is dropped', routeEngine.frames.length === 1);
 
     routeEngine.emit({ type: 'tool', id: 'r1', name: 'ring', args: { box: { top: 1, left: 1, bottom: 50, right: 50 } } });
     await until(() => routeEngine.answers.find(a => a.id === 'r1'), 1000);
     const marked = helper.asked.filter(a => a.t === 'mark').at(-1);
-    ok('a mark goes to the helper with the picture it is on', marked?.mark?.kind === 'ring' && marked.n === 1, JSON.stringify(marked));
+    ok('a mark goes to the helper with the picture it is on', marked?.mark?.kind === 'ring' && marked.n === 2, JSON.stringify(marked));
     ok('the teacher hears what it landed on', /Export/.test(JSON.stringify(routeEngine.answers.find(a => a.id === 'r1')?.response)));
 
     routeEngine.emit({ type: 'said', text: 'Try the menu.' });
@@ -556,11 +651,18 @@ try {
     ok('the pause key pauses the session', r.json?.session?.state === 'paused' && r.json.session.why === 'key', r.text);
     ok('and the helper hears the state', helper.sent.filter(s => s.t === 'state').at(-1)?.state === 'paused');
     helper.events({ t: 'press', what: 'resume', via: 'strip' });
+    const watchesLive = helper.asked.filter(a => a.t === 'watch').length;
+    r = await call('POST', `/api/live/sessions/${id}/window`, { window: '123' });
+    ok('another window is not put in place of one still open', r.status === 409 && r.json?.reason === 'has-window' && helper.asked.filter(a => a.t === 'watch').length === watchesLive, r.text);
     helper.events({ t: 'target', state: 'gone' });
     r = await call('GET', '/api/live');
     ok('a window closed pauses it until another is picked', r.json?.session?.state === 'paused' && r.json.session.why === 'window-gone', r.text);
     r = await call('POST', `/api/live/sessions/${id}/window`, { window: '123' }, { owner: false });
     ok('picking another window needs the owner proof too', r.status === 401 || r.status === 403, r.status);
+    helper.goneOnWatch = true;
+    r = await call('POST', `/api/live/sessions/${id}/window`, { window: '123' });
+    let still = await call('GET', '/api/live');
+    ok('a window picked that closes before its pick is answered is not taken up', r.status === 409 && r.json?.reason === 'window-gone' && still.json?.session?.window === null && still.json.session.state === 'paused', `${r.text} ${still.text}`);
     helper.windows.push({ id: '456', title: 'Untitled - Paint', app: 'Paint', icon: null });
     r = await call('POST', `/api/live/sessions/${id}/window`, { window: '456' });
     ok('the owner picks another window and the session goes on', r.status === 200 && r.json?.state === 'live' && r.json?.window?.app === 'Paint', r.text);
@@ -569,6 +671,10 @@ try {
 
     r = await call('POST', `/api/live/sessions/${id}/mute`, { on: true });
     ok('the page can mute the microphone', r.status === 200 && r.json?.muted === true, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/mute`, {});
+    const quoted = await call('POST', `/api/live/sessions/${id}/mute`, { on: 'false' });
+    still = await call('GET', '/api/live');
+    ok('a mute that says neither true nor false is refused and changes nothing', r.status === 400 && quoted.status === 400 && still.json?.session?.muted === true, `${r.status} ${quoted.status} ${still.text}`);
 
     helper.events({ t: 'exit', code: 1 });
     r = await call('GET', '/api/live');
@@ -618,6 +724,18 @@ try {
     ok('a start whose watch failed tells the helper to stop watching', r.status === 502 && r.json?.reason === 'helper' && unwatches() > stopsBefore, `${r.text} ${unwatches()}`);
     helper.watchFails = false;
 
+    // The same for a window picked to go on with: the session still waits for one.
+    r = await call('POST', '/api/live/sessions', start);
+    const id5 = r.json?.id;
+    helper.events({ t: 'target', state: 'gone' });
+    helper.watchFails = true;
+    stopsBefore = unwatches();
+    r = await call('POST', `/api/live/sessions/${id5}/window`, { window: '123' });
+    still = await call('GET', '/api/live');
+    ok('a window picked whose watch failed tells the helper to stop watching, and the session still waits for one', r.status === 502 && unwatches() > stopsBefore && still.json?.session?.window === null, `${r.text} ${unwatches()} ${still.text}`);
+    helper.watchFails = false;
+    await call('POST', `/api/live/sessions/${id5}/end`, {});
+
     // A session that ends while the helper looks for another window: the helper stops again.
     r = await call('POST', '/api/live/sessions', start);
     const id4 = r.json?.id;
@@ -639,6 +757,20 @@ try {
     r = await call('POST', '/api/live/sessions', start);
     ok('a window that closes as it is first watched leaves the session paused for another', r.status === 200 && r.json?.state === 'paused' && r.json.why === 'window-gone', r.text);
     await call('POST', `/api/live/sessions/${r.json?.id}/end`, {});
+
+    // A password field has the focus as the window is first watched: the session is held from its start.
+    helper.heldOnWatch = true;
+    r = await call('POST', '/api/live/sessions', start);
+    ok('a password field with the focus as the window is first watched holds the session from its start', r.status === 200 && r.json?.held === true, r.text);
+    await call('POST', `/api/live/sessions/${r.json?.id}/end`, {});
+
+    // A desktop app whose helper cannot be had (none in the package, and none could be built): the page
+    // is told so and offers sharing through the browser; the helper is tried again later.
+    setLiveHelperForTest(() => { throw Object.assign(new Error('no helper'), { kind: 'no-helper' }); });
+    r = await call('GET', '/api/live/windows');
+    still = await call('GET', '/api/live');
+    ok('a helper that cannot be had is said so, and the page is offered the browser instead', r.status === 409 && r.json?.reason === 'no-helper' && still.json?.helper === false, `${r.text} ${still.text}`);
+    setLiveHelperForTest((onEvent) => { helper.events = onEvent; return helper.link; });
 
     r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     const id3 = r.json?.id;
@@ -724,7 +856,8 @@ async function realHelper(exe, fixtureExe) {
     const snaps = join(scratch, 'snaps');
     mkdirSync(snaps, { recursive: true });
     const events = [], logs = [];
-    const link = connectHelper({ exe, args: ['--test-snapshots', snaps], onEvent: (e) => events.push(e), log: (s) => logs.push(s) });
+    let helperChild = null;
+    const link = connectHelper({ exe, args: ['--test-snapshots', snaps], spawn: (...a) => (helperChild = spawn(...a)), onEvent: (e) => events.push(e), log: (s) => logs.push(s) });
     const helperPid = link.pid;
     try {
         const ready = await Promise.race([link.ready, wait(10_000).then(() => null)]);
@@ -820,15 +953,19 @@ async function realHelper(exe, fixtureExe) {
         ok('the strip\'s Pause answers a screen reader\'s press', invoked === 'invoke ok', invoked);
         const pressed = await until(() => events.find(e => e.t === 'press' && e.via === 'strip'), 3000);
         ok('and the server hears it was pressed on the strip', pressed?.what === 'pause', JSON.stringify(pressed));
-        await wait(300);
-        const after = events.filter(e => e.t === 'frame').length;
+        // In the order the helper wrote them: no picture after the press, though the server has not answered.
+        const pressedAt = events.indexOf(pressed);
         await wait(1500);
-        ok('pictures stop at once, before the server answers', events.filter(e => e.t === 'frame').length === after);
+        const late = events.slice(pressedAt + 1).filter(e => e.t === 'frame').length;
+        ok('pictures stop at once: none follows the press, before the server answers', pressedAt >= 0 && late === 0, `${late} after the press`);
 
         link.send('state', { state: 'paused', epoch: 1, link: false, muted: false });
         await wait(300);
         const stripPaused = readdirSync(snaps).includes('strip.png') ? readFileSync(join(snaps, 'strip.png')) : null;
         ok('the strip shows the pause', !!stripPaused && !!stripLive && !stripPaused.equals(stripLive));
+        // Marks hide while paused: one asked for now would be answered as shown with nothing to see.
+        r = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm3', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
+        ok('a mark asked for while paused is not shown, and says why', r?.shown === false && /paused/.test(r.why ?? ''), JSON.stringify(r));
         link.send('state', { state: 'live', epoch: 1, link: true, muted: false });
         fixture('tick off');
         const whole = await until(() => events.find(e => e.t === 'frame' && e.epoch === 1), 3000);
@@ -914,7 +1051,9 @@ async function realHelper(exe, fixtureExe) {
         ok('nothing the test opened took the focus of the desktop', fg && fg[2] !== f[2] && fg[2] !== String(helperPid), fg?.join(' '));
 
         if (helperPid) {
-            const net = spawnSync('netstat', ['-ano'], { encoding: 'utf8', windowsHide: true }).stdout || '';
+            const ns = spawnSync('netstat', ['-ano'], { encoding: 'utf8', windowsHide: true });
+            const net = ns.stdout || '';
+            ok('netstat lists the endpoints', !ns.error && ns.status === 0 && /TCP/.test(net), `${ns.error?.message ?? ''} status ${ns.status}`);
             const endpoints = net.split('\n').filter(l => l.trim().split(/\s+/).at(-1) === String(helperPid));
             ok('the helper opens no network endpoint', endpoints.length === 0, endpoints.join('|'));
         }
@@ -924,11 +1063,13 @@ async function realHelper(exe, fixtureExe) {
         ok('a closed window is reported gone', !!gone);
         ok('the helper\'s log names no window and no words on it', !logs.some(l => /Live helper target|Export/.test(l)), logs.join('|'));
 
-        link.stop();
+        // As when the server goes away: its input closes, nothing else is said and nothing is killed.
+        helperChild?.stdin.end();
         const exited = await until(() => events.find(e => e.t === 'exit'), 5000);
-        ok('the helper exits when the server lets go of it', !!exited);
+        ok('the helper exits on its own, cleanly, once the server\'s side of its input closes', exited?.code === 0, JSON.stringify(exited));
     } finally {
         try { link.stop(); } catch { }
+        try { if (helperChild && helperChild.exitCode === null) helperChild.kill(); } catch { }
         try { target.kill(); } catch { }
     }
 }
