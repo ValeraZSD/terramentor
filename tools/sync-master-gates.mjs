@@ -761,8 +761,18 @@ const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcar
     check('a stability far above anything in the history stands (bounds only)', push([line({ state: 2, stability: 900, last_reviewed: at })]), [['accepted', null, null]]);
     check('counters added: a non-integer is refused', push([line({ review_count: 1 }, { add: { review_count: 0.5 } })]), [['refused', 'bad_value', null]]);
     check('counters added: an unknown counter is refused', push([line({ review_count: 1 }, { add: { stability: 1 } })]), [['refused', 'bad_value', null]]);
-    check('counters added: never below zero', (push([line({ review_count: 0 }, { add: { review_count: -5 } })]),
-    cardOn(w.master, C).review_count), 0);
+    // Each later line its own `at` and revision: the same `at` and base is the same line sent again.
+    const count = () => cardOn(w.master, C).review_count;
+    const atOf = (s) => S.isoOf(w.sim.now + s * 1000);
+    const headSeq = () => w.master.one("SELECT seq FROM sync_heads WHERE tbl = 'flashcards' AND row_key = ?", C).seq;
+    check('counters added: three reviews counted', [push([line({ review_count: 3 }, { add: { review_count: 3 }, at: atOf(1) })]), count()],
+        [[['accepted', null, null]], 3]);
+    check('counters added: taken down past zero, accepted at zero', [push([line({ review_count: 0 }, { add: { review_count: -5 }, at: atOf(2), base: headSeq() })]), count()],
+        [[['accepted', null, null]], 0]);
+    push([line({ review_count: 1 }, { add: { review_count: 1 }, at: atOf(3), base: headSeq() })]);
+    check('counters added: a later line from the same counts at a newer revision counts again', [count(),
+        push([line({ review_count: 1 }, { add: { review_count: 1 }, at: atOf(4), base: headSeq() })]), count()],
+        [1, [['merged', null, null]], 2]);
     w.close();
 }
 
@@ -889,6 +899,42 @@ const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCO
     const mid = estimateOn(d1, X).mastery_score;
     check('a claim between two answers in one push: settled', await w.settle(), true);
     check('...stepped between them on the master too', estimateOn(w.master, X).mastery_score, mid);
+    // Answers keep whole seconds: two in one second go up in the order this copy wrote them.
+    w.later();
+    d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), 1, 1, 'ff000000-0000-4000-8000-000000000008'));
+    d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), 0, 1, '01000000-0000-4000-8000-000000000009'));
+    const sameSecond = estimateOn(d1, X).mastery_score;
+    check('two answers in one second: settled', await w.settle(), true);
+    check('...folded in the order they were written', estimateOn(w.master, X).mastery_score, sameSecond);
+    w.close();
+}
+{
+    // A head start taken, then answers on top, all before the copy syncs: the
+    // answers go up first (wire order), and the head start still stands under them.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.6));
+    w.later(); answer(d1, X, 0, 1);
+    w.later(); answer(d1, X, 1, 1);
+    const own = estimateOn(d1, X);
+    check('a head start then answers, offline: settled', await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...the master keeps the head start and folds the answers on it', [m.placement_prior, m.mastery_score, m.total_attempts, w.same()],
+        [0.6, own.mastery_score, 2, [0, 0]]);
+    // Withdrawn on one copy after another copy placed it again offline: the
+    // withdrawal is later and stands, whichever arrives first.
+    const { Y } = { Y: course(d2, 'Second').X };
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', Y), 0.4));
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', Y), 0.5));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', Y), 0));
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('a head start placed again before a later withdrawal arrives after it: withdrawn everywhere',
+        [estimateOn(w.master, Y).placement_prior, estimateOn(d1, Y).mastery_score, w.same()], [null, 0, [0, 0]]);
     w.close();
 }
 const loseAnswer = async (w, d) => {
@@ -1150,7 +1196,7 @@ for (const lose of [false, true]) {
     // What a copy may not send about an estimate.
     const w = world();
     const [d1] = w.ds;
-    const { X } = course(d1);
+    const { X, Y } = course(d1);
     w.later(); answer(d1, X, 1, 1);
     await w.settle();
     const seq = w.master.one('SELECT seq FROM sync_heads WHERE row_key = ? AND tbl = ?', X, 'node_mastery').seq;
@@ -1163,6 +1209,8 @@ for (const lose of [false, true]) {
     check('...a head start out of range', pushAs(w, d1, [line('placement', { placement_prior: 2 })]), [['refused', 'bad_value', 'placement_prior']]);
     check('...a gravestone: an estimate goes with its topic', pushAs(w, d1, [{ ...line('gone', undefined) }]).map(a => a[0]), ['refused']);
     check('...an estimate named other than its topic', pushAs(w, d1, [line('new', { node_id: X, mastery_score: 0.5 }, w.sim.rng.uuid())]).map(a => a[0]), ['refused']);
+    check('...a head start keyed by one topic that names another', [pushAs(w, d1, [line('new', { node_id: X, placement_prior: 0.5 }, Y)]),
+        estimateOn(w.master, Y)?.placement_prior ?? null], [[['refused', 'bad_value', 'node_id']], null]);
     const answerLine = (score, total) => ({ t: 'mastery_evidence', k: w.sim.rng.uuid(), g: 'new', base: null, at,
         v: { node_id: X, evidence_type: 'quiz', score, total, created_at: at, metadata: null } });
     check('an answer of part of a question is refused', pushAs(w, d1, [answerLine(0.5, 5)]), [['refused', 'bad_value', 'score']]);

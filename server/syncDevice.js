@@ -200,7 +200,13 @@ function collectLines(ctx) {
             cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ?').run(l.tbl, l.row_key, l.grp);
             continue;
         }
-        if (ANSWERED.has(l.tbl) && readableTime(w.v?.created_at)) answeredAt.set(keyOf(l.tbl, l.row_key), timeMs(w.v.created_at));
+        if (ANSWERED.has(l.tbl)) {
+            answeredAt.set(keyOf(l.tbl, l.row_key), {
+                ms: readableTime(w.v?.created_at) ? timeMs(w.v.created_at) : 0,
+                // Answers keep whole seconds: two in one second go in the order this copy wrote them.
+                id: cached(db, `SELECT id FROM ${l.tbl} WHERE uuid = ?`).pluck().get(l.row_key) ?? 0,
+            });
+        }
         const lateCols = LATE_COLUMNS[l.tbl] || [];
         if (l.grp === NEW_LINE) {
             // Both parts of a split new row check the whole row before clearing its one line.
@@ -217,11 +223,13 @@ function collectLines(ctx) {
             (cols.some(c => lateCols.includes(c)) ? late : early).push(entry);
         }
     }
-    const whenOf = (e) => answeredAt.get(keyOf(e.wire.t, e.wire.k)) ?? 0;
+    const whenOf = (e) => answeredAt.get(keyOf(e.wire.t, e.wire.k))?.ms ?? 0;
+    const writtenOf = (e) => answeredAt.get(keyOf(e.wire.t, e.wire.k))?.id ?? 0;
     const order = (a, b) => pushRank(a.wire.t) - pushRank(b.wire.t)
         || (a.wire.t === 'nodes' ? depthOf(a.wire.k) - depthOf(b.wire.k) : 0)
         || (ANSWERED.has(a.wire.t) ? whenOf(a) - whenOf(b) : 0)
         || tableOrder(a.wire.t) - tableOrder(b.wire.t)
+        || (ANSWERED.has(a.wire.t) ? writtenOf(a) - writtenOf(b) : 0)
         || a.wire.k.localeCompare(b.wire.k) || a.wire.g.localeCompare(b.wire.g);
     early.sort(order);
     late.sort(order);

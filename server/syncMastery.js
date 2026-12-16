@@ -224,6 +224,13 @@ function standingClaimLift(ctx, nodeId, current) {
  * an emptied kind against the edit's time. No seed columns at all: the
  * desktop asks for the master's word. Returns whether anything changed.
  */
+/** When the topic's first answer here was given (-Infinity: none readable, so no head start goes under it). */
+function firstAnswerMs(ctx, nodeId) {
+    const first = ctx.prep(`SELECT created_at FROM mastery_evidence WHERE node_id = ? AND evidence_type != 'placement'
+        ORDER BY julianday(created_at) LIMIT 1`).pluck().get(nodeId);
+    return readableTime(first) ? timeMs(first) : -Infinity;
+}
+
 export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {}) {
     const rec = ensureRow(ctx, nodeId);
     const measured = (rec.total_attempts || 0) > 0;
@@ -237,13 +244,17 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
             // An empty kind clears only a seed older than the edit that sent it: a copy
             // that never saw a later seed taken here says nothing about it.
             if (readableTime(at) && readableTime(rec[col.at]) && timeMs(rec[col.at]) > timeMs(at)) continue;
-            Object.assign(set, { [col.prior]: null, [col.sources]: null, [col.at]: null });
+            // The withdrawal keeps its time (readers ignore it while the seed is
+            // empty), so a head start placed before it and arriving after it stays out.
+            Object.assign(set, { [col.prior]: null, [col.sources]: null, [col.at]: readableTime(at) ? at : null });
             cleared = true;
             continue;
         }
-        // applySeededPrior writes no head start onto a measured topic.
-        if (measured) continue;
-        if (rec[col.prior] != null && readableTime(rec[col.at]) && readableTime(seeds[col.at]) && timeMs(seeds[col.at]) < timeMs(rec[col.at])) continue;
+        // applySeededPrior writes no head start onto a measured topic: one
+        // placed before every answer here was there first (the copy answered on
+        // top of it; answers travel ahead of estimates), and the answers are replayed on it.
+        if (measured && !(readableTime(seeds[col.at]) && firstAnswerMs(ctx, nodeId) >= timeMs(seeds[col.at]))) continue;
+        if (readableTime(rec[col.at]) && readableTime(seeds[col.at]) && timeMs(seeds[col.at]) < timeMs(rec[col.at])) continue;
         Object.assign(set, { [col.prior]: value, [col.sources]: seeds[col.sources] ?? null, [col.at]: seeds[col.at] ?? null });
         wrote = true;
     }
@@ -256,7 +267,7 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
         const score = Math.max(seedOf(after), wrote ? standingClaimLift(ctx, nodeId, rec.mastery_score) : 0);
         const at = [SEEDS.transfer.at, SEEDS.placement.at].reduce((t, c) => laterOf(t, set[c]), after.last_updated);
         ctx.prep('UPDATE node_mastery SET mastery_score = ?, last_updated = ? WHERE node_id = ?').run(score, at, nodeId);
-    } else if (cleared) {
+    } else if (cleared || wrote) {
         // As forgetSeed: the answers since were taken on top of the seed.
         rescoreTopic(ctx, nodeId);
     }

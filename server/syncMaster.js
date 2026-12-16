@@ -517,8 +517,10 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
     if (line.add && !again) {
         let was = null;
         try { was = JSON.parse(counted?.counts ?? 'null'); } catch { /* none kept */ }
-        // From the base a line taken here had: that line's part is in already.
-        const sameBase = isPlainObject(was?.base) && Object.keys(from).every(c => was.base[c] === from[c] && Number.isSafeInteger(was.sent?.[c]));
+        // From the base a line taken here had (the same revision and counts):
+        // that line's part is in already. A later revision with the same counts is new.
+        const sameBase = isPlainObject(was?.base) && (was.rev ?? null) === (line.base ?? null)
+            && Object.keys(from).every(c => was.base[c] === from[c] && Number.isSafeInteger(was.sent?.[c]));
         for (const c of Object.keys(from)) {
             const step = sameBase ? to[c] - was.sent[c] : line.add[c];
             v[c] = Math.max(0, (Number(before[c]) || 0) + step);
@@ -538,7 +540,7 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
     if (!again) {
         ctx.prep(`INSERT INTO sync_counted (device, row_key, sent_at, counts) VALUES (?, ?, ?, ?)
             ON CONFLICT (device, row_key) DO UPDATE SET sent_at = excluded.sent_at, counts = excluded.counts`)
-            .run(device, k, line.at, Object.keys(from).length ? JSON.stringify({ base: from, sent: to }) : null);
+            .run(device, k, line.at, Object.keys(from).length ? JSON.stringify({ base: from, sent: to, rev: line.base ?? null }) : null);
     }
     const after = encodeByKey(ctx, t, k)?.v ?? null;
     const seq = headOf(ctx, t, k)?.seq ?? head?.seq ?? null;
@@ -566,6 +568,9 @@ function judgeEstimate(ctx, device, line, at, final) {
     const allowed = g === NEW_LINE ? Object.keys(line.v) : g === 'row' ? [] : groupColumns(t, g);
     const stray = Object.keys(line.v).find(c => !allowed.includes(c));
     if (stray !== undefined) return refusedAnswer(ctx, t, k, 'unknown_column', stray.slice(0, 64), `not a column of group ${g}`);
+    if (Object.hasOwn(line.v, 'node_id') && line.v.node_id !== k) {
+        return refusedAnswer(ctx, t, k, 'bad_value', 'node_id', 'a topic\'s estimate is named by its topic');
+    }
     const nodeId = ctx.prep('SELECT id FROM nodes /* with deleted */ WHERE uuid = ?').pluck().get(k);
     if (nodeId == null) {
         if (!final) return null;
