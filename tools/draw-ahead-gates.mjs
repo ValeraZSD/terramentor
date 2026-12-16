@@ -99,6 +99,11 @@ const COLLIDING = '<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg"
 const CLEARED = COLLIDING.replace('x="170" y="120"', 'x="190" y="120"');
 const WORSE = COLLIDING.replace('</svg>', '<line x1="40" y1="60" x2="320" y2="60" stroke="#111111" stroke-width="2"/><text x="100" y="66" font-size="16" font-family="sans-serif" fill="#111111">normal</text></svg>');
 let afterLayout = CLEARED;
+// `notes`: a first drawing whose caption is a note ("coiling; envelope
+// breaks"); the pass that says its words "do not teach" gets `afterWording`.
+const NOTED = '<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg"><circle cx="60" cy="100" r="4" fill="#2563eb"><animate attributeName="cx" values="60;300;60" dur="6s" repeatCount="indefinite"/></circle><text x="20" y="220" font-size="16" font-family="sans-serif" fill="#111111">coiling; envelope breaks</text></svg>';
+const WORDED = NOTED.replace('coiling; envelope breaks', 'The threads coil up');
+let afterWording = WORDED;
 let mode = 'draw';
 let holdThen = 'draw';
 let busyFor = 0;
@@ -157,7 +162,7 @@ const stub = createServer((req, res) => {
         }
         const held = mode === 'hold';
         const kindOf = held ? holdThen : mode;
-        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : kindOf === 'collide' ? (/words collide/.test(String(user)) ? afterLayout : COLLIDING) : SVG;
+        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : kindOf === 'collide' ? (/words collide/.test(String(user)) ? afterLayout : COLLIDING) : kindOf === 'notes' ? (/do not teach/.test(String(user)) ? afterWording : NOTED) : SVG;
         const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
         if (parsed.stream === true) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -1083,6 +1088,22 @@ check('a redraw that clears the collision by hiding the label is dropped', (awai
 afterLayout = CLEARED.replace('</svg>', `${'<circle cx="5" cy="5" r="1" fill="#2563eb"/>'.repeat(5100)}</svg>`);
 const HUGE = brief('a redraw too big to check');
 check('a redraw too big to check keeps the first drawing', (await authorVisual({ kind: 'animation', brief: HUGE })).spec === COLLIDING);
+
+section('8. words that do not teach go back in the same pass');
+mode = 'notes';
+afterWording = WORDED;
+drawCalls.length = 0;
+const NOTE = brief('a caption written as a note');
+const reworded = await authorVisual({ kind: 'animation', brief: NOTE });
+check('a drawing whose caption is a note is drawn once more, told which words',
+    drawCalls.length === 2 && drawCalls[1].includes('"coiling; envelope breaks" are a note'), `${drawCalls.length} calls`);
+check('…and the redraw in plain words is the one kept', reworded.spec === WORDED && getCachedVisual(visualBriefHash('animation', NOTE))?.spec === WORDED);
+afterWording = NOTED.replace('<text x="20" y="220"', '<line x1="10" y1="214" x2="350" y2="214" stroke="#111111" stroke-width="2"/><text x="20" y="220"').replace('coiling; envelope breaks', 'The threads coil up');
+const NOTE_COLLIDES = brief('a reworded caption that now touches a line');
+check('a reworded redraw that adds a collision is dropped', (await authorVisual({ kind: 'animation', brief: NOTE_COLLIDES })).spec === NOTED);
+afterWording = NOTED.replace(/<text[^>]*>[^<]*<\/text>/, '');
+const NOTE_DROPPED = brief('a redraw that deletes the noted caption');
+check('a redraw that deletes the caption instead of rewording it is dropped', (await authorVisual({ kind: 'animation', brief: NOTE_DROPPED })).spec === NOTED);
 mode = 'draw';
 drawCalls.length = 0;
 await authorVisual({ kind: 'animation', brief: brief('a drawing with nothing touching') });

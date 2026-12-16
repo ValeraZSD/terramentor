@@ -61,6 +61,15 @@ check('a steady process slows, it never holds a value', /SLOW it there/.test(bui
 check('the belt is described as tangent lines, never a rectangle', /never a rectangle/.test(built.system));
 check('a trajectory shares one path between guide and motion (mpath)', /mpath/.test(built.system));
 check('meshing gears counter-rotate, belt-linked co-rotate', /OPPOSITE directions/.test(built.system) && /SAME direction/.test(built.system));
+// The same eighteen drawings: parts named by letter codes, unnamed boxes, and
+// captions written as notes, under rules that asked for "a word or two each".
+check('the specialist names every part in full words, never a letter code',
+    /NAME EVERY PART/.test(built.system) && /never a letter code/.test(built.system) && !/a word or two each/.test(built.system));
+check('the specialist writes captions as plain sentences',
+    /PLAIN SENTENCES/.test(built.system) && /no semicolons/.test(built.system));
+check('a structure that does not move is built up part by part with its names',
+    /BUILD IT UP/.test(built.system));
+check('the lesson writer names each drawn part in the brief', /Draw line names every part/.test(ai.buildVisualsGuide({ p5: true, widget: true, off: [] })));
 check('a plain build asks for the drawing without any error framing', /Build the animation now/.test(built.user) && !/FAILED/.test(built.user));
 
 section('a reader\'s note reaches the drawer with the previous drawing');
@@ -579,6 +588,55 @@ check('…but one that shows for part of it is',
     drawingCensus(plain(`${label(20, 40, 'one')}${label(20, 80, 'two', ' opacity="0"').replace('</text>', '<animate attributeName="opacity" values="0;1;0" dur="4s" repeatCount="indefinite"/></text>')}`)).words === 2);
 started = Date.now();
 check('counting a deeply nested drawing stays fast', drawingCensus(plain(`${'<g>'.repeat(4000)}${'<rect width="1" height="1"/>'.repeat(900)}${'</g>'.repeat(4000)}`)).shapes === 900 && Date.now() - started < 1000, `${Date.now() - started} ms`);
+
+/* ── server: words that do not teach (svgLayout.js wordingProblems) ──────── */
+
+// Drawings sampled from eighteen lesson briefs (Dec 2026) named their parts
+// with letter codes no key explained ("H", "P", "T" for the three lines of a
+// legion), wrote captions as notes ("coiling; envelope breaks", "warm air =
+// rises") and left the rooms of a floor plan as unnamed coloured boxes. None of it throws or collides, so the layout pass passed it.
+section('a caption written as a note is found, a sentence or a formula is not');
+const { wordingProblems } = await import('../server/svgLayout.js');
+const noteIn = (text) => wordingProblems(plain(label(20, 200, text))).filter(p => p.kind === 'note');
+check('a semicolon joining two notes is reported', noteIn('coiling; envelope breaks').length === 1, JSON.stringify(noteIn('coiling; envelope breaks')));
+check('an equals sign between words is reported', noteIn('warm air = rises').length === 1);
+check('an arrow between words is reported', noteIn('heat → expands').length === 1);
+check('an ampersand and "w/" are reported', noteIn('pairs &amp; twins').length === 1 && noteIn('room w/ window').length === 1);
+check('a plain sentence is not', noteIn('The threads coil into chromosomes').length === 0);
+check('a quantity with its symbol is not', noteIn('θ₁ = 30°').length === 0 && noteIn('target = 25').length === 0 && noteIn('v = 3 m/s').length === 0);
+check('a reaction arrow between formulas is not', noteIn('2H₂O → O₂ + 4H⁺').length === 0);
+
+section('a letter code the picture never explains is found');
+const codes = (...texts) => wordingProblems(plain(texts.map((t, i) => label(20 + 40 * i, 120, t)).join(''))).filter(p => p.kind === 'code');
+const legion = codes('H', 'H', 'H', 'P', 'P', 'T', 'T');
+check('a code written on several blocks with no key is reported once per code',
+    legion.length === 3 && legion.map(p => p.label).sort().join('') === 'HPT', JSON.stringify(legion));
+check('…not when a key on the picture spells it out',
+    wordingProblems(plain(`${label(20, 120, 'H')}${label(60, 120, 'H')}${label(20, 200, 'H = hastati, the youngest')}`)).filter(p => p.kind === 'code').length === 0);
+check('a caption listing the codes is not a key, nor a word that starts with one',
+    wordingProblems(plain(`${label(20, 120, 'T')}${label(60, 120, 'T')}${label(20, 200, 'Three lines: H, P, T')}`)).filter(p => p.kind === 'code').length === 1);
+check('a code written once (a point P, the vanishing point) is left alone', codes('P', 'VP').length === 0);
+check('atoms in a molecule are symbols, not codes', codes('H', 'H', 'H', 'C', 'Br', 'O').length === 0);
+
+section('a solid shape nothing names is found');
+const box = (x, y, w, h, fill = '#2563eb', extra = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${extra}/>`;
+const unnamed = (body) => wordingProblems(plain(body)).filter(p => p.kind === 'unnamed');
+const plan = unnamed(`${box(60, 80, 24, 52)}${box(276, 80, 24, 52)}${box(150, 60, 60, 24, '#dc2626')}${label(130, 220, 'central axis')}`);
+check('two unnamed blue rooms are one problem, the red room another',
+    plan.length === 2 && /2 shapes/.test(plan.map(p => p.message).join(' ')), JSON.stringify(plan));
+check('a shape with its name beside it is named',
+    unnamed(`${box(150, 60, 60, 24, '#dc2626')}${label(150, 104, 'Main room')}`).length === 0);
+check('one of a matching pair named names both',
+    unnamed(`${box(60, 80, 24, 52)}${box(276, 80, 24, 52)}${label(40, 150, 'side room')}`).length === 0);
+check('a box holding its own words is named', unnamed(`${box(40, 80, 40, 30, '#94a3b8')}${label(50, 100, '25')}`).length === 0);
+check('dots, tints and the backdrop are not shapes to name',
+    unnamed(`${box(0, 0, 360, 240, '#2563eb', ' fill-opacity="0.18"')}${box(0, 0, 360, 240, '#111111')}<circle cx="100" cy="100" r="4" fill="#111111"/>${box(40, 40, 80, 60, '#2563eb', ' fill-opacity="0.2"')}`).length === 0);
+const popIn = '<animateTransform attributeName="transform" type="scale" values="0.2;0.2;1;1;0.2" keyTimes="0;0.02;0.07;0.95;1" dur="12s" repeatCount="indefinite"/>';
+check('a shape that pops in and then holds is read where it rests',
+    unnamed(`<g transform="translate(100 155)"><g>${popIn}${box(-14, -32, 28, 64)}</g></g>`).length === 1);
+check('a shape that moves is left to the clock',
+    unnamed(`<g>${box(60, 80, 24, 52)}<animateTransform attributeName="transform" type="translate" values="0 0;100 0" dur="4s" repeatCount="indefinite"/></g>`).length === 0);
+check('a drawing it cannot read is not judged', wordingProblems('<svg') === null || wordingProblems('<svg')?.length === 0);
 
 // ai.js opened the scratch database at import; Windows refuses to delete an
 // open file, so close it first and treat a leftover temp dir as cosmetic.

@@ -12,7 +12,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
-import { drawingCensus, layoutError, layoutProblems } from './svgLayout.js';
+import { drawingCensus, layoutError, layoutProblems, wordingError, wordingProblems } from './svgLayout.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 import { expandDetailsTags } from '../src/utils/details.ts';
 import { expandTimelineTags } from '../src/utils/timeline.ts';
@@ -184,15 +184,22 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         // a cancelled caller finds in the cache.
         // A drawing the check could not judge (null) is never sent back, and a
         // redraw it could not judge is not shown to be better, so it is not kept.
+        // Words that do not teach (letter codes, notes for captions, unnamed
+        // shapes) go back in the same pass: the redraw is kept when it has
+        // fewer problems of both kinds together and no more collisions.
         const problems = kind === 'animation' ? (layoutProblems(spec) ?? []) : [];
-        if (problems.length) {
+        const wording = kind === 'animation' ? (wordingProblems(spec) ?? []) : [];
+        if (problems.length || wording.length) {
             drawnBefore += raw.length;
             try {
-                const redrawn = await draw({ readerNote: layoutError(problems), previousSpec: spec, theme });
+                const note = [problems.length ? layoutError(problems) : '', wording.length ? wordingError(wording) : ''].filter(Boolean).join('\n\n');
+                const redrawn = await draw({ readerNote: note, previousSpec: spec, theme });
                 const left = redrawn === null ? null : layoutProblems(redrawn);
+                const leftWording = redrawn === null ? null : wordingProblems(redrawn);
                 const before = drawingCensus(spec);
-                const after = left === null ? null : drawingCensus(redrawn);
-                if (before && after && left.length < problems.length
+                const after = left === null || leftWording === null ? null : drawingCensus(redrawn);
+                if (before && after && left.length <= problems.length
+                    && left.length + leftWording.length < problems.length + wording.length
                     && after.words >= before.words && after.shapes >= Math.ceil(before.shapes * 0.8)) {
                     save(redrawn);
                     spec = redrawn;

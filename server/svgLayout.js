@@ -981,9 +981,173 @@ function lineCount(node) {
     return lines + (cur.trim() ? 1 : 0);
 }
 
+// ---- words that do not teach -------------------------------------------------
+//
+// A drawing can be laid out cleanly and still teach nothing a learner can say
+// back: parts marked with letter codes the picture never spells out, captions
+// written as notes, the main shapes left without a name. Read from eighteen
+// sampled lesson drawings (Dec 2026): "H", "P" and "T" for the three lines of
+// a legion, "coiling; envelope breaks", "warm air = rises",
+// and a building plan of unnamed coloured boxes. Like the layout check, every
+// estimate leans towards NOT reporting.
+
+/** A word a learner reads as a word: three letters or more, lower case. */
+const WORD = /\p{Ll}{3,}/u;
+/** One or two characters standing alone as a label: "H", "VP", "K1". */
+const CODE = /^\p{Lu}[\p{Lu}0-9]?$/u;
+const ELEMENT_SYMBOLS = new Set('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Ti Cr Mn Fe Co Ni Cu Zn Br Ag Sn I Pt Au Hg Pb U'.split(' '));
+/** A solid shape smaller than this (a dot, a marker) needs no name of its own. */
+const NAMED_AREA = 150;
+/** A word this close to a shape's box names it. */
+const NAME_REACH = 12;
+
+const visibleTexts = (svg, rules, times, shown) => flat(svg)
+    .filter(n => n.name === 'text' && !ancestorHidden(n))
+    .filter(n => opacityOver(n, rules, times, 'fill', shown).some(o => o > VISIBLE))
+    .map(n => ({ node: n, text: textOf(n) }))
+    .filter(t => t.text);
+
+function ancestorHidden(node) {
+    for (let n = node.parent; n && n.name !== '#root'; n = n.parent) if (HIDDEN_CONTAINERS.has(n.name)) return true;
+    return false;
+}
+
+/** Why a line of words reads as a note, or '' when it reads as words. */
+function noteMark(text) {
+    if (/;/.test(text)) return 'a semicolon joins two notes';
+    if (/&|\bw\/o?(?=\s|$)/i.test(text)) return '"&" or "w/" stands for a word';
+    // Between two words, not between a symbol and its value or two formulas.
+    for (const [mark, name] of [[/\s*(?:→|->|⇒|⟶)\s*/, 'an arrow'], [/\s=\s/, 'an equals sign']]) {
+        const parts = text.split(mark);
+        if (parts.length > 1 && parts.every(p => WORD.test(p))) return `${name} stands between words`;
+    }
+    return '';
+}
+
+/**
+ * Where a shape RESTS: its static matrix, or, for a shape that pops or slides
+ * in and then holds (a building appearing on a plan), the matrix it keeps for
+ * at least half the loop. A shape that keeps moving is left to the clock.
+ */
+function restingMatrix(node, rules, times, memo) {
+    const m = staticMatrix(node, rules);
+    if (m) return m;
+    const series = motionOf(node, rules, times, memo);
+    if (!series) return null;
+    const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.01);
+    for (const cand of series) if (series.filter(x => same(x, cand)).length >= times.length / 2) return cand;
+    return null;
+}
+
+function shapeBox(node, rules, times, memo) {
+    const m = restingMatrix(node, rules, times, memo);
+    if (!m || Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6) return null;
+    const a = node.attrs;
+    let p, q;
+    if (node.name === 'rect') {
+        p = apply(m, num(a.x, 0), num(a.y, 0));
+        q = apply(m, num(a.x, 0) + num(a.width, 0), num(a.y, 0) + num(a.height, 0));
+    } else if (node.name === 'circle' || node.name === 'ellipse') {
+        const rx = num(node.name === 'circle' ? a.r : a.rx, 0), ry = num(node.name === 'circle' ? a.r : a.ry, 0);
+        p = apply(m, num(a.cx, 0) - rx, num(a.cy, 0) - ry);
+        q = apply(m, num(a.cx, 0) + rx, num(a.cy, 0) + ry);
+    } else {
+        const b = boundsOf(placed(localParts(node, a), m));
+        return b;
+    }
+    if (!finite(p) || !finite(q)) return null;
+    return [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])];
+}
+
+const gap = (a, b) => Math.max(0, a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3]);
+
+function wordingIn(source) {
+    const svg = parse(String(source || ''));
+    if (!svg || flat(svg).length > MAX_NODES) return null;
+    const rules = classRules(svg);
+    const loop = loopSeconds(svg);
+    const times = Array.from({ length: SAMPLES }, (_, i) => (i * loop) / SAMPLES);
+    const shown = new Map();
+    const texts = visibleTexts(svg, rules, times, shown);
+    const problems = [];
+
+    for (const t of texts) {
+        const why = noteMark(t.text);
+        if (why) problems.push({ kind: 'note', label: t.text, message: `The words "${t.text}" are a note, not a sentence a learner can read aloud: ${why}. Write them as a short plain sentence in full words.` });
+    }
+
+    // A code on two or more labels marks a kind of thing; it teaches only
+    // when some label spells it out ("H = hastati", "H: hastati"). Labels
+    // that are all element symbols are a molecule, where letters ARE names.
+    const codeTexts = texts.filter(t => CODE.test(t.text));
+    if (!codeTexts.every(t => ELEMENT_SYMBOLS.has(t.text))) {
+        const counts = new Map();
+        for (const t of codeTexts) counts.set(t.text, (counts.get(t.text) || 0) + 1);
+        for (const [code, n] of counts) {
+            if (n < 2) continue;
+            const key = new RegExp(`(^|[^\\p{L}])${code}(?:\\s*[=:–—-]\\s*|\\s+(?:is |for |stands for )?)\\p{L}{3,}`, 'u');
+            if (texts.some(t => t.text !== code && key.test(t.text))) continue;
+            problems.push({ kind: 'code', label: code, message: `"${code}" is written on ${n} parts but nothing on the picture says what it stands for. Write the part's own name in full words instead of the letter (or name it once in a key beside the drawing).` });
+        }
+    }
+
+    // A solid shape the learner must tell apart is named when words sit on
+    // or beside it, or when a shape of the same size and colour is named (a
+    // row of boxes, a mirrored pair, named once).
+    const [fw, fh] = frameSize(svg);
+    const frameArea = fw > 0 && fh > 0 ? fw * fh : 360 * 240;
+    const textBoxes = labelsOf(svg, rules).filter(l => texts.some(t => t.node === l.node)).map(l => l.box);
+    const groups = new Map();
+    const motionMemo = new WeakMap();
+    for (const node of flat(svg)) {
+        if (!/^(rect|circle|ellipse|polygon)$/.test(node.name) || ancestorHidden(node)) continue;
+        const fill = String(inherited(node, rules, 'fill') ?? '#000').trim().toLowerCase();
+        if (fill === 'none' || fill === 'transparent' || /^url\(/.test(fill)) continue;
+        // A tint is a region, not a thing; a ghost never shown solid is not one either.
+        if (num(inherited(node, rules, 'fill-opacity'), 1) < 0.5) continue;
+        if (!opacityOver(node, rules, times, 'fill', shown).some(o => o >= 0.5)) continue;
+        const b = shapeBox(node, rules, times, motionMemo);
+        if (!b) continue;
+        const [w, h] = [b[2] - b[0], b[3] - b[1]];
+        if (w * h < NAMED_AREA || w * h > frameArea / 5 || Math.min(w, h) < 6) continue;
+        const kind = `${node.name} ${r(w)}x${r(h)} ${fill}`;
+        if (!groups.has(kind)) groups.set(kind, { node, fill, w, h, boxes: [] });
+        groups.get(kind).boxes.push(b);
+    }
+    for (const g of groups.values()) {
+        if (g.boxes.some(b => textBoxes.some(t => gap(b, t) <= NAME_REACH))) continue;
+        const [b, n] = [g.boxes[0], g.boxes.length];
+        const what = `${g.fill} ${g.node.name} about ${r(g.w)} by ${r(g.h)}`;
+        problems.push({
+            kind: 'unnamed', label: '',
+            message: n > 1
+                ? `${n} shapes (each a ${what}, the first at x ${r(b[0])}, y ${r(b[1])}) have no name on the picture. Write the lesson's name for them beside one of them, in full words.`
+                : `A ${what} at x ${r(b[0])}, y ${r(b[1])} has no name on the picture. Write the lesson's name for it beside it, in full words.`,
+        });
+    }
+    return problems;
+}
+
+/**
+ * Words on a drawing that do not teach: captions written as notes (`note`),
+ * letter codes the picture never spells out (`code`), solid shapes with no
+ * name (`unnamed`). Each has a `message` for the fix pass; null when the
+ * drawing cannot be read.
+ */
+export function wordingProblems(source) {
+    try { return wordingIn(source); } catch { return null; }
+}
+
 /** The fix-pass error for a list of problems (at most `max` of them named). */
 export function layoutError(problems, max = 6) {
     const named = problems.slice(0, max).map(p => `- ${p.message}`);
     const rest = problems.length > max ? `\n- and ${problems.length - max} more like these.` : '';
     return `The drawing works, but words collide with lines or with each other, so a reader cannot read them:\n${named.join('\n')}${rest}\nMove each label so it sits beside what it names with at least 4 units of clear space from every line, arrow, arc and other label (shorten or end a guide line before a label or caption rather than running it through). Keep everything else in the drawing exactly as it is.`;
+}
+
+/** The fix-pass error for wordingProblems (at most `max` of them named). */
+export function wordingError(problems, max = 6) {
+    const named = problems.slice(0, max).map(p => `- ${p.message}`);
+    const rest = problems.length > max ? `\n- and ${problems.length - max} more like these.` : '';
+    return `The drawing works, but some of its words do not teach, so a learner watching it cannot say what it showed:\n${named.join('\n')}${rest}\nUse the names and terms the scene brief gives. Keep every shape, motion and timing as it is, and keep each new word at least 4 units clear of every line and other label (make the frame taller if it needs the room).`;
 }
