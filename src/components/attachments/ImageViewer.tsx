@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
@@ -37,19 +37,43 @@ import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } fr
  * keyboard its arrow keys, in the reading direction. ✕, Escape, Back or a tap
  * beside the picture closes it. One picture alone has no count, strip or
  * arrows.
+ *
+ * The same view opens a lesson's photos (`TopicPhoto.tsx`): a photo has no
+ * file to download (its original is on the archive's page), and its credit
+ * is the footer under it, the one place the app writes it.
  */
-export default function ImageViewer({ items, index, box, label, onClose }: {
+export interface ViewerPicture {
+    key: string | number;
+    src: string;
+    /** The title along the top: a file's name, a photo's example. */
+    name: string;
+    width?: number | null;
+    height?: number | null;
+    /** Offered for download under this file name; none, no download. */
+    download?: string;
+    /** Drawn under the picture while it is the one shown (a photo's credit). */
+    footer?: ReactNode;
+}
+
+/** A message's pictures, as the viewer shows them. */
+export const attachmentPictures = (items: ChatAttachment[]): ViewerPicture[] => items.map(a => ({
+    key: a.id, src: api.attachmentFileUrl(a.id), name: a.name, width: a.width, height: a.height, download: a.name,
+}));
+
+export default function ImageViewer({ items, index, box, label, albumLabel, onClose }: {
     /** The album: every picture of the message, in the order they were sent. */
-    items: ChatAttachment[];
+    items: ViewerPicture[];
     /** Which picture is open; null while the viewer is closed. */
     index: number | null;
     /** The part an answer marked, on the picture opened (`index`). */
     box?: ImageBox | null;
     label?: string | null;
+    /** What the strip of an album is called to a screen reader. */
+    albumLabel?: string;
     onClose: () => void;
 }) {
     if (index == null || !items[index]) return null;
-    return <Viewer items={items} start={index} box={box} label={label} onClose={onClose} />;
+    return <Viewer items={items} start={index} box={box} label={label} albumLabel={albumLabel} onClose={onClose} />;
 }
 
 /** A finger on the stage: where it went down, when, and whether the album follows it yet. */
@@ -58,11 +82,12 @@ interface Press { id: number; x: number; y: number; t: number; moved: number; fo
 /** How far a finger may move before it counts as a swipe, not a tap (CSS px). */
 const SWIPE_START_PX = 8;
 
-function Viewer({ items, start, box, label, onClose }: {
-    items: ChatAttachment[];
+function Viewer({ items, start, box, label, albumLabel, onClose }: {
+    items: ViewerPicture[];
     start: number;
     box?: ImageBox | null;
     label?: string | null;
+    albumLabel?: string;
     onClose: () => void;
 }) {
     const { t } = useTranslation();
@@ -242,10 +267,23 @@ function Viewer({ items, start, box, label, onClose }: {
         if (e.target === e.currentTarget) onPointerCancel(e);
     };
 
+    // The footer's height comes off the picture's, whatever it wraps to.
+    const footerRef = useRef<HTMLDivElement>(null);
+    const [footerHeight, setFooterHeight] = useState(0);
+    useLayoutEffect(() => {
+        const el = footerRef.current;
+        if (!el) { setFooterHeight(0); return; }
+        const measure = () => setFooterHeight(el.offsetHeight);
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [at]);
+
     const offset = (rtl ? 1 : -1) * at * 100;
     // The pictures either side of the one shown are ready for a swipe; the rest wait.
     const near = (i: number) => Math.abs(i - at) <= 1;
-    const maxHeight = `calc(100dvh - ${many ? '8.75rem' : '4.75rem'} - var(--safe-top) - var(--safe-bottom))`;
+    const maxHeight = `calc(100dvh - ${many ? '8.75rem' : '4.75rem'} - ${footerHeight}px - var(--safe-top) - var(--safe-bottom))`;
     // A portal's events still bubble through the React tree, into the chat
     // panel's file drop; a file dragged over the viewer is not one for it.
     const noDrop = (e: React.DragEvent) => {
@@ -253,7 +291,10 @@ function Viewer({ items, start, box, label, onClose }: {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'none';
     };
-    const url = api.attachmentFileUrl(current.id);
+    // Nor is a press in it one for the screen the viewer was opened from: a
+    // flash card turns on a press anywhere on it, and a portal's click
+    // bubbles there as if it landed on the card.
+    const keepPress = (e: React.SyntheticEvent) => e.stopPropagation();
     return (
         <>
             <span ref={anchor} className="hidden" aria-hidden="true" />
@@ -282,6 +323,8 @@ function Viewer({ items, start, box, label, onClose }: {
                     onDragOver={noDrop}
                     onDragLeave={noDrop}
                     onDrop={noDrop}
+                    onClick={keepPress}
+                    onPointerDown={keepPress}
                 >
                     <div className="flex shrink-0 items-center gap-2 ps-4 pe-2 py-2 text-white" {...backdrop}>
                         {/* For an album, read out whole as it changes: "2 of 3", then the picture's name. */}
@@ -295,12 +338,14 @@ function Viewer({ items, start, box, label, onClose }: {
                                 {current.name}
                             </h2>
                         </div>
-                        <IconLink
-                            href={url}
-                            download={current.name}
-                            label={t("Download")}
-                            icon={<Download className="w-5 h-5" aria-hidden="true" />}
-                        />
+                        {current.download && (
+                            <IconLink
+                                href={current.src}
+                                download={current.download}
+                                label={t("Download")}
+                                icon={<Download className="w-5 h-5" aria-hidden="true" />}
+                            />
+                        )}
                         <IconButton
                             label={t("Close")}
                             icon={<X className="w-5 h-5" aria-hidden="true" />}
@@ -330,14 +375,14 @@ function Viewer({ items, start, box, label, onClose }: {
                         >
                             {items.map((a, i) => (
                                 <div
-                                    key={a.id}
+                                    key={a.key}
                                     className="flex h-full w-full shrink-0 items-center justify-center px-[calc(1rem+var(--side))] pb-4"
                                     aria-hidden={i === at ? undefined : true}
                                     {...backdrop}
                                 >
                                     {near(i) && (
                                         <MarkedImage
-                                            src={api.attachmentFileUrl(a.id)}
+                                            src={a.src}
                                             alt={a.name}
                                             width={a.width}
                                             height={a.height}
@@ -371,6 +416,13 @@ function Viewer({ items, start, box, label, onClose }: {
                         )}
                     </div>
 
+                    {current.footer && (
+                        // Beside its words is backdrop, as anywhere beside the picture.
+                        <div ref={footerRef} data-viewer-footer className="shrink-0 px-4 pb-3 text-center text-sm leading-6 text-white/80" {...backdrop}>
+                            {current.footer}
+                        </div>
+                    )}
+
                     {many && (
                         // Scrolls sideways, the lit thumbnail in the middle: half
                         // the strip's width of room at each end lets the first and
@@ -383,10 +435,10 @@ function Viewer({ items, start, box, label, onClose }: {
                             onScroll={onStripScroll}
                             {...stripHand}
                         >
-                            <div className="flex w-max gap-1.5 px-[50%]" role="group" aria-label={t("Photos in this message")}>
+                            <div className="flex w-max gap-1.5 px-[50%]" role="group" aria-label={albumLabel ?? t("Photos in this message")}>
                                 {items.map((a, i) => (
                                     <button
-                                        key={a.id}
+                                        key={a.key}
                                         type="button"
                                         data-album-thumb
                                         aria-label={a.name}
@@ -405,7 +457,7 @@ function Viewer({ items, start, box, label, onClose }: {
                                         )}
                                     >
                                         <img
-                                            src={api.attachmentFileUrl(a.id)}
+                                            src={a.src}
                                             alt=""
                                             loading="lazy"
                                             // Its size before it loads, so the strip is as wide as it

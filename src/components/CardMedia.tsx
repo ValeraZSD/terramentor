@@ -8,7 +8,7 @@ import { api } from '../api';
 import { storedInfo as keptInfo, forgetStoredInfo } from '../utils/mediaDescriptions';
 import type { MediaInfo } from '../types';
 import { imageAltText, needsStoredDescription } from './cardImageAlt';
-import { PhotoCredit, type PhotoCreditFields } from './TopicPhoto';
+import { PhotoOpener, creditedPicture, type PhotoCreditFields } from './TopicPhoto';
 import { FOCUS_RING } from './ui/vocabulary';
 import { fitPictureHeight } from '../utils/fitPicture';
 
@@ -48,7 +48,7 @@ export interface CardMediaRef {
     at?: string;
     /** The picture IS the question (a photo card's front): nothing may describe it by its answer. */
     prompt?: boolean;
-    /** A topic photo's credit (server/photoCards.js), drawn under it on the side that names it. */
+    /** A topic photo's credit (server/photoCards.js): on the side that names it, the photo opens full screen with it. */
     credit?: PhotoCreditFields;
     /** The words the clip says (its card's speech mark), when the course named them. */
     say?: string;
@@ -515,14 +515,13 @@ function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review'
         />
     );
     if (!item.credit || size === 'preview') return img;
-    // The credit's links keep their presses to themselves (PhotoCredit), so
-    // opening the archive's page does not turn the card.
+    // A topic photo on the side that names it opens full screen, its credit
+    // there (TopicPhoto.tsx). The press is the button's own, so it does not
+    // turn the card (useTapGuard), and nor does a press in the viewer.
+    const name = item.alt?.trim() || info?.description?.trim() || alt;
     return (
-        <div className="flex max-w-full flex-col items-center gap-1">
+        <PhotoOpener picture={creditedPicture({ hash: item.hash, ...item.credit }, name)} className="rounded-xl">
             {img}
-            <div className="text-center">
-                <PhotoCredit photo={item.credit} />
-            </div>
-        </div>
+        </PhotoOpener>
     );
 }
