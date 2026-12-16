@@ -6,6 +6,7 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { hasPageBehind } from '../../utils/appBack';
 import MarksLayer from './MarksLayer';
 import { useLiveTeacher, type LiveLine, type LiveProblem } from './useLiveTeacher';
 import type { LiveHelpLevel, LiveMark, LiveState } from './liveTypes';
@@ -117,10 +118,15 @@ function StartPanel({ live }: { live: Live }) {
                 )}
             </>
         );
+        // Two ways on, at most: Done leaves for where the learner came from (Today when this tab
+        // opened here), as the header's arrow does. A refused key puts the way to Settings in its
+        // place, which leaves the page too.
         actions = (
             <>
-                {s.error === 'key' && <Button variant="neutral" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#ai')}>{t("Check the key in Settings")}</Button>}
-                <Button variant="primary" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={live.again}>{t("Start another")}</Button>
+                {s.error === 'key'
+                    ? <Button variant="neutral" onClick={() => navigate('/settings#ai')}>{t("Check the key in Settings")}</Button>
+                    : <Button variant="quiet" onClick={() => (hasPageBehind() ? navigate(-1) : navigate('/'))}>{t("Done")}</Button>}
+                <Button variant="primary" onClick={live.again}>{t("Start another")}</Button>
             </>
         );
     } else {
