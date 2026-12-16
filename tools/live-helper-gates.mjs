@@ -52,7 +52,7 @@
 //      closed window is reported, it opens no network endpoint, and it exits
 //      when the server goes.
 
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -386,6 +386,25 @@ section('3. the session in window mode');
     s.press('stop', 'strip');
     ok('End on the strip ends it', s.state().state === 'ended' && s.state().why === 'strip');
 }
+{
+    // The window closed while the session connected: paused for another once live, never live on nothing.
+    const f = fakeEngine();
+    /** @type {() => void} */
+    let connect = () => { };
+    const slow = (onEvent) => {
+        const e = f.factory(onEvent);
+        const start = e.start;
+        e.start = (cfg) => new Promise(r => { connect = () => r(start(cfg)); });
+        return e;
+    };
+    const s = createLiveSession({ startEngine: slow, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), surface: fakeSurface().surface, window: { app: 'Notepad', title: 'Untitled - Notepad' } });
+    const starting = s.start();
+    s.windowGone();
+    connect();
+    await starting;
+    ok('a window closed while it connects leaves it paused for another, not live on nothing', s.state().state === 'paused' && s.state().why === 'window-gone' && f.paused === 1, JSON.stringify(s.state()));
+    s.end('learner');
+}
 
 // ---------------------------------------------------------------------------
 section('4. the routes: only on this computer, with the owner proof');
@@ -417,7 +436,7 @@ const call = async (method, path, body, { owner = true, headers = {}, type = 'ap
 
 /** A stand-in helper link, as server/live/helper.js makes one. */
 function fakeLink() {
-    const l = { asked: [], sent: [], stopped: 0, events: null, windows: [{ id: '123', title: 'Untitled - Notepad', app: 'Notepad', icon: null }], alive: true };
+    const l = { asked: [], sent: [], stopped: 0, events: null, windows: [{ id: '123', title: 'Untitled - Notepad', app: 'Notepad', icon: null }], alive: true, watchMs: 0 };
     l.link = {
         ready: Promise.resolve({ v: 1 }),
         key: 'Ctrl+Alt+Shift+P',
@@ -426,6 +445,7 @@ function fakeLink() {
             l.asked.push({ t, ...fields });
             if (t === 'windows') return { t: 'windows', list: l.windows };
             if (t === 'watch') {
+                if (l.watchMs) await wait(l.watchMs);
                 const w = l.windows.find(x => x.id === fields.id);
                 return w ? { t: 'watching', ok: true, app: w.app, title: w.title, key: 'Ctrl+Alt+Shift+P' } : { t: 'watching', ok: false, why: 'gone' };
             }
@@ -475,6 +495,25 @@ try {
     const watch = helper.asked.filter(a => a.t === 'watch').at(-1);
     ok('the helper watches the window with the page\'s words and look', watch?.id === '123' && watch.labels?.live === 'Watching' && watch.labels?.end === P.STRIP_LABELS.end && watch.look?.theme === 'dark' && watch.epoch === 0, JSON.stringify(watch));
 
+    // Another device that may use the server (here one opened to the network on purpose) is not this
+    // computer: it hears that a window session runs, and nothing of the window, and cannot drive it.
+    process.env.AUTH_ALLOW_OPEN_REMOTE = '1';
+    const away = { headers: { 'x-forwarded-for': '203.0.113.9' } };
+    r = await call('GET', '/api/live', undefined, away);
+    ok('another device is told a window session runs, not the window or the notes', r.status === 200 && r.json?.session?.id === id && r.json.session.window === null && r.json.session.notes?.length === 0, r.text);
+    const fromAway = [];
+    for (const [path, body, type] of [['resume', {}], ['pause', {}], ['mute', { on: true }], ['help', { level: 'coach' }], ['audio?e=0', Buffer.alloc(320), 'application/octet-stream'], ['window', { window: '123' }]]) {
+        const a = await call('POST', `/api/live/sessions/${id}/${path}`, body, { ...away, ...(type ? { type } : {}) });
+        fromAway.push(`${path} ${a.status} ${a.json?.reason ?? ''}`);
+    }
+    ok('nor resume, pause, mute, change the help, send sound or pick a window', fromAway.every(x => / 403 not-local$/.test(x)), fromAway.join(' | '));
+    const stream = await fetch(`http://127.0.0.1:${port}/api/live/sessions/${id}/events`, { headers: { ...away.headers, 'x-terramentor-proof': proof() }, signal: AbortSignal.timeout(3000) }).catch(() => null);
+    ok('nor hear what is said and seen', stream?.status === 403, stream?.status);
+    try { await stream?.body?.cancel(); } catch { }
+    r = await call('GET', '/api/live');
+    ok('the session went on as it was', r.json?.session?.state === 'live' && r.json.session.muted === false && r.json.session.helpLevel === 'stuck', r.text);
+    delete process.env.AUTH_ALLOW_OPEN_REMOTE;
+
     r = await call('POST', `/api/live/sessions/${id}/frame?e=0&n=1`, jpegHeader(160, 90), { type: 'image/jpeg' });
     ok('a page cannot send pictures into a window session', r.status === 409 && r.json?.reason === 'window-mode' && routeEngine.frames.length === 0, r.text);
     helper.events({ t: 'frame', epoch: 0, n: 1, w: 640, h: 400, jpeg: jpegHeader(640, 400).toString('base64') });
@@ -513,11 +552,32 @@ try {
     r = await call('GET', '/api/live');
     ok('a helper that goes ends the session', r.json?.session === null || r.json?.session?.state === 'ended', r.text);
 
+    // A helper let go of (it did not start in time, or sat idle) may still be exiting while a newer
+    // one runs a session: its news is not the newer one's.
+    const firstHelper = helper.events;
     helper = fakeLink();
     r = await call('POST', '/api/live/sessions', start);
     const id2 = r.json?.id;
+    const framesBefore = routeEngine.frames.length;
+    firstHelper({ t: 'frame', epoch: 0, n: 9, w: 640, h: 400, jpeg: jpegHeader(640, 400).toString('base64') });
+    firstHelper({ t: 'exit', code: 0 });
+    r = await call('GET', '/api/live');
+    ok('an older helper\'s exit and pictures do not reach the session a newer one runs', r.json?.session?.id === id2 && r.json.session.state === 'live' && routeEngine.frames.length === framesBefore, r.text);
     r = await call('POST', `/api/live/sessions/${id2}/end`, {});
     ok('the session\'s end takes the strip and the marks away', helper.sent.some(s => s.t === 'unwatch'), JSON.stringify(helper.sent.map(s => s.t)));
+
+    // Two starts at once (two tabs): one runs, the other is refused before the helper hears of it,
+    // so the helper never swaps the window under the one that runs.
+    helper.alive = false;
+    helper = fakeLink();
+    helper.watchMs = 300;
+    const [first, second] = await Promise.all([call('POST', '/api/live/sessions', start), wait(60).then(() => call('POST', '/api/live/sessions', start))]);
+    ok('two window starts at once: one runs, the other is told one is running', first.status === 200 && second.status === 409 && second.json?.reason === 'busy', `${first.status} ${second.status} ${second.text}`);
+    ok('and the helper watched one window, and was never told to stop', helper.asked.filter(a => a.t === 'watch').length === 1 && !helper.sent.some(s => s.t === 'unwatch'), JSON.stringify([...helper.asked.map(a => a.t), ...helper.sent.map(s => s.t)]));
+    process.env.AUTH_ALLOW_OPEN_REMOTE = '1';
+    r = await call('POST', `/api/live/sessions/${first.json?.id}/end`, {}, away);
+    ok('another device may end a window session: ending only stops it', r.status === 200 && r.json?.state === 'ended' && r.json.window === null && helper.sent.some(s => s.t === 'unwatch'), r.text);
+    delete process.env.AUTH_ALLOW_OPEN_REMOTE;
 
     r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     const id3 = r.json?.id;
@@ -531,9 +591,30 @@ try {
     ok('outside the desktop app there is no helper', r.json?.helper === false, r.text);
     process.env.TERRAMENTOR_DESKTOP = '1';
 } finally {
+    delete process.env.AUTH_ALLOW_OPEN_REMOTE;
     setLiveEngineForTest(null);
     setLiveHelperForTest(null);
     server.close();
+}
+{
+    // A checkout whose helper does not build: each try holds the server for seconds, so it is not
+    // tried on every request, only again once its source changes.
+    const { helperExe } = await import('../server/live/helperBuild.js');
+    const dir = join(scratch, 'build-cache');
+    mkdirSync(dir, { recursive: true });
+    const source = join(dir, 'Broken.cs');
+    writeFileSync(source, 'class {');
+    let tries = 0;
+    const opts = { shipped: join(dir, 'none.exe'), source, built: join(dir, 'out', 'Helper.exe'), compile: () => { tries++; return { ok: false, log: 'error CS1001' }; } };
+    const errors = console.error;
+    console.error = () => { };
+    try {
+        const once = helperExe(opts), twice = helperExe(opts);
+        ok('a helper that does not build is tried once, not on every request', once === null && twice === null && tries === 1, tries);
+        utimesSync(source, new Date(), new Date(Date.now() + 5000));
+        helperExe(opts);
+        ok('and again once its source changes', tries === 2, tries);
+    } finally { console.error = errors; }
 }
 
 // ---------------------------------------------------------------------------
@@ -637,7 +718,7 @@ async function realHelper(exe, fixtureExe) {
         ok('the marks are drawn in the teacher\'s ink', existsSync(join(snaps, 'overlay.png')) && await inkOf(join(snaps, 'overlay.png')) > 200);
         const stripLive = existsSync(join(snaps, 'strip.png')) ? readFileSync(join(snaps, 'strip.png')) : null;
         ok('the strip is drawn', !!stripLive);
-        ok('the strip sits off every screen with its window, never over his work', geo && (geo.strip.x >= ext.l - 2000) && geo.onScreen === false, JSON.stringify(geo?.strip));
+        ok('the strip sits off every screen with its window, never over what is on the display', geo && (geo.strip.x >= ext.l - 2000) && geo.onScreen === false, JSON.stringify(geo?.strip));
 
         const probe = (cmd) => { fixOut.length = 0; fixture(cmd); };
         probe(`affinity ${geo?.overlayHwnd}`);
@@ -701,6 +782,32 @@ async function realHelper(exe, fixtureExe) {
         const wider = await until(() => events.filter(e => e.t === 'frame').find(e => e.w > w0 + 50), 4000);
         ok('a pop-up of the window is pictured with it', !!wider, `${w0} -> ${events.filter(e => e.t === 'frame').at(-1)?.w}`);
         fixture('popup off');
+
+        // Windows of the same program that are not its pop-ups stay out: the shell's (File Explorer's
+        // windows share the taskbar's and the desktop's process), an unowned pop-up of another thread,
+        // and another window the learner could have picked.
+        fixture('stray on');
+        fixture('tick on');
+        await wait(600);
+        const fromStray = events.filter(e => e.t === 'frame').length;
+        await until(() => events.filter(e => e.t === 'frame').length >= fromStray + 3, 4000);
+        const strayFrames = events.filter(e => e.t === 'frame').slice(fromStray);
+        ok('the taskbar\'s class, another thread\'s pop-up and another window of the program stay out of the picture',
+            strayFrames.length >= 3 && strayFrames.every(e => e.w <= w0 + 2), `${w0}: ${strayFrames.map(e => e.w).join(',')}`);
+        // Pictures after the first reuse the pixel buffers: still the window as it shows.
+        const later = strayFrames.at(-1);
+        let colour = 0;
+        if (later) {
+            const d = await pixelsOf(Buffer.from(later.jpeg, 'base64'));
+            for (let i = 0; i < d.length; i += 4) {
+                const blue = Math.abs(d[i] - 30) < 24 && Math.abs(d[i + 1] - 64) < 24 && Math.abs(d[i + 2] - 175) < 24;
+                const orange = Math.abs(d[i] - 234) < 24 && Math.abs(d[i + 1] - 88) < 24 && Math.abs(d[i + 2] - 12) < 24;
+                if (blue || orange) colour++;
+            }
+        }
+        ok('a later picture still shows the window in its own colours', colour > 40_000, `${colour} pixels of the panel`);
+        fixture('tick off');
+        fixture('stray off');
 
         probe(`invoke ${geo?.stripHwnd} ${P.STRIP_LABELS.end}`);
         await fixtureSays('invoke ', 5000);

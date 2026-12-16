@@ -24,7 +24,10 @@
 //   GET  /api/live/windows                the windows it could watch, and the pause key
 //   POST /api/live/sessions               { helpLevel, window, labels, look } starts on one
 //   POST /api/live/sessions/:id/window    { window } another, after the first was closed
-// A window session takes no pictures from a page.
+// A window session takes no pictures from a page, and every route of one
+// (its events, sound, help level, pause, resume, mute) answers only this
+// computer too, but End: ending only stops what the helper sends. Another
+// device is told one runs, not which window it watches or what was noted.
 //
 // Nothing of a session is written to disk: the transcript and the teacher's
 // notes live in memory, and the server drops them when it ends (the page keeps
@@ -104,8 +107,14 @@ const onThisComputer = (/** @type {any} */ req, /** @type {any} */ res, /** @typ
     res.status(403).json({ ...keyed(k('Only on the computer itself')), reason: 'not-local' });
 };
 
-/** What the helper says reaches the window session, if one is running. @param {any} e */
-function onHelperEvent(e) {
+/**
+ * What the helper says reaches the window session, if one is running. Only
+ * the helper in use speaks: one already let go (it did not start in time, or
+ * sat idle) may still be exiting while a newer one runs the session.
+ * @param {HelperLink | null} from @param {any} e
+ */
+function onHelperEvent(from, e) {
+    if (!from || from !== helperLink) return;
     const session = current && current.state().mode === 'window' ? current : null;
     if (e.t === 'exit') {
         helperLink = null;
@@ -142,13 +151,14 @@ function idleHelper() {
 /** The running helper, started when needed. Throws when it cannot start. */
 async function useHelper() {
     if (!helperLink || !helperLink.alive()) {
-        if (helperForTest) helperLink = helperForTest(onHelperEvent);
-        else {
-            const exe = helperExe();
-            if (!exe) throw new Error('no helper');
-            helperLink = connectHelper({ exe, onEvent: onHelperEvent });
-        }
-        const link = helperLink;
+        const exe = helperForTest ? '' : helperExe();
+        if (exe === null) throw new Error('no helper');
+        /** @type {HelperLink | null} */
+        let made = null;
+        const onEvent = (/** @type {any} */ e) => onHelperEvent(made, e);
+        made = helperForTest ? helperForTest(onEvent) : connectHelper({ exe, onEvent });
+        helperLink = made;
+        const link = made;
         const ready = await Promise.race([link.ready.then(() => true, () => false), new Promise(r => setTimeout(r, HELPER_READY_MS, false))]);
         if (!ready) { link.stop(); if (helperLink === link) helperLink = null; throw new Error('the helper did not start'); }
     }
@@ -185,6 +195,12 @@ function tickLive() {
 /** @param {import('express').Response} res @param {number} status @param {string} reason @param {string} key */
 const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(key), reason });
 
+/** A window session as another device is told of it: that it runs, not the window or what the teacher noted on it. @param {any} req @param {ReturnType<LiveSession['state']>} s */
+const seenBy = (req, s) => (s.mode === 'window' && !isLocalRequest(req) ? { ...s, window: null, notes: [] } : s);
+
+/** A window start waiting for the helper; another start meanwhile is refused, as with one running. */
+let startingWindow = false;
+
 app.get('/api/live', (req, res) => {
     const ready = Boolean(geminiKey());
     res.json({
@@ -193,7 +209,7 @@ app.get('/api/live', (req, res) => {
         helper: helperAvailable() && isLocalRequest(req),
         helpLevels: HELP_LEVELS,
         defaultHelpLevel: DEFAULT_HELP_LEVEL,
-        session: current ? current.state() : null,
+        session: current ? seenBy(req, current.state()) : null,
     });
 });
 
@@ -225,7 +241,7 @@ app.post('/api/live/sessions', async (req, res) => {
     if (!labsOn()) return refuse(res, 409, 'labs-off', k('Turn on the screen teacher in Settings, under AI & Models, first.'));
     const key = geminiKey();
     if (!key) return refuse(res, 409, 'no-key', k('The screen teacher runs on Google\'s Gemini Live and needs a Gemini key on a paid plan. Add one in Settings, under AI & Models.'));
-    if (current) return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.'));
+    if (current || startingWindow) return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.'));
 
     /** @type {HelperLink | null} */
     let link = null;
@@ -234,15 +250,18 @@ app.post('/api/live/sessions', async (req, res) => {
     if (onWindow) {
         const look = readLook(req.body?.look);
         let watching;
+        // Held until the session is made (nothing below waits after the watch), so a second start
+        // cannot have the helper swap the window under this one.
+        startingWindow = true;
         try {
             link = await useHelper();
             watching = await link.request('watch', { id: windowId, epoch: 0, labels, look }, WATCH_WAIT_MS);
         } catch {
             return refuse(res, 502, 'helper', k('The screen teacher could not watch that window. Try again in a moment.'));
+        } finally {
+            startingWindow = false;
         }
         if (!watching?.ok) return refuse(res, 409, 'window-gone', k('That window is no longer open. Pick it again from the list.'));
-        // Another start may have begun while this one waited for the helper.
-        if (current) { link.send('unwatch'); return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.')); }
         // The key is named only when the helper holds it: another program may have taken it first.
         watched = { app: watching.app, title: watching.title, key: watching.key ?? null };
         stripLook = { labels, look };
@@ -288,8 +307,17 @@ app.post('/api/live/sessions', async (req, res) => {
     res.json(session.state());
 });
 
-/** The session named in the path, if it is the one running. */
+/** The session named in the path, if it is the one running; a window session only for this computer. */
 const theSession = (/** @type {any} */ req, /** @type {any} */ res, /** @type {any} */ next) => {
+    if (!current || current.id !== req.params.id || current.state().state === 'ended') {
+        return res.status(404).json(apiError('no such screen teacher session'));
+    }
+    if (current.state().mode === 'window' && !isLocalRequest(req)) return refuse(res, 403, 'not-local', k('Only on the computer itself'));
+    req.liveSession = current;
+    next();
+};
+/** The same, from any device that may use the server: ending a session only stops it. */
+const theSessionToEnd = (/** @type {any} */ req, /** @type {any} */ res, /** @type {any} */ next) => {
     if (!current || current.id !== req.params.id || current.state().state === 'ended') {
         return res.status(404).json(apiError('no such screen teacher session'));
     }
@@ -385,10 +413,10 @@ app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req
     res.json(session.state());
 });
 
-app.post('/api/live/sessions/:id/end', theSession, (req, res) => {
+app.post('/api/live/sessions/:id/end', theSessionToEnd, (req, res) => {
     const session = /** @type {any} */ (req).liveSession;
     session.end('learner');
-    res.json(session.state());
+    res.json(seenBy(req, session.state()));
 });
 
 export const routes = app.takeRoutes();

@@ -1275,11 +1275,14 @@ desktop app, or on an older Windows, the page shares a window through the browse
 - **Who can talk to it.** Only the server that started it. It opens no port and listens on
   nothing: the server writes lines of JSON to its standard input and reads its answers from its
   standard output (`server/live/helperProtocol.js`). The server sends eight kinds of message and
-  takes nine; a line of another kind, with a field of the wrong shape, or longer than 64 KB to
-  the helper or 4 MB from it, is refused, and the refusal never quotes the line. The routes that
-  ask it anything (the window list, a session on a window, another window after one closed,
-  mute) answer only a request from this computer, and under the desktop launcher only one that
-  carries the owner proof; a request relayed by a proxy is refused before the helper hears of it.
+  takes nine. Each side refuses a line of another kind or longer than 64 KB to the helper or 4 MB
+  from it, and the server also refuses one with a field of the wrong shape; a refusal never
+  quotes the line. The window list, a session on a window, and every route of one (its events,
+  sound, help level, pause, resume, mute, another window after one closed) answer only a request
+  from this computer, and under the desktop launcher only one that carries the owner proof; a
+  request relayed by a proxy is refused before the helper hears of it. Another device that may
+  use the server learns only that a window session runs, not which window or what the teacher
+  noted, and may end it: an end only stops the pictures.
 - **How it runs.** Started by the server when the window list or a window session is asked for,
   hidden, with only `SystemRoot`, `windir`, `TEMP` and `TMP` from the environment (a provider key
   in the server's variables never reaches it). It is let go two minutes after the last window
@@ -1287,20 +1290,27 @@ desktop app, or on an older Windows, the page shares a window through the browse
   input closes, so it never outlives the server. It makes no network connection of its own: the
   teacher's one connection is still the server's.
 - **What it reads of the screen.** Pictures of the window you picked and of that program's own
-  pop-ups (menus, dialogs), through Windows' window capture, which draws its yellow border round
-  the window while it runs. It looks every half second and sends a picture only when something
-  changed, up to 1600 px on the long side; the server checks that each one is the size it says
-  and applies the same limits as to a page's pictures. Through UI Automation it reads the
-  position, kind and name of the control a mark is drawn on, only in that program, never the text
-  in a field. To place its strip it is told which window comes to the front, never what is in it.
+  pop-ups (menus, dialogs): windows the picked one owns, and pop-ups its own thread made, never
+  the desktop or the taskbar (File Explorer's windows share their process) nor another window of
+  the program you could have picked instead. It uses Windows' window capture, which draws its
+  yellow border round the window while it runs. It looks every half second and sends a picture
+  only when something changed, up to 1600 px on the long side; the server checks that each one is
+  the size it says and applies the same limits as to a page's pictures. Through UI Automation it
+  reads the position, kind and name of the control a mark is drawn on, only in that program, never
+  the text in a field. To place its strip it is told which window comes to the front, never what
+  is in it.
   The window list it gives the page holds each window's title, program name and icon, and goes
   only to the page on this computer.
 - **Passwords.** While the control with the focus in that program is a password field, and for
-  1.5 seconds after, it sends no picture; the strip and the page say so.
+  1.5 seconds after, it sends no picture; the strip and the page say so. It looks again just
+  before each picture goes. For a Store app the program is the app's own process, not the frame
+  Windows draws round it.
 - **What it draws.** Two windows of its own: the marks, laid over the program, which clicks go
   through, and a strip beside it with the status, the teacher's words and Mute, Pause and End.
   Neither takes the focus, and both are left out of every screen capture (Windows'
-  `WDA_EXCLUDEFROMCAPTURE`), the teacher's and any other program's.
+  `WDA_EXCLUDEFROMCAPTURE`), the teacher's and any other program's; should Windows refuse that,
+  the log says so. The teacher's own pictures never hold them either way: the capture is of the
+  picked window alone.
 - **The pause key.** While a window is watched it holds Ctrl+Alt+Shift+P, which only pauses the
   session, from any program. When another program already holds that key, the strip shows none.
 - **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a

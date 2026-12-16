@@ -329,6 +329,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 lastActivity = lastHeard = now();
                 // The page attaches once the start is answered: a slow connect is not time it was gone.
                 if (!pages.size) pageGoneSince = now();
+                // The watched window closed while it connected: paused for another, as when live.
+                if (mode === 'window' && !windowNow) { pause('window-gone'); return; }
                 sayState();
                 // A picture taken while it connected is the window as it is: the helper sends only
                 // changes, so a still window would otherwise reach the teacher only when it moved.
