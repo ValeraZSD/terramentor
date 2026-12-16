@@ -206,6 +206,23 @@ section('an app-wide letter key stands down when something else owns the keyboar
         /data-owns-keyboard/.test(read('src/components/GlobalFlashcardReview.tsx')));
 }
 
+section('Ctrl/⌘+S saves what is being typed, never the page as HTML');
+{
+    // The app window is a browser window, and nothing in the app took Ctrl+S:
+    // a learner who pressed it out of habit after typing the learner profile
+    // got the browser's "Save page as" dialog. The app takes the key ahead of
+    // every surface (capture phase) and saves the focused field instead. In
+    // App, not Layout: the welcome and the lock screen are drawn without Layout.
+    const app = read('src/App.tsx');
+    const saveBlock = /if \(!isSaveShortcut\(e\)\) return;([\s\S]*?)\};/.exec(app)?.[1] ?? '';
+    check('the app-wide handler takes Ctrl/⌘+S from the browser',
+        /e\.preventDefault\(\)/.test(saveBlock), 'no isSaveShortcut(e) block that calls preventDefault in App.tsx');
+    check('...and saves the focused field, once per press (not on key repeat)',
+        /if \(!e\.repeat\) saveFocusedField\(\)/.test(saveBlock));
+    check('...ahead of every surface\'s own key handler',
+        /addEventListener\('keydown', onSave, true\)/.test(app));
+}
+
 section('the navigation tree moves FOCUS with its arrow keys, and only from inside the tree');
 {
     // The tree kept a keyboard cursor that nothing drew, and listened on the
@@ -272,6 +289,22 @@ await esbuild.build({
                 return { calls, unmount: () => React.act(() => r.unmount()) };
             };
             globalThis.__place = placePopover;
+            globalThis.__mountSaveField = (el, tag) => {
+                const r = createRoot(el);
+                const saved = [];
+                function Host() {
+                    const [text, setText] = React.useState('I study at night');
+                    const [focused, setFocused] = React.useState(false);
+                    return React.createElement(tag, {
+                        id: 'save-field', value: text, 'data-focused': String(focused),
+                        onChange: (e) => setText(e.target.value),
+                        onFocus: () => setFocused(true),
+                        onBlur: () => { setFocused(false); saved.push(text); },
+                    });
+                }
+                React.act(() => r.render(React.createElement(Host)));
+                return { saved, unmount: () => React.act(() => r.unmount()) };
+            };
             globalThis.__act = (fn) => React.act(fn);
             globalThis.__mountMenu = (el) => {
                 const r = createRoot(el);
@@ -358,6 +391,47 @@ section('c and a: what the shared rule lets through');
         session.remove();
         check('and yours again once both are gone', appMayTakeShortcut(press(btn), doc));
         btn.remove();
+    }
+}
+
+section('Ctrl/⌘+S: which presses are it, and the field saves as if left');
+{
+    const { isSaveShortcut, saveFocusedField } = globalThis.__keys;
+    const have = typeof isSaveShortcut === 'function' && typeof saveFocusedField === 'function';
+    check('the rule exists', have);
+    if (have) {
+        const s = (extra) => ({ key: 's', code: 'KeyS', ...extra });
+        check('Ctrl+S and ⌘+S are it', isSaveShortcut(s({ ctrlKey: true })) && isSaveShortcut(s({ metaKey: true })));
+        check('Caps Lock and a Russian layout ("ы" on the key printed S) too',
+            isSaveShortcut(s({ key: 'S', ctrlKey: true })) && isSaveShortcut(s({ key: 'ы', ctrlKey: true })));
+        // AltGr is reported as Ctrl+Alt, and AltGr+S types "ś" on a Polish keyboard.
+        check('NOT AltGr+S (a letter on Polish and other layouts)', !isSaveShortcut(s({ ctrlKey: true, altKey: true })));
+        check('NOT a plain s, nor Ctrl with another key',
+            !isSaveShortcut(s({})) && !isSaveShortcut({ key: 'd', code: 'KeyD', ctrlKey: true }));
+
+        for (const tag of ['textarea', 'input']) {
+            const host = doc.createElement('div'); doc.body.append(host);
+            const m = globalThis.__mountSaveField(host, tag);
+            const field = doc.getElementById('save-field');
+            globalThis.__act(() => field.focus());
+            field.setSelectionRange(2, 7);
+            let did;
+            globalThis.__act(() => { did = saveFocusedField(doc); });
+            check(`${tag}: the field saves, as on leaving it`, did === true && m.saved.length === 1 && m.saved[0] === 'I study at night',
+                JSON.stringify({ did, saved: m.saved }));
+            check(`${tag}: focus is back in it, to type on`, doc.activeElement === field && field.dataset.focused === 'true',
+                `${doc.activeElement?.tagName} / ${field.dataset.focused}`);
+            check(`${tag}: the selection is where it was`, field.selectionStart === 2 && field.selectionEnd === 7,
+                `${field.selectionStart}-${field.selectionEnd}`);
+            m.unmount(); host.remove();
+        }
+        const btn = doc.createElement('button'); doc.body.append(btn); btn.focus();
+        check('focus on a button: nothing to save, focus stays', saveFocusedField(doc) === false && doc.activeElement === btn);
+        btn.remove();
+        // A field whose leaving closes it (an inline rename) is not brought back.
+        const gone = doc.createElement('input'); doc.body.append(gone); gone.focus();
+        gone.addEventListener('blur', () => gone.remove());
+        check('a field that closes on leaving stays closed', saveFocusedField(doc) === true && !gone.isConnected);
     }
 }
 

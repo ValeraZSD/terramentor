@@ -114,6 +114,52 @@ export function shortcutLetter(e: { key: string; code?: string }): string | null
     return physical ? physical[1].toLowerCase() : null;
 }
 
+/**
+ * Is this press Ctrl+S (⌘+S on a Mac)? The browser's own answer to it is
+ * "Save page as" an HTML file, which nobody in the app means: the app's window
+ * is a browser window, and people press the key out of habit when they finish
+ * typing. Alt is left alone: AltGr arrives as Ctrl+Alt, and AltGr+S types a
+ * letter on a Polish keyboard.
+ */
+export function isSaveShortcut(e: { key: string; code?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): boolean {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
+    return shortcutLetter(e) === 's';
+}
+
+/**
+ * Ctrl+S while typing: save the field now. The app's fields save when focus
+ * leaves them ("Saved when you leave the box"), so the field is left and taken
+ * back at once, with the caret or selection where it was. A field whose leaving
+ * closes it (an inline rename) is not brought back. Returns whether a field
+ * was focused.
+ */
+export function saveFocusedField(doc: Document = document): boolean {
+    const el = doc.activeElement as HTMLElement | null;
+    if (!el || !isTextEntry(el)) return false;
+    const field = el as HTMLInputElement | HTMLTextAreaElement;
+    let range: Range | null = null;
+    let start: number | null = null, end: number | null = null;
+    let direction: 'forward' | 'backward' | 'none' | null = null;
+    if (el.isContentEditable) {
+        const sel = doc.getSelection();
+        range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
+    } else {
+        // Null on the input types with no caret (email, number).
+        start = field.selectionStart; end = field.selectionEnd; direction = field.selectionDirection;
+    }
+    el.blur();
+    if (!el.isConnected) return true;
+    el.focus({ preventScroll: true });
+    if (range) {
+        const sel = doc.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+    } else if (start !== null && end !== null) {
+        try { field.setSelectionRange(start, end, direction ?? undefined); } catch { /* no caret on this type */ }
+    }
+    return true;
+}
+
 /** What the atlas has open that Escape can take back, besides the card (which
  *  the surface itself answers for — `AtlasStage.dismissCard`). */
 export interface AtlasEscapeState {
