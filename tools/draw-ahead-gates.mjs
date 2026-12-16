@@ -104,6 +104,7 @@ let afterLayout = CLEARED;
 const NOTED = '<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg"><circle cx="60" cy="100" r="4" fill="#2563eb"><animate attributeName="cx" values="60;300;60" dur="6s" repeatCount="indefinite"/></circle><text x="20" y="220" font-size="16" font-family="sans-serif" fill="#111111">coiling; envelope breaks</text></svg>';
 const WORDED = NOTED.replace('coiling; envelope breaks', 'The threads coil up');
 let afterWording = WORDED;
+let firstWording = NOTED;
 let mode = 'draw';
 let holdThen = 'draw';
 let busyFor = 0;
@@ -162,7 +163,7 @@ const stub = createServer((req, res) => {
         }
         const held = mode === 'hold';
         const kindOf = held ? holdThen : mode;
-        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : kindOf === 'collide' ? (/words collide/.test(String(user)) ? afterLayout : COLLIDING) : kindOf === 'notes' ? (/do not teach/.test(String(user)) ? afterWording : NOTED) : SVG;
+        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : kindOf === 'collide' ? (/words collide/.test(String(user)) ? afterLayout : COLLIDING) : kindOf === 'notes' ? (/do not teach/.test(String(user)) ? afterWording : firstWording) : SVG;
         const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
         if (parsed.stream === true) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -1100,10 +1101,24 @@ check('a drawing whose caption is a note is drawn once more, told which words',
 check('…and the redraw in plain words is the one kept', reworded.spec === WORDED && getCachedVisual(visualBriefHash('animation', NOTE))?.spec === WORDED);
 afterWording = NOTED.replace('<text x="20" y="220"', '<line x1="10" y1="214" x2="350" y2="214" stroke="#111111" stroke-width="2"/><text x="20" y="220"').replace('coiling; envelope breaks', 'The threads coil up');
 const NOTE_COLLIDES = brief('a reworded caption that now touches a line');
-check('a reworded redraw that adds a collision is dropped', (await authorVisual({ kind: 'animation', brief: NOTE_COLLIDES })).spec === NOTED);
+drawCalls.length = 0;
+check('a reworded redraw that adds a collision is dropped',
+    (await authorVisual({ kind: 'animation', brief: NOTE_COLLIDES })).spec === NOTED && drawCalls.length === 2, `${drawCalls.length} calls`);
 afterWording = NOTED.replace(/<text[^>]*>[^<]*<\/text>/, '');
 const NOTE_DROPPED = brief('a redraw that deletes the noted caption');
-check('a redraw that deletes the caption instead of rewording it is dropped', (await authorVisual({ kind: 'animation', brief: NOTE_DROPPED })).spec === NOTED);
+drawCalls.length = 0;
+check('a redraw that deletes the caption instead of rewording it is dropped',
+    (await authorVisual({ kind: 'animation', brief: NOTE_DROPPED })).spec === NOTED && drawCalls.length === 2, `${drawCalls.length} calls`);
+// Three "T" labels written once as the name they stand for: fewer words is the fix.
+const letter = (x, text) => `<text x="${x}" y="60" font-size="16" font-family="sans-serif" fill="#111111">${text}</text>`;
+firstWording = NOTED.replace('coiling; envelope breaks', 'The front line steps up').replace('</svg>', `${letter(40, 'T')}${letter(140, 'T')}${letter(240, 'T')}</svg>`);
+afterWording = NOTED.replace('coiling; envelope breaks', 'The front line steps up').replace('</svg>', `${letter(40, 'triarii')}</svg>`);
+const CODED = brief('three letter labels for one line of soldiers');
+check('a redraw that writes three letters as one name is kept', (await authorVisual({ kind: 'animation', brief: CODED })).spec === afterWording);
+afterWording = NOTED.replace('coiling; envelope breaks', 'The front line steps up');
+const CODES_GONE = brief('a redraw that drops the letters and names nothing');
+check('…but one that drops the letters and writes no name is not', (await authorVisual({ kind: 'animation', brief: CODES_GONE })).spec === firstWording);
+firstWording = NOTED;
 mode = 'draw';
 drawCalls.length = 0;
 await authorVisual({ kind: 'animation', brief: brief('a drawing with nothing touching') });

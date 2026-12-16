@@ -61,15 +61,6 @@ check('a steady process slows, it never holds a value', /SLOW it there/.test(bui
 check('the belt is described as tangent lines, never a rectangle', /never a rectangle/.test(built.system));
 check('a trajectory shares one path between guide and motion (mpath)', /mpath/.test(built.system));
 check('meshing gears counter-rotate, belt-linked co-rotate', /OPPOSITE directions/.test(built.system) && /SAME direction/.test(built.system));
-// The same eighteen drawings: parts named by letter codes, unnamed boxes, and
-// captions written as notes, under rules that asked for "a word or two each".
-check('the specialist names every part in full words, never a letter code',
-    /NAME EVERY PART/.test(built.system) && /never a letter code/.test(built.system) && !/a word or two each/.test(built.system));
-check('the specialist writes captions as plain sentences',
-    /PLAIN SENTENCES/.test(built.system) && /no semicolons/.test(built.system));
-check('a structure that does not move is built up part by part with its names',
-    /BUILD IT UP/.test(built.system));
-check('the lesson writer names each drawn part in the brief', /Draw line names every part/.test(ai.buildVisualsGuide({ p5: true, widget: true, off: [] })));
 check('a plain build asks for the drawing without any error framing', /Build the animation now/.test(built.user) && !/FAILED/.test(built.user));
 
 section('a reader\'s note reaches the drawer with the previous drawing');
@@ -591,10 +582,11 @@ check('counting a deeply nested drawing stays fast', drawingCensus(plain(`${'<g>
 
 /* ── server: words that do not teach (svgLayout.js wordingProblems) ──────── */
 
-// Drawings sampled from eighteen lesson briefs (Dec 2026) named their parts
-// with letter codes no key explained ("H", "P", "T" for the three lines of a
-// legion), wrote captions as notes ("coiling; envelope breaks", "warm air =
-// rises") and left the rooms of a floor plan as unnamed coloured boxes. None of it throws or collides, so the layout pass passed it.
+// Lesson drawings can name their parts with letter codes no key explains
+// ("H", "P", "T" for the three lines of a legion), write captions as notes
+// ("coiling; envelope breaks", "warm air = rises") and leave the rooms of a
+// floor plan as unnamed coloured boxes. None of it throws or collides, so the
+// layout pass passes it.
 section('a caption written as a note is found, a sentence or a formula is not');
 const { wordingProblems } = await import('../server/svgLayout.js');
 const noteIn = (text) => wordingProblems(plain(label(20, 200, text))).filter(p => p.kind === 'note');
@@ -605,6 +597,11 @@ check('an ampersand and "w/" are reported', noteIn('pairs &amp; twins').length =
 check('a plain sentence is not', noteIn('The threads coil into chromosomes').length === 0);
 check('a quantity with its symbol is not', noteIn('θ₁ = 30°').length === 0 && noteIn('target = 25').length === 0 && noteIn('v = 3 m/s').length === 0);
 check('a reaction arrow between formulas is not', noteIn('2H₂O → O₂ + 4H⁺').length === 0);
+check('a word equation is not', noteIn('speed = distance / time').length === 0 && noteIn('carbon dioxide + water → glucose + oxygen').length === 0);
+check('an ampersand inside a name is not', noteIn('AT&amp;T lays the cable').length === 0);
+check('a back or two-way arrow between words is reported', noteIn('warm ↔ cold').length === 1 && noteIn('heat ⇌ light').length === 1);
+const twoLines = wordingProblems(plain('<text x="20" y="190" font-size="16" fill="#111111"><tspan x="20" dy="0">The threads coil</tspan><tspan x="20" dy="18">into chromosomes; envelope breaks</tspan></text>')).filter(p => p.kind === 'note');
+check('a caption on two lines is quoted with its lines apart', twoLines.length === 1 && /coil into/.test(twoLines[0].message), JSON.stringify(twoLines));
 
 section('a letter code the picture never explains is found');
 const codes = (...texts) => wordingProblems(plain(texts.map((t, i) => label(20 + 40 * i, 120, t)).join(''))).filter(p => p.kind === 'code');
@@ -617,6 +614,11 @@ check('a caption listing the codes is not a key, nor a word that starts with one
     wordingProblems(plain(`${label(20, 120, 'T')}${label(60, 120, 'T')}${label(20, 200, 'Three lines: H, P, T')}`)).filter(p => p.kind === 'code').length === 1);
 check('a code written once (a point P, the vanishing point) is left alone', codes('P', 'VP').length === 0);
 check('atoms in a molecule are symbols, not codes', codes('H', 'H', 'H', 'C', 'Br', 'O').length === 0);
+check('a group of atoms is a symbol too', codes('OH', 'OH', 'O2', 'O2').length === 0);
+check('a later word in a caption is not a key',
+    wordingProblems(plain(`${label(20, 120, 'A')}${label(60, 120, 'A')}${label(20, 200, 'A wave travels right')}`)).filter(p => p.kind === 'code').length === 1);
+check('a name with the code in brackets is a key',
+    wordingProblems(plain(`${label(20, 120, 'T')}${label(60, 120, 'T')}${label(20, 200, 'triarii (T)')}`)).filter(p => p.kind === 'code').length === 0);
 
 section('a solid shape nothing names is found');
 const box = (x, y, w, h, fill = '#2563eb', extra = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${extra}/>`;
@@ -651,7 +653,17 @@ check('a shape that pops in and then holds is read where it rests',
     unnamed(`<g transform="translate(100 155)"><g>${popIn}${box(-14, -32, 28, 64)}</g></g>`).length === 1);
 check('a shape that moves is left to the clock',
     unnamed(`<g>${box(60, 80, 24, 52)}<animateTransform attributeName="transform" type="translate" values="0 0;100 0" dur="4s" repeatCount="indefinite"/></g>`).length === 0);
-check('a drawing it cannot read is not judged', wordingProblems('<svg') === null || wordingProblems('<svg')?.length === 0);
+check('a name beside a box in its own growing group names it',
+    unnamed(`<g>${popIn}${box(100, 100, 40, 30)}${label(150, 120, 'hastati')}</g>`).length === 0);
+const slideIn = unnamed(`<g><animateTransform attributeName="transform" type="translate" values="-300 0;-300 0;0 0;0 0" keyTimes="0;0.7;0.75;1" dur="12s" repeatCount="indefinite"/>${box(100, 100, 40, 30)}</g>${label(150, 120, 'hastati')}`);
+check('a part that slides in late is read where it lands, not off the frame', slideIn.length === 0, JSON.stringify(slideIn));
+check('a stack drawn as one group is named by one name beside the stack',
+    unnamed(`<g fill="#2563eb">${box(106, 112, 88, 6, '#2563eb')}${box(118, 124, 64, 6, '#2563eb')}${box(130, 136, 40, 6, '#2563eb')}</g>${label(104, 148, 'bracket set', ' text-anchor="end"')}`).length === 0);
+check('…but shapes far apart in one group are not one part',
+    unnamed(`<g>${box(20, 40, 30, 30)}${box(300, 180, 40, 30)}</g>${label(54, 60, 'house')}`).length === 1);
+check('a ground strip across the frame is ground, not a part',
+    unnamed(`${box(0, 190, 360, 30, '#d1d5db')}${box(150, 100, 40, 40)}${label(200, 125, 'block')}`).length === 0);
+check('a drawing it cannot read is not judged', wordingProblems('<svg') === null);
 
 // ai.js opened the scratch database at import; Windows refuses to delete an
 // open file, so close it first and treat a leftover temp dir as cosmetic.

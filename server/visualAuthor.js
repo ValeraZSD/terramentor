@@ -198,9 +198,12 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
                 const leftWording = redrawn === null ? null : wordingProblems(redrawn);
                 const before = drawingCensus(spec);
                 const after = left === null || leftWording === null ? null : drawingCensus(redrawn);
+                // A letter on N parts may become one name ("H", "H", "H" to
+                // "hastati"); every other word stays.
+                const merged = wording.reduce((n, p) => n + (p.kind === 'code' ? p.count - 1 : 0), 0);
                 if (before && after && left.length <= problems.length
                     && left.length + leftWording.length < problems.length + wording.length
-                    && after.words >= before.words && after.shapes >= Math.ceil(before.shapes * 0.8)) {
+                    && after.words >= before.words - merged && after.shapes >= Math.ceil((before.shapes - merged) * 0.8)) {
                     save(redrawn);
                     spec = redrawn;
                 }

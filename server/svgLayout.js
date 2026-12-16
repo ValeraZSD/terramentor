@@ -396,56 +396,64 @@ function textWidth(text, size, bold) {
     return w * size * (bold ? 1.06 : 1);
 }
 
-const textOf = (n) => (n.text + n.children.filter(c => c.name === 'tspan' || c.name === 'textPath').map(textOf).join('')).replace(/\s+/g, ' ').trim();
+// A tspan that sets its own x or y starts a new line: its words stay apart.
+const textOf = (n) => (n.text + n.children.filter(c => c.name === 'tspan' || c.name === 'textPath')
+    .map(c => (c.attrs.x !== undefined || c.attrs.y !== undefined ? ' ' : '') + textOf(c)).join('')).replace(/\s+/g, ' ').trim();
 
 function labelsOf(svg, rules) {
     const out = [];
     for (const node of flat(svg).filter(n => n.name === 'text')) {
-        if (node.children.some(c => c.name === 'textPath')) continue;
         const m = staticMatrix(node, rules);
-        if (!m) continue;
-        // Only translations and uniform scales keep a box a box.
-        if (Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6 || Math.abs(m[0] - m[3]) > 1e-6 || m[0] <= 0) continue;
-        const size = fontSize(node, rules);
-        if (!(size > 0)) continue;
-        const bold = /bold|[6-9]00/.test(String(inherited(node, rules, 'font-weight') || ''));
-        const anchor = String(inherited(node, rules, 'text-anchor') || 'start');
-        const baseline = String(inherited(node, rules, 'dominant-baseline') || '');
-        // A tspan that sets its own x or y starts a line of its own; one that
-        // only shifts by dy (a subscript, a superscript) stays on its line and
-        // stretches that line's box up or down.
-        const lines = [];
-        const y0 = num(node.attrs.y, 0) + dyUnits(node.attrs.dy, size);
-        let cur = { x: num(node.attrs.x, 0), y: y0, text: node.text.replace(/\s+/g, ' ').trim(), up: 0, down: 0 };
-        let shift = 0;
-        for (const c of node.children.filter(k => k.name === 'tspan')) {
-            if (c.attrs.x !== undefined || c.attrs.y !== undefined) {
-                if (cur.text) lines.push(cur);
-                const y = num(c.attrs.y, cur.y + shift) + dyUnits(c.attrs.dy, size);
-                cur = { x: num(c.attrs.x, cur.x), y, text: textOf(c), up: 0, down: 0 };
-                shift = 0;
-            } else {
-                shift += dyUnits(c.attrs.dy, size);
-                cur.up = Math.max(cur.up, -shift);
-                cur.down = Math.max(cur.down, shift);
-                cur.text = `${cur.text}${textOf(c)}`;
-            }
+        if (m) out.push(...linesOf(node, rules, m));
+    }
+    return out;
+}
+
+/** The box of each line of a text under matrix `m`; none it cannot measure. */
+function linesOf(node, rules, m) {
+    const out = [];
+    if (node.children.some(c => c.name === 'textPath')) return out;
+    // Only translations and uniform scales keep a box a box.
+    if (Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6 || Math.abs(m[0] - m[3]) > 1e-6 || m[0] <= 0) return out;
+    const size = fontSize(node, rules);
+    if (!(size > 0)) return out;
+    const bold = /bold|[6-9]00/.test(String(inherited(node, rules, 'font-weight') || ''));
+    const anchor = String(inherited(node, rules, 'text-anchor') || 'start');
+    const baseline = String(inherited(node, rules, 'dominant-baseline') || '');
+    // A tspan that sets its own x or y starts a line of its own; one that
+    // only shifts by dy (a subscript, a superscript) stays on its line and
+    // stretches that line's box up or down.
+    const lines = [];
+    const y0 = num(node.attrs.y, 0) + dyUnits(node.attrs.dy, size);
+    let cur = { x: num(node.attrs.x, 0), y: y0, text: node.text.replace(/\s+/g, ' ').trim(), up: 0, down: 0 };
+    let shift = 0;
+    for (const c of node.children.filter(k => k.name === 'tspan')) {
+        if (c.attrs.x !== undefined || c.attrs.y !== undefined) {
+            if (cur.text) lines.push(cur);
+            const y = num(c.attrs.y, cur.y + shift) + dyUnits(c.attrs.dy, size);
+            cur = { x: num(c.attrs.x, cur.x), y, text: textOf(c), up: 0, down: 0 };
+            shift = 0;
+        } else {
+            shift += dyUnits(c.attrs.dy, size);
+            cur.up = Math.max(cur.up, -shift);
+            cur.down = Math.max(cur.down, shift);
+            cur.text = `${cur.text}${textOf(c)}`;
         }
-        if (cur.text) lines.push(cur);
-        for (const line of lines) {
-            const w = textWidth(line.text, size, bold);
-            let x0 = line.x;
-            if (anchor === 'middle') x0 -= w / 2;
-            else if (anchor === 'end') x0 -= w;
-            let top = line.y - 0.72 * size - line.up;
-            let bottom = line.y + (/[gjpqy,;()[\]{}|]/.test(line.text) ? 0.2 : 0.02) * size + line.down;
-            if (/middle|central/.test(baseline)) { top += 0.36 * size; bottom += 0.36 * size; }
-            else if (/hanging|text-before-edge/.test(baseline)) { top += 0.72 * size; bottom += 0.72 * size; }
-            const a = apply(m, x0, top);
-            const b = apply(m, x0 + w, bottom);
-            if (!finite(a) || !finite(b)) continue;
-            out.push({ node, text: line.text, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] });
-        }
+    }
+    if (cur.text) lines.push(cur);
+    for (const line of lines) {
+        const w = textWidth(line.text, size, bold);
+        let x0 = line.x;
+        if (anchor === 'middle') x0 -= w / 2;
+        else if (anchor === 'end') x0 -= w;
+        let top = line.y - 0.72 * size - line.up;
+        let bottom = line.y + (/[gjpqy,;()[\]{}|]/.test(line.text) ? 0.2 : 0.02) * size + line.down;
+        if (/middle|central/.test(baseline)) { top += 0.36 * size; bottom += 0.36 * size; }
+        else if (/hanging|text-before-edge/.test(baseline)) { top += 0.72 * size; bottom += 0.72 * size; }
+        const a = apply(m, x0, top);
+        const b = apply(m, x0 + w, bottom);
+        if (!finite(a) || !finite(b)) continue;
+        out.push({ node, text: line.text, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] });
     }
     return out;
 }
@@ -984,18 +992,21 @@ function lineCount(node) {
 // ---- words that do not teach -------------------------------------------------
 //
 // A drawing can be laid out cleanly and still teach nothing a learner can say
-// back: parts marked with letter codes the picture never spells out, captions
-// written as notes, the main shapes left without a name. Read from eighteen
-// sampled lesson drawings (Dec 2026): "H", "P" and "T" for the three lines of
-// a legion, "coiling; envelope breaks", "warm air = rises",
-// and a building plan of unnamed coloured boxes. Like the layout check, every
-// estimate leans towards NOT reporting.
+// back: parts marked with letter codes the picture never spells out ("H", "P"
+// and "T" for the three lines of a legion), captions written as notes
+// ("coiling; envelope breaks", "warm air = rises"), the main shapes left
+// without a name (a building plan of unnamed coloured boxes). Like the layout
+// check, every estimate leans towards NOT reporting: a rotated shape, a
+// <use> or a <path> is not read, and a drawing not read within BUDGET_MS is
+// not judged.
 
 /** A word a learner reads as a word: three letters or more, lower case. */
 const WORD = /\p{Ll}{3,}/u;
 /** One or two characters standing alone as a label: "H", "VP", "K1". */
 const CODE = /^\p{Lu}[\p{Lu}0-9]?$/u;
 const ELEMENT_SYMBOLS = new Set('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Ti Cr Mn Fe Co Ni Cu Zn Br Ag Sn I Pt Au Hg Pb U'.split(' '));
+/** An atom or a small group of atoms ("O", "OH", "O2"): chemistry's own names. */
+const chemical = (text) => /^(?:\p{Lu}\p{Ll}?\d*)+$/u.test(text) && text.match(/\p{Lu}\p{Ll}?/gu).every(s => ELEMENT_SYMBOLS.has(s));
 /** A solid shape smaller than this (a dot, a marker) needs no name of its own. */
 const NAMED_AREA = 150;
 /** A word this close to a shape's box names it. */
@@ -1017,33 +1028,48 @@ function ancestorHidden(node) {
 /** Why a line of words reads as a note, or '' when it reads as words. */
 function noteMark(text) {
     if (/;/.test(text)) return 'a semicolon joins two notes';
-    if (/&|\bw\/o?(?=\s|$)/i.test(text)) return '"&" or "w/" stands for a word';
-    // Between two words, not between a symbol and its value or two formulas.
-    for (const [mark, name] of [[/\s*(?:→|->|⇒|⟶)\s*/, 'an arrow'], [/\s=\s/, 'an equals sign']]) {
+    if (/(?:^|\s)&(?=\s|$)|\bw\/o?(?=\s|$)/i.test(text)) return '"&" or "w/" stands for a word';
+    // Between two words, not between a symbol and its value, two formulas or
+    // the two sides of a word equation ("speed = distance / time").
+    for (const [mark, name] of [[/\s*(?:→|->|⇒|⟶|⟹|←|↔|⇌)\s*/, 'an arrow'], [/\s=\s/, 'an equals sign']]) {
         const parts = text.split(mark);
-        if (parts.length > 1 && parts.every(p => WORD.test(p))) return `${name} stands between words`;
+        if (parts.length > 1 && parts.every(p => WORD.test(p)) && !parts.some(p => /[+/×*·−\d]|\s-\s/.test(p))) return `${name} stands between words`;
     }
     return '';
 }
 
 /**
- * Where a shape RESTS: its static matrix, or, for a shape that pops or slides
- * in and then holds (a building appearing on a plan), the matrix it keeps for
- * at least half the loop. A shape that keeps moving is left to the clock.
+ * Where a shape may REST, longest hold first: its static matrix, or, for a
+ * shape that pops or slides in and then holds (a building appearing on a
+ * plan), each matrix it keeps for at least a quarter of the loop. A shape
+ * that keeps moving has none and is left to the clock.
  */
-function restingMatrix(node, rules, times, memo) {
+function restingMatrices(node, rules, times, memo) {
     const m = staticMatrix(node, rules);
-    if (m) return m;
+    if (m) return [m];
     const series = motionOf(node, rules, times, memo);
-    if (!series) return null;
+    if (!series) return [];
     const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.01);
-    for (const cand of series) if (series.filter(x => same(x, cand)).length >= times.length / 2) return cand;
+    const held = [];
+    for (const cand of series) {
+        if (held.some(h => same(h.m, cand))) continue;
+        const n = series.filter(x => same(x, cand)).length;
+        if (n >= times.length / 4) held.push({ m: cand, n });
+    }
+    return held.sort((a, b) => b.n - a.n).map(h => h.m);
+}
+
+/** A shape's box where it rests inside the frame; null when it never does. */
+function shapeBox(node, rules, times, memo, frame) {
+    for (const m of restingMatrices(node, rules, times, memo)) {
+        const b = boxAt(node, m);
+        if (b && b[0] >= -1 && b[1] >= -1 && b[2] <= frame[0] + 1 && b[3] <= frame[1] + 1) return b;
+    }
     return null;
 }
 
-function shapeBox(node, rules, times, memo) {
-    const m = restingMatrix(node, rules, times, memo);
-    if (!m || Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6) return null;
+function boxAt(node, m) {
+    if (Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6) return null;
     const a = node.attrs;
     let p, q;
     if (node.name === 'rect') {
@@ -1072,10 +1098,8 @@ function localBox(node) {
     return [num(a.cx, 0) - rx, num(a.cy, 0) - ry, num(a.cx, 0) + rx, num(a.cy, 0) + ry];
 }
 
-/** Whether a text's anchor point sits on a box. */
-const onBox = (b, x, y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
-
 function wordingIn(source) {
+    const until = Date.now() + BUDGET_MS;
     const svg = parse(String(source || ''));
     if (!svg || flat(svg).length > MAX_NODES) return null;
     const rules = classRules(svg);
@@ -1094,14 +1118,15 @@ function wordingIn(source) {
     // when some label spells it out ("H = hastati", "H: hastati"). Labels
     // that are all element symbols are a molecule, where letters ARE names.
     const codeTexts = texts.filter(t => CODE.test(t.text));
-    if (!codeTexts.every(t => ELEMENT_SYMBOLS.has(t.text))) {
+    if (!codeTexts.every(t => chemical(t.text))) {
         const counts = new Map();
         for (const t of codeTexts) counts.set(t.text, (counts.get(t.text) || 0) + 1);
         for (const [code, n] of counts) {
             if (n < 2) continue;
-            const key = new RegExp(`(^|[^\\p{L}])${code}(?:\\s*[=:–—-]\\s*|\\s+(?:is |for |stands for )?)\\p{L}{3,}`, 'u');
+            // "H = hastati", "H: hastati", "H stands for hastati", "hastati (H)".
+            const key = new RegExp(`(?:^|[^\\p{L}])${code}(?:\\s*[=:–—-]\\s*|\\s+(?:is|for|stands for|means)\\s+)\\p{L}{3,}|\\p{L}{3,}\\s*\\(${code}\\)`, 'u');
             if (texts.some(t => t.text !== code && key.test(t.text))) continue;
-            problems.push({ kind: 'code', label: code, message: `"${code}" is written on ${n} parts but nothing on the picture says what it stands for. Write the part's own name in full words instead of the letter (or name it once in a key beside the drawing).` });
+            problems.push({ kind: 'code', label: code, count: n, message: `"${code}" is written on ${n} parts but nothing on the picture says what it stands for. Write the part's own name in full words instead of the letter (or name it once in a key beside the drawing).` });
         }
     }
 
@@ -1110,7 +1135,8 @@ function wordingIn(source) {
     // of the same size and colour is named (a row of boxes, a mirrored pair,
     // named once).
     const [fw, fh] = frameSize(svg);
-    const frameArea = fw > 0 && fh > 0 ? fw * fh : 360 * 240;
+    const frame = fw > 0 && fh > 0 ? [fw, fh] : [360, 240];
+    const frameArea = frame[0] * frame[1];
     const textBoxes = labelsOf(svg, rules).filter(l => texts.some(t => t.node === l.node)).map(l => l.box);
     const textNodes = new Set(texts.map(t => t.node));
     // Leader lines: a still line from a label to the part it names.
@@ -1121,6 +1147,8 @@ function wordingIn(source) {
         return [apply(m, num(a.x1, 0), num(a.y1, 0)), apply(m, num(a.x2, 0), num(a.y2, 0))];
     }).filter(l => l && l.every(finite));
     const groups = new Map();
+    // Same-fill shapes in one <g> drawn as one part (the tiers of a bracket set).
+    const clusters = new Map();
     const motionMemo = new WeakMap();
     for (const node of flat(svg)) {
         if (!/^(rect|circle|ellipse|polygon)$/.test(node.name) || ancestorHidden(node)) continue;
@@ -1133,26 +1161,47 @@ function wordingIn(source) {
         const solidFill = num(inherited(node, rules, 'fill-opacity'), 1) >= 0.5;
         if (!solidFill && !outlined) continue;
         if (!opacityOver(node, rules, times, outlined && !solidFill ? 'stroke' : 'fill', shown).some(o => o >= 0.5)) continue;
-        const b = shapeBox(node, rules, times, motionMemo);
+        if (Date.now() > until) return null;
+        const b = shapeBox(node, rules, times, motionMemo, frame);
         if (!b) continue;
         const [w, h] = [b[2] - b[0], b[3] - b[1]];
         if (w * h < NAMED_AREA || w * h > frameArea / 5 || Math.min(w, h) < 6) continue;
+        // A strip across the frame is ground, a road or a table top.
+        if (w >= frame[0] * 0.8 || h >= frame[1] * 0.8) continue;
         const kind = `${node.name} ${r(w)}x${r(h)} ${fill}`;
-        if (!groups.has(kind)) groups.set(kind, { node, fill, w, h, boxes: [], grouped: false });
+        if (!groups.has(kind)) groups.set(kind, { node, fill, w, h, boxes: [], parts: [], grouped: false });
+        let c = null;
+        if (node.parent?.name === 'g') {
+            if (!clusters.has(node.parent)) clusters.set(node.parent, new Map());
+            const byFill = clusters.get(node.parent);
+            if (!byFill.has(fill)) byFill.set(fill, { box: b.slice() });
+            c = byFill.get(fill);
+            c.box = [Math.min(c.box[0], b[0]), Math.min(c.box[1], b[1]), Math.max(c.box[2], b[2]), Math.max(c.box[3], b[3])];
+        }
         groups.get(kind).boxes.push(b);
-        // Words written on the shape in its own group travel with it (a word
-        // tile that slides): compare them in the group's own coordinates.
+        groups.get(kind).parts.push(c);
+        // Words in the shape's own group travel with it (a word tile that
+        // slides, a part that grows in with its name): compare them in the
+        // group's own coordinates.
         const own = localBox(node);
-        if (own && node.parent?.children.some(c => textNodes.has(c) && onBox(own, num(c.attrs.x, 0), num(c.attrs.y, 0)))) groups.get(kind).grouped = true;
+        if (own && node.parent?.children.some(c => textNodes.has(c) && !c.attrs.transform
+            && linesOf(c, rules, IDENTITY).some(l => gap(own, l.box) <= NAME_REACH))) groups.get(kind).grouped = true;
     }
     // A row name starts at the left margin, level with its row, before it.
-    const rowName = (b, t) => t[0] <= (fw > 0 ? fw : 360) / 5 && t[2] <= b[0]
+    const rowName = (b, t) => t[0] <= frame[0] / 5 && t[2] <= b[0]
         && Math.min(b[3], t[3]) - Math.max(b[1], t[1]) >= (t[3] - t[1]) / 2 && gap(b, t) <= ROW_REACH;
     const near = (box, p) => gap(box, [p[0], p[1], p[0], p[1]]) <= NAME_REACH;
-    const leads = (b, t) => leaders.some(([p, q]) => (near(b, p) && near(t, q)) || (near(b, q) && near(t, p)));
     for (const g of groups.values()) {
+        if (Date.now() > until) return null;
         if (g.grouped) continue;
-        if (g.boxes.some(b => textBoxes.some(t => gap(b, t) <= NAME_REACH || rowName(b, t) || leads(b, t)))) continue;
+        const isNamed = (b) => {
+            const mine = leaders.filter(([p, q]) => near(b, p) || near(b, q));
+            return textBoxes.some(t => gap(b, t) <= NAME_REACH || rowName(b, t)
+                || mine.some(([p, q]) => (near(b, p) && near(t, q)) || (near(b, q) && near(t, p))));
+        };
+        const partSized = (c) => c && (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]) <= frameArea / 5;
+        const named = g.boxes.some((b, i) => isNamed(b) || (partSized(g.parts[i]) && isNamed(g.parts[i].box)));
+        if (named) continue;
         const [b, n] = [g.boxes[0], g.boxes.length];
         const what = `${g.fill} ${g.node.name} about ${r(g.w)} by ${r(g.h)}`;
         problems.push({
@@ -1169,7 +1218,7 @@ function wordingIn(source) {
  * Words on a drawing that do not teach: captions written as notes (`note`),
  * letter codes the picture never spells out (`code`), solid shapes with no
  * name (`unnamed`). Each has a `message` for the fix pass; null when the
- * drawing cannot be read.
+ * drawing cannot be read within BUDGET_MS.
  */
 export function wordingProblems(source) {
     try { return wordingIn(source); } catch { return null; }
@@ -1186,5 +1235,5 @@ export function layoutError(problems, max = 6) {
 export function wordingError(problems, max = 6) {
     const named = problems.slice(0, max).map(p => `- ${p.message}`);
     const rest = problems.length > max ? `\n- and ${problems.length - max} more like these.` : '';
-    return `The drawing works, but some of its words do not teach, so a learner watching it cannot say what it showed:\n${named.join('\n')}${rest}\nUse the names and terms the scene brief gives. Keep every shape, motion and timing as it is, and keep each new word at least 4 units clear of every line and other label (make the frame taller if it needs the room).`;
+    return `The drawing works, but some of its words do not teach, so a learner watching it cannot say what it showed:\n${named.join('\n')}${rest}\nUse the names and terms the scene brief gives. Keep every shape, motion and timing as it is, and keep each new word at least 4 units clear of every line and other label (make the frame taller, up to 320, if it needs the room).`;
 }
