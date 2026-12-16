@@ -60,6 +60,9 @@ interface Props {
     onRepaired?: (originalCode: string, repairedCode: string) => void;
     /** The "This is wrong" flag, drawn at the stem's top-right (`ui/ReportItem`). */
     report?: ReactNode;
+    /** A label over the stem ("Check your understanding"): the flag shares
+     *  its row, and the stem below takes the full width. */
+    heading?: ReactNode;
     /** Set once the question is reported: what that did, said under the
      *  stem, and in place of the input when it was never answered. */
     reportedNote?: ReactNode;
@@ -77,7 +80,7 @@ interface Props {
  * Both go through `gradeAnswer`, which knows which formats grade locally and
  * which through the checker, so this component knows no format by name.
  */
-export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, reportedNote, helpKey, onDraft }: Props) {
+export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, heading, reportedNote, helpKey, onDraft }: Props) {
     const { t } = useTranslation();
     const [draft, setDraft] = useState('');
     const [checking, setChecking] = useState(false);
@@ -214,15 +217,25 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
         // One item: the flag at the stem and the line under a wrong verdict
         // open the same dialog.
         <ReportScope>
+            {/* The flag never stands beside the stem: with its "Written by
+                AI" mark it is a third of a phone's width, and a column beside
+                it squeezed the whole question. It shares the label's row, or
+                floats in the stem's corner so only the first line makes room. */}
+            {heading && (
+                <div className="flex items-center justify-between gap-2 mb-3">
+                    <div className="min-w-0">{heading}</div>
+                    {report && <div className="-my-1.5 -me-1 shrink-0">{report}</div>}
+                </div>
+            )}
             {/* Explain on selected text (`SelectionExplain`), before the
                 answer too: then, and while a second try is open, it explains
                 the selected words alone and never answers the question. */}
             <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result && !checking })} data-explainable="">
-                <div className="flex items-start gap-2 mb-3">
-                    <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
+                <div className="flow-root mb-3">
+                    {!heading && report && <div className="float-end ms-2 -my-1 -me-1">{report}</div>}
+                    <div className="text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />
                     </div>
-                    {report && <div className="-mt-1 -me-1">{report}</div>}
                 </div>
 
                 {reportedNote && <div className="-mt-1 mb-3">{reportedNote}</div>}

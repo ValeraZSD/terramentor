@@ -238,7 +238,21 @@ function EvidenceRowItem({ row, deck, onOpen }: { row: EvidenceRow; deck: boolea
         // No wrap: the flag stays at the row's top right on a phone too.
         <li className="flex items-start gap-3 py-3">
             <span className="w-14 shrink-0 pt-0.5 text-xs tabular-nums text-slate-500 dark:text-slate-400">{day(row.at)}</span>
-            <div className="min-w-0 flex-1">
+            {/* The flag floats in the text's corner: as a column, its "Written
+                by AI" mark narrowed every line of the question. */}
+            <div className="flow-root min-w-0 flex-1">
+                {row.ref && (
+                    <ReportItem
+                        itemRef={row.ref}
+                        surface="topic"
+                        shown={{ correct: right ?? undefined }}
+                        listed
+                        // No reload on a report: a one-answer row with its answer
+                        // taken out is deleted, and its Undo would go with it. The
+                        // panel reads the trail again when the dialog closes.
+                        className="float-end ms-2 -mt-1 -mb-2"
+                    />
+                )}
                 <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
                     <span className="font-medium text-slate-800 dark:text-slate-100">{kind}</span>
                     <span className={right === true
@@ -277,18 +291,6 @@ function EvidenceRowItem({ row, deck, onOpen }: { row: EvidenceRow; deck: boolea
                     </Button>
                 )}
             </div>
-            {row.ref && (
-                <ReportItem
-                    itemRef={row.ref}
-                    surface="topic"
-                    shown={{ correct: right ?? undefined }}
-                    listed
-                    // No reload on a report: a one-answer row with its answer
-                    // taken out is deleted, and its Undo would go with it. The
-                    // panel reads the trail again when the dialog closes.
-                    className="-mt-1"
-                />
-            )}
         </li>
     );
 }
@@ -313,7 +315,19 @@ function ShakyList({ items, total, nodeId, title }: { items: ShakyQuestion[]; to
             <ul className="divide-y divide-slate-200 dark:divide-slate-700">
                 {items.map((s, i) => (
                     <li key={s.ref ?? `${i}:${s.question}`} className="flex items-start gap-3 py-3">
-                        <div className="min-w-0 flex-1">
+                        {/* The flag floats in the question's corner, as on the evidence rows. */}
+                        <div className="flow-root min-w-0 flex-1">
+                            {s.ref && (
+                                <ReportItem
+                                    itemRef={s.ref}
+                                    surface="topic"
+                                    shown={{ correct: false }}
+                                    listed
+                                    // As on the evidence rows: no reload under an
+                                    // open Undo; closing the dialog reads it again.
+                                    className="float-end ms-2 -mt-1 -mb-2"
+                                />
+                            )}
                             {/* Explain on its words (`SelectionExplain`): a
                                 question already answered, here to be learned. */}
                             <p className="break-words text-sm text-slate-800 dark:text-slate-100" data-explainable=""
@@ -322,17 +336,6 @@ function ShakyList({ items, total, nodeId, title }: { items: ShakyQuestion[]; to
                                 {t("Missed {{count}} times in a row", { count: s.misses })}
                             </p>
                         </div>
-                        {s.ref && (
-                            <ReportItem
-                                itemRef={s.ref}
-                                surface="topic"
-                                shown={{ correct: false }}
-                                listed
-                                // As on the evidence rows: no reload under an
-                                // open Undo; closing the dialog reads it again.
-                                className="-mt-1"
-                            />
-                        )}
                     </li>
                 ))}
             </ul>

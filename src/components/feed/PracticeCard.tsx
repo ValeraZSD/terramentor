@@ -295,12 +295,15 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 can give away, so nothing is taken out of its marks. */}
             <div className="rounded-xl border border-accent/30 bg-accent/5 p-4" data-explainable=""
                 {...explainRegion(card.nodeId, card.nodeTitle, 'question', { unanswered: phase !== 'result' })}>
-                <div className="flex items-start justify-between gap-3 mb-3">
+                {/* With the flag's "Written by AI" mark the end group is most
+                    of a phone's card: too wide for the label, it takes the row
+                    above it (reverse rows, so cross-end is the top). */}
+                <div className="flex flex-wrap-reverse items-end justify-between gap-x-3 gap-y-2 mb-3">
                     <p className="flex items-center gap-1.5 text-2xs font-semibold text-accent-fg">
                         <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
                         {t("On paper · {{modeLabel}}", { modeLabel })}
                     </p>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="ms-auto flex items-center gap-2 shrink-0">
                         <span className="text-2xs font-medium px-2 py-0.5 rounded-full bg-accent/10 text-accent-fg whitespace-nowrap">
                             {t("{{totalWeight}} marks", { count: totalWeight, totalWeight })}
                         </span>

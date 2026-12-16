@@ -874,17 +874,20 @@ export default function MasteryGateModal({
                                     // too (`SelectionExplain`): it never answers it,
                                     // and the answer is left out of the score.
                                     <div ref={answerArea} {...(() => { const at = questionTopic(q, { nodeId, nodeTitle }); return explainRegion(at.nodeId, at.nodeTitle, 'question', { unanswered: true, uncounted: !awaitingReply, item: currentQ }); })()} data-explainable="">
-                                        <div className="flex items-start gap-2 mb-4">
-                                            <div className="min-w-0 flex-1 text-slate-800 dark:text-slate-100 font-medium">
-                                                <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />
-                                            </div>
+                                        {/* The flag floats in the stem's corner: as a
+                                            column beside it, with its "Written by AI"
+                                            mark, it narrowed every line of the stem. */}
+                                        <div className="flow-root mb-4">
                                             <ReportItem
                                                 key={ref ?? currentQ}
                                                 itemRef={ref}
                                                 surface="mastery_check"
                                                 shown={answers[currentQ] ? { answer: answers[currentQ] } : undefined}
-                                                className="-mt-1.5 -me-1.5"
+                                                className="float-end ms-2 -my-1 -me-1.5"
                                             />
+                                            <div className="text-slate-800 dark:text-slate-100 font-medium">
+                                                <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />
+                                            </div>
                                         </div>
 
                                         {/* Keyed on the question so moving on remounts the

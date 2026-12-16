@@ -305,8 +305,13 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             )}
             {offerEarlier && <EarlierParts card={card} />}
             {(label || heading) && (
-                <div className="mb-3 flex items-start gap-2">
-                    <div className="min-w-0 flex-1">
+                // The flag floats in the corner: as a column, read aloud and the
+                // "Written by AI" mark narrowed every line of a long heading.
+                <div className="mb-3 flow-root">
+                    {/* Over a label, the flag takes the label's line alone, so the
+                        heading below keeps the full width. */}
+                    {flag && <div className={label ? 'float-end ms-2 -mb-2' : 'float-end ms-2'}>{flag}</div>}
+                    <div>
                         {/* Body-adjacent size, not small print: at text-2xs a
                             learner read "Part 1 of 2" past and took the end of
                             part 1 for the end of the lesson. */}
@@ -319,7 +324,6 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                             </Heading>
                         )}
                     </div>
-                    {flag}
                 </div>
             )}
 

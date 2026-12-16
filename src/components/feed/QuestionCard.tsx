@@ -140,16 +140,17 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         // "stop and think" signal, matching the lesson part's own label.
         return (
             <div>
-                {labelled && (
-                    <p className="flex items-center gap-1.5 mb-3 text-2xs font-semibold text-accent-fg">
-                        {labelDone && !kept
-                            ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
-                            : <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />}
-                        {t("Check your understanding")}
-                    </p>
-                )}
                 <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
                     surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
+                    // The eyebrow's row carries the flag, so the stem keeps the card's width.
+                    heading={labelled && (
+                        <p className="flex items-center gap-1.5 text-2xs font-semibold text-accent-fg">
+                            {labelDone && !kept
+                                ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                                : <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />}
+                            {t("Check your understanding")}
+                        </p>
+                    )}
                     onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
                 {continueButton}
             </div>

@@ -43,11 +43,13 @@ function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled }:
                 answer: it gets no verdict here, and the part below answers it. */}
             <div className="py-4 first:pt-0 border-t border-slate-200 dark:border-slate-700 first:border-t-0" data-explainable=""
                 {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: true })}>
-                <div className="flex items-start gap-2 mb-3">
-                    <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
+                {/* The flag floats in the stem's corner: as a column of its
+                    own, with its "Written by AI" mark, it narrowed every line. */}
+                <div className="flow-root mb-3">
+                    {ref && <div className="float-end ms-2 -my-1 -me-1"><ReportItem itemRef={ref} surface="feed" inStream /></div>}
+                    <div className="text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={item.question.question} nodeId={nodeId} surface="feed-question" media={item.question.media} />
                     </div>
-                    {ref && <div className="-mt-1 -me-1"><ReportItem itemRef={ref} surface="feed" inStream /></div>}
                 </div>
                 {reported
                     ? <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
