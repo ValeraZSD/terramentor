@@ -756,11 +756,11 @@ try {
     ok('a hundred links still go four at a time', reads.length === 9, reads.length);
     // The same cap holds for files picked one by one, not only a folder's.
     const capInput = [...all().querySelectorAll('input[type="file"]')].find(i => !i.hasAttribute('webkitdirectory'));
-    const toastsAtCap = useStore.getState().toasts.length;
+    act(() => useStore.setState({ toasts: [] }));
     Object.defineProperty(capInput, 'files', { value: [new w.File(['notes'], 'One too many.txt', { type: 'text/plain' })], configurable: true });
     await act(async () => { capInput.dispatchEvent(new w.Event('change', { bubbles: true })); });
     await settle();
-    const capToast = useStore.getState().toasts.slice(toastsAtCap).find(x => /at most 100 links and files/.test(x.message));
+    const capToast = useStore.getState().toasts.find(x => /at most 100 links and files/.test(x.message));
     ok('a file picked with the list full is left out too, and it says so', rows() === 100 && !/One too many/.test(all().textContent) && !!capToast, [rows(), capToast?.message]);
     // Two picks that land before one render share the last place: the second
     // is cut by the live count, not by what its own pick saw, and that cut is
