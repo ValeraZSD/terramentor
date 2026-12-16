@@ -53,6 +53,76 @@ const { enableMaster, masterHello, masterPull, masterPush, TAKES } = await impor
 const { syncRound } = await import(B + 'syncDevice.js');
 const { WIRE_TABLES, encodeTable, wireContext } = await import(B + 'syncWire.js');
 const { PROJECT_SETTING_PREFIXES } = await import(B + 'settingsSchema.js');
+const { claimStep, foldObservation, practiceCeiling, ratesOf, replayEvidence } = await import(B + 'masteryFold.js');
+
+// ---- a topic's estimate, as the app writes it (mastery.js, claims.js) ----------------------
+// Default rates and guess floors: no copy here has fitted rates or a format.
+
+const RATES = ratesOf(null);
+const CAP = practiceCeiling(0.85);
+/** SQLite's CURRENT_TIMESTAMP form of a copy's clock, as mastery.js stamps a row. */
+const stampOf = (c) => c.iso().replace('T', ' ').slice(0, 19);
+/** mastery.js getNodeMastery: the topic's row, made empty when there is none. */
+function estimateOf(c, nodeId) {
+    let rec = c.one('SELECT * FROM node_mastery WHERE node_id = ?', nodeId);
+    if (!rec) {
+        c.run('INSERT INTO node_mastery (node_id, mastery_score, created_at, last_updated) VALUES (?, 0.0, ?, ?)', nodeId, stampOf(c), stampOf(c));
+        rec = c.one('SELECT * FROM node_mastery WHERE node_id = ?', nodeId);
+    }
+    return rec;
+}
+
+/** mastery.js applyAttempt on copy `c`: the evidence row, and the topic's estimate folded here. Returns the row's uuid. */
+export function answerHere(c, nodeId, score, total, uuid = c.sim.rng.uuid()) {
+    const rec = estimateOf(c, nodeId);
+    c.run(`INSERT INTO mastery_evidence (uuid, node_id, evidence_type, score, total, created_at) VALUES (?, ?, 'quiz', ?, ?, ?)`,
+        uuid, nodeId, score, total, stampOf(c));
+    const f = foldObservation(rec, score, total, RATES);
+    c.run('UPDATE node_mastery SET mastery_score = ?, total_attempts = ?, correct_attempts = ?, last_updated = ? WHERE node_id = ?',
+        f.mastery_score, f.total_attempts, f.correct_attempts, stampOf(c), nodeId);
+    return uuid;
+}
+
+/** claims.js recordClaim on copy `c`: the step here and the claim row. Returns the row's uuid. */
+export function claimHere(c, nodeId, correct, uuid = c.sim.rng.uuid()) {
+    if (correct) estimateOf(c, nodeId);
+    const rec = c.one('SELECT * FROM node_mastery WHERE node_id = ?', nodeId);
+    const mark = c.one('SELECT id FROM mastery_evidence WHERE node_id = ? ORDER BY created_at DESC, id DESC LIMIT 1', nodeId)?.id ?? 0;
+    const before = rec ? Number(rec.mastery_score) || 0 : null;
+    const last = c.one(`SELECT mastery_after FROM mastery_claims WHERE node_id = ? AND evidence_mark = ? AND mastery_after < mastery_before
+        ORDER BY id DESC LIMIT 1`, nodeId, mark);
+    const { after } = claimStep({
+        before, correct, p_G: undefined, cap: CAP, held: !!last, lastLowered: last ? Number(last.mastery_after) : null,
+        seed: rec ? Math.max(Number(rec.transferred_prior) || 0, Number(rec.placement_prior) || 0) : 0,
+    }, RATES);
+    if (rec && after !== before) c.run('UPDATE node_mastery SET mastery_score = ? WHERE node_id = ?', after, nodeId);
+    c.run(`INSERT INTO mastery_claims (uuid, node_id, source, correct, mastery_before, mastery_after, evidence_mark, created_at)
+        VALUES (?, ?, 'mcp', ?, ?, ?, ?, ?)`, uuid, nodeId, correct ? 1 : 0, before, after, mark, c.iso());
+    return uuid;
+}
+
+/** mastery.js rescoreNode on copy `c`: the topic replayed from its seed, its counters moved by the change. */
+export function rebuildHere(c, nodeId, score, total) {
+    const rec = estimateOf(c, nodeId);
+    const rows = c.all(`SELECT score, total FROM mastery_evidence WHERE node_id = ? AND evidence_type != 'placement'
+        ORDER BY julianday(created_at), id`, nodeId);
+    const p = replayEvidence(rows, Math.max(rec.transferred_prior ?? 0, rec.placement_prior ?? 0), RATES);
+    c.run(`UPDATE node_mastery SET mastery_score = ?, total_attempts = MAX(0, total_attempts + ?), correct_attempts = MAX(0, correct_attempts + ?)
+        WHERE node_id = ?`, p, total, score, nodeId);
+}
+
+/** mastery.js applySeededPrior on copy `c` (placement): written only while the topic is unmeasured here. */
+export function seedHere(c, nodeId, prior) {
+    const rec = estimateOf(c, nodeId);
+    if ((rec.total_attempts || 0) > 0) return false;
+    const value = prior > 0 ? prior : null;
+    c.run('UPDATE node_mastery SET placement_prior = ?, placement_sources = ?, placement_at = ? WHERE node_id = ?',
+        value, value == null ? null : '[]', value == null ? null : stampOf(c), nodeId);
+    const after = c.one('SELECT transferred_prior, placement_prior FROM node_mastery WHERE node_id = ?', nodeId);
+    c.run('UPDATE node_mastery SET mastery_score = ?, last_updated = ? WHERE node_id = ?',
+        Math.max(after.transferred_prior ?? 0, after.placement_prior ?? 0), stampOf(c), nodeId);
+    return true;
+}
 
 /** Run the app's start on `file` (made empty, or migrated), in a child process. */
 export function bootLibrary(file, vault = `${file}.vault`) {
@@ -330,12 +400,32 @@ export const MOVES = {
         return true;
     },
     answer(c) {
-        // An answer the app graded: its evidence row, as mastery.js writes it.
+        // An answer the app graded: its evidence row and the topic's estimate, as mastery.js writes them.
         const n = c.pick('SELECT id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
         if (!n) return false;
         const total = c.sim.rng.chance(0.5) ? 1 : 4;
-        c.run(`INSERT INTO mastery_evidence (uuid, node_id, evidence_type, score, total, created_at) VALUES (?, ?, 'quiz', ?, ?, ?)`,
-            c.made('mastery_evidence', c.sim.rng.uuid()), n.id, c.sim.rng.int(total + 1), total, c.iso());
+        answerHere(c, n.id, c.sim.rng.int(total + 1), total, c.made('mastery_evidence', c.sim.rng.uuid()));
+        return true;
+    },
+    claim(c) {
+        // An agent's claim on a topic (claims.js).
+        const n = c.pick('SELECT id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
+        if (!n) return false;
+        claimHere(c, n.id, c.sim.rng.chance(0.5), c.made('mastery_claims', c.sim.rng.uuid()));
+        return true;
+    },
+    seed(c) {
+        // A placement head start on a topic not yet answered here, or its withdrawal.
+        const n = c.pick('SELECT id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
+        if (!n) return false;
+        return seedHere(c, n.id, c.sim.rng.chance(0.2) ? 0 : 0.1 + c.sim.rng.int(50) / 100);
+    },
+    reportAnswer(c) {
+        // An item report takes an answer out (itemReports.js): the row goes and the topic is rebuilt here.
+        const e = c.pick("SELECT id, node_id, score, total FROM mastery_evidence WHERE evidence_type = 'quiz' ORDER BY uuid");
+        if (!e) return false;
+        c.run('DELETE FROM mastery_evidence WHERE id = ?', e.id);
+        rebuildHere(c, e.node_id, -e.score, -e.total);
         return true;
     },
     studyTime(c) {
@@ -358,7 +448,7 @@ export const MOVES = {
 const WEIGHTS = [
     ['newCourse', 2], ['newTopic', 6], ['newCard', 6], ['newLink', 2], ['editCourse', 2], ['editTopic', 6], ['editCard', 5],
     ['progress', 3], ['moveTopic', 5], ['moveCard', 2], ['softDelete', 4], ['restore', 3], ['purge', 2], ['rate', 4],
-    ['undo', 2], ['answer', 3], ['setting', 3], ['studyTime', 3],
+    ['undo', 2], ['answer', 3], ['claim', 2], ['seed', 2], ['reportAnswer', 1], ['setting', 3], ['studyTime', 3],
 ];
 const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
 
@@ -407,6 +497,12 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             if (r.paused) problems.push(`${d.name} paused: ${JSON.stringify(r.paused)}`);
             counts.merged += r.merged ?? 0;
             counts.refused += r.refused ?? 0;
+            // A round that left nothing waiting here leaves every topic's estimate the master's.
+            if (!r.paused && !r.waiting && !linesOf(d)) {
+                counts.estimateChecks = (counts.estimateChecks || 0) + 1;
+                const off = estimatesOff(master, d);
+                if (off.length) problems.push(`after a round, ${d.name} shows ${off.length} topics' estimates other than the master's: ${off.slice(0, 2).join('; ')}\n    ${sim.log.slice(-8).join('\n    ')}`);
+            }
             return r;
         } catch (e) {
             if (!(e instanceof Fault)) throw e;
@@ -417,7 +513,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         }
     };
 
-    const log = (what) => { sim.log.push(`step ${sim.step}: ${what}`); if (sim.log.length > 40) sim.log.shift(); };
+    const log = (what) => { sim.log.push(`step ${sim.step}: ${what}`); if (!watch && sim.log.length > 40) sim.log.shift(); };
     for (sim.step = 0; sim.step < steps; sim.step++) {
         sim.now += 1000 * (1 + rng.int(rng.chance(0.05) ? 7200 : 120));
         const roll = rng.next();
@@ -502,7 +598,20 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     if (!counts.restores) {
         const off = master.db.prepare(`SELECT f.uuid, f.review_count AS n, (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id) AS rows
             FROM flashcards f /* with deleted */ WHERE f.review_count <> (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id)`).all();
-        if (off.length) problems.push(`${off.length} cards count other than their reviews on the master: ${off.slice(0, 3).map(o => `${o.uuid} ${o.n} for ${o.rows}`).join(', ')}`);
+        if (off.length) {
+            problems.push(`${off.length} cards count other than their reviews on the master: ${off.slice(0, 3).map(o => `${o.uuid} ${o.n} for ${o.rows}`).join(', ')}`
+                + `\n    ${sim.log.filter(l => l.includes(off[0].uuid.slice(0, 8)) || /syncs|restored/.test(l)).slice(-30).join('\n    ')}`);
+        }
+    }
+    // Every answer is counted once on the master, wherever it was given and
+    // however often its line went: a topic's attempts are its answers.
+    const miscounted = master.db.prepare(`SELECT n.uuid, m.total_attempts AS n,
+            (SELECT COALESCE(SUM(e.total), 0) FROM mastery_evidence e WHERE e.node_id = m.node_id AND e.evidence_type != 'placement') AS answers
+        FROM node_mastery m JOIN nodes n /* with deleted */ ON n.id = m.node_id
+        WHERE m.total_attempts <> (SELECT COALESCE(SUM(e.total), 0) FROM mastery_evidence e WHERE e.node_id = m.node_id AND e.evidence_type != 'placement')`).all();
+    if (miscounted.length) {
+        problems.push(`${miscounted.length} topics count other than their answers on the master: ${miscounted.slice(0, 3).map(o => `${o.uuid} ${o.n} for ${o.answers}`).join(', ')}`
+            + `\n    ${sim.log.filter(l => l.includes(miscounted[0].uuid.slice(0, 8)) || /syncs|restored/.test(l)).slice(-30).join('\n    ')}`);
     }
     const kept = new Set();
     counts.reasons = {};
@@ -520,6 +629,20 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     onEnd?.(copies);
     for (const c of copies) c.db.close();
     return { ok: !problems.length, problems, counts, copies: copies.length };
+}
+
+/** Change lines of travelling tables left on copy `c`. */
+const linesOf = (c) => c.db.prepare(`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_TABLES.map(t => `'${t}'`).join(',')})`).pluck().get();
+
+/** Topics whose estimate on desktop `d` is not the master's, on the wire. */
+export function estimatesOff(master, d) {
+    const enc = (db) => new Map([...encodeTable(wireContext(db), 'node_mastery')]
+        .map(w => [w.k, JSON.stringify(Object.keys(w.v).sort().map(c => [c, w.v[c]]))]));
+    const want = enc(master.db), got = enc(d.db);
+    const out = [];
+    for (const [k, v] of want) if (got.get(k) !== v) out.push(`${k}: ${columnDiff(v, got.get(k), d.name)}`);
+    for (const k of got.keys()) if (!want.has(k)) out.push(`${k} only on ${d.name}`);
+    return out;
 }
 
 /** Every travelling row on the wire, by `table|key`, its columns in a fixed order. */
@@ -573,7 +696,7 @@ export function whole(c) {
 
 /** Run seeds from `first` until `seeds` are done or `untilMs` passes; returns the tally. */
 export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, untilMs = Infinity, log = () => {} } = {}) {
-    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, copies: 0, failed: [] };
+    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, estimateChecks: 0, copies: 0, failed: [] };
     const kinds = {}, reasons = {};
     for (let s = first; s < first + seeds && Date.now() < untilMs; s++) {
         let r;
@@ -587,7 +710,7 @@ export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, u
             continue;
         }
         total.seeds++;
-        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows']) total[k] += r.counts[k] ?? 0;
+        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows', 'estimateChecks']) total[k] += r.counts[k] ?? 0;
         total.copies += r.copies;
         for (const [k, v] of Object.entries(r.counts)) if (MOVES[k] || k === 'race') kinds[k] = (kinds[k] || 0) + v;
         for (const [k, v] of Object.entries(r.counts.reasons || {})) reasons[k] = (reasons[k] || 0) + v;

@@ -23,6 +23,16 @@
 //   * faults: a master that falls over before it commits leaves nothing, and
 //     the line is sent again; a master restored from a backup is noticed, and
 //     the desktops send their libraries again;
+//   * cards: two copies' ratings apart keep the later schedule and add their
+//     counters; undos, late or not; a rating sent again counts once, also
+//     from a copy whose clock runs ahead;
+//   * topic estimates: an answer is folded once by the master, from any copy,
+//     however often its line went; a copy shows its own while its answers are
+//     held, then the master's; head starts travel per kind, a withdrawal
+//     against the later placement by time, none onto a topic measured
+//     elsewhere; claims; an answer taken out replays the topic; an estimate
+//     moved by itself asks for the master's; a copy's score, counters or
+//     strange columns are refused;
 //   * hostile requests are refused with a reason;
 //   * the master's copy of softDelete.js TAKES is the same; turning sync off
 //     drops every table the round added;
@@ -751,6 +761,216 @@ const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcar
     check('counters added: an unknown counter is refused', push([line({ review_count: 1 }, { add: { stability: 1 } })]), [['refused', 'bad_value', null]]);
     check('counters added: never below zero', (push([line({ review_count: 0 }, { add: { review_count: -5 } })]),
     cardOn(w.master, C).review_count), 0);
+    w.close();
+}
+
+{
+    // A desktop whose clock runs ahead: the master judges its rating at its own
+    // clock, then the answer is lost and the line goes again a round later.
+    const w = world({ offsets: [0, 30 * MIN] });
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d2, C);
+    let cut = false;
+    try { await w.sync(d2, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { cut = e instanceof S.Fault; }
+    w.later(10 * MIN);
+    await w.settle();
+    check('a rating sent again from a copy whose clock runs ahead counts once', [cut, cardOn(w.master, C).review_count, w.same()], [true, 1, [0, 0]]);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- topic estimates: answers, claims and head starts ---');
+const estimateOn = (c, X) => c.one('SELECT m.* FROM node_mastery m JOIN nodes n ON n.id = m.node_id WHERE n.uuid = ?', X) ?? null;
+const answer = (c, X, score = 1, total = 1) => c.stamp(() => S.answerHere(c, idOf(c, 'nodes', X), score, total));
+const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCOL, device: d.device, lines }, { now: w.sim.now }).answers
+    .map(a => [a.s, a.reason ?? null, a.column ?? null]);
+{
+    // An answer on one desktop: the master folds it; every copy shows the master's.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    const own = estimateOn(d1, X);
+    check('an answer on one desktop: settled', await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...the master folds it with the same numbers', [m.mastery_score, m.total_attempts, m.correct_attempts], [own.mastery_score, 1, 1]);
+    check('...every copy shows the master\'s estimate', [S.estimatesOff(w.master, d1), S.estimatesOff(w.master, d2)], [[], []]);
+    check('...named by its topic\'s uuid on every copy', [w.master, d1, d2].map(c => c.one('SELECT m.uuid FROM node_mastery m JOIN nodes n ON n.id = m.node_id WHERE n.uuid = ?', X)?.uuid), [X, X, X]);
+    w.close();
+}
+{
+    // Two desktops answer the same topic apart: each answer is folded once.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    w.later(); answer(d2, X, 0, 1);
+    w.later(); answer(d2, X, 2, 3);
+    await w.sync(d2); await w.sync(d1);
+    check('answers given apart: settled', await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...each folded once: the attempts add up', [m.total_attempts, m.correct_attempts], [5, 3]);
+    check('...every copy reads the same', w.same(), [0, 0]);
+    w.close();
+}
+{
+    // The push goes through but its answer is lost: sent again, folded once.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    try { await w.sync(d1, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
+    const lines = d1.one("SELECT COUNT(*) AS n FROM sync_changes WHERE tbl = 'mastery_evidence'").n;
+    await w.settle();
+    check('an answer whose push was answered into the void: its line went again, folded once',
+        [lines, estimateOn(w.master, X).total_attempts, w.same()], [1, 1, [0, 0]]);
+    w.close();
+}
+{
+    // A copy's answers are held (the master asks for an update): it shows its
+    // own estimate, the master's waits, then the master's once they are folded.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    w.later(); answer(d2, X, 0, 1);
+    await w.sync(d2);
+    const own = estimateOn(d1, X);
+    const held = { ...w.net, push: (req) => ({ answers: req.lines.map(() => ({ s: 'refused', reason: 'update_needed' })), head: null }) };
+    const r = await syncRound(d1.db, held, { now: d1.time() });
+    check('answers held: the copy shows its own estimate, the master\'s waits in its inbox',
+        [r.held > 0, estimateOn(d1, X).mastery_score === own.mastery_score, estimateOn(d1, X).total_attempts,
+            d1.one("SELECT COUNT(*) AS n FROM sync_inbox WHERE tbl = 'node_mastery'").n], [true, true, 1, 1]);
+    check('...sent at last: settled', await w.settle(), true);
+    check('...the master\'s estimate, both answers in it, on every copy', [estimateOn(d1, X).total_attempts, w.same()], [2, [0, 0]]);
+    w.close();
+}
+{
+    // A head start on an unmeasured topic travels; on a topic another copy
+    // measured meanwhile it stands nowhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, Y } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.6));
+    await w.settle();
+    check('a head start on an unmeasured topic: every copy starts there', [estimateOn(w.master, X).mastery_score, estimateOn(d2, X).placement_prior, w.same()], [0.6, 0.6, [0, 0]]);
+    w.later(); answer(d1, Y, 1, 1);
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', Y), 0.7));
+    await w.sync(d1); await w.sync(d2);
+    await w.settle();
+    const m = estimateOn(w.master, Y);
+    check('...a head start for a topic measured elsewhere meanwhile is not written', [m.placement_prior, m.total_attempts, w.same()], [null, 1, [0, 0]]);
+    w.close();
+}
+{
+    // Withdrawn on one copy, placed again later on another: the later stands,
+    // whatever order they arrive in.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    await w.settle();
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.6));
+    await w.sync(d1); await w.sync(d2);
+    await w.settle();
+    check('a head start withdrawn before another copy placed it again: the later stands',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d2, X).mastery_score, w.same()], [0.6, 0.6, [0, 0]]);
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    await w.settle();
+    check('...withdrawn after it: withdrawn everywhere', [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    w.close();
+}
+{
+    // A claim travels as a row; the master takes its step once.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.claimHere(d1, idOf(d1, 'nodes', X), true));
+    const own = estimateOn(d1, X).mastery_score;
+    await w.settle();
+    check('a right claim on an unmeasured topic: the master takes the same step', [own > 0, estimateOn(w.master, X).mastery_score, w.same()], [true, own, [0, 0]]);
+    // Its lift falls away here when a head start is withdrawn: nothing of the
+    // row goes up, and this copy takes the master's word back.
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0));
+    const at = w.pushes.length;
+    await w.settle();
+    const asked = w.pushes.slice(at).flatMap(p => p.lines).filter(l => l.t === 'node_mastery');
+    check('...an estimate moved here by itself asks for the master\'s with an empty line, and takes it',
+        [asked.map(l => [l.g, l.v]), estimateOn(d1, X).mastery_score, w.same()], [[['row', {}]], own, [0, 0]]);
+    w.close();
+}
+{
+    // An answer taken out (an item report) replays its topic on the master.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    w.later(); const E = answer(d1, X, 0, 2);
+    await w.settle();
+    w.later(); d1.stamp(() => {
+        const e = d1.one('SELECT id, node_id, score, total FROM mastery_evidence WHERE uuid = ?', E);
+        d1.run('DELETE FROM mastery_evidence WHERE id = ?', e.id);
+        S.rebuildHere(d1, e.node_id, -e.score, -e.total);
+    });
+    await w.settle();
+    const m = estimateOn(w.master, X);
+    check('an answer taken out: the master replays the topic from what is left', [m.total_attempts, m.correct_attempts, m.mastery_score, w.same()],
+        [1, 1, estimateOn(d1, X).mastery_score, [0, 0]]);
+    w.close();
+}
+{
+    // A claim marked on an answer later taken out: its mark passes to the
+    // answer before it by time, the same row on every copy, whatever order
+    // each copy got its answers in.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); const A1 = answer(d2, X, 1, 1);
+    w.later(); const A2 = answer(d1, X, 0, 1);
+    await w.sync(d1); await w.sync(d2); await w.sync(d1);
+    w.later(); const K = d1.stamp(() => S.claimHere(d1, idOf(d1, 'nodes', X), false));
+    await w.settle();
+    w.later(); d2.stamp(() => {
+        const e = d2.one('SELECT id, node_id, score, total FROM mastery_evidence WHERE uuid = ?', A2);
+        d2.run('DELETE FROM mastery_evidence WHERE id = ?', e.id);
+        S.rebuildHere(d2, e.node_id, -e.score, -e.total);
+    });
+    await w.settle();
+    const markOn = (c) => c.one('SELECT e.uuid FROM mastery_claims k JOIN mastery_evidence e ON e.id = k.evidence_mark WHERE k.uuid = ?', K)?.uuid ?? null;
+    check('a claim\'s marked answer taken out: the mark passes to the answer before it, on every copy',
+        [markOn(w.master), markOn(d1), markOn(d2), w.same()], [A1, A1, A1, [0, 0]]);
+    w.close();
+}
+{
+    // What a copy may not send about an estimate.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    w.later(); answer(d1, X, 1, 1);
+    await w.settle();
+    const seq = w.master.one('SELECT seq FROM sync_heads WHERE row_key = ? AND tbl = ?', X, 'node_mastery').seq;
+    const at = S.isoOf(w.sim.now);
+    const line = (g, v, k = X) => ({ t: 'node_mastery', k, g, base: seq, at, v });
+    check('a copy\'s score is refused: the estimate is the master\'s', pushAs(w, d1, [line('row', { mastery_score: 0.99 })]), [['refused', 'bad_value', null]]);
+    check('...as are its counters', pushAs(w, d1, [line('row', { total_attempts: 40 })]), [['refused', 'bad_value', null]]);
+    check('...and a score slipped into a head start', pushAs(w, d1, [line('placement', { placement_prior: 0.5, mastery_score: 0.99 })]), [['refused', 'unknown_column', 'mastery_score']]);
+    check('...and one kind\'s columns in the other\'s line', pushAs(w, d1, [line('placement', { transferred_prior: 0.5 })]), [['refused', 'unknown_column', 'transferred_prior']]);
+    check('...a head start out of range', pushAs(w, d1, [line('placement', { placement_prior: 2 })]), [['refused', 'bad_value', 'placement_prior']]);
+    check('...a gravestone: an estimate goes with its topic', pushAs(w, d1, [{ ...line('gone', undefined) }]).map(a => a[0]), ['refused']);
+    check('...an estimate named other than its topic', pushAs(w, d1, [line('new', { node_id: X, mastery_score: 0.5 }, w.sim.rng.uuid())]).map(a => a[0]), ['refused']);
+    check('...nothing of it written', [estimateOn(w.master, X).mastery_score, estimateOn(w.master, X).total_attempts], [estimateOn(d1, X).mastery_score, 1]);
     w.close();
 }
 
