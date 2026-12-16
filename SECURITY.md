@@ -1281,9 +1281,12 @@ desktop app, or on an older Windows, the page shares a window through the browse
   sound, help level, pause, resume, mute, another window after one closed) answer only a request
   from this computer, and under the desktop launcher only one that carries the owner proof; a
   request relayed by a proxy is refused before the helper hears of it. Another device that may
-  use the server learns only that a window session runs, its state (connecting, live, paused or
-  ended) and its help level: not which window, what the teacher noted, whether a password is
-  being typed, or anything else that happens in it. It may end the session, which stops the pictures and drops the session's notes
+  use the server learns only that a window session runs: its id, its state (connecting, live,
+  paused or ended), its help level, that it is on a window, a count of its state changes, and
+  its epoch, a count that moves at every pause and every resume, so a pause and resume
+  between two looks show. It does not learn which window, what the teacher noted, how long
+  it ran, whether the microphone is off, whether a password is being typed, or anything else
+  that happens in it. It may end the session, which stops the pictures and drops the session's notes
   with it.
 - **How it runs.** Started by the server when the window list or a window session is asked for,
   hidden, with only `SystemRoot`, `windir`, `TEMP` and `TMP` from the environment (a provider key
