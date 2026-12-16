@@ -138,7 +138,9 @@ export function replayEvidence(rows, start, rates, { claims = [], trace = null }
     let p = start;
     let attempts = 0;
     const lowerUpTo = (i) => {
-        while (waiting.length && waiting[0].after < i) {
+        // i === Infinity drains every claim left, the unmarked ones too
+        // (their `after` is Infinity, and Infinity < Infinity is false).
+        while (waiting.length && (i === Infinity || waiting[0].after < i)) {
             const { p_G } = waiting.shift();
             const floor = start > 0 && p >= start ? start : 0;
             p = Math.max(floor, Math.min(p, bktStep(p, false, { p_G, ...rates }).p_K_posterior));
