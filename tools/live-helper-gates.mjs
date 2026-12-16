@@ -523,7 +523,14 @@ function fakeLink() {
         request: async (t, fields) => {
             if (!l.isReady) throw new Error('the helper is not ready');
             l.asked.push({ t, ...fields });
-            if (t === 'windows') return { t: 'windows', list: l.windows };
+            if (t === 'windows') {
+                // `listHold`: a list that waits (a helper still busy); `listFails`: one never answered;
+                // `listErrs`: one the helper answers that it failed at.
+                if (l.listHold) await l.listHold;
+                if (l.listFails) throw Object.assign(new Error('the helper did not answer in time'), { kind: 'timeout' });
+                if (l.listErrs) throw Object.assign(new Error('the screen teacher helper failed: windows failed'), { kind: 'failed' });
+                return { t: 'windows', list: l.windows };
+            }
             if (t === 'watch') {
                 if (l.hold) await l.hold;
                 // A password field has the focus in the window, and then the watch is not answered in time.
@@ -775,6 +782,59 @@ try {
     r = await call('POST', '/api/live/sessions', start);
     ok('and once that pick is answered, a start goes on unheld', r.status === 200 && r.json?.held === false, r.text);
     await call('POST', `/api/live/sessions/${r.json?.id}/end`, {});
+
+    // A watch whose answer was given up on may still start in the helper and tell a password hold before
+    // its stop reaches it: that hold is never taken for the window watched next. Each case: the helper is
+    // still busy (its check after the stop waits), the next watch is asked, the late hold is told, then
+    // the helper catches up.
+    const lateHold = async (failFirst, next) => {
+        let checkGo = () => { }, nextGo = () => { };
+        helper.listHold = new Promise(go => { checkGo = go; });
+        helper.watchFails = true;
+        const failed = await failFirst();
+        helper.watchFails = false;
+        helper.hold = new Promise(go => { nextGo = go; });
+        const nextCall = next();
+        await wait(150);
+        helper.events({ t: 'held', on: true });
+        checkGo();
+        helper.listHold = null;
+        await wait(50);
+        nextGo();
+        helper.hold = null;
+        return [failed, await nextCall];
+    };
+    r = await call('POST', '/api/live/sessions', start);
+    const id7 = r.json?.id;
+    helper.events({ t: 'target', state: 'gone' });
+    let [failedPick, nextPick] = await lateHold(() => call('POST', `/api/live/sessions/${id7}/window`, { window: '123' }), () => call('POST', `/api/live/sessions/${id7}/window`, { window: '123' }));
+    ok('a hold told by a pick answered after its wait is not taken for the window picked next', failedPick.status === 502 && nextPick.status === 200 && nextPick.json?.held === false, `${failedPick.status} ${nextPick.text}`);
+    helper.events({ t: 'target', state: 'gone' });
+    [failedPick, nextPick] = await lateHold(async () => {
+        const f = await call('POST', `/api/live/sessions/${id7}/window`, { window: '123' });
+        await call('POST', `/api/live/sessions/${id7}/end`, {});
+        return f;
+    }, () => call('POST', '/api/live/sessions', start));
+    ok('nor for a session started after the one whose pick it was ended', failedPick.status === 502 && nextPick.status === 200 && nextPick.json?.held === false, `${failedPick.status} ${nextPick.text}`);
+    await call('POST', `/api/live/sessions/${nextPick.json?.id}/end`, {});
+    const [failedStart, nextStart] = await lateHold(() => call('POST', '/api/live/sessions', start), () => call('POST', '/api/live/sessions', start));
+    ok('nor for the start after a start whose watch was given up on', failedStart.status === 502 && nextStart.status === 200 && nextStart.json?.held === false, `${failedStart.status} ${nextStart.text}`);
+    await call('POST', `/api/live/sessions/${nextStart.json?.id}/end`, {});
+    // A helper that answers neither the watch nor the check after its stop is stuck: it is let go, and
+    // the next start brings a new one. One that answers the check as failed has taken it: it stays.
+    const stopsAt = helper.stopped;
+    helper.watchFails = true;
+    helper.listErrs = true;
+    await call('POST', '/api/live/sessions', start);
+    await wait(100);
+    ok('a helper that answers the check after its stop as failed is kept', helper.stopped === stopsAt, helper.stopped);
+    helper.listErrs = false;
+    helper.listFails = true;
+    await call('POST', '/api/live/sessions', start);
+    await until(() => helper.stopped > stopsAt, 2000);
+    ok('a helper that answers neither a watch nor the check after its stop is let go', helper.stopped > stopsAt, helper.stopped);
+    helper.watchFails = false;
+    helper.listFails = false;
 
     // A session that ends while the helper looks for another window: the helper stops again.
     r = await call('POST', '/api/live/sessions', start);

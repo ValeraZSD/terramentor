@@ -104,6 +104,8 @@ export function setLiveHelperForTest(/** @type {typeof helperForTest} */ fn) {
     helperForTest = fn;
     helperLink = null;
     helperMissingAt = -Infinity;
+    unwatching.clear();
+    unwatched = Promise.resolve();
 }
 
 /**
@@ -133,6 +135,8 @@ function onHelperEvent(from, e) {
         session?.end('helper-gone');
         return;
     }
+    // Told by a watch the helper has been asked to stop: no window is watched until it has.
+    if (unwatching.has(from)) return;
     if (!session) {
         // The window closed, or a password field in it had the focus, as the helper answered a start's
         // watch, before the session was made.
@@ -207,6 +211,38 @@ async function useHelper() {
 }
 
 /**
+ * Helpers told to stop watching that have not yet answered the list asked right after, each with how
+ * many such lists are still out. The helper takes its lines in order, so its answer to that list means
+ * the watch has stopped and all it told is in. Until then what it tells of a window is the stopped
+ * watch's, even a watch whose answer was given up on and that started after (a password hold from it
+ * would hold back the window watched next), and no new watch is asked of it.
+ * @type {Map<HelperLink, number>}
+ */
+const unwatching = new Map();
+/** Settles once every such list asked so far has been answered, or given up on. */
+let unwatched = Promise.resolve();
+
+/** Tells the helper to stop watching, and asks the list that says it has. A helper that answers neither the watch nor that list is stuck: it is let go, and the next start brings a new one. @param {HelperLink | null} link */
+function unwatch(link) {
+    if (!link?.alive()) return;
+    try { link.send('unwatch'); } catch { return; }
+    unwatching.set(link, (unwatching.get(link) ?? 0) + 1);
+    // (A helper that answers that the list failed has still taken the line, and the stop before it.)
+    const done = link.request('windows', {}, WATCH_WAIT_MS)
+        .catch((/** @type {any} */ err) => { if (err?.kind === 'timeout') link.stop(); })
+        .finally(() => {
+            const left = (unwatching.get(link) ?? 1) - 1;
+            if (left > 0) unwatching.set(link, left); else unwatching.delete(link);
+        });
+    unwatched = Promise.all([unwatched, done]).then(() => { });
+}
+
+/** Before a watch is asked: every watch the helper was told to stop has. */
+async function untilUnwatched() {
+    while (unwatching.size > 0) await unwatched;
+}
+
+/**
  * A watch the helper may still take up after its answer was given up on is stopped, unless a session
  * started since may have asked for one of its own: the helper takes its lines in order, so this ends
  * the late watch and nothing asked after it.
@@ -214,7 +250,7 @@ async function useHelper() {
  */
 function unwatchLate(link, session) {
     if (startingWindow || (current && current !== session)) return;
-    try { if (link?.alive()) link.send('unwatch'); } catch { }
+    unwatch(link);
 }
 
 /** @param {import('express').Response} res */
@@ -338,10 +374,11 @@ app.post('/api/live/sessions', async (req, res) => {
         heldWhileStarting = false;
         try {
             link = await useHelper();
+            await untilUnwatched();
             watching = await link.request('watch', { id: windowId, epoch: 0, labels, look }, WATCH_WAIT_MS);
         } catch (err) {
             // A watch answered after its wait would leave the helper watching for no session.
-            try { if (link?.alive()) link.send('unwatch'); } catch { }
+            unwatch(link);
             if (/** @type {any} */ (err)?.kind === 'no-helper') return noHelper(res);
             return refuse(res, 502, 'helper', k('The screen teacher could not watch that window. Try again in a moment.'));
         } finally {
@@ -363,7 +400,7 @@ app.post('/api/live/sessions', async (req, res) => {
             if (current === session) current = null;
             if (!current && ticker) { clearInterval(ticker); ticker = null; }
             if (link) {
-                try { if (link.alive()) link.send('unwatch'); } catch { }
+                unwatch(link);
                 if (link === helperLink) idleHelper();
             }
             logActivity({
@@ -503,6 +540,7 @@ app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req
     let link = null;
     try {
         link = await useHelper();
+        await untilUnwatched();
         watching = await link.request('watch', { id: windowId, epoch: session.state().epoch, ...stripLook }, WATCH_WAIT_MS);
     } catch (err) {
         // A watch answered after its wait would leave the helper watching a window the session does not know.
