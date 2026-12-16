@@ -239,12 +239,16 @@ const rerun = readYml('gates-rerun.yml');
 const workflowName = (/^name: (.+)$/m.exec(gates) || [])[1];
 check('it follows the Gates workflow by its name', new RegExp(`\\n {4}workflows: \\[${workflowName}\\]\\n {4}types: \\[completed\\]\\n`).test(rerun) && /\n {2}workflow_run:\n/.test(rerun), rerun);
 check('its token can re-run jobs and read the repository, nothing else', /\npermissions:\n {2}actions: write\n {2}contents: read\n\n/.test(rerun) && (rerun.match(/permissions:/g) || []).length === 1);
-const uses = rerun.match(/^\s*- uses: .*$/gm) || [];
 const code = rerun.replace(/^\s*#.*$/gm, '');
+// Every `uses:`, as a list item or a key further down a step.
+const uses = code.match(/^\s*(?:- )?uses:.*$/gm) || [];
+const steps = code.slice(code.indexOf('\n    steps:\n')).split(/\n {6}- /).slice(1);
 check('it runs nothing from the run it looks at: one checkout, of main\'s log reader alone, without credentials',
-    uses.length === 2 && /- uses: actions\/checkout@[0-9a-f]{40} /.test(uses[0]) && /- uses: actions\/setup-node@[0-9a-f]{40} /.test(uses[1])
-    && /\n {10}ref: main\n {10}persist-credentials: false\n {10}sparse-checkout: tools\/flake-ledger\.mjs\n {10}sparse-checkout-cone-mode: false\n/.test(rerun)
-    && !/\bnpm |\bnpx /.test(code) && (code.match(/\bnode /g) || []).length === 1 && /\$\(node tools\/flake-ledger\.mjs --decide "\$RUN_ID"\)/.test(code), uses.join('\n'));
+    uses.length === 2 && steps.length === 3
+    && /^uses: actions\/checkout@[0-9a-f]{40} # v\d+\n {8}with:\n {10}ref: main\n {10}persist-credentials: false\n {10}sparse-checkout: tools\/flake-ledger\.mjs\n {10}sparse-checkout-cone-mode: false\n*$/.test(steps[0])
+    && /^uses: actions\/setup-node@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}node-version: '\d+'\n*$/.test(steps[1])
+    && /^name: .*\n {8}env:\n/.test(steps[2]) && !/\buses:/.test(steps[2])
+    && !/\b(npm|npx|curl|wget|download)\b/.test(code) && (code.match(/\bnode /g) || []).length === 1 && /\$\(node tools\/flake-ledger\.mjs --decide "\$RUN_ID"\)/.test(code), uses.join('\n'));
 check('only a first attempt that failed is re-run', /\n {4}if: github\.event\.workflow_run\.conclusion == 'failure' && github\.event\.workflow_run\.run_attempt == 1\n/.test(rerun));
 check('it re-runs the failed jobs only', /gh run rerun "\$RUN_ID" --failed\n/.test(rerun));
 const script = rerun.slice(rerun.indexOf('        run: |'));

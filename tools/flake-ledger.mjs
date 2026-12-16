@@ -44,8 +44,7 @@ import { pathToFileURL } from 'node:url';
  * tools/flake-ledger.mjs --days 14`); remove an entry with its fix.
  */
 export const KNOWN_FLAKY = [
-    { suite: 'tools/creation-continue-gates.mjs', line: /a continuation the client gave up on while it waited never starts/ },
-    { suite: 'tools/new-course-gates.mjs', line: /links over the \d+ a course takes are left out|two drops read in one tick/ },
+    { suite: 'tools/new-course-gates.mjs', line: /two drops read in one tick/ },
     { suite: 'tools/still-first-gates.mjs', line: /held under Play|redraw(n)? at a new width|playing, the picture runs uncovered|plays (after its Play|when it lands)|a key on the stage asks nothing/ },
     { suite: 'tools/perf-budget-gates.mjs', line: /: \d+ ms of \d+ ms \(\d+%\) — over its budget by \d+ ms$/ },
     { suite: 'tools/start-lock-gates.mjs', line: /the server releases its lock when it stops|found it and left/ },
@@ -96,11 +95,16 @@ export function failedSuites(lines) {
             suite,
             count,
             timedOut: block.some((l) => /^ {6}still running after \d+s: stopped/.test(l)),
+            // Died on its own code, not the runner: a second run dies the same way.
+            broken: block.some((l) => BROKEN.test(l.slice(0, 2000))),
             first: first.trim().slice(0, 240),
         };
     });
 }
 
+const BROKEN = /\b(SyntaxError|ReferenceError|ERR_MODULE_NOT_FOUND)\b|does not provide an export named|Cannot find (module|package)/;
+
+// Read only from the runner's own error lines, never from what a suite printed.
 const RUNNER_LOST = [
     /The runner has received a shutdown signal/,
     /lost communication with the server/i,
@@ -121,28 +125,29 @@ const NETWORK = [
  * `flaky` verdict for the re-run: true (the runner's or network's doing, or a
  * known flaky line), false (a deterministic failure) or null (not readable).
  */
-export function jobCauses({ name, steps = [], log = '' }) {
+export function jobCauses({ name, conclusion = 'failure', steps = [], log = '' }) {
     if (/^Node \d+ on /.test(name)) return { rollup: true, causes: [] };
     const lines = logLines(log);
-    const text = lines.join('\n');
+    const errors = lines.filter((l) => l.startsWith('##[error]'));
     const failedStep = (steps.find((s) => s.conclusion === 'failure') || {}).name || '';
-    const lost = RUNNER_LOST.find((re) => re.test(text));
-    if (lost || (!failedStep && steps.length)) {
-        return { causes: [{ key: 'runner lost or timed out', flaky: true, first: lost ? (text.match(lost) || [''])[0] : 'no step failed' }] };
+    const lost = errors.find((l) => RUNNER_LOST.some((re) => re.test(l)));
+    // A job stopped at its time limit, or one that never got as far as a step.
+    if (lost || conclusion !== 'failure' || !failedStep) {
+        return { causes: [{ key: 'runner lost or timed out', flaky: true, first: lost ? lost.slice(9, 249) : `${conclusion}, no step failed` }] };
     }
     if (failedStep === 'Guard suites') {
         const suites = failedSuites(lines);
         if (!suites || !suites.length) return { causes: [{ key: 'gate runner (no Failed list)', flaky: null, first: lastError(lines) }] };
         return {
             causes: suites.map((s) => {
-                const why = s.timedOut ? 'stopped at its time limit' : s.count === '?' ? 'exited before its count' : '';
-                return judge({ key: s.suite, died: Boolean(why), line: s.first, first: why ? `${why}${s.first ? `; ${s.first}` : ''}` : s.first });
+                const why = s.timedOut ? 'stopped at its time limit' : s.count !== '?' ? '' : s.broken ? 'broke before its count' : 'exited before its count';
+                return judge({ key: s.suite, died: why !== '' && !s.broken, line: s.first, first: why ? `${why}${s.first ? `; ${s.first}` : ''}` : s.first });
             }),
         };
     }
-    const net = NETWORK.find((re) => re.test(text));
-    if (net) return { causes: [{ key: `${failedStep || 'a step'}: network or file lock`, flaky: true, first: (text.match(net) || [''])[0].slice(0, 240) }] };
-    return { causes: [{ key: `step: ${failedStep || '?'}`, flaky: failedStep ? false : null, first: lastError(lines) }] };
+    const net = stepLines(lines).find((l) => NETWORK.some((re) => re.test(l.slice(0, 2000))));
+    if (net) return { causes: [{ key: `${failedStep}: network or file lock`, flaky: true, first: net.trim().slice(0, 240) }] };
+    return { causes: [{ key: `step: ${failedStep}`, flaky: false, first: lastError(lines) }] };
 }
 
 /** A failed suite's verdict: flaky when it died before its count or printed a KNOWN_FLAKY line. */
@@ -152,15 +157,20 @@ function judge(c) {
     return { ...c, flaky: c.died || known, known };
 }
 
-/** What the failed step printed first: the step is the last `##[group]Run` before the job's first error. */
-function lastError(lines) {
+/** What the failed step printed, up to its error: the step is the last `##[group]Run` before the job's first error. */
+function stepLines(lines) {
     const err = lines.findIndex((l) => l.startsWith('##[error]'));
     const end = err < 0 ? lines.length : err;
     const start = lines.slice(0, end).findLastIndex((l) => l.startsWith('##[group]Run '));
     const body = start < 0 ? -1 : lines.findIndex((l, i) => i > start && l.startsWith('##[endgroup]'));
-    const hit = body < 0 ? null : lines.slice(body + 1, end).find((l) => l.trim() && !l.startsWith('##['));
-    const own = err >= 0 && !/^##\[error\]Process completed/.test(lines[err]) ? lines[err].slice(9) : '';
-    return (own || hit || '').trim().slice(0, 240);
+    return body < 0 || body > end ? [] : lines.slice(body + 1, end).filter((l) => !l.startsWith('##['));
+}
+
+/** The failed step's own error line, else the first line it printed. */
+function lastError(lines) {
+    const err = lines.find((l) => l.startsWith('##[error]'));
+    const own = err && !/^##\[error\]Process completed/.test(err) ? err.slice(9) : '';
+    return (own || stepLines(lines).find((l) => l.trim()) || '').trim().slice(0, 240);
 }
 
 const platformOf = (name) => (/windows/i.test(name) ? 'windows' : /ubuntu|linux/i.test(name) ? 'linux' : /docker/i.test(name) ? 'linux' : '?');
@@ -184,36 +194,54 @@ function repoName(arg) {
 
 export function makeGet(auth) {
     return async function get(path, { text = false } = {}) {
-        for (let attempt = 1; ; attempt += 1) {
-            const res = await fetch(path.startsWith('http') ? path : `https://api.github.com${path}`, {
-                headers: { ...(auth ? { authorization: `Bearer ${auth}` } : {}), accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
-                signal: AbortSignal.timeout(60_000),
-            });
+        // A network error, a 429 or a 5xx is tried again after 2 s, then 5 s.
+        for (const wait of [2000, 5000, null]) {
+            let res;
+            try {
+                res = await fetch(path.startsWith('http') ? path : `https://api.github.com${path}`, {
+                    headers: { ...(auth ? { authorization: `Bearer ${auth}` } : {}), accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+                    signal: AbortSignal.timeout(60_000),
+                });
+            } catch (err) {
+                if (wait === null) throw err;
+                await new Promise((r) => setTimeout(r, wait));
+                continue;
+            }
             if (res.ok) return text ? res.text() : res.json();
-            // A log GitHub no longer keeps (or never wrote) is an empty one.
+            // A log GitHub no longer keeps (or has not written yet) is an empty one.
             if (text && (res.status === 404 || res.status === 410)) return '';
-            if (attempt < 3 && res.status >= 500) continue;
+            if (wait !== null && (res.status === 429 || res.status >= 500)) { await new Promise((r) => setTimeout(r, wait)); continue; }
             throw new Error(`GitHub GET ${path}: ${res.status} ${(await res.text()).slice(0, 200)}`);
         }
+        throw new Error(`GitHub GET ${path}: no answer`);
     };
 }
 
 // Bump when what is read from a log changes: the kept readings are then read again.
-const PARSER_VERSION = 3;
+const PARSER_VERSION = 4;
 const cacheDir = join(tmpdir(), 'flake-ledger-cache');
 
-/** A finished job's causes, from its log; what was read is kept on disk by job id, the verdict is not. */
-export async function causesOf(get, repo, job, { cache = true } = {}) {
+/**
+ * A finished job's causes, from its log; what was read is kept on disk by job
+ * id, the verdict is not, and neither is a log that came back empty.
+ * `logWait` asks once more after that many ms when the log is not there yet.
+ */
+export async function causesOf(get, repo, job, { cache = true, logWait = 0 } = {}) {
     const file = join(cacheDir, `${job.id}-v${PARSER_VERSION}.json`);
     let out = null;
     if (cache) { try { out = JSON.parse(readFileSync(file, 'utf8')); } catch { /* not kept yet */ } }
     if (!out) {
-        const log = await get(`/repos/${repo}/actions/jobs/${job.id}/logs`, { text: true });
-        out = jobCauses({ name: job.name, steps: job.steps, log });
-        if (cache) { mkdirSync(cacheDir, { recursive: true }); writeFileSync(file, JSON.stringify(out)); }
+        const path = `/repos/${repo}/actions/jobs/${job.id}/logs`;
+        let log = await get(path, { text: true });
+        if (!log && logWait) { await new Promise((r) => setTimeout(r, logWait)); log = await get(path, { text: true }); }
+        out = jobCauses({ name: job.name, conclusion: job.conclusion, steps: job.steps, log });
+        if (cache && log) { mkdirSync(cacheDir, { recursive: true }); writeFileSync(file, JSON.stringify(out)); }
     }
     return { ...out, causes: out.causes.map(judge) };
 }
+
+// A job that did not pass: failed, or stopped at its time limit.
+const notPassed = (j) => ['failure', 'timed_out'].includes(j.conclusion);
 
 export async function jobsOf(get, repo, runId, attempt) {
     const out = [];
@@ -255,7 +283,7 @@ async function ledger({ get, repo, days, workflow }) {
     let firstAttemptsFailed = 0;
     await pool(failedFirst, 4, async (run) => {
         const one = await jobsOf(get, repo, run.id, 1);
-        const failed = one.filter((j) => j.conclusion === 'failure' && !/^Node \d+ on /.test(j.name));
+        const failed = one.filter((j) => notPassed(j) && !/^Node \d+ on /.test(j.name));
         if (!failed.length) return;
         firstAttemptsFailed += 1;
         const two = run.run_attempt > 1 ? await jobsOf(get, repo, run.id, 2) : null;
@@ -263,14 +291,14 @@ async function ledger({ get, repo, days, workflow }) {
             const { causes } = await causesOf(get, repo, job);
             const again = two && two.find((j) => j.name === job.name);
             let againKeys = null;
-            if (again && again.conclusion === 'failure') againKeys = new Set((await causesOf(get, repo, again)).causes.map((c) => c.key));
+            if (again && notPassed(again)) againKeys = new Set((await causesOf(get, repo, again)).causes.map((c) => c.key));
             for (const c of causes) {
                 const r = row(c.key, platformOf(job.name));
                 r.failed += 1;
                 if (!r.first && c.first) r.first = c.first;
                 let verdict;
                 if (!two) verdict = 'noRetry';
-                else if (!again || !['success', 'failure'].includes(again.conclusion)) verdict = 'noVerdict';
+                else if (!again || !(again.conclusion === 'success' || notPassed(again))) verdict = 'noVerdict';
                 else if (again.conclusion === 'success' || !againKeys.has(c.key)) verdict = 'passedOnRetry';
                 else verdict = 'failedAgain';
                 r[verdict] += 1;
@@ -312,16 +340,26 @@ export function decision(jobs) {
     return { rerun: blocking.length === 0, causes: all, why: blocking.length ? 'a failure that a second run would repeat' : 'every failure looks like the runner, the network, or a known flaky line' };
 }
 
+// Log text in the summary is shown as text: a line a pull request printed
+// becomes no link, picture, mention or markup, and none runs long.
+const plain = (s) => String(s).replace(/[`<>[\]()!@*_|\\#]/g, ' ').slice(0, 200);
+
 async function decide({ get, repo, runId }) {
-    const one = await jobsOf(get, repo, runId, 1);
-    const failed = one.filter((j) => j.conclusion === 'failure' && !/^Node \d+ on /.test(j.name));
-    const jobs = [];
-    for (const job of failed) jobs.push({ name: job.name, ...(await causesOf(get, repo, job, { cache: false })) });
-    const d = decision(jobs);
+    let d;
+    try {
+        const one = await jobsOf(get, repo, runId, 1);
+        const failed = one.filter((j) => notPassed(j) && !/^Node \d+ on /.test(j.name));
+        const jobs = [];
+        for (const job of failed) jobs.push({ name: job.name, ...(await causesOf(get, repo, job, { cache: false, logWait: 15_000 })) });
+        d = decision(jobs);
+    } catch (err) {
+        // GitHub did not answer: nothing is re-run, and the summary says why.
+        d = { rerun: false, why: `the run could not be read (${plain(err.message)})` };
+    }
     const md = ['', `Re-run: **${d.rerun ? 'yes' : 'no'}**, ${d.why}.`, ''];
     for (const c of d.causes || []) {
         const verdict = c.flaky === true ? (c.known ? 'known flaky' : 'flaky') : c.flaky === false ? 'real' : 'unreadable';
-        md.push(`- ${verdict}: \`${c.job.replace(/`/g, '')}\` ${c.key.replace(/`/g, '')}${c.first ? `: ${c.first.replace(/[`<>]/g, '')}` : ''}`);
+        md.push(`- ${verdict}: ${plain(c.job)}, ${plain(c.key)}${c.first ? `: ${plain(c.first)}` : ''}`);
     }
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md.join('\n')}\n`);
     process.stderr.write(`${md.join('\n')}\n`);
