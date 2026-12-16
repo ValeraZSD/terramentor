@@ -214,10 +214,17 @@ function AppIcon({ icon }: { icon: string | null | undefined }) {
 /** The windows the desktop helper could watch, one to pick; asked for again by its refresh button
  *  and each time this window comes back to the front. `fitsStart`: on the start card, where the
  *  line under Start that says what goes to Google must still show on a short window. */
+/** The picker's own width from which its list scrolls in a box: a card on a computer screen has
+ *  about 530 px, one on a phone or in a narrow side panel about 310 px. */
+const PICKER_WIDE_PX = 440;
+
 function WindowPicker({ live, fitsStart = false }: { live: Live; fitsStart?: boolean }) {
     const { t } = useTranslation();
     const list = live.windowList;
     const loading = list.state === 'loading';
+    // Wide or narrow by the room the picker has, not the screen: a narrow panel on a wide screen is narrow.
+    const root = useRef<HTMLDivElement>(null);
+    const wide = useElementWidth(root) >= PICKER_WIDE_PX;
     let content: React.ReactNode;
     // The three states without a list share one height, so the page does not jump between them.
     if (list.state === 'failed') {
@@ -231,12 +238,13 @@ function WindowPicker({ live, fitsStart = false }: { live: Live; fitsStart?: boo
     } else if (!list.windows.length) {
         content = <p className="flex min-h-[4.5rem] items-center justify-center rounded-lg border border-slate-200 px-3 text-center text-sm text-balance text-slate-600 dark:border-slate-700 dark:text-slate-400">{t("No windows to pick. Open the program you are learning and it shows up here.")}</p>;
     } else {
-        // On a wide page the list scrolls in a box of its own, so Start stays close, and the box ends
-        // part way down a row so there is more to see; on a narrow page the list grows and the page scrolls.
-        // On the start card the box gives up height on a short window, so the line under Start still
-        // shows at 1280x800.
+        // With room, the list scrolls in a box of its own, so Start stays close, and the box ends part
+        // way down a row so there is more to see; without, the list grows and the page scrolls. On the
+        // start card the box gives up height on a short window, so the line under Start still shows at
+        // 1280x800.
+        const box = !wide ? '' : fitsStart ? 'overflow-y-auto max-h-[clamp(10rem,calc(100dvh_-_38rem),20.5rem)]' : 'overflow-y-auto max-h-[20.5rem]';
         content = (
-            <div role="radiogroup" aria-labelledby="live-window-label" className={`space-y-2 sm:overflow-y-auto ${fitsStart ? 'sm:max-h-[clamp(10rem,calc(100dvh_-_38rem),20.5rem)]' : 'sm:max-h-[20.5rem]'}`}>
+            <div role="radiogroup" aria-labelledby="live-window-label" className={`space-y-2 ${box}`}>
                 {list.windows.map(w => {
                     const on = live.chosen === w.id;
                     return (
@@ -254,7 +262,7 @@ function WindowPicker({ live, fitsStart = false }: { live: Live; fitsStart?: boo
         );
     }
     return (
-        <div>
+        <div ref={root}>
             <div className="mb-2 flex items-center justify-between gap-2">
                 <p id="live-window-label" className="text-sm font-semibold text-slate-700 dark:text-slate-200">{t("Your windows")}</p>
                 <IconButton size="sm" variant="subtle" label={t("Refresh the list")} icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />} busy={loading && list.windows.length > 0} disabled={loading} onClick={() => void live.loadWindows()} />

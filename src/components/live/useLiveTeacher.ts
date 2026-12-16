@@ -383,7 +383,13 @@ export function useLiveTeacher() {
                     // Live there while this page holds it (Pause pressed, or no window shared): a pause
                     // the server never heard is said again, or the engine's connection stays open.
                     if (held.current || !media.current) void api.liveControl(id, 'pause').catch(() => { });
-                    flowing.current = !!media.current && !held.current;
+                    const flows = !!media.current && !held.current;
+                    // Resumed on the strip or by the pause key: the microphone's half-gathered batch is from while it was paused.
+                    if (flows && !flowing.current) {
+                        micGen.current++;
+                        media.current?.micNode.port.postMessage({ gen: micGen.current });
+                    }
+                    flowing.current = flows;
                     setLinkUp(s.link !== false);
                     if (phaseRef.current !== 'share-stopped') show(held.current ? 'paused' : 'live');
                 } else if (s.state === 'paused') {
@@ -494,6 +500,8 @@ export function useLiveTeacher() {
 
     useEffect(() => { void refresh(); }, [refresh]);
 
+    const refreshRef = useRef(refresh);
+    refreshRef.current = refresh;
     /** Moves on with each ask for the window list: an older answer that lands later is dropped. */
     const listGen = useRef(0);
     /** Asks the helper for the windows it could watch; the list shown stays while it answers. */
@@ -507,6 +515,10 @@ export function useLiveTeacher() {
             setChosen(c => (c && r.windows.some(w => w.id === c) ? c : null));
         } catch (err) {
             if (n !== listGen.current) return;
+            // No helper on this computer after all (it could not be built): the page asks again and
+            // offers sharing through the browser instead.
+            const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
+            if (reason === 'no-helper' && phaseRef.current === 'ready') { void refreshRef.current(); return; }
             setWindowList(prev => ({ ...prev, state: 'failed', error: err instanceof Error ? err.message : '' }));
         }
     }, []);
@@ -885,7 +897,16 @@ export function useLiveTeacher() {
         try {
             answered(await api.liveMute(id, on), id);
         } catch (err) {
-            if (isGone(err)) lost(id); // otherwise the page holds it until the server says it back
+            if (isGone(err)) { lost(id); return; }
+            // A mute the server did not hear stays on here: the page sends nothing while it holds it.
+            // An unmute it did not hear is undone, as the server still drops the microphone, unless
+            // another press came since.
+            if (!on && idRef.current === id && muteWanted.current === false) {
+                muteWanted.current = null;
+                const off = !!sessionRef.current?.muted;
+                mutedRef.current = off;
+                setMuted(off);
+            }
         }
     }, [answered, lost]);
 
