@@ -556,7 +556,25 @@ ok('part 2 is offered only the photo part 1 did not show', part2?.offer?.length 
 const again1 = hallsTopic && photos?.photosForPart ? photos.photosForPart(hallsTopic.id, allHall, 1) : null;
 ok('part 1 written again is offered both: its own old marker does not count', again1?.offer?.length === 2 && again1.shown === 0,
     JSON.stringify(again1 && { offer: again1.offer.length, shown: again1.shown }));
-ok('a topic not learned by sight stays null', photos?.photosForPart?.(hallsTopic?.id ?? -1, null, 2)?.offer === null);
+if (hallsTopic && photos?.photosForPart && hallRows[1]?.uuid) {
+    // Part 2's row in the stream alone (seq 3; its saved record removed), so
+    // only the seq = part * 2 - 1 reading can tell which part it is.
+    const row = db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta) VALUES (?, 'lesson', 3, ?, '{}')`)
+        .run(hallsTopic.id, `Now the temple.\n\n[[photo:${hallRows[1].uuid}]]`).lastInsertRowid;
+    db.prepare('DELETE FROM lessons WHERE node_id = ? AND part_index = 2').run(hallsTopic.id);
+    const own2 = photos.photosForPart(hallsTopic.id, allHall, 2);
+    const p3 = photos.photosForPart(hallsTopic.id, allHall, 3);
+    db.prepare('UPDATE feed_items SET result = ? WHERE id = ?').run(JSON.stringify({ reported: true }), row);
+    const p3Reported = photos.photosForPart(hallsTopic.id, allHall, 3);
+    db.prepare('DELETE FROM feed_items WHERE id = ?').run(row);
+    db.prepare('DELETE FROM lessons WHERE node_id = ? AND part_index = 2').run(hallsTopic.id);
+    ok('the stream row at seq 3 is part 2: part 2 written again keeps its photo', own2.offer.length === 1 && own2.offer[0].uuid === hallRows[1].uuid,
+        JSON.stringify(own2.offer.map(p => p.uuid)));
+    ok('...and part 3 is offered neither, told both were shown', p3.offer.length === 0 && p3.shown === 2, JSON.stringify({ offer: p3.offer.length, shown: p3.shown }));
+    ok('a photo placed only by a part reported wrong is offered again', p3Reported.offer.length === 1 && p3Reported.offer[0].uuid === hallRows[1].uuid,
+        JSON.stringify(p3Reported.offer.map(p => p.uuid)));
+}
+ok('a topic not learned by sight stays null',photos?.photosForPart?.(hallsTopic?.id ?? -1, null, 2)?.offer === null);
 const allShown = lessonPhotoBlock([], { shown: 2 });
 ok('when every photo is already shown, the writer places none and is not told the topic has no pictures',
     allShown.includes('earlier') && !allShown.includes('NO PICTURES') && !allShown.includes('[[photo:1]]'), allShown);
