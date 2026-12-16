@@ -127,16 +127,31 @@ export function rebuildHere(c, nodeId, score, total) {
         WHERE node_id = ?`, p, total, score, nodeId);
 }
 
-/** mastery.js applySeededPrior on copy `c` (placement): written only while the topic is unmeasured here. */
-export function seedHere(c, nodeId, prior) {
+/** mastery.js standingClaimLift on copy `c`. */
+function standingLiftHere(c, nodeId, current) {
+    const last = c.one(`SELECT mastery_before, mastery_after FROM mastery_claims
+        WHERE node_id = ? AND mastery_after <> mastery_before ORDER BY id DESC LIMIT 1`, nodeId);
+    if (!last || !(Number(last.mastery_after) > Number(last.mastery_before))) return 0;
+    return Math.abs(Number(current) - Number(last.mastery_after)) < 1e-9 ? Number(last.mastery_after) : 0;
+}
+
+const SEED_KINDS = {
+    placement: ['placement_prior', 'placement_sources', 'placement_at'],
+    transfer: ['transferred_prior', 'transfer_sources', 'transfer_at'],
+};
+
+/** mastery.js applySeededPrior on copy `c`, of `kind`: written only while the topic is unmeasured here. */
+export function seedHere(c, nodeId, prior, kind = 'placement') {
     const rec = estimateOf(c, nodeId);
     if ((rec.total_attempts || 0) > 0) return false;
+    const [colPrior, colSources, colAt] = SEED_KINDS[kind];
     const value = prior > 0 ? prior : null;
-    c.run('UPDATE node_mastery SET placement_prior = ?, placement_sources = ?, placement_at = ? WHERE node_id = ?',
+    c.run(`UPDATE node_mastery SET ${colPrior} = ?, ${colSources} = ?, ${colAt} = ? WHERE node_id = ?`,
         value, value == null ? null : '[]', value == null ? null : stampOf(c), nodeId);
     const after = c.one('SELECT transferred_prior, placement_prior FROM node_mastery WHERE node_id = ?', nodeId);
-    c.run('UPDATE node_mastery SET mastery_score = ?, last_updated = ? WHERE node_id = ?',
-        Math.max(after.transferred_prior ?? 0, after.placement_prior ?? 0), stampOf(c), nodeId);
+    const score = Math.max(after.transferred_prior ?? 0, after.placement_prior ?? 0,
+        value == null ? 0 : standingLiftHere(c, nodeId, rec.mastery_score));
+    c.run('UPDATE node_mastery SET mastery_score = ?, last_updated = ? WHERE node_id = ?', score, stampOf(c), nodeId);
     return true;
 }
 
@@ -444,10 +459,11 @@ export const MOVES = {
         return true;
     },
     seed(c) {
-        // A placement head start on a topic not yet answered here, or its withdrawal.
+        // A head start (placement or transfer) on a topic not yet answered here, or its withdrawal.
         const n = c.pick('SELECT id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
         if (!n) return false;
-        return seedHere(c, n.id, c.sim.rng.chance(0.2) ? 0 : 0.1 + c.sim.rng.int(50) / 100);
+        return seedHere(c, n.id, c.sim.rng.chance(0.2) ? 0 : 0.1 + c.sim.rng.int(50) / 100,
+            c.sim.rng.chance(0.5) ? 'placement' : 'transfer');
     },
     reportAnswer(c) {
         // An item report takes an answer out (itemReports.js): the row goes and the topic is rebuilt here.
