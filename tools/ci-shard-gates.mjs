@@ -24,7 +24,9 @@
 //      platform's shards even when one failed, and pass only on success; a newer
 //      push cancels a pull request's run, never a run on main.
 //   4. gates-rerun.yml re-runs failed jobs once, from the first attempt only,
-//      with a token that can do that and nothing else, checking out nothing.
+//      and only when tools/flake-ledger.mjs says they look flaky, with a token
+//      that can do that and read the repository, checking out nothing but
+//      main's copy of that one file.
 //   5. The other pull-request workflows cancel only pull-request runs.
 
 import { spawnSync } from 'node:child_process';
@@ -236,8 +238,17 @@ console.log('\n4. gates-rerun.yml');
 const rerun = readYml('gates-rerun.yml');
 const workflowName = (/^name: (.+)$/m.exec(gates) || [])[1];
 check('it follows the Gates workflow by its name', new RegExp(`\\n {4}workflows: \\[${workflowName}\\]\\n {4}types: \\[completed\\]\\n`).test(rerun) && /\n {2}workflow_run:\n/.test(rerun), rerun);
-check('its token can re-run jobs and nothing else', /\npermissions:\n {2}actions: write\n\n/.test(rerun) && (rerun.match(/permissions:/g) || []).length === 1);
-check('it checks out and runs nothing from the run it looks at', !/\buses:/.test(rerun) && !/npm |node /.test(rerun.replace(/^#.*$/gm, '')));
+check('its token can re-run jobs and read the repository, nothing else', /\npermissions:\n {2}actions: write\n {2}contents: read\n\n/.test(rerun) && (rerun.match(/permissions:/g) || []).length === 1);
+const code = rerun.replace(/^\s*#.*$/gm, '');
+// Every `uses:`, as a list item or a key further down a step.
+const uses = code.match(/^\s*(?:- )?uses:.*$/gm) || [];
+const steps = code.slice(code.indexOf('\n    steps:\n')).split(/\n {6}- /).slice(1);
+check('it runs nothing from the run it looks at: one checkout, of main\'s log reader alone, without credentials',
+    uses.length === 2 && steps.length === 3
+    && /^uses: actions\/checkout@[0-9a-f]{40} # v\d+\n {8}with:\n {10}ref: main\n {10}persist-credentials: false\n {10}sparse-checkout: tools\/flake-ledger\.mjs\n {10}sparse-checkout-cone-mode: false\n*$/.test(steps[0])
+    && /^uses: actions\/setup-node@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}node-version: '\d+'\n*$/.test(steps[1])
+    && /^name: .*\n {8}env:\n/.test(steps[2]) && !/\buses:/.test(steps[2])
+    && !/\b(npm|npx|curl|wget|download)\b/.test(code) && (code.match(/\bnode /g) || []).length === 1 && /\$\(node tools\/flake-ledger\.mjs --decide "\$RUN_ID"\)/.test(code), uses.join('\n'));
 check('only a first attempt that failed is re-run', /\n {4}if: github\.event\.workflow_run\.conclusion == 'failure' && github\.event\.workflow_run\.run_attempt == 1\n/.test(rerun));
 check('it re-runs the failed jobs only', /gh run rerun "\$RUN_ID" --failed\n/.test(rerun));
 const script = rerun.slice(rerun.indexOf('        run: |'));
@@ -246,6 +257,9 @@ check('a pull request\'s older run is not re-run once a newer one exists, matche
     /if \[ "\$newest" != "\$RUN_ID" \]/.test(script) && /-f branch="\$HEAD_BRANCH"/.test(script)
     && /HEAD_REPO: \$\{\{ github\.event\.workflow_run\.head_repository\.full_name \}\}/.test(rerun) && /\$2 == repo/.test(script), script);
 check('the job summary names the failed jobs', /select\(\.conclusion == "failure"\) \| \.name/.test(script) && /GITHUB_STEP_SUMMARY/.test(script));
+const asks = script.indexOf('if [ "$verdict" != "rerun=yes" ]; then');
+check('a re-run waits for the log reader\'s yes: any other answer leaves the run red',
+    asks > 0 && asks < script.indexOf('gh run rerun') && /\n {12}exit 0\n {10}fi\n {10}gh run rerun/.test(script.slice(asks)), script);
 
 // =============================================================================================
 console.log('\n5. the other pull-request workflows');
