@@ -2564,6 +2564,8 @@ export interface DashboardData {
         completedNodes: number;
         progressPercent: number;
         daysUntilDeadline: number | null;
+        /** A model wrote its topics (server/itemReports.js `courseWriter`): said once, on the course page. */
+        writtenBy?: { model: string | null } | null;
     };
 }
 

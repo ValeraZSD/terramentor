@@ -233,7 +233,8 @@ if (argv[0] === '--client') {
         let release;
         const pending = new Promise(r => { release = r; });
         globalThis.__api = {
-            drawMasteryCheck: async () => ({ size: 10, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions: four() }),
+            // uuids long enough to be item refs, so each question carries its flag.
+            drawMasteryCheck: async () => ({ size: 10, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions: four().map(q => ({ ...q, uuid: `held-uuid-${q.index}` })) }),
             submitMasteryCheck: () => pending,
         };
         const left = { close: 0, skip: 0, mark: 0 };
@@ -255,14 +256,19 @@ if (argv[0] === '--client') {
         check('...the X is held until the result is in', !!closeButton(m.host) && closeButton(m.host).disabled, closeButton(m.host) ? 'the X is live' : 'no X');
         // Skip, Mark done, Previous and Next are the other ways out of, or
         // around, a sitting whose result has not come back; the answer input
-        // and the report flag sit in the body, which is inert.
+        // sits in the body, which is inert; the report flag, on the counter
+        // line above it, is inert too.
         const held = ['Skip topic', 'Mark done without the check', 'Previous'].map(l => [l, buttons(m.host, l)[0]]);
         for (const [label, b] of held) check(`...${label} is held until the result is in`, !!b && b.disabled, b ? 'it is live' : 'no button');
         act(() => { for (const [, b] of held) b?.click(); });
         check('...pressing them does nothing', left.skip === 0 && left.mark === 0 && left.close === 0, JSON.stringify(left));
-        const body = m.host.querySelector('[inert]');
-        check('...the answers and the report flag cannot change under the grading (the body is inert)',
-            !!body && !!body.querySelector('[role="radio"], input, textarea, button') && !!body.textContent.includes('Question 3?'), body ? body.textContent.slice(0, 120) : 'nothing is inert');
+        const inert = [...m.host.querySelectorAll('[inert]')];
+        const body = inert.find(e => e.textContent.includes('Question 3?'));
+        check('...the answers cannot change under the grading (the body is inert)',
+            !!body && !!body.querySelector('[role="radio"], input, textarea, button'), body ? body.textContent.slice(0, 120) : `inert: ${inert.length}`);
+        check('...nor the report flag (inert where it sits)',
+            inert.some(e => e.querySelector('button[aria-label="This is wrong"]')) && !m.host.querySelector('button[aria-label="This is wrong"]:not([inert] *)'),
+            `flags: ${m.host.querySelectorAll('button[aria-label="This is wrong"]').length}`);
         act(() => { document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
         check('...Escape does not close it either', left.close === 0, JSON.stringify(left));
         check('...and the grading wait is not counted as time on the topic', globalThis.__clock === null, JSON.stringify(globalThis.__clock));

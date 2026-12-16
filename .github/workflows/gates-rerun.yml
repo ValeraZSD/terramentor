@@ -2,15 +2,20 @@
 # leave a pull request red until someone notices it.
 #
 # Once only: it acts on the first attempt of a run, so a job that fails again
-# on the second attempt stays red. The job summary names the jobs that failed
-# and says whether they were re-run.
+# on the second attempt stays red. And only when the failure looks flaky:
+# tools/flake-ledger.mjs --decide reads the failed jobs' logs and says yes
+# when every failure is a suite that hung or died before its count, an install
+# or image pull that broke, a lost runner, or a line on its KNOWN_FLAKY list. A
+# suite that printed any other FAIL, a type or build error, or a log it cannot
+# read is left red: a second run would fail the same way. The job summary
+# names the failed jobs and each failure's verdict.
 #
 # A workflow_run workflow runs from the default branch with a token that can
-# write, whoever opened the pull request. So this one checks nothing out and
-# runs no code from the run it looks at: it reads the run's jobs and asks for
-# a re-run, and its token can do nothing else (`actions: write` only). Values
-# from the event reach the script as environment variables, never pasted into
-# it.
+# write, whoever opened the pull request. So this one runs no code from the
+# run it looks at: its one checkout is main's copy of the log reader, without
+# credentials, and the logs reach it through the API as data. Its token can
+# re-run jobs and read the repository, nothing else. Values from the event
+# reach the script as environment variables, never pasted into it.
 #
 # A pull request's older run is left alone once a newer push has started
 # another: re-running it would join the newer run's concurrency group in
@@ -25,6 +30,7 @@ on:
 
 permissions:
   actions: write
+  contents: read
 
 jobs:
   rerun:
@@ -33,7 +39,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Re-run the failed jobs
+      # main, never the run's head: the code that decides is the code reviewed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: tools/flake-ledger.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Re-run the failed jobs if they look flaky
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -68,6 +86,11 @@ jobs:
               echo "Not re-run: run ${newest:-?} is the newest on this branch." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
+          fi
+          verdict="$(node tools/flake-ledger.mjs --decide "$RUN_ID")"
+          if [ "$verdict" != "rerun=yes" ]; then
+            echo "Not re-run: a failure above would fail again. Re-run it by hand if you know better." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           gh run rerun "$RUN_ID" --failed
           echo "Re-ran the failed jobs once (attempt 2). A failure there stays red." | tee -a "$GITHUB_STEP_SUMMARY"
