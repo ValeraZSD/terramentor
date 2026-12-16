@@ -374,6 +374,8 @@ namespace Terramentor.LiveHelper {
         int pauseEpoch = -1;
         bool minimised;
         bool stopped;
+        /** Counts the clears of every mark, so a mark still being looked up during one is not drawn after it. */
+        int clearGen;
         bool marksDirty = true;
         bool refreshing;
         DateTime nextRefresh = DateTime.MinValue;
@@ -500,7 +502,8 @@ namespace Terramentor.LiveHelper {
         }
 
         public void Clear(string id) {
-            if (id == null) marks.Clear();
+            // A clear of every mark also refuses the ones still being looked up: none appears after it.
+            if (id == null) { marks.Clear(); clearGen++; }
             else marks.RemoveAll(m => m.Id == id);
             marksDirty = true;
             Place(false);
@@ -546,10 +549,12 @@ namespace Terramentor.LiveHelper {
                 Left = ext.L + mark.X0, Top = ext.T + mark.Y0, Right = ext.L + mark.X1, Bottom = ext.T + mark.Y1,
                 Name = wantName, WindowArea = (double)ext.W * ext.H,
             };
+            int gen = clearGen;
             ThreadPool.QueueUserWorkItem(_ => {
                 Uia.Found found = Uia.FindWithin(snapAt, 1500);
                 helper.Post(() => {
                     if (stopped) { Reply(q, id, false, "the window is no longer watched", null, null); return; }
+                    if (gen != clearGen) { Reply(q, id, false, "the marks were cleared before it was drawn", null, null); return; }
                     Native.RECT now = Native.Ext(Target);
                     if (found != null) {
                         mark.Element = found.Element;
@@ -562,6 +567,10 @@ namespace Terramentor.LiveHelper {
         }
 
         void Add(Mark mark, object q, Uia.Found found, Native.RECT ext, FrameGeo geo) {
+            // Answered as shown only when it shows: a lookup that ended after a pause, or with the window
+            // minimised, draws nothing the learner sees.
+            if (!Live) { Reply(q, mark.Id, false, "the session is paused", null, null); return; }
+            if (Native.IsIconic(Target) || !Native.IsWindowVisible(Target)) { Reply(q, mark.Id, false, "the window is minimised", null, null); return; }
             marks.RemoveAll(x => x.Id == mark.Id);
             marks.Add(mark);
             marksDirty = true;
@@ -1262,17 +1271,23 @@ namespace Terramentor.LiveHelper {
         readonly IntPtr target;
         readonly uint pid, tid;
         readonly Wire wire;
-        public volatile bool Sending;
+        volatile bool sending;
+        /** Whether pictures may go. Set under the lock a picture is sent under: once set off, no picture
+         *  follows on the wire, so a pause told to the server after it is never overtaken by one. */
+        public bool Sending { get { return sending; } set { lock (sendGate) sending = value; } }
         public volatile int Epoch;
         public Action<bool> Held;
         public Action GoneAt;
         volatile bool whole = true, stop;
         volatile IntPtr focusEvent;
         readonly AutoResetEvent wake = new AutoResetEvent(false);
+        readonly object sendGate = new object();
         readonly object geoLock = new object();
         readonly List<FrameGeo> geos = new List<FrameGeo>();
         Thread thread;
         bool held;
+        /** The last look at the focus could not tell whether it is in a password field. */
+        bool unsure;
         DateTime releaseAt = DateTime.MaxValue;
         int n;
         byte[] lastThumb, beforeThumb;
@@ -1318,8 +1333,18 @@ namespace Terramentor.LiveHelper {
             return ok;
         }
 
-        public void Stop() { stop = true; wake.Set(); }
+        /** Once this returns, the capture writes nothing more: a picture or hold it was about to send stays here. */
+        public void Stop() { lock (sendGate) stop = true; wake.Set(); }
         public void RequestWhole() { whole = true; wake.Set(); }
+
+        /** What the capture tells the server, only while it runs (Stop takes the same lock). */
+        bool Tell(Dictionary<string, object> msg) {
+            lock (sendGate) {
+                if (stop) return false;
+                wire.Send(msg);
+                return true;
+            }
+        }
         public void FocusMoved(IntPtr to) { focusEvent = to; wake.Set(); }
 
         public FrameGeo GeoFor(int num) {
@@ -1340,24 +1365,31 @@ namespace Terramentor.LiveHelper {
                 bool due = DateTime.UtcNow >= next;
                 if (!due && !(whole && Sending)) continue;
                 if (due) next = DateTime.UtcNow.AddMilliseconds(BeatMs);
-                if (!Sending || held || Native.IsIconic(target)) continue;
+                if (!Sending || held || unsure || Native.IsIconic(target)) continue;
                 try { Beat(); } catch (Exception e) { Wire.Log("a picture failed: " + e.GetType().Name); }
             }
         }
 
-        /** A password field with the focus holds the pictures, until 1.5 s after the focus left it. */
+        /** A password field with the focus holds the pictures, until 1.5 s after the focus is seen to have
+         *  left it. A look that cannot tell (UI Automation gave no answer) is not a no: pictures wait for the
+         *  next look that can, and a hold is not let go on it. */
         void CheckHold() {
-            bool pw = PasswordFocused();
-            if (pw) {
+            bool? pw = PasswordFocused();
+            bool wasUnsure = unsure;
+            unsure = pw == null;
+            if (unsure && !wasUnsure) Wire.Log("the focus could not be read: pictures wait until it can");
+            if (pw == true) {
                 releaseAt = DateTime.MaxValue;
-                if (!held) { held = true; wire.Send(J.Obj("t", "held", "on", true)); if (Held != null) Held(true); Wire.Log("held: a password field has the focus"); }
+                if (!held) { held = true; Tell(J.Obj("t", "held", "on", true)); if (Held != null) Held(true); Wire.Log("held: a password field has the focus"); }
+            } else if (pw == null) {
+                if (held) releaseAt = DateTime.MaxValue;
             } else if (held) {
                 if (releaseAt == DateTime.MaxValue) releaseAt = DateTime.UtcNow.AddMilliseconds(HoldAfterMs);
                 else if (DateTime.UtcNow >= releaseAt) {
                     held = false;
                     releaseAt = DateTime.MaxValue;
                     whole = true;
-                    wire.Send(J.Obj("t", "held", "on", false));
+                    Tell(J.Obj("t", "held", "on", false));
                     if (Held != null) Held(false);
                 }
             }
@@ -1366,7 +1398,7 @@ namespace Terramentor.LiveHelper {
         // The control with the program's focus: Windows names it while the program is in front; behind
         // another window it names none, so the control the program last moved its focus to stands in
         // (a password field typed into a moment ago stays held until the focus leaves it).
-        bool PasswordFocused() {
+        bool? PasswordFocused() {
             var info = new Native.GUITHREADINFO();
             info.cbSize = Marshal.SizeOf(typeof(Native.GUITHREADINFO));
             IntPtr focus = Native.GetGUIThreadInfo(tid, ref info) ? info.hwndFocus : IntPtr.Zero;
@@ -1383,10 +1415,10 @@ namespace Terramentor.LiveHelper {
             if (fgPid != pid && fgPid != content) return false;
             try {
                 var el = AutomationElement.FocusedElement;
-                if (el == null) return false;
+                if (el == null) return null;
                 int by = el.Current.ProcessId;
                 return (by == (int)pid || by == (int)content) && el.Current.IsPassword;
-            } catch (Exception) { return false; }
+            } catch (Exception) { return null; }
         }
 
         void Beat() {
@@ -1422,9 +1454,13 @@ namespace Terramentor.LiveHelper {
                 whole = false;
                 // A password field may have taken the focus while it was made: looked at again first.
                 try { CheckHold(); } catch (Exception) { }
-                // Paused, held or moved to a new epoch while it was made: never sent.
-                if (!Sending || held || epoch != Epoch) { whole = true; return; }
-                wire.Send(J.Obj("t", "frame", "epoch", epoch, "n", num, "w", w, "h", h, "jpeg", Convert.ToBase64String(jpeg)));
+                // Paused, held, unsure of the focus or moved to a new epoch while it was made: never sent.
+                // Checked under the lock a pause takes, so a pause cannot slip in between check and send.
+                var msg = J.Obj("t", "frame", "epoch", epoch, "n", num, "w", w, "h", h, "jpeg", Convert.ToBase64String(jpeg));
+                lock (sendGate) {
+                    if (stop || !sending || held || unsure || epoch != Epoch) { whole = true; return; }
+                    wire.Send(msg);
+                }
             }
         }
 
@@ -1659,12 +1695,27 @@ namespace Terramentor.LiveHelper {
             return r.Width * r.Height < 0.5 * a.WindowArea;
         }
 
+        static readonly uint OwnPid = (uint)Process.GetCurrentProcess().Id;
+
+        /** Whether the watched window, one of its pop-ups, or a mark of ours lying over them is what
+         *  shows at this point of the screen. */
+        static bool ShowsAt(Ask a, System.Windows.Point p) {
+            IntPtr under = Native.WindowFromPoint(new Native.POINT { X = (int)Math.Round(p.X), Y = (int)Math.Round(p.Y) });
+            if (under == IntPtr.Zero) return false;
+            IntPtr root = Native.GetAncestor(under, 2); // GA_ROOT
+            if (root == a.Target || a.Popups.Contains(root)) return true;
+            uint by;
+            Native.GetWindowThreadProcessId(root, out by);
+            return by == OwnPid;
+        }
+
         static Found Find(Ask a) {
             var want = new System.Windows.Rect(new System.Windows.Point(Math.Min(a.Left, a.Right), Math.Min(a.Top, a.Bottom)), new System.Windows.Point(Math.Max(a.Left, a.Right), Math.Max(a.Top, a.Bottom)));
             var centre = new System.Windows.Point((a.Left + a.Right) / 2, (a.Top + a.Bottom) / 2);
-            // 1. What is under the mark's centre, or the control it is part of.
+            // 1. What is under the mark's centre, or the control it is part of: only when the window or one
+            // of its pop-ups shows there, since another window of the same program on top would answer instead.
             AutomationElement at = null;
-            try { at = AutomationElement.FromPoint(centre); } catch (Exception) { }
+            if (ShowsAt(a, centre)) try { at = AutomationElement.FromPoint(centre); } catch (Exception) { }
             var walker = TreeWalker.ControlViewWalker;
             for (int up = 0; at != null && up < 4; up++) {
                 System.Windows.Rect r;
@@ -1712,6 +1763,10 @@ namespace Terramentor.LiveHelper {
                     System.Windows.Rect r;
                     try { r = (System.Windows.Rect)e.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty); } catch (Exception) { continue; }
                     if (r.IsEmpty || r.Width * r.Height >= 0.5 * a.WindowArea) continue;
+                    // A control another program shows inside this window (an embedded viewer) is not this one's.
+                    int by;
+                    try { by = (int)e.GetCachedPropertyValue(AutomationElement.ProcessIdProperty); } catch (Exception) { continue; }
+                    if (by != (int)a.Pid && by != (int)a.ContentPid) continue;
                     double o = Overlap(r, want);
                     if (o > bestO) { bestO = o; try { match = Make(e, r); } catch (Exception) { } }
                 }
@@ -1783,6 +1838,8 @@ namespace Terramentor.LiveHelper {
         [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO info);
         [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
         [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+        [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+        [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
@@ -1893,8 +1950,15 @@ namespace Terramentor.LiveHelper {
                 if (cls == "SysShadow" || cls == "IME" || cls.StartsWith("MSCTFIME") || IsShell(cls)) return true;
                 RECT r = Ext(h);
                 if (r.W <= 1 || r.H <= 1) return true;
-                bool owned = false;
-                for (IntPtr o = GetWindow(h, GW_OWNER); o != IntPtr.Zero; o = GetWindow(o, GW_OWNER)) if (o == target) { owned = true; break; }
+                bool owned = false, ownedElsewhere = false;
+                for (IntPtr o = GetWindow(h, GW_OWNER); o != IntPtr.Zero; o = GetWindow(o, GW_OWNER)) {
+                    if (o == target) { owned = true; break; }
+                    // Owned by another window of the program the learner could have picked (another document's
+                    // dialog): that window's, not this one's. An owner nobody sees (a program's hidden main
+                    // window) says nothing either way.
+                    if (Candidates.IsCandidate(o, 0)) ownedElsewhere = true;
+                }
+                if (!owned && ownedElsewhere) return true;
                 bool popup = (GetWindowLong(h, GWL_STYLE) & unchecked((int)0x80000000)) != 0;
                 bool ownThread = t == tid || (ctid != 0 && t == ctid);
                 bool dialog = cls == "#32770";
@@ -1911,15 +1975,26 @@ namespace Terramentor.LiveHelper {
             return rects;
         }
 
+        /** How long a pop-up may take to show it answers before it is left out of a picture. */
+        const uint PopupAnswerMs = 250;
+
+        /** A pop-up's picture, or null when it has none to give: a program not answering (its picture
+         *  would hold up the window's own for as long as it hangs), or a picture Windows did not make,
+         *  which would cover the window with an empty box. */
         public static Bitmap PrintWin(IntPtr h, RECT r) {
             if (r.W <= 0 || r.H <= 0 || r.W > 4096 || r.H > 4096) return null;
+            IntPtr answer;
+            // WM_NULL, given up at once on a program Windows already counts as hung (SMTO_ABORTIFHUNG | SMTO_BLOCK).
+            if (SendMessageTimeoutW(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0003, PopupAnswerMs, out answer) == IntPtr.Zero) return null;
             RECT wr;
             GetWindowRect(h, out wr);
             var full = new Bitmap(Math.Max(1, wr.W), Math.Max(1, wr.H), PixelFormat.Format32bppRgb);
+            bool made;
             using (var g = Graphics.FromImage(full)) {
                 IntPtr dc = g.GetHdc();
-                try { PrintWindow(h, dc, 2); } finally { g.ReleaseHdc(dc); }
+                try { made = PrintWindow(h, dc, 2); } finally { g.ReleaseHdc(dc); }
             }
+            if (!made) { full.Dispose(); return null; }
             if (wr.Same(r)) return full;
             // Cut to the drawn frame, as the window's picture is.
             var cut = new Bitmap(r.W, r.H, PixelFormat.Format32bppRgb);
