@@ -125,6 +125,7 @@ try {
                 export { default as AnswerReviewItem } from './src/components/answer/AnswerReviewItem';
                 export { default as DrillPlayer } from './src/components/drills/DrillPlayer';
                 export { default as PlacementModal } from './src/components/PlacementModal';
+                export { PreQuestions } from './src/components/feed/LessonPrompts';
                 export { useItemReports } from './src/utils/itemReportStore';`,
             resolveDir: root,
             loader: 'tsx',
@@ -147,7 +148,7 @@ const h = React.createElement;
 const doc = window.document;
 const act = (fn) => React.act(fn);
 const settle = (ms = 30) => act(() => new Promise(r => setTimeout(r, ms)));
-const { RI = {}, InlineQuestion, AnswerReviewItem, DrillPlayer, PlacementModal, useItemReports } = mod;
+const { RI = {}, InlineQuestion, AnswerReviewItem, DrillPlayer, PlacementModal, PreQuestions, useItemReports } = mod;
 const ReportItem = RI.default;
 const { ReportLink, ReportScope } = RI;
 
@@ -347,7 +348,8 @@ if (ReportItem && ReportScope && useItemReports) {
 section('4a. the feed question: under "Not quite" only');
 if (InlineQuestion && ReportItem) {
     const flag = () => h(ReportItem, { itemRef: Q_REF, surface: 'feed', inStream: true });
-    const feed = (graded, reportedNote) => h(InlineQuestion, { question: QUESTION, graded, onGraded() { }, nodeId: 1, report: flag(), reportedNote });
+    // The caller (QuestionCard) wraps the scope round the flag and the question.
+    const feed = (graded, reportedNote) => h(RI.ReportScope, null, h(InlineQuestion, { question: QUESTION, graded, onGraded() { }, nodeId: 1, report: flag(), reportedNote }));
     const m = await mount(feed(null));
     ok('before an answer: no link', hasNoLink(m.host), m.host.textContent.slice(0, 200));
     await m.rerender(feed({ correct: false, answer: '11', explanation: 'Because 12.' }));
@@ -502,6 +504,36 @@ section('4e. the paper exercise: under a marked result with a point not met');
     ok('the line is in the marked result, under a point not met', /grade\.results\.some\(r => !r\.met\) && <ReportLink\b/.test(result), result ? 'not under that condition' : 'no marked-result block');
     ok('…and not where the learner marked their own work', !/<ReportLink\b/.test(paper.replace(result, '')));
 }
+
+section('4f. a lesson asked about first: its line still opens the LESSON\'s flag');
+if (PreQuestions && ReportItem && ReportScope && ReportLink) {
+    // A lesson part is one scope (LessonCard): its flag, the questions asked
+    // before it, and the line under a weak explain-back. The questions' flags
+    // are other items, and once they are answered and gone the line still
+    // has the lesson's flag to open.
+    const LESSON = 'fi:601';
+    const card = { key: 'lesson-601', kind: 'lesson', feedItemId: 601, nodeId: 1, nodeTitle: 'T', projectId: 1,
+        preQuestions: [{ feedItemId: 602, question: { ...QUESTION, uuid: '33333333-3333-4333-8333-333333333333' } }] };
+    const part = (asking) => h(ReportScope, null,
+        h(ReportItem, { itemRef: LESSON, surface: 'lesson', inStream: true }),
+        asking && h(PreQuestions, { card, onDone() { } }),
+        h('p', null, 'Not there yet'),
+        h(ReportLink));
+    const m = await mount(part(true));
+    ok('the question asked first carries its own flag', m.host.querySelectorAll('button[aria-label="This is wrong"]').length === 2);
+    await m.rerender(part(false));
+    await settle();
+    const link = linkIn(m.host);
+    ok('answered and gone, the lesson\'s line is still there', !!link && hasLink(m.host), m.host.textContent.slice(0, 200));
+    if (link) {
+        await act(() => link.click());
+        await settle();
+        ok('…and opens the lesson\'s own dialog', dialogs() === 1);
+        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
+        await settle();
+    }
+    await m.unmount();
+} else ok('PreQuestions is exported', false);
 
 section('5. the words are in every language');
 {

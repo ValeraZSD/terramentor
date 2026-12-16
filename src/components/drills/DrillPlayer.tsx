@@ -4,7 +4,7 @@ import MathText from '../MathText';
 import type { DrillItem, DrillMode, DrillRoundResult, DrillSpec } from '../../types';
 import { useStore } from '../../store';
 import { DRILL_TIME_SCALES, answersMatch, buildOptions, closedOptionSet, drillBarFill, drillItemKey, drillTimeSummary, itemSeconds, shuffle, type DrillTimeScale } from './parseDrill';
-import ReportItem, { ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT_SM, ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
 import { cardRef, drillRef } from '../../utils/itemReports';
 import { useItemReports } from '../../utils/itemReportStore';
 import { Check, Info, X, Loader2, RotateCcw, Target, Timer, Trophy } from 'lucide-react';
@@ -502,7 +502,17 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                     : <X className="mt-2 h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />}
                                 {/* The tick and the colour, in words. */}
                                 <span className="sr-only">{a.correct ? t("Correct") : t("Not quite")}{' '}</span>
-                                <span className="min-w-0 flex-1 py-1 text-slate-700 dark:text-slate-200">
+                                <span className="flow-root min-w-0 flex-1 py-1 text-slate-700 dark:text-slate-200">
+                                    {/* The flag floats in the row's corner: as a
+                                        column, its "Written by AI" mark narrowed
+                                        every line of a long prompt. */}
+                                    <ReportItem
+                                        itemRef={refOf(item)}
+                                        surface="drill"
+                                        shown={{ answer: a.given || undefined, correct: a.correct }}
+                                        listed
+                                        className={FLAG_FLOAT_SM}
+                                    />
                                     <span className="font-medium"><MathText content={item.prompt} /></span>
                                     <span className="text-slate-500 dark:text-slate-400"> → </span>
                                     <MathText content={item.answer} />
@@ -510,12 +520,6 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                         <span className="text-red-500 dark:text-red-400"> {t("(you:")}{' '}{a.given || '—'})</span>
                                     )}
                                 </span>
-                                <ReportItem
-                                    itemRef={refOf(item)}
-                                    surface="drill"
-                                    shown={{ answer: a.given || undefined, correct: a.correct }}
-                                    listed
-                                />
                             </li>
                         );
                     })}

@@ -5,7 +5,7 @@ import type { ChatAttachment } from '../../types';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { FileGlyph, fileFacts } from './AttachmentChips';
 import { shortName } from '../../utils/attachments';
-import ImageViewer from './ImageViewer';
+import ImageViewer, { attachmentPictures } from './ImageViewer';
 import { cx } from '../ui/vocabulary';
 
 /** Tiles an album shows before the last one shown says how many more. */
@@ -210,6 +210,6 @@ export default function MessageAttachments({ attachments }: { attachments: ChatA
                 </li>
             ))}
         </ul>
-        <ImageViewer items={pictures} index={viewing} onClose={() => setViewing(null)} />
+        <ImageViewer items={attachmentPictures(pictures)} index={viewing} onClose={() => setViewing(null)} />
     </>);
 }

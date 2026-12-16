@@ -10,7 +10,7 @@ import AnswerKey from './AnswerKey';
 import SpellingNote from './SpellingNote';
 import SpellingOffer from './SpellingOffer';
 import { formatOf, answerAsText } from './formats';
-import { ReportLink, ReportScope } from '../ui/ReportItem';
+import { FLAG_FLOAT, ReportLink, ReportScope } from '../ui/ReportItem';
 import type { RunResult } from '../../runner/protocol';
 import { questionTopic } from '../../utils/questionTopic';
 import { explainRegion } from '../../utils/lessonSelection';
@@ -75,8 +75,12 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                             : <Mark className="w-4 h-4" aria-label={kind === 'correct' ? t("Correct") : t("Wrong")} />}
                     </div>
                     <div className="flex-1 min-w-0">
-                        <div className="flex items-start gap-2">
-                            <div className="min-w-0 flex-1">
+                        {/* The flag floats in the row's corner, so only the first
+                            line makes room for it; as a column beside the stem
+                            it narrowed every line. */}
+                        <div className="flow-root">
+                            {report && <div className={`${FLAG_FLOAT} -me-1.5`}>{report}</div>}
+                            <div>
                                 {badge}
                                 {/* A row says right or wrong by its badge alone; half
                                     right needs its words, or it reads as either. */}
@@ -96,7 +100,6 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                     <QuestionStem content={question.question} nodeId={nodeId} surface={surface} media={question.media} />
                                 </div>
                             </div>
-                            {report && <div className="-mt-1.5 -me-1.5 shrink-0">{report}</div>}
                         </div>
                         {formatOf(question).blockAnswer && answer ? (
                             // Code and an ordering read as blocks: the input, locked
