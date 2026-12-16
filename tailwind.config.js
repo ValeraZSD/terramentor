@@ -85,6 +85,10 @@ export default {
             // those two out of src/.
             addVariant('motion-on', 'html:not([data-motion="reduce"]) &');
             addVariant('motion-off', 'html[data-motion="reduce"] &');
+            // Settings → Accessibility → larger text and buttons: every control
+            // is 44px tall whatever the pointer (src/index.css), so spacing that
+            // `touch:` adjusts for a 44px button needs the same step here.
+            addVariant('larger-ui', 'html[data-larger-ui] &');
         }),
         // Safe-area insets: the status bar, the island, the home indicator and,
         // held sideways, the rounded corners of a phone. `index.html` asks for

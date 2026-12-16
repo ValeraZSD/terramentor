@@ -746,19 +746,21 @@ try {
         await settle();
     }
     ok('each freed lane takes the next ask in order: the paste, then the retry', reads.length === 9 && reads.slice(6).map(x => x.body.url).join(' ') === [...extra, many[1]].join(' '), reads.map(x => x.body.url));
-    const toastsBefore = useStore.getState().toasts.length;
+    // Cleared, not counted: an earlier toast's 4 s clock can run out during the
+    // paste, and an index taken before it then points past the new one.
+    act(() => useStore.setState({ toasts: [] }));
     await paste(linkField(), Array.from({ length: 100 }, (_, i) => `https://example.org/more-${i}`).join(' '));
-    const toast = useStore.getState().toasts.slice(toastsBefore).find(x => /links were left out/.test(x.message));
+    const toast = useStore.getState().toasts.find(x => /links were left out/.test(x.message));
     const rows = () => all().querySelectorAll('[data-material] ul > li').length;
     ok('links over the 100 a course takes are left out, and it says so', !!toast && rows() === 100, [toast?.message, rows()]);
     ok('a hundred links still go four at a time', reads.length === 9, reads.length);
     // The same cap holds for files picked one by one, not only a folder's.
     const capInput = [...all().querySelectorAll('input[type="file"]')].find(i => !i.hasAttribute('webkitdirectory'));
-    const toastsAtCap = useStore.getState().toasts.length;
+    act(() => useStore.setState({ toasts: [] }));
     Object.defineProperty(capInput, 'files', { value: [new w.File(['notes'], 'One too many.txt', { type: 'text/plain' })], configurable: true });
     await act(async () => { capInput.dispatchEvent(new w.Event('change', { bubbles: true })); });
     await settle();
-    const capToast = useStore.getState().toasts.slice(toastsAtCap).find(x => /at most 100 links and files/.test(x.message));
+    const capToast = useStore.getState().toasts.find(x => /at most 100 links and files/.test(x.message));
     ok('a file picked with the list full is left out too, and it says so', rows() === 100 && !/One too many/.test(all().textContent) && !!capToast, [rows(), capToast?.message]);
     // Two picks that land before one render share the last place: the second
     // is cut by the live count, not by what its own pick saw, and that cut is
@@ -779,7 +781,10 @@ try {
     });
     await settle();
     const tickToast = useStore.getState().toasts.slice(toastsSameTick).find(x => /at most 100 links and files/.test(x.message));
-    ok('two drops read in one tick with one place left: one is taken, the other is left out and it says so', rows() === 100 && /Same tick first/.test(all().textContent) && !/Same tick second/.test(all().textContent) && !!tickToast, [rows(), tickToast?.message]);
+    const firstIn = /Same tick first/.test(all().textContent), secondIn = /Same tick second/.test(all().textContent);
+    // Every part is printed: which of them fails tells a lost drop from a lost toast.
+    ok('two drops read in one tick with one place left: one is taken, the other is left out and it says so', rows() === 100 && firstIn && !secondIn && !!tickToast,
+        { rows: rows(), freed: !!freeOne, firstIn, secondIn, toasts: useStore.getState().toasts.map(x => x.message) });
     // A link typed in Name with the list full is refused, and stays where it
     // was typed rather than vanishing from the form.
     const REFUSED = 'https://example.org/one-past-the-cap';

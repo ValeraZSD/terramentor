@@ -1199,7 +1199,7 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
 - **What is kept.** Only photos under CC0, public domain, CC BY or CC BY-SA, of a sensible size
   and shape, that the archive does not mark non-free or restricted. Each is stored in the
   library's media folder, so the course works offline, with the author, licence and source page
-  the archive records for it; a topic's page shows that credit, with links, under each photo.
+  the archive records for it; a press on a photo opens it full screen with that credit, with links, along the bottom.
   Where a photo is asked about (a round of "Which one is this?", a photo card's front) the
   credit waits until the answer is given, because an author or a file page often names the
   place; small previews in a card list or the card editor show none. A JSON export carries the credit, a course bundle the files as well. The credit is the

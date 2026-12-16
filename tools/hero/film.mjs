@@ -379,7 +379,7 @@ try {
         await d.dwell(3500);                                  // it moves: several cycles
         await d.caption('Then prove it: every answer is marked', 3400);
         await d.dwell(1200);                                  // the caption, read before the page moves
-        const STEM = 'div.min-w-0.flex-1.text-base.font-medium';
+        const STEM = '[data-question-stem]';
         if (!await d.evaluate(`!!document.querySelector('${STEM}')`)) {
             // A written lesson holds its question back until "Got it, continue".
             await d.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => /Got it, continue/.test(b.innerText)); if (b) b.setAttribute('data-hero-continue', '1'); return !!b; })()`);
@@ -425,7 +425,7 @@ async function chooseAnswer(d) {
     const norm = (s) => String(s || '').replace(/[​-‍⁠﻿]/g, '').replace(/\$/g, '').replace(/\\displaystyle/g, '').replace(/\\[,;! ]/g, '').replace(/\s+/g, '').toLowerCase();
     const roots = await d.evaluate(`(() => {
         const plain = el => { const c = el.cloneNode(true); c.querySelectorAll('.katex').forEach(k => { const a = k.querySelector('annotation'); k.replaceWith(document.createTextNode(a ? a.textContent : k.textContent)); }); return c.textContent; };
-        return [...document.querySelectorAll('div.min-w-0.flex-1.text-base.font-medium')].map((stem, i) => {
+        return [...document.querySelectorAll('[data-question-stem]')].map((stem, i) => {
             const root = stem.parentElement.parentElement; root.setAttribute('data-hero-root', String(i));
             return { i, stem: plain(stem), options: [...root.querySelectorAll('button[aria-pressed]')].map(plain), numeric: !!root.querySelector('input[inputmode=decimal]') };
         });

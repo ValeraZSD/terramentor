@@ -400,23 +400,26 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                             question's label, apart from the counter. */}
                         <div ref={questionArea} className="p-5 pt-7 space-y-4" data-explainable=""
                             {...explainRegion(question.nodeId, question.nodeTitle, 'question', { unanswered: !verdict, uncounted: !verdict && !busy })}>
-                            <div className="flex items-start gap-2">
-                                <div className="min-w-0 flex-1 space-y-2">
+                            {/* The flag shares the topic's row, so the stem below
+                                keeps the full width: as a column beside the
+                                stem, its "Written by AI" mark narrowed every line. */}
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
                                     {/* Muted, not the accent: in the accent it read as a
                                         link, and it is only a label. */}
-                                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{question.nodeTitle}</p>
-                                    {/* A block, so `space-y-2` reaches it: the stem is a
-                                        span, and an inline box takes no top margin. */}
-                                    <div>
-                                        <QuestionStem content={question.question} nodeId={question.nodeId} surface="placement" className="text-slate-900 dark:text-slate-100" />
-                                    </div>
+                                    <p className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">{question.nodeTitle}</p>
+                                    <ReportItem
+                                        key={questionReportRef ?? index}
+                                        itemRef={questionReportRef}
+                                        surface="placement"
+                                        className="-my-1.5 touch:-my-3 larger-ui:-my-3 -me-1.5"
+                                    />
                                 </div>
-                                <ReportItem
-                                    key={questionReportRef ?? index}
-                                    itemRef={questionReportRef}
-                                    surface="placement"
-                                    className="-mt-1.5 -me-1.5"
-                                />
+                                {/* A block, so `space-y-2` reaches it: the stem is a
+                                    span, and an inline box takes no top margin. */}
+                                <div>
+                                    <QuestionStem content={question.question} nodeId={question.nodeId} surface="placement" className="text-slate-900 dark:text-slate-100" />
+                                </div>
                             </div>
 
                             {questionReport && !verdict && (
