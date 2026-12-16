@@ -371,10 +371,10 @@ export function applySeededPrior(nodeId, kind, prior, sources = []) {
     // A withdrawal keeps its time in the time column (readers ignore it while
     // the seed is empty): synced, it tells a withdrawn head start from one
     // never placed (server/syncMastery.js takeSeeds). An empty kind left empty keeps its column.
-    const at = value != null ? 'CURRENT_TIMESTAMP' : record[col.prior] != null ? 'CURRENT_TIMESTAMP' : col.at;
+    const stamped = value != null || record[col.prior] != null;
     db.prepare(`
         UPDATE node_mastery
-        SET ${col.prior} = ?, ${col.sources} = ?, ${col.at} = ${at}
+        SET ${col.prior} = ?, ${col.sources} = ?, ${col.at} = ${stamped ? 'CURRENT_TIMESTAMP' : col.at}
         WHERE node_id = ?
     `).run(value, value == null ? null : JSON.stringify(sources), nodeId);
 
