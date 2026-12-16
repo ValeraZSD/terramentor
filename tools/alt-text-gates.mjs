@@ -152,16 +152,17 @@ section('the file itself');
 // A clip must answer a byte-range request: Safari will not play or seek one
 // that is answered whole, and a shared cache must not keep the learner's files.
 const { mediaStorage } = await import(S('vaultStorage.js'));
-const SONG = mediaStorage.put(Buffer.from('0123456789abcdef')).hash;
+// Served only as what its bytes are (fileKinds.js): a clip starts as an MP3 does.
+const SONG = mediaStorage.put(Buffer.from('ID3x456789abcdef')).hash;
 db.prepare("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'klank.mp3', 'audio/mpeg', 'audio', 16)").run(projectId, SONG);
 onCard(projectId, SONG, 'audio');
 const whole = await call(`/api/media/${SONG}`);
 check('a clip is served whole with its type, and says it can be read in ranges',
     whole.status === 200 && whole.headers.get('content-type') === 'audio/mpeg' && whole.headers.get('accept-ranges') === 'bytes'
-    && (await whole.text()) === '0123456789abcdef', JSON.stringify([...whole.headers]));
+    && (await whole.text()) === 'ID3x456789abcdef', JSON.stringify([...whole.headers]));
 const ranged = await call(`/api/media/${SONG}`, { headers: { Range: 'bytes=2-5' } });
 check('a byte-range request is answered with 206 and just those bytes',
-    ranged.status === 206 && ranged.headers.get('content-range') === 'bytes 2-5/16' && (await ranged.text()) === '2345',
+    ranged.status === 206 && ranged.headers.get('content-range') === 'bytes 2-5/16' && (await ranged.text()) === '3x45',
     `${ranged.status} ${ranged.headers.get('content-range')}`);
 const cacheControl = whole.headers.get('cache-control') || '';
 check('the file is cached by the browser for good but never by a shared cache',

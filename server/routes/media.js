@@ -3,6 +3,7 @@ import { contentDisposition } from '../httpHeaders.js';
 import { decidePaperVision } from '../paper.js';
 import { findStagedMedia } from '../ankiImport.js';
 import { mediaStorage } from '../vaultStorage.js';
+import { sniffMediaType } from '../fileKinds.js';
 import { shownMediaRow } from '../liveMedia.js';
 import {
     cancelDescribeSweep, describeMedia, describeProgress, describeStats, listDescriptions,
@@ -18,9 +19,10 @@ const app = routeTable('media');
 //
 //   * The hash is looked up in `media_files` first, so a URL cannot address
 //     anything the database does not know.
-//   * The content type comes from the row, sniffed from the bytes at import
-//     (`sniffMediaType`), never the filename: an `.mp3` that is really HTML
-//     must not be served as runnable.
+//   * The content type is sniffed from the stored bytes (`sniffMediaType`),
+//     never the filename or the row: an `.mp3` that is really HTML must not be
+//     served as runnable, and a row can arrive from another copy (syncFiles.js)
+//     naming any type. Bytes that are no picture or sound are not served.
 //   * Bytes at a hash never change, so responses are immutable.
 //
 // `nosniff` stops the browser second-guessing the type of a file from an
@@ -45,7 +47,9 @@ app.get('/api/media/:hash', (req, res) => {
         // Row without bytes: answer 404 rather than 500.
         return res.status(404).json(keyed('That file is missing from the media store.'));
     }
-    res.setHeader('Content-Type', row.mime);
+    const type = sniffMediaType(mediaStorage.readRange(hash, 0, 64));
+    if (!type) return res.status(404).json(keyed('That file could not be read.'));
+    res.setHeader('Content-Type', type.mime);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     // `private`: this is the learner's own files behind the password gate, so a
     // shared cache (reverse proxy, hosted) must not keep a copy for requests that

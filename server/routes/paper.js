@@ -4,6 +4,7 @@ import { consumeFeedItem } from '../feed.js';
 import { decidePaperVision, gradePaperAttempt, recordSelfGrade } from '../paper.js';
 import multer from 'multer';
 import vaultStorage from '../vaultStorage.js';
+import { sniffMediaType } from '../fileKinds.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, k, keyed } from '../clientError.js';
@@ -195,8 +196,13 @@ app.get('/api/paper/attempts/:id/image', (req, res) => {
         const row = db.prepare(`SELECT a.image_hash FROM paper_attempts a JOIN live_nodes n ON n.id = a.node_id
             WHERE a.id = ?`).get(parseInt(req.params.id, 10));
         if (!row?.image_hash) return res.status(404).json(keyed('No image stored for this attempt'));
+        // The photo's type from its bytes (fileKinds.js): an attempt can arrive
+        // from another copy (syncFiles.js). Bytes that are no photo are not served.
+        const type = sniffMediaType(vaultStorage.readRange(row.image_hash, 0, 64));
+        if (type?.kind !== 'image') return res.status(404).json(keyed('No image stored for this attempt'));
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         // A vault under a dot folder is still ours to serve (Express 5 checks every segment).
-        res.type('image/jpeg').sendFile(vaultStorage.pathFor(row.image_hash), { dotfiles: 'allow' });
+        res.type(type.mime).sendFile(vaultStorage.pathFor(row.image_hash), { dotfiles: 'allow' });
     } catch (err) {
         res.status(404).json(errorBody(err, 404));
     }
