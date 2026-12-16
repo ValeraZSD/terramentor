@@ -1694,6 +1694,7 @@
   "Go to the question": "Buka pertanyaan",
   "Goal": "Tujuan",
   "Good": "Baik",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "Google menagih kunci Gemini Anda selama guru sedang live: sekitar USD {{low}} hingga {{high}} per jam dengan harga Google ({{month}}).",
   "Got it": "Mengerti",
   "Got it, continue": "Mengerti, lanjut",
   "GPT models, with your own OpenAI API key.": "Model GPT, menggunakan kunci API OpenAI Anda sendiri.",

@@ -1892,6 +1892,7 @@
   "Go to the question": "رفتن به پرسش",
   "Goal": "هدف",
   "Good": "خوب",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "تا وقتی معلم زنده است، Google از کلید Gemini شما هزینه می‌گیرد: حدود {{low}} تا {{high}} دلار آمریکا در ساعت با قیمت‌های Google ({{month}}).",
   "Got it": "متوجه شدم",
   "Got it, continue": "متوجه شدم، ادامه",
   "GPT models, with your own OpenAI API key.": "مدل‌های GPT، با کلید API شخصی OpenAI خودتان.",

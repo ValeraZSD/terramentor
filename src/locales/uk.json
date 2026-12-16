@@ -2288,6 +2288,7 @@
   "Go to the question": "До запитання",
   "Goal": "Мета",
   "Good": "Добре",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "Поки вчитель працює наживо, Google стягує оплату з вашого ключа Gemini: близько {{low}}–{{high}} доларів США на годину за цінами Google ({{month}}).",
   "Got it": "Зрозуміло",
   "Got it, continue": "Зрозуміло, продовжити",
   "GPT models, with your own OpenAI API key.": "Моделі GPT, з вашим власним API-ключем OpenAI.",

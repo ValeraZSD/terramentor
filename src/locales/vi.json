@@ -1694,6 +1694,7 @@
   "Go to the question": "Đến câu hỏi",
   "Goal": "Mục tiêu",
   "Good": "Tốt",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "Google tính phí vào khóa Gemini của bạn khi giáo viên đang trực tiếp: khoảng {{low}} đến {{high}} USD mỗi giờ theo giá của Google ({{month}}).",
   "Got it": "Đã hiểu",
   "Got it, continue": "Đã hiểu, tiếp tục",
   "GPT models, with your own OpenAI API key.": "Các mô hình GPT, dùng khóa API OpenAI của riêng bạn.",
