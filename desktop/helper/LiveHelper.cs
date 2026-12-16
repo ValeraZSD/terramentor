@@ -1,6 +1,6 @@
 // The screen teacher's helper on Windows: it watches the one window the
 // learner picked, draws the teacher's marks on that window itself, and puts a
-// strip of controls beside it (status, the teacher's words, Mute, Pause, End).
+// strip of controls beside it (status, the teacher's words, Pause, Mute, End).
 //
 // Who may talk to it: only the Terramentor server that started it. It opens no
 // port and listens on nothing; the server writes lines of JSON to its standard
@@ -423,10 +423,14 @@ namespace Terramentor.LiveHelper {
             hooks.Add(Native.SetWinEventHook(0x8001, 0x800B, IntPtr.Zero, proc, pid, 0, flags));
             hooks.Add(Native.SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, proc, 0, 0, flags));
             hooks.Add(Native.SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, proc, pid, 0, flags));
+            // A Store app's focus and pop-ups come from its own process, not the frame Windows draws round it.
+            uint content = Native.ContentPid(Target, pid);
+            if (content != pid) hooks.Add(Native.SetWinEventHook(0x8001, 0x800B, IntPtr.Zero, proc, content, 0, flags));
             beat.Interval = 200;
             beat.Tick += (s, e) => Beat();
             beat.Start();
             Place(true);
+            Uia.Warm();
             return true;
         }
 
@@ -916,14 +920,15 @@ namespace Terramentor.LiveHelper {
     }
 
     // ------------------------------------------------------------------------
-    // The strip beside the window: what is happening, the teacher's words, and Mute, Pause, End.
+    // The strip beside the window: what is happening, the teacher's words, and Pause, Mute, End in the
+    // order the page has them.
 
     sealed class Strip : Form {
         readonly Dictionary<string, string> labels;
         readonly string app;
         readonly bool rtl, dark;
         readonly Color accent, accentText;
-        readonly StripButton mute, pause, end;
+        readonly StripButton pause, mute, end;
         public Action<string> Pressed;
         public Action Hotkey;
         public string KeyName;
@@ -947,8 +952,8 @@ namespace Terramentor.LiveHelper {
             AccessibleName = L("name");
             BackColor = Bg;
             DoubleBuffered = true;
-            mute = Add("mute");
             pause = Add("pause");
+            mute = Add("mute");
             end = Add("end");
             Rescale(1);
         }
@@ -1028,10 +1033,10 @@ namespace Terramentor.LiveHelper {
             mute.Set(muted ? "unmute" : "mute", false);
             pause.Set(paused ? "resume" : "pause", paused);
             end.Set("end", false);
-            var buttons = new[] { mute, pause, end };
+            var buttons = new[] { pause, mute, end };
             // Each button as wide as the longer of its two words, and the strip as wide as its longest
             // status: nothing on it moves or resizes when a state changes.
-            var words = new[] { new[] { "mute", "unmute" }, new[] { "pause", "resume" }, new[] { "end" } };
+            var words = new[] { new[] { "pause", "resume" }, new[] { "mute", "unmute" }, new[] { "end" } };
             int h = P(52), bh = P(32), gap = P(8), edge = P(10);
             int total = 0;
             for (int i = 0; i < buttons.Length; i++) {
@@ -1067,8 +1072,9 @@ namespace Terramentor.LiveHelper {
         string Line() {
             if (paused || state != "live") return "";
             if (held) return "";
-            if (caption.Length > 0) return caption;
+            // Muted, the window is still shared: the status says so, and the line under it says the microphone is off.
             if (muted) return L("muted");
+            if (caption.Length > 0) return caption;
             if (KeyName != null) return L("keyHint").Replace("{key}", KeyName);
             return "";
         }
@@ -1441,7 +1447,9 @@ namespace Terramentor.LiveHelper {
                 var op = SoftwareBitmap.CreateCopyFromSurfaceAsync(newest.Surface);
                 var done = new ManualResetEvent(false);
                 op.Completed = (o, s) => done.Set();
-                // One still running is left to finish on its own (its event set after this returns).
+                // A copy still running after 3 s is left to finish on its own and never read: it holds its own
+                // reference to the surface, the frame goes back to the pool, and its event (kept, not
+                // disposed) is set when it ends. A running operation cannot be closed.
                 if (!done.WaitOne(3000)) return null;
                 done.Dispose();
                 try {
@@ -1582,14 +1590,36 @@ namespace Terramentor.LiveHelper {
 
         static readonly string[] Controls = { "button", "menuitem", "hyperlink", "checkbox", "radiobutton", "tabitem", "listitem", "treeitem", "edit", "combobox", "splitbutton", "slider", "spinner", "dataitem", "headeritem", "menubar", "toolbar", "text", "image" };
 
+        // UI Automation's first call in a process loads its libraries, which can take seconds on a slow
+        // computer. It is made once, against the desktop and never the program, when a window is first
+        // watched, and a lookup waits up to a second for it before its own time starts: the server waits
+        // two seconds for a mark's answer.
+        static readonly ManualResetEvent ready = new ManualResetEvent(false);
+        static int warming;
+        const int ReadyWaitMs = 1000;
+
+        public static void Warm() {
+            if (Interlocked.Exchange(ref warming, 1) == 1) return;
+            ThreadPool.QueueUserWorkItem(_ => {
+                var took = Stopwatch.StartNew();
+                try { int desktop = AutomationElement.RootElement.Current.ProcessId; } catch (Exception) { }
+                ready.Set();
+                if (took.ElapsedMilliseconds > 900) Wire.Log("ui automation took " + took.ElapsedMilliseconds + " ms to start");
+            });
+        }
+
         public static Found FindWithin(Ask a, int ms) {
+            Warm();
+            ready.WaitOne(ReadyWaitMs);
             Found found = null;
             var done = new ManualResetEvent(false);
             ThreadPool.QueueUserWorkItem(_ => {
                 try { found = Find(a); } catch (Exception) { }
                 done.Set();
             });
-            return done.WaitOne(ms) ? found : null;
+            if (done.WaitOne(ms)) return found;
+            Wire.Log("ui automation gave no answer within " + ms + " ms: the mark stays where it was put");
+            return null;
         }
 
         static string RoleOf(AutomationElement e) {
@@ -1823,25 +1853,36 @@ namespace Terramentor.LiveHelper {
         /** The process that draws the window's content: a Store app's frame belongs to ApplicationFrameHost,
          *  its content and controls to the app's own process (while it shows; else the frame's). */
         public static uint ContentPid(IntPtr h, uint pid) {
+            uint tid;
+            return ContentPid(h, pid, out tid);
+        }
+
+        /** `tid`: the thread of a Store app's content, 0 for any other window. */
+        public static uint ContentPid(IntPtr h, uint pid, out uint tid) {
+            tid = 0;
             if (ClassOf(h) != "ApplicationFrameWindow") return pid;
             IntPtr core = FindWindowExW(h, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
             uint p = 0;
-            if (core != IntPtr.Zero) GetWindowThreadProcessId(core, out p);
+            if (core != IntPtr.Zero) tid = GetWindowThreadProcessId(core, out p);
+            if (p == 0) tid = 0;
             return p != 0 ? p : pid;
         }
 
         /** The program's own pop-ups over or beside its window: menus, drop-downs, dialogs. A window it owns,
-         *  or an unowned pop-up made by the window's own thread (a menu, a drop-down); never the desktop or
-         *  the taskbar (File Explorer's windows share their process), nor another window of the program the
-         *  learner could have picked instead. */
+         *  an unowned pop-up made by the window's own thread (a menu, a drop-down), or a dialog of that
+         *  thread that names no owner (a message box given no window); never the desktop or the taskbar
+         *  (File Explorer's windows share their process), nor another window of the program the learner
+         *  could have picked instead. For a Store app, its own process and thread count as the window's. */
         public static List<IntPtr> PopupsOf(IntPtr target, uint pid, uint tid, RECT ext) {
             var list = new List<IntPtr>();
             var near = new RECT { L = ext.L - 600, T = ext.T - 600, R = ext.R + 600, B = ext.B + 600 };
+            uint ctid;
+            uint cpid = ContentPid(target, pid, out ctid);
             EnumWindows((h, l) => {
                 if (h == target || !IsWindowVisible(h) || Cloaked(h)) return true;
                 uint p;
                 uint t = GetWindowThreadProcessId(h, out p);
-                if (p != pid) return true;
+                if (p != pid && p != cpid) return true;
                 string cls = ClassOf(h);
                 if (cls == "SysShadow" || cls == "IME" || cls.StartsWith("MSCTFIME") || IsShell(cls)) return true;
                 RECT r = Ext(h);
@@ -1849,7 +1890,9 @@ namespace Terramentor.LiveHelper {
                 bool owned = false;
                 for (IntPtr o = GetWindow(h, GW_OWNER); o != IntPtr.Zero; o = GetWindow(o, GW_OWNER)) if (o == target) { owned = true; break; }
                 bool popup = (GetWindowLong(h, GWL_STYLE) & unchecked((int)0x80000000)) != 0;
-                if (!owned && (!popup || t != tid || Candidates.IsCandidate(h, 0))) return true;
+                bool ownThread = t == tid || (ctid != 0 && t == ctid);
+                bool dialog = cls == "#32770";
+                if (!owned && (!popup || !ownThread || (!dialog && Candidates.IsCandidate(h, 0)))) return true;
                 if (r.Intersects(near)) list.Add(h);
                 return list.Count < 8;
             }, IntPtr.Zero);

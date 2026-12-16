@@ -9,9 +9,9 @@
 //
 //   window <hwnd> <pid> ext <l> <t> <r> <b> button <l> <t> <r> <b>
 //
-// Commands: tick on|off, focus password|button, popup on|off, stray on|off,
-// close, affinity <hwnd>, exstyle <hwnd>, invoke <hwnd> <name>, hotkey <hwnd>,
-// foreground.
+// Commands: tick on|off, focus password|button, popup on|off, dialog on|off,
+// stray on|off, close, affinity <hwnd>, exstyle <hwnd>, invoke <hwnd> <name>,
+// hotkey <hwnd>, foreground.
 //
 // A window off every screen gets no paint from Windows (its visible part is empty), so a capture
 // of it would show a blank page. This one hands Windows a picture of itself instead (a layered
@@ -186,6 +186,9 @@ namespace Terramentor.LiveHelperTarget {
                 case "popup":
                     OnUi(() => ShowPopup(arg == "on"));
                     break;
+                case "dialog":
+                    OnUi(() => ShowDialog(arg == "on"));
+                    break;
                 case "stray":
                     OnUi(() => ShowStrays(arg == "on"));
                     break;
@@ -247,11 +250,26 @@ namespace Terramentor.LiveHelperTarget {
             popup.Show(this);
         }
 
+        // A dialog of the program that names no owner (a message box given no window), under the
+        // window: Alt+Tab would list it, and it is still this program's own, so it is pictured.
+        IntPtr dialog;
+        void ShowDialog(bool on) {
+            if (!on) {
+                if (dialog != IntPtr.Zero) { RawWindow.DestroyWindow(dialog); dialog = IntPtr.Zero; }
+                return;
+            }
+            if (dialog != IntPtr.Zero) return;
+            RECT ext = Ext(Handle);
+            dialog = RawWindow.Dialog("Save changes?", ext.L + 40, ext.B + 20, 240, 140);
+            Say("dialog " + dialog.ToInt64());
+        }
+
         // Windows of this program beside the window that are not its pop-ups, each left out of the
         // picture by one rule of the helper's: one in the class of the shell's taskbar (File Explorer's
         // windows share the taskbar's process), an unowned pop-up another thread made, and another
         // window the learner could pick. All unowned pop-ups by style, layered with no picture (so
-        // drawn nowhere) and never activated.
+        // drawn nowhere) and never activated. Each says when it shows, so a check that they stay out
+        // of the picture cannot pass on windows that never appeared.
         IntPtr shellStray;
         Stray pickable, elsewhere;
         void ShowStrays(bool on) {
@@ -268,9 +286,11 @@ namespace Terramentor.LiveHelperTarget {
             shellStray = RawWindow.Make("Shell_TrayWnd", ext.R + 20, ext.T + 20, 220, 120);
             pickable = new Stray("Another window", true, new Rectangle(ext.L - 260, ext.T + 20, 220, 160));
             pickable.Show();
+            Say("stray shell " + (RawWindow.IsWindowVisible(shellStray) ? 1 : 0) + " pickable " + (pickable.Visible ? 1 : 0));
             var at = new Rectangle(ext.R + 20, ext.T + 200, 220, 160);
             var thread = new Thread(() => {
                 var f = new Stray("", false, at);
+                f.Shown += (s, e) => Say("stray thread shown");
                 elsewhere = f;
                 Application.Run(f);
             });
@@ -371,6 +391,8 @@ namespace Terramentor.LiveHelperTarget {
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(int ex, string cls, string title, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
         [DllImport("user32.dll")] static extern IntPtr DefWindowProcW(IntPtr h, uint m, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandleW(IntPtr name);
         // Kept for as long as the program runs: Windows calls it for every window of the class.
         static readonly WndProc Proc = DefWindowProcW;
@@ -384,6 +406,14 @@ namespace Terramentor.LiveHelperTarget {
                 RegisterClassExW(ref c);
             }
             return CreateWindowExW(0x80 | 0x8000000 | Layered.WS_EX_LAYERED, cls, "", unchecked((int)0x90000000), x, y, w, h, IntPtr.Zero, IntPtr.Zero, inst, IntPtr.Zero);
+        }
+
+        /** A standard dialog (#32770) with a title and no owner, WS_POPUP | WS_CAPTION: a window Alt+Tab
+         *  lists. Layered with no picture, so drawn nowhere, and shown without activation. */
+        public static IntPtr Dialog(string title, int x, int y, int w, int h) {
+            IntPtr d = CreateWindowExW(Layered.WS_EX_LAYERED, "#32770", title, unchecked((int)0x80C00000), x, y, w, h, IntPtr.Zero, IntPtr.Zero, GetModuleHandleW(IntPtr.Zero), IntPtr.Zero);
+            if (d != IntPtr.Zero) ShowWindow(d, 4); // SW_SHOWNOACTIVATE
+            return d;
         }
     }
 
