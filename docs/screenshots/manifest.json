@@ -116,6 +116,7 @@
           "Topics under {{title}} · middle-left",
           "Topics under {{title}} · top-left",
           "Vault · top-left",
+          "Written by AI · top-centre",
           "Young · bottom-centre",
           "new today · middle-left",
           "to review · middle-left",
@@ -216,7 +217,6 @@
           "The mastery check is a short test on this topic. Pass it to finish the topic. · bottom-centre",
           "This is wrong · top-right",
           "Vault · top-left",
-          "Written by AI · top-right",
           "{{count}} days to the project deadline · bottom-centre"
         ]
       }
