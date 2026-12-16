@@ -7,7 +7,7 @@ import { ExamFrame } from './mockExam/ExamFrame';
 import ChoiceInput from './answer/ChoiceInput';
 import ReportItem, { ReportLink, ReportScope } from './ui/ReportItem';
 import { Button } from './ui/Button';
-import { PhotoCredit } from './TopicPhoto';
+import { PhotoOpener, creditedPicture } from './TopicPhoto';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -256,8 +256,15 @@ function Trial({ item, verdict, label, picked, onSelect, onPick, sending, report
                     : (
                         // As wide as the photo, so its caption starts where the photo does.
                         <figure className="mx-auto w-fit max-w-full">
-                            <PracticePhoto hash={item.hash} width={item.width} height={item.height}
-                                alt={verdict ? photoAlt(verdict.shown) : t("Photo to recognise")} large />
+                            {/* Once answered, the photo opens full screen with its credit; before, its
+                                name there would give the answer away. */}
+                            {verdict ? (
+                                <PhotoOpener picture={creditedPicture(verdict.shown, verdict.shown.subject)} className="rounded-xl">
+                                    <PracticePhoto hash={item.hash} width={item.width} height={item.height} alt={photoAlt(verdict.shown)} large />
+                                </PhotoOpener>
+                            ) : (
+                                <PracticePhoto hash={item.hash} width={item.width} height={item.height} alt={t("Photo to recognise")} large />
+                            )}
                             {verdict && (
                                 <figcaption className="mt-3 w-0 min-w-full">
                                     <PhotoWords photo={verdict.shown} />
@@ -282,13 +289,12 @@ function Trial({ item, verdict, label, picked, onSelect, onPick, sending, report
 
 const photoAlt = (p: Pick<TopicPhoto, 'subject' | 'shows'>) => (p.shows ? `${p.subject}. ${p.shows}` : p.subject);
 
-/** The example's name, what to look at, and the photo's credit. */
+/** The example's name and what to look at (its credit is in the full-screen view). */
 function PhotoWords({ photo, compact = false }: { photo: TopicPhoto; compact?: boolean }) {
     return (
         <div className="space-y-1">
             <p className="text-base font-medium text-slate-900 dark:text-white">{photo.subject}</p>
             {photo.shows && <p className={`${compact ? 'text-sm' : 'text-base'} text-slate-700 dark:text-slate-200`}>{photo.shows}</p>}
-            <PhotoCredit photo={photo} />
         </div>
     );
 }
@@ -326,7 +332,7 @@ function PracticePhoto({ hash, width, height, alt, large = false, tile }: {
     );
 }
 
-/** A wrong pick: the photo asked about beside one of the topic picked, each named and credited. */
+/** A wrong pick: the photo asked about beside one of the topic picked, each named, each opening full screen. */
 function Comparison({ shown, picked, pickedTopic }: {
     shown: PhotoVerdict['shown']; picked: NonNullable<PhotoVerdict['picked']>; pickedTopic: string;
 }) {
@@ -345,7 +351,9 @@ function Comparison({ shown, picked, pickedTopic }: {
         <figure className={twoUp ? 'min-w-0 row-span-3 grid grid-cols-1 grid-rows-subgrid' : 'min-w-0 space-y-2'}>
             <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">{label}</p>
             {/* Same-size tiles stacked too: a portrait photo is centred, not a half-width strip beside a full-width one. */}
-            <PracticePhoto hash={photo.hash} width={photo.width} height={photo.height} alt={photoAlt(photo)} tile={ratio} />
+            <PhotoOpener picture={creditedPicture(photo, photo.subject)} className="w-full rounded-xl">
+                <PracticePhoto hash={photo.hash} width={photo.width} height={photo.height} alt={photoAlt(photo)} tile={ratio} />
+            </PhotoOpener>
             <figcaption><PhotoWords photo={photo} compact={twoUp} /></figcaption>
         </figure>
     );
