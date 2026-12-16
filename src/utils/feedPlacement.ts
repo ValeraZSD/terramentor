@@ -189,15 +189,21 @@ export const READER_AT_END = '#reader-at-end';
  * - Another course's new teaching that landed above them goes to the end of
  *   the stream, never into this course's cards; one further down stays.
  * - Nothing else moves: not a card they have seen, not a flashcard.
+ * `unshown`: the cards the page did not draw before this merge, waiting under
+ * a topic's "Writing the lesson" (`streamWait`). They were never on screen,
+ * so they are below the reader too, even with no card drawn after them.
  */
-export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, front: string | null): FeedCard[] {
+export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, front: string | null, unshown: ReadonlySet<string> = new Set()): FeedCard[] {
     if (front == null || !unseen.size) return cards;
     const f = front === READER_AT_END ? cards.length : cards.findIndex(c => c.key === front);
     if (f < 0) return cards;
     // The first slot below the screen: unseen cards placed between the last
-    // card the reader had on screen and `front` are below it already.
+    // card the reader had on screen and `front` are below it already, and so
+    // are the cards that waited undrawn there. Without these a new course's
+    // first lesson went below its next topics, and the last of them became
+    // the "Writing the lesson" that hid it.
     let below = f;
-    while (below > 0 && unseen.has(cards[below - 1].key)) below--;
+    while (below > 0 && (unseen.has(cards[below - 1].key) || unshown.has(cards[below - 1].key))) below--;
     const course = (below > 0 ? anyCourseOf(cards[below - 1]) : null) ?? (f < cards.length ? anyCourseOf(cards[f]) : null);
     const teaches = (c: FeedCard) => course != null && chapterTopicOf(c) != null && courseOf(c) === course;
     // The course's block from `from` on: up to another course's card (a
