@@ -491,49 +491,78 @@ section('Ctrl/⌘+S: which presses are it, and the field saves as if left');
     }
 }
 
-section('Ctrl/⌘+S on the SearXNG address: a refused save is sent once');
+section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit kept');
 {
     // Ctrl+S leaves the field (the save goes out) and takes it back, and taking
     // it back clears the field's "saving, skip the blur" flag. The refused save
     // then put the saved address back and left the field: that blur saved the
     // refused address a second time, and if the second try went through, the
-    // server held it while the field showed the old one.
+    // server held it while the field showed the old one. And an address typed
+    // while the save was out must not be dropped when that save comes back.
     const React = require('react');
     const { createRoot } = require('react-dom/client');
     const { saveFocusedField } = globalThis.__keys;
     const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((ok) => setTimeout(ok, 0)); };
-    const puts = [];
-    let refuse;
-    globalThis.__webApi = (name, args) => {
-        if (name === 'getSearchKeys') return Promise.resolve({});
-        if (name === 'setSetting') {
-            puts.push(args[1]);
-            return puts.length === 1 ? new Promise((_, no) => { refuse = () => no(new Error('refused')); }) : Promise.resolve({ success: true });
+    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    const type = (field, v) => React.act(async () => { setValue.call(field, v); field.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    // Types B, presses Ctrl+S; the first save waits for `answer('saved' | 'refused')`.
+    const start = async () => {
+        const puts = [];
+        let answer;
+        globalThis.__webApi = (name, args) => {
+            if (name === 'getSearchKeys') return Promise.resolve({});
+            if (name === 'setSetting') {
+                puts.push(args[1]);
+                return puts.length === 1
+                    ? new Promise((yes, no) => { answer = (how) => (how === 'saved' ? yes({ success: true }) : no(new Error('refused'))); })
+                    : Promise.resolve({ success: true });
+            }
+            return Promise.resolve({});
+        };
+        const host = doc.createElement('div'); doc.body.append(host);
+        const r = createRoot(host);
+        await React.act(async () => r.render(React.createElement(WebAnswersSection,
+            { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+        const field = doc.querySelector('input[placeholder="http://localhost:8080"]');
+        if (field) {
+            await React.act(async () => { field.focus(); });
+            await type(field, 'http://b.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            saveFocusedField(doc);
+            await settle();
         }
-        return Promise.resolve({});
+        const done = async () => { globalThis.IS_REACT_ACT_ENVIRONMENT = true; await React.act(async () => r.unmount()); host.remove(); };
+        return { field, puts, answer: (how) => answer?.(how), done };
     };
-    const host = doc.createElement('div'); doc.body.append(host);
-    const r = createRoot(host);
-    await React.act(async () => r.render(React.createElement(WebAnswersSection,
-        { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
-    const field = doc.querySelector('input[placeholder="http://localhost:8080"]');
-    check('the SearXNG field is drawn', !!field);
-    if (field) {
-        await React.act(async () => { field.focus(); });
-        const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        await React.act(async () => { setValue.call(field, 'http://b.example'); field.dispatchEvent(new window.Event('input', { bubbles: true })); });
-        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
-        saveFocusedField(doc);
-        await settle();
+
+    const one = await start();
+    check('the SearXNG field is drawn', !!one.field);
+    if (one.field) {
         check('Ctrl+S sends the new address, and the field has focus back',
-            puts.length === 1 && puts[0] === 'http://b.example' && doc.activeElement === field, JSON.stringify({ puts, focus: doc.activeElement?.tagName }));
-        refuse?.();
+            one.puts.length === 1 && one.puts[0] === 'http://b.example' && doc.activeElement === one.field, JSON.stringify({ puts: one.puts, focus: doc.activeElement?.tagName }));
+        one.answer('refused');
         await settle();
-        check('the refused address is not sent again when the field is left', puts.length === 1, JSON.stringify(puts));
-        check('...and the field shows the saved address again', field.value === 'http://a.example', field.value);
-        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        check('the refused address is not sent again when the field is left', one.puts.length === 1, JSON.stringify(one.puts));
+        check('...and the field shows the saved address again', one.field.value === 'http://a.example', one.field.value);
     }
-    await React.act(async () => r.unmount()); host.remove();
+    await one.done();
+
+    for (const how of ['saved', 'refused']) {
+        const m = await start();
+        if (!m.field) continue;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await type(m.field, 'http://c.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        m.answer(how);
+        await settle();
+        check(`typed on while the save was out (${how}): the field keeps the newer address and the focus`,
+            m.field.value === 'http://c.example' && doc.activeElement === m.field && m.puts.length === 1,
+            JSON.stringify({ value: m.field.value, focus: doc.activeElement?.tagName, puts: m.puts }));
+        m.field.blur();
+        await settle();
+        check(`...and leaving the field saves it (${how})`, m.puts.length === 2 && m.puts[1] === 'http://c.example', JSON.stringify(m.puts));
+        await m.done();
+    }
 }
 
 section('a letter shortcut is the same letter on any keyboard layout');

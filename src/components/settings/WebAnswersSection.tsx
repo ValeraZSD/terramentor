@@ -143,11 +143,14 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             putBackSearxng(sent);
             addToast('error', tr("Failed to save SearXNG URL"), e instanceof Error ? e.message : undefined);
         }
-        // Leave the field; that blur saves nothing. Ctrl+S takes the field back
-        // while the save is out, which clears the flag, so it is set again here:
-        // else a refused save's blur sent the refused address a second time.
+        // Typed on since (Ctrl+S gives the field back while the save is out):
+        // the field stays as it is, and leaving it saves the newer address.
+        const field = searxngInputRef.current;
+        if (!field || field.value !== sent) return;
+        // Else leave the field, and that blur saves nothing: Ctrl+S's refocus
+        // cleared the flag, and a refused save's blur sent it a second time.
         searxngSkipBlurRef.current = true;
-        searxngInputRef.current?.blur();
+        field.blur();
     };
 
     const handleTestSearxng = async () => {
