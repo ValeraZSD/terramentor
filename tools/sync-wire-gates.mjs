@@ -150,6 +150,7 @@ const FIXED = {
     exam_paper_parts: () => ({ points: 2 }),
     answer_attempts: () => ({ attempt_id: randomUUID().replace(/-/g, '') }),
     answer_log: () => ({ attempt_id: randomUUID().replace(/-/g, '') }),
+    mastery_evidence: () => ({ score: 3, total: 4 }),
     settings: () => ({}),
 };
 /** Insert a row of `table` with every declared column filled; returns its rowid. */

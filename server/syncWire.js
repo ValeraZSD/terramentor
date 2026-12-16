@@ -459,7 +459,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: '57501017a757e765f94d1e12aec1b10ef0f21a3d1baf29f1543c8260460feb48',
+    1: 'b4cf65b1c9aaa88737f5e8db2e8f266e8836603e052b494d6a351225c29ee273',
 });
 
 /**
@@ -1171,6 +1171,12 @@ const TABLE_RULES = {
         const under = ctx.prep(`WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes /* with deleted */ n JOIN up ON n.id = up.id WHERE n.parent_id IS NOT NULL)
             SELECT 1 FROM up WHERE id = ?`).pluck().get(row.parent_id, row.id);
         return under ? { column: 'parent_id', detail: 'a topic under itself' } : null;
+    },
+    // An answer counts whole questions, as mastery.js applyAttempt records them:
+    // the master folds it into counters every copy holds as whole numbers.
+    mastery_evidence(ctx, row) {
+        if (row.score == null || row.total == null) return null;
+        return Number.isInteger(row.score) && row.score <= row.total ? null : { column: 'score', detail: 'whole questions, at most the total' };
     },
     // One row per topic, named by the topic (syncTables.js `sameAs`).
     node_mastery(ctx, row) {

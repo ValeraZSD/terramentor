@@ -1020,6 +1020,10 @@ const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCO
     check('...a head start out of range', pushAs(w, d1, [line('placement', { placement_prior: 2 })]), [['refused', 'bad_value', 'placement_prior']]);
     check('...a gravestone: an estimate goes with its topic', pushAs(w, d1, [{ ...line('gone', undefined) }]).map(a => a[0]), ['refused']);
     check('...an estimate named other than its topic', pushAs(w, d1, [line('new', { node_id: X, mastery_score: 0.5 }, w.sim.rng.uuid())]).map(a => a[0]), ['refused']);
+    const answerLine = (score, total) => ({ t: 'mastery_evidence', k: w.sim.rng.uuid(), g: 'new', base: null, at,
+        v: { node_id: X, evidence_type: 'quiz', score, total, created_at: at, metadata: null } });
+    check('an answer of part of a question is refused', pushAs(w, d1, [answerLine(0.5, 5)]), [['refused', 'bad_value', 'score']]);
+    check('...as is one with more right than asked', pushAs(w, d1, [answerLine(1e6, 1)]), [['refused', 'bad_value', 'score']]);
     check('...nothing of it written', [estimateOn(w.master, X).mastery_score, estimateOn(w.master, X).total_attempts], [estimateOn(d1, X).mastery_score, 1]);
     w.close();
 }
