@@ -141,6 +141,19 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
 }
 
 /**
+ * The flag floated in the corner of its item's text. With its "Written by AI"
+ * mark it is a third of a phone's width, so it never takes a column beside the
+ * text: floated, only the first line makes room. The negative margins leave it
+ * one line of height whatever its button is (32px, or 44px under a finger or
+ * with Settings → Accessibility → larger text and buttons), so
+ * the second line already has the full width. `FLAG_FLOAT` sits beside a 24px
+ * line (text-base), `FLAG_FLOAT_SM` beside a 20px one (text-sm). The text beside
+ * it must be plain blocks: a flex or overflow box is narrowed for its whole height.
+ */
+export const FLAG_FLOAT = 'float-end ms-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5';
+export const FLAG_FLOAT_SM = 'float-end ms-2 -mt-1 -mb-2 touch:-mt-2.5 touch:-mb-3.5 larger-ui:-mt-2.5 larger-ui:-mb-3.5';
+
+/**
  * A model wrote this item. EU AI Act Art. 50 asks that a reader be told which
  * text is a model's; the flag sits on every item that teaches or tests, so the
  * mark rides beside it. Plain caption text, not a control: the model's name is

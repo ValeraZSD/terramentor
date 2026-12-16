@@ -12,7 +12,7 @@ import { photoSegments } from '../../utils/photoMarkers';
 import { FlashcardDrillLauncher } from '../drills/DrillLauncher';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
-import ReportItem, { ReportScope, reportedLine, WrittenByAi } from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT, FLAG_FLOAT_SM, ReportScope, reportedLine, WrittenByAi } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
@@ -239,14 +239,14 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // the mark rides where the flag would be (EU AI Act Art. 50).
     const flag = !reportRef ? (card.writtenBy && <WrittenByAi model={card.writtenBy.model} />) : (
         <span className="inline-flex items-center gap-1">
-            <ReadAloudButton target={bodyRef} className="-mt-1" />
+            <ReadAloudButton target={bodyRef} />
             <ReportItem
                 itemRef={reportRef}
                 surface="lesson"
                 inStream
                 // Taken off the feed: the stream moves on past it.
                 onReported={() => { if (!done) setAside(); onDone(card.key); }}
-                className="-mt-1 -me-1"
+                className="-me-1"
             />
         </span>
     );
@@ -310,7 +310,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <div className="mb-3 flow-root">
                     {/* Over a label, the flag takes the label's line alone, so the
                         heading below keeps the full width. */}
-                    {flag && <div className={label ? 'float-end ms-2 -mb-2' : 'float-end ms-2'}>{flag}</div>}
+                    {flag && <div className={label ? FLAG_FLOAT_SM : FLAG_FLOAT}>{flag}</div>}
                     <div>
                         {/* Body-adjacent size, not small print: at text-2xs a
                             learner read "Part 1 of 2" past and took the end of
@@ -333,12 +333,14 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             {/* With no heading row the flag floats in the text's top-right
                 corner, so it does not take a line of its own. */}
             <div className="flow-root">
-            {!(label || heading) && flag && <div className="float-end ms-2">{flag}</div>}
+            {!(label || heading) && flag && <div className={FLAG_FLOAT}>{flag}</div>}
             {/* Said before the lesson, not after it: a learner who has already
                 copied a step down does not re-read it for a footnote. */}
             {card.checkFault && (
-                <p className="mb-3 flex items-start gap-2 text-sm text-slate-600 dark:text-slate-300">
-                    <Info className="w-4 h-4 mt-0.5 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+                // Inline, not a flex row: a flex box beside the floated flag
+                // would be narrowed for its whole height.
+                <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">
+                    <Info className="me-2 inline-block w-4 h-4 align-[-3px] text-slate-400 dark:text-slate-500" aria-hidden="true" />
                     {card.checkFault === 'math'
                         ? t("A second check could not confirm every calculation in this part. Work the steps through yourself.")
                         : card.checkFault === 'fact'

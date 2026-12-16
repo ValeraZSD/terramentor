@@ -8,7 +8,7 @@ import { k } from '../../i18n';
 import Modal from '../Modal';
 import { Button } from '../ui/Button';
 import ProgressBar, { type ProgressTone } from '../ui/ProgressBar';
-import ReportItem from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT_SM } from '../ui/ReportItem';
 import { explainRegion } from '../../utils/lessonSelection';
 import SittingReviewView from '../feed/SittingReviewView';
 import EstimateChart, { chartPoints } from './EstimateChart';
@@ -250,11 +250,13 @@ function EvidenceRowItem({ row, deck, onOpen }: { row: EvidenceRow; deck: boolea
                         // No reload on a report: a one-answer row with its answer
                         // taken out is deleted, and its Undo would go with it. The
                         // panel reads the trail again when the dialog closes.
-                        className="float-end ms-2 -mt-1 -mb-2"
+                        className={FLAG_FLOAT_SM}
                     />
                 )}
-                <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                    <span className="font-medium text-slate-800 dark:text-slate-100">{kind}</span>
+                {/* Inline, not a flex row: a flex box beside the floated flag
+                    is narrowed for its whole height; words flow past it. */}
+                <p className="text-sm">
+                    <span className="me-1 font-medium text-slate-800 dark:text-slate-100">{kind}</span>{' '}
                     <span className={right === true
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : right === false ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-300'}
@@ -325,7 +327,7 @@ function ShakyList({ items, total, nodeId, title }: { items: ShakyQuestion[]; to
                                     listed
                                     // As on the evidence rows: no reload under an
                                     // open Undo; closing the dialog reads it again.
-                                    className="float-end ms-2 -mt-1 -mb-2"
+                                    className={FLAG_FLOAT_SM}
                                 />
                             )}
                             {/* Explain on its words (`SelectionExplain`): a

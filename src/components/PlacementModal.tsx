@@ -412,7 +412,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                                         key={questionReportRef ?? index}
                                         itemRef={questionReportRef}
                                         surface="placement"
-                                        className="-my-1.5 -me-1.5"
+                                        className="-my-1.5 touch:-my-3 larger-ui:-my-3 -me-1.5"
                                     />
                                 </div>
                                 {/* A block, so `space-y-2` reaches it: the stem is a

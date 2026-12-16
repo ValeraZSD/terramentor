@@ -7,7 +7,7 @@ import { Button } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { TextArea } from '../ui/Field';
 import { cx } from '../ui/vocabulary';
-import ReportItem, { ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT, ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
 import { gradeLocally } from '../../utils/grading';
 import { explainRegion } from '../../utils/lessonSelection';
 import { gotNoAnswer } from '../../utils/serverReach';
@@ -46,7 +46,7 @@ function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled }:
                 {/* The flag floats in the stem's corner: as a column of its
                     own, with its "Written by AI" mark, it narrowed every line. */}
                 <div className="flow-root mb-3">
-                    {ref && <div className="float-end ms-2 -my-1 -me-1"><ReportItem itemRef={ref} surface="feed" inStream /></div>}
+                    {ref && <div className={cx(FLAG_FLOAT, '-me-1')}><ReportItem itemRef={ref} surface="feed" inStream /></div>}
                     <div className="text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={item.question.question} nodeId={nodeId} surface="feed-question" media={item.question.media} />
                     </div>

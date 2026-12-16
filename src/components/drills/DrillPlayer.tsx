@@ -4,7 +4,7 @@ import MathText from '../MathText';
 import type { DrillItem, DrillMode, DrillRoundResult, DrillSpec } from '../../types';
 import { useStore } from '../../store';
 import { DRILL_TIME_SCALES, answersMatch, buildOptions, closedOptionSet, drillBarFill, drillItemKey, drillTimeSummary, itemSeconds, shuffle, type DrillTimeScale } from './parseDrill';
-import ReportItem, { ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT_SM, ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
 import { cardRef, drillRef } from '../../utils/itemReports';
 import { useItemReports } from '../../utils/itemReportStore';
 import { Check, Info, X, Loader2, RotateCcw, Target, Timer, Trophy } from 'lucide-react';
@@ -511,7 +511,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                         surface="drill"
                                         shown={{ answer: a.given || undefined, correct: a.correct }}
                                         listed
-                                        className="float-end ms-2 -mt-1 -mb-2"
+                                        className={FLAG_FLOAT_SM}
                                     />
                                     <span className="font-medium"><MathText content={item.prompt} /></span>
                                     <span className="text-slate-500 dark:text-slate-400"> → </span>

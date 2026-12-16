@@ -17,7 +17,7 @@ import { X } from 'lucide-react';
 import { verdictKind, VERDICT_LOOK } from '../answer/verdict';
 import { useTranslation } from 'react-i18next';
 import UncheckedKeyNote, { isUnchecked } from '../UncheckedKeyNote';
-import { ReportLink, ReportScope } from '../ui/ReportItem';
+import { FLAG_FLOAT, ReportLink, ReportScope } from '../ui/ReportItem';
 import { UncheckedNote } from '../ConnectionLine';
 import { useServerDown } from '../../hooks/useServerDown';
 import { isSlowCheck, isUnreached } from '../../utils/serverReach';
@@ -224,7 +224,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
             {heading && (
                 <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="min-w-0">{heading}</div>
-                    {report && <div className="-my-1.5 -me-1 shrink-0">{report}</div>}
+                    {report && <div className="-my-1.5 touch:-my-3 larger-ui:-my-3 -me-1 shrink-0">{report}</div>}
                 </div>
             )}
             {/* Explain on selected text (`SelectionExplain`), before the
@@ -232,7 +232,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                 the selected words alone and never answers the question. */}
             <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result && !checking })} data-explainable="">
                 <div className="flow-root mb-3">
-                    {!heading && report && <div className="float-end ms-2 -my-1 -me-1">{report}</div>}
+                    {!heading && report && <div className={`${FLAG_FLOAT} -me-1`}>{report}</div>}
                     <div className="text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />
                     </div>

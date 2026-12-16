@@ -20,7 +20,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DialogFooter } from './ui/Dialog';
-import ReportItem, { reportedLine } from './ui/ReportItem';
+import ReportItem, { FLAG_FLOAT, reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
 import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
@@ -883,7 +883,7 @@ export default function MasteryGateModal({
                                                 itemRef={ref}
                                                 surface="mastery_check"
                                                 shown={answers[currentQ] ? { answer: answers[currentQ] } : undefined}
-                                                className="float-end ms-2 -my-1 -me-1.5"
+                                                className={`${FLAG_FLOAT} -me-1.5`}
                                             />
                                             <div className="text-slate-800 dark:text-slate-100 font-medium">
                                                 <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />

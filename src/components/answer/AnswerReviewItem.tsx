@@ -10,7 +10,7 @@ import AnswerKey from './AnswerKey';
 import SpellingNote from './SpellingNote';
 import SpellingOffer from './SpellingOffer';
 import { formatOf, answerAsText } from './formats';
-import { ReportLink, ReportScope } from '../ui/ReportItem';
+import { FLAG_FLOAT, ReportLink, ReportScope } from '../ui/ReportItem';
 import type { RunResult } from '../../runner/protocol';
 import { questionTopic } from '../../utils/questionTopic';
 import { explainRegion } from '../../utils/lessonSelection';
@@ -79,7 +79,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                             line makes room for it and its "Written by AI" mark;
                             as a column beside the stem it narrowed every line. */}
                         <div className="flow-root">
-                            {report && <div className="float-end ms-2 -my-1.5 -me-1.5">{report}</div>}
+                            {report && <div className={`${FLAG_FLOAT} -me-1.5`}>{report}</div>}
                             <div>
                                 {badge}
                                 {/* A row says right or wrong by its badge alone; half
