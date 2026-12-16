@@ -81,6 +81,7 @@ import * as mockExamsApi from './routes/mockExams.js';
 import * as devicesApi from './routes/devices.js';
 import * as agentApi from './routes/agent.js';
 import * as shortCoursesApi from './routes/shortCourses.js';
+import * as liveApi from './routes/live.js';
 
 const app = routeTable('app');
 
@@ -523,6 +524,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(feedApi.feedItemRoutes);
     mount(flashcardsApi.dueRoutes);
     mount(agentApi.routes);
+    mount(liveApi.routes);
     mount(tailMiddleware);
     assertEveryBlockMounted(mounted);
     return app;

@@ -1,0 +1,360 @@
+// One live teaching session: the engine on one side, the learner's page on
+// the other, and what the app itself observes in between.
+//
+// The page sends the microphone and frames of one shared window; the session
+// passes them to the engine (at most one changed frame a second; a close-up
+// the teacher asks for goes at once; a picture from before a pause is never
+// sent after it) and passes the engine's voice, words and marks back to every
+// page watching. Each pause (and a resume while live) starts a new `epoch`: the page names the epoch its
+// audio or picture was captured in, and anything from an earlier one (an
+// upload still on its way when the learner paused) is refused. What the app
+// owns here, whatever engine runs:
+//   - help is counted from what the app saw happen (a mark drawn on a page
+//     that was watching, a turn the teacher spoke), never from the model's
+//     account of itself;
+//   - live time is counted here, while the engine link is up, so a meter can
+//     trust it;
+//   - nothing runs on the learner's key unattended: a session whose page has
+//     been gone past `orphanMs` ends, one with no change on screen and
+//     nothing heard for `idleMs` pauses, and so does one with nothing heard
+//     for `unheardMs` however much the window moves (a playing video, a
+//     clock); "heard" is any words the engine transcribed from the
+//     microphone, so speech it picks up from speakers counts too; a paused
+//     engine holds no socket;
+//   - the teacher's notes are kept in its standing instructions, so they
+//     outlive the engine's capped context window.
+//
+// `tick()` runs those checks; the route calls it every few seconds.
+
+import { randomBytes } from 'node:crypto';
+import { LIVE_TOOLS, describeMark, readToolCall } from './tools.js';
+import { proactiveVideoFor, teacherInstructions } from './instructions.js';
+
+/** At most one changed frame a second reaches the engine (its documented rate for video). */
+const FRAME_GAP_MS = 1000;
+const MAX_NOTES = 40;
+
+/** Runs `fn` after `ms` without keeping the process up; returns the call that cancels it. */
+const runLater = (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref?.();
+    return () => clearTimeout(t);
+};
+
+/**
+ * @typedef {{
+ *   start: (c: { instructions: string, tools: readonly any[], proactiveVideo: boolean }) => Promise<void>,
+ *   audio: (b: Buffer) => void, frame: (b: Buffer) => void,
+ *   answer: (id: string, name: string, response: Record<string, unknown>, scheduling?: 'INTERRUPT' | 'WHEN_IDLE' | 'SILENT') => void,
+ *   instruct: (t: string) => void, reconfigure: (c: { instructions?: string, proactiveVideo?: boolean }) => void,
+ *   pause: () => void, resume: () => void, close: () => void,
+ * }} Engine
+ * @typedef {(e: Record<string, unknown>) => void} PageWriter
+ */
+
+/**
+ * @param {{
+ *   startEngine: (onEvent: (e: any) => void) => Engine,
+ *   helpLevel: string,
+ *   crop: (jpeg: Buffer, box: { top: number, left: number, bottom: number, right: number }) => Promise<Buffer>,
+ *   now?: () => number,
+ *   orphanMs?: number,
+ *   idleMs?: number,
+ *   unheardMs?: number,
+ *   later?: (fn: () => void, ms: number) => () => void,
+ *   onUsage?: (usage: Record<string, unknown>) => void,
+ *   onEnd?: (summary: Record<string, unknown>) => void,
+ * }} opts
+ */
+export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, unheardMs = 1_800_000, later = runLater, onUsage, onEnd }) {
+    const id = randomBytes(12).toString('hex');
+    let level = helpLevel;
+    /** @type {'connecting' | 'live' | 'paused' | 'ended'} */
+    let state = 'connecting';
+    let why = '';
+    /** @type {Set<PageWriter>} */
+    const pages = new Set();
+    let pageGoneSince = now();
+    let lastActivity = now();
+    let lastHeard = now();
+    let lastFrameSent = -Infinity;
+    /** @type {Buffer | null} */
+    let lastFrame = null;
+    /** Counts the pauses and resumes while live: media captured before the newest is not taken after it. */
+    let epoch = 0;
+    /** The page's number for the newest picture taken since the last resume: an older one that arrives late is refused. */
+    let lastFrameN = 0;
+    /** Close-ups being made, by the teacher's call id; a call the engine cancels is dropped from it. */
+    const looking = new Set();
+    let liveMs = 0;
+    /** @type {number | null} */
+    let linkUpAt = null;
+    let speaking = false;
+    let markCount = 0;
+    const help = { marks: 0, turns: 0 };
+    /** @type {string[]} */
+    const notes = [];
+    /** @type {Engine} */
+    let engine;
+
+    /** @type {Buffer | null} */
+    let lastSent = null;
+    /** Cancels the wait for the newest frame. @type {(() => void) | null} */
+    let frameTimer = null;
+    const stopFrameTimer = () => { if (frameTimer) { frameTimer(); frameTimer = null; } };
+    const sendFrame = (/** @type {Buffer} */ jpeg) => {
+        stopFrameTimer();
+        lastFrameSent = now();
+        lastSent = jpeg;
+        engine.frame(jpeg);
+    };
+    /** The newest frame goes once the gap has passed, unless it already went. */
+    const sendNewestLater = () => {
+        if (frameTimer) return;
+        frameTimer = later(() => {
+            frameTimer = null;
+            if (state === 'live' && lastFrame && lastFrame !== lastSent) sendFrame(lastFrame);
+        }, Math.max(0, FRAME_GAP_MS - (now() - lastFrameSent)));
+    };
+
+    const send = (/** @type {Record<string, unknown>} */ e) => {
+        for (const write of pages) { try { write(e); } catch { /* a page that went away is detached by its route */ } }
+    };
+    const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
+    // `link`: whether the engine link is up now, so a state sent during a reconnect does not read as linked.
+    // `seq` numbers every state made: answers and events reach the page on separate connections, and
+    // one made before the newest it has taken would roll it back (an older epoch, a pause undone).
+    let seq = 0;
+    const snapshot = () => ({ id, seq: ++seq, state, why, epoch, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes] });
+    /** Whether media the page captured in epoch `e` may still be taken (none named: the current one). */
+    const inEpoch = (/** @type {number | undefined} */ e) => e === undefined || e === epoch;
+    const sayState = () => send({ type: 'state', ...snapshot() });
+    const instructions = () => teacherInstructions({ level, notes });
+
+    /** @param {{ id: string, name: string, args: unknown }} call */
+    async function onTool({ id: callId, name, args }) {
+        const call = readToolCall(name, args);
+        const answer = (/** @type {Record<string, unknown>} */ r, /** @type {'WHEN_IDLE' | 'SILENT'} */ s) => engine.answer(callId, name, r, s);
+        // Told to the model, never shown to the learner, so English.
+        const refuse = (/** @type {string} */ why) => answer({ error: why }, 'WHEN_IDLE');
+        if ('error' in call) return refuse(call.error);
+        if (call.kind === 'mark') {
+            if (!pages.size) return refuse('not shown: the learner\'s copy of the window is not open');
+            const mark = { ...call.mark, id: `m${++markCount}` };
+            send({ type: 'mark', mark });
+            help.marks++;
+            return answer({ shown: describeMark(mark), id: mark.id }, 'SILENT');
+        }
+        if (call.kind === 'clear') {
+            send({ type: 'clear', id: call.id });
+            return answer({ cleared: call.id || 'all' }, 'SILENT');
+        }
+        if (call.kind === 'note') {
+            notes.push(call.text);
+            if (notes.length > MAX_NOTES) notes.shift();
+            send({ type: 'note', text: call.text });
+            engine.instruct(instructions());
+            return answer({ noted: true }, 'SILENT');
+        }
+        if (call.kind === 'look') {
+            if (!lastFrame) return refuse('no picture of the window yet');
+            const from = epoch;
+            looking.add(callId);
+            let closeUp;
+            let failed = false;
+            try { closeUp = await crop(lastFrame, call.box); } catch { failed = true; }
+            // A call the engine cancelled while the crop was made is neither answered nor shown, nor
+            // refused when the crop failed.
+            if (!looking.delete(callId) || state === 'ended') return;
+            if (failed) return refuse('that area could not be enlarged');
+            // A crop begun before a pause is refused, even after a resume: a paused engine takes no
+            // picture, and the window it shows is one the learner has since moved on from. (A
+            // close-up cannot start while paused: a pause drops the last picture.)
+            if (epoch !== from) return refuse('the session was paused or restarted before the close-up could be shown');
+            // While the link is being replaced, the engine's one waiting picture is the newest window,
+            // which would take the close-up's place behind the answer that promised it.
+            if (linkUpAt === null) return refuse('the connection was being renewed; ask again in a moment');
+            const b = call.box;
+            answer({ result: `The next picture is the area ${b.left},${b.top} to ${b.right},${b.bottom} enlarged; the live window follows after it.` }, 'WHEN_IDLE');
+            sendFrame(closeUp);
+            sendNewestLater();
+        }
+    }
+
+    /** @param {any} e */
+    function onEvent(e) {
+        switch (e.type) {
+            case 'link':
+                if (e.up && linkUpAt === null) linkUpAt = now();
+                if (!e.up && linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; }
+                // A link down while live is a reconnect the page shows; a
+                // pause or an end takes it down on purpose and says so itself.
+                // The state goes first, so the page's clock stops (or starts
+                // again) on the server's count; the link after it, because a
+                // live state alone reads as linked.
+                if (state === 'live') { sayState(); send({ type: 'link', up: !!e.up }); }
+                return;
+            case 'audio':
+                if (!speaking) { speaking = true; help.turns++; }
+                return send({ type: 'audio', data: e.data });
+            case 'turn':
+                speaking = false;
+                return send({ type: 'turn' });
+            case 'interrupted':
+                speaking = false;
+                return send({ type: 'interrupted' });
+            case 'said':
+                return send({ type: 'said', text: e.text });
+            case 'heard':
+                // A transcript with no words in it is not the learner talking.
+                if (!String(e.text ?? '').trim()) return;
+                lastActivity = now();
+                lastHeard = now();
+                return send({ type: 'heard', text: e.text });
+            case 'tool':
+                onTool(e).catch((err) => console.error('[live] tool failed:', err?.message || err));
+                return;
+            case 'cancel':
+                for (const callId of e.ids || []) looking.delete(String(callId));
+                return;
+            case 'usage':
+                onUsage?.(e.usage);
+                return;
+            case 'closed':
+                if (state === 'ended') return;
+                if (e.error) send({ type: 'error', kind: e.error.kind, message: e.error.message });
+                return end(e.error ? 'engine-error' : 'engine');
+        }
+    }
+
+    /** Close the engine link (nothing is billed while paused); resume reconnects. */
+    function pause(reason = 'learner') {
+        if (state !== 'live') return;
+        stopFrameTimer();
+        // Paused before the engine is told, so the link it takes down is not reported as a reconnect.
+        state = 'paused';
+        why = reason;
+        // The page sends nothing while paused, so the last picture is from before the pause: it is
+        // not sent again on resume, nor cropped for a closer look, once the learner has moved on.
+        lastFrame = null;
+        // A new epoch: audio and pictures still on their way from before the pause are refused.
+        epoch++;
+        engine.pause();
+        // A turn cut off by the pause never completes; the next reply is a turn of its own.
+        speaking = false;
+        sayState();
+    }
+
+    /** @param {string} reason */
+    function end(reason) {
+        if (state === 'ended') return;
+        state = 'ended';
+        why = reason;
+        stopFrameTimer();
+        try { engine?.close(); } catch { }
+        if (linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; }
+        lastFrame = null;
+        const summary = { liveMs, help: { ...help }, notes: [...notes], why };
+        send({ type: 'ended', summary });
+        onEnd?.(summary);
+    }
+
+    return {
+        id,
+        async start() {
+            engine = startEngine(onEvent);
+            await engine.start({ instructions: instructions(), tools: LIVE_TOOLS, proactiveVideo: proactiveVideoFor(level) });
+            if (state === 'connecting') {
+                state = 'live';
+                lastActivity = lastHeard = now();
+                // The page attaches once the start is answered: a slow connect is not time it was gone.
+                if (!pages.size) pageGoneSince = now();
+                sayState();
+            }
+        },
+        state: snapshot,
+        /** A page starts watching; returns the call that stops it. @param {PageWriter} write */
+        attach(write) {
+            pages.add(write);
+            try { write({ type: 'state', ...snapshot() }); } catch { }
+            return () => {
+                pages.delete(write);
+                if (!pages.size) pageGoneSince = now();
+            };
+        },
+        /**
+         * Microphone audio captured in epoch `at`. False when it is from before
+         * the newest pause, so the route can say so.
+         * @param {Buffer} pcm @param {number} [at]
+         */
+        audio(pcm, at) {
+            if (!inEpoch(at)) return false;
+            if (state === 'live') engine.audio(pcm);
+            return true;
+        },
+        /**
+         * A changed frame of the shared window (the page sends only changes).
+         * One inside the gap waits for it to pass, so the last change before
+         * the screen goes still always reaches the teacher. `n` is the page's
+         * count of pictures: uploads can overtake each other, and an older
+         * picture arriving after a newer one is refused, as is one captured
+         * before the newest pause. False when refused for either.
+         * @param {Buffer} jpeg @param {{ epoch?: number, n?: number }} [from]
+         */
+        frame(jpeg, { epoch: at, n } = {}) {
+            if (!inEpoch(at)) return false;
+            if (state === 'ended' || state === 'paused') return true;
+            if (n !== undefined) {
+                if (n <= lastFrameN) return false;
+                lastFrameN = n;
+            }
+            lastFrame = jpeg;
+            lastActivity = now();
+            if (state !== 'live') return true;
+            if (now() - lastFrameSent >= FRAME_GAP_MS) sendFrame(jpeg);
+            else sendNewestLater();
+            return true;
+        },
+        /** @param {string} next */
+        setHelpLevel(next) {
+            if (state === 'ended' || next === level) return;
+            const before = proactiveVideoFor(level);
+            level = next;
+            if (proactiveVideoFor(level) !== before) engine.reconfigure({ instructions: instructions(), proactiveVideo: proactiveVideoFor(level) });
+            else engine.instruct(instructions());
+            sayState();
+        },
+        pause,
+        resume() {
+            // The count starts again at every resume, a resume while live included: a reloaded page
+            // counts from 1, and if the pause it sent on loading was never heard, the session is
+            // still live here and the old count would refuse every picture. (Pictures sent while
+            // paused are not counted.) A resume while live also starts a new epoch, as a pause
+            // would have: a picture counted on the old count and still on its way is refused
+            // rather than taken after the new count's first.
+            lastFrameN = 0;
+            if (state === 'live') {
+                epoch++;
+                sayState();
+                return;
+            }
+            if (state !== 'paused') return;
+            engine.resume();
+            state = 'live';
+            why = '';
+            lastActivity = lastHeard = now();
+            // The page sends the window whole on its next beat, so the teacher sees it as it is now;
+            // nothing from before the pause goes ahead of it, and no gap from then holds it back.
+            lastFrameSent = -Infinity;
+            sayState();
+        },
+        end,
+        tick() {
+            if (state === 'ended') return;
+            // No page can attach before the start is answered, so a connect still running is not a page gone.
+            if (state !== 'connecting' && !pages.size && now() - pageGoneSince > orphanMs) return end('page-gone');
+            if (state === 'live' && now() - lastActivity > idleMs) return pause('idle');
+            if (state === 'live' && now() - lastHeard > unheardMs) pause('unheard');
+        },
+    };
+}

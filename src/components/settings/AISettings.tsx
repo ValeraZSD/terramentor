@@ -19,6 +19,7 @@ import ThinkingSlider from './ThinkingSlider';
 import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
 import JobModelsSection from './JobModelsSection';
+import LabsPanel from './LabsPanel';
 import { switchSaver } from '../../utils/switchSaver';
 import { failureText } from '../../utils/failureText';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
@@ -801,6 +802,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 emb={emb}
             />
 
+            <LabsPanel active={active} snapshot={snapshot} />
         </>
     );
 }

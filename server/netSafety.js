@@ -16,7 +16,7 @@
 
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { Agent, fetch as undiciFetch } from 'undici';
+import { Agent, WebSocket as UndiciWebSocket, buildConnector, fetch as undiciFetch } from 'undici';
 
 const ALLOW_PRIVATE = process.env.ALLOW_PRIVATE_FETCH === '1';
 const MAX_REDIRECTS = 3;
@@ -532,4 +532,80 @@ export async function safeFetch(rawUrl, init = {}) {
         return res;
     }
     throw new Error(`too many redirects (>${MAX_REDIRECTS})`);
+}
+
+/**
+ * A WebSocket to a live AI engine, held to the same rules as `safeFetch`: `wss:`
+ * only, no credentials in the address, the host vetted (never this machine or
+ * its network, unless `ALLOW_PRIVATE_FETCH`), and the connection pinned to the
+ * vetted addresses. A WebSocket handshake follows no redirect. The Agent lives
+ * as long as the socket: one socket, one Agent, closed with it. A closing
+ * handshake, ours or the peer's, that does not finish is cut after `WS_CLOSE_WAIT_MS` (`boundClose`).
+ * @param {string | URL} rawUrl
+ * @param {{ headers?: Record<string, string> }} [init]
+ */
+export async function safeWebSocket(rawUrl, { headers } = {}) {
+    let url;
+    try { url = new URL(String(rawUrl)); } catch { throw new Error('not a valid URL'); }
+    if (url.protocol !== 'wss:') throw new Error(`scheme "${url.protocol}" is not allowed for a live socket (wss only)`);
+    const asHttps = new URL(url);
+    asHttps.protocol = 'https:';
+    const vetted = await vetUrl(asHttps.toString());
+    const addresses = vetted.addresses ?? await resolveHost(vetted.host);
+    // The Agent hands the connection over to the WebSocket once it is upgraded and keeps no hold on
+    // it, so the socket is kept here: only destroying it ends a close the peer never answers.
+    const connect = buildConnector({ lookup: pinnedLookup(vetted.host, addresses) });
+    /** @type {{ destroy: () => void } | null} */
+    let transport = null;
+    const dispatcher = new Agent({
+        connect: (/** @type {any} */ opts, /** @type {any} */ done) => connect(opts, (err, socket) => {
+            if (socket) transport = socket;
+            done(err, socket);
+        }),
+    });
+    const ws = new UndiciWebSocket(url.toString(), /** @type {any} */ ({ dispatcher, headers }));
+    ws.addEventListener('close', () => { dispatcher.close().catch(() => {}); });
+    boundClose(ws, () => transport?.destroy());
+    return ws;
+}
+
+/** How long a live socket waits for a closing handshake to finish. */
+export const WS_CLOSE_WAIT_MS = 5000;
+/** How often a live socket looks for a Close the peer began. */
+export const WS_CLOSE_POLL_MS = 1000;
+
+/**
+ * Bounds a WebSocket's closing handshake, from either side. undici's `close()`
+ * sends the Close frame and waits for the peer's with no timer; a Close the
+ * peer sends is answered, the socket turns CLOSING (readyState 2) and no event
+ * fires until the peer ends the connection. Either way a peer that keeps the
+ * connection open keeps the socket (and its Agent) open. `ms` after our
+ * `close()`, or after CLOSING is seen (looked for every `poll` ms), with no
+ * 'close' event yet, `cut` runs: it destroys the transport, and the 'close'
+ * event that follows closes the Agent.
+ * @param {{ readyState: number, close: (code?: number, reason?: string) => void, addEventListener: (type: 'close', fn: () => void) => void }} ws
+ * @param {() => void} cut @param {number} [ms] @param {number} [poll]
+ */
+export function boundClose(ws, cut, ms = WS_CLOSE_WAIT_MS, poll = WS_CLOSE_POLL_MS) {
+    let closed = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let timer = null;
+    const watch = setInterval(() => { if (ws.readyState === 2) arm(); }, poll);
+    watch.unref?.();
+    function arm() {
+        clearInterval(watch);
+        if (closed || timer) return;
+        timer = setTimeout(() => { if (!closed) cut(); }, ms);
+        timer.unref?.();
+    }
+    ws.addEventListener('close', () => {
+        closed = true;
+        clearInterval(watch);
+        if (timer) clearTimeout(timer);
+    });
+    const close = ws.close.bind(ws);
+    ws.close = (code, reason) => {
+        close(code, reason);
+        arm();
+    };
 }

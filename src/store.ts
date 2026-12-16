@@ -85,7 +85,7 @@ function feedAnswerSaved(key: string, nodeId?: number) {
     }
 }
 
-type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas';
+type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas' | 'teacher';
 /**
  * TWO QUESTIONS, NOT FOUR ANSWERS.
  *
@@ -1792,6 +1792,7 @@ export const useStore = create<AppState>((set, get) => ({
         else if (view === 'today') nav('/');
         else if (view === 'projects') nav('/projects');
         else if (view === 'atlas') nav('/atlas');
+        else if (view === 'teacher') nav('/teacher');
         else { const pid = get().currentProjectId; nav(pid ? `/project/${pid}` : '/'); }
     },
 
@@ -3078,8 +3079,8 @@ export const useStore = create<AppState>((set, get) => ({
             if (get().view !== 'settings') set({ view: 'settings' });
             return;
         }
-        // GLOBAL VIEWS (Today hub, projects grid, atlas): clear any open project.
-        if (view === 'today' || view === 'projects' || view === 'atlas') {
+        // GLOBAL VIEWS (Today hub, projects grid, atlas, screen teacher): clear any open project.
+        if (view === 'today' || view === 'projects' || view === 'atlas' || view === 'teacher') {
             const s = get();
             if (s.view !== view || s.currentProjectId !== null) {
                 set({

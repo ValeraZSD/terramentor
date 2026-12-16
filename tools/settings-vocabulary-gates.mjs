@@ -237,6 +237,7 @@ function settingsFollowTheirWidth(raw, file) {
 const CHECKLISTS = {
     'src/components/settings/ServingEndpointsPicker.tsx': 1, // endpoints picked from a table, in order
     'src/components/settings/VisualKindsPanel.tsx': 1,       // the gallery: a card's picture is its switch
+    'src/components/settings/LabsPanel.tsx': 1,              // a confirmation in the turn-on dialog, not a setting
 };
 function switchesNotTicks(raw, file) {
     const src = blindComments(raw);

@@ -17,6 +17,7 @@ import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOf
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
+import type { LiveEvent, LiveHelpLevel, LiveState, LiveStatus } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
@@ -669,6 +670,9 @@ interface ChatStreamHandlers {
  * state, never the state itself.
  */
 export const SSE_STALE_MS = 50_000;
+/** The screen teacher's stream (server keep-alive every 15 s) is given up sooner: a page that cannot
+ *  hear its session must stop sending within its 35-second limit (useLiveTeacher). */
+export const LIVE_STALE_MS = 20_000;
 
 /**
  * The filename a download should be saved under, read off `Content-Disposition`.
@@ -1029,6 +1033,32 @@ export const api = {
     // A plain link sends no X-Time-Zone header, so the zone rides in the URL:
     // the summary's days are this device's days (server/routes/settings.js).
     activityExportUrl: () => { const zone = clientTimeZone(); return `${BASE}/activity/export${zone ? `?tz=${encodeURIComponent(zone)}` : ''}`; },
+
+    /** The screen teacher (Labs): its switch, whether a Gemini key is saved, the session running. */
+    liveStatus: () => request<LiveStatus>('/live'),
+    /** Waits for the engine to be ready, so longer than a plain call. */
+    liveStart: (helpLevel: LiveHelpLevel) => request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel }), timeout: 45000 }),
+    liveHelp: (id: string, level: LiveHelpLevel) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/help`, { method: 'POST', body: JSON.stringify({ level }) }),
+    liveControl: (id: string, action: 'pause' | 'resume' | 'end') => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}' }),
+    /** Microphone audio (16 kHz 16-bit) or one JPEG frame, as raw bytes. A lost one is not sent again: the next is newer.
+     *  `epoch` is the session's epoch it was captured in and `n` a picture's number (both checked by the server:
+     *  409 `stale` for media from before a pause or a picture overtaken by a newer one). */
+    liveSend: (id: string, kind: 'audio' | 'frame', body: ArrayBuffer | Blob, at: { epoch: number; n?: number; signal?: AbortSignal }) => {
+        const q = new URLSearchParams({ e: String(at.epoch) });
+        if (at.n !== undefined) q.set('n', String(at.n));
+        return apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/${kind}?${q}`, {
+            method: 'POST', body, signal: at.signal, headers: { 'Content-Type': kind === 'audio' ? 'application/octet-stream' : 'image/jpeg' },
+        }, true);
+    },
+    /** The session's events, until it ends, `signal` fires or the stream goes silent past
+     *  LIVE_STALE_MS; `onBytes` runs on everything it brings (keep-alives too), and only that
+     *  says the stream is alive: headers with no body after them do not. A refusal throws with
+     *  its `status` (404: no such session is running). */
+    liveEvents: async function* (id: string, signal: AbortSignal, { onBytes }: { onBytes?: () => void } = {}): AsyncGenerator<LiveEvent> {
+        const res = await apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/events`, { signal }, true);
+        if (!res.ok || !res.body) throw Object.assign(new Error(`API error: ${res.status}`), { status: res.status });
+        for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as LiveEvent;
+    },
 
     getSettings: () => request<Record<string, string>>('/settings'),
     /** `keepalive`: a write sent as the page goes away outlives the page. */

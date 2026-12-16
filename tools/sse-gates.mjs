@@ -297,6 +297,11 @@ if (sse?.readSse) {
         ok('…and leaves no rejection unhandled', unhandled.length === 0, unhandled.map(String));
         const s2 = source([enc.encode(': keepalive\n\n'), enc.encode('data: {"n":2}\n\n')]);
         eq('no deadline unless one is asked for', await collect(s2.stream), [{ n: 2 }]);
+        // A caller timing the stream's last sign of life hears of every chunk, a keep-alive too.
+        let seen = 0;
+        const s3 = source([enc.encode(': keepalive\n\n'), enc.encode(': keepalive\n\n'), enc.encode('data: {"n":3}\n\n')]);
+        const got3 = await collect(s3.stream, { onBytes: () => { seen++; } });
+        ok('onBytes runs for each chunk read, keep-alives included', seen === 3 && same(got3, [{ n: 3 }]), { seen, got3 });
     }
 }
 
