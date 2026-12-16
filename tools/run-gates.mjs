@@ -70,7 +70,8 @@
  *   node tools/run-gates.mjs --changed        the suites this branch's changes touch, then `npm run check`
  *                                             (--base REF: against REF, default origin/main; --deep: every
  *                                             suite that reaches a changed file, however far; with --list:
- *                                             print the picks and run nothing)
+ *                                             print the picks and run nothing; --list --head REF: the picks
+ *                                             for the commit REF instead of the working tree)
  *
  * Changed. `--changed` reads the diff from the merge base with --base to the
  * working tree (uncommitted and untracked files included) and picks each suite
@@ -174,7 +175,7 @@ const shardOf = (name, harness, key) => {
 };
 
 const USAGE = 'usage: node tools/run-gates.mjs [--quick] [--jobs N] [--suites-dir DIR] [--timeout-ms N] [--shard SHARD,...] [--list] [SUITE ...]\n'
-    + '       node tools/run-gates.mjs --changed [--base REF] [--deep] [--list]\n'
+    + '       node tools/run-gates.mjs --changed [--base REF] [--deep] [--list [--head REF]]\n'
     + `shards: ${SHARDS.join(', ')}; ${Object.entries(SHARD_GROUPS).map(([g, m]) => `${g} = ${m.join(' + ')}`).join('; ')}`;
 
 function usageError(message) {
@@ -189,7 +190,7 @@ function positiveInt(value, name) {
 }
 
 function parseArgs(argv) {
-    const opts = { quick: false, jobs: null, suitesDir: null, timeoutMs: null, shards: null, list: false, names: [], changed: false, base: null, deep: false };
+    const opts = { quick: false, jobs: null, suitesDir: null, timeoutMs: null, shards: null, list: false, names: [], changed: false, base: null, head: null, deep: false };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
@@ -215,12 +216,14 @@ function parseArgs(argv) {
         else if (name === '--list') opts.list = true;
         else if (name === '--changed') opts.changed = true;
         else if (name === '--base') opts.base = value();
+        else if (name === '--head') opts.head = value();
         else if (name === '--deep') opts.deep = true;
         else if (name === '--help' || name === '-h') { process.stdout.write(`${USAGE}\n`); process.exit(0); }
         else if (!arg.startsWith('-')) opts.names.push(arg);
         else usageError(`unknown argument "${arg}"`);
     }
-    if ((opts.base || opts.deep) && !opts.changed) usageError('--base and --deep go with --changed');
+    if ((opts.base || opts.head || opts.deep) && !opts.changed) usageError('--base, --head and --deep go with --changed');
+    if (opts.head && !opts.list) usageError('--head previews another commit\'s picks: it goes with --list (the suites run from this checkout)');
     if (opts.changed && (opts.names.length || opts.shards || opts.suitesDir)) usageError('--changed picks the suites itself: no suite names, --shard or --suites-dir');
     return opts;
 }
@@ -299,15 +302,23 @@ if (opts.changed) {
     const hasRef = (ref) => spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: repoRoot, windowsHide: true }).status === 0;
     const base = opts.base ?? (hasRef('origin/main') ? 'origin/main' : 'main');
     if (!hasRef(base)) usageError(`--base ${base} is not a commit here (git fetch first?)`);
-    const tree = loadTree(repoRoot);
-    const suiteList = targets.map((t) => ({ key: keyOf(t), script: relScript(t), harness: t.harness }));
+    if (opts.head && !hasRef(opts.head)) usageError(`--head ${opts.head} is not a commit here (git fetch first?)`);
+    const tree = loadTree(repoRoot, opts.head);
+    // --head: the suites of that commit, by the same rules as `targets` (quick, harnesses).
+    const pool = opts.head
+        ? tree.files.filter((f) => /^tools\/[^/]+-gates\.mjs$/.test(f) && f !== `tools/${self}` && !(quick && BROWSER_SUITES.includes(basename(f))))
+            .map((f) => ({ script: join(repoRoot, f), label: f, harness: false, browser: BROWSER_SUITES.includes(basename(f)) }))
+            .concat(quick ? [] : HARNESSES.filter((d) => tree.fileSet.has(`tools/${d}/run.mjs`))
+                .map((d) => ({ script: join(repoRoot, 'tools', d, 'run.mjs'), label: `tools/${d}/run.mjs`, harness: true, browser: false })))
+        : targets;
+    const suiteList = pool.map((t) => ({ key: keyOf(t), script: relScript(t), harness: t.harness }));
     const map = buildMap(tree, suiteList);
-    const { mergeBase, changes } = diffOf(repoRoot, base);
-    const slow = new Set(targets.filter((t) => t.browser).map(keyOf));
+    const { mergeBase, changes } = diffOf(repoRoot, base, opts.head);
+    const slow = new Set(pool.filter((t) => t.browser).map(keyOf));
     const { picked, uncovered, beyond } = selectSuites(map, changes, new Set(suiteList.map((s) => s.key)), { deep: opts.deep, slow });
-    const byKey = new Map(targets.map((t) => [keyOf(t), t]));
-    const chosen = targets.filter((t) => picked.has(keyOf(t)));
-    let text = `${changes.length} file(s) changed since ${base} (${mergeBase.slice(0, 9)}); ${chosen.length} of ${targets.length} suites read them${quick ? ' (--quick: harnesses and browser suites left out)' : ''}:\n`;
+    const byKey = new Map(pool.map((t) => [keyOf(t), t]));
+    const chosen = pool.filter((t) => picked.has(keyOf(t)));
+    let text = `${changes.length} file(s) changed from ${base} (${mergeBase.slice(0, 9)}) to ${opts.head ?? 'the working tree'}; ${chosen.length} of ${pool.length} suites read them${quick ? ' (--quick: harnesses and browser suites left out)' : ''}:\n`;
     const width = Math.max(0, ...chosen.map((t) => t.label.length));
     for (const t of chosen) {
         const p = picked.get(keyOf(t));

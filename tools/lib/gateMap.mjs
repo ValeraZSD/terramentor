@@ -54,6 +54,8 @@ export const CONTENT_RULES = [
 export const ALWAYS = ['publication'];
 
 const CODE = /\.(mjs|cjs|js|jsx|ts|tsx)$/;
+/** A suite's file (the runner, tools/run-gates.mjs, is code the suites that name it run). */
+const SUITE_FILE = /^tools\/(?!run-gates\.mjs$)[^/]+-gates\.mjs$/;
 const GLOB = /[*?{[]/;
 const RESOLVE_EXT = ['', '.ts', '.tsx', '.js', '.mjs', '.jsx', '.json', '/index.ts', '/index.tsx', '/index.js'];
 /** A bare file name names a file only when no more than this many files carry it. */
@@ -325,7 +327,9 @@ export function buildMap(tree, suites) {
                     const depth = isTestCode(t) && r.kind === 'names' ? 0 : isTestCode(f) ? 1 : from.depth + 1;
                     deps.set(t, { kind: r.kind, via, what: r.what, parent: f, depth });
                     // A sweep reads text; a named file runs, so its own imports count. Test code first.
-                    if (r.kind === 'names') { if (depth === 0) queue.unshift(t); else queue.push(t); }
+                    // Another suite named by this one (to read or run it) brings its file, not its sources.
+                    if (r.kind !== 'names' || (SUITE_FILE.test(t) && t !== s.script)) continue;
+                    if (depth === 0) queue.unshift(t); else queue.push(t);
                 }
             }
         }
