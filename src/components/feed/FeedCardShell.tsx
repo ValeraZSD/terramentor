@@ -81,10 +81,14 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
                                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
                             )}
                         </div>
-                        <div className="ms-auto flex items-center gap-2 shrink-0">
-                            {badge}
-                            {done && <CheckCircle2 className="w-5 h-5 text-emerald-500" aria-label={t("Done")} />}
-                        </div>
+                        {/* Left out when empty: its gap would still keep the
+                            title (and a flag floated in it) off the card's edge. */}
+                        {(badge || done) && (
+                            <div className="ms-auto flex items-center gap-2 shrink-0">
+                                {badge}
+                                {done && <CheckCircle2 className="w-5 h-5 text-emerald-500" aria-label={t("Done")} />}
+                            </div>
+                        )}
                     </div>
                 )}
                 {children}
