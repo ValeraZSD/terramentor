@@ -1283,8 +1283,8 @@ desktop app, or on an older Windows, the page shares a window through the browse
   request relayed by a proxy is refused before the helper hears of it. Another device that may
   use the server learns only that a window session runs: its id, its state (connecting, live,
   paused or ended), its help level, that it is on a window, a count of its state changes, and
-  its epoch, a count that moves at every pause and every resume, so a pause and resume
-  between two looks show. It does not learn which window, what the teacher noted, how long
+  its epoch, a count that moves at every pause and at a resume asked for while it is live, so
+  a pause between two looks shows. It does not learn which window, what the teacher noted, how long
   it ran, whether the microphone is off, whether a password is being typed, or anything else
   that happens in it. It may end the session, which stops the pictures and drops the session's notes
   with it.

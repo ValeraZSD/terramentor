@@ -149,7 +149,12 @@ function onHelperEvent(from, e) {
         if (!size || size.width !== e.w || size.height !== e.h || size.width > MAX_FRAME_EDGE || size.height > MAX_FRAME_EDGE) return;
         session.frame(jpeg, { epoch: e.epoch, n: e.n });
     } else if (e.t === 'press') session.press(e.what, e.via);
-    else if (e.t === 'held') session.held(e.on);
+    else if (e.t === 'held') {
+        // A hold told while a pick waits is that window's, taken up only with it. With no window
+        // watched (its pick failed and its watch was stopped), one told late holds nothing back.
+        if (replacingWindow) heldWhileReplacing = e.on === true;
+        else if (session.state().window !== null) session.held(e.on);
+    }
     else if (e.t === 'target' && e.state === 'gone') session.windowGone();
 }
 
@@ -266,6 +271,8 @@ let heldWhileStarting = false;
 let replacingWindow = false;
 /** The helper said that window closed while its pick waited: it is not taken up. */
 let goneWhileReplacing = false;
+/** The helper said a password field in that window had the focus while its pick waited: it goes on held. */
+let heldWhileReplacing = false;
 
 app.get('/api/live', (req, res) => {
     const ready = Boolean(geminiKey());
@@ -487,6 +494,7 @@ app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req
     if (replacingWindow) return refuse(res, 409, 'switching', couldNot);
     replacingWindow = true;
     goneWhileReplacing = false;
+    heldWhileReplacing = false;
     let watching;
     /** @type {HelperLink | null} */
     let link = null;
@@ -509,6 +517,8 @@ app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req
     }
     // Closed again before the answer came: the helper has already let it go.
     if (goneWhileReplacing) { goneWhileReplacing = false; return refuse(res, 409, 'window-gone', k('That window is no longer open. Pick it again from the list.')); }
+    // A password field in it had the focus before the answer came: it goes on held.
+    if (heldWhileReplacing) { heldWhileReplacing = false; session.held(true); }
     session.useWindow({ app: watching.app, title: watching.title, key: watching.key ?? null });
     res.json(session.state());
 });

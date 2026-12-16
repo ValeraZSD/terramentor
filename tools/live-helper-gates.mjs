@@ -526,6 +526,8 @@ function fakeLink() {
             if (t === 'windows') return { t: 'windows', list: l.windows };
             if (t === 'watch') {
                 if (l.hold) await l.hold;
+                // A password field has the focus in the window, and then the watch is not answered in time.
+                if (l.heldThenFails) { l.heldThenFails = false; l.events({ t: 'held', on: true }); throw new Error('the helper did not answer in time'); }
                 if (l.watchFails) throw new Error('the helper did not answer in time');
                 // The window closes as the watch is answered: its "gone" is heard before the start goes on.
                 if (l.goneOnWatch) { l.goneOnWatch = false; l.events({ t: 'target', state: 'gone' }); }
@@ -734,6 +736,19 @@ try {
     still = await call('GET', '/api/live');
     ok('a window picked whose watch failed tells the helper to stop watching, and the session still waits for one', r.status === 502 && unwatches() > stopsBefore && still.json?.session?.window === null, `${r.text} ${unwatches()} ${still.text}`);
     helper.watchFails = false;
+    // A password field had the focus in that window before its watch failed: the hold went with the
+    // watch, and neither it nor a late word from it holds back the window picked next.
+    helper.heldThenFails = true;
+    r = await call('POST', `/api/live/sessions/${id5}/window`, { window: '123' });
+    helper.events({ t: 'held', on: true });
+    still = await call('GET', '/api/live');
+    ok('a hold told by a window whose pick failed, or told after it, holds nothing back', r.status === 502 && still.json?.session?.held === false, `${r.text} ${still.text}`);
+    r = await call('POST', `/api/live/sessions/${id5}/window`, { window: '123' });
+    ok('and the window picked next goes on unheld', r.status === 200 && r.json?.state === 'live' && r.json?.held === false, r.text);
+    helper.events({ t: 'target', state: 'gone' });
+    helper.heldOnWatch = true;
+    r = await call('POST', `/api/live/sessions/${id5}/window`, { window: '123' });
+    ok('a window picked while a password field in it has the focus goes on held', r.status === 200 && r.json?.state === 'live' && r.json?.held === true, r.text);
     await call('POST', `/api/live/sessions/${id5}/end`, {});
 
     // A session that ends while the helper looks for another window: the helper stops again.
