@@ -237,7 +237,9 @@ function whereText(text) {
     } else {
         say(`where "${clip(text, 70)}"  (text; not an en.json key)`);
     }
-    const quoted = [`'${text.replace(/'/g, "\\'")}'`, `"${text.replace(/"/g, '\\"')}"`, `\`${text}\``];
+    // The text as a string literal in source: backslashes doubled first, then the quote escaped.
+    const literal = (q) => `${q}${text.replace(/\\/g, '\\\\').split(q).join(`\\${q}`)}${q}`;
+    const quoted = ["'", '"', '`'].map(literal);
     const hits = grep(['-F', ...quoted.flatMap((q) => ['-e', q]), ...(forms.length ? [] : ['-e', text])]);
     printUsers(hits);
     printSuites(suiteNames(new Set(hits.filter((h) => isSuiteFile(h.file)).map((h) => h.file))), 'this text');
