@@ -417,7 +417,7 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                     </div>
 
                     {current.footer && (
-                        // Beside its words is backdrop, as anywhere beside the picture.
+                        // Its padding is backdrop, as anywhere beside the picture; its line of words is not.
                         <div ref={footerRef} data-viewer-footer className="shrink-0 px-4 pb-3 text-center text-sm leading-6 text-white/80" {...backdrop}>
                             {current.footer}
                         </div>

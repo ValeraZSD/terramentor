@@ -437,7 +437,7 @@ function MediaRegion({ media, size = 'feed', className = '' }: Props) {
  * the back's picture is seen whole under its answer, not cut by the ratings.
  * Measured with the picture at its usual size each time, so the plate growing
  * or shrinking (a flip, a resize, new text) fits it again without feeding on
- * itself. Keyed on the element: a flip can swap the <img> (the back's credit
+ * itself. Keyed on the element: a flip can swap the <img> (the back's opener
  * wraps it), and the new one must be fitted, not the detached old one.
  */
 function useFitInCard(img: HTMLImageElement | null, on: boolean) {

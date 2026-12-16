@@ -32,10 +32,9 @@ function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     // A drawing (a road sign, a symbol) is kept as the PNG the archive renders
     // of its SVG; its file page still names the SVG.
     const drawing = /\.svg$/i.test(photo.sourceUrl || '');
-    // Enter on a link opens the archive's page and nothing else.
-    const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+    // No key is stopped here: Escape and Tab on a link belong to the viewer.
     const link = (href: string | undefined, label: string) => href
-        ? <a href={href} target="_blank" rel="noopener noreferrer" onKeyDown={stop} data-link className="inline-block rounded-sm text-white underline decoration-white/50 underline-offset-2 outline-none can-hover:hover:decoration-white focus-visible:ring-2 focus-visible:ring-accent">{label}</a>
+        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link className="inline-block rounded-sm text-white underline decoration-white/50 underline-offset-2 outline-none can-hover:hover:decoration-white focus-visible:ring-2 focus-visible:ring-accent">{label}</a>
         : <span>{label}</span>;
     const parts: ReactNode[] = [];
     if (photo.author) parts.push(<span key="a">{photo.author}</span>);
@@ -50,9 +49,10 @@ function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
 }
 
 /** A credited photo as the viewer shows it: `name` along the top, the credit along the bottom. */
-export function creditedPicture(photo: { hash: string; width?: number | null; height?: number | null } & PhotoCreditFields, name: string): ViewerPicture {
+export function creditedPicture(photo: { hash: string; uuid?: string; width?: number | null; height?: number | null } & PhotoCreditFields, name: string): ViewerPicture {
     return {
-        key: photo.hash,
+        // A topic may hold one file twice; its rows still differ.
+        key: photo.uuid || photo.hash,
         src: `/api/media/${photo.hash}`,
         name,
         width: photo.width,
@@ -61,15 +61,19 @@ export function creditedPicture(photo: { hash: string; width?: number | null; he
     };
 }
 
-/** The press target around a photo: it looks pressable (a zoom pointer, a focus ring) and opens the viewer. */
-function OpenButton({ onOpen, className, children }: { onOpen: () => void; className?: string; children: ReactNode }) {
+/**
+ * The press target around a photo: it looks pressable (a zoom pointer, a focus
+ * ring) and opens the viewer. The press stops here: a flash card's plate turns
+ * on any click inside it. `className` carries the photo's rounding.
+ */
+function OpenButton({ onOpen, className, children }: { onOpen: () => void; className: string; children: ReactNode }) {
     return (
         <button
             type="button"
-            onClick={onOpen}
+            onClick={e => { e.stopPropagation(); onOpen(); }}
             aria-haspopup="dialog"
             data-photo-open
-            className={cx('block max-w-full rounded-lg cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-900', className)}
+            className={cx('block max-w-full cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-900', className)}
         >
             {children}
         </button>
@@ -77,7 +81,7 @@ function OpenButton({ onOpen, className, children }: { onOpen: () => void; class
 }
 
 /** A photo (`children`, its `<img>`) that opens full screen with its credit. */
-export function PhotoOpener({ picture, className, children }: { picture: ViewerPicture; className?: string; children: ReactNode }) {
+export function PhotoOpener({ picture, className, children }: { picture: ViewerPicture; className: string; children: ReactNode }) {
     const [open, setOpen] = useState(false);
     return (
         <>
@@ -109,7 +113,7 @@ export function TopicPhotoFigure({ photo, onOpen }: { photo: TopicPhoto; onOpen?
                     {t("This photo could not be loaded.")}
                 </div>
             ) : (
-                <OpenButton onOpen={onOpen ?? (() => setOpen(true))} className="mx-auto w-fit">
+                <OpenButton onOpen={onOpen ?? (() => setOpen(true))} className="mx-auto w-fit rounded-lg">
                     <img
                         src={`/api/media/${photo.hash}`}
                         alt={alt}

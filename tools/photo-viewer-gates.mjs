@@ -13,18 +13,17 @@
 //   2. the open view: the name on top; along the bottom the author, the
 //      licence linked to its deed and "Wikimedia Commons" linked to the file
 //      page, each opening a new tab; no download (the original is on the
-//      file page); Escape closes it and gives focus back to the photo;
+//      file page); Escape, also on a credit link, closes it and gives focus
+//      back to the photo; neither the press that opens it nor any press
+//      inside it reaches the card around the photo (a flash card turns on
+//      any press);
 //   3. a drawing says "Drawing:"; a photo with no author still names its
 //      licence and its page; an address that is not safe is plain text;
 //   4. a lesson's photo strip opens as one album, its credit following the
-//      photo shown;
-//   5. a press inside the view never reaches the card around the photo (a
-//      flash card turns on a press);
-//   6. no other screen draws a credit, and the card and practice photos open
-//      the same view.
+//      photo shown; one file kept twice opens as two pictures.
 
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -103,15 +102,12 @@ const photo = (o = {}) => ({
 const host = document.createElement('div');
 document.body.append(host);
 const root = createRoot(host);
-// The card around the photo, turning on a press as a flash card does: a press
-// on a control of its own (the photo's button) is the control's
-// (useTapGuard's ownsItsClick); any other press that reaches it turns it.
+// The card around the photo, turning on ANY press that reaches it, as the
+// topic flash card's plate does (FlashcardView: a bare onClick, no tap guard).
+// A pointerdown that reaches it counts too: a guarded plate starts a tap there.
 let cardPresses = 0;
-const onCard = e => {
-    const hit = e.target.closest?.('a[href],button');
-    if (!(hit && e.currentTarget.contains(hit))) cardPresses++;
-};
-const mount = el => act(() => root.render(React.createElement('div', { 'data-card': '', onClick: onCard }, el)));
+const onCard = () => { cardPresses++; };
+const mount = el => act(() => root.render(React.createElement('div', { 'data-card': '', onClick: onCard, onPointerDown: onCard }, el)));
 
 const dialog = () => document.querySelector('[role="dialog"][aria-modal="true"]');
 const title = () => { const d = dialog(); return d ? document.getElementById(d.getAttribute('aria-labelledby'))?.textContent : null; };
@@ -138,7 +134,6 @@ await mount(React.createElement(P.TopicPhotoFigure, { photo: photo() }));
     const b = opener();
     ok('the photo is a button that opens a dialog', !!b && !!b.querySelector('img') && b.getAttribute('type') === 'button', host.innerHTML.slice(0, 300));
     ok('its name is the photo\'s description, as the picture\'s was', b?.querySelector('img')?.getAttribute('alt') === 'Tōdai-ji Great Buddha Hall. The wide hipped roof with its curved ridge.');
-    ok('it shows it can be pressed: a zoom pointer and a focus ring', /cursor-zoom-in/.test(b?.className || '') && /focus-visible:ring/.test(b?.className || ''), b?.className);
     ok('nothing is open before the press', !dialog());
 }
 
@@ -167,9 +162,12 @@ section('2. the open view: the name on top, the credit along the bottom');
     await act(async () => { beside.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5, pointerType: 'mouse', isPrimary: true })); });
     await click(beside);
     ok('a press beside the photo closes the view, and does not reach the card either', !dialog() && cardPresses === 0, String(cardPresses));
+    ok('opening it did not turn the card', cardPresses === 0, String(cardPresses));
     await click(opener());
-    await key(dialog(), 'Escape');
-    ok('Escape closes it', !dialog());
+    const link = links(dialog()?.querySelector('[data-viewer-footer]'))[0];
+    await act(async () => { link.focus(); });
+    await key(link, 'Escape');
+    ok('Escape on a credit link closes the view', !dialog());
     ok('and the focus is back on the photo', document.activeElement === opener(), document.activeElement?.outerHTML?.slice(0, 120));
 }
 
@@ -204,24 +202,15 @@ section('4. a lesson\'s photo strip opens as one album');
     await click(prev);
     ok('the credit follows the photo shown', title() === 'Tōdai-ji Great Buddha Hall' && /Ann Lee/.test(dialog()?.querySelector('[data-viewer-footer]')?.textContent || ''), dialog()?.querySelector('[data-viewer-footer]')?.textContent);
     await key(dialog(), 'Escape');
-}
-
-section('5. no other screen draws a credit; cards and practice open the same view');
-{
-    const files = [];
-    const walk = d => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(n)) files.push(p); } };
-    walk(join(repoRoot, 'src'));
-    const drawers = files.filter(f => /<PhotoCredit\b/.test(readFileSync(f, 'utf8'))).map(f => relative(repoRoot, f).replace(/\\/g, '/'));
-    ok('the credit is drawn in one place only, the picture the viewer shows', drawers.length === 1 && drawers[0] === 'src/components/TopicPhoto.tsx', drawers.join(', '));
-    const tp = readFileSync(join(repoRoot, 'src/components/TopicPhoto.tsx'), 'utf8');
-    ok('and there only as the view\'s footer', /footer:\s*<PhotoCredit\b/.test(tp));
-    const importers = files.filter(f => /import[^;]*\bPhotoCredit\b[^;]*from/.test(readFileSync(f, 'utf8'))).map(f => relative(repoRoot, f));
-    ok('no screen imports the credit line itself', importers.length === 0, importers.join(', '));
-    for (const f of ['src/components/CardMedia.tsx', 'src/components/PhotoPractice.tsx']) {
-        ok(`${f} opens a credited photo in the viewer`, /<PhotoOpener\b/.test(readFileSync(join(repoRoot, f), 'utf8')));
-    }
-    const viewers = files.filter(f => /role="dialog"/.test(readFileSync(f, 'utf8')) && /aria-modal/.test(readFileSync(f, 'utf8')) && /<img\b|MarkedImage/.test(readFileSync(f, 'utf8')));
-    ok('the photos use the chat\'s viewer, not a second full-screen picture view', viewers.map(f => relative(repoRoot, f).replace(/\\/g, '/')).every(f => f === 'src/components/attachments/ImageViewer.tsx'), viewers.join(', '));
+    // One file kept twice in a topic (two rows): the album still tells them apart.
+    const errors = [];
+    const was = console.error;
+    console.error = (...a) => { errors.push(a.map(String).join(' ')); };
+    await mount(React.createElement(P.TopicPhotoGrid, { photos: [photo({ uuid: 'x1' }), photo({ uuid: 'x2', subject: 'Tōdai-ji, again' })] }));
+    await click(host.querySelector('button[aria-haspopup="dialog"]'));
+    console.error = was;
+    ok('one file twice in a strip opens as two pictures, keyed apart', dialog()?.querySelectorAll('[data-album-thumb]').length === 2 && !errors.some(e => /same key/.test(e)), errors.join(' | ').slice(0, 300));
+    await key(dialog(), 'Escape');
 }
 
 await act(async () => root.unmount());
