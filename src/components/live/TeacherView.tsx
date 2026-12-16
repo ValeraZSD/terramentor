@@ -25,7 +25,9 @@ export default function TeacherView() {
     const live = useLiveTeacher();
     const onStage = (live.stream || live.onWindow) && (live.phase === 'live' || live.phase === 'paused' || live.phase === 'starting');
     return (
-        <div className="h-full min-h-0 overflow-y-auto">
+        // The gutter is kept: the window list and the picker after a window closed would otherwise
+        // shift the page sideways as their height brings the scrollbar in.
+        <div className="h-full min-h-0 overflow-y-auto [scrollbar-gutter:stable]">
             {onStage ? (live.onWindow ? <WindowStage live={live} /> : <Stage live={live} />) : <StartPanel live={live} />}
         </div>
     );
