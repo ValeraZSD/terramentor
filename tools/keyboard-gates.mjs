@@ -342,6 +342,34 @@ await esbuild.build({
     jsx: 'automatic', packages: 'external', logLevel: 'silent',
 });
 require(out);
+// The real SearXNG field, for a save that fails after Ctrl+S: the store, the
+// API and the translations stubbed, the component as it ships.
+const webStubs = {
+    'react-i18next': `export const useTranslation = () => ({ t: (k) => k, i18n: { language: 'en' } });`,
+    'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
+    'store': `const s = { addToast: (...a) => (globalThis.__toasts ??= []).push(a) };
+        export const useStore = (sel) => sel(s); useStore.getState = () => s;`,
+    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__webApi(name, args) });`,
+};
+const webOut = join(scratch, 'web.cjs');
+await esbuild.build({
+    stdin: { contents: `export { default as WebAnswersSection } from './src/components/settings/WebAnswersSection';`, resolveDir: root, loader: 'tsx' },
+    bundle: true, format: 'cjs', platform: 'node', outfile: webOut,
+    jsx: 'automatic', packages: 'external', logLevel: 'silent',
+    loader: { '.css': 'empty', '.svg': 'dataurl' },
+    plugins: [{
+        name: 'stubs',
+        setup(b) {
+            const to = (p) => () => ({ path: p, namespace: 'stub' });
+            b.onResolve({ filter: /^react-i18next$/ }, to('react-i18next'));
+            b.onResolve({ filter: /^(\.\.\/)+store$/ }, to('store'));
+            b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, to('i18n'));
+            b.onResolve({ filter: /^(\.\.\/)+api$/ }, to('api'));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: webStubs[a.path], loader: 'js', resolveDir: root }));
+        },
+    }],
+});
+const { WebAnswersSection } = require(webOut);
 const { pageMayTakeEscape, atlasEscapeLayer, isTextEntry } = globalThis.__keys;
 const place = globalThis.__place;
 const doc = window.document;
@@ -461,6 +489,51 @@ section('Ctrl/⌘+S: which presses are it, and the field saves as if left');
         ren.unmount(); rHost.remove();
         globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     }
+}
+
+section('Ctrl/⌘+S on the SearXNG address: a refused save is sent once');
+{
+    // Ctrl+S leaves the field (the save goes out) and takes it back, and taking
+    // it back clears the field's "saving, skip the blur" flag. The refused save
+    // then put the saved address back and left the field: that blur saved the
+    // refused address a second time, and if the second try went through, the
+    // server held it while the field showed the old one.
+    const React = require('react');
+    const { createRoot } = require('react-dom/client');
+    const { saveFocusedField } = globalThis.__keys;
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((ok) => setTimeout(ok, 0)); };
+    const puts = [];
+    let refuse;
+    globalThis.__webApi = (name, args) => {
+        if (name === 'getSearchKeys') return Promise.resolve({});
+        if (name === 'setSetting') {
+            puts.push(args[1]);
+            return puts.length === 1 ? new Promise((_, no) => { refuse = () => no(new Error('refused')); }) : Promise.resolve({ success: true });
+        }
+        return Promise.resolve({});
+    };
+    const host = doc.createElement('div'); doc.body.append(host);
+    const r = createRoot(host);
+    await React.act(async () => r.render(React.createElement(WebAnswersSection,
+        { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+    const field = doc.querySelector('input[placeholder="http://localhost:8080"]');
+    check('the SearXNG field is drawn', !!field);
+    if (field) {
+        await React.act(async () => { field.focus(); });
+        const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        await React.act(async () => { setValue.call(field, 'http://b.example'); field.dispatchEvent(new window.Event('input', { bubbles: true })); });
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        saveFocusedField(doc);
+        await settle();
+        check('Ctrl+S sends the new address, and the field has focus back',
+            puts.length === 1 && puts[0] === 'http://b.example' && doc.activeElement === field, JSON.stringify({ puts, focus: doc.activeElement?.tagName }));
+        refuse?.();
+        await settle();
+        check('the refused address is not sent again when the field is left', puts.length === 1, JSON.stringify(puts));
+        check('...and the field shows the saved address again', field.value === 'http://a.example', field.value);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+    await React.act(async () => r.unmount()); host.remove();
 }
 
 section('a letter shortcut is the same letter on any keyboard layout');

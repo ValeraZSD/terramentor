@@ -143,7 +143,10 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             putBackSearxng(sent);
             addToast('error', tr("Failed to save SearXNG URL"), e instanceof Error ? e.message : undefined);
         }
-        // Force blur the input to remove focus
+        // Leave the field; that blur saves nothing. Ctrl+S takes the field back
+        // while the save is out, which clears the flag, so it is set again here:
+        // else a refused save's blur sent the refused address a second time.
+        searxngSkipBlurRef.current = true;
         searxngInputRef.current?.blur();
     };
 
