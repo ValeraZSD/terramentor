@@ -1295,6 +1295,8 @@ namespace Terramentor.LiveHelper {
         bool held;
         /** The last look at the focus could not tell whether it is in a password field. */
         bool unsure;
+        /** UI Automation's last answer, with the program in front: its focus is on a password field. */
+        bool uiaPassword;
         DateTime releaseAt = DateTime.MaxValue;
         int n;
         byte[] lastThumb, beforeThumb;
@@ -1404,7 +1406,9 @@ namespace Terramentor.LiveHelper {
 
         // The control with the program's focus: Windows names it while the program is in front; behind
         // another window it names none, so the control the program last moved its focus to stands in
-        // (a password field typed into a moment ago stays held until the focus leaves it).
+        // (a password field typed into a moment ago stays held until the focus leaves it). A field only
+        // UI Automation knows as one (no native password style) cannot be asked about from behind: a
+        // hold it set stays until the program is in front again and says its focus has left it.
         bool? PasswordFocused() {
             var info = new Native.GUITHREADINFO();
             info.cbSize = Marshal.SizeOf(typeof(Native.GUITHREADINFO));
@@ -1419,12 +1423,13 @@ namespace Terramentor.LiveHelper {
             uint fgPid;
             IntPtr fg = Native.GetForegroundWindow();
             Native.GetWindowThreadProcessId(fg, out fgPid);
-            if (fgPid != pid && fgPid != content) return false;
+            if (fgPid != pid && fgPid != content) return held && uiaPassword;
             try {
                 var el = AutomationElement.FocusedElement;
                 if (el == null) return null;
                 int by = el.Current.ProcessId;
-                return (by == (int)pid || by == (int)content) && el.Current.IsPassword;
+                uiaPassword = (by == (int)pid || by == (int)content) && el.Current.IsPassword;
+                return uiaPassword;
             } catch (Exception) { return null; }
         }
 
