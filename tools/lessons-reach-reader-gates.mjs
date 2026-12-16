@@ -471,6 +471,22 @@ console.log('\n--- 6. a new course: the first lesson shows while the next ones a
     const second = merge(first, [card('fi-7', 'lesson', 2), card('fi-8', 'question', 2)], writing(2, 3), writing(3), atEnd, ['read-1']);
     check('topic 2\'s lesson then takes its own slot, and no Overview of a written topic is left',
         keys(second) === 'fi-2 fi-3 fi-7 fi-8 read-3', keys(second));
+    // A drawn card between the waiting topics and the reader stops the walk
+    // up to the screen; the topics still waiting must not stay above the
+    // lesson, or the first of them is drawn as the slot that hides it.
+    const lesson = [card('fi-2', 'lesson', 1), card('fi-3', 'question', 1)];
+    const shows = (list, writes) => !streamWait(list, writes).hidden.has('fi-2') && list.some(c => c.key === 'fi-2');
+    const ownCard = merge([...fresh, flash('fc-1')], lesson, writing(1, 2, 3), writing(2, 3), atEnd);
+    check('with a card of the course below its topics, the lesson still shows, before the topics still written',
+        shows(ownCard, writing(2, 3)) && keys(ownCard) === 'fc-1 fi-2 fi-3 read-2 read-3', keys(ownCard));
+    const between = merge([standIn(1), flash('fc-b', 2), standIn(2), standIn(3)], lesson, writing(1, 2, 3), writing(2, 3), atEnd);
+    check('…with another course\'s card between its topics', shows(between, writing(2, 3)), keys(between));
+    const two = [standIn(1), standIn(2), standIn(3), standIn(11, 2), standIn(12, 2), standIn(13, 2)];
+    const both = writing(1, 2, 3, 11, 12, 13);
+    const after = { ...both }; delete after[1];
+    const firstOfTwo = merge(two, lesson, both, after, atEnd);
+    check('…with a second new course after it, and its topics keep their order',
+        shows(firstOfTwo, after) && /fi-2 fi-3 read-2 read-3/.test(keys(firstOfTwo)) && /read-11 read-12 read-13/.test(keys(firstOfTwo)), keys(firstOfTwo));
 }
 
 console.log('\n--- the page and the store use them ---');
