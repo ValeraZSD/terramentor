@@ -263,7 +263,10 @@ placeholder. The routes serve a stored file under the type its bytes show, not
 its row's: card media (`routes/media.js`) and a written answer's photo are
 sniffed, and an original is served as its row's kind only when the bytes agree,
 else as a download. A picture goes to the vision model (`mediaDescribe.js`)
-only when its bytes are one, whatever its row says. Nothing in the app starts a file round yet. Guards:
+only when its bytes are one, whatever its row says. A master asked for a file over
+the cap answers `too_large` with its size and sends no bytes. Nothing in the app starts a file round yet;
+the driver that will runs a file round only after its row round, never beside it,
+so a master found restored clears its marks before any file is asked about. Guards:
 `node tools/sync-files-gates.mjs` (`--library <file> --vault <folder>` sends a
 real library's files, read in place, up to an empty master and prints time,
 requests and peak memory); the simulator adds pictures and originals and checks

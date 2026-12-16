@@ -298,9 +298,13 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     const fresh = sha(Buffer.from('a fetch still going'));
     d2.stores.media.appendPart(orphan, Buffer.alloc(16));
     d2.stores.media.appendPart(fresh, Buffer.alloc(16));
-    const weekAgo = new Date(Date.now() - F.STALE_PART_MS - 60_000);
+    // One pinned instant: the round's clock and both parts' times.
+    const T = w.sim.now;
+    const weekAgo = new Date(T - F.STALE_PART_MS - 60_000);
+    const minuteAgo = new Date(T - 60_000);
     utimesSync(d2.stores.media._partFor(orphan), weekAgo, weekAgo);
-    await w.files(d2, { now: Date.now() });
+    utimesSync(d2.stores.media._partFor(fresh), minuteAgo, minuteAgo);
+    await w.files(d2, { now: T });
     check('a part here untouched for a week is dropped by a round; a recent one stays',
         [d2.stores.media.partSize(orphan), d2.stores.media.partSize(fresh)], [0, 16]);
     d2.stores.media.dropPart(fresh);
@@ -333,6 +337,11 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     const hugeAgain = await F.fileRound(d4.db, d4.stores, huge, { now: w.sim.now });
     check('a file over this computer\'s cap from the master is refused once, not fetched every round',
         [marks(d4).filter(m => m === 'refused:too_large').length, hugeAgain.requests, d4.stores.vault.partSize(files.original.hash)], [2, 0, 0]);
+    // ...and the master sends none of its bytes: the cap holds on the wire too.
+    let read = false;
+    const bigThere = { ...w.master.stores, vault: { ...w.master.stores.vault, size: () => F.FILE_CAPS.vault + 1, readRange: () => { read = true; return Buffer.alloc(16); } } };
+    const served = F.masterFileGet(w.master.db, bigThere, req(d4, { store: 'vault', hash: files.original.hash, offset: 0 }));
+    check('a master asked for a file over the cap answers its size and no bytes', [served, read], [{ refused: 'too_large', size: F.FILE_CAPS.vault + 1 }, false]);
     d4.db.close();
     d3.db.close();
     w.close();

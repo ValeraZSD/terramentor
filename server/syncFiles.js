@@ -240,6 +240,9 @@ export function masterFileGet(db, stores, req) {
     const store = stores[req.store];
     const size = store.size(req.hash);
     if (size == null) return { missing: true };
+    // A bundle can bring an original over the cap: it stays where it is, and
+    // its size tells the desktop to stop asking.
+    if (size > FILE_CAPS[req.store]) return { refused: 'too_large', size };
     if (req.offset > size) return { refused: 'bad_value', detail: 'an offset inside the file' };
     return { size, data: store.readRange(req.hash, req.offset, Math.min(FILE_PART_BYTES, size - req.offset)) };
 }
