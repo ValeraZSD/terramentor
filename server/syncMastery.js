@@ -245,9 +245,10 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
             // that never saw a later seed taken here says nothing about it.
             if (readableTime(at) && readableTime(rec[col.at]) && timeMs(rec[col.at]) > timeMs(at)) continue;
             if (rec[col.prior] == null) {
-                // Already empty: a later withdrawal still moves the time on, so a
-                // head start placed between two withdrawals and arriving last stays out.
-                if (readableTime(at) && readableTime(rec[col.at]) && timeMs(at) > timeMs(rec[col.at])) set[col.at] = at;
+                // Already empty: a later withdrawal still keeps its time (none kept
+                // yet, or an older one), so a head start placed before it and
+                // arriving after it stays out, as it would the other way round.
+                if (readableTime(at) && !(readableTime(rec[col.at]) && timeMs(rec[col.at]) >= timeMs(at))) set[col.at] = at;
                 continue;
             }
             // The withdrawal keeps its time (readers ignore it while the seed is
@@ -271,12 +272,14 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
     if (!cols.length) return false;
     ctx.prep(`UPDATE node_mastery SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE node_id = ?`).run(...cols.map(c => set[c]), nodeId);
     const after = rowOf(ctx, nodeId);
+    // Only a withdrawal's time kept (nothing written or cleared): the estimate stands.
+    if (!wrote && !cleared) return true;
     if (!measured) {
         // As applySeededPrior: the larger seed, with a right claim's lift still standing.
         const score = Math.max(seedOf(after), wrote ? standingClaimLift(ctx, nodeId, rec.mastery_score) : 0);
         const at = [SEEDS.transfer.at, SEEDS.placement.at].reduce((t, c) => laterOf(t, set[c]), after.last_updated);
         ctx.prep('UPDATE node_mastery SET mastery_score = ?, last_updated = ? WHERE node_id = ?').run(score, at, nodeId);
-    } else if (cleared || wrote) {
+    } else {
         // As forgetSeed: the answers since were taken on top of the seed.
         rescoreTopic(ctx, nodeId);
     }

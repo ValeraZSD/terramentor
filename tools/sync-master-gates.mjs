@@ -962,6 +962,27 @@ const loseAnswer = async (w, d) => {
     w.close();
 }
 {
+    // A topic the master holds with no head start and no time: one copy
+    // places one; another places and withdraws one later, and its withdrawal
+    // arrives first. The master keeps the withdrawal's time, so the earlier
+    // head start arriving after it stays out, as it would the other way round.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.2));
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0));
+    await w.settle();
+    check('a topic with no head start and no time on the master', [estimateOn(w.master, X).placement_prior, estimateOn(w.master, X).placement_at], [null, null]);
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.3));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('...a later withdrawal arriving before an earlier head start: withdrawn everywhere',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    w.close();
+}
+{
     // A head start sent again (its answer lost) after another copy answered
     // on top of it and made a right claim: the same seed changes nothing, so
     // the claim's step stands.
