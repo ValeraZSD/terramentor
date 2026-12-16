@@ -1984,7 +1984,7 @@ console.log('\n--- a library made before evidence_mark gains it ---');
     const open = (then) => spawnSync(process.execPath, ['--input-type=module', '-e',
         `const { default: db } = await import(${JSON.stringify(B + 'database.js')}); ${then} console.log('column=' + db.prepare(${JSON.stringify(COLUMN)}).get().n); db.close(); process.exit(0);`],
     { env, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
-    const dropped = open("db.exec('ALTER TABLE mastery_claims DROP COLUMN evidence_mark');");
+    const dropped = open("db.exec('DROP TRIGGER mastery_evidence_mark_ad; ALTER TABLE mastery_claims DROP COLUMN evidence_mark');");
     const reopened = open('');
     ok('an older library gains mastery_claims.evidence_mark when it is opened', /column=0/.test(dropped.stdout) && /column=1/.test(reopened.stdout),
         `${dropped.stdout.trim().split('\n').pop()} → ${reopened.stdout.trim().split('\n').pop()} ${String(reopened.stderr).slice(-200)}`);

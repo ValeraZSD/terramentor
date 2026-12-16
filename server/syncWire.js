@@ -379,6 +379,14 @@ const DECLARATION = {
         node_id: ref('nodes'), hour: hour(), activity: oneOf(list('studyTime.js#STUDY_ACTIVITIES')),
         active_ms: int(0, HOUR_MS), device: uuidValue(),
     },
+    // The master's fold, sent down (server/syncMastery.js); a desktop sends only
+    // the head start. A head start names the topics it came from.
+    node_mastery: {
+        node_id: ref('nodes'), mastery_score: real(0, 1), total_attempts: int(0, INT_MAX), correct_attempts: int(0, INT_MAX),
+        last_updated: time(), created_at: time(),
+        transferred_prior: real(0, 1), transfer_sources: json(TEXT, [site.id('$[].node_id', 'nodes')], Array.isArray), transfer_at: time(),
+        placement_prior: real(0, 1), placement_sources: json(TEXT, [site.id('$[].via_node_id', 'nodes')], Array.isArray), placement_at: time(),
+    },
     settings: { value: text(LONG) },
 };
 
@@ -451,7 +459,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: '1e2435e165f13cc47339a434468a9d6f2541528c091029f4d2fd4f7fbb10e3ae',
+    1: '57501017a757e765f94d1e12aec1b10ef0f21a3d1baf29f1543c8260460feb48',
 });
 
 /**
@@ -1163,6 +1171,11 @@ const TABLE_RULES = {
         const under = ctx.prep(`WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes /* with deleted */ n JOIN up ON n.id = up.id WHERE n.parent_id IS NOT NULL)
             SELECT 1 FROM up WHERE id = ?`).pluck().get(row.parent_id, row.id);
         return under ? { column: 'parent_id', detail: 'a topic under itself' } : null;
+    },
+    // One row per topic, named by the topic (syncTables.js `sameAs`).
+    node_mastery(ctx, row) {
+        const topic = ctx.prep('SELECT uuid FROM nodes /* with deleted */ WHERE id = ?').pluck().get(row.node_id);
+        return topic === row.uuid ? null : { column: 'node_id', detail: 'a topic\'s estimate is named by its topic' };
     },
 };
 

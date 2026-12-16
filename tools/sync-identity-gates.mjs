@@ -113,7 +113,7 @@ check('a derived name never reads an integer id (no FK column or id among its in
         return inputs.filter(c => c === 'id' || fks.includes(c) || spec.parents.some(([pc]) => pc === c)).map(c => `${t}.${c}`);
     }), []);
 check('every table that gained its uuid with this list says how an old row is named',
-    UUID_TABLES.filter(t => !FIRST_UUID_TABLES.includes(t) && !SYNC_TABLES[t].derive), []);
+    UUID_TABLES.filter(t => !FIRST_UUID_TABLES.includes(t) && !SYNC_TABLES[t].derive && !SYNC_TABLES[t].sameAs), []);
 
 // ============================================================================
 // One row in every synced table, through plain INSERTs that never name a uuid.
@@ -131,6 +131,7 @@ function seed(conn, tag) {
     one("INSERT INTO quiz_attempts (quiz_id, score, total, answers, created_at) VALUES (?, 1, 2, '[]', '2026-11-01 10:00:00')", q);
     one("INSERT INTO question_log (quiz_id, question_index, node_id, surface, correct, asked_at) VALUES (?, 0, ?, 'feed', 1, '2026-11-01T10:00:00.000Z')", q, n);
     const e = one("INSERT INTO mastery_evidence (node_id, evidence_type, score, total, created_at) VALUES (?, 'quiz', 1, 2, '2026-11-01T10:00:00.000Z')", n);
+    one('INSERT INTO node_mastery (node_id, mastery_score) VALUES (?, 0.3)', n);
     one("INSERT INTO sitting_reviews (evidence_id, items, created_at) VALUES (?, '[]', '2026-11-01T10:00:00.000Z')", e);
     one("INSERT INTO paper_attempts (node_id, mode, created_at) VALUES (?, 'check', '2026-11-01T10:00:00.000Z')", n);
     const conv = one("INSERT INTO chat_conversations (title, node_id, created_at, updated_at) VALUES ('T', ?, '2026-11-01T10:00:00.000Z', '2026-11-01T10:00:00.000Z')", n);
@@ -168,6 +169,8 @@ const fx = seed(db, 'fresh');
 check('every synced uuid table has a row to look at', UUID_TABLES.filter(t => !db.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get()), []);
 check('...and every row a v4 uuid',
     UUID_TABLES.filter(t => db.prepare(`SELECT uuid FROM ${t}`).pluck().all().some(u => !V4.test(u || ''))), []);
+check('a topic\'s estimate is named by its topic\'s uuid, on every copy alike',
+    db.prepare('SELECT m.uuid = n.uuid FROM node_mastery m JOIN nodes n ON n.id = m.node_id WHERE n.id = ?').pluck().get(fx.n), 1);
 check('two rows never share one (UNIQUE refuses a copy)', (() => {
     const [a, b] = db.prepare('SELECT rowid AS r, uuid FROM review_log ORDER BY rowid LIMIT 2').all();
     try { db.prepare('UPDATE review_log SET uuid = ? WHERE rowid = ?').run(a.uuid, b.r); return 'allowed'; }
@@ -267,6 +270,8 @@ copyFileSync(DB_PATH, OLD);
 {
     const old = new Database(OLD);
     old.pragma('foreign_keys = OFF');
+    // The trigger that moves a claim's mark by uuid came after the columns.
+    old.exec('DROP TRIGGER mastery_evidence_mark_ad');
     for (const t of UUID_TABLES.filter(x => !FIRST_UUID_TABLES.includes(x))) {
         old.exec(`DROP TRIGGER IF EXISTS ${t}_uuid_ai; DROP INDEX IF EXISTS idx_${t}_uuid; ALTER TABLE ${t} DROP COLUMN uuid;`);
     }
@@ -325,7 +330,13 @@ check('every table keeps every row', Object.keys(before).filter(t => !['settings
 const uA = uuidsOf(OLD), uB = uuidsOf(COPY);
 check('every row of every uuid table has a uuid', UUID_TABLES.filter(t => uA[t].some(r => !r.uuid)), []);
 check('...a v5 uuid named from its content, on the tables that just gained one',
-    UUID_TABLES.filter(t => !FIRST_UUID_TABLES.includes(t)).filter(t => uA[t].some(r => !V5.test(r.uuid))), []);
+    UUID_TABLES.filter(t => !FIRST_UUID_TABLES.includes(t) && !SYNC_TABLES[t].sameAs).filter(t => uA[t].some(r => !V5.test(r.uuid))), []);
+check('...and an old estimate takes its topic\'s uuid', (() => {
+    const c = new Database(OLD, { readonly: true });
+    const r = c.prepare('SELECT COUNT(*) AS n, SUM(m.uuid = n.uuid) AS same FROM node_mastery m JOIN nodes n ON n.id = m.node_id').get();
+    c.close();
+    return r.n > 0 && r.n === r.same;
+})(), true);
 const inOrder = (rows) => rows.map(r => r.uuid);
 check('the copy really has other ids', SHIFTED.every(t => uA[t].length && uA[t][0].r !== uB[t][0].r), true);
 check('two copies of one old library name every old row the same, whatever its integer id',
