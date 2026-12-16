@@ -295,8 +295,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 can give away, so nothing is taken out of its marks. */}
             <div className="rounded-xl border border-accent/30 bg-accent/5 p-4" data-explainable=""
                 {...explainRegion(card.nodeId, card.nodeTitle, 'question', { unanswered: phase !== 'result' })}>
-                {/* With the flag's "Written by AI" mark the end group is most
-                    of a phone's card: too wide for the label, it takes the row
+                {/* When the end group is too wide for the label, it takes the row
                     above it (reverse rows, so cross-end is the top). */}
                 <div className="flex flex-wrap-reverse items-end justify-between gap-x-3 gap-y-2 mb-3">
                     <p className="flex items-center gap-1.5 text-2xs font-semibold text-accent-fg">

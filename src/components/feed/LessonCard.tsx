@@ -12,7 +12,7 @@ import { photoSegments } from '../../utils/photoMarkers';
 import { FlashcardDrillLauncher } from '../drills/DrillLauncher';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
-import ReportItem, { FLAG_FLOAT, FLAG_FLOAT_SM, ReportScope, reportedLine, WrittenByAi } from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT, FLAG_FLOAT_SM, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
@@ -235,9 +235,10 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     const { aside, setAside } = useSetAside(reportRef, card.key, !!reported, release);
     const read = done && !aside;
     const bodyRef = useRef<HTMLDivElement>(null);
-    // The Overview has no row to report, but a model may have written it:
-    // the mark rides where the flag would be (EU AI Act Art. 50).
-    const flag = !reportRef ? (card.writtenBy && <WrittenByAi model={card.writtenBy.model} />) : (
+    // The Overview has no row to report: nothing in the corner. A model that
+    // wrote it is named once, on the course page; the article keeps the
+    // machine-readable mark.
+    const flag = !reportRef ? null : (
         <span className="inline-flex items-center gap-1">
             <ReadAloudButton target={bodyRef} />
             <ReportItem
@@ -289,7 +290,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         {/* Select a piece of the text, press Explain (or, with no model, make
             a card of a term): the one host in the layout serves this region.
             Nothing happens on the selection alone. */}
-        <article ref={articleRef} tabIndex={-1} className="outline-none" {...explainRegion(card.nodeId, card.nodeTitle, 'lesson')}>
+        <article ref={articleRef} tabIndex={-1} className="outline-none" data-ai-written={!reportRef && card.writtenBy ? (card.writtenBy.model ?? '') : undefined} {...explainRegion(card.nodeId, card.nodeTitle, 'lesson')}>
             {/* Where this topic picks up from, on its first part: the lesson
                 before it opens on its own page. */}
             {card.previousTopic && (
@@ -305,8 +306,8 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             )}
             {offerEarlier && <EarlierParts card={card} />}
             {(label || heading) && (
-                // The flag floats in the corner: as a column, read aloud and the
-                // "Written by AI" mark narrowed every line of a long heading.
+                // The flag floats in the corner: as a column, read aloud and
+                // the flag narrowed every line of a long heading.
                 <div className="mb-3 flow-root">
                     {/* Over a label, the flag takes the label's line alone, so the
                         heading below keeps the full width. */}

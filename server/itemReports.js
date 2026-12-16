@@ -172,6 +172,32 @@ const stampWriter = (stamp) => {
 };
 
 /**
+ * Who wrote a course, said once on its page (each item no longer says it): a
+ * model that wrote any of what it teaches or tests. Read as `writtenBy` reads
+ * each item: a topic's or a bank's or card's stamp, and any feed lesson,
+ * question or practice row (only feedGen writes those). A hand-typed outline
+ * the feed teaches is still a model's text where the learner reads it. Null
+ * when nothing in the course is a model's. `nodes`: the course's topics the
+ * caller already holds.
+ */
+export function courseWriter(projectId, nodes = []) {
+    for (const n of nodes) {
+        const w = stampWriter(n.generated_by);
+        if (w) return w;
+    }
+    const inCourse = 'node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)';
+    const row = stmt(`SELECT meta FROM feed_items WHERE ${inCourse} AND kind IN ('lesson', 'question', 'practice') LIMIT 1`).get(projectId);
+    if (row) return { model: stampModel(safeParse(row.meta, {})) };
+    for (const table of ['live_quizzes quizzes', 'live_flashcards flashcards']) {
+        for (const r of stmt(`SELECT generated_by FROM ${table} WHERE ${inCourse} AND generated_by IS NOT NULL`).iterate(projectId)) {
+            const w = stampWriter(r.generated_by);
+            if (w) return w;
+        }
+    }
+    return null;
+}
+
+/**
  * Text of a drill's home, each with who wrote it: the topic's Overview and its
  * Material notes (the node's own stamp), and its lesson rows (always a model's).
  */

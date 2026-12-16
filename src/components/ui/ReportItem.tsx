@@ -28,7 +28,7 @@ import { api } from '../../api';
 import { useStore } from '../../store';
 import { useItemReports, useReportOn, useScreenItem } from '../../utils/itemReportStore';
 import {
-    REPORT_NOTE_MAX, REPORT_REASONS, type ItemReport, type ItemReportTarget, type ReportReason, type ReportSurface,
+    REPORT_NOTE_MAX, REPORT_REASONS, type ItemReport, type ItemReportTarget, type ReportReason, type ReportSurface, type WrittenBy,
 } from '../../utils/itemReports';
 
 /** The reasons, in the learner's words. */
@@ -114,8 +114,10 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
     if (!itemRef) return null;
 
     return (
-        <span className={cx('inline-flex shrink-0 items-center', className)}>
-            {writer && <WrittenByAi model={writer.model} />}
+        // Who wrote the item is said once per course (the course page) and in
+        // this flag's dialog, not beside every item: a caption on each one
+        // crowded every question. The machine-readable mark stays here.
+        <span className={cx('inline-flex shrink-0 items-center', className)} data-ai-written={writer ? (writer.model ?? '') : undefined}>
             {report
                 ? <ReportedNote report={report} onUndone={r => { setFiledHere(false); onUndone?.(r); }} onEdit={onEdit} takeFocus={filedHere} />
                 : (
@@ -131,6 +133,7 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
                 <ReportItemDialog
                     itemRef={itemRef}
                     surface={surface}
+                    writer={writer}
                     hideKey={hideKey}
                     onClose={() => setOpen(false)}
                     onReported={r => { setFiledHere(true); setOpen(false); onReported?.(r); }}
@@ -141,9 +144,11 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
 }
 
 /**
- * The flag floated in the corner of its item's text. With its "Written by AI"
- * mark it is a third of a phone's width, so it never takes a column beside the
- * text: floated, only the first line makes room. The negative margins leave it
+ * The flag floated in the corner of its item's label line (an eyebrow, a
+ * counter, a title), or of the text where an item has no such line. It never
+ * takes a column beside the text: floated, only the first line makes room.
+ * Never inside a question's own words: there it reads as part of the
+ * question. The negative margins leave it
  * one line of height whatever its button is (32px, or 44px under a finger or
  * with Settings → Accessibility → larger text and buttons), so
  * the second line already has the full width; even top and bottom margins keep
@@ -155,18 +160,22 @@ export const FLAG_FLOAT = 'float-end ms-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5'
 export const FLAG_FLOAT_SM = 'float-end ms-2 -my-1.5 touch:-my-3 larger-ui:-my-3';
 /** Beside a text-xs line: 16px, or 20px with larger text on (src/index.css). */
 export const FLAG_FLOAT_XS = 'float-end ms-2 -my-2 touch:-my-3.5 larger-ui:-my-3';
+/** At the end of a flex label row (an eyebrow, a counter): the row keeps its
+ *  text's height (about 20px) whatever the button's size, as `FLAG_FLOAT_SM`. */
+export const FLAG_IN_ROW = 'flex shrink-0 -my-1.5 touch:-my-3 larger-ui:-my-3 -me-1';
 
 /**
- * A model wrote this item. EU AI Act Art. 50 asks that a reader be told which
- * text is a model's; the flag sits on every item that teaches or tests, so the
- * mark rides beside it. Plain caption text, not a control: the model's name is
- * on hover, and a screen reader hears the one keyed sentence with it.
+ * A model wrote this: said once where a whole course or set is shown (the
+ * course page), not beside each item (a caption on every question was
+ * clutter). Each item's flag carries `data-ai-written` and its dialog names
+ * the model. Plain caption text, not a control: the model's name is on
+ * hover, and a screen reader hears the one keyed sentence with it.
  */
 export function WrittenByAi({ model }: { model: string | null }) {
     const { t } = useTranslation();
     const named = model ? t('Written by AI ({{model}})', { model }) : t('Written by AI');
     return (
-        <span className="relative me-1 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400" title={model ? named : undefined} data-ai-written="">
+        <span className="relative whitespace-nowrap" title={model ? named : undefined} data-ai-written="">
             <span aria-hidden="true">{t('Written by AI')}</span>
             <span className="sr-only">{named}</span>
         </span>
@@ -262,8 +271,8 @@ export function reportedLine(t: (s: string) => string, target: Pick<ItemReportTa
     return t("It won't count for or against you, and it won't be asked again. You can undo this.");
 }
 
-function ReportItemDialog({ itemRef, surface, hideKey, onClose, onReported }: {
-    itemRef: string; surface: ReportSurface; hideKey?: boolean; onClose: () => void; onReported: (r: ItemReport) => void;
+function ReportItemDialog({ itemRef, surface, writer, hideKey, onClose, onReported }: {
+    itemRef: string; surface: ReportSurface; writer: WrittenBy | null; hideKey?: boolean; onClose: () => void; onReported: (r: ItemReport) => void;
 }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -326,6 +335,12 @@ function ReportItemDialog({ itemRef, surface, hideKey, onClose, onReported }: {
         </>}>
             <div className="space-y-4">
                 {target?.item && <ItemQuote item={target.item} kind={target.kind} hideKey={hideKey} />}
+                {/* Who wrote it: said here, where a learner doubting the item looks. */}
+                {writer && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {writer.model ? t('Written by AI ({{model}})', { model: writer.model }) : t('Written by AI')}
+                    </p>
+                )}
                 <fieldset>
                     <legend className="mb-2 text-sm font-medium text-slate-900 dark:text-white">{t("What's wrong with it?")}</legend>
                     <div className="space-y-1">

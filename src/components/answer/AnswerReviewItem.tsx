@@ -75,9 +75,9 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                             : <Mark className="w-4 h-4" aria-label={kind === 'correct' ? t("Correct") : t("Wrong")} />}
                     </div>
                     <div className="flex-1 min-w-0">
-                        {/* The flag floats in the corner, so only the first
-                            line makes room for it and its "Written by AI" mark;
-                            as a column beside the stem it narrowed every line. */}
+                        {/* The flag floats in the row's corner, so only the first
+                            line makes room for it; as a column beside the stem
+                            it narrowed every line. */}
                         <div className="flow-root">
                             {report && <div className={`${FLAG_FLOAT} -me-1.5`}>{report}</div>}
                             <div>

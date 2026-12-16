@@ -135,7 +135,7 @@ const stubs = {
     'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
     'ReportItem': `import { createElement, Fragment } from 'react';
         export default function ReportItem() { return null; } export const reportedLine = () => "";
-        export const FLAG_FLOAT = ""; export const FLAG_FLOAT_SM = ""; export const FLAG_FLOAT_XS = "";
+        export const FLAG_FLOAT = ""; export const FLAG_FLOAT_SM = ""; export const FLAG_FLOAT_XS = ""; export const FLAG_IN_ROW = "";
         export function ReportScope({ children }) { return createElement(Fragment, null, children); }
         export function ReportLink() { return null; }`,
     'itemReportStore': `const state = { byRef: {}, load() { return Promise.resolve(); }, setReport() { } };

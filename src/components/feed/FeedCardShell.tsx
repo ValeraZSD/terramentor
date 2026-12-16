@@ -50,7 +50,7 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
             <div className="p-4 sm:p-6">
                 {(projectName || nodeTitle || badge) && (
                     // The title keeps at least 12rem: a badge with a card's read
-                    // aloud, flag and "Written by AI" mark is two thirds of a
+                    // aloud, flag and chips can be most of a
                     // phone's card, and beside it the title was cut to a word a
                     // line. Too wide, the badge takes a row of its own; the rows
                     // stack in reverse (cross-end is then the top) so it sits
