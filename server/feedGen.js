@@ -20,7 +20,7 @@ import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
-import { awaitTopicPhotos, photosForPart, placePhotoMarkers } from './topicPhotos.js';
+import { awaitTopicPhotos, photoPartsTodo, photosForPart, placePhotoMarkers, spreadPhotos } from './topicPhotos.js';
 import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES, withdrawUnseenLessonCards } from './lessonCards.js';
 import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
@@ -1361,6 +1361,68 @@ function scopeOf(nodeId) {
 ${row.description ?? ''}` : null;
 }
 
+/**
+ * Before a part of a topic learned by sight is written, give each of its
+ * photos the part that shows it (plan meta `photoParts.map`, photo uuid →
+ * part), so the writer of each part is offered its own (topicPhotos.js
+ * `photosForPart`). Offered every photo, part 1 placed them all and the
+ * parts after it had none.
+ *
+ * One call reads the parts' focus and what each photo shows, made when the
+ * first part is written; a photo found after that is placed when the next
+ * part is, among the parts still to be written (`photoPartsTodo`). With one
+ * part left, or a lesson of one part, no call is needed. An answer that
+ * places no photo, twice, spreads them over those parts in their order
+ * (`spread`), never all on one. Kept on the plan: a part written again keeps
+ * its photos, and a new plan places them anew.
+ */
+async function givePhotosParts(f, missing, photos, signal) {
+    const n = missing.parts.length;
+    if (!Array.isArray(photos) || !photos.length || n < 2 || !missing.plan?.id) return;
+    const { pinned, todo, open, shownIn } = photoPartsTodo(f.nodeId, photos, missing.i, n);
+    if (!todo.length && !Object.keys(pinned).length) return;
+    let placed = null;
+    let spread = false;
+    const answered = {};
+    if (todo.length && open.length === 1) placed = Object.fromEntries(todo.map(p => [p.uuid, open[0]]));
+    else if (todo.length) {
+        const { system, user } = AI_PROMPTS.feed_photo_parts(f.title, missing.parts, todo, { open, shownIn });
+        for (let attempt = 0; attempt < 2 && !placed; attempt++) {
+            let resp;
+            try {
+                resp = await generateResponse(user, system, [], { temperature: 0.2, signal, operation: 'authoring', answered, callId: 'feed.photo_parts' });
+            } catch (err) {
+                // A final refusal is no answer about the photos: it ends the burst, unrecorded.
+                if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
+                break;
+            }
+            const got = parseObjectResponse(resp)?.parts;
+            const nums = Array.isArray(got) ? got.map(Number) : [];
+            if (nums.length === todo.length && nums.every(p => open.includes(p))) placed = Object.fromEntries(todo.map((p, k) => [p.uuid, nums[k]]));
+        }
+        if (!placed) {
+            placed = spreadPhotos(todo, open);
+            spread = true;
+            console.warn(`[FeedGen] Photos of "${f.title}" not placed by part (no usable answer); spread over parts ${open.join(', ')} in order`);
+        }
+    }
+    // Merged into the plan as it is now: a photo placed meanwhile keeps its
+    // part, and a plan replaced meanwhile is not written to.
+    db.transaction(() => {
+        const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ? AND kind = 'plan'`).get(missing.plan.id);
+        if (!row) return;
+        const meta = parseJsonText(row.meta) || {};
+        const was = meta.photoParts && typeof meta.photoParts === 'object' ? meta.photoParts : {};
+        meta.photoParts = {
+            ...was,
+            map: { ...pinned, ...placed, ...(was.map || {}) },
+            ...(placed && !spread && answered.model ? aiProvenanceFields({ job: 'courses', answered }) : {}),
+            ...(spread ? { spread: true } : {}),
+        };
+        db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?').run(JSON.stringify(meta), missing.plan.id);
+    })();
+}
+
 async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     // A scope change while the step writes (outlineEdits.js) makes its output
     // stale: store nothing, the next step writes anew.
@@ -1681,9 +1743,11 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         const review = !!parseJsonText(missing.plan?.meta)?.headStart;
         // Photos for a topic learned by sight, numbered for the writer to place
         // (topicPhotos.js); waits a little while they are found. null
-        // otherwise.
-        // A photo another part already shows is not offered again.
-        const { offer: photos, shown: photosShown } = photosForPart(f.nodeId, await awaitTopicPhotos(f.nodeId, { signal }), missing.i);
+        // otherwise. The part is offered the ones its plan gives it
+        // (`givePhotosParts`), never one another part already shows.
+        const found = await awaitTopicPhotos(f.nodeId, { signal });
+        await givePhotosParts(f, missing, found, signal);
+        const { offer: photos, shown: photosShown } = photosForPart(f.nodeId, found, missing.i);
 
         // Write, check, rewrite, carrying the reason into each rewrite: an
         // identical prompt at temperature 0.6 mostly reproduces the draft and

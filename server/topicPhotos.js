@@ -49,6 +49,7 @@ import { getProjectLanguage } from './language.js';
 import { WORK_LEAF } from './today.js';
 import { syncPhotoCards } from './photoCards.js';
 import { statementCache } from './statements.js';
+import { parseJsonText } from './jsonRepair.js';
 
 // Every statement compiled once: some run per topic, per photo and per lesson.
 const stmt = statementCache();
@@ -986,21 +987,94 @@ export function placedPhotoIds(text) {
 }
 
 /**
- * The photos a lesson part may place: the topic's photos (`lessonPhotos`)
- * less the ones another part of the topic already shows, as
- * `{ offer, shown }` (`shown`: how many were left out). Offered the whole
- * list, each part of a three-part lesson placed the same two photos. The
- * part's own earlier version does not count, so a part written again keeps
- * its photos; a part reported wrong is shown nowhere and does not count
- * either. `offer` is null for a topic not learned by sight.
+ * A topic's lesson parts as written so far: `[{ part, content, reported,
+ * again }]`, from the stream's rows (part i at seq i * 2 - 1) and the saved
+ * ones (server/savedLessons.js), so a finished topic counts too. `reported`:
+ * the learner reported it wrong, so it is shown nowhere and its markers
+ * place nothing. `again`: a new version of it is asked for.
+ */
+function lessonPartRows(nodeId) {
+    return stmt(`SELECT (seq + 1) / 2 AS part, content,
+            CASE WHEN json_valid(result) THEN COALESCE(json_extract(result, '$.reported'), 0) ELSE 0 END AS reported,
+            CASE WHEN json_valid(meta) AND json_extract(meta, '$.newVersionAsked') IS NOT NULL THEN 1 ELSE 0 END AS again
+        FROM feed_items WHERE node_id = ? AND kind = 'lesson'
+        UNION ALL SELECT part_index AS part, content, reported, 0 AS again
+        FROM lessons WHERE node_id = ? AND superseded_at IS NULL`).all(nodeId, nodeId);
+}
+
+/**
+ * Which part of the lesson shows each photo, as the topic's plan records it
+ * (`photoParts.map`, photo uuid → part number; feedGen.js `givePhotosParts`),
+ * or null when it records none (a lesson of one part, a plan written before).
+ */
+export function photoPartsOf(nodeId) {
+    const meta = parseJsonText(stmt(`SELECT meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId)?.meta);
+    const map = meta?.photoParts?.map;
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : null;
+}
+
+/**
+ * What the plan has yet to decide before part `partIndex` of `partCount` is
+ * written: `{ pinned, todo, open, shownIn }`.
+ * - `pinned`: a photo another part already places that the plan gives no
+ *   part (a part written before plans gave any), to that part, so the plan
+ *   agrees with the page.
+ * - `todo`: the photos (`lessonPhotos`) no part has.
+ * - `open`: the parts `todo` may go to: this one, any not written yet, and
+ *   any whose new version is asked for. A written part is not given a photo
+ *   its text never mentions.
+ * - `shownIn`: by part, the subjects of the photos each written part places.
+ */
+export function photoPartsTodo(nodeId, photos, partIndex, partCount) {
+    const map = photoPartsOf(nodeId) || {};
+    const pinned = {};
+    const given = (u) => Object.hasOwn(map, u) || Object.hasOwn(pinned, u);
+    const subject = new Map(photos.map(p => [p.uuid, p.subject]));
+    const rows = lessonPartRows(nodeId);
+    const shownIn = {};
+    for (const r of rows) {
+        if (r.reported || r.part === partIndex || r.part < 1 || r.part > partCount) continue;
+        for (const u of placedPhotoIds(r.content)) {
+            if (!subject.has(u)) continue;
+            if (!given(u)) pinned[u] = r.part;
+            const list = (shownIn[r.part] ??= []);
+            if (!list.includes(subject.get(u))) list.push(subject.get(u));
+        }
+    }
+    const todo = photos.filter(p => !given(p.uuid));
+    // A part's saved row never carries the new-version mark its stream row does.
+    const again = new Set(rows.filter(r => r.again).map(r => r.part));
+    const written = new Set(rows.map(r => r.part));
+    const open = [];
+    for (let i = 1; i <= partCount; i++) if (i === partIndex || !written.has(i) || again.has(i)) open.push(i);
+    return { pinned, todo, open, shownIn };
+}
+
+/**
+ * `photos` given to the `open` parts in their order, as evenly as they go
+ * (uuid → part): what the plan records when no answer placed them, so the
+ * first part never takes them all.
+ */
+export function spreadPhotos(photos, open) {
+    return Object.fromEntries(photos.map((p, k) => [p.uuid, open[Math.floor(k * open.length / photos.length)]]));
+}
+
+/**
+ * The photos a lesson part may place, as `{ offer, shown }` (`shown`: how
+ * many were left out): the topic's photos (`lessonPhotos`) the plan gives
+ * this part (`photoPartsOf`), less any another part already shows. Offered
+ * every photo, part 1 of a three-part lesson placed them all and parts 2
+ * and 3 had none. The part's own earlier version does not count, so a part
+ * written again keeps its photos; a part reported wrong is shown nowhere and
+ * does not count either. With no plan record (one part), every photo no
+ * other part shows. `offer` is null for a topic not learned by sight.
  */
 export function photosForPart(nodeId, photos, partIndex) {
     if (!Array.isArray(photos)) return { offer: null, shown: 0 };
-    const elsewhere = new Set(stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq <> ?
-            AND CASE WHEN json_valid(result) THEN COALESCE(json_extract(result, '$.reported'), 0) ELSE 0 END = 0
-        UNION ALL SELECT content FROM lessons WHERE node_id = ? AND part_index <> ? AND superseded_at IS NULL AND reported = 0`)
-        .all(nodeId, partIndex * 2 - 1, nodeId, partIndex).flatMap(r => placedPhotoIds(r.content)));
-    const offer = photos.filter(p => !elsewhere.has(p.uuid));
+    const elsewhere = new Set(lessonPartRows(nodeId).filter(r => r.part !== partIndex && !r.reported).flatMap(r => placedPhotoIds(r.content)));
+    const map = photoPartsOf(nodeId);
+    const ours = (u) => !map || !Object.hasOwn(map, u) || map[u] === partIndex;
+    const offer = photos.filter(p => !elsewhere.has(p.uuid) && ours(p.uuid));
     return { offer, shown: photos.length - offer.length };
 }
 
@@ -1008,21 +1082,23 @@ export function photosForPart(nodeId, photos, partIndex) {
  * A lesson card's photos: the ones its text places (`photos`, drawn where
  * their markers stand) and, on one part of the topic, the ones no part
  * places (`photoStrip`, drawn after the text): on the first part while no
- * part places any, else on the last. A topic with no photos adds nothing.
+ * part places any, else on the last. A photo the plan gives a part not yet
+ * written waits for that part while the topic is taught: in the strip it
+ * would be shown twice, there and then in its part. A topic with no photos
+ * adds nothing.
  */
 export function lessonPhotoFields(nodeId, content, { partIndex = 1, partCount = 1 } = {}) {
     const rows = rowsOf(nodeId).filter(r => r.status === 'found' && r.hash);
     if (!rows.length) return {};
     const views = new Map(rows.map(r => [r.uuid, photoView(r)]));
     const here = [...new Set(placedPhotoIds(content))].filter(u => views.has(u));
-    // The stream's parts and the saved ones (server/savedLessons.js): a
-    // finished topic is shown from the saved parts.
-    // A part reported wrong is shown nowhere, so its markers place nothing.
-    const placedAnywhere = new Set(stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson'
-            AND CASE WHEN json_valid(result) THEN COALESCE(json_extract(result, '$.reported'), 0) ELSE 0 END = 0
-        UNION ALL SELECT content FROM lessons WHERE node_id = ? AND superseded_at IS NULL AND reported = 0`)
-        .all(nodeId, nodeId).flatMap(r => placedPhotoIds(r.content)));
-    const unplaced = rows.filter(r => !placedAnywhere.has(r.uuid)).map(r => views.get(r.uuid));
+    const parts = lessonPartRows(nodeId);
+    const placedAnywhere = new Set(parts.filter(r => !r.reported).flatMap(r => placedPhotoIds(r.content)));
+    const map = photoPartsOf(nodeId);
+    const written = new Set(parts.map(r => r.part));
+    const taught = !!map && !['completed', 'skipped'].includes(stmt('SELECT status FROM live_nodes nodes WHERE id = ?').get(nodeId)?.status);
+    const waits = (u) => taught && Object.hasOwn(map, u) && !written.has(map[u]);
+    const unplaced = rows.filter(r => !placedAnywhere.has(r.uuid) && !waits(r.uuid)).map(r => views.get(r.uuid));
     const stripHere = placedAnywhere.size === 0 ? partIndex === 1 : partIndex === partCount;
     return {
         ...(here.length ? { photos: here.map(u => views.get(u)) } : {}),

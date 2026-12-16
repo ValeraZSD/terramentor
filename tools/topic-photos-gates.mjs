@@ -54,7 +54,12 @@
 //  24. a course longer than one plan call is asked about in slices to its
 //      last topic, and an example one slice listed is not listed again;
 //  25. a run where no search reached the archive ends failed and is offered
-//      again; pressed again, it searches what the first run planned.
+//      again; pressed again, it searches what the first run planned;
+//  26. a lesson of several parts shows each photo in the part that teaches
+//      what it shows, placed once before part 1 is written (part 1 does not
+//      take them all; a photo found later goes to a part still to write; an
+//      unusable answer spreads them in order); a part written again keeps
+//      its photos, and a part's card shows none a later part waits for.
 // Along the way: a model the catalogue only LISTS as seeing images is never
 // sent a photo by an unattended run; a busy run's task reads failed; a kept
 // or imported photo's file carries the course's words as its description.
@@ -101,7 +106,9 @@ const kindOf = (system) => system.includes('You decide what shape a new course t
             : system.includes('You pick photos for a lesson') ? 'photo_choice'
                 : system.includes('curriculum designer') ? 'outline'
                     : system.includes('writing ONE segment') ? 'lesson'
-                        : 'other';
+                        // Which part of a lesson shows each photo (section 26).
+                        : /"parts"/.test(system) && /photo/i.test(system) && !/question/i.test(system) ? 'photo_parts'
+                            : 'other';
 const LESSON = `An imperial hall is read from its roof first. The Hall of Supreme Harmony carries a double-eaved hip roof, the highest rank a building could hold, with yellow glazed tiles that only the emperor's buildings used.
 
 [[photo:1]]
@@ -114,6 +121,12 @@ Look at the two eaves stacked one above the other and the gentle upward sweep at
 
 Compare that with a temple hall, whose roof is lower and plainer and which sits on a far smaller platform than the palace hall does.`;
 let calls = [];
+/** Section 26: the lesson writer's answer as a function of its system prompt,
+ *  and the answer to "which part shows each photo" (null: by what each shows). */
+let lessonReply = null;
+let partsReply = null;
+/** The photos a "which part" call lists, as the stub reads them. */
+const listedPhotos = (user) => (String(user).split(/^PHOTOS\b.*$/m)[1] || '').split('\n').filter(l => /^\d+\. /.test(l));
 /** When set, the stub's whole answer to a photo plan (section 19), or a
  *  function of the plan's user prompt that returns it (section 24). */
 let planReply = null;
@@ -174,7 +187,12 @@ const stub = createServer((req, res) => {
             ] });
         } else if (kind === 'outline') {
             content = JSON.stringify({ parts: [{ title: 'Reading a hall by its roof', focus: 'The roof tells the rank.' }] });
-        } else if (kind === 'lesson') content = LESSON;
+        } else if (kind === 'lesson') content = lessonReply ? lessonReply(system) : LESSON;
+        else if (kind === 'photo_parts' && partsReply != null) content = partsReply;
+        else if (kind === 'photo_parts') {
+            // By what each photo shows, as a model reading the parts' focus would.
+            content = JSON.stringify({ parts: listedPhotos(user).map(l => (/hall/i.test(l) ? 1 : /tower|pagoda/i.test(l) ? 2 : 3)) });
+        }
         if (content == null) {
             res.writeHead(400, { 'content-type': 'application/json' });
             return res.end('{"error":{"message":"stub: not part of this gate"}}');
@@ -576,10 +594,10 @@ if (hallsTopic && photos?.photosForPart && hallRows[1]?.uuid) {
 }
 ok('a topic not learned by sight stays null',photos?.photosForPart?.(hallsTopic?.id ?? -1, null, 2)?.offer === null);
 const allShown = lessonPhotoBlock([], { shown: 2 });
-ok('when every photo is already shown, the writer places none and is not told the topic has no pictures',
-    allShown.includes('earlier') && !allShown.includes('NO PICTURES') && !allShown.includes('[[photo:1]]'), allShown);
+ok('when every photo is shown with another part, the writer places none and is not told the topic has no pictures',
+    allShown.includes('other parts') && !allShown.includes('NO PICTURES') && !allShown.includes('[[photo:1]]'), allShown);
 const partShown = lessonPhotoBlock([{ subject: 'Bulguksa' }], { shown: 1 });
-ok('...and with some left, it hears that the others were already shown', partShown.includes('[[photo:1]] Bulguksa') && /already/.test(partShown), partShown);
+ok('...and with some left, it hears that the others are shown with another part', partShown.includes('[[photo:1]] Bulguksa') && /another part/.test(partShown), partShown);
 const feed = hallsTopic ? await (await fetch(`${base}/api/feed?nodeId=${hallsTopic.id}`)).json().catch(() => ({})) : {};
 const card = (feed.items || []).find(c => c.kind === 'lesson' && c.nodeId === hallsTopic?.id);
 ok('the lesson card carries the photo it places, with its credit', card?.photos?.length === 1 && card.photos[0].uuid === hall.uuid
@@ -1186,6 +1204,115 @@ ok('...and only the topics it never planned are asked about', plans25.length ===
     && !/Offline topic 1$/m.test(plans25[0].user) && /Offline topic 2$/m.test(plans25[0].user), JSON.stringify(plans25.map(c => c.user.slice(-80))));
 planReply = null;
 choiceReply = undefined;
+
+// ---- 26. the plan gives each part its own photos ---------------------------------
+section('26. a lesson of several parts: each part shows the photos the plan gives it');
+// Each part used to be offered every photo no other part had placed yet, so
+// part 1 of a three-part lesson placed them all and parts 2 and 3 showed
+// none. The writer here places every photo it is offered, so what a part
+// shows is what it was offered.
+const { backOffLessonsForTest } = await import(`${B}feedGen.js`);
+backOffLessonsForTest(10 * 60_000); // no background burst writes these topics meanwhile
+const PLAIN_LESSON = LESSON.replace(/\n\n(?:\[\[photo:\d+\]\]|!\[[^\n]*)(?=\n\n)/g, '');
+lessonReply = (system) => [PLAIN_LESSON, ...[...system.matchAll(/^\[\[photo:(\d+)\]\] /gm)].map(m => `[[photo:${m[1]}]]`)].join('\n\n');
+const SPREAD_PARTS = [
+    { title: 'Palace halls', focus: 'How a palace hall shows its rank in its roof and terrace.' },
+    { title: 'Temple towers', focus: 'How a temple tower rises in tiers.' },
+    { title: 'Garden gates', focus: 'How a garden gate frames the view behind it.' },
+];
+const spreadCourse = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run('Reading Chinese buildings').lastInsertRowid);
+const insSpread = db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, answer, status, hash, width, height, author, licence)
+    VALUES (?, ?, ?, ?, ?, ?, 'found', ?, 1600, 1000, 'Ann Lee', 'CC BY-SA 4.0')`);
+const addSpreadPhoto = (nodeId, position, [subject, shows]) => insSpread.run(nodeId, position, subject, subject, shows, subject, `${nodeId}-${position}`.padStart(64, '0'));
+/** A topic outlined in three parts, no question or paper between them, with these photos in this order. */
+const spreadTopic = (title, examples) => {
+    const id = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, description, position) VALUES (?, NULL, ?, ?, 1)')
+        .run(spreadCourse, title, 'Palace halls, temple towers and garden gates, told apart by their look.').lastInsertRowid);
+    db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'plan', 0, ?, ?, 'internal')`)
+        .run(id, JSON.stringify({ parts: SPREAD_PARTS }), JSON.stringify({ skippedQ: [1, 2, 3], skippedPractice: true }));
+    examples.forEach((e, i) => addSpreadPhoto(id, i, e));
+    return id;
+};
+/** What each written part places, by the photos' subjects: `{ 1: [...], 2: [...] }`. */
+const shownByPart = (nodeId) => {
+    const name = new Map(photoRows(nodeId).map(r => [r.uuid, r.subject]));
+    const out = {};
+    for (const r of db.prepare(`SELECT seq, content FROM feed_items WHERE node_id = ? AND kind = 'lesson' ORDER BY seq`).all(nodeId)) {
+        out[(r.seq + 1) / 2] = (photos?.placedPhotoIds(r.content) || []).map(u => name.get(u) || u);
+    }
+    return out;
+};
+const planMetaOf = (nodeId) => JSON.parse(db.prepare(`SELECT meta FROM feed_items WHERE node_id = ? AND kind = 'plan'`).get(nodeId)?.meta || '{}');
+/** Write the topic's parts named (`lesson 2`...), and no other step; the "which part" calls made. */
+async function writeParts(nodeId, labels) {
+    calls = [];
+    const ac = new AbortController();
+    try {
+        await generateForNode(nodeId, { signal: ac.signal, onStep: (l) => { if (!labels.includes(l)) ac.abort(); } });
+    } catch { /* the abort, by design */ }
+    return calls.filter(c => c.kind === 'photo_parts');
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Listed tower first: a photo goes where its subject is taught, not by its place in the list.
+const sights = spreadTopic('Chinese buildings by their look', [
+    ['Tower of Buddhist Incense', 'The tower rising in tiers above the hill.'],
+    ['Hall of Supreme Harmony', 'The double-eaved roof over the marble terrace.'],
+    ['Moon gate in a Suzhou garden', 'The round opening framing the garden behind it.'],
+]);
+const asked1 = await writeParts(sights, ['lesson 1']);
+const after1 = shownByPart(sights);
+ok('part 1 shows the photo of its own focus, not every photo', same(after1, { 1: ['Hall of Supreme Harmony'] }), JSON.stringify(after1));
+const map1 = planMetaOf(sights).photoParts;
+ok('...placed by one call before part 1, for all three photos, the plan naming the model that placed them', asked1.length === 1
+    && listedPhotos(asked1[0].user).length === 3 && Object.keys(map1?.map || {}).length === 3 && /stub-model/.test(map1?.model || ''),
+    JSON.stringify({ asked: asked1.length, map1 }));
+// A photo found after part 1 was written, of what part 3 teaches.
+addSpreadPhoto(sights, 3, ['Lattice window in a garden wall', 'The patterned window framing the plants behind it.']);
+const asked2 = await writeParts(sights, ['lesson 2', 'lesson 3']);
+const after3 = shownByPart(sights);
+ok('parts 2 and 3 each show their own; a photo found after part 1 goes to the part still to write that teaches it',
+    same(after3, { 1: ['Hall of Supreme Harmony'], 2: ['Tower of Buddhist Incense'], 3: ['Moon gate in a Suzhou garden', 'Lattice window in a garden wall'] }),
+    JSON.stringify(after3));
+ok('...placed by one more call, for that photo alone', asked2.length === 1 && listedPhotos(asked2[0].user).length === 1,
+    JSON.stringify(asked2.map(c => listedPhotos(c.user))));
+// Part 2 asked for again (a new version): it keeps its photo, and nothing is asked again.
+const row2 = db.prepare(`SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 3`).get(sights);
+if (row2) db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(row2.meta || '{}'), newVersionAsked: new Date().toISOString() }), row2.id);
+const asked3 = await writeParts(sights, ['lesson 2']);
+const rewritten = shownByPart(sights);
+const newRow2 = db.prepare(`SELECT id FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 3`).get(sights);
+ok('part 2 written again keeps its own photo', !!row2 && newRow2?.id !== row2.id && same(rewritten[2], ['Tower of Buddhist Incense']) && asked3.length === 0,
+    JSON.stringify({ rewritten, asked: asked3.length, same: newRow2?.id === row2?.id }));
+
+// No photo of the hall: part 1 shows none, and its card does not show the
+// photos parts 2 and 3 wait for.
+const later = spreadTopic('Towers and gates', [
+    ['Pagoda of Six Harmonies', 'The tiers of eaves, one per storey.'],
+    ['Moon gate in a Shanghai garden', 'The round opening framing the garden behind it.'],
+]);
+await writeParts(later, ['lesson 1']);
+const later1 = shownByPart(later);
+const laterCard = photos?.lessonPhotoFields(later, db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 1`).get(later)?.content || '',
+    { partIndex: 1, partCount: 3 }) || {};
+ok('a part whose focus no photo shows places none, and its card shows none of the photos later parts wait for',
+    same(later1, { 1: [] }) && !laterCard.photos && !laterCard.photoStrip, JSON.stringify({ later1, laterCard }));
+
+// An answer the app cannot use, twice: the photos are spread over the parts in their order.
+partsReply = 'Part 1 suits them all.';
+const unusable = spreadTopic('Buildings, unplaced', [
+    ['Bell tower of Xi\'an', 'The tiers of roofs on the brick base.'],
+    ['Hall of Prayer for Good Harvests', 'The round triple roof.'],
+    ['Garden gate in Beijing', 'The frame of the view behind it.'],
+]);
+const asked4 = await writeParts(unusable, ['lesson 1']);
+const unusable1 = shownByPart(unusable);
+ok('an answer that places no photo, asked twice, spreads them over the parts in order: part 1 does not take them all',
+    asked4.length === 2 && same(unusable1, { 1: ['Bell tower of Xi\'an'] }) && planMetaOf(unusable).photoParts?.spread === true,
+    JSON.stringify({ asked: asked4.length, unusable1, meta: planMetaOf(unusable).photoParts }));
+partsReply = null;
+lessonReply = null;
+backOffLessonsForTest(0);
 
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));

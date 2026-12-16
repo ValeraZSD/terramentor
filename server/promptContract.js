@@ -107,6 +107,8 @@ export const CONTRACT = Object.freeze({
         open: { passages: NOT_PLANNED, completed: NOT_PLANNED },
     }),
     'feed.bank_map': row('UTILITY', 'feedGen.js', 8192),
+    // Which part of a lesson shows each photo of a topic learned by sight.
+    'feed.photo_parts': row('UTILITY', 'feedGen.js givePhotosParts', 8192),
     'feed.lesson': row('TEACH', 'feedGen.js', 32768, { context: 12000, verifiedBy: 'verify.lesson' }),
     'feed.question': row('WRITE-TEST', 'feedGen.js', 16384, { context: 5000, verifiedBy: 'verify.question' }),
     'feed.explain_back': row('GRADE', 'lessonPrompts.js', 16384, { pieces: { lessons: true, drills: true } }),
