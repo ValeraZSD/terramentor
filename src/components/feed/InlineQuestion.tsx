@@ -17,7 +17,7 @@ import { X } from 'lucide-react';
 import { verdictKind, VERDICT_LOOK } from '../answer/verdict';
 import { useTranslation } from 'react-i18next';
 import UncheckedKeyNote, { isUnchecked } from '../UncheckedKeyNote';
-import { FLAG_FLOAT, ReportLink, ReportScope } from '../ui/ReportItem';
+import { FLAG_IN_ROW, ReportLink } from '../ui/ReportItem';
 import { UncheckedNote } from '../ConnectionLine';
 import { useServerDown } from '../../hooks/useServerDown';
 import { isSlowCheck, isUnreached } from '../../utils/serverReach';
@@ -58,7 +58,9 @@ interface Props {
     /** Where the stem is read, and how a repaired spec is written back. */
     surface?: string;
     onRepaired?: (originalCode: string, repairedCode: string) => void;
-    /** The "This is wrong" flag, drawn at the stem's top-right (`ui/ReportItem`). */
+    /** The "This is wrong" flag, at the end of the row over the stem
+     *  (`ui/ReportItem`). Left out when the caller's own label line holds
+     *  it. The caller wraps a `ReportScope` round the flag and this question. */
     report?: ReactNode;
     /** A label over the stem ("Check your understanding"): the flag shares
      *  its row, and the stem below takes the full width. */
@@ -214,17 +216,19 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const Mark = look?.icon ?? X;
 
     return (
-        // One item: the flag at the stem and the line under a wrong verdict
-        // open the same dialog.
-        <ReportScope>
-            {/* The flag never stands beside the stem: with its "Written by
-                AI" mark it is a third of a phone's width, and a column beside
-                it squeezed the whole question. It shares the label's row, or
-                floats in the stem's corner so only the first line makes room. */}
-            {heading && (
+        // One item: the flag and the line under a wrong verdict open the same
+        // dialog, through the `ReportScope` the caller wraps round both (the
+        // flag may sit in the caller's own label line).
+        <>
+            {/* The flag never stands beside or inside the stem: a column
+                beside it squeezed the whole question, and floated into its
+                first line it read as part of the question. It shares the
+                label's row; with no label (a question further down a run)
+                it has that row to itself. */}
+            {(heading || report) && (
                 <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="min-w-0">{heading}</div>
-                    {report && <div className="-my-1.5 touch:-my-3 larger-ui:-my-3 -me-1 shrink-0">{report}</div>}
+                    {report && <div className={FLAG_IN_ROW}>{report}</div>}
                 </div>
             )}
             {/* Explain on selected text (`SelectionExplain`), before the
@@ -232,7 +236,6 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                 the selected words alone and never answers the question. */}
             <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result && !checking })} data-explainable="">
                 <div className="flow-root mb-3">
-                    {!heading && report && <div className={`${FLAG_FLOAT} -me-1`}>{report}</div>}
                     <div className="text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />
                     </div>
@@ -361,6 +364,6 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                     </div>
                 )}
             </div>
-        </ReportScope>
+        </>
     );
 }
