@@ -299,6 +299,17 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     check('...and not fetched again every round', [liedAgain.requests, F.fileState(d3.db, d3.stores).refused.length > 0], [0, true]);
     await F.fileRound(d3.db, d3.stores, w.net, { now: w.sim.now, recheck: true });
     check('...a recheck asks the master again', holds(d3, files.picture), true);
+    // A master holding an original over this computer's cap (a bundle takes
+    // larger ones): refused once, not asked for every round.
+    const d4 = new S.Copy(w.sim, 'desktop4', template);
+    d4.stores = { vault: new LocalDiskDriver(join(scratch, 'd4', 'blobs')), media: new LocalDiskDriver(join(scratch, 'd4', 'media')) };
+    await w.rows(d4);
+    const huge = { ...w.net, get: (r) => (r.store === 'vault' ? { size: F.FILE_CAPS.vault + 1, data: Buffer.alloc(16) } : w.net.get(r)) };
+    await F.fileRound(d4.db, d4.stores, huge, { now: w.sim.now });
+    const hugeAgain = await F.fileRound(d4.db, d4.stores, huge, { now: w.sim.now });
+    check('a file over this computer\'s cap from the master is refused once, not fetched every round',
+        [marks(d4).filter(m => m === 'refused:too_large').length, hugeAgain.requests, d4.stores.vault.partSize(files.original.hash)], [2, 0, 0]);
+    d4.db.close();
     d3.db.close();
     w.close();
 }
@@ -326,6 +337,19 @@ console.log('--- on this computer only ---');
     writeFileSync(damaged, files.photo.bytes);
     const r3 = await w.files(d1, { recheck: true });
     check('a file mended on this disk goes up on a recheck', [r3.sent, marks(d1), holds(w.master, files.photo)], [1, ['both', 'both', 'both'], true]);
+    // Mended while the master does not name it yet: no longer kept here.
+    const later = jpeg(50);
+    const laterHash = d1.stores.media.put(later).hash;
+    d1.stamp(() => d1.run("INSERT INTO media_files (uuid, project_id, hash, filename, mime, kind, created_at) VALUES (?, ?, ?, 'l.jpg', 'image/jpeg', 'image', ?)",
+        w.sim.rng.uuid(), d1.one('SELECT id FROM projects').id, laterHash, d1.iso()));
+    const laterPath = join(d1.stores.media.root, laterHash.slice(0, 2), laterHash);
+    writeFileSync(laterPath, jpeg(50));
+    await w.files(d1);
+    writeFileSync(laterPath, later);
+    await w.files(d1, { recheck: true });
+    await w.rows(d1);
+    const r4 = await w.files(d1);
+    check('a file mended before its row reached the master goes up in an ordinary round', [r4.sent, holds(w.master, { store: 'media', hash: laterHash, bytes: later })], [1, true]);
     const tooBig = F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash.replace(/^./, 'f'), size: F.FILE_CAPS.media + 1 }] }));
     check('a file over the store\'s cap is refused at the ask', tooBig.answers, [{ refused: 'too_large' }]);
     w.close();
@@ -514,13 +538,14 @@ async function sizeRun(copy, dir, vault) {
     const up = await F.fileRound(desk, deskStores, net, { now });
     const upMs = performance.now() - t, upPeak = peakNow();
     const onMaster = F.fileState(master, masterStores);
-    check('every file the rows name and this computer holds goes up', [up.sent, up.local, up.waiting], [named.here, 0, 0]);
+    // A named file missing from the library's own folder waits on both sides.
+    check('every file the rows name and this computer holds goes up', [up.sent, up.local, up.waiting], [named.here, 0, named.waiting]);
     check('...and the master holds every one its rows name', onMaster.waiting, named.waiting);
     now += 1000;
     t = performance.now();
     const again = await F.fileRound(desk, deskStores, net, { now });
     const againMs = performance.now() - t;
-    check('a second round asks nothing', again.requests, 0);
+    check('a second round asks only for the files on neither side', again.requests, named.waiting);
     console.log(`  rows: ${rows.sent} lines in ${(rowsMs / 1000).toFixed(1)} s. Files: ${named.named} named, ${named.here} here, ${named.waiting} named and not on this computer.`
         + `\n  up to an empty master: ${up.sent} files, ${mb(up.bytesUp)}, in ${(upMs / 1000).toFixed(1)} s over ${up.requests} requests`
         + ` (${kinds.files} asks, ${kinds.put} parts). A second round: ${again.requests} requests, ${(againMs / 1000).toFixed(2)} s.`

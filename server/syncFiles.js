@@ -328,7 +328,12 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
             else if (LOCAL_REASONS.includes(a.refused) || HELD_FILE_REASONS.includes(a.refused)) {
                 mark(db, f, 'local', a.refused, at);
                 tally.local++;
-            } else tally.waiting++;
+            } else {
+                // Not named there yet, or no answer: sent once it is, whatever
+                // an older mark said about these bytes.
+                cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(f.store, f.hash);
+                tally.waiting++;
+            }
         }
     }
     for (const f of down) await fetchFile(db, stores[f.store], f, master, base, tally, at, fault);
@@ -372,6 +377,14 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         // A part here longer than the file (the master refuses the offset) can
         // only be wrong: the next round starts the file again.
         if (offset > 0 && (res?.refused === 'bad_value' || (sizeOk(size) && offset > size))) store.dropPart(f.hash);
+        // Larger than this computer takes (a bundle brings originals up to
+        // twice the cap): refused until a recheck, not asked for every round.
+        if (sizeOk(size) && size > FILE_CAPS[f.store]) {
+            store.dropPart(f.hash);
+            mark(db, f, 'refused', 'too_large', at);
+            tally.waiting++;
+            return;
+        }
         if (!res || res.missing || res.refused || !sizeOk(size) || size > FILE_CAPS[f.store] || !Buffer.isBuffer(res.data)
             || offset > size || (offset < size && !res.data.length) || tries > 2 * Math.ceil(size / FILE_PART_BYTES) + 2) {
             tally.waiting++;
