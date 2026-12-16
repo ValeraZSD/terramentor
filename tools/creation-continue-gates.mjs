@@ -516,18 +516,24 @@ async function stopHeld(projectId) {
     return { stopped, release };
 }
 const settleMs = (ms) => new Promise(res => setTimeout(res, ms));
-// Resolves once the app's server sees the socket of the next request to `path`
-// close. Node's own close handlers were attached first, so the route's
-// res 'close' has run by then.
-function serverSeesClose(path) {
-    return new Promise((resolve) => {
-        const onRequest = (req) => {
-            if (req.url !== path) return;
-            server.off('request', onRequest);
-            if (req.socket.destroyed) resolve(); else req.socket.once('close', resolve);
-        };
-        server.on('request', onRequest);
-    });
+// The app's server's view of the next request to `path`: `read` resolves once
+// its body is read and the route has run up to its first wait, `closed` once
+// its socket closes. Node's own close handlers were attached first, so the
+// route's res 'close' has run by then. Each gives up after 10 s with an Error.
+function serverSide(path) {
+    let read, closed;
+    const readP = new Promise((res) => { read = res; });
+    const closedP = new Promise((res) => { closed = res; });
+    const onRequest = (req) => {
+        if (req.url !== path) return;
+        server.off('request', onRequest);
+        const routed = () => setImmediate(() => setImmediate(read));
+        if (req.complete) routed(); else req.once('end', routed);
+        if (req.socket.destroyed) closed(); else req.socket.once('close', closed);
+    };
+    server.on('request', onRequest);
+    const within = (p, what) => Promise.race([p, settleMs(10_000).then(() => { server.off('request', onRequest); return new Error(`the server never ${what}`); })]);
+    return { read: () => within(readP, 'read the request'), closed: () => within(closedP, 'saw the client leave') };
 }
 
 a = await create('Waves and Light 10', { elements: [2] });
@@ -551,20 +557,22 @@ const before11 = outline(a.id);
 const creationCalls = () => Object.entries(calls).reduce((n, [st, v]) => (st === 'search_words' ? n : n + v), 0);
 const callsBefore = creationCalls();
 const giveUp = new AbortController();
-const left = serverSeesClose('/api/ai/continue-creation');
+const seen = serverSide('/api/ai/continue-creation');
 const waiting = continueRequest(a.id, giveUp.signal).catch(e => e);
-await settleMs(250);
+// The client leaves once the route is waiting for the stopped run, and that
+// run is released only once the server has seen it go.
+const reached = await seen.read();
 giveUp.abort();
-// The stopped run is released only once the server has seen the client go.
-await left;
+const gone = await seen.closed();
 held.release();
 await held.stopped;
 // A continuation that wrongly went on would show within this.
 await settleMs(400);
 ok('a continuation the client gave up on while it waited never starts',
-    (await waiting)?.name === 'AbortError' && sameRows(before11, outline(a.id)) && projectRow(a.id).ai_generating === 0
+    !(reached instanceof Error) && !(gone instanceof Error)
+    && (await waiting)?.name === 'AbortError' && sameRows(before11, outline(a.id)) && projectRow(a.id).ai_generating === 0
     && creationCalls() === callsBefore && !!notice(a.id),
-    JSON.stringify({ aborted: (await waiting)?.name, nodes: [before11.length, outline(a.id).length], generating: projectRow(a.id).ai_generating, calls: [callsBefore, creationCalls()], notice: !!notice(a.id) }));
+    JSON.stringify({ server: [reached?.message, gone?.message], aborted: (await waiting)?.name, nodes: [before11.length, outline(a.id).length], generating: projectRow(a.id).ai_generating, calls: [callsBefore, creationCalls()], notice: !!notice(a.id) }));
 onSearch = async () => { };
 
 // Resource hunting off: nothing is searched, the tree still advances.
