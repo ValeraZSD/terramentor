@@ -26,8 +26,8 @@
 //   POST /api/live/sessions/:id/window    { window } another, after the first was closed
 // A window session takes no pictures from a page, and every route of one
 // (its events, sound, help level, pause, resume, mute) answers only this
-// computer too, but End: ending only stops what the helper sends. Another
-// device is told one runs, not which window it watches or what was noted.
+// computer too, but End: ending only stops the session. Another device is
+// told one runs and whether it is paused, nothing of what happens in it.
 //
 // Nothing of a session is written to disk: the transcript and the teacher's
 // notes live in memory, and the server drops them when it ends (the page keeps
@@ -122,7 +122,11 @@ function onHelperEvent(from, e) {
         session?.end('helper-gone');
         return;
     }
-    if (!session) return;
+    if (!session) {
+        // The window closed as the helper answered a start's watch, before the session was made.
+        if (startingWindow && e.t === 'target' && e.state === 'gone') goneWhileStarting = true;
+        return;
+    }
     if (e.t === 'frame') {
         const jpeg = Buffer.from(e.jpeg, 'base64');
         const size = jpegSize(jpeg);
@@ -195,11 +199,23 @@ function tickLive() {
 /** @param {import('express').Response} res @param {number} status @param {string} reason @param {string} key */
 const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(key), reason });
 
-/** A window session as another device is told of it: that it runs, not the window or what the teacher noted on it. @param {any} req @param {ReturnType<LiveSession['state']>} s */
-const seenBy = (req, s) => (s.mode === 'window' && !isLocalRequest(req) ? { ...s, window: null, notes: [] } : s);
+/**
+ * A window session as another device is told of it: that it runs, and whether it is paused. Never the
+ * window, the teacher's notes, a password being typed, or what happens in it. Named fields only, so a
+ * field the session gains later is not told by default.
+ * @param {any} req @param {ReturnType<LiveSession['state']>} s
+ */
+const seenBy = (req, s) => (s.mode === 'window' && !isLocalRequest(req)
+    ? {
+        id: s.id, seq: s.seq, state: s.state, epoch: s.epoch, helpLevel: s.helpLevel, mode: s.mode,
+        why: '', liveMs: 0, link: false, help: { marks: 0, turns: 0 }, notes: [], window: null, muted: false, held: false,
+    }
+    : s);
 
 /** A window start waiting for the helper; another start meanwhile is refused, as with one running. */
 let startingWindow = false;
+/** The helper said the window closed while that start waited: the session starts paused for another. */
+let goneWhileStarting = false;
 
 app.get('/api/live', (req, res) => {
     const ready = Boolean(geminiKey());
@@ -253,10 +269,13 @@ app.post('/api/live/sessions', async (req, res) => {
         // Held until the session is made (nothing below waits after the watch), so a second start
         // cannot have the helper swap the window under this one.
         startingWindow = true;
+        goneWhileStarting = false;
         try {
             link = await useHelper();
             watching = await link.request('watch', { id: windowId, epoch: 0, labels, look }, WATCH_WAIT_MS);
         } catch {
+            // A watch answered after its wait would leave the helper watching for no session.
+            try { if (link?.alive()) link.send('unwatch'); } catch { }
             return refuse(res, 502, 'helper', k('The screen teacher could not watch that window. Try again in a moment.'));
         } finally {
             startingWindow = false;
@@ -287,6 +306,7 @@ app.post('/api/live/sessions', async (req, res) => {
         },
     });
     current = session;
+    if (link && goneWhileStarting) { goneWhileStarting = false; session.windowGone(); }
     // The checks run from the start, so the Labs switch turned off during a slow connect ends it too.
     if (!ticker) { ticker = setInterval(tickLive, TICK_MS); ticker.unref?.(); }
     const labsOff = () => refuse(res, 409, 'labs-off', k('Turn on the screen teacher in Settings, under AI & Models, first.'));
@@ -401,14 +421,20 @@ app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req
     const windowId = req.body?.window;
     if (!isWindowId(windowId)) return res.status(400).json({ ...apiError('expected a window from the list'), reason: 'bad-window' });
     let watching;
+    /** @type {HelperLink | null} */
+    let link = null;
     try {
-        const link = await useHelper();
+        link = await useHelper();
         watching = await link.request('watch', { id: windowId, epoch: session.state().epoch, ...stripLook }, WATCH_WAIT_MS);
     } catch {
         return refuse(res, 502, 'helper', k('The screen teacher could not watch that window. Try again in a moment.'));
     }
     if (!watching?.ok) return refuse(res, 409, 'window-gone', k('That window is no longer open. Pick it again from the list.'));
-    if (session.state().state === 'ended') return res.status(404).json(apiError('no such screen teacher session'));
+    if (session.state().state === 'ended') {
+        // Ended while the helper looked for the window: it stops again, unless a session started since has it.
+        if (!current && !startingWindow) { try { if (link.alive()) link.send('unwatch'); } catch { } }
+        return res.status(404).json(apiError('no such screen teacher session'));
+    }
     session.useWindow({ app: watching.app, title: watching.title, key: watching.key ?? null });
     res.json(session.state());
 });

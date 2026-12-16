@@ -68,25 +68,29 @@ export function compileCSharp(source, out, { winexe = true } = {}) {
     return { ok: r.status === 0 && existsSync(out), log: log.slice(-4000) };
 }
 
-/** The source (by path and time) a build last failed for: each try holds the server for seconds. */
-let failedBuild = '';
+/** A failed build is tried again after this long (the old program may have been locked as it quit). */
+const RETRY_BUILD_MS = 60_000;
+
+/** The source (by path and time) a build last failed for, and when: each try holds the server for seconds. */
+let failedBuild = { tried: '', at: 0 };
 
 /**
  * The helper to run: the one the package carries, else the checkout's own
  * build, rebuilt when the source is newer. Null when there is none and it
- * cannot be built; a build that failed is not tried again until the source
- * changes. The paths and the compiler are for the gates.
+ * cannot be built; a build that failed is tried again only when the source
+ * changes or a minute has gone. The paths, the compiler and the clock are for
+ * the gates.
  */
-export function helperExe({ shipped = SHIPPED_HELPER, source = HELPER_SOURCE, built = BUILT_HELPER, compile = compileCSharp } = {}) {
+export function helperExe({ shipped = SHIPPED_HELPER, source = HELPER_SOURCE, built = BUILT_HELPER, compile = compileCSharp, now = Date.now } = {}) {
     if (existsSync(shipped)) return shipped;
     if (!existsSync(source)) return null;
     const sourceAt = statSync(source).mtimeMs;
     if (existsSync(built) && statSync(built).mtimeMs >= sourceAt) return built;
     const tried = `${source}\n${sourceAt}`;
-    if (failedBuild === tried) return null;
+    if (failedBuild.tried === tried && now() - failedBuild.at < RETRY_BUILD_MS) return null;
     const r = compile(source, built, { winexe: true });
     if (!r.ok) {
-        failedBuild = tried;
+        failedBuild = { tried, at: now() };
         console.error(`[live-helper] could not build the helper: ${r.log.split('\n').slice(-3).join(' ')}`);
         return null;
     }

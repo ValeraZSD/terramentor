@@ -52,7 +52,7 @@
 //      closed window is reported, it opens no network endpoint, and it exits
 //      when the server goes.
 
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync, writeFileSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync, writeFileSync, utimesSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -436,7 +436,9 @@ const call = async (method, path, body, { owner = true, headers = {}, type = 'ap
 
 /** A stand-in helper link, as server/live/helper.js makes one. */
 function fakeLink() {
-    const l = { asked: [], sent: [], stopped: 0, events: null, windows: [{ id: '123', title: 'Untitled - Notepad', app: 'Notepad', icon: null }], alive: true, watchMs: 0 };
+    // `hold`: a promise every watch waits on before it answers; `watchFails`: a watch that is never
+    // answered in time, as the real link's wait gives up.
+    const l = { asked: [], sent: [], stopped: 0, events: null, windows: [{ id: '123', title: 'Untitled - Notepad', app: 'Notepad', icon: null }], alive: true, hold: null, watchFails: false };
     l.link = {
         ready: Promise.resolve({ v: 1 }),
         key: 'Ctrl+Alt+Shift+P',
@@ -445,7 +447,10 @@ function fakeLink() {
             l.asked.push({ t, ...fields });
             if (t === 'windows') return { t: 'windows', list: l.windows };
             if (t === 'watch') {
-                if (l.watchMs) await wait(l.watchMs);
+                if (l.hold) await l.hold;
+                if (l.watchFails) throw new Error('the helper did not answer in time');
+                // The window closes as the watch is answered: its "gone" is heard before the start goes on.
+                if (l.goneOnWatch) { l.goneOnWatch = false; l.events({ t: 'target', state: 'gone' }); }
                 const w = l.windows.find(x => x.id === fields.id);
                 return w ? { t: 'watching', ok: true, app: w.app, title: w.title, key: 'Ctrl+Alt+Shift+P' } : { t: 'watching', ok: false, why: 'gone' };
             }
@@ -499,8 +504,21 @@ try {
     // computer: it hears that a window session runs, and nothing of the window, and cannot drive it.
     process.env.AUTH_ALLOW_OPEN_REMOTE = '1';
     const away = { headers: { 'x-forwarded-for': '203.0.113.9' } };
+    // Something worth hiding first: a note, a mark, and a password field with the focus.
+    routeEngine.emit({ type: 'tool', id: 'n0', name: 'note', args: { text: 'Struggles with the export dialog.' } });
+    routeEngine.emit({ type: 'tool', id: 'r0', name: 'ring', args: { box: { top: 1, left: 1, bottom: 50, right: 50 } } });
+    await until(() => routeEngine.answers.find(a => a.id === 'r0'), 1000);
+    helper.events({ t: 'held', on: true });
+    r = await call('GET', '/api/live');
+    const seenHere = r.json?.session;
     r = await call('GET', '/api/live', undefined, away);
-    ok('another device is told a window session runs, not the window or the notes', r.status === 200 && r.json?.session?.id === id && r.json.session.window === null && r.json.session.notes?.length === 0, r.text);
+    const seenAway = r.json?.session;
+    ok('another device is told a window session runs, not the window, the notes, a password being typed or what happens in it',
+        r.status === 200 && seenHere?.notes?.length === 1 && seenHere.held === true && seenHere.help?.marks >= 1
+        && seenAway?.id === id && seenAway.state === seenHere.state && seenAway.mode === 'window' && seenAway.window === null && seenAway.notes?.length === 0
+        && seenAway.held === false && seenAway.why === '' && seenAway.help?.marks === 0 && seenAway.help?.turns === 0 && seenAway.liveMs === 0 && seenAway.muted === false,
+        `${JSON.stringify(seenHere)} / ${r.text}`);
+    helper.events({ t: 'held', on: false });
     const fromAway = [];
     for (const [path, body, type] of [['resume', {}], ['pause', {}], ['mute', { on: true }], ['help', { level: 'coach' }], ['audio?e=0', Buffer.alloc(320), 'application/octet-stream'], ['window', { window: '123' }]]) {
         const a = await call('POST', `/api/live/sessions/${id}/${path}`, body, { ...away, ...(type ? { type } : {}) });
@@ -523,7 +541,7 @@ try {
 
     routeEngine.emit({ type: 'tool', id: 'r1', name: 'ring', args: { box: { top: 1, left: 1, bottom: 50, right: 50 } } });
     await until(() => routeEngine.answers.find(a => a.id === 'r1'), 1000);
-    const marked = helper.asked.find(a => a.t === 'mark');
+    const marked = helper.asked.filter(a => a.t === 'mark').at(-1);
     ok('a mark goes to the helper with the picture it is on', marked?.mark?.kind === 'ring' && marked.n === 1, JSON.stringify(marked));
     ok('the teacher hears what it landed on', /Export/.test(JSON.stringify(routeEngine.answers.find(a => a.id === 'r1')?.response)));
 
@@ -570,14 +588,53 @@ try {
     // so the helper never swaps the window under the one that runs.
     helper.alive = false;
     helper = fakeLink();
-    helper.watchMs = 300;
-    const [first, second] = await Promise.all([call('POST', '/api/live/sessions', start), wait(60).then(() => call('POST', '/api/live/sessions', start))]);
-    ok('two window starts at once: one runs, the other is told one is running', first.status === 200 && second.status === 409 && second.json?.reason === 'busy', `${first.status} ${second.status} ${second.text}`);
+    let letFirstGo;
+    helper.hold = new Promise(go => { letFirstGo = go; });
+    const firstCall = call('POST', '/api/live/sessions', start);
+    await until(() => helper.asked.some(a => a.t === 'watch'), 2000);
+    // The first start now waits on the helper: the second is answered without waiting on it.
+    const secondCall = call('POST', '/api/live/sessions', start);
+    const secondAtOnce = await Promise.race([secondCall, wait(2000).then(() => null)]);
+    letFirstGo();
+    helper.hold = null;
+    const [first, second] = [await firstCall, await secondCall];
+    ok('two window starts at once: one runs, the other is told one is running', first.status === 200 && secondAtOnce !== null && second.status === 409 && second.json?.reason === 'busy', `${first.status} ${second.status} ${second.text}`);
     ok('and the helper watched one window, and was never told to stop', helper.asked.filter(a => a.t === 'watch').length === 1 && !helper.sent.some(s => s.t === 'unwatch'), JSON.stringify([...helper.asked.map(a => a.t), ...helper.sent.map(s => s.t)]));
     process.env.AUTH_ALLOW_OPEN_REMOTE = '1';
     r = await call('POST', `/api/live/sessions/${first.json?.id}/end`, {}, away);
     ok('another device may end a window session: ending only stops it', r.status === 200 && r.json?.state === 'ended' && r.json.window === null && helper.sent.some(s => s.t === 'unwatch'), r.text);
     delete process.env.AUTH_ALLOW_OPEN_REMOTE;
+
+    // A watch the helper did not answer in time (it may still start watching later) leaves the
+    // helper told to stop, not watching for no session.
+    const unwatches = () => helper.sent.filter(s => s.t === 'unwatch').length;
+    helper.watchFails = true;
+    let stopsBefore = unwatches();
+    r = await call('POST', '/api/live/sessions', start);
+    ok('a start whose watch failed tells the helper to stop watching', r.status === 502 && r.json?.reason === 'helper' && unwatches() > stopsBefore, `${r.text} ${unwatches()}`);
+    helper.watchFails = false;
+
+    // A session that ends while the helper looks for another window: the helper stops again.
+    r = await call('POST', '/api/live/sessions', start);
+    const id4 = r.json?.id;
+    helper.events({ t: 'target', state: 'gone' });
+    const watchesBefore = helper.asked.filter(a => a.t === 'watch').length;
+    let letPickGo;
+    helper.hold = new Promise(go => { letPickGo = go; });
+    const picking = call('POST', `/api/live/sessions/${id4}/window`, { window: '123' });
+    await until(() => helper.asked.filter(a => a.t === 'watch').length > watchesBefore, 2000);
+    await call('POST', `/api/live/sessions/${id4}/end`, {});
+    stopsBefore = unwatches();
+    letPickGo();
+    helper.hold = null;
+    r = await picking;
+    ok('a session ended while another window was being found leaves the helper stopped', r.status === 404 && unwatches() > stopsBefore, `${r.status} ${unwatches()} ${stopsBefore}`);
+
+    // The window closes just as the helper starts watching it: the session starts paused for another.
+    helper.goneOnWatch = true;
+    r = await call('POST', '/api/live/sessions', start);
+    ok('a window that closes as it is first watched leaves the session paused for another', r.status === 200 && r.json?.state === 'paused' && r.json.why === 'window-gone', r.text);
+    await call('POST', `/api/live/sessions/${r.json?.id}/end`, {});
 
     r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     const id3 = r.json?.id;
@@ -598,22 +655,30 @@ try {
 }
 {
     // A checkout whose helper does not build: each try holds the server for seconds, so it is not
-    // tried on every request, only again once its source changes.
+    // tried on every request, only again once its source changes or a minute has gone (the old
+    // program may have been locked while it quit).
     const { helperExe } = await import('../server/live/helperBuild.js');
     const dir = join(scratch, 'build-cache');
     mkdirSync(dir, { recursive: true });
     const source = join(dir, 'Broken.cs');
     writeFileSync(source, 'class {');
-    let tries = 0;
-    const opts = { shipped: join(dir, 'none.exe'), source, built: join(dir, 'out', 'Helper.exe'), compile: () => { tries++; return { ok: false, log: 'error CS1001' }; } };
+    let tries = 0, clock = 1_000_000;
+    const opts = { shipped: join(dir, 'none.exe'), source, built: join(dir, 'out', 'Helper.exe'), compile: () => { tries++; return { ok: false, log: 'error CS1001' }; }, now: () => clock };
     const errors = console.error;
     console.error = () => { };
     try {
-        const once = helperExe(opts), twice = helperExe(opts);
+        const once = helperExe(opts);
+        clock += 59_000;
+        const twice = helperExe(opts);
         ok('a helper that does not build is tried once, not on every request', once === null && twice === null && tries === 1, tries);
-        utimesSync(source, new Date(), new Date(Date.now() + 5000));
+        const sourceAt = statSync(source).mtime;
+        utimesSync(source, sourceAt, new Date(sourceAt.getTime() + 5000));
         helperExe(opts);
         ok('and again once its source changes', tries === 2, tries);
+        helperExe(opts);
+        clock += 61_000;
+        helperExe(opts);
+        ok('or once a minute has gone', tries === 3, tries);
     } finally { console.error = errors; }
 }
 
@@ -704,7 +769,7 @@ async function realHelper(exe, fixtureExe) {
         const ringBox = { left: k(btn.l - 6, ext.l, ext.r), top: k(btn.t - 6, ext.t, ext.b), right: k(btn.r + 6, ext.l, ext.r), bottom: k(btn.b + 6, ext.t, ext.b) };
         r = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm1', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('a ring round the button is drawn', r?.shown === true, JSON.stringify(r));
-        ok('on the button, found by name and role', r?.element?.role === 'button' && r.element.name === 'Export', JSON.stringify(r?.element));
+        ok('on the button, found by name and role', r?.element?.role === 'button' && r.element.name === 'Export', `${JSON.stringify(r?.element)} / ${logs.join('|')}`);
         r = await link.request('mark', { mark: { kind: 'arrow', from: { x: 900, y: 900 }, to: { x: 600, y: 600 }, id: 'm2', seconds: 30, why: '' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('an arrow is drawn where it was put, on no control', r?.shown === true && !r.element, JSON.stringify(r));
 
@@ -783,17 +848,31 @@ async function realHelper(exe, fixtureExe) {
         ok('a pop-up of the window is pictured with it', !!wider, `${w0} -> ${events.filter(e => e.t === 'frame').at(-1)?.w}`);
         fixture('popup off');
 
+        // A dialog of the program that names no owner (a message box given no window) is one Alt+Tab
+        // lists, and still the program's own: pictured with the window, under it.
+        const h0 = events.filter(e => e.t === 'frame').at(-1)?.h ?? 0;
+        fixture('dialog on');
+        const dialogShown = await fixtureSays('dialog ', 3000);
+        const taller = await until(() => events.filter(e => e.t === 'frame').find(e => e.h > h0 + 100), 4000);
+        ok('a dialog of the program with no owner is pictured with it too', !!dialogShown && dialogShown !== 'dialog 0' && !!taller,
+            `${dialogShown}; ${h0} -> ${events.filter(e => e.t === 'frame').at(-1)?.h}`);
+        fixture('dialog off');
+        await until(() => events.filter(e => e.t === 'frame').at(-1)?.h <= h0 + 2, 3000);
+
         // Windows of the same program that are not its pop-ups stay out: the shell's (File Explorer's
         // windows share the taskbar's and the desktop's process), an unowned pop-up of another thread,
         // and another window the learner could have picked.
         fixture('stray on');
+        const straysHere = await fixtureSays('stray shell ', 3000);
+        const strayThere = await fixtureSays('stray thread shown', 3000);
         fixture('tick on');
         await wait(600);
         const fromStray = events.filter(e => e.t === 'frame').length;
         await until(() => events.filter(e => e.t === 'frame').length >= fromStray + 3, 4000);
         const strayFrames = events.filter(e => e.t === 'frame').slice(fromStray);
         ok('the taskbar\'s class, another thread\'s pop-up and another window of the program stay out of the picture',
-            strayFrames.length >= 3 && strayFrames.every(e => e.w <= w0 + 2), `${w0}: ${strayFrames.map(e => e.w).join(',')}`);
+            straysHere === 'stray shell 1 pickable 1' && !!strayThere && strayFrames.length >= 3 && strayFrames.every(e => e.w <= w0 + 2),
+            `${straysHere} | ${strayThere} | ${w0}: ${strayFrames.map(e => e.w).join(',')}`);
         // Pictures after the first reuse the pixel buffers: still the window as it shows.
         const later = strayFrames.at(-1);
         let colour = 0;
