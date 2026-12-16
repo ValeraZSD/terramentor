@@ -259,7 +259,7 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     check('an upload cut after a part', cut instanceof S.Fault, true);
     check('...the master keeps the part it has', w.master.stores.media.partSize(files.picture.hash), 2 * MB);
     const ask = F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash, size: big.length }] }));
-    check('...and says so when asked', ask.answers, [{ lack: true, from: 2 * MB }]);
+    check('...and an ask names the offset it holds', ask.answers, [{ lack: true, from: 2 * MB }]);
     w.requests.length = 0;
     const resumed = await w.files(d1);
     const puts = w.requests.filter(r => r[0] === 'put' && r[1].hash === files.picture.hash).map(r => r[1].offset);
