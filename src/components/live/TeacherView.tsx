@@ -150,7 +150,7 @@ function StartPanel({ live }: { live: Live }) {
         body = (
             <>
                 <p>{t("Pick the program you are learning. The teacher watches its window, listens to you and talks you through it, marking the window itself.")}</p>
-                <WindowPicker live={live} />
+                <WindowPicker live={live} fitsStart />
                 <div>
                     <p id="live-level-label" className="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">{t("When it speaks up")}</p>
                     <SegmentedControl label={t("When it speaks up")} value={live.level} options={levels} onChange={(v) => void live.changeLevel(v)} size="md" block="narrow" />
@@ -212,8 +212,9 @@ function AppIcon({ icon }: { icon: string | null | undefined }) {
 }
 
 /** The windows the desktop helper could watch, one to pick; asked for again by its refresh button
- *  and each time this window comes back to the front. */
-function WindowPicker({ live }: { live: Live }) {
+ *  and each time this window comes back to the front. `fitsStart`: on the start card, where the
+ *  line under Start that says what goes to Google must still show on a short window. */
+function WindowPicker({ live, fitsStart = false }: { live: Live; fitsStart?: boolean }) {
     const { t } = useTranslation();
     const list = live.windowList;
     const loading = list.state === 'loading';
@@ -232,8 +233,10 @@ function WindowPicker({ live }: { live: Live }) {
     } else {
         // On a wide page the list scrolls in a box of its own, so Start stays close, and the box ends
         // part way down a row so there is more to see; on a narrow page the list grows and the page scrolls.
+        // On the start card the box gives up height on a short window, so the line under Start still
+        // shows at 1280x800.
         content = (
-            <div role="radiogroup" aria-labelledby="live-window-label" className="space-y-2 sm:max-h-[20.5rem] sm:overflow-y-auto">
+            <div role="radiogroup" aria-labelledby="live-window-label" className={`space-y-2 sm:overflow-y-auto ${fitsStart ? 'sm:max-h-[clamp(10rem,calc(100dvh_-_38rem),20.5rem)]' : 'sm:max-h-[20.5rem]'}`}>
                 {list.windows.map(w => {
                     const on = live.chosen === w.id;
                     return (
