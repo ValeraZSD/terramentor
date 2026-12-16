@@ -26,8 +26,7 @@ import type { SettingsSnapshot } from './settingsSnapshot';
  */
 const LIVE_HOUR_USD = { low: 2, high: 3, pricedAt: '2026-12-16' };
 
-/** "December 2026", in the interface language and its calendar, from a `YYYY-MM-DD` day: the
- *  day, not the month's first, so a calendar whose months start mid-month names the right one. */
+/** "December 2026", in the interface language, from a `YYYY-MM-DD` day. */
 function monthOf(day: string): string {
     const [y, m, d] = day.split('-').map(Number);
     return new Intl.DateTimeFormat(uiLocale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)));
@@ -36,7 +35,8 @@ function monthOf(day: string): string {
 /**
  * Labs: features that work and are still being shaped. One for now, the
  * screen teacher (src/components/live/TeacherView.tsx). Turning it on first
- * says, in plain words, what it sends and to whom, and asks the learner to
+ * says, in plain words, what it sends and to whom and what an hour costs on
+ * the learner's key (LIVE_HOUR_USD, kept by hand), and asks the learner to
  * confirm the Gemini key is on a paid plan: Google offers no way to check, and
  * on the free tier what it sees may be used to improve Google's products.
  */

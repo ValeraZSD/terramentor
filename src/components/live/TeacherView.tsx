@@ -71,6 +71,8 @@ function StartPanel({ live }: { live: Live }) {
             : reason === 'labs-off' ? { label: t("Turn it on in Settings"), to: '/settings#ai/labs-screen-teacher' }
                 : null;
     const starting = live.phase === 'starting';
+    // Done leaves the way the header's arrow does.
+    const leave = () => (hasPageBehind() ? navigate(-1) : navigate('/'));
 
     if (live.phase === 'loading') return <div className="h-full" aria-busy="true" />;
 
@@ -125,7 +127,7 @@ function StartPanel({ live }: { live: Live }) {
             <>
                 {s.error === 'key'
                     ? <Button variant="neutral" onClick={() => navigate('/settings#ai')}>{t("Check the key in Settings")}</Button>
-                    : <Button variant="quiet" onClick={() => (hasPageBehind() ? navigate(-1) : navigate('/'))}>{t("Done")}</Button>}
+                    : <Button variant="quiet" onClick={leave}>{t("Done")}</Button>}
                 <Button variant="primary" onClick={live.again}>{t("Start another")}</Button>
             </>
         );
