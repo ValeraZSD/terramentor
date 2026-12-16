@@ -43,7 +43,7 @@ import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, enableSync } from './syncChanges.js';
-import { SEED_COLUMNS, evidenceWritten, foldClaim, takeSeeds } from './syncMastery.js';
+import { SEED_COLUMNS, claimWritten, evidenceWritten, takeSeeds } from './syncMastery.js';
 import {
     DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
     readRow, readableTime, timeMs, wireContext, writeRow,
@@ -590,8 +590,25 @@ function judgeEstimate(ctx, device, line, at, final) {
     return { s: 'merged', lost: false, seq, row: after, ...(after ? {} : { gone: true }) };
 }
 
-/** The evidence row as it stands here, before a line changes it; null when it is not here. */
-const evidenceHere = (ctx, t, k) => (t === 'mastery_evidence' ? ctx.prep('SELECT * FROM mastery_evidence WHERE uuid = ?').get(k) ?? null : null);
+/** An answer or claim row as it stands here, before a line changes it; null when it is not here or another table. */
+const learnerRowHere = (ctx, t, k) => (t === 'mastery_evidence' || t === 'mastery_claims'
+    ? ctx.prep(`SELECT * FROM ${t} WHERE uuid = ?`).get(k) ?? null : null);
+
+/**
+ * A claim marked on an answer removed here (one another copy took out, or a
+ * card observation whose reviews another counts: syncMastery.js) is marked on
+ * its topic's newest answer at or before the claim, as the mark trigger
+ * (`mastery_evidence_mark_ad`) moves a claim already here.
+ */
+function claimMarkHere(ctx, v) {
+    const m = v.evidence_mark;
+    if (!isUuid(m) || ctx.prep('SELECT 1 FROM mastery_evidence WHERE uuid = ?').get(m) || !headOf(ctx, 'mastery_evidence', m)?.gone) return v;
+    const node = isUuid(v.node_id) ? ctx.prep('SELECT id FROM nodes /* with deleted */ WHERE uuid = ?').pluck().get(v.node_id) : null;
+    if (node == null || !readableTime(v.created_at)) return v;
+    const prev = ctx.prep(`SELECT uuid FROM mastery_evidence WHERE node_id = ? AND julianday(created_at) <= julianday(?)
+        ORDER BY julianday(created_at) DESC, uuid DESC LIMIT 1`).pluck().get(node, v.created_at);
+    return { ...v, evidence_mark: prev ?? 0 };
+}
 
 /**
  * One line, judged and written. Returns its answer; null when it names a row
@@ -644,9 +661,9 @@ function judge(ctx, device, line, now, final) {
         }
         // A row put back under its uuid after this delete stands.
         if (rival && rival.at > at) return { s: 'merged', lost: true, ...standing(ctx, t, k) };
-        const evidence = evidenceHere(ctx, t, k);
+        const prior = learnerRowHere(ctx, t, k);
         removeRow(ctx, t, k);
-        if (evidence) evidenceWritten(ctx, k, evidence, true);
+        if (prior && t === 'mastery_evidence') evidenceWritten(ctx, k, prior, true);
         harvest(ctx, device, at);
         return { s: 'accepted', seq: headOf(ctx, t, k)?.seq ?? null };
     }
@@ -666,14 +683,14 @@ function judge(ctx, device, line, now, final) {
             return { s: 'merged', lost: true, ...standing(ctx, t, k) };
         }
     }
-    const r = readRow(ctx, { t, k, v: line.v });
+    const r = readRow(ctx, { t, k, v: t === 'mastery_claims' ? claimMarkHere(ctx, line.v) : line.v });
     if (!r.ok) {
         if (r.reason === 'parent_missing' && !final) return null;
         return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
     }
     const wasDeleted = CONTENT_TABLES.includes(t) && exists
         && ctx.prep(`SELECT deleted_at FROM "${t}" WHERE uuid = ?`).pluck().get(k) != null;
-    const evidence = evidenceHere(ctx, t, k);
+    const prior = learnerRowHere(ctx, t, k);
     try {
         ctx.db.transaction(() => {
             underDeletedParent(ctx, t, r);
@@ -681,8 +698,8 @@ function judge(ctx, device, line, now, final) {
             settleDeletes(ctx, t, k, wasDeleted);
             settleMarks(ctx, t, k);
             // A topic's estimate takes what is new here once (server/syncMastery.js).
-            if (t === 'mastery_evidence') evidenceWritten(ctx, k, evidence, !!head);
-            if (t === 'mastery_claims' && !exists && !head) foldClaim(ctx, k);
+            if (t === 'mastery_evidence') evidenceWritten(ctx, k, prior, !!head);
+            if (t === 'mastery_claims') claimWritten(ctx, k, prior, !!head);
         })();
     } catch (e) {
         if (!isRowFault(e)) throw e;

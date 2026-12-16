@@ -190,6 +190,20 @@ export function foldClaim(ctx, uuid) {
     }
 }
 
+/**
+ * A claim row written here by a push: `before` is it as it stood (null: not
+ * here), `seen` whether the log had numbered it before. A claim new here
+ * takes its step; one here already keeps the step the master recorded (a
+ * line sent again, its answer lost, carries its copy's own).
+ */
+export function claimWritten(ctx, uuid, before, seen) {
+    if (!before && !seen) { foldClaim(ctx, uuid); return; }
+    if (!before) return;
+    ctx.prep(`UPDATE mastery_claims SET mastery_before = ?, mastery_after = ?
+        WHERE uuid = ? AND (mastery_before IS NOT ? OR mastery_after IS NOT ?)`)
+        .run(before.mastery_before, before.mastery_after, uuid, before.mastery_before, before.mastery_after);
+}
+
 /** The lift a right claim gave this topic while it still stands (mastery.js standingClaimLift). */
 function standingClaimLift(ctx, nodeId, current) {
     const last = ctx.prep(`SELECT mastery_before, mastery_after FROM mastery_claims

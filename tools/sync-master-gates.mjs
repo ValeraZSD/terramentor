@@ -1052,9 +1052,10 @@ for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
         [markOn(w.master), markOn(d1), markOn(d2), w.same()], [A1, A1, A1, [0, 0]]);
     w.close();
 }
-{
+for (const lose of [false, true]) {
     // A wrong claim made on a copy that had not seen the topic answered: the
-    // master lowers its own estimate, and the claim row says so on every copy.
+    // master lowers its own estimate, and the claim row says so on every copy,
+    // also when the answer to its push is lost and the line goes again.
     const w = world();
     const [d1, d2] = w.ds;
     const { X } = course(d1);
@@ -1064,13 +1065,35 @@ for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
     const was = estimateOn(w.master, X).mastery_score;
     w.later(); const K = d2.stamp(() => S.claimHere(d2, idOf(d2, 'nodes', X), false));
     const own = d2.one('SELECT mastery_before, mastery_after FROM mastery_claims WHERE uuid = ?', K);
+    if (lose) await loseAnswer(w, d2);
     await w.settle();
     const now = estimateOn(w.master, X).mastery_score;
     const rowOf = (c) => { const k = c.one('SELECT mastery_before, mastery_after FROM mastery_claims WHERE uuid = ?', K); return [k.mastery_before, k.mastery_after]; };
-    check('a wrong claim from a copy with no estimate: the master lowers its own',
+    check(`a wrong claim from a copy with no estimate${lose ? ', its answer lost' : ''}: the master lowers its own`,
         [own.mastery_before, now < was], [null, true]);
     check('...and the claim row records the master\'s step, on every copy', [rowOf(w.master), rowOf(d1), rowOf(d2), w.same()],
         [[was, now], [was, now], [was, now], [0, 0]]);
+    w.close();
+}
+{
+    // A claim marked on a card observation the master drops (another copy's
+    // counts its reviews): marked on the topic's answer before it, kept everywhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    await w.settle();
+    const R = [3, 1, 3].map(rating => { w.later(); return rateOn(d1, C, { rating }); });
+    await w.settle();
+    w.later(); const E1 = d1.stamp(() => S.cardsHere(d1, idOf(d1, 'nodes', X), R));
+    w.later(); const E2 = d2.stamp(() => S.cardsHere(d2, idOf(d2, 'nodes', X), R));
+    w.later(); const K = d2.stamp(() => S.claimHere(d2, idOf(d2, 'nodes', X), false));
+    await w.sync(d1);
+    await w.settle();
+    const markOn = (c) => c.one('SELECT e.uuid FROM mastery_claims k LEFT JOIN mastery_evidence e ON e.id = k.evidence_mark WHERE k.uuid = ?', K)?.uuid ?? 'no claim';
+    check('a claim marked on a card observation the master drops: kept, marked on the answer before it, on every copy',
+        [[w.master, d1, d2].map(c => c.one('SELECT COUNT(*) AS n FROM mastery_evidence WHERE uuid = ?', E2).n), [w.master, d1, d2].map(markOn)],
+        [[0, 0, 0], [E1, E1, E1]]);
+    check('...nothing kept as lost, every copy the same', [kept(d2).filter(k => k.tbl === 'mastery_claims').length, w.same()], [0, [0, 0]]);
     w.close();
 }
 {
