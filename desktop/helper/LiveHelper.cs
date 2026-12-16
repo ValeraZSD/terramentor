@@ -538,8 +538,8 @@ namespace Terramentor.LiveHelper {
             var named = J.Sub(m, "element");
             string wantName = J.Str(named, "name");
             if (kind != "ring" && kind != "point") { Add(mark, q, null, ext, geo); return; }
-            // The control under the mark, found off the UI thread with a time limit: a program that does
-            // not answer UI Automation gets the mark where it was put.
+            // The control under the mark, found off the UI thread within 1.5 s, which leaves the reply time
+            // inside the server's 2 s wait: a program that does not answer UI Automation gets the mark where it was put.
             var snapAt = new Uia.Ask {
                 Pid = pid, ContentPid = Native.ContentPid(Target, pid), Target = Target, Popups = Native.PopupsOf(Target, pid, tid, ext),
                 Ring = kind == "ring",
@@ -547,7 +547,7 @@ namespace Terramentor.LiveHelper {
                 Name = wantName, WindowArea = (double)ext.W * ext.H,
             };
             ThreadPool.QueueUserWorkItem(_ => {
-                Uia.Found found = Uia.FindWithin(snapAt, 900);
+                Uia.Found found = Uia.FindWithin(snapAt, 1500);
                 helper.Post(() => {
                     if (stopped) { Reply(q, id, false, "the window is no longer watched", null, null); return; }
                     Native.RECT now = Native.Ext(Target);
@@ -1592,33 +1592,36 @@ namespace Terramentor.LiveHelper {
 
         // UI Automation's first call in a process loads its libraries, which can take seconds on a slow
         // computer. It is made once, against the desktop and never the program, when a window is first
-        // watched, and a lookup waits up to a second for it before its own time starts: the server waits
-        // two seconds for a mark's answer.
+        // watched. A lookup shares one time budget with waiting for it, and always keeps LookupMinMs of
+        // its own: the server waits two seconds (MARK_WAIT_MS) for a mark's answer.
         static readonly ManualResetEvent ready = new ManualResetEvent(false);
         static int warming;
-        const int ReadyWaitMs = 1000;
+        const int LookupMinMs = 600;
 
         public static void Warm() {
             if (Interlocked.Exchange(ref warming, 1) == 1) return;
             ThreadPool.QueueUserWorkItem(_ => {
                 var took = Stopwatch.StartNew();
-                try { int desktop = AutomationElement.RootElement.Current.ProcessId; } catch (Exception) { }
+                try { GC.KeepAlive(AutomationElement.RootElement.Current.ProcessId); } catch (Exception) { }
                 ready.Set();
                 if (took.ElapsedMilliseconds > 900) Wire.Log("ui automation took " + took.ElapsedMilliseconds + " ms to start");
             });
         }
 
-        public static Found FindWithin(Ask a, int ms) {
+        /** The control a mark asks for, or null when none is found within budgetMs (start-up wait included). */
+        public static Found FindWithin(Ask a, int budgetMs) {
+            var took = Stopwatch.StartNew();
             Warm();
-            ready.WaitOne(ReadyWaitMs);
+            ready.WaitOne(Math.Max(0, budgetMs - LookupMinMs));
+            int left = Math.Max(LookupMinMs, budgetMs - (int)took.ElapsedMilliseconds);
             Found found = null;
             var done = new ManualResetEvent(false);
             ThreadPool.QueueUserWorkItem(_ => {
                 try { found = Find(a); } catch (Exception) { }
                 done.Set();
             });
-            if (done.WaitOne(ms)) return found;
-            Wire.Log("ui automation gave no answer within " + ms + " ms: the mark stays where it was put");
+            if (done.WaitOne(left)) return found;
+            Wire.Log("ui automation gave no answer within " + took.ElapsedMilliseconds + " ms: the mark stays where it was put");
             return null;
         }
 
@@ -1870,9 +1873,10 @@ namespace Terramentor.LiveHelper {
 
         /** The program's own pop-ups over or beside its window: menus, drop-downs, dialogs. A window it owns,
          *  an unowned pop-up made by the window's own thread (a menu, a drop-down), or a dialog of that
-         *  thread that names no owner (a message box given no window); never the desktop or the taskbar
-         *  (File Explorer's windows share their process), nor another window of the program the learner
-         *  could have picked instead. For a Store app, its own process and thread count as the window's. */
+         *  thread that names no owner (a message box given no window), which is pictured although the
+         *  learner could also pick it on its own; never the desktop or the taskbar (File Explorer's windows
+         *  share their process), nor any other window of the program the learner could have picked instead.
+         *  For a Store app, its own process and thread count as the window's. */
         public static List<IntPtr> PopupsOf(IntPtr target, uint pid, uint tid, RECT ext) {
             var list = new List<IntPtr>();
             var near = new RECT { L = ext.L - 600, T = ext.T - 600, R = ext.R + 600, B = ext.B + 600 };
