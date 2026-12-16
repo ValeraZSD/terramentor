@@ -212,14 +212,19 @@ made between the two arrivals can give way to it.
 A card's schedule is judged by its rating instead: only the scheduler's own
 bounds are checked (never the card's history, which an honest copy that rated
 offline would fail); when two copies rated one card apart, the schedule with the
-later `last_reviewed` stands and both review rows stay; an undo puts an older
-schedule back, so an undo arriving after another copy's rating removes its own
-review row and leaves that schedule alone. `review_count` and `lapses` add up:
+later `last_reviewed` stands and both review rows stay; a change that is no
+rating (a reset, an edit of the schedule) stands by its time; an undo puts an
+older schedule back, so an undo arriving after another copy's rating removes its
+own review row and leaves that schedule alone. (One case is left: an undo that
+arrives late, against another copy's rating with an earlier `last_reviewed`,
+leaves the undone rating's schedule standing.) `review_count` and `lapses` add up:
 each copy remembers them as it last took the card from the master
-(`sync_counts`) and its schedule line says how far each moved since (`add`); a
-line sent twice is not counted twice (the master remembers each copy's last
-schedule line per card by the time the copy sent, `sync_counted`, which a fast
-clock does not move). A schedule that gave way is not kept in
+(`sync_counts`) and its schedule line says how far each moved since (`add`); the
+master remembers each copy's last schedule line per card, by the time the copy
+sent it (which a fast clock does not move) and how far it had moved
+(`sync_counted`), so a line sent twice counts once and a later line from the
+same take counts only what moved since the earlier one (a line whose answer was
+lost). A schedule that gave way to a rating is not kept in
 `sync_kept`: its rating is in the history. After a restored master the compare
 takes each card whole, so two ratings made apart just then count once. Card
 evidence names the reviews it covered by uuid (`cardEvidence.js`), and a claim
@@ -233,7 +238,15 @@ uuid) is the master's: answers (`mastery_evidence`) and claims
 in arrival order, with the app's own arithmetic (`server/syncMastery.js` over
 `masteryFold.js`; no database import): a new answer is folded, a changed or
 removed one replays its topic from its seed by answer time, a claim takes the
-step `claims.js` takes. A copy sends only a head start, one line per kind
+step `claims.js` takes from the estimate there and its row records that step
+(later claims and head starts read it). An answer counts whole questions, at
+most its total. Two copies apart can each flush card ratings both hold into an
+observation: the first to arrive counts them, a later one keeps only reviews no
+other observation of its topic names (right as their ratings there say; a
+rating the master never got takes its share of what was right) and goes when
+none are left, and its copy takes the master's row. The estimate row follows
+its topic's uuid when the topic is renamed (a trigger per `sameAs` table,
+`<table>_uuid_au`). A copy sends only a head start, one line per kind
 (`transfer`, `placement`); per kind the later by its own time stands, a
 withdrawal against the edit's time, and none is written onto a topic measured
 elsewhere. Any other change of a copy's estimate goes up as an empty line that
