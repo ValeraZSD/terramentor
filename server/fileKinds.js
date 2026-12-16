@@ -91,8 +91,10 @@ export function originalKind(buf) {
     if (!buf || !buf.length) return null;
     if (isPdf(buf)) return 'pdf';
     if (isZip(buf)) return 'zip';
+    // Only a picture's signature decides here: the sound and BMP tests are
+    // loose enough that text ("ID3 ...", "BM...", a UTF-16 mark) passes them.
     const media = sniffMediaType(buf);
-    if (media) return ['jpg', 'png', 'webp'].includes(media.ext) ? media.ext : null;
+    if (media && ['jpg', 'png', 'webp'].includes(media.ext)) return media.ext;
     if (isUtf16(buf) || !looksBinary(buf)) return 'text';
     return null;
 }

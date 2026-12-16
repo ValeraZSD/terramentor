@@ -40,14 +40,15 @@ app.get('/api/media/:hash', (req, res) => {
     const row = shownMediaRow(hash) || findStagedMedia(hash);
     if (!row) return res.status(404).json(keyed('No such media'));
 
-    let filePath;
+    let filePath, head;
     try {
         filePath = mediaStorage.pathFor(hash);
+        head = mediaStorage.readRange(hash, 0, 64);
     } catch {
         // Row without bytes: answer 404 rather than 500.
         return res.status(404).json(keyed('That file is missing from the media store.'));
     }
-    const type = sniffMediaType(mediaStorage.readRange(hash, 0, 64));
+    const type = sniffMediaType(head);
     if (!type) return res.status(404).json(keyed('That file could not be read.'));
     res.setHeader('Content-Type', type.mime);
     res.setHeader('X-Content-Type-Options', 'nosniff');

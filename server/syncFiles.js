@@ -64,7 +64,7 @@ export const FILE_HOLDERS = Object.freeze([
 
 /** Refusals that are about the master's room, not the file: asked again next round. */
 export const HELD_FILE_REASONS = Object.freeze(['over_plan']);
-/** Refusals that keep a file on this computer for good: the bytes will not change. */
+/** Refusals that keep a file on this computer until a recheck: the bytes will not change. */
 const LOCAL_REASONS = ['too_large', 'wrong_type', 'damaged'];
 
 const STORES = ['vault', 'media'];
@@ -150,13 +150,34 @@ export function masterFiles(db, stores, req, { allow = null, now = Date.now() } 
         if (!sizeOk(f.size)) return { refused: 'bad_value', detail: 'a size is a whole number of bytes' };
         if (f.size > FILE_CAPS[f.store]) return { refused: 'too_large' };
         const store = stores[f.store];
-        if (store.exists(f.hash)) return { have: true };
+        // Named first: a `have` for a file no row names would settle a
+        // desktop's mark on a file the master may clear, and tell any device
+        // what is stored here.
         if (!namedHere(db, f.store, f.hash)) return { refused: 'not_named' };
+        if (store.exists(f.hash)) return { have: true };
         const room = allow?.({ store: f.store, hash: f.hash, size: f.size, device: req.device });
         if (room) return { refused: room };
-        return { lack: true, from: Math.min(store.partSize(f.hash), f.size) };
+        const from = settlePart(store, f.store, f.hash, f.size);
+        return from == null ? { have: true } : { lack: true, from };
     });
     return { answers };
+}
+
+/**
+ * Where an upload of `size` bytes resumes. A part already that long was
+ * never put under its name (a rename that failed, a master stopped in
+ * between): judged now and stored, or dropped. A longer part, or a whole
+ * part that fails, is dropped and the file starts again. Null: stored.
+ */
+function settlePart(store, s, hash, size) {
+    const have = store.partSize(hash);
+    if (have < size) return have;
+    if (have === size && !judgeBytes(s, hash, size, (at, n) => store.readPartRange(hash, at, n))) {
+        store.adoptPart(hash);
+        return null;
+    }
+    store.dropPart(hash);
+    return 0;
 }
 
 /**
@@ -242,9 +263,9 @@ export function ensureFileTables(db) {
 
 const hasFileTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_files'").get();
 
-/** After a restored master: no file is known to be there any more. */
+/** After a restored master: no file is known to be there any more, nor wrong there. */
 export function forgetFileMarks(db) {
-    if (hasFileTable(db)) db.prepare("DELETE FROM sync_files WHERE state = 'both'").run();
+    if (hasFileTable(db)) db.prepare("DELETE FROM sync_files WHERE state IN ('both', 'refused')").run();
 }
 
 const mark = (db, f, state, reason, at) => cached(db, `INSERT INTO sync_files (store, hash, state, reason, at) VALUES (?, ?, ?, ?, ?)
@@ -283,9 +304,12 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
             // Lost here since: unmarked, so every round fetches it until it is back.
             cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(f.store, f.hash);
         }
-        if (m?.state === 'local' && !HELD_FILE_REASONS.includes(m.reason)) { tally.local++; continue; }
+        // Kept here, or refused when fetched: looked at again on a recheck
+        // (the file mended, or a build that takes more kinds).
+        if (m?.state === 'local' && !HELD_FILE_REASONS.includes(m.reason) && !recheck) { tally.local++; continue; }
         const store = stores[f.store];
         const size = store.size(f.hash);
+        if (m?.state === 'refused' && !recheck && size == null) { tally.waiting++; continue; }
         if (size == null) { down.push(f); continue; }
         const reason = judgeBytes(f.store, f.hash, size, (o, n) => store.readRange(f.hash, o, n));
         if (reason) { mark(db, f, 'local', reason, at); tally.local++; continue; }
@@ -356,7 +380,8 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         const data = res.data.subarray(0, size - offset);
         if (offset === 0 && data.length === size) {
             tally.bytesDown += size;
-            if (storeWhole(store, f.store, f.hash, data).refused) { tally.waiting++; return; }
+            const refused = storeWhole(store, f.store, f.hash, data).refused;
+            if (refused) { mark(db, f, 'refused', refused, at); tally.waiting++; return; }
             mark(db, f, 'both', null, at);
             tally.fetched++;
             return;
@@ -366,8 +391,9 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         if (offset + data.length < size) { fault?.('part'); continue; }
         const reason = judgeBytes(f.store, f.hash, size, (o, n) => store.readPartRange(f.hash, o, n));
         if (reason) {
-            // Fetched again whole next round.
+            // Not fetched again every round: the next recheck asks again.
             store.dropPart(f.hash);
+            mark(db, f, 'refused', reason, at);
             tally.waiting++;
             return;
         }
@@ -380,16 +406,17 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
 
 /**
  * What a Sync screen counts: files the rows name, how many are here, how many
- * wait (named, not here: their rows show a placeholder), and the files kept on
- * this computer with why.
+ * wait (named, not here: their rows show a placeholder), the files kept on
+ * this computer with why, and the files whose bytes from the master this
+ * computer refused (`refused`, among the waiting).
  */
 export function fileState(db, stores) {
     const named = namedFiles(db);
-    const local = hasFileTable(db)
-        ? cached(db, "SELECT store, hash, reason, at FROM sync_files WHERE state = 'local' ORDER BY at DESC").all()
+    const marked = (state) => (hasFileTable(db)
+        ? cached(db, 'SELECT store, hash, reason, at FROM sync_files WHERE state = ? ORDER BY at DESC').all(state)
             .filter(m => named.has(keyOf(m.store, m.hash)))
-        : [];
+        : []);
     let here = 0;
     for (const f of named.values()) if (stores[f.store]?.exists(f.hash)) here++;
-    return { named: named.size, here, waiting: named.size - here, local };
+    return { named: named.size, here, waiting: named.size - here, local: marked('local'), refused: marked('refused') };
 }

@@ -248,8 +248,12 @@ never from the row. The master holds and serves only files its own rows name.
 A desktop keeps a mark per file (`sync_files`): `both`, so a settled library
 asks nothing; or `local` with a reason, "on this computer only": `damaged` (its
 bytes here do not hash to its name), `too_large`, `wrong_type`, or `over_plan`
-(the site's plan has no room: asked again every round). A restored master
-clears the `both` marks. A row whose file has not arrived is counted as waiting
+(the site's plan has no room: asked again every round); or `refused` with a
+reason, for bytes from the master this computer would not store. `local` and
+`refused` files are looked at again on a recheck (`fileRound(..., { recheck })`,
+which also fetches a file lost from this disk). A restored master clears the
+`both` and `refused` marks. A part on the master already as long as its file
+(a rename that failed) is judged and stored at the next ask. A row whose file has not arrived is counted as waiting
 (`fileState`) and its route answers 404, which the card shows as its
 placeholder. The routes serve a stored file under the type its bytes show, not
 its row's: card media (`routes/media.js`) and a written answer's photo are

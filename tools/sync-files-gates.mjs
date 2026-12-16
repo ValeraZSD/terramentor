@@ -54,6 +54,7 @@ const { enableSync, disableSync } = await import(B + 'syncChanges.js');
 const { WIRE, WIRE_TABLES, WIRE_PROTOCOL } = await import(B + 'syncWire.js');
 const F = await import(B + 'syncFiles.js');
 const { LocalDiskDriver } = await import(B + 'blobStore.js');
+const { originalKind } = await import(B + 'fileKinds.js');
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -116,6 +117,7 @@ console.log('--- what travels ---');
     check('an original travels up to the size the app keeps one (extract.js MAX_FILE_BYTES)', F.FILE_CAPS.vault, constant('extract.js', 'MAX_FILE_BYTES'));
     check('a card\'s file up to the size an import takes (ankiMedia.js MAX_MEDIA_BYTES)', F.FILE_CAPS.media, constant('ankiMedia.js', 'MAX_MEDIA_BYTES'));
     check('a part fits the sync path\'s 2 MB', F.FILE_PART_BYTES, 2 * MB);
+    check('text that starts like a picture or a sound is still text', [Buffer.from('BMI notes for the week\n'), Buffer.from('ID3 is a tag format\n'), Buffer.from('\ufeffnotes in UTF-16\n', 'utf16le')].map(originalKind), ['text', 'text', 'text']);
 }
 
 const template = S.bootTemplate();
@@ -293,6 +295,10 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     const liar = { ...w.net, get: (r) => { const a = w.net.get(r); return a.data ? { ...a, data: Buffer.alloc(a.data.length, 7) } : a; } };
     const lied = await F.fileRound(d3.db, d3.stores, liar, { now: w.sim.now });
     check('bytes from the master that do not hash to their name are dropped', [lied.fetched, d3.stores.media.exists(files.picture.hash), d3.stores.media.partSize(files.picture.hash)], [0, false, 0]);
+    const liedAgain = await F.fileRound(d3.db, d3.stores, liar, { now: w.sim.now });
+    check('...and not fetched again every round', [liedAgain.requests, F.fileState(d3.db, d3.stores).refused.length > 0], [0, true]);
+    await F.fileRound(d3.db, d3.stores, w.net, { now: w.sim.now, recheck: true });
+    check('...a recheck asks the master again', holds(d3, files.picture), true);
     d3.db.close();
     w.close();
 }
@@ -317,6 +323,9 @@ console.log('--- on this computer only ---');
     check('the master has room again: the file over the plan goes up next round, the damaged one never', [r2.sent, marks(d1)],
         [1, ['both', 'both', 'local:damaged']]);
     check('...the damaged bytes are not on the master', w.master.stores.vault.exists(files.photo.hash), false);
+    writeFileSync(damaged, files.photo.bytes);
+    const r3 = await w.files(d1, { recheck: true });
+    check('a file mended on this disk goes up on a recheck', [r3.sent, marks(d1), holds(w.master, files.photo)], [1, ['both', 'both', 'both'], true]);
     const tooBig = F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash.replace(/^./, 'f'), size: F.FILE_CAPS.media + 1 }] }));
     check('a file over the store\'s cap is refused at the ask', tooBig.answers, [{ refused: 'too_large' }]);
     w.close();
@@ -363,6 +372,16 @@ console.log('--- hostile requests ---');
     const odd = F.masterFiles(m.db, m.stores, req(d1, { files: [null, { store: 'media', hash: h, size: -1 }, { store: 'media', hash: h, size: 1.5 }] }));
     check('malformed entries each get bad_value', odd.answers.map(a => a.refused), ['bad_value', 'bad_value', 'bad_value']);
     check('a get past the file\'s end', F.masterFileGet(m.db, m.stores, req(d1, { store: 'media', hash: h, offset: -1 })).refused, 'bad_value');
+    const stray = jpeg(20);
+    m.stores.media.put(stray);
+    check('a file the master holds but no row names is not confirmed', F.masterFiles(m.db, m.stores, req(d1, { files: [{ store: 'media', hash: sha(stray), size: stray.length }] })).answers, [{ refused: 'not_named' }]);
+    // A part already whole that was never put under its name (a rename that
+    // failed, a master stopped in between), and one longer than the file.
+    m.stores.media.appendPart(h, files.picture.bytes);
+    m.stores.vault.appendPart(files.original.hash, Buffer.concat([files.original.bytes, Buffer.from('more')]));
+    const settled = await w.files(d1);
+    check('a whole part left on the master is stored at the next ask; a part longer than its file is dropped and sent again',
+        [holds(m, files.picture), holds(m, files.original), m.stores.media.partSize(h), m.stores.vault.partSize(files.original.hash), settled.waiting], [true, true, 0, 0, 0]);
     w.close();
 }
 
