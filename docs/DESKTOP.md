@@ -289,6 +289,17 @@ battery sleep anyway a few minutes after their usual sleep time; plugged in, the
 stay awake until the course is built. On Linux the app asks the desktop not to
 idle, and some desktops' own sleep timers do not ask before they suspend.
 
+### The screen teacher (Windows)
+
+The screen teacher (Settings → AI & Models → Labs) watches one program you pick
+from a list and marks that program's window itself, with a strip of controls
+beside it. Ctrl+Alt+Shift+P pauses it from any program. Its marks and the strip
+are left out of screen recordings and screen shares, and while you type a
+password in that program the teacher sees nothing of it. It needs Windows 10
+version 2004 or later; on an older Windows, and on macOS and Linux, it watches a
+window you share through the browser and marks a copy of it in the app. What it
+reads and sends: [SECURITY.md](../SECURITY.md), "The screen teacher".
+
 ### Something is wrong
 
 The log is `logs/app.log` in the data folder. On Windows, `Terramentor.cmd`
@@ -307,7 +318,9 @@ What is in the folder:
 runtime/node(.exe)   the Node binary the build ran on, copied; the only runtime
 dist/                the built app
 server/              the API, minus the database, vault and certificates
-desktop/             the launcher (launcher.js + lib.js)
+desktop/             the launcher (launcher.js + lib.js); on Windows also
+                     helper/, the screen teacher's helper, compiled from
+                     desktop/helper/LiveHelper.cs, with its source beside it
 node_modules/        the server's production dependencies only, from package-lock
 build.json           version, commit, build time; the app's identity
 Terramentor.exe      Windows: a windowless launcher with a tray icon, compiled
