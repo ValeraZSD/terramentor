@@ -518,6 +518,10 @@ try {
         && seenAway?.id === id && seenAway.state === seenHere.state && seenAway.mode === 'window' && seenAway.window === null && seenAway.notes?.length === 0
         && seenAway.held === false && seenAway.why === '' && seenAway.help?.marks === 0 && seenAway.help?.turns === 0 && seenAway.liveMs === 0 && seenAway.muted === false,
         `${JSON.stringify(seenHere)} / ${r.text}`);
+    // Named fields only: a field the session gains later is not told by default.
+    const toldAway = ['id', 'seq', 'state', 'epoch', 'helpLevel', 'mode', 'why', 'liveMs', 'link', 'help', 'notes', 'window', 'muted', 'held'].sort();
+    ok('and only the fields named for it', JSON.stringify(Object.keys(seenAway ?? {}).sort()) === JSON.stringify(toldAway),
+        JSON.stringify(Object.keys(seenAway ?? {}).sort()));
     helper.events({ t: 'held', on: false });
     const fromAway = [];
     for (const [path, body, type] of [['resume', {}], ['pause', {}], ['mute', { on: true }], ['help', { level: 'coach' }], ['audio?e=0', Buffer.alloc(320), 'application/octet-stream'], ['window', { window: '123' }]]) {
@@ -842,18 +846,22 @@ async function realHelper(exe, fixtureExe) {
         ok('and pictures go again', !!await until(() => events.filter(e => e.t === 'frame').length > atHold, 3000));
         fixture('tick off');
 
+        // Each check looks only at the pictures sent after its pop-up opened.
+        const framesFrom = n => events.filter(e => e.t === 'frame').slice(n);
         const w0 = events.filter(e => e.t === 'frame').at(-1)?.w ?? 0;
+        const beforePopup = events.filter(e => e.t === 'frame').length;
         fixture('popup on');
-        const wider = await until(() => events.filter(e => e.t === 'frame').find(e => e.w > w0 + 50), 4000);
+        const wider = await until(() => framesFrom(beforePopup).find(e => e.w > w0 + 50), 4000);
         ok('a pop-up of the window is pictured with it', !!wider, `${w0} -> ${events.filter(e => e.t === 'frame').at(-1)?.w}`);
         fixture('popup off');
 
         // A dialog of the program that names no owner (a message box given no window) is one Alt+Tab
         // lists, and still the program's own: pictured with the window, under it.
         const h0 = events.filter(e => e.t === 'frame').at(-1)?.h ?? 0;
+        const beforeDialog = events.filter(e => e.t === 'frame').length;
         fixture('dialog on');
         const dialogShown = await fixtureSays('dialog ', 3000);
-        const taller = await until(() => events.filter(e => e.t === 'frame').find(e => e.h > h0 + 100), 4000);
+        const taller = await until(() => framesFrom(beforeDialog).find(e => e.h > h0 + 100), 4000);
         ok('a dialog of the program with no owner is pictured with it too', !!dialogShown && dialogShown !== 'dialog 0' && !!taller,
             `${dialogShown}; ${h0} -> ${events.filter(e => e.t === 'frame').at(-1)?.h}`);
         fixture('dialog off');

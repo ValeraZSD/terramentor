@@ -1281,9 +1281,9 @@ desktop app, or on an older Windows, the page shares a window through the browse
   sound, help level, pause, resume, mute, another window after one closed) answer only a request
   from this computer, and under the desktop launcher only one that carries the owner proof; a
   request relayed by a proxy is refused before the helper hears of it. Another device that may
-  use the server learns only that a window session runs and whether it is paused: not which
-  window, what the teacher noted, whether a password is being typed, or anything else that
-  happens in it. It may end the session, which stops the pictures and drops the session's notes
+  use the server learns only that a window session runs, its state (connecting, live, paused or
+  ended) and its help level: not which window, what the teacher noted, whether a password is
+  being typed, or anything else that happens in it. It may end the session, which stops the pictures and drops the session's notes
   with it.
 - **How it runs.** Started by the server when the window list or a window session is asked for,
   hidden, with only `SystemRoot`, `windir`, `TEMP` and `TMP` from the environment (a provider key
@@ -1293,9 +1293,9 @@ desktop app, or on an older Windows, the page shares a window through the browse
   teacher's one connection is still the server's.
 - **What it reads of the screen.** Pictures of the window you picked and of that program's own
   pop-ups (menus, dialogs): windows the picked one owns, pop-ups its own thread made, and dialogs
-  of that thread that name no owner (a message box), never the desktop or the taskbar (File
-  Explorer's windows share their process) nor another window of the program you could have
-  picked instead. For a Store app, the app's own process and thread count as the window's. It
+  of that thread that name no owner (a message box, pictured although you could also pick it on
+  its own), never the desktop or the taskbar (File Explorer's windows share their process) nor
+  any other window of the program you could have picked instead. For a Store app, the app's own process and thread count as the window's. It
   uses Windows' window capture, which draws its yellow border round the window while it runs. It
   looks every half second and sends a picture only when something changed, up to 1600 px on the
   long side; the server checks that each one is the size it says and applies the same limits as

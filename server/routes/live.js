@@ -200,7 +200,7 @@ function tickLive() {
 const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(key), reason });
 
 /**
- * A window session as another device is told of it: that it runs, and whether it is paused. Never the
+ * A window session as another device is told of it: that it runs, its state and its help level. Never the
  * window, the teacher's notes, a password being typed, or what happens in it. Named fields only, so a
  * field the session gains later is not told by default.
  * @param {any} req @param {ReturnType<LiveSession['state']>} s
