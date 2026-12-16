@@ -40,6 +40,7 @@ const importProjectsGrid = () => import('./components/ProjectsGrid');
 const importWorkspace = () => import('./components/Workspace');
 const importSettings = () => import('./components/Settings');
 const importAtlas = () => import('./components/AtlasView');
+const importTeacher = () => import('./components/live/TeacherView');
 // Seen once per library, so it is not in the entry chunk either.
 const importWelcome = () => import('./components/welcome/WelcomeFlow');
 const importOpenRouterReturn = () => import('./components/welcome/OpenRouterReturn');
@@ -51,6 +52,7 @@ function preloadOpeningRoute(path: string): void {
     else if (path === '/projects') void preloadRouteChunk(k("Projects Grid"), importProjectsGrid);
     else if (path === '/settings') void preloadRouteChunk(k("Settings"), importSettings);
     else if (path === '/atlas') void preloadRouteChunk(k("Atlas"), importAtlas);
+    else if (path === '/teacher') void preloadRouteChunk(k("Screen teacher"), importTeacher);
 }
 preloadOpeningRoute(window.location.pathname);
 
@@ -193,6 +195,9 @@ export default function App() {
                         } />
                         <Route path="/settings" element={
                             <RouteChunk name={k("Settings")} load={importSettings} />
+                        } />
+                        <Route path="/teacher" element={
+                            <RouteChunk name={k("Screen teacher")} load={importTeacher} />
                         } />
                         <Route path="/project/:projectId/timeline/:nodeId?" element={<RetiredCourseView />} />
                         <Route path="/project/:projectId/calendar/:nodeId?" element={<RetiredCourseView />} />

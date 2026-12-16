@@ -233,6 +233,15 @@ const resize = async (w, from) => {
     for (let i = 0; scene() === from && i < 47; i++) await settle(100);
     await settle(100);
 };
+// An auto-repaired scene is drawn after a model answer and an async render. A
+// fixed 1.1 s did not always cover that on windows-latest ("Rendering
+// animation…" at the check). Wait until it is drawn under its Play and its fix
+// has been reported, at most 5 s: a scene that never gets there still fails.
+const repairedUnderPlay = async (echoed) => {
+    await settle(700);
+    for (let i = 0; !(scene() && playButton() && echoed()) && i < 43; i++) await settle(100);
+    await settle(100);
+};
 
 // A background tab: the fade's end and its 400 ms fallback both wait. Only the
 // fading mark (PlayOverlay's PlayLeaving) sets a 400 ms timer.
@@ -589,8 +598,7 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     let echo = null;
     props.onRepaired = (_from, to) => { echo = () => { props = { ...props, code: to }; m.render(props); }; };
     m = globalThis.__mount(host, props);
-    await settle(700);
-    await settle(400);
+    await repairedUnderPlay(() => echo);
     check('a scene the model fixed is drawn, held under Play (nobody asked for it)', !!scene() && !!playButton() && !!echo, `scene ${!!scene()}, play ${!!playButton()}, echo ${!!echo}, ${text().slice(0, 120)}`);
     await click(playButton());
     await settle(200);
@@ -614,8 +622,7 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     let echo = null;
     props.onRepaired = (_from, to) => { echo = () => { props = { ...props, code: to }; m.render(props); }; };
     m = globalThis.__mount(host, props);
-    await settle(700);
-    await settle(400);
+    await repairedUnderPlay(() => echo);
     await click(playButton());
     await settle(450);
     await click(scene());

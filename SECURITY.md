@@ -133,6 +133,10 @@ different cases, covered with the other limits under "What is NOT protected".
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight".
+  - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
+    Models → Labs), described under "The screen teacher". While a session runs, and only then,
+    the server holds one connection to Google's Gemini Live and sends it your voice and pictures
+    of the one window or tab you shared.
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -1207,6 +1211,56 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
 
+## The screen teacher
+
+A Labs feature: a teacher that watches one window or tab you share, listens to you, talks back
+and draws marks on a copy of that window inside the app (`server/live/`, `server/routes/live.js`).
+
+- **Off by default.** Settings → AI & Models → Labs → "Screen teacher". Turning it on asks you to
+  confirm that the Gemini key you saved is on a paid plan, because Google may use what a
+  free-tier key sends to improve its products. The setting belongs to the device, never synced.
+- **Where it connects.** One WebSocket from the server (never the browser) to
+  `wss://generativelanguage.googleapis.com`, opened when you start a session and closed when you
+  pause or end it, and also on its own: a pause when nothing in the window has changed and
+  nothing has been heard for 10 minutes; a pause when nothing has been heard for 30 minutes,
+  however much the window changes ("heard" is any words transcribed from the microphone, so
+  speech it picks up from your speakers counts too); an end once no page has had the session
+  open for 30 seconds after it connected (checked every 5 seconds, so within 35); an end, within 5 seconds, when the
+  Labs switch is turned off, also while a session is still connecting. A connection still being
+  opened when you pause or end is closed as soon as it opens, before anything is sent on it. It goes
+  through `safeWebSocket` in `server/netSafety.js`: the host is vetted and its address pinned
+  like every other outbound request, and a close that does not finish within 6 seconds, whichever
+  end began it, is cut there. A long session reconnects to the same host when Google
+  asks it to; a paused one holds no connection.
+- **The key.** The Gemini key saved in Settings, and only one saved for Google's address
+  (`https://generativelanguage.googleapis.com`), read on the server through `server/secrets.js`
+  and sent in the `x-goog-api-key` header of that connection, never in an address, a log line or
+  an answer to the page.
+- **What it sends.** Your microphone, as 16 kHz audio, while a session is live; pictures of the
+  window or tab you picked, which the page sends only when something in it changed, up to
+  1600 px on the long side, and the server passes on at most one changed picture a second (it
+  refuses one over 4096 px on a side, or one whose size it cannot read); when the teacher asks
+  to look closer, an enlarged crop of the newest picture at once, followed by that picture
+  again (a picture from before a pause is neither sent nor enlarged after it); the help level
+  you chose and the teacher's own notes from this session. The app refuses a whole-screen share before anything is sent. When you
+  press Pause or the browser's own "Stop sharing", the page asks the server to pause the session,
+  again if no answer comes (three tries, 2 seconds apart), and again whenever the server reports
+  the session live while the page holds it.
+  Nothing from your library is sent.
+- **What the teacher is told to keep.** Its own notes go back into its standing instructions
+  for the rest of the session (up to 40), so they outlive its capped memory. A note is written by
+  the model and can echo text that was on the shared window, so a window built to steer the
+  teacher can leave notes that keep steering it until the session ends. The notes are shown to
+  you as they are written; the teacher stops being given them when the session ends.
+- **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
+  said and the notes live in memory. The server drops them when the session ends; the page keeps
+  what was said and the notes in its memory until you start another session or leave the page,
+  and shows the notes on the session's summary. When the activity log is on, it records one line per session: how long it ran, its
+  live minutes, marks and turns, and why it ended (such as `learner` or `labs-off`), never the
+  audio, the pictures, the words or the notes.
+- **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
+  app is the live time it was connected.
+
 ## The MCP server (an agent in another app)
 
 `mcp/` is an optional MCP server (`docs/MCP.md`). It lets an agent harness on this computer,
@@ -1383,6 +1437,11 @@ about ten minutes:
    each vetted like the first address (never your own machine or network, unless the server
    was started with `ALLOW_PRIVATE_FETCH=1`; cloud metadata addresses stay refused): a page link's
    redirect may reach another host, a caption request's only one on `youtube.com`.
+   With the screen teacher turned on under Labs, a session you start holds one connection to
+   `generativelanguage.googleapis.com` while it is live, and none once it is paused or ended (a
+   connection still being opened at that moment closes as soon as it opens). If the AI features
+   above also use a Gemini key, they reach the same host: check the teacher with them pointed
+   elsewhere.
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.

@@ -26,7 +26,7 @@ export const CLIENT_SETTING_KEYS = [
     'ai_enabled', 'ai_model', 'ai_openai_model', 'ai_reasoning_effort', 'ai_provider_sort', 'ai_provider_order',
     'pdf_recovery_vision_model', 'atlas_naming_model', 'ai_web_search',
     // Where requests go (only on the computer, or with the password)
-    'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url',
+    'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher',
 ] as const;
 
 export type ClientSettingKey = typeof CLIENT_SETTING_KEYS[number];

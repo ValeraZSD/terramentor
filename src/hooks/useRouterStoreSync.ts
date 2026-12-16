@@ -12,6 +12,7 @@ function decodeRoute(pathname: string): RouteState {
     // The Schedule screen and the library Calendar are gone (App.tsx redirects the path).
     if (matchPath('/schedule', pathname) || matchPath('/calendar', pathname)) return { view: 'projects' };
     if (matchPath('/atlas', pathname)) return { view: 'atlas' };
+    if (matchPath('/teacher', pathname)) return { view: 'teacher' };
 
     const m =
         matchPath('/project/:projectId/:view/:nodeId', pathname) ||

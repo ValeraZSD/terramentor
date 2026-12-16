@@ -296,7 +296,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     // the page's h1 where no screen draws one of its own.
     const place = view === 'workspace' ? currentProject?.name
         : view === 'settings' ? t("Settings")
-            : globalTabs.find((g) => g.key === view)?.label;
+            : view === 'teacher' ? t("Screen teacher")
+                : globalTabs.find((g) => g.key === view)?.label;
     const mainRef = useRef<HTMLElement | null>(null);
     // A new page says where it is: the tab title, one polite announcement (a
     // client-side route change is silent to a screen reader otherwise), and

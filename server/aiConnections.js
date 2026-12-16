@@ -421,6 +421,22 @@ export function settingsForConnection(id, { model } = {}) {
     };
 }
 
+/** The key of a saved connection of `kind` that is bound to `origin` (the one
+ *  in use first, else the oldest that holds one), for a service that is not the
+ *  chat model: the live teacher's engine. '' when none holds a key for that
+ *  address. Never leaves the server. */
+export function savedKeyOf(kind, origin) {
+    // Reconciled first: it can add a row or bind a key to its address, and the rows read must show that.
+    const activeId = reconcile();
+    const rows = allRows().filter(r => r.kind === kind && !!origin && r.key_origin === origin);
+    rows.sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId));
+    for (const r of rows) {
+        const { key } = keyOf(r);
+        if (key) return key;
+    }
+    return '';
+}
+
 /** The keyring as the client may see it: no key, no token, ever. */
 export function listConnections() {
     const activeId = reconcile();
