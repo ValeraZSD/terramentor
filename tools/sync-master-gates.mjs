@@ -1004,6 +1004,27 @@ const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCO
     w.close();
 }
 {
+    // A wrong claim made on a copy that had not seen the topic answered: the
+    // master lowers its own estimate, and the claim row says so on every copy.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 2, 2);
+    await w.sync(d1);
+    const was = estimateOn(w.master, X).mastery_score;
+    w.later(); const K = d2.stamp(() => S.claimHere(d2, idOf(d2, 'nodes', X), false));
+    const own = d2.one('SELECT mastery_before, mastery_after FROM mastery_claims WHERE uuid = ?', K);
+    await w.settle();
+    const now = estimateOn(w.master, X).mastery_score;
+    const rowOf = (c) => { const k = c.one('SELECT mastery_before, mastery_after FROM mastery_claims WHERE uuid = ?', K); return [k.mastery_before, k.mastery_after]; };
+    check('a wrong claim from a copy with no estimate: the master lowers its own',
+        [own.mastery_before, now < was], [null, true]);
+    check('...and the claim row records the master\'s step, on every copy', [rowOf(w.master), rowOf(d1), rowOf(d2), w.same()],
+        [[was, now], [was, now], [was, now], [0, 0]]);
+    w.close();
+}
+{
     // What a copy may not send about an estimate.
     const w = world();
     const [d1] = w.ds;

@@ -121,7 +121,12 @@ export function evidenceWritten(ctx, uuid, before, seen) {
     if (now) rescoreTopic(ctx, now.node_id, is);
 }
 
-/** A claim new here: its step from the estimate here (claims.js). */
+/**
+ * A claim new here: its step from the estimate here (claims.js). The row
+ * then records that step, not the one its copy took from its own estimate:
+ * later claims and head starts here read it (a lowering held, a standing
+ * lift), and every copy takes the master's row.
+ */
 export function foldClaim(ctx, uuid) {
     const c = ctx.prep('SELECT * FROM mastery_claims WHERE uuid = ?').get(uuid);
     if (!c) return;
@@ -136,6 +141,9 @@ export function foldClaim(ctx, uuid) {
         held: !!last, lastLowered: last ? Number(last.mastery_after) : null, seed: seedOf(rec),
     }, ratesHere(ctx));
     if (rec && after !== before) ctx.prep('UPDATE node_mastery SET mastery_score = ? WHERE node_id = ?').run(after, c.node_id);
+    if (c.mastery_before !== before || c.mastery_after !== after) {
+        ctx.prep('UPDATE mastery_claims SET mastery_before = ?, mastery_after = ? WHERE id = ?').run(before, after, c.id);
+    }
 }
 
 /** The lift a right claim gave this topic while it still stands (mastery.js standingClaimLift). */

@@ -577,7 +577,7 @@ function judgeEstimate(ctx, device, line, at, final) {
     if (!r.ok) return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
     const seeds = pick(r.row, SEED_COLUMNS);
     try {
-        ctx.db.transaction(() => takeSeeds(ctx, nodeId, seeds, { fresh: g === NEW_LINE, at: line.at }))();
+        ctx.db.transaction(() => takeSeeds(ctx, nodeId, seeds, { fresh: g === NEW_LINE, at }))();
     } catch (e) {
         if (!isRowFault(e)) throw e;
         return refusedAnswer(ctx, t, k, 'bad_value', null, `refused by the schema (${e.code})`);
