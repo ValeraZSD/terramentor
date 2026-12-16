@@ -29,13 +29,19 @@ export interface ReadSseOptions {
      * connection (a phone put in the background) without raising any error.
      */
     staleMs?: number;
+    /**
+     * Called for every chunk read, keep-alive comments included: the caller
+     * learns when the stream last showed it was alive, not only when it last
+     * carried an event.
+     */
+    onBytes?: () => void;
 }
 
 const LF = 10, CR = 13;
 
 export async function* readSse(
     body: ReadableStream<Uint8Array>,
-    { signal, endOnAbort = false, staleMs = 0 }: ReadSseOptions = {},
+    { signal, endOnAbort = false, staleMs = 0, onBytes }: ReadSseOptions = {},
 ): AsyncGenerator<any, void, undefined> {
     const reader = body.getReader();
     const cancel = () => { reader.cancel().catch(() => { /* errored or released already */ }); };
@@ -110,6 +116,7 @@ export async function* readSse(
                 if (signal?.aborted) return stopped();
                 break;
             }
+            onBytes?.();
             text += decoder.decode(chunk.value, { stream: true });
             takeLines(false);
             yield* parsed();
