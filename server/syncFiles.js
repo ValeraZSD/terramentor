@@ -279,9 +279,10 @@ const mark = (db, f, state, reason, at) => cached(db, `INSERT INTO sync_files (s
  * and it lacks come down. Returns what moved: `sent` and `fetched` files,
  * their bytes, `requests`, and the files still `waiting` (on neither side
  * yet, or not yet named on the master) or kept `local`.
- * `recheck` looks again at every file marked as on both sides and fetches
- * one this computer has lost since (a start of the app may ask it; a round
- * after an edit need not). `fault(point)` is for the simulator ('part'): it
+ * `recheck` looks again at every file marked as on both sides: one still
+ * here is asked about again (the master's files may have gone back to an
+ * older backup than its rows), one lost here is fetched (a start of the app
+ * may ask it; a round after an edit need not). `fault(point)` is for the simulator ('part'): it
  * may throw to cut the round after a part; every whole part stays.
  */
 export async function fileRound(db, stores, master, { now = Date.now(), fault = null, recheck = false } = {}) {
@@ -300,7 +301,12 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
     for (const [k, f] of named) {
         const m = marks.get(k);
         if (m?.state === 'both') {
-            if (!recheck || stores[f.store].exists(f.hash)) continue;
+            if (!recheck) continue;
+            const size = stores[f.store].size(f.hash);
+            // Still here: asked again, unjudged (the master judges what it
+            // takes), in case the master's files went back to an older backup
+            // than its rows. Its `have` costs one request per 500 files.
+            if (size != null) { up.push({ ...f, size }); continue; }
             // Lost here since: unmarked, so every round fetches it until it is back.
             cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(f.store, f.hash);
         }

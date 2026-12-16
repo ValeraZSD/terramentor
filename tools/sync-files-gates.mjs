@@ -371,6 +371,13 @@ console.log('--- a restored master ---');
     const rows = await w.rows(d1);
     const r = await w.files(d1);
     check('a desktop sends its files again to a restored master', [rows.restored, r.sent, Object.values(files).map(f => holds(w.master, f))], [true, 3, [true, true, true]]);
+    // Its files restored from an older backup than its rows: the rows look
+    // whole, so only a recheck finds the files gone.
+    for (const f of Object.values(files)) w.master.stores[f.store].remove(f.hash);
+    const ordinary = await w.files(d1);
+    const rechecked = await w.files(d1, { recheck: true });
+    check('files gone from the master while its rows stayed: an ordinary round sends none, a recheck sends them again',
+        [ordinary.requests, rechecked.sent, Object.values(files).map(f => holds(w.master, f))], [0, 3, [true, true, true]]);
     w.close();
 }
 
