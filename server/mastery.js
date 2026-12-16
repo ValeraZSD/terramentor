@@ -368,9 +368,13 @@ export function applySeededPrior(nodeId, kind, prior, sources = []) {
     }
 
     const value = prior > 0 ? prior : null;
+    // A withdrawal keeps its time in the time column (readers ignore it while
+    // the seed is empty): synced, it tells a withdrawn head start from one
+    // never placed (server/syncMastery.js takeSeeds). An empty kind left empty keeps its column.
+    const at = value != null ? 'CURRENT_TIMESTAMP' : record[col.prior] != null ? 'CURRENT_TIMESTAMP' : col.at;
     db.prepare(`
         UPDATE node_mastery
-        SET ${col.prior} = ?, ${col.sources} = ?, ${col.at} = ${value == null ? 'NULL' : 'CURRENT_TIMESTAMP'}
+        SET ${col.prior} = ?, ${col.sources} = ?, ${col.at} = ${at}
         WHERE node_id = ?
     `).run(value, value == null ? null : JSON.stringify(sources), nodeId);
 
@@ -581,7 +585,8 @@ export function forgetSeed(nodeId, kind) {
     const col = SEED_COLUMNS[kind];
     if (!col) throw new Error(`Unknown seeded-prior kind "${kind}"`);
     const cleared = db.prepare(
-        `UPDATE node_mastery SET ${col.prior} = NULL, ${col.sources} = NULL, ${col.at} = NULL WHERE node_id = ? AND ${col.prior} IS NOT NULL`
+        // The time column keeps the withdrawal's time, as applySeededPrior.
+        `UPDATE node_mastery SET ${col.prior} = NULL, ${col.sources} = NULL, ${col.at} = CURRENT_TIMESTAMP WHERE node_id = ? AND ${col.prior} IS NOT NULL`
     ).run(nodeId).changes > 0;
     if (!cleared) return false;
     const left = db.prepare('SELECT transferred_prior, placement_prior FROM node_mastery WHERE node_id = ?').get(nodeId);

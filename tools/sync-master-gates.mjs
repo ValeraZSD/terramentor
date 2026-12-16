@@ -969,8 +969,8 @@ const loseAnswer = async (w, d) => {
     const w = world();
     const [d1, d2] = w.ds;
     const { X } = course(d1);
-    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.2));
-    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0));
+    // The row comes up with a head start of the other kind only.
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.2, 'transfer'));
     await w.settle();
     check('a topic with no head start and no time on the master', [estimateOn(w.master, X).placement_prior, estimateOn(w.master, X).placement_at], [null, null]);
     w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
@@ -979,6 +979,26 @@ const loseAnswer = async (w, d) => {
     await w.sync(d2); await w.sync(d1);
     await w.settle();
     check('...a later withdrawal arriving before an earlier head start: withdrawn everywhere',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0.2, [0, 0]]);
+    w.close();
+}
+for (const withdrawnFirst of [true, false]) {
+    // No copy has an estimate row for the topic yet: one places a head start;
+    // another places and withdraws one later, so its first line for the row
+    // carries the withdrawal. The withdrawal keeps its time on the copy and
+    // stands on the master, whichever arrives first.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    check(`no estimate row anywhere yet (${withdrawnFirst ? 'withdrawal' : 'head start'} first)`,
+        [w.master, d1, d2].map(c => c.one('SELECT 1 AS x FROM node_mastery WHERE node_id = ?', idOf(c, 'nodes', X)) ?? null), [null, null, null]);
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.3));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    if (withdrawnFirst) { await w.sync(d2); await w.sync(d1); } else { await w.sync(d1); await w.sync(d2); }
+    await w.settle();
+    check('...a head start placed and withdrawn before its row first syncs: withdrawn everywhere',
         [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
     w.close();
 }

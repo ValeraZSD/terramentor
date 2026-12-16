@@ -251,7 +251,8 @@ discardProbe(ap);
 check('after Discard it has no head start', headStartFor(answeredId) === null);
 check('...no placement banner', getPlacementInfo(answeredId) == null);
 const cols = db.prepare('SELECT placement_prior, placement_sources, placement_at, mastery_score FROM node_mastery WHERE node_id = ?').get(answeredId);
-check('...no seed columns left', cols.placement_prior === null && cols.placement_sources === null && cols.placement_at === null, JSON.stringify(cols));
+// The time column keeps the withdrawal's time, so a sync tells it from a head start never placed.
+check('...no seed columns left but the withdrawal\'s time', cols.placement_prior === null && cols.placement_sources === null && cols.placement_at !== null, JSON.stringify(cols));
 check('...and its score is what its own answers earn, as if it had never been seeded',
     Math.abs(cols.mastery_score - coldScore) < 1e-12, `${cols.mastery_score} vs ${coldScore}`);
 const { checkMasteryEligibility } = await import(B + 'mastery.js');

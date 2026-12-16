@@ -240,20 +240,24 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
         if (!Object.hasOwn(seeds, col.prior)) continue;
         const value = seeds[col.prior] > 0 ? seeds[col.prior] : null;
         if (value == null) {
-            if (fresh) continue;
+            // A new row's empty kind says nothing (an empty row made by a read)
+            // unless it carries a withdrawal's time (mastery.js applySeededPrior
+            // keeps it); a row the master has seen withdraws as of the edit.
+            const when = fresh ? seeds[col.at] : at;
+            if (fresh && !readableTime(when)) continue;
             // An empty kind clears only a seed older than the edit that sent it: a copy
             // that never saw a later seed taken here says nothing about it.
-            if (readableTime(at) && readableTime(rec[col.at]) && timeMs(rec[col.at]) > timeMs(at)) continue;
+            if (readableTime(when) && readableTime(rec[col.at]) && timeMs(rec[col.at]) > timeMs(when)) continue;
             if (rec[col.prior] == null) {
                 // Already empty: a later withdrawal still keeps its time (none kept
                 // yet, or an older one), so a head start placed before it and
                 // arriving after it stays out, as it would the other way round.
-                if (readableTime(at) && !(readableTime(rec[col.at]) && timeMs(rec[col.at]) >= timeMs(at))) set[col.at] = at;
+                if (readableTime(when) && !(readableTime(rec[col.at]) && timeMs(rec[col.at]) >= timeMs(when))) set[col.at] = when;
                 continue;
             }
             // The withdrawal keeps its time (readers ignore it while the seed is
             // empty), so a head start placed before it and arriving after it stays out.
-            Object.assign(set, { [col.prior]: null, [col.sources]: null, [col.at]: readableTime(at) ? at : null });
+            Object.assign(set, { [col.prior]: null, [col.sources]: null, [col.at]: readableTime(when) ? when : null });
             cleared = true;
             continue;
         }
