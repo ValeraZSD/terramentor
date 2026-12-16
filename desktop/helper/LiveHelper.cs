@@ -430,7 +430,7 @@ namespace Terramentor.LiveHelper {
             beat.Tick += (s, e) => Beat();
             beat.Start();
             Place(true);
-            Uia.Warm();
+            Uia.Warm(Target);
             return true;
         }
 
@@ -1591,27 +1591,29 @@ namespace Terramentor.LiveHelper {
         static readonly string[] Controls = { "button", "menuitem", "hyperlink", "checkbox", "radiobutton", "tabitem", "listitem", "treeitem", "edit", "combobox", "splitbutton", "slider", "spinner", "dataitem", "headeritem", "menubar", "toolbar", "text", "image" };
 
         // UI Automation's first call in a process loads its libraries, which can take seconds on a slow
-        // computer. It is made once, against the desktop and never the program, when a window is first
-        // watched. A lookup shares one time budget with waiting for it, and always keeps LookupMinMs of
-        // its own: the server waits two seconds (MARK_WAIT_MS) for a mark's answer.
+        // computer, and its first call into a program connects to that program. Both are made when a window
+        // is watched: the desktop once, and the watched window's own element (its kind, nothing inside it).
+        // A lookup shares one time budget with waiting for the first of these, and always keeps LookupMinMs
+        // of its own: the server waits two seconds (MARK_WAIT_MS) for a mark's answer.
         static readonly ManualResetEvent ready = new ManualResetEvent(false);
         static int warming;
         const int LookupMinMs = 600;
 
-        public static void Warm() {
-            if (Interlocked.Exchange(ref warming, 1) == 1) return;
+        public static void Warm(IntPtr target) {
+            bool first = Interlocked.Exchange(ref warming, 1) == 0;
             ThreadPool.QueueUserWorkItem(_ => {
                 var took = Stopwatch.StartNew();
-                try { GC.KeepAlive(AutomationElement.RootElement.Current.ProcessId); } catch (Exception) { }
-                ready.Set();
-                if (took.ElapsedMilliseconds > 900) Wire.Log("ui automation took " + took.ElapsedMilliseconds + " ms to start");
+                try { if (first) GC.KeepAlive(AutomationElement.RootElement.Current.ProcessId); } catch (Exception) { }
+                try { GC.KeepAlive(AutomationElement.FromHandle(target).Current.ControlType); } catch (Exception) { }
+                if (first) ready.Set();
+                if (took.ElapsedMilliseconds > 900) Wire.Log("ui automation took " + took.ElapsedMilliseconds + " ms to ready the window");
             });
         }
 
         /** The control a mark asks for, or null when none is found within budgetMs (start-up wait included). */
         public static Found FindWithin(Ask a, int budgetMs) {
             var took = Stopwatch.StartNew();
-            Warm();
+            if (Interlocked.CompareExchange(ref warming, 0, 0) == 0) Warm(a.Target);
             ready.WaitOne(Math.Max(0, budgetMs - LookupMinMs));
             int left = Math.Max(LookupMinMs, budgetMs - (int)took.ElapsedMilliseconds);
             Found found = null;

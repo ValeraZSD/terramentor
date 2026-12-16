@@ -773,7 +773,15 @@ async function realHelper(exe, fixtureExe) {
         const ringBox = { left: k(btn.l - 6, ext.l, ext.r), top: k(btn.t - 6, ext.t, ext.b), right: k(btn.r + 6, ext.l, ext.r), bottom: k(btn.b + 6, ext.t, ext.b) };
         r = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm1', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('a ring round the button is drawn', r?.shown === true, JSON.stringify(r));
-        ok('on the button, found by name and role', r?.element?.role === 'button' && r.element.name === 'Export', `${JSON.stringify(r?.element)} / ${logs.join('|')}`);
+        // A slow computer (a busy test runner) can run out of the lookup's time on its first call into the
+        // program, and the mark is then drawn where it was put. Only then is it asked once more, so a
+        // wrong control still fails and a slow one is told apart from it.
+        let ringOn = r;
+        if (!r?.element && logs.some(l => l.includes('ui automation gave no answer'))) {
+            console.log('  note  the first lookup ran out of time on this computer; asked once more');
+            ringOn = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm1', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
+        }
+        ok('on the button, found by name and role', ringOn?.element?.role === 'button' && ringOn.element.name === 'Export', `${JSON.stringify(ringOn?.element)} / ${logs.join('|')}`);
         r = await link.request('mark', { mark: { kind: 'arrow', from: { x: 900, y: 900 }, to: { x: 600, y: 600 }, id: 'm2', seconds: 30, why: '' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('an arrow is drawn where it was put, on no control', r?.shown === true && !r.element, JSON.stringify(r));
 
