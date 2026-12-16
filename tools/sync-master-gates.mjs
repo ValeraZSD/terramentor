@@ -940,6 +940,47 @@ const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCO
 const loseAnswer = async (w, d) => {
     try { await w.sync(d, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
 };
+{
+    // Withdrawn twice: the master keeps the later withdrawal's time even
+    // with the seed already empty, so a head start placed between the two
+    // and arriving last stays out.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    await w.settle();
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    await w.sync(d2);
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.3));
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.5));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('withdrawn twice, a head start placed between arriving last: withdrawn everywhere',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    w.close();
+}
+{
+    // A head start sent again (its answer lost) after another copy answered
+    // on top of it and made a right claim: the same seed changes nothing, so
+    // the claim's step stands.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.1));
+    await loseAnswer(w, d1);
+    await w.sync(d2);
+    w.later(); answer(d2, X, 1, 1);
+    w.later(); d2.stamp(() => S.claimHere(d2, idOf(d2, 'nodes', X), true));
+    await w.sync(d2);
+    const own = estimateOn(d2, X).mastery_score;
+    check('a head start sent again after answers and a right claim on another copy: settled', await w.settle(), true);
+    check('...the claim\'s step stands on the master and every copy',
+        [estimateOn(w.master, X).mastery_score, estimateOn(d1, X).mastery_score, w.same()], [own, own, [0, 0]]);
+    w.close();
+}
 for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
     // Two copies each flush card ratings into an observation, over reviews
     // both hold: each review counts once on the master, whichever comes first,

@@ -240,10 +240,16 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
         if (!Object.hasOwn(seeds, col.prior)) continue;
         const value = seeds[col.prior] > 0 ? seeds[col.prior] : null;
         if (value == null) {
-            if (fresh || rec[col.prior] == null) continue;
+            if (fresh) continue;
             // An empty kind clears only a seed older than the edit that sent it: a copy
             // that never saw a later seed taken here says nothing about it.
             if (readableTime(at) && readableTime(rec[col.at]) && timeMs(rec[col.at]) > timeMs(at)) continue;
+            if (rec[col.prior] == null) {
+                // Already empty: a later withdrawal still moves the time on, so a
+                // head start placed between two withdrawals and arriving last stays out.
+                if (readableTime(at) && readableTime(rec[col.at]) && timeMs(at) > timeMs(rec[col.at])) set[col.at] = at;
+                continue;
+            }
             // The withdrawal keeps its time (readers ignore it while the seed is
             // empty), so a head start placed before it and arriving after it stays out.
             Object.assign(set, { [col.prior]: null, [col.sources]: null, [col.at]: readableTime(at) ? at : null });
@@ -255,6 +261,9 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
         // top of it; answers travel ahead of estimates), and the answers are replayed on it.
         if (measured && !(readableTime(seeds[col.at]) && firstAnswerMs(ctx, nodeId) >= timeMs(seeds[col.at]))) continue;
         if (readableTime(rec[col.at]) && readableTime(seeds[col.at]) && timeMs(seeds[col.at]) < timeMs(rec[col.at])) continue;
+        // The same head start sent again (its answer lost) changes nothing: a
+        // replay would drop the claims taken on top of it since.
+        if (rec[col.prior] === value && rec[col.at] === (seeds[col.at] ?? null)) continue;
         Object.assign(set, { [col.prior]: value, [col.sources]: seeds[col.sources] ?? null, [col.at]: seeds[col.at] ?? null });
         wrote = true;
     }
