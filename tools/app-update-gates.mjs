@@ -509,6 +509,20 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     await new Promise((r) => setTimeout(r, 400));
     check('two Restart presses at once start the updater once, and both hear "restarting"', [a.ok, b.ok, runs].join() === 'true,true,1', `${a.ok},${b.ok},${runs} ${JSON.stringify(a)}`);
     appUpdate.resetForTests();
+
+    // The updater could not even be copied out (a full disk): the launcher's
+    // note names the version and the code, so the page says which update and
+    // why in plain words instead of "The update to  could not be installed".
+    const full = Object.assign(new Error('ENOSPC: no space left on device, copyfile'), { code: 'ENOSPC' });
+    const note = core.startFailure?.({ version: '1.4.1' }, full, new Date('2026-12-16T22:41:08Z'));
+    writeFileSync(join(appA, '.update', 'result.json'), JSON.stringify(note ?? {}));
+    const shown = appUpdate.installState({ appRoot: appA, current: '1.4.0' }).result;
+    check('an updater that could not start leaves a failed result naming the version and the code',
+        shown?.ok === false && shown.step === 'updater' && shown.to === '1.4.1' && shown.code === 'ENOSPC' && shown.at === '2026-12-16T22:41:08.000Z', JSON.stringify(shown));
+    check('…whose reason says the disk is full, not its system code', /disk is full/.test(shown?.reason || '') && !/ENOSPC/.test(shown?.reason || ''), shown?.reason);
+    const other = core.startFailure?.({ version: '1.4.1' }, Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }), new Date());
+    check('…and any other cause keeps its code in the reason', other?.code === 'EPERM' && /EPERM/.test(other?.reason || ''), JSON.stringify(other));
+    rmSync(join(appA, '.update', 'result.json'), { force: true });
 }
 
 // What changed travels with the staged copy, so the version it installs can

@@ -3970,6 +3970,7 @@
   "the translation could not be checked ({{reason}})": "ไม่สามารถตรวจสอบคำแปลได้ ({{reason}})",
   "The update arrived damaged": "ไฟล์อัปเดตที่ได้รับเสียหาย",
   "The update did not download": "ดาวน์โหลดอัปเดตไม่สำเร็จ",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "ไม่สามารถติดตั้งอัปเดตเป็น {{version}} ได้ เพราะดิสก์เต็ม ไม่มีการเปลี่ยนแปลงใดๆ เพิ่มพื้นที่ว่างแล้วกด \"รีสตาร์ตเพื่ออัปเดต\" อีกครั้ง",
   "The update to {{version}} could not be installed. Nothing was changed.": "ไม่สามารถติดตั้งอัปเดตเป็น {{version}} ได้ ไม่มีการเปลี่ยนแปลงใดๆ",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "การอัปเดตเป็น {{version}} ไม่เริ่มทำงาน Terramentor จึงกลับไปใช้ {{current}} ไม่มีอะไรในห้องสมุดของคุณสูญหาย",
   "The update was undone. The course is as it was before.": "เลิกทำการอัปเดตแล้ว คอร์สกลับเป็นเหมือนเดิมก่อนอัปเดต",

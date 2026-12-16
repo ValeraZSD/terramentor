@@ -4222,6 +4222,7 @@
   "the translation could not be checked ({{reason}})": "अनुवाद की जाँच नहीं हो सकी ({{reason}})",
   "The update arrived damaged": "अपडेट क्षतिग्रस्त होकर पहुँचा",
   "The update did not download": "अपडेट डाउनलोड नहीं हुआ",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "{{version}} का अपडेट इंस्टॉल नहीं हो सका, क्योंकि डिस्क भरी हुई है। कुछ भी नहीं बदला। थोड़ी जगह खाली करें, फिर “अपडेट के लिए पुनरारंभ करें” दोबारा दबाएँ।",
   "The update to {{version}} could not be installed. Nothing was changed.": "{{version}} का अपडेट इंस्टॉल नहीं हो सका। कुछ भी नहीं बदला।",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "{{version}} का अपडेट शुरू नहीं हुआ, इसलिए Terramentor {{current}} पर लौट गया। आपकी लाइब्रेरी में कुछ भी नहीं खोया।",
   "The update was undone. The course is as it was before.": "अपडेट पूर्ववत कर दिया गया। कोर्स वैसा ही है जैसा पहले था।",

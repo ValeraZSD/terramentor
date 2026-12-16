@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import type { UpdateResult, UpdateStatus } from '../../types';
 import { Info, RefreshCw, X } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { useStore } from '../../store';
@@ -34,9 +36,7 @@ export default function UpdateNotice() {
             <Strip onClose={status.controls === false ? undefined : dismissResult} closeLabel={t("Dismiss")}>
                 <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
                 <div className="min-w-0 flex-1 basis-56">
-                    <p>{result.step === 'start'
-                        ? t("The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.", { version: result.failed || result.to, current: status.current })
-                        : t("The update to {{version}} could not be installed. Nothing was changed.", { version: result.to })}</p>
+                    <p>{failedUpdateText(t, result, status)}</p>
                     {/* What the failed version said about itself when it said
                         anything, else the updater's reason; the log named once. */}
                     {details && <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 break-words">{result.said || result.reason} {t("The full record is updater.log in the logs folder beside your library.")}</p>}
@@ -62,6 +62,23 @@ export default function UpdateNotice() {
         );
     }
     return null;
+}
+
+/**
+ * What an update that did not go in says, in the strip and in the dialog that
+ * was waiting for the restart. A result written before the updater could even
+ * start names no version on older copies, so the staged one stands in. A full
+ * disk is said plainly with what to do, never as its system code.
+ */
+export function failedUpdateText(t: TFunction, result: UpdateResult, status: UpdateStatus): string {
+    const version = result.failed || result.to || status.install?.version || '';
+    if (result.step === 'start') {
+        return t("The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.", { version, current: status.current });
+    }
+    if (result.code === 'ENOSPC') {
+        return t("The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.", { version });
+    }
+    return t("The update to {{version}} could not be installed. Nothing was changed.", { version });
 }
 
 /** The strip's shape, shared with AppPlacementNotice.tsx. */

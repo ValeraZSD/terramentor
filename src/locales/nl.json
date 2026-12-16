@@ -4222,6 +4222,7 @@
   "the translation could not be checked ({{reason}})": "de vertaling kon niet worden gecontroleerd ({{reason}})",
   "The update arrived damaged": "De update is beschadigd aangekomen",
   "The update did not download": "De update is niet gedownload",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "De update naar {{version}} kon niet worden geïnstalleerd, omdat de schijf vol is. Er is niets gewijzigd. Maak wat ruimte vrij en klik daarna opnieuw op ‘Herstarten om bij te werken’.",
   "The update to {{version}} could not be installed. Nothing was changed.": "De update naar {{version}} kon niet worden geïnstalleerd. Er is niets gewijzigd.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "De update naar {{version}} is niet gestart, dus Terramentor is teruggegaan naar {{current}}. Er is niets uit je bibliotheek verloren gegaan.",
   "The update was undone. The course is as it was before.": "De update is ongedaan gemaakt. De cursus is weer zoals hij was.",

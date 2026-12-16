@@ -3970,6 +3970,7 @@
   "the translation could not be checked ({{reason}})": "terjemahan tidak dapat diperiksa ({{reason}})",
   "The update arrived damaged": "Pembaruan tiba dalam keadaan rusak",
   "The update did not download": "Pembaruan tidak terunduh",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "Pembaruan ke {{version}} tidak dapat dipasang karena disk penuh. Tidak ada yang diubah. Kosongkan sebagian ruang, lalu tekan \"Mulai ulang untuk memperbarui\" lagi.",
   "The update to {{version}} could not be installed. Nothing was changed.": "Pembaruan ke {{version}} tidak dapat dipasang. Tidak ada yang diubah.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "Pembaruan ke {{version}} tidak dimulai, sehingga Terramentor kembali ke {{current}}. Tidak ada yang hilang dari perpustakaan Anda.",
   "The update was undone. The course is as it was before.": "Pembaruan diurungkan. Kursus kembali seperti sebelumnya.",

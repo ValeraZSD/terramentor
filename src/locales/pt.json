@@ -4474,6 +4474,7 @@
   "the translation could not be checked ({{reason}})": "não foi possível verificar a tradução ({{reason}})",
   "The update arrived damaged": "A atualização chegou danificada",
   "The update did not download": "A atualização não foi transferida",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "Não foi possível instalar a atualização para {{version}} porque o disco está cheio. Nada foi alterado. Liberte algum espaço e prima novamente «Reiniciar para atualizar».",
   "The update to {{version}} could not be installed. Nothing was changed.": "Não foi possível instalar a atualização para {{version}}. Nada foi alterado.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "A atualização para {{version}} não arrancou, por isso o Terramentor voltou para {{current}}. Nada na sua biblioteca foi perdido.",
   "The update was undone. The course is as it was before.": "A atualização foi anulada. O curso está como estava antes.",

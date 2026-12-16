@@ -13,6 +13,8 @@ import { copyText } from '../../utils/clipboard';
 import { canReloadNow, reloadOntoNewBuild } from '../../utils/freshness';
 import { megabytes, unbroken, updateView } from './updateView';
 import ReleaseNotesList from './ReleaseNotes';
+import { failedUpdateText } from './UpdateNotice';
+import type { UpdateResult } from '../../types';
 
 /**
  * The one place an update is explained and acted on. Opened from the header
@@ -29,7 +31,9 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     const downloadUpdate = useStore(s => s.downloadUpdate);
     const cancelDownload = useStore(s => s.cancelUpdateDownload);
     const runningTasks = useStore(s => s.aiTasks.filter(task => task.status === 'running').length);
-    const [restarting, setRestarting] = useState<string | null>(null);
+    // The version being installed, and the time on the last attempt's result
+    // at the press: a result with another time is this attempt's.
+    const [restarting, setRestarting] = useState<{ version: string; before: string | null } | null>(null);
     const [restartError, setRestartError] = useState<string | null>(null);
     const [details, setDetails] = useState(false);
     // Restart asks GitHub once more first; that takes a moment.
@@ -45,7 +49,16 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     // its piece; a later download of the same version is not "instead".
     useEffect(() => { if (view.kind !== 'downloading') setOvertaken(null); }, [view.kind]);
 
-    if (restarting) return <RestartingDialog version={restarting} />;
+    if (restarting) {
+        return <RestartingDialog version={restarting.version} before={restarting.before} onFailed={(result) => {
+            // The updater never took over, so this window and its server are
+            // still the old version: back to Ready, saying why, so Restart
+            // can be pressed again once the cause is fixed.
+            setRestarting(null);
+            const latest = useStore.getState().updateStatus;
+            if (latest) setRestartError(failedUpdateText(t, result, latest));
+        }} />;
+    }
     if (!status || view.kind === 'none') return null;
 
     const releaseUrl = status.latest?.url || `${status.repoUrl}/releases`;
@@ -88,7 +101,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         setAsking(true);
         try {
             await api.restartToUpdate();
-            setRestarting(view.version);
+            setRestarting({ version: view.version, before: status?.install?.result?.at ?? null });
         } catch (e) {
             await refresh();
             // A newer version came out after this one was downloaded: the
@@ -302,11 +315,14 @@ function HowToUpdate() {
  * server to come back and reloads onto whatever answers — the new version, or
  * the old one if the update was put back, which then says so itself.
  */
-function RestartingDialog({ version }: { version: string }) {
+function RestartingDialog({ version, before, onFailed }: { version: string; before: string | null; onFailed: (result: UpdateResult) => void }) {
     const { t } = useTranslation();
     const [slow, setSlow] = useState(false);
     const from = useStore(s => s.appVersion?.version);
+    const refresh = useStore(s => s.refreshUpdates);
     const started = useRef(Date.now());
+    const failed = useRef(onFailed);
+    useEffect(() => { failed.current = onFailed; }, [onFailed]);
     useEffect(() => {
         let stop = false;
         // The old server can still answer for a moment after "Restart now",
@@ -319,13 +335,23 @@ function RestartingDialog({ version }: { version: string }) {
             try {
                 const v = await api.getVersion();
                 if (v.version !== from || wentDown) { await reloadOntoNewBuild(); return; }
+                // Still the old server, never gone: the updater may not have
+                // started at all (a full disk), in which case the launcher
+                // wrote a failed result and keeps this server running. Without
+                // this look the dialog waited for a restart that never comes.
+                const result = await api.getUpdates().then(s => s.install?.result, () => null);
+                if (!stop && result && result.ok === false && (result.at ?? null) !== before) {
+                    await refresh();
+                    failed.current(result);
+                    return;
+                }
             } catch { wentDown = true; }
             if (Date.now() - started.current > 180_000) setSlow(true);
             setTimeout(tick, 1500);
         };
         const first = setTimeout(tick, 3000);
         return () => { stop = true; clearTimeout(first); };
-    }, [from]);
+    }, [from, before, refresh]);
     return (
         <Modal isOpen onClose={() => {}} closable={false} title={t("Installing Terramentor {{version}}", { version: unbroken(version) })} maxWidth="max-w-md">
             <div className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-200" role="status">
