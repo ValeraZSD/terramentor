@@ -54,12 +54,15 @@ import {
 
 // The last schedule line of each copy's each card taken here, by the time the
 // copy sent (the log holds the time the master judged by, which a copy's fast
-// clock moves): the same line sent again finds its counters already in.
+// clock moves), and the copy's counters with it (`counts`: its base and what it
+// sent): the same line sent again finds its counters already in, and a later
+// line from the same base counts only what moved since.
 const COUNTED_SQL = `
   CREATE TABLE IF NOT EXISTS sync_counted (
     device TEXT NOT NULL,
     row_key TEXT NOT NULL,
     sent_at TEXT NOT NULL,
+    counts TEXT,
     PRIMARY KEY (device, row_key)
   ) WITHOUT ROWID;
 `;
@@ -471,8 +474,12 @@ const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c
 //     leaves that schedule alone;
 //   - review_count and lapses are added up: the line's `add` says how much
 //     each moved on the sending copy since it last took the card from here.
-//     They are not recounted from the history, which does not explain every
-//     card's counts (an import, a reset).
+//     A copy whose answer was lost, or that rated again while its push was
+//     out, sends its next line from the same base: only what moved since the
+//     line taken here counts. They are not recounted from the history, which
+//     does not explain every card's counts (an import, a reset);
+//   - an edit of the schedule that is no rating (the same last_reviewed) goes
+//     by its time, as any edit does.
 // A sent schedule that gave way is no lost version: its rating is in the history.
 
 const COUNTERS = ['review_count', 'lapses'];
@@ -494,13 +501,27 @@ const ratedMs = (iso) => (typeof iso === 'string' && readableTime(iso) ? timeMs(
 function judgeSchedule(ctx, device, line, at, rival, head) {
     const { t, k } = line;
     const before = encodeByKey(ctx, t, k)?.v ?? {};
+    const counted = ctx.prep('SELECT sent_at, counts FROM sync_counted WHERE device = ? AND row_key = ?').get(device, k);
     // The same line sent again (its answer was lost): its counters are in already.
-    const again = ctx.prep('SELECT sent_at FROM sync_counted WHERE device = ? AND row_key = ?').pluck().get(device, k) === line.at;
-    const wins = !again && (!rival || ratedMs(line.v.last_reviewed) > ratedMs(before.last_reviewed));
+    const again = counted?.sent_at === line.at;
+    const mine = ratedMs(line.v.last_reviewed), theirs = ratedMs(before.last_reviewed);
+    const wins = !again && (!rival || mine > theirs || (mine === theirs && at > rival.at));
     const v = wins ? { ...line.v } : {};
+    // The copy's counters before this line moved them, and after.
+    const from = {}, to = {};
+    for (const c of COUNTERS) {
+        if (line.add?.[c] === undefined) continue;
+        to[c] = Number(line.v[c]) || 0;
+        from[c] = to[c] - line.add[c];
+    }
     if (line.add && !again) {
-        for (const c of COUNTERS) {
-            if (line.add[c] !== undefined) v[c] = Math.max(0, (Number(before[c]) || 0) + line.add[c]);
+        let was = null;
+        try { was = JSON.parse(counted?.counts ?? 'null'); } catch { /* none kept */ }
+        // From the base a line taken here had: that line's part is in already.
+        const sameBase = isPlainObject(was?.base) && Object.keys(from).every(c => was.base[c] === from[c] && Number.isSafeInteger(was.sent?.[c]));
+        for (const c of Object.keys(from)) {
+            const step = sameBase ? to[c] - was.sent[c] : line.add[c];
+            v[c] = Math.max(0, (Number(before[c]) || 0) + step);
         }
     }
     if (Object.keys(v).length && !sameValues(before, v, Object.keys(v))) {
@@ -515,8 +536,9 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
         harvest(ctx, device, at);
     }
     if (!again) {
-        ctx.prep(`INSERT INTO sync_counted (device, row_key, sent_at) VALUES (?, ?, ?)
-            ON CONFLICT (device, row_key) DO UPDATE SET sent_at = excluded.sent_at`).run(device, k, line.at);
+        ctx.prep(`INSERT INTO sync_counted (device, row_key, sent_at, counts) VALUES (?, ?, ?, ?)
+            ON CONFLICT (device, row_key) DO UPDATE SET sent_at = excluded.sent_at, counts = excluded.counts`)
+            .run(device, k, line.at, Object.keys(from).length ? JSON.stringify({ base: from, sent: to }) : null);
     }
     const after = encodeByKey(ctx, t, k)?.v ?? null;
     const seq = headOf(ctx, t, k)?.seq ?? head?.seq ?? null;
@@ -604,6 +626,12 @@ function judge(ctx, device, line, now, final) {
     const exists = rowExists(ctx, t, k);
     const head = headOf(ctx, t, k);
     const rival = rivalOf(ctx, t, k, g, line.base, device);
+    // A group's line carries that group's columns only (a schedule line too, judged apart below).
+    if (g !== NEW_LINE && g !== GONE_LINE && isPlainObject(line.v)) {
+        const allowed = groupColumns(t, g);
+        const stray = Object.keys(line.v).find(c => !allowed.includes(c));
+        if (stray !== undefined) return refusedAnswer(ctx, t, k, 'unknown_column', stray.slice(0, 64), `not a column of group ${g}`);
+    }
     if (isSchedule && exists && isPlainObject(line.v)) return judgeSchedule(ctx, device, line, at, rival, head);
 
     if (g === GONE_LINE) {
@@ -624,11 +652,6 @@ function judge(ctx, device, line, now, final) {
     }
 
     if (!isPlainObject(line.v)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a line carries its columns');
-    if (g !== NEW_LINE) {
-        const allowed = groupColumns(t, g);
-        const stray = Object.keys(line.v).find(c => !allowed.includes(c));
-        if (stray !== undefined) return refusedAnswer(ctx, t, k, 'unknown_column', stray.slice(0, 64), `not a column of group ${g}`);
-    }
     const sent = Object.keys(line.v);
     if (!exists) {
         if (head?.gone && !(g === NEW_LINE && at > head.at)) return refusedAnswer(ctx, t, k, 'gone', null, 'removed for good here');

@@ -278,7 +278,8 @@ function takeAnswers(ctx, batch, res, tally, now) {
             // A new row's early part that stood (merged, not lost) still holds its line for the late part.
             if (local && !(holds && !lost)) clearLine(db, local);
             // A schedule that gave way to a later rating is no lost version: its rating is in the history.
-            const ratedApart = a.s === 'merged' && wire.t === 'flashcards' && wire.g === 'schedule';
+            const ratedApart = a.s === 'merged' && wire.t === 'flashcards' && wire.g === 'schedule'
+                && wire.v?.last_reviewed !== a.row?.last_reviewed;
             if (lost && wire.v && !ratedApart) {
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',

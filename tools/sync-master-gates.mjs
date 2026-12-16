@@ -756,6 +756,8 @@ const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcar
     check('a difficulty outside the model\'s bounds is refused', push([line({ fsrs_difficulty: 0.5 })]), [['refused', 'bad_value', 'fsrs_difficulty']]);
     check('a rating dated two days past the master\'s clock is refused', push([line({ last_reviewed: S.isoOf(w.sim.now + 48 * S.HOUR) })]),
         [['refused', 'too_far_ahead', 'last_reviewed']]);
+    check('a schedule line carrying a card\'s text is refused, the text stays', [push([line({ front: 'Changed', stability: 3 })]), w.master.one('SELECT front FROM flashcards WHERE uuid = ?', C).front],
+        [[['refused', 'unknown_column', 'front']], 'Front']);
     check('a stability far above anything in the history stands (bounds only)', push([line({ state: 2, stability: 900, last_reviewed: at })]), [['accepted', null, null]]);
     check('counters added: a non-integer is refused', push([line({ review_count: 1 }, { add: { review_count: 0.5 } })]), [['refused', 'bad_value', null]]);
     check('counters added: an unknown counter is refused', push([line({ review_count: 1 }, { add: { stability: 1 } })]), [['refused', 'bad_value', null]]);
@@ -777,6 +779,54 @@ const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcar
     w.later(10 * MIN);
     await w.settle();
     check('a rating sent again from a copy whose clock runs ahead counts once', [cut, cardOn(w.master, C).review_count, w.same()], [true, 1, [0, 0]]);
+    w.close();
+}
+
+{
+    // A push whose answer is lost, then another rating before the line goes
+    // again: the first rating is in already, the second counts once.
+    const w = world();
+    const [d1] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d1, C);
+    try { await w.sync(d1, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
+    w.later(); rateOn(d1, C);
+    await w.settle();
+    check('a rating after a push whose answer was lost: two ratings count two', [cardOn(w.master, C).review_count, reviewsOn(w.master, C).length, w.same()], [2, 2, [0, 0]]);
+    w.close();
+}
+{
+    // A rating made while the push is out: the line stays, and counts only the new rating.
+    const w = world();
+    const [d1] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d1, C);
+    let rated = false;
+    const during = { ...w.net, push: (req) => {
+        const res = w.net.push(req);
+        if (!rated) { rated = true; w.later(); rateOn(d1, C); }
+        return res;
+    } };
+    await syncRound(d1.db, during, { now: d1.time() });
+    await w.settle();
+    check('a rating made while the push was out: two ratings count two', [rated, cardOn(w.master, C).review_count, reviewsOn(w.master, C).length, w.same()], [true, 2, 2, [0, 0]]);
+    w.close();
+}
+{
+    // An edit of the schedule that is no rating (the same last_reviewed) goes by its time.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    w.later(); rateOn(d1, C);
+    await w.settle();
+    w.later(); d2.stamp(() => d2.run('UPDATE flashcards SET next_review = ? WHERE uuid = ?', S.isoOf(w.sim.now + 50 * 24 * S.HOUR), C));
+    w.later(); d1.stamp(() => d1.run('UPDATE flashcards SET next_review = ? WHERE uuid = ?', S.isoOf(w.sim.now + 90 * 24 * S.HOUR), C));
+    const later = cardOn(d1, C).next_review;
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('two schedule edits with no rating: the later stands', [cardOn(w.master, C).next_review, w.same()], [later, [0, 0]]);
     w.close();
 }
 
