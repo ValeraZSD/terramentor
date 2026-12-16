@@ -186,7 +186,8 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         // redraw it could not judge is not shown to be better, so it is not kept.
         // Words that do not teach (letter codes, notes for captions, unnamed
         // shapes) go back in the same pass: the redraw is kept when it has
-        // fewer problems of both kinds together and no more collisions.
+        // fewer problems of both kinds together and no more collisions, so a
+        // redraw that clears a collision but adds a wording problem is not.
         const problems = kind === 'animation' ? (layoutProblems(spec) ?? []) : [];
         const wording = kind === 'animation' ? (wordingProblems(spec) ?? []) : [];
         if (problems.length || wording.length) {
@@ -198,17 +199,19 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
                 const leftWording = redrawn === null ? null : wordingProblems(redrawn);
                 const before = drawingCensus(spec);
                 const after = left === null || leftWording === null ? null : drawingCensus(redrawn);
-                // A letter on N parts may become one name ("H", "H", "H" to
-                // "hastati"); every other word stays.
-                const merged = wording.reduce((n, p) => n + (p.kind === 'code' ? p.count - 1 : 0), 0);
+                // Letter codes may go ("T", "T", "T" to "triarii"), but every
+                // other word stays, and a redraw sent back for codes writes
+                // at least one new name.
+                const named = wording.some(p => p.kind === 'code') ? 1 : 0;
                 if (before && after && left.length <= problems.length
                     && left.length + leftWording.length < problems.length + wording.length
-                    && after.words >= before.words - merged && after.shapes >= Math.ceil((before.shapes - merged) * 0.8)) {
+                    && after.words - after.codes >= before.words - before.codes + named
+                    && after.shapes >= Math.ceil((before.shapes - before.codes) * 0.8)) {
                     save(redrawn);
                     spec = redrawn;
                 }
             } catch (err) {
-                if (!signal?.aborted) console.warn(`Visual author: the layout pass failed, keeping the first drawing: ${err.message}`);
+                if (!signal?.aborted) console.warn(`Visual author: the redraw pass failed, keeping the first drawing: ${err.message}`);
             }
         }
         return { spec, briefHash: hash, kind };

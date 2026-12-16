@@ -947,14 +947,14 @@ const SHAPES = /^(line|polyline|polygon|path|rect|circle|ellipse|text|image|use)
  * How much a drawing holds: `words` (lines of text a reader sees at some
  * moment of the loop: two labels merged into one text with two lines are
  * still two, a label kept at opacity 0 is none) and `shapes` (every drawn
- * element, texts included), outside defs and markers. null when it cannot be
- * counted. A redraw that clears its collisions by dropping or hiding words is
+ * element, texts included), outside defs and markers, and `codes` (texts that
+ * are a bare letter code, not chemistry). null when it cannot be counted. A redraw that clears its collisions by dropping or hiding words is
  * not a fix.
  */
 export function drawingCensus(source) {
     try {
         const svg = parse(String(source || ''));
-        if (!svg) return { words: 0, shapes: 0 };
+        if (!svg) return { words: 0, shapes: 0, codes: 0 };
         const all = flat(svg);
         if (all.length > MAX_NODES) return null;
         const rules = classRules(svg);
@@ -962,15 +962,19 @@ export function drawingCensus(source) {
         const times = Array.from({ length: SAMPLES }, (_, i) => (i * loop) / SAMPLES);
         const shown = new Map();
         const hidden = new Set();
-        let words = 0, shapes = 0;
+        let words = 0, shapes = 0, codes = 0;
         // Document order: a parent comes before its children.
         for (const n of all) {
             if (hidden.has(n.parent) || HIDDEN_CONTAINERS.has(n.parent?.name)) { hidden.add(n); continue; }
             if (!SHAPES.test(n.name)) continue;
             shapes++;
-            if (n.name === 'text' && opacityOver(n, rules, times, 'fill', shown).some(o => o > VISIBLE)) words += lineCount(n);
+            if (n.name === 'text' && opacityOver(n, rules, times, 'fill', shown).some(o => o > VISIBLE)) {
+                words += lineCount(n);
+                const text = textOf(n);
+                if (CODE.test(text) && !chemical(text)) codes++;
+            }
         }
-        return { words, shapes };
+        return { words, shapes, codes };
     } catch {
         return null;
     }
@@ -1011,6 +1015,8 @@ const chemical = (text) => /^(?:\p{Lu}\p{Ll}?\d*)+$/u.test(text) && text.match(/
 const NAMED_AREA = 150;
 /** A word this close to a shape's box names it. */
 const NAME_REACH = 12;
+/** A named shape this small is a legend swatch: it names every shape of its colour. */
+const SWATCH_AREA = 400;
 /** A row name at the left margin names a shape this far along its row. */
 const ROW_REACH = 80;
 
@@ -1033,7 +1039,7 @@ function noteMark(text) {
     // the two sides of a word equation ("speed = distance / time").
     for (const [mark, name] of [[/\s*(?:→|->|⇒|⟶|⟹|←|↔|⇌)\s*/, 'an arrow'], [/\s=\s/, 'an equals sign']]) {
         const parts = text.split(mark);
-        if (parts.length > 1 && parts.every(p => WORD.test(p)) && !parts.some(p => /[+/×*·−\d]|\s-\s/.test(p))) return `${name} stands between words`;
+        if (parts.length > 1 && parts.every(p => WORD.test(p)) && !parts.some(p => /[+/×*·−\d]|\s[-x]\s/.test(p))) return `${name} stands between words`;
     }
     return '';
 }
@@ -1041,10 +1047,11 @@ function noteMark(text) {
 /**
  * Where a shape may REST, longest hold first: its static matrix, or, for a
  * shape that pops or slides in and then holds (a building appearing on a
- * plan), each matrix it keeps for at least a quarter of the loop. A shape
- * that keeps moving has none and is left to the clock.
+ * plan), each matrix it keeps in view (`seen`, one flag per sample) for at
+ * least an eighth of the loop; where it waits unseen does not count. A
+ * shape that keeps moving has none and is left to the clock.
  */
-function restingMatrices(node, rules, times, memo) {
+function restingMatrices(node, rules, times, memo, seen) {
     const m = staticMatrix(node, rules);
     if (m) return [m];
     const series = motionOf(node, rules, times, memo);
@@ -1053,15 +1060,15 @@ function restingMatrices(node, rules, times, memo) {
     const held = [];
     for (const cand of series) {
         if (held.some(h => same(h.m, cand))) continue;
-        const n = series.filter(x => same(x, cand)).length;
-        if (n >= times.length / 4) held.push({ m: cand, n });
+        const n = series.filter((x, i) => seen[i] && same(x, cand)).length;
+        if (n >= times.length / 8) held.push({ m: cand, n });
     }
     return held.sort((a, b) => b.n - a.n).map(h => h.m);
 }
 
-/** A shape's box where it rests inside the frame; null when it never does. */
-function shapeBox(node, rules, times, memo, frame) {
-    for (const m of restingMatrices(node, rules, times, memo)) {
+/** A shape's box where it rests in view inside the frame; null when it never does. */
+function shapeBox(node, rules, times, memo, frame, seen) {
+    for (const m of restingMatrices(node, rules, times, memo, seen)) {
         const b = boxAt(node, m);
         if (b && b[0] >= -1 && b[1] >= -1 && b[2] <= frame[0] + 1 && b[3] <= frame[1] + 1) return b;
     }
@@ -1089,13 +1096,20 @@ function boxAt(node, m) {
 
 const gap = (a, b) => Math.max(0, a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3]);
 
-/** A rect, circle or ellipse's box in its own coordinates, before any transform. */
+/** A rect, circle or ellipse's box in its parent's coordinates (its own transform applied). */
 function localBox(node) {
     const a = node.attrs;
-    if (node.name === 'rect') return [num(a.x, 0), num(a.y, 0), num(a.x, 0) + num(a.width, 0), num(a.y, 0) + num(a.height, 0)];
-    if (node.name !== 'circle' && node.name !== 'ellipse') return null;
-    const rx = num(node.name === 'circle' ? a.r : a.rx, 0), ry = num(node.name === 'circle' ? a.r : a.ry, 0);
-    return [num(a.cx, 0) - rx, num(a.cy, 0) - ry, num(a.cx, 0) + rx, num(a.cy, 0) + ry];
+    let b;
+    if (node.name === 'rect') b = [num(a.x, 0), num(a.y, 0), num(a.x, 0) + num(a.width, 0), num(a.y, 0) + num(a.height, 0)];
+    else if (node.name === 'circle' || node.name === 'ellipse') {
+        const rx = num(node.name === 'circle' ? a.r : a.rx, 0), ry = num(node.name === 'circle' ? a.r : a.ry, 0);
+        b = [num(a.cx, 0) - rx, num(a.cy, 0) - ry, num(a.cx, 0) + rx, num(a.cy, 0) + ry];
+    } else return null;
+    if (!a.transform) return b;
+    const k = parseTransform(a.transform);
+    if (Math.abs(k[1]) > 1e-6 || Math.abs(k[2]) > 1e-6) return null;
+    const p = apply(k, b[0], b[1]), q = apply(k, b[2], b[3]);
+    return [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])];
 }
 
 function wordingIn(source) {
@@ -1126,7 +1140,7 @@ function wordingIn(source) {
             // "H = hastati", "H: hastati", "H stands for hastati", "hastati (H)".
             const key = new RegExp(`(?:^|[^\\p{L}])${code}(?:\\s*[=:–—-]\\s*|\\s+(?:is|for|stands for|means)\\s+)\\p{L}{3,}|\\p{L}{3,}\\s*\\(${code}\\)`, 'u');
             if (texts.some(t => t.text !== code && key.test(t.text))) continue;
-            problems.push({ kind: 'code', label: code, count: n, message: `"${code}" is written on ${n} parts but nothing on the picture says what it stands for. Write the part's own name in full words instead of the letter (or name it once in a key beside the drawing).` });
+            problems.push({ kind: 'code', label: code, message: `"${code}" is written on ${n} parts but nothing on the picture says what it stands for. Write the part's own name in full words instead of the letter (or name it once in a key beside the drawing).` });
         }
     }
 
@@ -1160,9 +1174,10 @@ function wordingIn(source) {
         const outlined = stroke !== 'none' && stroke !== 'transparent' && num(inherited(node, rules, 'stroke-width'), 1) > 0;
         const solidFill = num(inherited(node, rules, 'fill-opacity'), 1) >= 0.5;
         if (!solidFill && !outlined) continue;
-        if (!opacityOver(node, rules, times, outlined && !solidFill ? 'stroke' : 'fill', shown).some(o => o >= 0.5)) continue;
+        const seen = opacityOver(node, rules, times, outlined && !solidFill ? 'stroke' : 'fill', shown).map(o => o >= 0.5);
+        if (!seen.some(Boolean)) continue;
         if (Date.now() > until) return null;
-        const b = shapeBox(node, rules, times, motionMemo, frame);
+        const b = shapeBox(node, rules, times, motionMemo, frame, seen);
         if (!b) continue;
         const [w, h] = [b[2] - b[0], b[3] - b[1]];
         if (w * h < NAMED_AREA || w * h > frameArea / 5 || Math.min(w, h) < 6) continue;
@@ -1191,17 +1206,20 @@ function wordingIn(source) {
     const rowName = (b, t) => t[0] <= frame[0] / 5 && t[2] <= b[0]
         && Math.min(b[3], t[3]) - Math.max(b[1], t[1]) >= (t[3] - t[1]) / 2 && gap(b, t) <= ROW_REACH;
     const near = (box, p) => gap(box, [p[0], p[1], p[0], p[1]]) <= NAME_REACH;
+    const isNamed = (b) => {
+        const mine = leaders.filter(([p, q]) => near(b, p) || near(b, q));
+        return textBoxes.some(t => gap(b, t) <= NAME_REACH || rowName(b, t)
+            || mine.some(([p, q]) => (near(b, p) && near(t, q)) || (near(b, q) && near(t, p))));
+    };
+    const partSized = (c) => c && (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]) <= frameArea / 5;
     for (const g of groups.values()) {
         if (Date.now() > until) return null;
-        if (g.grouped) continue;
-        const isNamed = (b) => {
-            const mine = leaders.filter(([p, q]) => near(b, p) || near(b, q));
-            return textBoxes.some(t => gap(b, t) <= NAME_REACH || rowName(b, t)
-                || mine.some(([p, q]) => (near(b, p) && near(t, q)) || (near(b, q) && near(t, p))));
-        };
-        const partSized = (c) => c && (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]) <= frameArea / 5;
-        const named = g.boxes.some((b, i) => isNamed(b) || (partSized(g.parts[i]) && isNamed(g.parts[i].box)));
-        if (named) continue;
+        g.named = g.grouped || g.boxes.some((b, i) => isNamed(b) || (partSized(g.parts[i]) && isNamed(g.parts[i].box)));
+    }
+    // A named legend swatch names every shape of its colour.
+    const keyed = new Set([...groups.values()].filter(g => g.named && g.w * g.h <= SWATCH_AREA).map(g => g.fill));
+    for (const g of groups.values()) {
+        if (g.named || keyed.has(g.fill)) continue;
         const [b, n] = [g.boxes[0], g.boxes.length];
         const what = `${g.fill} ${g.node.name} about ${r(g.w)} by ${r(g.h)}`;
         problems.push({

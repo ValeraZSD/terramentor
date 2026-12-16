@@ -598,6 +598,7 @@ check('a plain sentence is not', noteIn('The threads coil into chromosomes').len
 check('a quantity with its symbol is not', noteIn('θ₁ = 30°').length === 0 && noteIn('target = 25').length === 0 && noteIn('v = 3 m/s').length === 0);
 check('a reaction arrow between formulas is not', noteIn('2H₂O → O₂ + 4H⁺').length === 0);
 check('a word equation is not', noteIn('speed = distance / time').length === 0 && noteIn('carbon dioxide + water → glucose + oxygen').length === 0);
+check('a word equation with a times sign is not', noteIn('force = mass x acceleration').length === 0);
 check('an ampersand inside a name is not', noteIn('AT&amp;T lays the cable').length === 0);
 check('a back or two-way arrow between words is reported', noteIn('warm ↔ cold').length === 1 && noteIn('heat ⇌ light').length === 1);
 const twoLines = wordingProblems(plain('<text x="20" y="190" font-size="16" fill="#111111"><tspan x="20" dy="0">The threads coil</tspan><tspan x="20" dy="18">into chromosomes; envelope breaks</tspan></text>')).filter(p => p.kind === 'note');
@@ -661,6 +662,13 @@ check('a stack drawn as one group is named by one name beside the stack',
     unnamed(`<g fill="#2563eb">${box(106, 112, 88, 6, '#2563eb')}${box(118, 124, 64, 6, '#2563eb')}${box(130, 136, 40, 6, '#2563eb')}</g>${label(104, 148, 'bracket set', ' text-anchor="end"')}`).length === 0);
 check('…but shapes far apart in one group are not one part',
     unnamed(`<g>${box(20, 40, 30, 30)}${box(300, 180, 40, 30)}</g>${label(54, 60, 'house')}`).length === 1);
+const waitIn = (attr, values) => `<animate${attr === 'transform' ? 'Transform attributeName="transform" type="translate"' : ` attributeName="${attr}"`} values="${values}" keyTimes="0;0.7;0.72;1" dur="12s" repeatCount="indefinite"/>`;
+check('a part that waits unseen and fades in where it lands is read where it lands',
+    unnamed(`<g>${waitIn('transform', '0 60;0 60;0 0;0 0')}<rect x="100" y="60" width="40" height="30" fill="#2563eb">${waitIn('opacity', '0;0;1;1')}</rect></g>${label(150, 80, 'hastati')}`).length === 0);
+check('a legend swatch names the shapes of its colour',
+    unnamed(`${box(40, 40, 80, 40, '#16a34a')}${box(250, 200, 14, 14, '#16a34a')}${label(270, 212, 'Reactant')}`).length === 0);
+check('a shape placed by its own transform is compared where it is drawn',
+    unnamed(`<g>${popIn}<rect transform="translate(200 100)" x="0" y="0" width="40" height="30" fill="#2563eb"/>${label(245, 120, 'Name')}</g>`).length === 0);
 check('a ground strip across the frame is ground, not a part',
     unnamed(`${box(0, 190, 360, 30, '#d1d5db')}${box(150, 100, 40, 40)}${label(200, 125, 'block')}`).length === 0);
 check('a drawing it cannot read is not judged', wordingProblems('<svg') === null);

@@ -1117,7 +1117,12 @@ const CODED = brief('three letter labels for one line of soldiers');
 check('a redraw that writes three letters as one name is kept', (await authorVisual({ kind: 'animation', brief: CODED })).spec === afterWording);
 afterWording = NOTED.replace('coiling; envelope breaks', 'The front line steps up');
 const CODES_GONE = brief('a redraw that drops the letters and names nothing');
-check('…but one that drops the letters and writes no name is not', (await authorVisual({ kind: 'animation', brief: CODES_GONE })).spec === firstWording);
+drawCalls.length = 0;
+check('…but one that drops the letters and writes no name is not',
+    (await authorVisual({ kind: 'animation', brief: CODES_GONE })).spec === firstWording && drawCalls.length === 2, `${drawCalls.length} calls`);
+afterWording = NOTED.replace('coiling; envelope breaks', 'The front line steps up').replace('</svg>', `${letter(40, 'T')}</svg>`);
+const ONE_LETTER = brief('a redraw that keeps one letter and names nothing');
+check('…nor one that keeps a single letter', (await authorVisual({ kind: 'animation', brief: ONE_LETTER })).spec === firstWording);
 firstWording = NOTED;
 mode = 'draw';
 drawCalls.length = 0;
