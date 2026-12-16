@@ -105,7 +105,8 @@ await require('esbuild').build({
                     purgeDeleted: async (table, id) => { globalThis.__calls.push(['purge', table, id]); return { removed: true }; },
                     // A preview picture with no alt looks up its stored description.
                     mediaInfo: async () => null,
-                };`,
+                };
+                export const newAttemptId = () => 'attempt';`,
                 loader: 'js',
             }));
         },
