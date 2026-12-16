@@ -2732,7 +2732,8 @@ try {
       addColumnIfMissing(table, 'uuid', 'TEXT');
       const same = SYNC_TABLES[table].sameAs;
       if (same) {
-        // Named by the row it belongs to (syncTables.js `sameAs`), new rows and old.
+        // Named by the row it belongs to (syncTables.js `sameAs`), new rows and old,
+        // and renamed with it (a deleted topic gives its uuid back to a file: softDelete.js releaseUuid).
         const [col, parent] = same;
         const name = (row) => `(SELECT p.uuid FROM ${parent} p /* with deleted */ WHERE p.id = ${row}.${col})`;
         db.exec(`
@@ -2740,6 +2741,10 @@ try {
           CREATE TRIGGER IF NOT EXISTS ${table}_uuid_ai AFTER INSERT ON ${table}
           WHEN NEW.uuid IS NULL BEGIN
             UPDATE ${table} SET uuid = ${name('NEW')} WHERE rowid = NEW.rowid;
+          END;
+          CREATE TRIGGER IF NOT EXISTS ${table}_uuid_au AFTER UPDATE OF uuid ON ${parent}
+          WHEN NEW.uuid IS NOT OLD.uuid BEGIN
+            UPDATE ${table} SET uuid = NEW.uuid WHERE ${col} = NEW.id;
           END;
         `);
         named += db.prepare(`UPDATE ${table} SET uuid = ${name(table)} WHERE uuid IS NULL`).run().changes;

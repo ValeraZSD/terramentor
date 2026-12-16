@@ -25,6 +25,7 @@
 // No model calls, no network. Scratch database and vault, set IN-PROCESS
 // before anything is imported.
 
+import { randomUUID } from 'node:crypto';
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -171,6 +172,21 @@ check('...and every row a v4 uuid',
     UUID_TABLES.filter(t => db.prepare(`SELECT uuid FROM ${t}`).pluck().all().some(u => !V4.test(u || ''))), []);
 check('a topic\'s estimate is named by its topic\'s uuid, on every copy alike',
     db.prepare('SELECT m.uuid = n.uuid FROM node_mastery m JOIN nodes n ON n.id = m.node_id WHERE n.id = ?').pluck().get(fx.n), 1);
+{
+    // A topic that gives its uuid back (softDelete.js releaseUuid) takes its
+    // estimate's along, and a new topic under the old uuid gets an estimate of its own.
+    const was = db.prepare('SELECT uuid, project_id FROM nodes WHERE id = ?').get(fx.n);
+    const fresh = randomUUID();
+    db.prepare('UPDATE nodes SET uuid = ? WHERE id = ?').run(fresh, fx.n);
+    const again = Number(db.prepare('INSERT INTO nodes (uuid, project_id, title) VALUES (?, ?, ?)').run(was.uuid, was.project_id, 'Brought back').lastInsertRowid);
+    let made = 'made';
+    try { db.prepare('INSERT INTO node_mastery (node_id, mastery_score) VALUES (?, 0.2)').run(again); } catch (err) { made = err.message; }
+    check('a topic renamed takes its estimate\'s uuid along; its old uuid is free for a new topic\'s',
+        [db.prepare('SELECT uuid FROM node_mastery WHERE node_id = ?').pluck().get(fx.n) === fresh, made,
+            db.prepare('SELECT uuid FROM node_mastery WHERE node_id = ?').pluck().get(again) === was.uuid], [true, 'made', true]);
+    db.prepare('DELETE FROM nodes WHERE id = ?').run(again);
+    db.prepare('UPDATE nodes SET uuid = ? WHERE id = ?').run(was.uuid, fx.n);
+}
 check('two rows never share one (UNIQUE refuses a copy)', (() => {
     const [a, b] = db.prepare('SELECT rowid AS r, uuid FROM review_log ORDER BY rowid LIMIT 2').all();
     try { db.prepare('UPDATE review_log SET uuid = ? WHERE rowid = ?').run(a.uuid, b.r); return 'allowed'; }
@@ -273,7 +289,7 @@ copyFileSync(DB_PATH, OLD);
     // The trigger that moves a claim's mark by uuid came after the columns.
     old.exec('DROP TRIGGER mastery_evidence_mark_ad');
     for (const t of UUID_TABLES.filter(x => !FIRST_UUID_TABLES.includes(x))) {
-        old.exec(`DROP TRIGGER IF EXISTS ${t}_uuid_ai; DROP INDEX IF EXISTS idx_${t}_uuid; ALTER TABLE ${t} DROP COLUMN uuid;`);
+        old.exec(`DROP TRIGGER IF EXISTS ${t}_uuid_ai; DROP TRIGGER IF EXISTS ${t}_uuid_au; DROP INDEX IF EXISTS idx_${t}_uuid; ALTER TABLE ${t} DROP COLUMN uuid;`);
     }
     old.exec(`
         DELETE FROM study_time WHERE device <> '${LOCAL_DEVICE}';
