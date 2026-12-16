@@ -1000,6 +1000,8 @@ const ELEMENT_SYMBOLS = new Set('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K
 const NAMED_AREA = 150;
 /** A word this close to a shape's box names it. */
 const NAME_REACH = 12;
+/** A row name at the left margin names a shape this far along its row. */
+const ROW_REACH = 80;
 
 const visibleTexts = (svg, rules, times, shown) => flat(svg)
     .filter(n => n.name === 'text' && !ancestorHidden(n))
@@ -1061,6 +1063,18 @@ function shapeBox(node, rules, times, memo) {
 
 const gap = (a, b) => Math.max(0, a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3]);
 
+/** A rect, circle or ellipse's box in its own coordinates, before any transform. */
+function localBox(node) {
+    const a = node.attrs;
+    if (node.name === 'rect') return [num(a.x, 0), num(a.y, 0), num(a.x, 0) + num(a.width, 0), num(a.y, 0) + num(a.height, 0)];
+    if (node.name !== 'circle' && node.name !== 'ellipse') return null;
+    const rx = num(node.name === 'circle' ? a.r : a.rx, 0), ry = num(node.name === 'circle' ? a.r : a.ry, 0);
+    return [num(a.cx, 0) - rx, num(a.cy, 0) - ry, num(a.cx, 0) + rx, num(a.cy, 0) + ry];
+}
+
+/** Whether a text's anchor point sits on a box. */
+const onBox = (b, x, y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+
 function wordingIn(source) {
     const svg = parse(String(source || ''));
     if (!svg || flat(svg).length > MAX_NODES) return null;
@@ -1091,31 +1105,54 @@ function wordingIn(source) {
         }
     }
 
-    // A solid shape the learner must tell apart is named when words sit on
-    // or beside it, or when a shape of the same size and colour is named (a
-    // row of boxes, a mirrored pair, named once).
+    // A shape the learner must tell apart is named when words sit on or
+    // beside it, at the start of its row, in its own group, or when a shape
+    // of the same size and colour is named (a row of boxes, a mirrored pair,
+    // named once).
     const [fw, fh] = frameSize(svg);
     const frameArea = fw > 0 && fh > 0 ? fw * fh : 360 * 240;
     const textBoxes = labelsOf(svg, rules).filter(l => texts.some(t => t.node === l.node)).map(l => l.box);
+    const textNodes = new Set(texts.map(t => t.node));
+    // Leader lines: a still line from a label to the part it names.
+    const leaders = flat(svg).filter(n => n.name === 'line' && !ancestorHidden(n)).map(n => {
+        const m = staticMatrix(n, rules);
+        if (!m) return null;
+        const a = n.attrs;
+        return [apply(m, num(a.x1, 0), num(a.y1, 0)), apply(m, num(a.x2, 0), num(a.y2, 0))];
+    }).filter(l => l && l.every(finite));
     const groups = new Map();
     const motionMemo = new WeakMap();
     for (const node of flat(svg)) {
         if (!/^(rect|circle|ellipse|polygon)$/.test(node.name) || ancestorHidden(node)) continue;
         const fill = String(inherited(node, rules, 'fill') ?? '#000').trim().toLowerCase();
         if (fill === 'none' || fill === 'transparent' || /^url\(/.test(fill)) continue;
-        // A tint is a region, not a thing; a ghost never shown solid is not one either.
-        if (num(inherited(node, rules, 'fill-opacity'), 1) < 0.5) continue;
-        if (!opacityOver(node, rules, times, 'fill', shown).some(o => o >= 0.5)) continue;
+        // A bare tint is a region, not a thing; a tint with a drawn outline
+        // (a room on a plan) is a thing. A ghost never shown is neither.
+        const stroke = String(inherited(node, rules, 'stroke') ?? 'none').trim().toLowerCase();
+        const outlined = stroke !== 'none' && stroke !== 'transparent' && num(inherited(node, rules, 'stroke-width'), 1) > 0;
+        const solidFill = num(inherited(node, rules, 'fill-opacity'), 1) >= 0.5;
+        if (!solidFill && !outlined) continue;
+        if (!opacityOver(node, rules, times, outlined && !solidFill ? 'stroke' : 'fill', shown).some(o => o >= 0.5)) continue;
         const b = shapeBox(node, rules, times, motionMemo);
         if (!b) continue;
         const [w, h] = [b[2] - b[0], b[3] - b[1]];
         if (w * h < NAMED_AREA || w * h > frameArea / 5 || Math.min(w, h) < 6) continue;
         const kind = `${node.name} ${r(w)}x${r(h)} ${fill}`;
-        if (!groups.has(kind)) groups.set(kind, { node, fill, w, h, boxes: [] });
+        if (!groups.has(kind)) groups.set(kind, { node, fill, w, h, boxes: [], grouped: false });
         groups.get(kind).boxes.push(b);
+        // Words written on the shape in its own group travel with it (a word
+        // tile that slides): compare them in the group's own coordinates.
+        const own = localBox(node);
+        if (own && node.parent?.children.some(c => textNodes.has(c) && onBox(own, num(c.attrs.x, 0), num(c.attrs.y, 0)))) groups.get(kind).grouped = true;
     }
+    // A row name starts at the left margin, level with its row, before it.
+    const rowName = (b, t) => t[0] <= (fw > 0 ? fw : 360) / 5 && t[2] <= b[0]
+        && Math.min(b[3], t[3]) - Math.max(b[1], t[1]) >= (t[3] - t[1]) / 2 && gap(b, t) <= ROW_REACH;
+    const near = (box, p) => gap(box, [p[0], p[1], p[0], p[1]]) <= NAME_REACH;
+    const leads = (b, t) => leaders.some(([p, q]) => (near(b, p) && near(t, q)) || (near(b, q) && near(t, p)));
     for (const g of groups.values()) {
-        if (g.boxes.some(b => textBoxes.some(t => gap(b, t) <= NAME_REACH))) continue;
+        if (g.grouped) continue;
+        if (g.boxes.some(b => textBoxes.some(t => gap(b, t) <= NAME_REACH || rowName(b, t) || leads(b, t)))) continue;
         const [b, n] = [g.boxes[0], g.boxes.length];
         const what = `${g.fill} ${g.node.name} about ${r(g.w)} by ${r(g.h)}`;
         problems.push({

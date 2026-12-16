@@ -631,6 +631,21 @@ check('one of a matching pair named names both',
 check('a box holding its own words is named', unnamed(`${box(40, 80, 40, 30, '#94a3b8')}${label(50, 100, '25')}`).length === 0);
 check('dots, tints and the backdrop are not shapes to name',
     unnamed(`${box(0, 0, 360, 240, '#2563eb', ' fill-opacity="0.18"')}${box(0, 0, 360, 240, '#111111')}<circle cx="100" cy="100" r="4" fill="#111111"/>${box(40, 40, 80, 60, '#2563eb', ' fill-opacity="0.2"')}`).length === 0);
+const outlined = ' fill-opacity="0.25" stroke="#1e40af" stroke-width="2"';
+check('a tinted box with a drawn outline is a thing to name, not a region',
+    unnamed(`${box(60, 80, 24, 52, '#2563eb', outlined)}${box(276, 80, 24, 52, '#2563eb', outlined)}${label(130, 220, 'central axis')}`).length === 1);
+check('an outlined tint with its name beside it is named',
+    unnamed(`${box(150, 60, 60, 24, '#b45309', outlined)}${label(150, 104, 'Main hall')}`).length === 0);
+check('a row name at the start of its row names the row',
+    unnamed(`${label(12, 106, 'hastati')}${box(104, 88, 32, 24, '#2563eb', outlined)}${box(156, 88, 32, 24, '#2563eb', outlined)}`).length === 0);
+check('a word far along the row does not',
+    unnamed(`${label(12, 106, 'hastati')}${box(204, 88, 32, 24, '#2563eb', outlined)}`).length === 1);
+check('a level word in the middle of the picture is not a row name (a phase label beside a planet)',
+    unnamed(`${label(110, 166, 'New')}<circle cx="210" cy="160" r="16" fill="#2563eb"/>`).length === 1);
+check('a name joined to the shape by a leader line names it',
+    unnamed(`<circle cx="210" cy="160" r="16" fill="#2563eb"/><line x1="210" y1="176" x2="210" y2="198" stroke="#1e3a8a"/>${label(190, 213, 'Earth')}`).length === 0);
+check('words drawn in the same group as a moving box name it',
+    unnamed(`<g><animateTransform attributeName="transform" type="translate" values="0 0;80 0;80 0;80 0" dur="8s" repeatCount="indefinite"/><g>${box(40, 80, 72, 32, '#16a34a', outlined)}${label(52, 100, 'Morgen')}</g></g>`).length === 0);
 const popIn = '<animateTransform attributeName="transform" type="scale" values="0.2;0.2;1;1;0.2" keyTimes="0;0.02;0.07;0.95;1" dur="12s" repeatCount="indefinite"/>';
 check('a shape that pops in and then holds is read where it rests',
     unnamed(`<g transform="translate(100 155)"><g>${popIn}${box(-14, -32, 28, 64)}</g></g>`).length === 1);
