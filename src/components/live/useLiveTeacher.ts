@@ -194,6 +194,8 @@ export function useLiveTeacher() {
     /** A mute or unmute pressed here that the server has not yet said back: until it does, the
      *  page holds it, so a state made before the press cannot switch the microphone back on. */
     const muteWanted = useRef<boolean | null>(null);
+    /** Counts the presses of Mute and Unmute, so a request that failed undoes only the latest press. */
+    const mutePresses = useRef(0);
 
     /** The session state taken last, so one made before it that lands after it is not taken. */
     const lastState = useRef<{ id: string; seq: number } | null>(null);
@@ -891,6 +893,7 @@ export function useLiveTeacher() {
             micGen.current++;
             media.current?.micNode.port.postMessage({ gen: micGen.current });
         }
+        const press = ++mutePresses.current;
         muteWanted.current = on;
         mutedRef.current = on;
         setMuted(on);
@@ -900,8 +903,8 @@ export function useLiveTeacher() {
             if (isGone(err)) { lost(id); return; }
             // A mute the server did not hear stays on here: the page sends nothing while it holds it.
             // An unmute it did not hear is undone, as the server still drops the microphone, unless
-            // another press came since.
-            if (!on && idRef.current === id && muteWanted.current === false) {
+            // another press came since (Mute and Unmute again, both still on their way).
+            if (!on && idRef.current === id && press === mutePresses.current) {
                 muteWanted.current = null;
                 const off = !!sessionRef.current?.muted;
                 mutedRef.current = off;

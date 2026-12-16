@@ -326,6 +326,9 @@ app.post('/api/live/sessions', async (req, res) => {
     /** @type {{ app: string, title: string, key: string | null } | undefined} */
     let watched;
     if (onWindow) {
+        // An ended session's pick still waits for the helper: what its window tells before the answer
+        // (a password hold) would be taken for this one's. Its answer comes within the watch's wait.
+        if (replacingWindow) return refuse(res, 409, 'switching', k('The screen teacher could not watch that window. Try again in a moment.'));
         const look = readLook(req.body?.look);
         let watching;
         // Held until the session is made (nothing below waits after the watch), so a second start

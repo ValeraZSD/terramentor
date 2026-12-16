@@ -751,6 +751,31 @@ try {
     ok('a window picked while a password field in it has the focus goes on held', r.status === 200 && r.json?.state === 'live' && r.json?.held === true, r.text);
     await call('POST', `/api/live/sessions/${id5}/end`, {});
 
+    // A window start while an ended session's pick still waits for the helper: what that pick's window
+    // tells before its answer (here a password hold) is never taken for the new session's.
+    r = await call('POST', '/api/live/sessions', start);
+    const id6 = r.json?.id;
+    helper.events({ t: 'target', state: 'gone' });
+    let releasePick = () => { };
+    helper.hold = new Promise(res => { releasePick = res; });
+    helper.heldOnWatch = true;
+    const watchesAsked = helper.asked.filter(a => a.t === 'watch').length;
+    const pickWaiting = call('POST', `/api/live/sessions/${id6}/window`, { window: '123' });
+    await until(() => helper.asked.filter(a => a.t === 'watch').length > watchesAsked, 2000);
+    await call('POST', `/api/live/sessions/${id6}/end`, {});
+    const startDuring = call('POST', '/api/live/sessions', start);
+    await wait(150);
+    helper.hold = null;
+    releasePick();
+    const startedDuring = await startDuring;
+    await pickWaiting;
+    if (startedDuring.json?.id) await call('POST', `/api/live/sessions/${startedDuring.json.id}/end`, {});
+    ok('a window start while an ended session\'s pick still waits is refused, not given that window\'s hold',
+        startedDuring.status === 409 && startedDuring.json?.reason === 'switching', startedDuring.text);
+    r = await call('POST', '/api/live/sessions', start);
+    ok('and once that pick is answered, a start goes on unheld', r.status === 200 && r.json?.held === false, r.text);
+    await call('POST', `/api/live/sessions/${r.json?.id}/end`, {});
+
     // A session that ends while the helper looks for another window: the helper stops again.
     r = await call('POST', '/api/live/sessions', start);
     const id4 = r.json?.id;
@@ -990,7 +1015,20 @@ async function realHelper(exe, fixtureExe) {
         const viaKey = await until(() => events.find(e => e.t === 'press' && e.via === 'key'), 3000);
         ok('the pause key pauses', viaKey?.what === 'pause', JSON.stringify(viaKey));
         link.send('state', { state: 'live', epoch: 2, link: true, muted: false });
-        await until(() => events.find(e => e.t === 'frame' && e.epoch === 2), 3000);
+        const atTwo = await until(() => events.find(e => e.t === 'frame' && e.epoch === 2), 3000);
+
+        // A ring still being looked up when a pause comes is not drawn after it, even once live again.
+        const across = link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm4', seconds: 30, why: 'Export' }, n: atTwo?.n ?? 1 }, 3000).catch(e => e);
+        link.send('state', { state: 'paused', epoch: 3, link: true, muted: false });
+        link.send('state', { state: 'live', epoch: 3, link: true, muted: false });
+        r = await across;
+        ok('a ring looked up across a pause and resume is not drawn after it, and says why', r?.shown === false && /paused/.test(r.why ?? ''), JSON.stringify(r));
+        await until(() => events.find(e => e.t === 'frame' && e.epoch === 3), 3000);
+        // The same for one still being looked up when every mark is cleared.
+        const acrossClear = link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm5', seconds: 30, why: 'Export' }, n: events.filter(e => e.t === 'frame').at(-1)?.n ?? 1 }, 3000).catch(e => e);
+        link.send('clear', {});
+        r = await acrossClear;
+        ok('a ring looked up while every mark is cleared is not drawn after it, and says why', r?.shown === false && /cleared/.test(r.why ?? ''), JSON.stringify(r));
 
         fixture('focus password');
         const held = await until(() => events.find(e => e.t === 'held' && e.on === true), 3000);

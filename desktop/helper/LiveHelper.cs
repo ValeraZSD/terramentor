@@ -376,6 +376,9 @@ namespace Terramentor.LiveHelper {
         bool stopped;
         /** Counts the clears of every mark, so a mark still being looked up during one is not drawn after it. */
         int clearGen;
+        /** Counts the pauses and the times the window was minimised, so a mark still being looked up
+         *  during one is not drawn after it, even once live or shown again. */
+        int pauseGen;
         bool marksDirty = true;
         bool refreshing;
         DateTime nextRefresh = DateTime.MinValue;
@@ -459,6 +462,7 @@ namespace Terramentor.LiveHelper {
             this.muted = muted;
             bool changed = e != epoch;
             epoch = e;
+            if (wasLive && !Live) pauseGen++;
             cap.Epoch = e;
             cap.Sending = Live;
             // Back to live, or live in a new epoch: the window goes whole on the next beat, changed or not.
@@ -493,6 +497,7 @@ namespace Terramentor.LiveHelper {
         void PauseHere(string via) {
             if (!Live) return;
             localPause = true;
+            pauseGen++;
             pauseEpoch = epoch;
             cap.Sending = false;
             strip.SetState(state, link, muted, true);
@@ -549,12 +554,14 @@ namespace Terramentor.LiveHelper {
                 Left = ext.L + mark.X0, Top = ext.T + mark.Y0, Right = ext.L + mark.X1, Bottom = ext.T + mark.Y1,
                 Name = wantName, WindowArea = (double)ext.W * ext.H,
             };
-            int gen = clearGen;
+            int gen = clearGen, paused = pauseGen;
             ThreadPool.QueueUserWorkItem(_ => {
                 Uia.Found found = Uia.FindWithin(snapAt, 1500);
                 helper.Post(() => {
                     if (stopped) { Reply(q, id, false, "the window is no longer watched", null, null); return; }
-                    if (gen != clearGen) { Reply(q, id, false, "the marks were cleared before it was drawn", null, null); return; }
+                    // (A reason is at most 40 characters: the server drops a longer answer.)
+                    if (gen != clearGen) { Reply(q, id, false, "cleared before it was drawn", null, null); return; }
+                    if (paused != pauseGen) { Reply(q, id, false, "paused or hidden before it was drawn", null, null); return; }
                     Native.RECT now = Native.Ext(Target);
                     if (found != null) {
                         mark.Element = found.Element;
@@ -649,7 +656,7 @@ namespace Terramentor.LiveHelper {
             if (hidden) {
                 if (layerShown) { layer.Hide(); layerShown = false; }
                 if (stripShown) { strip.Hide(); stripShown = false; }
-                if (!minimised) { minimised = true; wire.Send(J.Obj("t", "target", "state", "minimised")); }
+                if (!minimised) { minimised = true; pauseGen++; wire.Send(J.Obj("t", "target", "state", "minimised")); }
                 return;
             }
             if (minimised) { minimised = false; marksDirty = true; wire.Send(J.Obj("t", "target", "state", "shown")); }
