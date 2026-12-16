@@ -25,19 +25,23 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { posix } from 'node:path';
+import { isAbsolute, posix, relative } from 'node:path';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const HARNESSES = ['harness', 'anki-harness', 'vault-harness', 'dock-harness']; // as in run-gates.mjs
 const CODE = ['*.js', '*.mjs', '*.cjs', '*.ts', '*.tsx', ':(exclude)src/locales/**'];
-const SUITE_PATHS = ['tools/*-gates.mjs', 'tools/*harness*/**'];
+// `:(glob)` so `*` stops at a `/`: a fixture under tools/fixtures/ named x-gates.mjs is no suite.
+const GATES = ':(glob)tools/*-gates.mjs';
+const SUITE_PATHS = [GATES, ':(glob)tools/*harness*/**'];
 const EXT = /\.(?:[cm]?js|tsx?)$/;
 
 const argv = process.argv.slice(2);
 const ALL = argv.includes('--all');
-const query = argv.filter((a) => a !== '--all').join(' ').trim()
-    // Git Bash rewrites an argument that starts with `/` into a Windows path: `/api/x` arrives as `C:/Program Files/Git/api/x`.
-    .replace(/^[A-Za-z]:\/Program Files\/Git(?=\/api\/)/, '');
+// Untrimmed: an interface string may start or end with a space.
+const raw = argv.filter((a) => a !== '--all').join(' ');
+// Git Bash rewrites an argument that starts with `/` into a Windows path: `/api/x` arrives as `C:/Program Files/Git/api/x`.
+const query = /^[A-Za-z]:[\\/]/.test(raw) && /[\\/]api[\\/]/.test(raw) && !existsSync(raw)
+    ? raw.replace(/\\/g, '/').replace(/^.*?(?=\/api\/)/, '') : raw.trim();
 if (!query) {
     console.log('usage: node tools/where.mjs <name | path | /api/route | "interface text"> [--all]');
     process.exit(1);
@@ -50,12 +54,12 @@ const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** `git grep` hits as { file, line, text }. */
-function grep(args, paths = CODE) {
-    const r = spawnSync('git', ['grep', '-n', '-I', '--untracked', '--no-color', ...args, '--', ...paths],
+function grep(args, paths = CODE, { filesOnly = false } = {}) {
+    const r = spawnSync('git', ['grep', filesOnly ? '-l' : '-n', '-I', '--untracked', '--no-color', ...args, '--', ...paths],
         { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 << 20 });
-    if (r.status > 1) throw new Error(r.stderr || `git grep exited ${r.status}`);
+    if (r.error || r.status === null || r.status > 1) throw new Error(r.stderr || r.error?.message || `git grep exited ${r.status}`);
     return r.stdout.split('\n').filter(Boolean).map((l) => {
-        if (args.includes('-l')) return { file: l, line: 0, text: '' };
+        if (filesOnly) return { file: l, line: 0, text: '' };
         const a = l.indexOf(':');
         const b = l.indexOf(':', a + 1);
         return { file: l.slice(0, a), line: Number(l.slice(a + 1, b)), text: l.slice(b + 1) };
@@ -64,7 +68,10 @@ function grep(args, paths = CODE) {
 
 const isSuiteFile = (f) => /^tools\/[^/]+-gates\.mjs$/.test(f) || /^tools\/[^/]*harness[^/]*\//.test(f);
 const isComment = (t) => /^\s*(\/\/|\*|\/\*)/.test(t);
-const isImport = (t) => /^\s*import\b|^\s*export\s+(\*|\{[^}]*\})\s+from\b|\brequire\(|\bimport\(/.test(t);
+const isImport = (t) => /^\s*import\b|^\s*export\s+(\*|\{[^}]*\})\s+from\b|\brequire\(|\bimport\(|^\s*\}\s*from\s/.test(t);
+/** An import line that names `name` only inside its module path (`from '../hooks/useStudyClock'`) does not use it. */
+const importsOnlyThePath = (t, name) => isImport(t)
+    && !new RegExp(`(^|[^\\w$])${reEsc(name)}($|[^\\w$])`).test(t.replace(/(['"`])[^'"`]*\1/g, "''"));
 
 /** A suite's name as run-gates takes it: `tools/x-gates.mjs` → `x`, a harness → its folder. */
 function suiteNames(hitFiles) {
@@ -79,7 +86,7 @@ function suiteNames(hitFiles) {
     }
     // A harness folder that run-gates does not run by itself belongs to the suites that name it.
     for (const dir of otherDirs) {
-        for (const h of grep(['-l', '-F', '-e', `${dir}/`, '-e', `'${dir}'`], ['tools/*-gates.mjs'])) {
+        for (const h of grep(['-F', '-e', `${dir}/`, '-e', `'${dir}'`], [GATES], { filesOnly: true })) {
             names.add(h.file.match(/^tools\/(.+)-gates\.mjs$/)[1]);
         }
     }
@@ -98,17 +105,22 @@ function fileNamePattern(file) {
     const q = '[\'"`]';
     const extOpt = `(${reEsc(ext)}|\\.[cm]?[jt]sx?)?`;
     if (!tail) return `${q}(\\./|\\.\\./)*${reEsc(top)}${reEsc(ext)}${q}`;
-    if (!tail.includes('/')) return `(${reEsc(top)}/${reEsc(tail)}${extOpt}|${q}${reEsc(tail)}${reEsc(ext)})${q}`;
+    // `readServer('today.js')` names a server module by its bare name; an `index.js` is everyone's, so it needs its folder.
+    if (!tail.includes('/')) return tail === 'index' ? `${reEsc(top)}/index${extOpt}${q}` : `(${reEsc(top)}/${reEsc(tail)}${extOpt}|${q}${reEsc(tail)}${reEsc(ext)})${q}`;
     return `[/'"\`]${reEsc(tail)}${extOpt}${q}`;
 }
 
 /** The suites whose source names `file`, or (when given) the name itself. */
 function suitesFor(files, name) {
-    const args = ['-l', '-E'];
-    for (const f of files) args.push('-e', fileNamePattern(f));
-    const hits = grep(args, SUITE_PATHS).map((h) => h.file);
-    if (name) hits.push(...grep(['-l', '-w', '-F', '-e', name], SUITE_PATHS).map((h) => h.file));
-    return suiteNames(new Set(hits));
+    const hits = [];
+    if (files.length) {
+        const args = ['-E'];
+        for (const f of files) args.push('-e', fileNamePattern(f));
+        hits.push(...grep(args, SUITE_PATHS, { filesOnly: true }).map((h) => h.file));
+    }
+    // The name in a suite's code, not in its comments.
+    if (name) hits.push(...grep(['-w', '-F', '-e', name], SUITE_PATHS).filter((h) => !isComment(h.text)).map((h) => h.file));
+    return suiteNames(new Set(hits.filter(isSuiteFile)));
 }
 
 function printSuites(suites, what) {
@@ -119,12 +131,13 @@ function printSuites(suites, what) {
 }
 
 /** One line per file that uses it: `file:12,40,88  <first use>`; suite files are left to the suites line. */
-function printUsers(hits, label = 'used in') {
+function printUsers(hits, label = 'used in', name = null) {
     const byFile = new Map();
     let comments = 0;
     for (const h of hits) {
         if (isSuiteFile(h.file)) continue;
         if (isComment(h.text)) { comments++; continue; }
+        if (name && importsOnlyThePath(h.text, name)) continue;
         if (!byFile.has(h.file)) byFile.set(h.file, []);
         byFile.get(h.file).push(h);
     }
@@ -132,7 +145,7 @@ function printUsers(hits, label = 'used in') {
     const files = [...byFile.keys()].sort((a, b) => order(a) - order(b) || a.localeCompare(b));
     const lines = [...byFile.values()].reduce((n, l) => n + l.length, 0);
     say(`${label} ${files.length} file${files.length === 1 ? '' : 's'} (${lines} line${lines === 1 ? '' : 's'}${comments ? `, +${comments} in comments` : ''}):`);
-    const cap = ALL ? Infinity : 22;
+    const cap = ALL ? Infinity : 18;
     for (const f of files.slice(0, cap)) {
         const hs = byFile.get(f);
         if (ALL) {
@@ -154,18 +167,19 @@ function whereFile(input) {
     say(`where ${file}  (file)`);
     const exports = grep(['-E', '-e', '^\\s*export\\s'], [file]).filter((h) => !isComment(h.text));
     say(`exports (${exports.length}):`);
-    for (const h of exports.slice(0, ALL ? Infinity : 12)) say(`  ${file}:${h.line}  ${clip(h.text.trim(), 130)}`);
-    if (!ALL && exports.length > 12) say(`  … +${exports.length - 12} (--all)`);
+    for (const h of exports.slice(0, ALL ? Infinity : 8)) say(`  ${file}:${h.line}  ${clip(h.text.trim(), 130)}`);
+    if (!ALL && exports.length > 8) say(`  … +${exports.length - 8} (--all)`);
 
     // Importers: any import whose specifier ends in this file's name and resolves to it.
     const noExt = file.replace(EXT, '');
-    const base = posix.basename(noExt);
-    const spec = `(from|import\\(|require\\()\\s*['"\`][^'"\`]*/${reEsc(base)}(\\.[a-z]+)?['"\`]`;
+    // An index file is imported by its folder's name.
+    const base = posix.basename(noExt) === 'index' ? `${reEsc(posix.basename(posix.dirname(noExt)))}(/index)?` : reEsc(posix.basename(noExt));
+    const spec = `(from|import\\(|require\\()\\s*['"\`][^'"\`]*/${base}(\\.[a-z]+)?['"\`]`;
     const importers = grep(['-E', '-e', spec]).filter((h) => {
-        const m = h.text.match(new RegExp(`['"\`]([^'"\`]*/${reEsc(base)}(?:\\.[a-z]+)?)['"\`]`));
+        const m = h.text.match(new RegExp(`['"\`]([^'"\`]*/${base}(?:\\.[a-z]+)?)['"\`]`));
         if (!m || !m[1].startsWith('.')) return false;
         const resolved = posix.normalize(posix.join(posix.dirname(h.file), m[1])).replace(EXT, '');
-        return resolved === noExt || resolved === `${noExt}/index`;
+        return resolved === noExt || `${resolved}/index` === noExt;
     });
     printUsers(importers, 'imported by');
     printSuites(suitesFor([file]), file);
@@ -184,15 +198,23 @@ function whereRoute(input) {
     if (!defs.length) { say('no route matches; for text inside a route file, ask for the text'); return; }
     for (const h of defs) say(`def  ${h.file}:${h.line}  ${clip(h.text.trim(), 130)}`);
 
-    // Callers: the route after /api, a template expression or any segment where a :param stands.
+    // Callers: `/api/...` or `${BASE}/...` anywhere, a bare `/projects/...` only in src/api.ts (its helpers add
+    // the base); a template expression or any segment stands where a :param does.
     const callers = [];
     for (const route of new Set(defs.map((d) => d.route))) {
         const seg = route.replace(/^\/api/, '').split('/')
             .map((s) => (s.startsWith(':') ? '(\\$\\{[^}]*\\}|[^/\'"`$]+)' : reEsc(s))).join('/');
-        callers.push(...grep(['-E', '-e', `${seg}([^A-Za-z0-9_/-]|$)`], [...CODE, ':(exclude)server/routes/**']));
+        const end = '([^A-Za-z0-9_/-]|$)';
+        callers.push(...grep(['-E', '-e', `(/api|\\$\\{BASE\\})${seg}${end}`], [...CODE, ':(exclude)server/routes/**']));
+        callers.push(...grep(['-E', '-e', `['"\`]${seg}${end}`], ['src/api.ts']));
     }
-    printUsers(callers, 'called from');
-    printSuites(suitesFor([...new Set(defs.map((d) => d.file))], path), 'its route file or path');
+    const calls = callers.filter((h) => !/\.use\(/.test(h.text));
+    printUsers(calls, 'called from');
+    const suites = new Set([
+        ...suitesFor([...new Set(defs.map((d) => d.file))]),
+        ...suiteNames(new Set(calls.filter((h) => isSuiteFile(h.file) && !isComment(h.text)).map((h) => h.file))),
+    ]);
+    printSuites([...suites].sort(), 'its route file or calling it');
 }
 
 // ---- interface text (en.json key) or any other text -----------------------
@@ -205,7 +227,7 @@ function whereText(text) {
         say(`where "${clip(text, 70)}"  (interface text)`);
         const lines = readFileSync(`${ROOT}${enPath}`, 'utf8').split('\n');
         const at = lines.findIndex((l) => l.trimStart().startsWith(`${JSON.stringify(forms[0])}:`));
-        say(`def  ${enPath}:${at + 1}${forms.length > 1 ? `  (${forms.map((f) => f.slice(text.length) || 'key').join(', ')})` : ''}`);
+        say(`def  ${enPath}${at >= 0 ? `:${at + 1}` : ''}${forms.length > 1 ? `  (${forms.map((f) => f.slice(text.length) || 'key').join(', ')})` : ''}`);
         const locales = readdirSync(`${ROOT}src/locales`).filter((f) => f.endsWith('.json') && f !== 'en.json');
         const missing = locales.filter((f) => {
             const j = JSON.parse(readFileSync(`${ROOT}src/locales/${f}`, 'utf8'));
@@ -244,16 +266,19 @@ function whereName(name) {
     for (const h of shownDefs) say(`def  ${h.file}:${h.line}  ${clip(h.text.trim(), 130)}`);
     if (defs.length > shownDefs.length) say(`     … +${defs.length - shownDefs.length} more definitions (--all)`);
     const defKeys = new Set(defs.map((d) => `${d.file}:${d.line}`));
-    printUsers(hits.filter((h) => !defKeys.has(`${h.file}:${h.line}`)));
+    printUsers(hits.filter((h) => !defKeys.has(`${h.file}:${h.line}`)), 'used in', name);
     const defFiles = [...new Set(defs.filter((d) => !isSuiteFile(d.file)).map((d) => d.file))];
     printSuites(suitesFor(defFiles, name), defFiles.length ? `${defFiles.slice(0, 2).join(', ')} or ${name}` : name);
 }
 
-const asFile = query.replace(/\\/g, '/');
-if (/^\/(api\/)?[\w:./-]*$/.test(query) && !existsSync(`${ROOT}${asFile.slice(1)}`)) whereRoute(query.startsWith('/api') ? query : `/api${query}`);
-else if (/[/\\]/.test(query) && EXT.test(query) && existsSync(`${ROOT}${asFile}`)) whereFile(asFile);
+// A path, absolute or relative to the checkout, as the checkout-relative path git grep takes.
+const asFile = (isAbsolute(query) && !query.startsWith('/') ? relative(ROOT, query) : query).replace(/\\/g, '/').replace(/^\.\//, '');
+const looksLikeFile = /[/\\]/.test(query) && EXT.test(query);
+if (/^\/(api\/)?[\w:./-]*$/.test(query) && !EXT.test(query)) whereRoute(query.startsWith('/api') ? query : `/api${query}`);
+else if (looksLikeFile && !asFile.startsWith('..') && existsSync(`${ROOT}${asFile}`)) whereFile(asFile);
+else if (looksLikeFile) say(`no such file in this checkout: ${asFile} (paths are relative to ${ROOT})`);
 else if (/^[A-Za-z_$][\w$]*$/.test(query)) whereName(query);
-else whereText(query);
+else whereText(raw);
 
 say(`(${((performance.now() - started) / 1000).toFixed(2)}s)`);
 console.log(out.join('\n'));
