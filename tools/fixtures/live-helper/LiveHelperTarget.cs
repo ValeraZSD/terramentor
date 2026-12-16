@@ -9,8 +9,8 @@
 //
 //   window <hwnd> <pid> ext <l> <t> <r> <b> button <l> <t> <r> <b>
 //
-// Commands: tick on|off, focus password|button, popup on|off, close,
-// affinity <hwnd>, exstyle <hwnd>, invoke <hwnd> <name>, hotkey <hwnd>,
+// Commands: tick on|off, focus password|button, popup on|off, stray on|off,
+// close, affinity <hwnd>, exstyle <hwnd>, invoke <hwnd> <name>, hotkey <hwnd>,
 // foreground.
 //
 // A window off every screen gets no paint from Windows (its visible part is empty), so a capture
@@ -186,6 +186,9 @@ namespace Terramentor.LiveHelperTarget {
                 case "popup":
                     OnUi(() => ShowPopup(arg == "on"));
                     break;
+                case "stray":
+                    OnUi(() => ShowStrays(arg == "on"));
+                    break;
                 case "close":
                     OnUi(Close);
                     break;
@@ -244,6 +247,38 @@ namespace Terramentor.LiveHelperTarget {
             popup.Show(this);
         }
 
+        // Windows of this program beside the window that are not its pop-ups, each left out of the
+        // picture by one rule of the helper's: one in the class of the shell's taskbar (File Explorer's
+        // windows share the taskbar's process), an unowned pop-up another thread made, and another
+        // window the learner could pick. All unowned pop-ups by style, layered with no picture (so
+        // drawn nowhere) and never activated.
+        IntPtr shellStray;
+        Stray pickable, elsewhere;
+        void ShowStrays(bool on) {
+            if (!on) {
+                if (shellStray != IntPtr.Zero) { RawWindow.DestroyWindow(shellStray); shellStray = IntPtr.Zero; }
+                if (pickable != null) { pickable.Close(); pickable.Dispose(); pickable = null; }
+                var other = elsewhere;
+                elsewhere = null;
+                if (other != null) { try { other.BeginInvoke(new Action(other.Close)); } catch (Exception) { } }
+                return;
+            }
+            if (pickable != null) return;
+            RECT ext = Ext(Handle);
+            shellStray = RawWindow.Make("Shell_TrayWnd", ext.R + 20, ext.T + 20, 220, 120);
+            pickable = new Stray("Another window", true, new Rectangle(ext.L - 260, ext.T + 20, 220, 160));
+            pickable.Show();
+            var at = new Rectangle(ext.R + 20, ext.T + 200, 220, 160);
+            var thread = new Thread(() => {
+                var f = new Stray("", false, at);
+                elsewhere = f;
+                Application.Run(f);
+            });
+            thread.IsBackground = true;
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+        }
+
         // A screen reader's press on the strip. UI Automation (Narrator) must find the button by its name
         // as a button it can invoke; the press itself goes the MSAA way (NVDA, JAWS), because UI
         // Automation's Invoke brings the pressed window to the front as a click would, and on a desktop
@@ -285,6 +320,71 @@ namespace Terramentor.LiveHelperTarget {
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
         [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, int id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+    }
+
+    /** A window of the program that is not a pop-up of the watched one. `pickable`: one Alt+Tab would list
+     *  (made a tool window until shown, so it never gets a taskbar button); otherwise a tool window. */
+    sealed class Stray : Form {
+        readonly bool pickable;
+        bool shown;
+        public Stray(string title, bool pickable, Rectangle at) {
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.Manual;
+            FormBorderStyle = FormBorderStyle.None;
+            Text = title;
+            Bounds = at;
+            this.pickable = pickable;
+        }
+        protected override CreateParams CreateParams {
+            get {
+                var cp = base.CreateParams;
+                cp.Style = unchecked((int)0x80000000);
+                cp.ExStyle |= Layered.WS_EX_LAYERED;
+                if (!shown) cp.ExStyle |= 0x80;
+                return cp;
+            }
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override void OnShown(EventArgs e) {
+            base.OnShown(e);
+            shown = true;
+            if (pickable) SetWindowLong(Handle, -20, GetWindowLong(Handle, -20) & ~0x80);
+        }
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr h, int i);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetWindowLong(IntPtr h, int i, int v);
+    }
+
+    /** A plain window of a class named here, as the shell's taskbar is made (WinForms only makes classes of its own). */
+    static class RawWindow {
+        delegate IntPtr WndProc(IntPtr h, uint m, IntPtr w, IntPtr l);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WNDCLASSEX {
+            public int cbSize;
+            public uint style;
+            public WndProc lpfnWndProc;
+            public int cbClsExtra, cbWndExtra;
+            public IntPtr hInstance, hIcon, hCursor, hbrBackground;
+            public string lpszMenuName, lpszClassName;
+            public IntPtr hIconSm;
+        }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassExW(ref WNDCLASSEX c);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(int ex, string cls, string title, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+        [DllImport("user32.dll")] static extern IntPtr DefWindowProcW(IntPtr h, uint m, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr h);
+        [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandleW(IntPtr name);
+        // Kept for as long as the program runs: Windows calls it for every window of the class.
+        static readonly WndProc Proc = DefWindowProcW;
+        static readonly System.Collections.Generic.HashSet<string> Made = new System.Collections.Generic.HashSet<string>();
+
+        /** WS_POPUP | WS_VISIBLE; a layered tool window that is never activated, with no picture, so drawn nowhere. */
+        public static IntPtr Make(string cls, int x, int y, int w, int h) {
+            IntPtr inst = GetModuleHandleW(IntPtr.Zero);
+            if (Made.Add(cls)) {
+                var c = new WNDCLASSEX { cbSize = Marshal.SizeOf(typeof(WNDCLASSEX)), lpfnWndProc = Proc, hInstance = inst, lpszClassName = cls };
+                RegisterClassExW(ref c);
+            }
+            return CreateWindowExW(0x80 | 0x8000000 | Layered.WS_EX_LAYERED, cls, "", unchecked((int)0x90000000), x, y, w, h, IntPtr.Zero, IntPtr.Zero, inst, IntPtr.Zero);
+        }
     }
 
     /** A pop-up of the window (a menu or a dialog), beside it: owned, never activated, never moved onto a screen. */

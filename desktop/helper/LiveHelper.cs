@@ -291,9 +291,7 @@ namespace Terramentor.LiveHelper {
             uint pid;
             Native.GetWindowThreadProcessId(h, out pid);
             if (pid == ownPid || pid == 0) return false;
-            string cls = Native.ClassOf(h);
-            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return false;
-            return true;
+            return !Native.IsShell(Native.ClassOf(h));
         }
 
         public static List<object> List(uint ownPid) {
@@ -302,7 +300,7 @@ namespace Terramentor.LiveHelper {
                 if (!IsCandidate(h, ownPid)) return true;
                 uint pid;
                 Native.GetWindowThreadProcessId(h, out pid);
-                string path = Native.ProcessPath(pid);
+                string path = Native.ProcessPath(Native.ContentPid(h, pid));
                 list.Add(J.Obj("id", h.ToInt64().ToString(), "title", J.Cap(Native.Title(h), 300), "app", J.Cap(AppName(path), 120), "icon", IconOf(path)));
                 return list.Count < 200;
             }, IntPtr.Zero);
@@ -394,7 +392,7 @@ namespace Terramentor.LiveHelper {
             this.epoch = epoch;
             this.snaps = snaps;
             tid = Native.GetWindowThreadProcessId(target, out pid);
-            App = J.Cap(Candidates.AppName(Native.ProcessPath(pid)), 120);
+            App = J.Cap(Candidates.AppName(Native.ProcessPath(Native.ContentPid(target, pid))), 120);
             Title = J.Cap(Native.Title(target), 300);
             strip = new Strip(Labels(labels), look, App);
             strip.Pressed = OnPress;
@@ -539,7 +537,7 @@ namespace Terramentor.LiveHelper {
             // The control under the mark, found off the UI thread with a time limit: a program that does
             // not answer UI Automation gets the mark where it was put.
             var snapAt = new Uia.Ask {
-                Pid = pid, Target = Target, Popups = Native.PopupsOf(Target, pid, ext),
+                Pid = pid, ContentPid = Native.ContentPid(Target, pid), Target = Target, Popups = Native.PopupsOf(Target, pid, tid, ext),
                 Ring = kind == "ring",
                 Left = ext.L + mark.X0, Top = ext.T + mark.Y0, Right = ext.L + mark.X1, Bottom = ext.T + mark.Y1,
                 Name = wantName, WindowArea = (double)ext.W * ext.H,
@@ -644,7 +642,7 @@ namespace Terramentor.LiveHelper {
             if (minimised) { minimised = false; marksDirty = true; wire.Send(J.Obj("t", "target", "state", "shown")); }
             Native.RECT ext = Native.Ext(Target);
             if (DateTime.UtcNow >= nextPopups) {
-                popupRects = Native.PopupRects(Native.PopupsOf(Target, pid, ext));
+                popupRects = Native.PopupRects(Native.PopupsOf(Target, pid, tid, ext));
                 nextPopups = DateTime.UtcNow.AddMilliseconds(400);
             }
             float scale = Native.ScaleOf(Target);
@@ -700,7 +698,7 @@ namespace Terramentor.LiveHelper {
         /** Both windows sit just above the program's highest window: anything that covers it covers them. */
         void ZOrder() {
             IntPtr top = Target;
-            var popups = new HashSet<IntPtr>(Native.PopupsOf(Target, pid, lastExt));
+            var popups = new HashSet<IntPtr>(Native.PopupsOf(Target, pid, tid, lastExt));
             int steps = 0;
             for (IntPtr h = Native.GetWindow(Target, Native.GW_HWNDPREV); h != IntPtr.Zero && steps < 400; h = Native.GetWindow(h, Native.GW_HWNDPREV), steps++) {
                 if (popups.Contains(h)) top = h;
@@ -974,7 +972,7 @@ namespace Terramentor.LiveHelper {
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
-            Native.SetWindowDisplayAffinity(Handle, Native.WDA_EXCLUDEFROMCAPTURE);
+            if (!Native.SetWindowDisplayAffinity(Handle, Native.WDA_EXCLUDEFROMCAPTURE)) Wire.Log("strip: not left out of capture (" + Marshal.GetLastWin32Error() + ")");
             int round = 2;
             Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
         }
@@ -1279,6 +1277,8 @@ namespace Terramentor.LiveHelper {
         Direct3D11CaptureFramePool pool;
         GraphicsCaptureSession session;
         Windows.Graphics.SizeInt32 poolSize;
+        Windows.Storage.Streams.Buffer pixels;
+        byte[] px;
         static readonly ImageCodecInfo JpegCodec = Array.Find(ImageCodecInfo.GetImageEncoders(), c => c.FormatID == ImageFormat.Jpeg.Guid);
 
         public Capturer(IntPtr target, uint pid, uint tid, Wire wire) {
@@ -1369,13 +1369,17 @@ namespace Terramentor.LiveHelper {
                 int style = Native.GetWindowLong(focus, Native.GWL_STYLE);
                 if (Native.ClassOf(focus).IndexOf("edit", StringComparison.OrdinalIgnoreCase) >= 0 && (style & 0x20) != 0) return true;
             }
+            // A Store app's frame is ApplicationFrameHost's; its password fields are the app's own process.
+            uint content = Native.ContentPid(target, pid);
             uint fgPid;
             IntPtr fg = Native.GetForegroundWindow();
             Native.GetWindowThreadProcessId(fg, out fgPid);
-            if (fgPid != pid) return false;
+            if (fgPid != pid && fgPid != content) return false;
             try {
                 var el = AutomationElement.FocusedElement;
-                return el != null && el.Current.ProcessId == (int)pid && el.Current.IsPassword;
+                if (el == null) return false;
+                int by = el.Current.ProcessId;
+                return (by == (int)pid || by == (int)content) && el.Current.IsPassword;
             } catch (Exception) { return false; }
         }
 
@@ -1385,7 +1389,7 @@ namespace Terramentor.LiveHelper {
             var fresh = Grab();
             if (fresh != null) { if (lastMain != null) lastMain.Dispose(); lastMain = fresh; }
             if (lastMain == null) return;
-            var popups = Native.PopupsOf(target, pid, ext);
+            var popups = Native.PopupsOf(target, pid, tid, ext);
             var rects = Native.PopupRects(popups);
             Native.RECT union = ext;
             foreach (var r in rects) union = Native.RECT.Union(union, r);
@@ -1410,6 +1414,8 @@ namespace Terramentor.LiveHelper {
                 }
                 Sent(thumb);
                 whole = false;
+                // A password field may have taken the focus while it was made: looked at again first.
+                try { CheckHold(); } catch (Exception) { }
                 // Paused, held or moved to a new epoch while it was made: never sent.
                 if (!Sending || held || epoch != Epoch) { whole = true; return; }
                 wire.Send(J.Obj("t", "frame", "epoch", epoch, "n", num, "w", w, "h", h, "jpeg", Convert.ToBase64String(jpeg)));
@@ -1435,21 +1441,27 @@ namespace Terramentor.LiveHelper {
                 var op = SoftwareBitmap.CreateCopyFromSurfaceAsync(newest.Surface);
                 var done = new ManualResetEvent(false);
                 op.Completed = (o, s) => done.Set();
+                // One still running is left to finish on its own (its event set after this returns).
                 if (!done.WaitOne(3000)) return null;
-                using (var sb = op.GetResults()) {
-                    int sw = sb.PixelWidth, sh = sb.PixelHeight;
-                    int w = Math.Min(sw, content.Width), h = Math.Min(sh, content.Height);
-                    if (w <= 0 || h <= 0) return null;
-                    var buf = new Windows.Storage.Streams.Buffer((uint)(sw * sh * 4));
-                    sb.CopyToBuffer(buf);
-                    var px = new byte[buf.Length];
-                    Windows.Storage.Streams.DataReader.FromBuffer(buf).ReadBytes(px);
-                    var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb);
-                    var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-                    for (int y = 0; y < h; y++) Marshal.Copy(px, y * sw * 4, bd.Scan0 + y * bd.Stride, w * 4);
-                    bmp.UnlockBits(bd);
-                    return bmp;
-                }
+                done.Dispose();
+                try {
+                    using (var sb = op.GetResults()) {
+                        int sw = sb.PixelWidth, sh = sb.PixelHeight;
+                        int w = Math.Min(sw, content.Width), h = Math.Min(sh, content.Height);
+                        if (w <= 0 || h <= 0) return null;
+                        // The pixels' buffers are kept while the window keeps its size: a 4K window is 33 MB a beat.
+                        uint need = (uint)(sw * sh * 4);
+                        if (pixels == null || pixels.Capacity != need) pixels = new Windows.Storage.Streams.Buffer(need);
+                        sb.CopyToBuffer(pixels);
+                        if (px == null || px.Length != pixels.Length) px = new byte[pixels.Length];
+                        using (var reader = Windows.Storage.Streams.DataReader.FromBuffer(pixels)) reader.ReadBytes(px);
+                        var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+                        var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+                        for (int y = 0; y < h; y++) Marshal.Copy(px, y * sw * 4, bd.Scan0 + y * bd.Stride, w * 4);
+                        bmp.UnlockBits(bd);
+                        return bmp;
+                    }
+                } finally { op.Close(); }
             }
         }
 
@@ -1508,7 +1520,9 @@ namespace Terramentor.LiveHelper {
         void Dispose() {
             try { if (session != null) session.Dispose(); } catch (Exception) { }
             try { if (pool != null) pool.Dispose(); } catch (Exception) { }
+            try { if (device != null) device.Dispose(); } catch (Exception) { }
             if (lastMain != null) { lastMain.Dispose(); lastMain = null; }
+            pixels = null; px = null;
         }
     }
 
@@ -1553,7 +1567,7 @@ namespace Terramentor.LiveHelper {
 
     static class Uia {
         public sealed class Ask {
-            public uint Pid;
+            public uint Pid, ContentPid;
             public IntPtr Target;
             public List<IntPtr> Popups;
             public bool Ring;
@@ -1602,7 +1616,9 @@ namespace Terramentor.LiveHelper {
         /** An element of the watched program, not the whole window, with a place on screen. */
         static bool Usable(AutomationElement e, Ask a, out System.Windows.Rect r) {
             r = System.Windows.Rect.Empty;
-            if (e == null || e.Current.ProcessId != (int)a.Pid) return false;
+            if (e == null) return false;
+            int by = e.Current.ProcessId;
+            if (by != (int)a.Pid && by != (int)a.ContentPid) return false;
             r = e.Current.BoundingRectangle;
             if (r.IsEmpty || r.Width < 2 || r.Height < 2) return false;
             return r.Width * r.Height < 0.5 * a.WindowArea;
@@ -1711,6 +1727,7 @@ namespace Terramentor.LiveHelper {
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextLengthW(IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
         [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -1798,23 +1815,42 @@ namespace Terramentor.LiveHelper {
             return info.rcWork;
         }
 
-        /** The program's own pop-ups over or beside its window: menus, drop-downs, dialogs. */
-        public static List<IntPtr> PopupsOf(IntPtr target, uint pid, RECT ext) {
+        /** The shell's own windows: the desktop and the taskbars. */
+        public static bool IsShell(string cls) {
+            return cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd";
+        }
+
+        /** The process that draws the window's content: a Store app's frame belongs to ApplicationFrameHost,
+         *  its content and controls to the app's own process (while it shows; else the frame's). */
+        public static uint ContentPid(IntPtr h, uint pid) {
+            if (ClassOf(h) != "ApplicationFrameWindow") return pid;
+            IntPtr core = FindWindowExW(h, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+            uint p = 0;
+            if (core != IntPtr.Zero) GetWindowThreadProcessId(core, out p);
+            return p != 0 ? p : pid;
+        }
+
+        /** The program's own pop-ups over or beside its window: menus, drop-downs, dialogs. A window it owns,
+         *  or an unowned pop-up made by the window's own thread (a menu, a drop-down); never the desktop or
+         *  the taskbar (File Explorer's windows share their process), nor another window of the program the
+         *  learner could have picked instead. */
+        public static List<IntPtr> PopupsOf(IntPtr target, uint pid, uint tid, RECT ext) {
             var list = new List<IntPtr>();
             var near = new RECT { L = ext.L - 600, T = ext.T - 600, R = ext.R + 600, B = ext.B + 600 };
             EnumWindows((h, l) => {
                 if (h == target || !IsWindowVisible(h) || Cloaked(h)) return true;
                 uint p;
-                GetWindowThreadProcessId(h, out p);
+                uint t = GetWindowThreadProcessId(h, out p);
                 if (p != pid) return true;
                 string cls = ClassOf(h);
-                if (cls == "SysShadow" || cls == "IME" || cls.StartsWith("MSCTFIME")) return true;
+                if (cls == "SysShadow" || cls == "IME" || cls.StartsWith("MSCTFIME") || IsShell(cls)) return true;
                 RECT r = Ext(h);
                 if (r.W <= 1 || r.H <= 1) return true;
                 bool owned = false;
                 for (IntPtr o = GetWindow(h, GW_OWNER); o != IntPtr.Zero; o = GetWindow(o, GW_OWNER)) if (o == target) { owned = true; break; }
                 bool popup = (GetWindowLong(h, GWL_STYLE) & unchecked((int)0x80000000)) != 0;
-                if ((owned || popup) && r.Intersects(near)) list.Add(h);
+                if (!owned && (!popup || t != tid || Candidates.IsCandidate(h, 0))) return true;
+                if (r.Intersects(near)) list.Add(h);
                 return list.Count < 8;
             }, IntPtr.Zero);
             return list;
