@@ -1210,10 +1210,9 @@ choiceReply = undefined;
 
 // ---- 26. the plan gives each part its own photos ---------------------------------
 section('26. a lesson of several parts: each part shows the photos the plan gives it');
-// Each part used to be offered every photo no other part had placed yet, so
-// part 1 of a three-part lesson placed them all and parts 2 and 3 showed
-// none. The writer here places every photo it is offered, so what a part
-// shows is what it was offered.
+// A part's writer is offered only the photos the plan gives that part. The
+// writer here places every photo it is offered, so what a part shows is what
+// it was offered: a writer offered every photo would put them all in part 1.
 const { backOffLessonsForTest } = await import(`${B}feedGen.js`);
 backOffLessonsForTest(10 * 60_000); // no background burst writes these topics meanwhile
 const PLAIN_LESSON = LESSON.replace(/\n\n(?:\[\[photo:\d+\]\]|!\[[^\n]*)(?=\n\n)/g, '');
