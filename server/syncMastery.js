@@ -105,12 +105,14 @@ export function rescoreTopic(ctx, nodeId, { score = 0, total = 0 } = {}) {
 const ratedRight = (rating) => Number(rating) >= 2;
 
 /**
- * A card observation new here, less the reviews another observation of its
- * topic already names. Each copy flushes the ratings it has not seen counted
- * (cardEvidence.js), so two copies apart can each write one naming the same
- * reviews; the first here counts them. The rest keeps its own reviews, right
- * as their ratings here say (a rating not here: its share of what is left),
- * and goes when none are left. Returns the row as it now stands, or null.
+ * A card observation as a push wrote it, less the reviews another
+ * observation of its topic here already names. Each copy flushes the ratings
+ * it has not seen counted (cardEvidence.js), so two copies apart can each
+ * write one naming the same reviews; the first here counts them. The rest
+ * keeps its own reviews, right as their ratings here say (ratings not here:
+ * their share of what is left, rounded down), and goes when none are left.
+ * Run on every write, so a line sent again (its answer lost) lands on the
+ * same row. Returns the row as it now stands, or null.
  */
 function trimCardEvidence(ctx, e) {
     const meta = metaOf(e.metadata);
@@ -134,8 +136,8 @@ function trimCardEvidence(ctx, e) {
     const rightOf = (list) => list.filter(u => rating.has(u) && ratedRight(rating.get(u))).length;
     const unknown = reviews.filter(u => !rating.has(u)).length;
     const unknownKept = keep.filter(u => !rating.has(u)).length;
-    const unknownRight = Math.max(0, (Number(e.score) || 0) - rightOf(reviews));
-    const score = Math.min(keep.length, rightOf(keep) + (unknown ? Math.round(unknownRight * unknownKept / unknown) : 0));
+    const unknownRight = Math.min(unknown, Math.max(0, (Number(e.score) || 0) - rightOf(reviews)));
+    const score = rightOf(keep) + (unknown ? Math.floor(unknownRight * unknownKept / unknown) : 0);
     const metadata = JSON.stringify({ ...meta, reviews: keep });
     ctx.prep('UPDATE mastery_evidence SET score = ?, total = ?, metadata = ? WHERE id = ?').run(score, keep.length, metadata, e.id);
     return { ...e, score, total: keep.length, metadata };
@@ -143,13 +145,14 @@ function trimCardEvidence(ctx, e) {
 
 /**
  * An evidence row written here by a push: `before` is it as it stood (null:
- * not here), `seen` whether the log had numbered it before. A row the master
- * never had is folded (a card observation less what another already counts);
- * any other change replays its topic.
+ * not here), `seen` whether the log had numbered it before. A card
+ * observation first loses what another already counts; then a row the master
+ * never had is folded, any other change replays its topic.
  */
 export function evidenceWritten(ctx, uuid, before, seen) {
-    const now = ctx.prep('SELECT * FROM mastery_evidence WHERE uuid = ?').get(uuid) ?? null;
-    if (!before && !seen) { if (now) foldEvidence(ctx, trimCardEvidence(ctx, now)); return; }
+    const written = ctx.prep('SELECT * FROM mastery_evidence WHERE uuid = ?').get(uuid) ?? null;
+    const now = written ? trimCardEvidence(ctx, written) : null;
+    if (!before && !seen) { if (now) foldEvidence(ctx, now); return; }
     const moves = (r) => (r && r.evidence_type !== 'placement' ? { score: Number(r.score) || 0, total: Number(r.total) || 0 } : { score: 0, total: 0 });
     const same = before && now && ['node_id', 'evidence_type', 'score', 'total', 'metadata', 'created_at'].every(c => before[c] === now[c]);
     if (same) return;

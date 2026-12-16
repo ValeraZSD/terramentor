@@ -867,9 +867,13 @@ const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCO
     check('...every copy reads the same', w.same(), [0, 0]);
     w.close();
 }
-for (const first of [0, 1]) {
+const loseAnswer = async (w, d) => {
+    try { await w.sync(d, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
+};
+for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
     // Two copies each flush card ratings into an observation, over reviews
-    // both hold: each review counts once on the master, whichever comes first.
+    // both hold: each review counts once on the master, whichever comes first,
+    // and when the later one's answer is lost and its line goes again.
     const w = world();
     const [d1, d2] = w.ds;
     const { X, C } = course(d1);
@@ -881,9 +885,10 @@ for (const first of [0, 1]) {
     w.later(); const E1 = d1.stamp(() => S.cardsHere(d1, idOf(d1, 'nodes', X), [R1, R2, R3]));
     w.later(); const R4 = rateOn(d2, C, { rating: 3 });
     w.later(); const E2 = d2.stamp(() => S.cardsHere(d2, idOf(d2, 'nodes', X), [R1, R2, R3, R4]));
-    const order = first ? [d2, d1] : [d1, d2];
-    for (const d of order) await w.sync(d);
-    check(`card observations over the same reviews (${first ? 'the wider' : 'the narrower'} first): settled`, await w.settle(), true);
+    const [one, two] = first ? [d2, d1] : [d1, d2];
+    await w.sync(one);
+    if (lose) await loseAnswer(w, two); else await w.sync(two);
+    check(`card observations over the same reviews (${first ? 'the wider' : 'the narrower'} first${lose ? ', the later answer lost' : ''}): settled`, await w.settle(), true);
     const m = estimateOn(w.master, X);
     check('...each review counted once on the master', [m.total_attempts, m.correct_attempts], [4, 3]);
     const rowOn = (c, E) => { const e = c.one('SELECT score, total, metadata FROM mastery_evidence WHERE uuid = ?', E); return e ? [e.score, e.total, JSON.parse(e.metadata).reviews] : null; };
