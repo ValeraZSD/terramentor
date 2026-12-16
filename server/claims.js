@@ -102,7 +102,7 @@ export function recordClaim({ nodeId, correct, questionType = null, attemptId = 
         // The app's newest answer there by its time, not by row number: with sync, an
         // older answer from another computer arrives with a higher number, and is no new answer.
         const mark = stmt(`SELECT id FROM mastery_evidence WHERE node_id = ?
-            ORDER BY created_at DESC, id DESC LIMIT 1`).pluck().get(nodeId) ?? 0;
+            ORDER BY julianday(created_at) DESC, id DESC LIMIT 1`).pluck().get(nodeId) ?? 0;
         const before = row ? Number(row.mastery_score) || 0 : null;
         // Held while a wrong claim has lowered the topic since the app's last
         // answer there: lifting it back would let a loop of right and wrong

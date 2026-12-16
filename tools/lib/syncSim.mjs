@@ -103,7 +103,7 @@ export function cardsHere(c, nodeId, reviews, uuid = c.sim.rng.uuid()) {
 export function claimHere(c, nodeId, correct, uuid = c.sim.rng.uuid()) {
     if (correct) estimateOf(c, nodeId);
     const rec = c.one('SELECT * FROM node_mastery WHERE node_id = ?', nodeId);
-    const mark = c.one('SELECT id FROM mastery_evidence WHERE node_id = ? ORDER BY created_at DESC, id DESC LIMIT 1', nodeId)?.id ?? 0;
+    const mark = c.one('SELECT id FROM mastery_evidence WHERE node_id = ? ORDER BY julianday(created_at) DESC, id DESC LIMIT 1', nodeId)?.id ?? 0;
     const before = rec ? Number(rec.mastery_score) || 0 : null;
     const last = c.one(`SELECT mastery_after FROM mastery_claims WHERE node_id = ? AND evidence_mark = ? AND mastery_after < mastery_before
         ORDER BY id DESC LIMIT 1`, nodeId, mark);
