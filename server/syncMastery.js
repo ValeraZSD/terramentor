@@ -109,10 +109,11 @@ const ratedRight = (rating) => Number(rating) >= 2;
  * observation of its topic here already names. Each copy flushes the ratings
  * it has not seen counted (cardEvidence.js), so two copies apart can each
  * write one naming the same reviews; the first here counts them. The rest
- * keeps its own reviews, right as their ratings here say (ratings not here:
- * their share of what is left, rounded down), and goes when none are left.
- * Run on every write, so a line sent again (its answer lost) lands on the
- * same row. Returns the row as it now stands, or null.
+ * loses those reviews from its own numbers (a card report lowers them without
+ * touching the list: itemReports.js voidCardEvidence), right as their ratings
+ * here say (ratings not here: their share of what was right, rounded up), and
+ * goes when nothing is left. Run on every write, so a line sent again (its
+ * answer lost) lands on the same row. Returns the row as it now stands, or null.
  */
 function trimCardEvidence(ctx, e) {
     const meta = metaOf(e.metadata);
@@ -126,7 +127,9 @@ function trimCardEvidence(ctx, e) {
     const reviews = [...new Set(meta.reviews.filter(u => typeof u === 'string'))];
     const keep = reviews.filter(u => !named.has(u));
     if (keep.length === reviews.length) return e;
-    if (!keep.length) {
+    const dropped = reviews.filter(u => named.has(u));
+    const total = Math.min(keep.length, Math.max(0, (Number(e.total) || 0) - dropped.length));
+    if (total <= 0) {
         ctx.prep('DELETE FROM mastery_evidence WHERE id = ?').run(e.id);
         return null;
     }
@@ -135,12 +138,13 @@ function trimCardEvidence(ctx, e) {
     for (const u of reviews) { const r = ask.get(u); if (r != null) rating.set(u, r); }
     const rightOf = (list) => list.filter(u => rating.has(u) && ratedRight(rating.get(u))).length;
     const unknown = reviews.filter(u => !rating.has(u)).length;
-    const unknownKept = keep.filter(u => !rating.has(u)).length;
+    const unknownDropped = dropped.filter(u => !rating.has(u)).length;
     const unknownRight = Math.min(unknown, Math.max(0, (Number(e.score) || 0) - rightOf(reviews)));
-    const score = rightOf(keep) + (unknown ? Math.floor(unknownRight * unknownKept / unknown) : 0);
+    const rightDropped = rightOf(dropped) + (unknown ? Math.ceil(unknownRight * unknownDropped / unknown) : 0);
+    const score = Math.max(0, Math.min(total, (Number(e.score) || 0) - rightDropped));
     const metadata = JSON.stringify({ ...meta, reviews: keep });
-    ctx.prep('UPDATE mastery_evidence SET score = ?, total = ?, metadata = ? WHERE id = ?').run(score, keep.length, metadata, e.id);
-    return { ...e, score, total: keep.length, metadata };
+    ctx.prep('UPDATE mastery_evidence SET score = ?, total = ?, metadata = ? WHERE id = ?').run(score, total, metadata, e.id);
+    return { ...e, score, total, metadata };
 }
 
 /**

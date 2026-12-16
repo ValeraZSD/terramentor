@@ -242,9 +242,10 @@ step `claims.js` takes from the estimate there and its row records that step
 (later claims and head starts read it; a line sent again keeps it). An answer
 counts whole questions, at most its total. Two copies apart can each flush card
 ratings both hold into an observation: the first to arrive counts them, a later
-one keeps only reviews no other observation of its topic names (right as their
-ratings there say; ratings the master never got take their share of what was
-right, rounded down) and goes when none are left, and its copy takes the
+one loses the reviews another observation of its topic names from its own
+numbers (right as their ratings there say; ratings the master never got take
+their share of what was right, rounded up; a card report lowers the numbers
+without touching the list) and goes when nothing is left, and its copy takes the
 master's row; every write of an observation is trimmed so, so a line sent again
 lands on the same row. A claim marked on an answer removed there is marked on
 its topic's newest answer at or before the claim. (Left open: reviews counted

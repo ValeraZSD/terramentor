@@ -899,6 +899,32 @@ for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
     w.close();
 }
 {
+    // A card report takes a rating out of an observation the master trimmed,
+    // while the answer to its push was lost: the edit goes with the line sent
+    // again, and the reported rating counts nowhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    await w.settle();
+    const R = [3, 1, 3].map(rating => { w.later(); return rateOn(d1, C, { rating }); });
+    await w.settle();
+    w.later(); d1.stamp(() => S.cardsHere(d1, idOf(d1, 'nodes', X), R));
+    w.later(); const R4 = rateOn(d2, C, { rating: 3 });
+    w.later(); const E2 = d2.stamp(() => S.cardsHere(d2, idOf(d2, 'nodes', X), [...R, R4]));
+    await w.sync(d1);
+    await loseAnswer(w, d2);
+    w.later(); d2.stamp(() => {
+        d2.run('UPDATE mastery_evidence SET score = score - 1, total = total - 1 WHERE uuid = ?', E2);
+        S.rebuildHere(d2, idOf(d2, 'nodes', X), -1, -1);
+    });
+    check('a card report on an observation trimmed while its answer was lost: settled', await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...the reported rating counts nowhere, every copy the same',
+        [m.total_attempts, m.correct_attempts, [w.master, d1, d2].map(c => c.one('SELECT COUNT(*) AS n FROM mastery_evidence WHERE uuid = ?', E2).n), w.same()],
+        [3, 2, [0, 0, 0], [0, 0]]);
+    w.close();
+}
+{
     // Reviews the master never got (undone before they travelled): the
     // kept ones take their share of what was right.
     const w = world();
