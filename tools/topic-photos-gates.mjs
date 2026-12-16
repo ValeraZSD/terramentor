@@ -545,6 +545,23 @@ ok('[[photo:1]] is stored as the photo\'s id, on a line of its own', !!hall.uuid
 ok('a number not offered is dropped', !stored.includes('[[photo:5]]') && !/\[\[photo:\d+\]\]/.test(stored));
 ok('an image the model wrote is dropped', !stored.includes('evil.example') && !/!\[[^\]]*\]\(/.test(stored));
 ok('the prose around them is kept', stored.includes('double-eaved hip roof') && stored.includes('Compare that with a temple hall'));
+// A photo a part already shows is not offered to the topic's other parts:
+// every part was given the whole list and the same two photos came back in
+// each part of a three-part lesson.
+const { lessonPhotoBlock } = await import(`${B}ai.js`);
+const allHall = hallsTopic ? photos?.lessonPhotos(hallsTopic.id) : null;
+const part2 = hallsTopic && photos?.photosForPart ? photos.photosForPart(hallsTopic.id, allHall, 2) : null;
+ok('part 2 is offered only the photo part 1 did not show', part2?.offer?.length === 1 && part2.offer[0].uuid === hallRows[1]?.uuid && part2.shown === 1,
+    JSON.stringify(part2 && { offer: part2.offer.map(p => p.uuid), shown: part2.shown }));
+const again1 = hallsTopic && photos?.photosForPart ? photos.photosForPart(hallsTopic.id, allHall, 1) : null;
+ok('part 1 written again is offered both: its own old marker does not count', again1?.offer?.length === 2 && again1.shown === 0,
+    JSON.stringify(again1 && { offer: again1.offer.length, shown: again1.shown }));
+ok('a topic not learned by sight stays null', photos?.photosForPart?.(hallsTopic?.id ?? -1, null, 2)?.offer === null);
+const allShown = lessonPhotoBlock([], { shown: 2 });
+ok('when every photo is already shown, the writer places none and is not told the topic has no pictures',
+    allShown.includes('earlier') && !allShown.includes('NO PICTURES') && !allShown.includes('[[photo:1]]'), allShown);
+const partShown = lessonPhotoBlock([{ subject: 'Bulguksa' }], { shown: 1 });
+ok('...and with some left, it hears that the others were already shown', partShown.includes('[[photo:1]] Bulguksa') && /already/.test(partShown), partShown);
 const feed = hallsTopic ? await (await fetch(`${base}/api/feed?nodeId=${hallsTopic.id}`)).json().catch(() => ({})) : {};
 const card = (feed.items || []).find(c => c.kind === 'lesson' && c.nodeId === hallsTopic?.id);
 ok('the lesson card carries the photo it places, with its credit', card?.photos?.length === 1 && card.photos[0].uuid === hall.uuid

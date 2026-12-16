@@ -4007,14 +4007,21 @@ export const DESCRIPTION_PROMISE_RULE = `WHAT A DESCRIPTION SAYS: what the topic
  * turns the number into the photo's id before the part is kept, so no address
  * a model wrote ever reaches the page.
  */
-export function lessonPhotoBlock(photos) {
+export function lessonPhotoBlock(photos, { shown = 0 } = {}) {
     if (!Array.isArray(photos)) return '';
+    // `shown`: photos another part of this lesson already places
+    // (topicPhotos.js `photosForPart`), left off the list so no photo comes
+    // back in every part.
+    if (photos.length === 0 && shown > 0) {
+        return '\n\nPHOTOS: this topic\'s photos were already shown in earlier parts of this lesson. Show none here: write no photo marker, image link or Markdown image, and do not ask the learner to look at a photo again; say in words what to look for.';
+    }
+    const before = shown > 0 ? ` ${shown === 1 ? 'One more photo was' : `${shown} more photos were`} already shown in another part of this lesson and ${shown === 1 ? 'is' : 'are'} not listed: never ask the learner to look at a photo that is not listed.` : '';
     if (photos.length === 0) {
         return '\n\nNO PICTURES: this topic is learned by recognising things by their look, but the learner sees no photo with it. Never tell them to look at a picture, photo or image, and never promise one; say in words what to look for.';
     }
     const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
     const list = photos.map((p, i) => `[[photo:${i + 1}]] ${clean(p.subject, 160)}${p.shows ? ` (what to look at: ${clean(p.shows, 240)})` : ''}`).join('\n');
-    return `\n\nPHOTOS: the learner sees the real photos listed below with this topic. Where one shows what you are explaining, put its marker on a line of its own, right after the paragraph that talks about it: [[photo:1]] for photo 1 and so on, only these numbers, each at most once, and only the photos this part needs. Then tell the learner what to notice in it. Never write an image link, an image address or a Markdown image, and never describe a photo that is not listed.\n${list}`;
+    return `\n\nPHOTOS: the learner sees the real photos listed below with this topic. Where one shows what you are explaining, put its marker on a line of its own, right after the paragraph that talks about it: [[photo:1]] for photo 1 and so on, only these numbers, each at most once, and only the photos this part needs. Then tell the learner what to notice in it. Never write an image link, an image address or a Markdown image, and never describe a photo that is not listed.${before}\n${list}`;
 }
 
 /**
@@ -4893,7 +4900,7 @@ ${stems.map((s, k) => `${k + 1}. ${s}`).join('\n')}`,
     // `photos`: null for a topic not learned by sight (the prompt is unchanged);
     // for one that is, the photos this part may place, `[{ subject, shows }]`
     // numbered from 1, or [] when it has none to show (server/topicPhotos.js).
-    feed_lesson: (nodeTitle, outline, partIndex, context, priorParts = [], { allowWidget = true, actionNode = false, runningExample = '', lang = null, priorFault = null, review = false, photos = null } = {}) => {
+    feed_lesson: (nodeTitle, outline, partIndex, context, priorParts = [], { allowWidget = true, actionNode = false, runningExample = '', lang = null, priorFault = null, review = false, photos = null, photosShown = 0 } = {}) => {
         const partCount = outline.length;
         const cur = outline[partIndex - 1] || {};
         const upcoming = outline.slice(partIndex)
@@ -4924,7 +4931,7 @@ Rules:
 7. THIS TOPIC IS A TASK, NOT A CONCEPT. Teach the learner what to DO, why it is worth doing, and how they will know they have succeeded. You have NOT seen the tool, site or resource it names: describing its interface — buttons, screens, layout, colours, scoring, menus, what happens when they click — is fabrication, because you would be inventing it. Write about the learner's actions and their standard of success, never about the tool's UI.` : ''}
 
 LESSON OUTLINE (${partCount} part${partCount === 1 ? '' : 's'}):
-${outlineMap}${runningExample ? `\n\nRUNNING EXAMPLE ALREADY IN PLAY (continue it; do not introduce a competing one): ${runningExample}` : ''}${lessonPhotoBlock(photos)}
+${outlineMap}${runningExample ? `\n\nRUNNING EXAMPLE ALREADY IN PLAY (continue it; do not introduce a competing one): ${runningExample}` : ''}${lessonPhotoBlock(photos, { shown: photosShown })}
 
 ${buildVisualsGuide(allowWidget ? {} : { widget: false })}`,
             user: `Topic: ${nodeTitle}
