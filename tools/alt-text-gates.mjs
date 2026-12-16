@@ -67,6 +67,8 @@ const {
 
 const projectId = db.prepare("INSERT INTO projects (name) VALUES ('Pictures')").run().lastInsertRowid;
 const hash = (c) => c.repeat(64);
+// A PNG's signature, then any bytes: what the describe call checks before it sends a file.
+const pngBytes = (text) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(text)]);
 // A file is listed, described and served while a card of its course shows it,
 // so every file here goes on a card.
 const topics = new Map();
@@ -223,7 +225,7 @@ check('...so a later press is answered on its merits', thirdPress.started === fa
 section('what a model\'s description goes through');
 const { mediaStorage: store } = await import(S('vaultStorage.js'));
 const modelRow = (name) => {
-    const h = store.put(Buffer.from(`picture ${name}`)).hash;
+    const h = store.put(pngBytes(`picture ${name}`)).hash;
     db.prepare("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/png', 'image', 8)").run(projectId, h, name);
     onCard(projectId, h);
     return h;
@@ -243,6 +245,14 @@ check('...and a long one is cut by characters, never through a pair', [...longTe
 visionSays = 'UNREADABLE';
 const blankHash = modelRow('leeg.png');
 check('...and "UNREADABLE" stores nothing', (await describeMedia(blankHash)).ok === false && row(blankHash).description === null);
+// A row from another copy (sync) can call a sound a picture: the bytes decide.
+visionAsked = '';
+const soundHash = store.put(Buffer.from('ID3 a sound that a row calls a picture')).hash;
+db.prepare("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'klank.png', 'image/png', 'image', 8)").run(projectId, soundHash);
+onCard(projectId, soundHash);
+const soundRes = await describeMedia(soundHash);
+check('a row that calls a sound a picture is refused before any model is asked',
+    soundRes.ok === false && visionAsked === '' && row(soundHash).description === null, JSON.stringify(soundRes));
 
 section('the gate a model\'s description passes (descriptionCheck.js)');
 const { checkDescription, descriptionLanguage } = await import(S('descriptionCheck.js'));
@@ -397,7 +407,7 @@ check('the language asked for: a region dropped, an unknown or "auto" one is non
 section('the gate in the describe call');
 const dutchProject = db.prepare("INSERT INTO projects (name, content_language) VALUES ('Plaatjes', 'nl')").run().lastInsertRowid;
 const dutchRow = (name) => {
-    const h = store.put(Buffer.from(`plaatje ${name}`)).hash;
+    const h = store.put(pngBytes(`plaatje ${name}`)).hash;
     db.prepare("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/png', 'image', 8)").run(dutchProject, h, name);
     onCard(dutchProject, h);
     return h;
