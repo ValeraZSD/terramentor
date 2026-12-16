@@ -1371,10 +1371,10 @@ ${row.description ?? ''}` : null;
  * One call reads the parts' focus and what each photo shows, made when the
  * first part is written; a photo found after that is placed when the next
  * part is, among the parts still to be written (`photoPartsTodo`). With one
- * part left, or a lesson of one part, no call is needed. An answer that
- * places no photo, twice, spreads them over those parts in their order
- * (`spread`), never all on one. Kept on the plan: a part written again keeps
- * its photos, and a new plan places them anew.
+ * part left, or a lesson of one part, no call is needed. No usable answer in
+ * two tries (a failed call or one that places no photo) spreads them over
+ * those parts in their order (`spread`), never all on one. Kept on the plan:
+ * a part written again keeps its photos, and a new plan places them anew.
  */
 async function givePhotosParts(f, missing, photos, signal) {
     const n = missing.parts.length;
@@ -1394,7 +1394,7 @@ async function givePhotosParts(f, missing, photos, signal) {
             } catch (err) {
                 // A final refusal is no answer about the photos: it ends the burst, unrecorded.
                 if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
-                break;
+                continue; // any other failure: the second attempt is still asked
             }
             const got = parseObjectResponse(resp)?.parts;
             const nums = Array.isArray(got) ? got.map(Number) : [];
@@ -1412,7 +1412,9 @@ async function givePhotosParts(f, missing, photos, signal) {
         const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ? AND kind = 'plan'`).get(missing.plan.id);
         if (!row) return;
         const meta = parseJsonText(row.meta) || {};
-        const was = meta.photoParts && typeof meta.photoParts === 'object' ? meta.photoParts : {};
+        const was = meta.photoParts && typeof meta.photoParts === 'object' ? { ...meta.photoParts } : {};
+        // `spread` says how the last photos placed were placed: placed by part, it goes.
+        if (placed && !spread) delete was.spread;
         meta.photoParts = {
             ...was,
             map: { ...pinned, ...placed, ...(was.map || {}) },

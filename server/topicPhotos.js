@@ -1084,8 +1084,9 @@ export function photosForPart(nodeId, photos, partIndex) {
  * places (`photoStrip`, drawn after the text): on the first part while no
  * part places any, else on the last. A photo the plan gives a part not yet
  * written waits for that part while the topic is taught: in the strip it
- * would be shown twice, there and then in its part. A topic with no photos
- * adds nothing.
+ * would be shown twice, there and then in its part. So does one the plan
+ * gives no part yet while a part is still to be written, which will be given
+ * it. A topic with no photos adds nothing.
  */
 export function lessonPhotoFields(nodeId, content, { partIndex = 1, partCount = 1 } = {}) {
     const rows = rowsOf(nodeId).filter(r => r.status === 'found' && r.hash);
@@ -1097,7 +1098,10 @@ export function lessonPhotoFields(nodeId, content, { partIndex = 1, partCount = 
     const map = photoPartsOf(nodeId);
     const written = new Set(parts.map(r => r.part));
     const taught = !!map && !['completed', 'skipped'].includes(stmt('SELECT status FROM live_nodes nodes WHERE id = ?').get(nodeId)?.status);
-    const waits = (u) => taught && Object.hasOwn(map, u) && !written.has(map[u]);
+    // A photo the plan gives no part yet goes to a part still to be written, if one is left.
+    let unwritten = false;
+    for (let i = 1; i <= partCount; i++) if (!written.has(i)) unwritten = true;
+    const waits = (u) => taught && (Object.hasOwn(map, u) ? !written.has(map[u]) : unwritten);
     const unplaced = rows.filter(r => !placedAnywhere.has(r.uuid) && !waits(r.uuid)).map(r => views.get(r.uuid));
     const stripHere = placedAnywhere.size === 0 ? partIndex === 1 : partIndex === partCount;
     return {
