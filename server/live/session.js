@@ -25,6 +25,17 @@
 //     outlive the engine's capped context window.
 //
 // `tick()` runs those checks; the route calls it every few seconds.
+//
+// In window mode (the desktop app on Windows, server/live/helper.js) the
+// pictures come from the helper that watches one window, not from a page, and
+// marks are drawn on that window itself (`surface`): no page needs to watch
+// for a mark to show, each mark is placed on the picture the teacher last saw
+// and answered with the control it landed on, and only a mark drawn counts as
+// help. The strip beside the window can pause, resume, mute and end the
+// session (`press`), a password field with the focus holds the pictures
+// (`held`), and a window closed pauses the session until another is picked
+// (`windowGone`, `useWindow`). A muted microphone reaches nobody, in either
+// mode.
 
 import { randomBytes } from 'node:crypto';
 import { LIVE_TOOLS, describeMark, readToolCall } from './tools.js';
@@ -50,7 +61,15 @@ const runLater = (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
  *   pause: () => void, resume: () => void, close: () => void,
  * }} Engine
  * @typedef {(e: Record<string, unknown>) => void} PageWriter
+ * @typedef {{
+ *   mark: (mark: Record<string, any>, n: number) => Promise<{ shown: boolean, element?: { role: string, name: string } | null, why?: string }>,
+ *   clear: (id: string | null) => void,
+ *   state: (s: Record<string, any>) => void,
+ *   caption: (text: string) => void,
+ * }} Surface  The watched window, through the helper: what the session draws and shows there.
  */
+/** The longest caption the strip is sent: its tail is what shows. */
+const CAPTION_MAX = 400;
 
 /**
  * @param {{
@@ -64,11 +83,21 @@ const runLater = (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
  *   later?: (fn: () => void, ms: number) => () => void,
  *   onUsage?: (usage: Record<string, unknown>) => void,
  *   onEnd?: (summary: Record<string, unknown>) => void,
+ *   surface?: Surface,
+ *   window?: { app: string, title: string, key?: string | null },
  * }} opts
  */
-export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, unheardMs = 1_800_000, later = runLater, onUsage, onEnd }) {
+export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, unheardMs = 1_800_000, later = runLater, onUsage, onEnd, surface, window: watched }) {
     const id = randomBytes(12).toString('hex');
     let level = helpLevel;
+    const mode = surface ? 'window' : 'page';
+    /** The window being watched (window mode), and the pause key while the helper holds it; null while the learner picks another. */
+    let windowNow = watched ? { app: watched.app, title: watched.title, key: watched.key ?? null } : null;
+    let muted = false;
+    let held = false;
+    /** The teacher's words in this turn, for the strip. */
+    let caption = '';
+    let captionTurnOver = false;
     /** @type {'connecting' | 'live' | 'paused' | 'ended'} */
     let state = 'connecting';
     let why = '';
@@ -99,6 +128,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
 
     /** @type {Buffer | null} */
     let lastSent = null;
+    /** The number of the newest picture, and of the newest the teacher was sent (a close-up has none). */
+    let lastFrameNum = 0;
+    let sentNum = 0;
     /** Cancels the wait for the newest frame. @type {(() => void) | null} */
     let frameTimer = null;
     const stopFrameTimer = () => { if (frameTimer) { frameTimer(); frameTimer = null; } };
@@ -106,6 +138,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         stopFrameTimer();
         lastFrameSent = now();
         lastSent = jpeg;
+        if (jpeg === lastFrame) sentNum = lastFrameNum;
         engine.frame(jpeg);
     };
     /** The newest frame goes once the gap has passed, unless it already went. */
@@ -125,11 +158,25 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     // `seq` numbers every state made: answers and events reach the page on separate connections, and
     // one made before the newest it has taken would roll it back (an older epoch, a pause undone).
     let seq = 0;
-    const snapshot = () => ({ id, seq: ++seq, state, why, epoch, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes] });
+    const snapshot = () => ({
+        id, seq: ++seq, state, why, epoch, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes],
+        mode, window: windowNow ? { ...windowNow } : null, muted, held,
+    });
     /** Whether media the page captured in epoch `e` may still be taken (none named: the current one). */
     const inEpoch = (/** @type {number | undefined} */ e) => e === undefined || e === epoch;
-    const sayState = () => send({ type: 'state', ...snapshot() });
-    const instructions = () => teacherInstructions({ level, notes });
+    const sayState = () => {
+        const s = snapshot();
+        send({ type: 'state', ...s });
+        try { surface?.state(s); } catch { /* a helper that has gone ends the session through its route */ }
+    };
+    const instructions = () => teacherInstructions({ level, notes, where: surface ? 'window' : 'copy' });
+    /** The teacher's words reach the strip as they come; a new turn starts a new caption. @param {string} words */
+    const toCaption = (words) => {
+        if (!surface) return;
+        if (captionTurnOver) { caption = ''; captionTurnOver = false; }
+        caption = `${caption}${words}`.slice(-CAPTION_MAX);
+        try { surface.caption(caption); } catch { }
+    };
 
     /** @param {{ id: string, name: string, args: unknown }} call */
     async function onTool({ id: callId, name, args }) {
@@ -138,6 +185,16 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // Told to the model, never shown to the learner, so English.
         const refuse = (/** @type {string} */ why) => answer({ error: why }, 'WHEN_IDLE');
         if ('error' in call) return refuse(call.error);
+        if (call.kind === 'mark' && surface) {
+            const mark = { ...call.mark, id: `m${++markCount}` };
+            /** @type {{ shown: boolean, element?: { role: string, name: string } | null, why?: string }} */
+            let drawn;
+            try { drawn = await surface.mark(mark, sentNum); } catch { drawn = { shown: false, why: 'the window did not answer' }; }
+            if (state === 'ended') return;
+            if (!drawn?.shown) return refuse(`not shown: ${drawn?.why || 'the window could not show it'}`);
+            help.marks++;
+            return answer({ shown: describeMark(mark, { on: 'window', element: drawn.element }), id: mark.id }, 'SILENT');
+        }
         if (call.kind === 'mark') {
             if (!pages.size) return refuse('not shown: the learner\'s copy of the window is not open');
             const mark = { ...call.mark, id: `m${++markCount}` };
@@ -146,7 +203,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             return answer({ shown: describeMark(mark), id: mark.id }, 'SILENT');
         }
         if (call.kind === 'clear') {
-            send({ type: 'clear', id: call.id });
+            if (surface) { try { surface.clear(call.id); } catch { } } else send({ type: 'clear', id: call.id });
             return answer({ cleared: call.id || 'all' }, 'SILENT');
         }
         if (call.kind === 'note') {
@@ -199,11 +256,14 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 return send({ type: 'audio', data: e.data });
             case 'turn':
                 speaking = false;
+                captionTurnOver = true;
                 return send({ type: 'turn' });
             case 'interrupted':
                 speaking = false;
+                captionTurnOver = true;
                 return send({ type: 'interrupted' });
             case 'said':
+                toCaption(String(e.text ?? ''));
                 return send({ type: 'said', text: e.text });
             case 'heard':
                 // A transcript with no words in it is not the learner talking.
@@ -259,7 +319,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         onEnd?.(summary);
     }
 
-    return {
+    const api = {
         id,
         async start() {
             engine = startEngine(onEvent);
@@ -270,6 +330,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 // The page attaches once the start is answered: a slow connect is not time it was gone.
                 if (!pages.size) pageGoneSince = now();
                 sayState();
+                // A picture taken while it connected is the window as it is: the helper sends only
+                // changes, so a still window would otherwise reach the teacher only when it moved.
+                if (lastFrame) sendFrame(lastFrame);
             }
         },
         state: snapshot,
@@ -289,7 +352,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
          */
         audio(pcm, at) {
             if (!inEpoch(at)) return false;
-            if (state === 'live') engine.audio(pcm);
+            // Muted: taken (the page is not told it is late) and dropped here, so it reaches nobody.
+            if (state === 'live' && !muted) engine.audio(pcm);
             return true;
         },
         /**
@@ -309,6 +373,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 lastFrameN = n;
             }
             lastFrame = jpeg;
+            lastFrameNum = n ?? 0;
             lastActivity = now();
             if (state !== 'live') return true;
             if (now() - lastFrameSent >= FRAME_GAP_MS) sendFrame(jpeg);
@@ -349,6 +414,43 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             sayState();
         },
         end,
+        /** The microphone muted or not, from the page or the strip. @param {boolean} on */
+        mute(on) {
+            if (state === 'ended' || muted === !!on) return;
+            muted = !!on;
+            sayState();
+        },
+        /**
+         * A press on the strip beside the window, or the pause key.
+         * @param {'pause' | 'resume' | 'mute' | 'unmute' | 'stop'} what @param {'key' | 'strip'} via
+         */
+        press(what, via) {
+            if (what === 'pause') return pause(via);
+            if (what === 'resume') return api.resume();
+            if (what === 'mute' || what === 'unmute') return api.mute(what === 'mute');
+            if (what === 'stop') return end(via);
+        },
+        /** A password field has the focus in the watched window (the helper sends no pictures meanwhile). @param {boolean} on */
+        held(on) {
+            if (state === 'ended' || held === !!on) return;
+            held = !!on;
+            sayState();
+        },
+        /** The watched window was closed: paused until the learner picks another. */
+        windowGone() {
+            if (state === 'ended') return;
+            windowNow = null;
+            if (state === 'live') pause('window-gone');
+            else sayState();
+        },
+        /** The learner picked another window after one was closed. @param {{ app: string, title: string, key?: string | null }} w */
+        useWindow(w) {
+            if (state === 'ended') return;
+            windowNow = { app: w.app, title: w.title, key: w.key ?? null };
+            held = false;
+            if (state === 'paused' && why === 'window-gone') api.resume();
+            else sayState();
+        },
         tick() {
             if (state === 'ended') return;
             // No page can attach before the start is answered, so a connect still running is not a page gone.
@@ -357,4 +459,5 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             if (state === 'live' && now() - lastHeard > unheardMs) pause('unheard');
         },
     };
+    return api;
 }

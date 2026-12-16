@@ -13,6 +13,18 @@
 // picture overtaken by a newer one, is refused with 409 `stale`.
 //   POST /api/live/sessions/:id/help      { level }
 //   POST /api/live/sessions/:id/pause | resume | end
+//   POST /api/live/sessions/:id/mute      { on }  the microphone reaches nobody
+//
+// In the desktop app on Windows the teacher can watch a window itself, with no
+// copy in a page: a helper program (server/live/helper.js) pictures the window
+// the learner picks, draws the marks on it and puts a strip of controls beside
+// it. The helper sees the learner's screen and draws on it, so everything that
+// asks it something is only for a request from this computer, with the owner
+// proof under the desktop launcher (auth.js `isLocalRequest`):
+//   GET  /api/live/windows                the windows it could watch, and the pause key
+//   POST /api/live/sessions               { helpLevel, window, labels, look } starts on one
+//   POST /api/live/sessions/:id/window    { window } another, after the first was closed
+// A window session takes no pictures from a page.
 //
 // Nothing of a session is written to disk: the transcript and the teacher's
 // notes live in memory, and the server drops them when it ends (the page keeps
@@ -30,6 +42,11 @@ import { MAX_FRAME_EDGE, cropFrame, jpegSize } from '../live/crop.js';
 import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { createLiveSession } from '../live/session.js';
 import { DEFAULT_HELP_LEVEL, HELP_LEVELS, isHelpLevel } from '../live/instructions.js';
+import { isLocalRequest } from '../auth.js';
+import { isDesktop } from '../desktop.js';
+import { connectHelper } from '../live/helper.js';
+import { helperExe, helperSupported } from '../live/helperBuild.js';
+import { readLook, readStripLabels } from '../live/helperProtocol.js';
 
 const app = routeTable('live');
 
@@ -55,6 +72,105 @@ let current = null;
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null;
 
+/** How long the helper waits for a session after the window list before it is let go. */
+const HELPER_IDLE_MS = 120_000;
+const HELPER_READY_MS = 10_000;
+const WINDOWS_WAIT_MS = 5_000;
+const WATCH_WAIT_MS = 8_000;
+const MARK_WAIT_MS = 2_000;
+
+/** @typedef {import('../live/helper.js').HelperLink} HelperLink */
+/** @type {((onEvent: (e: any) => void) => HelperLink) | null} */
+let helperForTest = null;
+/** @type {HelperLink | null} */
+let helperLink = null;
+/** @type {(() => void) | null} */
+let helperIdle = null;
+/** The strip's words and colours of the window session, for a window picked after the first. */
+let stripLook = { labels: readStripLabels(undefined), look: readLook(undefined) };
+
+/** Tests swap the helper for a stand-in; `null` puts the real one back. */
+export function setLiveHelperForTest(/** @type {typeof helperForTest} */ fn) {
+    helperForTest = fn;
+    helperLink = null;
+}
+
+/** Whether this server can watch a window: the desktop app, on Windows 10 2004 or later. */
+const helperAvailable = () => isDesktop() && (helperForTest !== null || helperSupported().ok);
+
+/** Only on the computer itself, with the owner proof under the desktop launcher. */
+const onThisComputer = (/** @type {any} */ req, /** @type {any} */ res, /** @type {any} */ next) => {
+    if (isLocalRequest(req)) return next();
+    res.status(403).json({ ...keyed(k('Only on the computer itself')), reason: 'not-local' });
+};
+
+/** What the helper says reaches the window session, if one is running. @param {any} e */
+function onHelperEvent(e) {
+    const session = current && current.state().mode === 'window' ? current : null;
+    if (e.t === 'exit') {
+        helperLink = null;
+        if (helperIdle) { helperIdle(); helperIdle = null; }
+        session?.end('helper-gone');
+        return;
+    }
+    if (!session) return;
+    if (e.t === 'frame') {
+        const jpeg = Buffer.from(e.jpeg, 'base64');
+        const size = jpegSize(jpeg);
+        // A picture is what it says it is, and no larger than a page may send.
+        if (!size || size.width !== e.w || size.height !== e.h || size.width > MAX_FRAME_EDGE || size.height > MAX_FRAME_EDGE) return;
+        session.frame(jpeg, { epoch: e.epoch, n: e.n });
+    } else if (e.t === 'press') session.press(e.what, e.via);
+    else if (e.t === 'held') session.held(e.on);
+    else if (e.t === 'target' && e.state === 'gone') session.windowGone();
+}
+
+/** Lets the helper go after a while with no window session; a session keeps it. */
+function idleHelper() {
+    if (helperIdle) { helperIdle(); helperIdle = null; }
+    if (current && current.state().mode === 'window') return;
+    const t = setTimeout(() => {
+        helperIdle = null;
+        if (current && current.state().mode === 'window') return;
+        helperLink?.stop();
+        helperLink = null;
+    }, HELPER_IDLE_MS);
+    t.unref?.();
+    helperIdle = () => clearTimeout(t);
+}
+
+/** The running helper, started when needed. Throws when it cannot start. */
+async function useHelper() {
+    if (!helperLink || !helperLink.alive()) {
+        if (helperForTest) helperLink = helperForTest(onHelperEvent);
+        else {
+            const exe = helperExe();
+            if (!exe) throw new Error('no helper');
+            helperLink = connectHelper({ exe, onEvent: onHelperEvent });
+        }
+        const link = helperLink;
+        const ready = await Promise.race([link.ready.then(() => true, () => false), new Promise(r => setTimeout(r, HELPER_READY_MS, false))]);
+        if (!ready) { link.stop(); if (helperLink === link) helperLink = null; throw new Error('the helper did not start'); }
+    }
+    const link = /** @type {HelperLink} */ (helperLink);
+    idleHelper();
+    return link;
+}
+
+/** The window, as the session draws on it and tells it the state. @param {HelperLink} link @returns {import('../live/session.js').Surface} */
+const windowSurface = (link) => ({
+    mark: async (mark, n) => {
+        const r = await link.request('mark', { mark, n }, MARK_WAIT_MS);
+        return r.t === 'marked' ? r : { shown: false, why: 'the window could not show it' };
+    },
+    clear: (id) => link.send('clear', { id }),
+    state: (s) => link.send('state', { state: s.state, epoch: s.epoch, link: s.link, muted: s.muted }),
+    caption: (text) => link.send('caption', { text }),
+});
+
+/** A window from the helper's list: its handle, as digits. @param {unknown} v */
+const isWindowId = (v) => typeof v === 'string' && /^\d{1,20}$/.test(v);
+
 const labsOn = () => getSetting('labs_screen_teacher', 'off') === 'on';
 const geminiKey = () => savedKeyOf('gemini', GEMINI_KEY_ORIGIN);
 
@@ -69,33 +185,82 @@ function tickLive() {
 /** @param {import('express').Response} res @param {number} status @param {string} reason @param {string} key */
 const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(key), reason });
 
-app.get('/api/live', (_req, res) => {
+app.get('/api/live', (req, res) => {
     const ready = Boolean(geminiKey());
     res.json({
         labs: labsOn() ? 'on' : 'off',
         engine: { kind: 'gemini', ready },
+        helper: helperAvailable() && isLocalRequest(req),
         helpLevels: HELP_LEVELS,
         defaultHelpLevel: DEFAULT_HELP_LEVEL,
         session: current ? current.state() : null,
     });
 });
 
+app.get('/api/live/windows', onThisComputer, async (_req, res) => {
+    if (!helperAvailable()) return refuse(res, 409, 'no-helper', k('Watching a window needs the desktop app on Windows 10 version 2004 or later.'));
+    try {
+        const link = await useHelper();
+        const r = await link.request('windows', {}, WINDOWS_WAIT_MS);
+        res.json({ windows: Array.isArray(r.list) ? r.list : [], key: link.key ?? null });
+    } catch {
+        refuse(res, 502, 'helper', k('The screen teacher could not list your windows. Try again in a moment.'));
+    }
+});
+
 app.post('/api/live/sessions', async (req, res) => {
     const level = req.body?.helpLevel ?? DEFAULT_HELP_LEVEL;
     if (!isHelpLevel(level)) return res.status(400).json({ ...apiError('unknown help level'), reason: 'bad-level' });
+    const windowId = req.body?.window;
+    const onWindow = windowId !== undefined && windowId !== null;
+    /** @type {ReturnType<typeof readStripLabels>} */
+    let labels = null;
+    if (onWindow) {
+        if (!isLocalRequest(req)) return res.status(403).json({ ...keyed(k('Only on the computer itself')), reason: 'not-local' });
+        if (!isWindowId(windowId)) return res.status(400).json({ ...apiError('expected a window from the list'), reason: 'bad-window' });
+        if (!helperAvailable()) return refuse(res, 409, 'no-helper', k('Watching a window needs the desktop app on Windows 10 version 2004 or later.'));
+        labels = readStripLabels(req.body?.labels);
+        if (!labels) return res.status(400).json({ ...apiError('the strip\'s words were not understood'), reason: 'bad-labels' });
+    }
     if (!labsOn()) return refuse(res, 409, 'labs-off', k('Turn on the screen teacher in Settings, under AI & Models, first.'));
     const key = geminiKey();
     if (!key) return refuse(res, 409, 'no-key', k('The screen teacher runs on Google\'s Gemini Live and needs a Gemini key on a paid plan. Add one in Settings, under AI & Models.'));
     if (current) return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.'));
+
+    /** @type {HelperLink | null} */
+    let link = null;
+    /** @type {{ app: string, title: string, key: string | null } | undefined} */
+    let watched;
+    if (onWindow) {
+        const look = readLook(req.body?.look);
+        let watching;
+        try {
+            link = await useHelper();
+            watching = await link.request('watch', { id: windowId, epoch: 0, labels, look }, WATCH_WAIT_MS);
+        } catch {
+            return refuse(res, 502, 'helper', k('The screen teacher could not watch that window. Try again in a moment.'));
+        }
+        if (!watching?.ok) return refuse(res, 409, 'window-gone', k('That window is no longer open. Pick it again from the list.'));
+        // Another start may have begun while this one waited for the helper.
+        if (current) { link.send('unwatch'); return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.')); }
+        // The key is named only when the helper holds it: another program may have taken it first.
+        watched = { app: watching.app, title: watching.title, key: watching.key ?? null };
+        stripLook = { labels, look };
+    }
 
     const startedAt = Date.now();
     const session = createLiveSession({
         startEngine: engineFor(key),
         helpLevel: level,
         crop: cropFrame,
+        ...(link ? { surface: windowSurface(link), window: watched } : {}),
         onEnd: (summary) => {
             if (current === session) current = null;
             if (!current && ticker) { clearInterval(ticker); ticker = null; }
+            if (link) {
+                try { if (link.alive()) link.send('unwatch'); } catch { }
+                if (link === helperLink) idleHelper();
+            }
             logActivity({
                 area: 'live', event: 'session.end', ms: Date.now() - startedAt,
                 detail: `live ${Math.round(Number(summary.liveMs) / 60000)} min, ${summary.help?.marks ?? 0} marks, ${summary.help?.turns ?? 0} turns, ended: ${summary.why}`,
@@ -160,6 +325,9 @@ app.post('/api/live/sessions/:id/audio', theSession, rawAudio, (req, res) => {
 
 const rawFrame = express.raw({ type: 'image/jpeg', limit: FRAME_LIMIT });
 app.post('/api/live/sessions/:id/frame', theSession, rawFrame, (req, res) => {
+    if (/** @type {any} */ (req).liveSession.state().mode === 'window') {
+        return res.status(409).json({ ...apiError('this session pictures its window through the desktop helper, not the page'), reason: 'window-mode' });
+    }
     const body = req.body;
     const epoch = count(req.query.e), n = count(req.query.n);
     if (epoch === null || !n) return res.status(400).json(apiError('expected the epoch and number of the picture'));
@@ -190,6 +358,30 @@ app.post('/api/live/sessions/:id/pause', theSession, (req, res) => {
 app.post('/api/live/sessions/:id/resume', theSession, (req, res) => {
     const session = /** @type {any} */ (req).liveSession;
     session.resume();
+    res.json(session.state());
+});
+
+app.post('/api/live/sessions/:id/mute', theSession, (req, res) => {
+    const session = /** @type {any} */ (req).liveSession;
+    session.mute(req.body?.on === true);
+    res.json(session.state());
+});
+
+app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req, res) => {
+    const session = /** @type {any} */ (req).liveSession;
+    if (session.state().mode !== 'window') return res.status(409).json({ ...apiError('this session is not watching a window'), reason: 'not-window' });
+    const windowId = req.body?.window;
+    if (!isWindowId(windowId)) return res.status(400).json({ ...apiError('expected a window from the list'), reason: 'bad-window' });
+    let watching;
+    try {
+        const link = await useHelper();
+        watching = await link.request('watch', { id: windowId, epoch: session.state().epoch, ...stripLook }, WATCH_WAIT_MS);
+    } catch {
+        return refuse(res, 502, 'helper', k('The screen teacher could not watch that window. Try again in a moment.'));
+    }
+    if (!watching?.ok) return refuse(res, 409, 'window-gone', k('That window is no longer open. Pick it again from the list.'));
+    if (session.state().state === 'ended') return res.status(404).json(apiError('no such screen teacher session'));
+    session.useWindow({ app: watching.app, title: watching.title, key: watching.key ?? null });
     res.json(session.state());
 });
 

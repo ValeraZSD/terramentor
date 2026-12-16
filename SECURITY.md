@@ -136,7 +136,8 @@ different cases, covered with the other limits under "What is NOT protected".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
-    of the one window or tab you shared.
+    of the one window or tab you shared (in the desktop app on Windows, of the one program you
+    picked and its pop-ups).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -1214,7 +1215,8 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
 ## The screen teacher
 
 A Labs feature: a teacher that watches one window or tab you share, listens to you, talks back
-and draws marks on a copy of that window inside the app (`server/live/`, `server/routes/live.js`).
+and draws marks on a copy of that window inside the app, or, in the desktop app on Windows, on
+the window itself (`server/live/`, `server/routes/live.js`, and the helper described below).
 
 - **Off by default.** Settings → AI & Models → Labs → "Screen teacher". Turning it on asks you to
   confirm that the Gemini key you saved is on a paid plan, because Google may use what a
@@ -1260,6 +1262,49 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   audio, the pictures, the words or the notes.
 - **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
   app is the live time it was connected.
+
+### In the desktop app on Windows: the helper
+
+In the desktop app on Windows 10 version 2004 (build 19041) or later, you pick the program from
+a list instead of the browser's share dialog, and the teacher marks that program's window itself.
+A small Windows program does the watching and the drawing: `TerramentorLiveHelper.exe`, built
+from `desktop/helper/LiveHelper.cs` by the C# compiler that ships with Windows (the desktop
+package carries it; a checkout builds it on first use into `desktop/helper/.build/`). Outside the
+desktop app, or on an older Windows, the page shares a window through the browser as above.
+
+- **Who can talk to it.** Only the server that started it. It opens no port and listens on
+  nothing: the server writes lines of JSON to its standard input and reads its answers from its
+  standard output (`server/live/helperProtocol.js`). The server sends eight kinds of message and
+  takes nine; a line of another kind, with a field of the wrong shape, or longer than 64 KB to
+  the helper or 4 MB from it, is refused, and the refusal never quotes the line. The routes that
+  ask it anything (the window list, a session on a window, another window after one closed,
+  mute) answer only a request from this computer, and under the desktop launcher only one that
+  carries the owner proof; a request relayed by a proxy is refused before the helper hears of it.
+- **How it runs.** Started by the server when the window list or a window session is asked for,
+  hidden, with only `SystemRoot`, `windir`, `TEMP` and `TMP` from the environment (a provider key
+  in the server's variables never reaches it). It is let go two minutes after the last window
+  session: asked to quit, and killed if it has not within 2 seconds. It exits by itself when its
+  input closes, so it never outlives the server. It makes no network connection of its own: the
+  teacher's one connection is still the server's.
+- **What it reads of the screen.** Pictures of the window you picked and of that program's own
+  pop-ups (menus, dialogs), through Windows' window capture, which draws its yellow border round
+  the window while it runs. It looks every half second and sends a picture only when something
+  changed, up to 1600 px on the long side; the server checks that each one is the size it says
+  and applies the same limits as to a page's pictures. Through UI Automation it reads the
+  position, kind and name of the control a mark is drawn on, only in that program, never the text
+  in a field. To place its strip it is told which window comes to the front, never what is in it.
+  The window list it gives the page holds each window's title, program name and icon, and goes
+  only to the page on this computer.
+- **Passwords.** While the control with the focus in that program is a password field, and for
+  1.5 seconds after, it sends no picture; the strip and the page say so.
+- **What it draws.** Two windows of its own: the marks, laid over the program, which clicks go
+  through, and a strip beside it with the status, the teacher's words and Mute, Pause and End.
+  Neither takes the focus, and both are left out of every screen capture (Windows'
+  `WDA_EXCLUDEFROMCAPTURE`), the teacher's and any other program's.
+- **The pause key.** While a window is watched it holds Ctrl+Alt+Shift+P, which only pauses the
+  session, from any program. When another program already holds that key, the strip shows none.
+- **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a
+  window title or the words on a window. Nothing of the window is written to disk.
 
 ## The MCP server (an agent in another app)
 
