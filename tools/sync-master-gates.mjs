@@ -867,6 +867,30 @@ const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCO
     check('...every copy reads the same', w.same(), [0, 0]);
     w.close();
 }
+{
+    // Answers given offline go up in one push: the master folds them in the
+    // order they were answered, not their uuids' order, so the estimate the
+    // desktop showed is the one every copy shows after the round. A wrong
+    // claim between two of them is stepped between them too.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    const backwards = ['d', 'c', 'b', 'a'].map((h, i) => `${h}0000000-0000-4000-8000-00000000000${i + 1}`);
+    [[0, 1], [0, 1], [1, 1], [1, 1]].forEach(([s, t], i) => {
+        w.later(); d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), s, t, backwards[i]));
+    });
+    const own = estimateOn(d1, X).mastery_score;
+    check('answers sent in one push: settled', await w.settle(), true);
+    check('...the master folds them in answer order: the desktop\'s estimate stands', estimateOn(w.master, X).mastery_score, own);
+    w.later(); d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), 1, 1, 'f0000000-0000-4000-8000-000000000005'));
+    w.later(); d1.stamp(() => S.claimHere(d1, idOf(d1, 'nodes', X), false, '00000000-0000-4000-8000-000000000006'));
+    w.later(); d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), 1, 1, 'e0000000-0000-4000-8000-000000000007'));
+    const mid = estimateOn(d1, X).mastery_score;
+    check('a claim between two answers in one push: settled', await w.settle(), true);
+    check('...stepped between them on the master too', estimateOn(w.master, X).mastery_score, mid);
+    w.close();
+}
 const loseAnswer = async (w, d) => {
     try { await w.sync(d, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
 };

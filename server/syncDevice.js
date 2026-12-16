@@ -42,7 +42,8 @@ import { GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, quietly, syncIsOn } from './syncChanges.js';
 import {
-    DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, wireContext, writeRow,
+    DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, readableTime, timeMs,
+    wireContext, writeRow,
 } from './syncWire.js';
 import {
     CLOCK_WARN_MS, HELD_REASONS, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
@@ -83,6 +84,14 @@ const dropCounts = (db, k) => cached(db, 'DELETE FROM sync_counts WHERE row_key 
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
 const tableOrder = (t) => WIRE_TABLES.indexOf(t);
+/**
+ * Answers and claims: the master folds each new one into its topic as it
+ * arrives (syncMastery.js), and the fold depends on order. A push sends them
+ * as they were answered, a claim between the answers it came between (it names
+ * only topics and answers, so it may go at the answers' place in wire order).
+ */
+const ANSWERED = new Set(['mastery_evidence', 'mastery_claims']);
+const pushRank = (t) => tableOrder(ANSWERED.has(t) ? 'mastery_evidence' : t);
 const keyOf = (t, k) => `${t}\u0000${k}`;
 const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c)).map(c => [c, v[c]]));
 const omit = (v, cols) => Object.fromEntries(Object.entries(v).filter(([c]) => !cols.includes(c)));
@@ -166,6 +175,7 @@ function collectLines(ctx) {
     const db = ctx.db;
     const lines = cached(db,`SELECT tbl, row_key, grp, base, changed_at FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).all();
     const early = [], late = [], gone = [];
+    const answeredAt = new Map();
     let depth = null;
     const depthOf = (k) => {
         depth ??= new Map(cached(db,`WITH RECURSIVE d(id, n) AS (
@@ -190,6 +200,7 @@ function collectLines(ctx) {
             cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ?').run(l.tbl, l.row_key, l.grp);
             continue;
         }
+        if (ANSWERED.has(l.tbl) && readableTime(w.v?.created_at)) answeredAt.set(keyOf(l.tbl, l.row_key), timeMs(w.v.created_at));
         const lateCols = LATE_COLUMNS[l.tbl] || [];
         if (l.grp === NEW_LINE) {
             // Both parts of a split new row check the whole row before clearing its one line.
@@ -206,8 +217,11 @@ function collectLines(ctx) {
             (cols.some(c => lateCols.includes(c)) ? late : early).push(entry);
         }
     }
-    const order = (a, b) => tableOrder(a.wire.t) - tableOrder(b.wire.t)
+    const whenOf = (e) => answeredAt.get(keyOf(e.wire.t, e.wire.k)) ?? 0;
+    const order = (a, b) => pushRank(a.wire.t) - pushRank(b.wire.t)
         || (a.wire.t === 'nodes' ? depthOf(a.wire.k) - depthOf(b.wire.k) : 0)
+        || (ANSWERED.has(a.wire.t) ? whenOf(a) - whenOf(b) : 0)
+        || tableOrder(a.wire.t) - tableOrder(b.wire.t)
         || a.wire.k.localeCompare(b.wire.k) || a.wire.g.localeCompare(b.wire.g);
     early.sort(order);
     late.sort(order);
