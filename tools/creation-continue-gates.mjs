@@ -76,6 +76,9 @@ const stage = (system) =>
     : system.includes('Create sub-topics (elements)') ? 'elements'
     : system.includes('for EVERY topic') ? 'sub_batch'
     : system.includes('detailed sub-elements (leaf nodes)') ? 'sub_one'
+    // Not a creation call: the background sweep that writes each course's
+    // search words asks this stub too, whenever its timer fires.
+    : system.includes('turn one course\'s topic titles into good YouTube searches') ? 'search_words'
     : 'other';
 
 const ELEMENTS = {
@@ -513,6 +516,19 @@ async function stopHeld(projectId) {
     return { stopped, release };
 }
 const settleMs = (ms) => new Promise(res => setTimeout(res, ms));
+// Resolves once the app's server sees the socket of the next request to `path`
+// close. Node's own close handlers were attached first, so the route's
+// res 'close' has run by then.
+function serverSeesClose(path) {
+    return new Promise((resolve) => {
+        const onRequest = (req) => {
+            if (req.url !== path) return;
+            server.off('request', onRequest);
+            if (req.socket.destroyed) resolve(); else req.socket.once('close', resolve);
+        };
+        server.on('request', onRequest);
+    });
+}
 
 a = await create('Waves and Light 10', { elements: [2] });
 let held = await stopHeld(a.id);
@@ -531,19 +547,24 @@ ok('the continuation pressed right after Stop is not refused, and finishes the c
 a = await create('Waves and Light 11', { elements: [2] });
 held = await stopHeld(a.id);
 const before11 = outline(a.id);
-const callsBefore = Object.values(calls).reduce((n, v) => n + v, 0);
+// The calls a continuation would make; the search words sweep is not one.
+const creationCalls = () => Object.entries(calls).reduce((n, [st, v]) => (st === 'search_words' ? n : n + v), 0);
+const callsBefore = creationCalls();
 const giveUp = new AbortController();
+const left = serverSeesClose('/api/ai/continue-creation');
 const waiting = continueRequest(a.id, giveUp.signal).catch(e => e);
 await settleMs(250);
 giveUp.abort();
-await settleMs(100);
+// The stopped run is released only once the server has seen the client go.
+await left;
 held.release();
 await held.stopped;
+// A continuation that wrongly went on would show within this.
 await settleMs(400);
 ok('a continuation the client gave up on while it waited never starts',
     (await waiting)?.name === 'AbortError' && sameRows(before11, outline(a.id)) && projectRow(a.id).ai_generating === 0
-    && Object.values(calls).reduce((n, v) => n + v, 0) === callsBefore && !!notice(a.id),
-    JSON.stringify({ nodes: [before11.length, outline(a.id).length], generating: projectRow(a.id).ai_generating }));
+    && creationCalls() === callsBefore && !!notice(a.id),
+    JSON.stringify({ aborted: (await waiting)?.name, nodes: [before11.length, outline(a.id).length], generating: projectRow(a.id).ai_generating, calls: [callsBefore, creationCalls()], notice: !!notice(a.id) }));
 onSearch = async () => { };
 
 // Resource hunting off: nothing is searched, the tree still advances.
