@@ -217,12 +217,29 @@ schedule back, so an undo arriving after another copy's rating removes its own
 review row and leaves that schedule alone. `review_count` and `lapses` add up:
 each copy remembers them as it last took the card from the master
 (`sync_counts`) and its schedule line says how far each moved since (`add`); a
-line sent twice is not counted twice. A schedule that gave way is not kept in
+line sent twice is not counted twice (the master remembers each copy's last
+schedule line per card by the time the copy sent, `sync_counted`, which a fast
+clock does not move). A schedule that gave way is not kept in
 `sync_kept`: its rating is in the history. After a restored master the compare
 takes each card whole, so two ratings made apart just then count once. Card
 evidence names the reviews it covered by uuid (`cardEvidence.js`), and a claim
 marks the topic's newest evidence by its time (`claims.js`), since a row number
-says when a row reached this library, not when it was made.
+says when a row reached this library, not when it was made; an answer taken out
+passes its claims' mark to the topic's answer before it by time (a trigger,
+`mastery_evidence_mark_ad`), so the mark names the same row on every copy.
+A topic's estimate (`node_mastery`, sync class `estimate`, named by its topic's
+uuid) is the master's: answers (`mastery_evidence`) and claims
+(`mastery_claims`) travel as rows, and the master folds each arriving one once,
+in arrival order, with the app's own arithmetic (`server/syncMastery.js` over
+`masteryFold.js`; no database import): a new answer is folded, a changed or
+removed one replays its topic from its seed by answer time, a claim takes the
+step `claims.js` takes. A copy sends only a head start, one line per kind
+(`transfer`, `placement`); per kind the later by its own time stands, a
+withdrawal against the edit's time, and none is written onto a topic measured
+elsewhere. Any other change of a copy's estimate goes up as an empty line that
+asks for the master's row; a score or counters sent are refused. A copy shows
+its own estimate while it holds answers or claims the master has not folded
+(the master's row waits in its inbox), then the master's.
 `server/syncDevice.js` runs one desktop round (`syncRound`): hello, then its
 lines in batches the master can write in order (tables parents first, topics by
 depth, gravestones last), then the answers (an accepted line is cleared, a lost
