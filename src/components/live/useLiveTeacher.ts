@@ -4,10 +4,18 @@
 //
 // Everything that costs money or leaves the computer runs on the server
 // (server/routes/live.js); the page only captures and plays.
+//
+// In the desktop app on Windows (`status.helper`) the page shares no window:
+// the learner picks one from the helper's list, the helper pictures it and
+// marks it, and the page keeps the microphone, the teacher's voice and what
+// was said. The strip beside the window can pause, mute and end too, so in a
+// window session the server's state is what the page shows.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
+import { isDarkTheme, useStore } from '../../store';
 import { fromPcm16Base64, shareProblem, takesOver, toPcm16 } from '../../utils/liveCapture';
-import type { LiveEvent, LiveHelpLevel, LiveMark, LiveState, LiveStatus } from './liveTypes';
+import type { LiveEvent, LiveHelpLevel, LiveMark, LiveState, LiveStatus, LiveWindow } from './liveTypes';
 
 export type LivePhase =
     | 'loading' | 'unreached' | 'off' | 'no-key'
@@ -25,6 +33,35 @@ export type LiveProblem =
 
 export interface LiveLine { who: 'teacher' | 'learner'; text: string; open: boolean }
 export interface LiveSummary { liveMs: number; notes: string[]; why: string; error: string | null }
+
+/** The helper's window list as the page has it: the last list stays while a new one is asked for. */
+export interface LiveWindowList {
+    state: 'idle' | 'loading' | 'ready' | 'failed';
+    windows: LiveWindow[];
+    error: string;
+    /** The key that pauses a session from any program, as the helper holds it. */
+    key: string | null;
+}
+
+/** The strip's words in the learner's language (server/live/helperProtocol.js STRIP_LABELS);
+ *  `{app}` and `{key}` are filled by the helper, so they stay as they are in every language. */
+function stripLabels(t: (k: string) => string): Record<string, string> {
+    return {
+        name: t("Screen teacher"),
+        connecting: t("Connecting to the teacher…"),
+        reconnecting: t("Reconnecting…"),
+        live: t("Sharing {app} with the teacher"),
+        paused: t("Paused: the teacher sees and hears nothing"),
+        held: t("Hidden while you type a password"),
+        muted: t("Your microphone is off"),
+        keyHint: t("{key} pauses"),
+        mute: t("Mute"),
+        unmute: t("Unmute"),
+        pause: t("Pause"),
+        resume: t("Resume"),
+        end: t("End"),
+    };
+}
 
 /** The teacher speaks 24 kHz. */
 const VOICE_RATE = 24000;
@@ -79,16 +116,20 @@ type GrabFrame = { grabFrame(): Promise<ImageBitmap> };
 type GrabFrameCtor = new (track: MediaStreamTrack) => GrabFrame;
 
 interface Media {
-    display: MediaStream;
+    /** The shared window; none in a window session (the helper pictures the window). */
+    display: MediaStream | null;
     mic: MediaStream;
     ctx: AudioContext;
     micNode: AudioWorkletNode;
-    worker: Worker;
+    worker: Worker | null;
     /** Aborts the uploads still on their way when the capture stops. */
     sends: AbortController;
 }
 
 export function useLiveTeacher() {
+    const { t, i18n } = useTranslation();
+    const theme = useStore(s => s.theme);
+    const accent = useStore(s => s.accentColor);
     const [status, setStatus] = useState<LiveStatus | null>(null);
     const [phase, setPhase] = useState<LivePhase>('loading');
     const [problem, setProblem] = useState<LiveProblem>(null);
@@ -101,6 +142,15 @@ export function useLiveTeacher() {
     const [summary, setSummary] = useState<LiveSummary | null>(null);
     const [stream, setStream] = useState<MediaStream | null>(null);
     const [level, setLevel] = useState<LiveHelpLevel>('stuck');
+    const [windowList, setWindowList] = useState<LiveWindowList>({ state: 'idle', windows: [], error: '', key: null });
+    /** The window picked in the list, by its handle. */
+    const [chosen, setChosen] = useState<string | null>(null);
+    /** A window session is starting or running here: the stage has no copy of the window. */
+    const [onWindow, setOnWindow] = useState(false);
+    /** The microphone is muted, as the page holds it (see `muteWanted`). */
+    const [muted, setMuted] = useState(false);
+    /** A window picked after the first was closed is on its way to the helper. */
+    const [switching, setSwitching] = useState(false);
 
     const media = useRef<Media | null>(null);
     const idRef = useRef<string | null>(null);
@@ -135,6 +185,15 @@ export function useLiveTeacher() {
     sessionRef.current = session;
     const readAtRef = useRef(0);
     readAtRef.current = readAt;
+    const statusRef = useRef<LiveStatus | null>(null);
+    statusRef.current = status;
+    const chosenRef = useRef<string | null>(null);
+    chosenRef.current = chosen;
+    /** The microphone sends nothing while this is true. */
+    const mutedRef = useRef(false);
+    /** A mute or unmute pressed here that the server has not yet said back: until it does, the
+     *  page holds it, so a state made before the press cannot switch the microphone back on. */
+    const muteWanted = useRef<boolean | null>(null);
 
     /** The session state taken last, so one made before it that lands after it is not taken. */
     const lastState = useRef<{ id: string; seq: number } | null>(null);
@@ -146,6 +205,16 @@ export function useLiveTeacher() {
         setSession(s);
         setReadAt(Date.now());
         epoch.current = s.epoch;
+        if (s.mode === 'window') setOnWindow(true);
+        if (muteWanted.current !== null && !!s.muted === muteWanted.current) muteWanted.current = null;
+        const off = muteWanted.current ?? !!s.muted;
+        // Unmuted (here or on the strip): the microphone's half-gathered batch is from while it was off.
+        if (mutedRef.current && !off) {
+            micGen.current++;
+            media.current?.micNode.port.postMessage({ gen: micGen.current });
+        }
+        mutedRef.current = off;
+        setMuted(off);
         return true;
     }, []);
 
@@ -212,10 +281,10 @@ export function useLiveTeacher() {
         silence();
         if (!m) return;
         m.sends.abort();
-        m.worker.postMessage({ type: 'stop' });
-        m.worker.terminate();
+        m.worker?.postMessage({ type: 'stop' });
+        m.worker?.terminate();
         try { m.micNode.port.onmessage = null; m.micNode.disconnect(); } catch { /* gone */ }
-        for (const t of [...m.display.getTracks(), ...m.mic.getTracks()]) t.stop();
+        for (const track of [...(m.display?.getTracks() ?? []), ...m.mic.getTracks()]) track.stop();
         void m.ctx.close().catch(() => { });
     }, [silence]);
 
@@ -257,6 +326,9 @@ export function useLiveTeacher() {
         stopMedia();
         dropMark(null);
         closeLines();
+        muteWanted.current = null;
+        mutedRef.current = false;
+        setMuted(false);
         setSummary({ ...s, error: lastError.current });
         show('ended');
     }, [closeLines, dropMark, releaseLock, show, stopMedia]);
@@ -271,22 +343,34 @@ export function useLiveTeacher() {
         finish(id, { liveMs: (s?.liveMs ?? 0) + sinceRead, notes: s?.notes ?? [], why: 'page-gone' });
     }, [finish]);
 
+    /** The state events' handler, for answers taken as events are (defined below it). */
+    const onEventRef = useRef<(e: LiveEvent, id: string) => void>(() => { });
+    /** An answer to something done here. In a window session the strip and the pause key change
+     *  the state too, so the answer is taken as the state event is and the page shows what it
+     *  says; a page session's answers only move the state (its phase is the page's own). */
+    const answered = useCallback((s: LiveState, id: string) => {
+        if (idRef.current !== id) return;
+        if (s.mode === 'window') onEventRef.current({ type: 'state', ...s }, id);
+        else takeState(s);
+    }, [takeState]);
+
     /** Asks the server to pause the session, again while it has not answered and `wanted` still
-     *  holds: the page sending nothing does not close the engine's connection, the pause does. */
-    const askPause = useCallback(async (id: string, wanted: () => boolean) => {
+     *  holds: the page sending nothing does not close the engine's connection, the pause does.
+     *  Whether the server heard it. */
+    const askPause = useCallback(async (id: string, wanted: () => boolean): Promise<boolean> => {
         for (let tries = 1; ; tries++) {
             try {
                 const s = await api.liveControl(id, 'pause');
-                if (idRef.current === id) takeState(s);
-                return;
+                answered(s, id);
+                return true;
             } catch (err) {
-                if (isGone(err)) { lost(id); return; }
+                if (isGone(err)) { lost(id); return false; }
             }
-            if (tries >= PAUSE_TRIES) return;
+            if (tries >= PAUSE_TRIES) return false;
             await new Promise(r => setTimeout(r, PAUSE_RETRY_MS));
-            if (idRef.current !== id || !wanted()) return;
+            if (idRef.current !== id || !wanted()) return false;
         }
-    }, [lost, takeState]);
+    }, [answered, lost]);
 
     const onEvent = useCallback((e: LiveEvent, id: string) => {
         switch (e.type) {
@@ -326,6 +410,7 @@ export function useLiveTeacher() {
                 return;
         }
     }, [addMark, closeLines, dropMark, finish, play, say, show, silence, takeState]);
+    onEventRef.current = onEvent;
 
     /** Follows the session's events. A dropped stream is picked up again while the session runs;
      *  the server saying it is gone, or nothing heard from it for GIVE_UP_MS, ends it here too. */
@@ -390,6 +475,7 @@ export function useLiveTeacher() {
             } else {
                 tabSession.clear();
                 releaseLock();
+                setOnWindow(false);
                 if (s.labs !== 'on') show('off');
                 else if (!s.engine.ready) show('no-key');
                 else show('ready');
@@ -407,6 +493,48 @@ export function useLiveTeacher() {
     }, [refresh, status]);
 
     useEffect(() => { void refresh(); }, [refresh]);
+
+    /** Moves on with each ask for the window list: an older answer that lands later is dropped. */
+    const listGen = useRef(0);
+    /** Asks the helper for the windows it could watch; the list shown stays while it answers. */
+    const loadWindows = useCallback(async () => {
+        const n = ++listGen.current;
+        setWindowList(prev => ({ ...prev, state: 'loading' }));
+        try {
+            const r = await api.liveWindows();
+            if (n !== listGen.current) return;
+            setWindowList({ state: 'ready', windows: r.windows, error: '', key: r.key ?? null });
+            setChosen(c => (c && r.windows.some(w => w.id === c) ? c : null));
+        } catch (err) {
+            if (n !== listGen.current) return;
+            setWindowList(prev => ({ ...prev, state: 'failed', error: err instanceof Error ? err.message : '' }));
+        }
+    }, []);
+    const loadWindowsRef = useRef(loadWindows);
+    loadWindowsRef.current = loadWindows;
+
+    // The list is asked for whenever a window is to be picked, and again each time this window
+    // comes back to the front: the program the learner went to open is in it then.
+    const picking = phase !== 'ended' && ((phase === 'ready' && !!status?.helper)
+        || (onWindow && session?.state === 'paused' && session.window === null));
+    useEffect(() => {
+        if (!picking) return;
+        void loadWindows();
+        const back = () => { void loadWindows(); };
+        window.addEventListener('focus', back);
+        return () => window.removeEventListener('focus', back);
+    }, [loadWindows, picking]);
+
+    /** The microphone alone (a window session: the helper pictures the window). Null (with the problem shown) when refused. */
+    const captureMic = useCallback(async (ctx: AudioContext): Promise<Omit<Media, 'worker' | 'micNode' | 'sends'> | null> => {
+        try {
+            const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+            return { display: null, mic, ctx };
+        } catch {
+            setProblem({ kind: 'mic' });
+            return null;
+        }
+    }, []);
 
     /** Picks a window and the microphone. Null (with the problem shown) when either is refused. */
     const capture = useCallback(async (ctx: AudioContext): Promise<Omit<Media, 'worker' | 'micNode' | 'sends'> | null> => {
@@ -429,16 +557,13 @@ export function useLiveTeacher() {
             setProblem({ kind: wrong });
             return null;
         }
-        let mic: MediaStream;
-        try {
-            mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-        } catch {
-            for (const t of display.getTracks()) t.stop();
-            setProblem({ kind: 'mic' });
+        const withMic = await captureMic(ctx);
+        if (!withMic) {
+            for (const track of display.getTracks()) track.stop();
             return null;
         }
-        return { display, mic, ctx };
-    }, []);
+        return { ...withMic, display };
+    }, [captureMic]);
 
     /** Starts sending: the microphone through its worklet, frames through the worker. */
     const wire = useCallback(async (m: Omit<Media, 'worker' | 'micNode' | 'sends'>, id: string): Promise<Media> => {
@@ -477,15 +602,18 @@ export function useLiveTeacher() {
             sending = false;
         };
         micNode.port.onmessage = (e: MessageEvent<{ gen: number; samples: Float32Array }>) => {
-            // A batch from before the newest resume holds sound from while it was paused.
-            if (!flowing.current || e.data.gen !== micGen.current) { queue.length = 0; return; }
+            // A batch from before the newest resume or unmute holds sound from while it was off.
+            if (!flowing.current || mutedRef.current || e.data.gen !== micGen.current) { queue.length = 0; return; }
             queue.push({ pcm: toPcm16(e.data.samples, m.ctx.sampleRate).buffer as ArrayBuffer, epoch: epoch.current });
             if (queue.length > MAX_AUDIO_QUEUE) queue.splice(0, queue.length - MAX_AUDIO_QUEUE);
             void pump();
         };
 
+        // A window session's pictures come from the helper: the page sends sound only.
+        if (!m.display) return { ...m, micNode, worker: null, sends };
+        const display = m.display;
         const worker = new Worker(new URL('./frameWorker.ts', import.meta.url), { type: 'module' });
-        const track = m.display.getVideoTracks()[0];
+        const track = display.getVideoTracks()[0];
         const Grab = (window as unknown as { ImageCapture?: GrabFrameCtor }).ImageCapture;
         // Without Chromium's grabber, a video element nobody sees is drawn from.
         let grabber: GrabFrame;
@@ -493,7 +621,7 @@ export function useLiveTeacher() {
         else {
             const v = document.createElement('video');
             v.muted = true;
-            v.srcObject = m.display;
+            v.srcObject = display;
             void v.play().catch(() => { });
             grabber = { grabFrame: () => createImageBitmap(v) };
         }
@@ -562,7 +690,7 @@ export function useLiveTeacher() {
         // The browser's own Stop sharing: the session pauses (nothing is sent or
         // billed) until a window is shared again.
         track.addEventListener('ended', () => {
-            if (media.current?.display !== m.display) return;
+            if (media.current?.display !== display) return;
             stopMedia();
             if (idRef.current) void askPause(idRef.current, () => !media.current);
             show('share-stopped');
@@ -570,38 +698,46 @@ export function useLiveTeacher() {
         return { ...m, micNode, worker, sends };
     }, [askPause, lost, show, stopMedia]);
 
-    /** Share a window and start a session, or go on with the one waiting for a window. */
+    /** Share a window and start a session, or go on with the one waiting for a window. In the
+     *  desktop app the window is the one picked in the list, and only the microphone is asked for. */
     const start = useCallback(async () => {
         setProblem(null);
+        const resuming = phaseRef.current === 'share-stopped' && idRef.current;
+        const desktop = resuming ? sessionRef.current?.mode === 'window' : !!statusRef.current?.helper;
+        const pick = desktop && !resuming ? chosenRef.current : null;
+        if (desktop && !resuming && !pick) return;
         const gen = ++startGen.current;
         /** End was pressed or the page left while this start was on its way. */
         const cancelled = () => !alive.current || startGen.current !== gen;
         // Made inside the press: a context made later may not be allowed to play.
         const ctx = new AudioContext({ latencyHint: 'interactive' });
-        const resuming = phaseRef.current === 'share-stopped' && idRef.current;
         show('starting');
         held.current = false;
-        const got = await capture(ctx);
+        if (desktop) setOnWindow(true);
+        const got = desktop ? await captureMic(ctx) : await capture(ctx);
+        const stopTracks = () => { if (got) for (const track of [...(got.display?.getTracks() ?? []), ...got.mic.getTracks()]) track.stop(); };
         if (cancelled()) {
             // The page was left while the picker was open.
-            if (got) for (const t of [...got.display.getTracks(), ...got.mic.getTracks()]) t.stop();
+            stopTracks();
             void ctx.close().catch(() => { });
             if (alive.current && phaseRef.current === 'starting') await refresh();
             return;
         }
         if (!got) {
             void ctx.close().catch(() => { });
+            if (!resuming) setOnWindow(false);
             show(resuming ? 'share-stopped' : 'ready');
             return;
         }
-        setStream(got.display);
+        if (got.display) setStream(got.display);
         const stopped = new Error('the start was cancelled');
         let opened: string | null = null;
         try {
             let id = idRef.current;
             if (!resuming || !id) {
                 setLines([]); setSummary(null); lastError.current = null;
-                const s = await api.liveStart(level);
+                const look = { theme: isDarkTheme(theme) ? 'dark' as const : 'light' as const, accent, dir: i18n.dir() === 'rtl' ? 'rtl' as const : 'ltr' as const };
+                const s = await api.liveStart(level, pick ? { window: pick, labels: stripLabels(t), look } : undefined);
                 opened = id = s.id;
                 if (cancelled()) throw stopped;
                 idRef.current = id;
@@ -614,10 +750,15 @@ export function useLiveTeacher() {
             follow(id);
             // Sharing stopped while the microphone was asked for or the engine got ready: the
             // listener came too late to hear it, so the session waits for a window as it would have.
-            if (got.display.getVideoTracks()[0]?.readyState !== 'live') {
+            if (got.display && got.display.getVideoTracks()[0]?.readyState !== 'live') {
                 stopMedia();
                 void askPause(id, () => !media.current);
                 show('share-stopped');
+                return;
+            }
+            // A window session whose window was closed before the reload waits for another, paused.
+            if (resuming && desktop && !sessionRef.current?.window) {
+                show('paused');
                 return;
             }
             if (resuming) {
@@ -632,10 +773,11 @@ export function useLiveTeacher() {
         } catch (err) {
             if (media.current) stopMedia();
             else {
-                for (const t of [...got.display.getTracks(), ...got.mic.getTracks()]) t.stop();
+                stopTracks();
                 void ctx.close().catch(() => { });
                 setStream(null);
             }
+            if (!resuming) setOnWindow(false);
             if (cancelled()) {
                 // Left or ended while starting: what this start opened is ended, as leaving or End
                 // ends a running one. A session End already finished keeps its summary on screen.
@@ -655,10 +797,12 @@ export function useLiveTeacher() {
             // Another tab started one first: say so, as on opening the page.
             if (!resuming && reason === 'busy') { await refresh(); return; }
             setProblem({ kind: 'server', text: err instanceof Error ? err.message : '', reason });
+            // The window was closed while it was picked: the list without it.
+            if (reason === 'window-gone') void loadWindowsRef.current();
             if (resuming) await refresh();
             else show('ready');
         }
-    }, [askPause, capture, claim, follow, level, refresh, releaseLock, show, stopMedia, takeState, wire]);
+    }, [accent, askPause, capture, captureMic, claim, follow, i18n, level, refresh, releaseLock, show, stopMedia, t, takeState, theme, wire]);
 
     const pause = useCallback(async () => {
         const id = idRef.current;
@@ -669,7 +813,10 @@ export function useLiveTeacher() {
         flowing.current = false;
         silence();
         show('paused');
-        await askPause(id, () => held.current);
+        const heard = await askPause(id, () => held.current);
+        // A window session's strip and pause key resume it too: once the server holds the pause,
+        // what it says next is what the page shows.
+        if (heard && sessionRef.current?.mode === 'window') held.current = false;
     }, [askPause, show, silence]);
 
     const resume = useCallback(async () => {
@@ -677,7 +824,7 @@ export function useLiveTeacher() {
         const m = media.current;
         if (!id) return;
         held.current = false;
-        m?.worker.postMessage({ type: 'forget' });
+        m?.worker?.postMessage({ type: 'forget' });
         // The microphone's half-gathered batch is from while it was paused.
         micGen.current++;
         m?.micNode.port.postMessage({ gen: micGen.current });
@@ -724,8 +871,45 @@ export function useLiveTeacher() {
         }
     }, [lost, onEvent, takeState]);
 
+    /** The microphone off or on again. Off from the press on, whether or not the server hears it. */
+    const mute = useCallback(async (on: boolean) => {
+        const id = idRef.current;
+        if (!id) return;
+        if (!on && mutedRef.current) {
+            micGen.current++;
+            media.current?.micNode.port.postMessage({ gen: micGen.current });
+        }
+        muteWanted.current = on;
+        mutedRef.current = on;
+        setMuted(on);
+        try {
+            answered(await api.liveMute(id, on), id);
+        } catch (err) {
+            if (isGone(err)) lost(id); // otherwise the page holds it until the server says it back
+        }
+    }, [answered, lost]);
+
+    /** Goes on with another window after the watched one was closed. */
+    const chooseWindow = useCallback(async () => {
+        const id = idRef.current;
+        const pick = chosenRef.current;
+        if (!id || !pick) return;
+        setProblem(null);
+        setSwitching(true);
+        try {
+            answered(await api.liveWindow(id, pick), id);
+        } catch (err) {
+            if (isGone(err)) { lost(id); return; }
+            const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
+            setProblem({ kind: 'server', text: err instanceof Error ? err.message : '', reason });
+            if (reason === 'window-gone') void loadWindows();
+        } finally {
+            setSwitching(false);
+        }
+    }, [answered, loadWindows, lost]);
+
     /** Back to the start panel after a summary. */
-    const again = useCallback(() => { setSummary(null); setLines([]); setMarks([]); void refresh(); }, [refresh]);
+    const again = useCallback(() => { setSummary(null); setLines([]); setMarks([]); setOnWindow(false); void refresh(); }, [refresh]);
 
     // Leaving the page ends the session: the window copy and the microphone go with it.
     useEffect(() => {
@@ -743,5 +927,8 @@ export function useLiveTeacher() {
         };
     }, [releaseLock, stopMedia]);
 
-    return { status, phase, problem, session, readAt, linkUp, lines, marks, summary, stream, level, start, pause, resume, end, changeLevel, again, refresh, endElsewhere };
+    return {
+        status, phase, problem, session, readAt, linkUp, lines, marks, summary, stream, level, start, pause, resume, end, changeLevel, again, refresh, endElsewhere,
+        onWindow, windowList, chosen, choose: setChosen, loadWindows, chooseWindow, switching, muted, mute,
+    };
 }
