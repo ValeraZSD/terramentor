@@ -3,7 +3,8 @@ import { GUESS_BY_FORMAT } from './answerFormats.js';
 import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading.js';
 import { statementCache } from './statements.js';
 import {
-    BKT_FIT_BOUNDS, BKT_PARAMS, MIN_ASSESSMENT_QUESTIONS, bktBatch, bktStep, fittedRates, foldObservation, guessOf, ratesOf, replayEvidence,
+    BKT_FIT_BOUNDS, BKT_PARAMS, MIN_ASSESSMENT_QUESTIONS, PRACTICE_CEILING, bktBatch, bktStep, fittedRates, foldObservation, guessOf,
+    practiceCeiling, ratesOf, replayEvidence,
 } from './masteryFold.js';
 
 // The arithmetic lives in masteryFold.js, which a sync master can run on the library it serves.
@@ -231,18 +232,9 @@ const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadat
  */
 export const MIN_GATE_QUESTIONS = MIN_ASSESSMENT_QUESTIONS;
 
-/**
- * How far card ratings and drills alone can carry the number a learner SEES
- * (`shown_score`): the same ceiling a placement answer or a transferred topic
- * gets, below any pass line. Four right cards are evidence and read as one;
- * the gate still counts only proving answers (`gate_score`).
- */
-export const PRACTICE_CEILING = 0.6;
-
-/** The shown number's ceiling under `threshold`: never at or over the line. */
-export function practiceCeiling(threshold) {
-    return Math.max(0, Math.min(PRACTICE_CEILING, threshold - 0.01));
-}
+// How far card ratings and drills alone can carry the number a learner sees
+// (masteryFold.js PRACTICE_CEILING, practiceCeiling).
+export { PRACTICE_CEILING, practiceCeiling };
 
 /**
  * Does a node meet the mastery threshold for completion? Eligible when it has evidence

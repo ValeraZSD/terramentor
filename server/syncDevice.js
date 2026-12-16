@@ -22,6 +22,11 @@
 //      and is judged. A row that cannot be written yet (its topic deleted
 //      here and not yet sent) stays in the inbox for the next round.
 //
+// A topic's estimate is the master's fold (server/syncMastery.js): this copy
+// sends only its head start, asks for the master's row when its estimate moved
+// otherwise, and shows its own only while answers or claims of its own wait to
+// go up.
+//
 // The desktop never decides a conflict; the master does, and this copy takes
 // the result. Rows it writes are written inside `quietly()`, so they leave no
 // line. `sync_rows` keeps the number each row had when this copy last took it
@@ -64,6 +69,10 @@ const INBOX_SQL = `
 // master adds that to its own (syncMaster.js, card schedules): two copies
 // that rated one card apart both count.
 const COUNTERS = ['review_count', 'lapses'];
+// The lines of a topic's estimate whose columns go up: its head start, a line
+// per kind (server/syncMastery.js). Any other change goes up empty, to ask for
+// the master's word; a gravestone goes with the topic's.
+const ESTIMATE_SENT = [NEW_LINE, 'transfer', 'placement'];
 const countsOf = (db, k) => cached(db, 'SELECT review_count, lapses FROM sync_counts WHERE row_key = ?').get(k) ?? null;
 function setCounts(db, k, v) {
     if (!COUNTERS.every(c => Number.isSafeInteger(v?.[c]))) return;
@@ -168,6 +177,13 @@ function collectLines(ctx) {
     for (const l of lines) {
         const local = { tbl: l.tbl, row_key: l.row_key, grp: l.grp, changed_at: l.changed_at };
         const head = { t: l.tbl, k: l.row_key, g: l.grp, base: l.base, at: l.changed_at };
+        // A topic's estimate is the master's fold: only its head start goes up.
+        // Moved here by itself, it asks for the master's row with an empty line.
+        if (l.tbl === 'node_mastery' && !ESTIMATE_SENT.includes(l.grp)) {
+            if (l.grp === GONE_LINE) cached(db, 'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ?').run(l.tbl, l.row_key, l.grp);
+            else early.push({ wire: { ...head, v: {} }, local });
+            continue;
+        }
         if (l.grp === GONE_LINE) { gone.push({ wire: head, local }); continue; }
         const w = encodeByKey(ctx, l.tbl, l.row_key);
         if (!w) {
@@ -251,6 +267,8 @@ function takeAnswers(ctx, batch, res, tally, now) {
                 tally.accepted++;
                 if (local && same && !holds) clearLine(db, local);
                 if (wire.t === 'flashcards' && same && wire.v && COUNTERS.every(c => Object.hasOwn(wire.v, c))) setCounts(db, wire.k, wire.v);
+                // A topic's estimate: the columns this copy does not send are the master's word.
+                if (a.row && wire.t === 'node_mastery') toInbox(db, wire.t, wire.k, a.seq, a.row);
                 return;
             }
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
@@ -287,12 +305,24 @@ function storePage(db, page) {
 function waitingLines(db) {
     const m = new Map();
     for (const l of cached(db,`SELECT tbl, row_key, grp FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).all()) {
+        // A change to a topic's estimate whose columns never go up waits for nothing.
+        if (l.tbl === 'node_mastery' && !ESTIMATE_SENT.includes(l.grp)) continue;
         const key = keyOf(l.tbl, l.row_key);
         if (!m.has(key)) m.set(key, new Set());
         m.get(key).add(l.grp);
     }
     return m;
 }
+
+/**
+ * Topics (by uuid) with an answer or a claim here the master has not folded:
+ * each shows its own estimate until it has none waiting.
+ */
+const unfoldedTopics = (db) => new Set(cached(db, `
+    SELECT n.uuid FROM sync_changes s JOIN mastery_evidence e ON e.uuid = s.row_key JOIN nodes n /* with deleted */ ON n.id = e.node_id
+    WHERE s.tbl = 'mastery_evidence'
+    UNION SELECT n.uuid FROM sync_changes s JOIN mastery_claims c ON c.uuid = s.row_key JOIN nodes n /* with deleted */ ON n.id = c.node_id
+    WHERE s.tbl = 'mastery_claims'`).pluck().all());
 
 const revOf = (db, t, k) => cached(db,'SELECT rev FROM sync_rows WHERE tbl = ? AND row_key = ?').pluck().get(t, k) ?? null;
 const setRev = (db, t, k, rev) => cached(db,
@@ -323,10 +353,13 @@ function applyInbox(ctx, now, fault) {
         const ups = entries.filter(e => e.v).sort((a, b) => tableOrder(a.tbl) - tableOrder(b.tbl) || a.seq - b.seq);
         const gones = entries.filter(e => !e.v).sort((a, b) => tableOrder(b.tbl) - tableOrder(a.tbl) || a.seq - b.seq);
         let waiting = waitingLines(db);
+        const unfolded = unfoldedTopics(db);
 
         const upsert = (e) => {
             const rev = revOf(db, e.tbl, e.row_key);
             if (rev != null && rev > e.seq) return true;
+            // The master's estimate waits in the inbox while this copy has answers there it has not seen.
+            if (e.tbl === 'node_mastery' && unfolded.has(e.row_key)) { e.putOff = true; return true; }
             const groups = waiting.get(keyOf(e.tbl, e.row_key));
             if (groups?.has(NEW_LINE) || groups?.has(GONE_LINE)) return true;
             const v = groups?.size

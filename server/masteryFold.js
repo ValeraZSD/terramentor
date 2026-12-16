@@ -25,6 +25,20 @@ export const BKT_PARAMS = {
 /** Minimum questions an assessment must have to count as one sitting (mastery.js MIN_GATE_QUESTIONS). */
 export const MIN_ASSESSMENT_QUESTIONS = 4;
 
+/**
+ * How far card ratings and drills alone can carry the number a learner SEES
+ * (`shown_score`): the same ceiling a placement answer or a transferred topic
+ * gets, below any pass line, and how far an agent's right claims may lift a
+ * topic (claims.js). Four right cards are evidence and read as one; the gate
+ * still counts only proving answers (`gate_score`).
+ */
+export const PRACTICE_CEILING = 0.6;
+
+/** The shown number's ceiling under `threshold`: never at or over the line. */
+export function practiceCeiling(threshold) {
+    return Math.max(0, Math.min(PRACTICE_CEILING, threshold - 0.01));
+}
+
 /** Ranges a fitted rate may take: what server/bktOptimizer.js searches over. */
 export const BKT_FIT_BOUNDS = { p_T: [0.02, 0.5], p_S: [0.02, 0.3] };
 

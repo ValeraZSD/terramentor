@@ -28,10 +28,13 @@
 //     live children along, and a row restored here brings back what it took;
 //   - a move that would put a topic under itself is refused (readRow);
 //   - a card's schedule goes by its later rating, its counters add up (see
-//     "card schedules" below).
+//     "card schedules" below);
+//   - a topic's estimate is the master's own fold of the evidence, claims and
+//     head starts it receives (server/syncMastery.js): a copy sends only the
+//     head start, and every evidence row or claim new here is folded once.
 //
-// Not here: mastery (P3b, next), files (P4), which
-// computer may connect and how often (the site, H1).
+// Not here: files (P4), which computer may connect and how often (the site,
+// H1).
 //
 // No database import: the gates and a server both hand in their connection.
 
@@ -40,6 +43,7 @@ import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, enableSync } from './syncChanges.js';
+import { SEED_COLUMNS, evidenceWritten, foldClaim, takeSeeds } from './syncMastery.js';
 import {
     DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
     readRow, readableTime, timeMs, wireContext, writeRow,
@@ -48,6 +52,17 @@ import {
     MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
 } from './syncProtocol.js';
 
+// The last schedule line of each copy's each card taken here, by the time the
+// copy sent (the log holds the time the master judged by, which a copy's fast
+// clock moves): the same line sent again finds its counters already in.
+const COUNTED_SQL = `
+  CREATE TABLE IF NOT EXISTS sync_counted (
+    device TEXT NOT NULL,
+    row_key TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    PRIMARY KEY (device, row_key)
+  ) WITHOUT ROWID;
+`;
 const MASTER_SQL = `
   CREATE TABLE IF NOT EXISTS sync_log (
     seq INTEGER PRIMARY KEY,
@@ -68,7 +83,7 @@ const MASTER_SQL = `
     PRIMARY KEY (tbl, row_key)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS sync_heads_seq_idx ON sync_heads(seq);
-`;
+` + COUNTED_SQL;
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
 const tableOrder = (t) => WIRE_TABLES.indexOf(t);
@@ -267,6 +282,8 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
     if (req.lines.length > 1 && req.lines.reduce((n, l) => n + (JSON.stringify(l) ?? '').length, 0) > MAX_PUSH_BYTES) {
         return { refused: 'bad_value', detail: `a push of several lines carries at most ${MAX_PUSH_BYTES} bytes` };
     }
+    // A master made before the table: made here.
+    db.exec(COUNTED_SQL);
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
         numberOwnChanges(ctx, now);
@@ -478,8 +495,7 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
     const { t, k } = line;
     const before = encodeByKey(ctx, t, k)?.v ?? {};
     // The same line sent again (its answer was lost): its counters are in already.
-    const again = !!ctx.prep(`SELECT 1 FROM sync_log WHERE tbl = ? AND row_key = ? AND grp = 'schedule' AND device = ? AND at = ? AND seq > ?`)
-        .get(t, k, device, at, line.base ?? 0);
+    const again = ctx.prep('SELECT sent_at FROM sync_counted WHERE device = ? AND row_key = ?').pluck().get(device, k) === line.at;
     const wins = !again && (!rival || ratedMs(line.v.last_reviewed) > ratedMs(before.last_reviewed));
     const v = wins ? { ...line.v } : {};
     if (line.add && !again) {
@@ -498,12 +514,62 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
         }
         harvest(ctx, device, at);
     }
+    if (!again) {
+        ctx.prep(`INSERT INTO sync_counted (device, row_key, sent_at) VALUES (?, ?, ?)
+            ON CONFLICT (device, row_key) DO UPDATE SET sent_at = excluded.sent_at`).run(device, k, line.at);
+    }
     const after = encodeByKey(ctx, t, k)?.v ?? null;
     const seq = headOf(ctx, t, k)?.seq ?? head?.seq ?? null;
     const sent = Object.keys(line.v);
     if (after && sameValues(after, line.v, sent)) return { s: 'accepted', seq };
     return { s: 'merged', lost: !wins && !again, seq, row: after };
 }
+
+// ---- a topic's estimate (plan 5.5) ---------------------------------------------------------
+//
+// A copy sends a topic's head start (a line per kind, `transfer` or
+// `placement`, or the seed columns of a row new there); the rest of the row is
+// the master's fold, refused from a copy and sent back down. An empty `row`
+// line asks for the master's word: the copy's estimate moved by itself (a
+// seed withdrawn, a rebuild) and takes the master's row back. The row is
+// named by its topic's uuid.
+
+function judgeEstimate(ctx, device, line, at, final) {
+    const { t, k, g } = line;
+    if (g === GONE_LINE) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a topic\'s estimate goes with its topic');
+    if (!isPlainObject(line.v)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a line carries its columns');
+    if (g === 'row' && Object.keys(line.v).length) {
+        return refusedAnswer(ctx, t, k, 'bad_value', null, 'a topic\'s estimate is the master\'s: a copy sends only its head start');
+    }
+    const allowed = g === NEW_LINE ? Object.keys(line.v) : g === 'row' ? [] : groupColumns(t, g);
+    const stray = Object.keys(line.v).find(c => !allowed.includes(c));
+    if (stray !== undefined) return refusedAnswer(ctx, t, k, 'unknown_column', stray.slice(0, 64), `not a column of group ${g}`);
+    const nodeId = ctx.prep('SELECT id FROM nodes /* with deleted */ WHERE uuid = ?').pluck().get(k);
+    if (nodeId == null) {
+        if (!final) return null;
+        return refusedAnswer(ctx, t, k, ctx.prep('SELECT gone FROM sync_heads WHERE tbl = ? AND row_key = ?').pluck().get('nodes', k) ? 'gone' : 'parent_missing',
+            'node_id', 'no such topic here');
+    }
+    // Checked and made local as any row is; on a new row, its topic names it.
+    const r = readRow(ctx, { t, k, v: { ...pick(line.v, SEED_COLUMNS), ...(rowExists(ctx, t, k) ? {} : { node_id: k }) } });
+    if (!r.ok) return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
+    const seeds = pick(r.row, SEED_COLUMNS);
+    try {
+        ctx.db.transaction(() => takeSeeds(ctx, nodeId, seeds, { fresh: g === NEW_LINE, at: line.at }))();
+    } catch (e) {
+        if (!isRowFault(e)) throw e;
+        return refusedAnswer(ctx, t, k, 'bad_value', null, `refused by the schema (${e.code})`);
+    }
+    harvest(ctx, device, at);
+    // The rest of the row is the master's word: the copy takes it either way.
+    const after = encodeByKey(ctx, t, k)?.v ?? null;
+    const seq = headOf(ctx, t, k)?.seq ?? null;
+    if (after && sameValues(after, line.v, Object.keys(line.v))) return { s: 'accepted', seq, row: after };
+    return { s: 'merged', lost: false, seq, row: after, ...(after ? {} : { gone: true }) };
+}
+
+/** The evidence row as it stands here, before a line changes it; null when it is not here. */
+const evidenceHere = (ctx, t, k) => (t === 'mastery_evidence' ? ctx.prep('SELECT * FROM mastery_evidence WHERE uuid = ?').get(k) ?? null : null);
 
 /**
  * One line, judged and written. Returns its answer; null when it names a row
@@ -534,6 +600,7 @@ function judge(ctx, device, line, now, final) {
     }
     // An edit dated past this clock happened now, as far as anyone can tell.
     const at = isoOf(Math.min(timeMs(line.at), now));
+    if (t === 'node_mastery') return judgeEstimate(ctx, device, line, at, final);
     const exists = rowExists(ctx, t, k);
     const head = headOf(ctx, t, k);
     const rival = rivalOf(ctx, t, k, g, line.base, device);
@@ -549,7 +616,9 @@ function judge(ctx, device, line, now, final) {
         }
         // A row put back under its uuid after this delete stands.
         if (rival && rival.at > at) return { s: 'merged', lost: true, ...standing(ctx, t, k) };
+        const evidence = evidenceHere(ctx, t, k);
         removeRow(ctx, t, k);
+        if (evidence) evidenceWritten(ctx, k, evidence, true);
         harvest(ctx, device, at);
         return { s: 'accepted', seq: headOf(ctx, t, k)?.seq ?? null };
     }
@@ -581,12 +650,16 @@ function judge(ctx, device, line, now, final) {
     }
     const wasDeleted = CONTENT_TABLES.includes(t) && exists
         && ctx.prep(`SELECT deleted_at FROM "${t}" WHERE uuid = ?`).pluck().get(k) != null;
+    const evidence = evidenceHere(ctx, t, k);
     try {
         ctx.db.transaction(() => {
             underDeletedParent(ctx, t, r);
             writeRow(ctx, r);
             settleDeletes(ctx, t, k, wasDeleted);
             settleMarks(ctx, t, k);
+            // A topic's estimate takes what is new here once (server/syncMastery.js).
+            if (t === 'mastery_evidence') evidenceWritten(ctx, k, evidence, !!head);
+            if (t === 'mastery_claims' && !exists && !head) foldClaim(ctx, k);
         })();
     } catch (e) {
         if (!isRowFault(e)) throw e;

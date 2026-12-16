@@ -331,6 +331,19 @@ console.log('\n--- a topic created already completed ---');
     }
 }
 
+console.log('\n--- the sync master folds with the app\'s own numbers ---');
+{
+    // server/syncMastery.js cannot import the modules that open the library,
+    // so it holds copies; they must stay the same.
+    const { FORMAT_GUESS, DEFAULT_THRESHOLD } = await import('../server/syncMastery.js');
+    const { getGateConfig } = await import('../server/settingsStore.js');
+    check('its guess floor per answer format is answerFormats.js\'s',
+        JSON.stringify(Object.entries(FORMAT_GUESS).sort()) === JSON.stringify(Object.entries(GUESS_BY_QUESTION_TYPE).sort()),
+        `${JSON.stringify(FORMAT_GUESS)} vs ${JSON.stringify(GUESS_BY_QUESTION_TYPE)}`);
+    db.prepare("DELETE FROM settings WHERE key = 'mastery_threshold'").run();
+    check('its pass line with none set is the gate\'s', DEFAULT_THRESHOLD === getGateConfig().threshold, `${DEFAULT_THRESHOLD} vs ${getGateConfig().threshold}`);
+}
+
 console.log('\n--- a rebuild replays answers in the order they were given ---');
 {
     // With sync, an answer given earlier on another computer arrives with a
