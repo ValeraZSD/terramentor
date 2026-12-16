@@ -7,7 +7,7 @@ import { FeedQuestionCard, FeedRecallCard } from '../../types';
 import { ArrowDown, CheckCircle2, HelpCircle, History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
-import ReportItem, { reportedLine } from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT_XS, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useReportOn } from '../../utils/itemReportStore';
 import { useKeptFeedAnswer } from '../../utils/keptAnswers';
@@ -106,7 +106,8 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     // A feed row by its id; a bank question served here (saved or recall) by
     // its uuid, so the report reaches every bank and sitting that holds it.
     const reportRef = (card.kind === 'question' ? feedRowRef(card.feedItemId) : null) ?? questionRef(card.question);
-    const report = (
+    // No ref, no flag: and no empty slot where it would sit.
+    const report = reportRef && (
         <ReportItem
             itemRef={reportRef}
             surface="feed"
@@ -139,32 +140,44 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         // would be a box inside a box inside a box. The eyebrow carries the
         // "stop and think" signal, matching the lesson part's own label.
         return (
+            // One item: the flag and the line under a wrong verdict.
+            <ReportScope>
             <div>
-                {labelled && (
-                    <p className="flex items-center gap-1.5 mb-3 text-2xs font-semibold text-accent-fg">
-                        {labelDone && !kept
-                            ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
-                            : <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />}
-                        {t("Check your understanding")}
-                    </p>
-                )}
                 <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
                     surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
+                    // The eyebrow's row carries the flag, so the stem keeps the card's width.
+                    heading={labelled && (
+                        <p className="flex items-center gap-1.5 text-2xs font-semibold text-accent-fg">
+                            {labelDone && !kept
+                                ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                                : <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />}
+                            {t("Check your understanding")}
+                        </p>
+                    )}
                     onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
                 {continueButton}
             </div>
+            </ReportScope>
         );
     }
 
     return (
+        <ReportScope>
         <FeedCardShell
             projectColor={card.projectColor}
             projectName={card.projectName}
             nodeTitle={card.nodeTitle}
-            subtitle={isRecall
-                ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
-                    : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))
-                : t("Check your understanding")}
+            // The flag floats at the end of this small label line, as on a
+            // flashcard: floated into the stem it read as part of the question.
+            subtitle={(
+                <>
+                    {report && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
+                    {isRecall
+                        ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
+                            : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))
+                        : t("Check your understanding")}
+                </>
+            )}
             // Said once per run: a recall in the round that opens the stream sits
             // under the round's own header, which already names it.
             badge={isRecall && !card.review ? (
@@ -177,9 +190,10 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             onOpenNode={() => openProjectNode(card.projectId, card.nodeId)}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
-                surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
+                surface={isRecall ? 'feed-recall' : 'feed-question'} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
                 onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
             {continueButton}
         </FeedCardShell>
+        </ReportScope>
     );
 }

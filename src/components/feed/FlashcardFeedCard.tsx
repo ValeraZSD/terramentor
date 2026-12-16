@@ -20,7 +20,7 @@ import { useProjectRetention } from '../../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { RATING_ORDER, RATING_STYLES } from '../flashcards/ratingStyles';
 import { RatingButton } from '../flashcards/RatingButton';
-import ReportItem, { reportedLine } from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT_XS, reportedLine } from '../ui/ReportItem';
 import FlashcardEditor from '../FlashcardEditor';
 import { cardRef, feedCardLock } from '../../utils/itemReports';
 import { useItemReports, useReportOn, useSetAside } from '../../utils/itemReportStore';
@@ -214,25 +214,29 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // A card met twice in one scroll needs to say WHY, or the second
             // copy reads as a duplicate the feed failed to dedupe rather than as
             // the repetition that was just asked for.
-            subtitle={card.requeuedAt
-                ? t("Again — second look")
-                : card.isNew ? t("New card — first look") : t("Review")}
-            // The flag sits in the card's own top-right, beside its chip, with
-            // the card's other controls outside the face it is about.
-            badge={(
+            // The flag and read aloud float at the end of this short line, under
+            // the chip: beside the title they took two thirds of a phone's card,
+            // and on a row of their own they left that row empty. The card's
+            // other controls stay outside the face it is about.
+            subtitle={(
                 <>
-                    {card.requeuedAt ? (
-                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">
-                            {t("Relearning")}
-                        </span>
-                    ) : card.isNew ? (
-                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent-fg">{t("New")}</span>
-                    ) : null}
-                    <ReadAloudButton key={String(flipped)} target={faceRef} className="-my-1.5" />
-                    <ReportItem itemRef={ref} surface="review" onReported={() => { if (!done) setAside(); onDone(card.key); }}
-                        onEdit={() => setEditing(true)} hideKey={!flipped} inStream className="-my-1.5 -me-1.5" />
+                    <span className={`${FLAG_FLOAT_XS} -me-1.5 flex items-center gap-2`}>
+                        <ReadAloudButton key={String(flipped)} target={faceRef} />
+                        <ReportItem itemRef={ref} surface="review" onReported={() => { if (!done) setAside(); onDone(card.key); }}
+                            onEdit={() => setEditing(true)} hideKey={!flipped} inStream />
+                    </span>
+                    {card.requeuedAt
+                        ? t("Again — second look")
+                        : card.isNew ? t("New card — first look") : t("Review")}
                 </>
             )}
+            badge={card.requeuedAt ? (
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">
+                    {t("Relearning")}
+                </span>
+            ) : card.isNew ? (
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent-fg">{t("New")}</span>
+            ) : undefined}
             // The tick says "rated, done"; a card set aside by its report
             // already says "Reported", and a tick beside it read as "fixed".
             done={done && !holds}

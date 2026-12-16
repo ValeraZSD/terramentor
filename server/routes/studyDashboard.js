@@ -13,6 +13,7 @@ import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartFor, reviewPlanned } from '../headStart.js';
 import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
+import { courseWriter } from '../itemReports.js';
 
 const app = routeTable('studyDashboard');
 
@@ -386,6 +387,7 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
                 totalNodes,
                 completedNodes,
                 progressPercent,
+                writtenBy: courseWriter(projectId, allProjectNodes),
                 daysUntilDeadline,
             },
         });
