@@ -25,6 +25,34 @@ export const BKT_PARAMS = {
 /** Minimum questions an assessment must have to count as one sitting (mastery.js MIN_GATE_QUESTIONS). */
 export const MIN_ASSESSMENT_QUESTIONS = 4;
 
+/** Ranges a fitted rate may take: what server/bktOptimizer.js searches over. */
+export const BKT_FIT_BOUNDS = { p_T: [0.02, 0.5], p_S: [0.02, 0.3] };
+
+/** The learner's fitted rates from the `bkt_params` setting's text, or null when it holds none in range. */
+export function fittedRates(raw) {
+    let p = null;
+    try { p = raw ? JSON.parse(raw) : null; } catch { return null; }
+    const inRange = (v, [lo, hi]) => typeof v === 'number' && v >= lo && v <= hi;
+    return p && inRange(p.p_T, BKT_FIT_BOUNDS.p_T) && inRange(p.p_S, BKT_FIT_BOUNDS.p_S) ? { p_T: p.p_T, p_S: p.p_S } : null;
+}
+
+/** The rates a step runs with: each one given, else the fitted one, else the default. */
+export function ratesOf(fitted, { p_T, p_S } = {}) {
+    return {
+        p_T: typeof p_T === 'number' ? p_T : (fitted?.p_T ?? BKT_PARAMS.p_T),
+        p_S: typeof p_S === 'number' ? p_S : (fitted?.p_S ?? BKT_PARAMS.p_S),
+    };
+}
+
+/**
+ * The guess floor an evidence row was written with: its own `guess` where the
+ * odds were known, else its format's (`byFormat`, answerFormats.js
+ * GUESS_BY_FORMAT, handed in).
+ */
+export const guessOf = (meta, byFormat) => (typeof meta?.guess === 'number' && meta.guess > 0 && meta.guess < 1
+    ? meta.guess
+    : byFormat[meta?.questionType] ?? undefined);
+
 const guessOr = (p_G) => (typeof p_G === 'number' && p_G > 0 && p_G < 1 ? p_G : BKT_PARAMS.p_G);
 
 /** One answer: the posterior, then one learn transition. `p_T` and `p_S` are required. */
@@ -80,4 +108,72 @@ export function foldObservation(record, score, total, rates) {
         total_attempts: (record.total_attempts || 0) + total,
         correct_attempts: (record.correct_attempts || 0) + score,
     };
+}
+
+/**
+ * A topic's estimate rebuilt from its evidence (mastery.js replayOwnEvidence,
+ * and a sync master's rescore): `rows` in the order they were answered, each
+ * `{ score, total, p_G }`, from `start` (the seed the topic holds, or 0).
+ * `claims` are wrong agent claims that lowered the estimate, each `{ after,
+ * p_G }`: stepped in after row index `after` (-1 before the first row,
+ * Infinity after the last), as claims.js stepped them, floored at a seed the
+ * estimate still stands on. `trace(i, before, after)` sees each row's step.
+ */
+export function replayEvidence(rows, start, rates, { claims = [], trace = null } = {}) {
+    const waiting = [...claims].sort((a, b) => a.after - b.after);
+    let p = start;
+    let attempts = 0;
+    const lowerUpTo = (i) => {
+        while (waiting.length && waiting[0].after < i) {
+            const { p_G } = waiting.shift();
+            const floor = start > 0 && p >= start ? start : 0;
+            p = Math.max(floor, Math.min(p, bktStep(p, false, { p_G, ...rates }).p_K_posterior));
+        }
+    };
+    rows.forEach((r, i) => {
+        lowerUpTo(i);
+        const before = p;
+        if (r.total >= MIN_ASSESSMENT_QUESTIONS) {
+            const prior = attempts === 0 ? Math.max(p || 0, BKT_PARAMS.p_L0) : p;
+            p = bktBatch(prior, r.score, r.total, { p_G: r.p_G, ...rates });
+        } else {
+            for (let k = 0; k < r.total; k++) p = bktStep(p, k < r.score, { p_G: r.p_G, ...rates }).p_K_posterior;
+        }
+        attempts += r.total;
+        trace?.(i, before, p);
+    });
+    lowerUpTo(Infinity);
+    return p;
+}
+
+/**
+ * What an agent's claim does to a topic's estimate (claims.js has the rules):
+ * `before` the estimate (null: no row), `cap` how far right claims may lift
+ * it, `held` whether a wrong claim lowered the topic since the app's last
+ * answer there, `lastLowered` where the last such lowering left it (null:
+ * none), `seed` the topic's larger seed. Returns `{ after, effect }`.
+ */
+export function claimStep({ before, correct, p_G, cap, held, lastLowered, seed }, rates) {
+    let after = before;
+    let effect = before == null ? 'no_estimate' : 'unchanged';
+    if (correct) {
+        if (held) return { after, effect: 'held' };
+        const stepped = Math.min(cap, bktStep(before, true, { p_G, ...rates }).p_K_posterior);
+        if (stepped > before + 1e-9) {
+            after = stepped;
+            effect = 'raised';
+        } else if (before >= cap - 1e-9) {
+            effect = 'at_cap';
+        }
+    } else if (before != null) {
+        if (lastLowered != null && before <= lastLowered + 1e-9) return { after, effect: 'already_lowered' };
+        const stepped = bktStep(before, false, { p_G, ...rates }).p_K_posterior;
+        // The seed is a floor only while it stands: once the learner's own
+        // answers have put the estimate under it, it is already withdrawn.
+        const floor = seed > 0 && before >= seed ? seed : 0;
+        after = Math.max(floor, Math.min(before, stepped));
+        if (after < before) effect = 'lowered';
+        else if (floor > 0 && floor >= Math.min(before, stepped)) effect = 'at_seed';
+    }
+    return { after, effect };
 }

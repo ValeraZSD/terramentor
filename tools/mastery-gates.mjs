@@ -331,6 +331,27 @@ console.log('\n--- a topic created already completed ---');
     }
 }
 
+console.log('\n--- a rebuild replays answers in the order they were given ---');
+{
+    // With sync, an answer given earlier on another computer arrives with a
+    // later row number than answers given here after it. A rebuild goes by
+    // when each was answered.
+    const { rescoreNode } = await import('../server/mastery.js');
+    const answer = (nodeId, score, at) => db.prepare(
+        `INSERT INTO mastery_evidence (node_id, evidence_type, score, total, created_at) VALUES (?, 'quiz', ?, 4, ?)`
+    ).run(nodeId, score, at);
+    const arrivedLate = mkNode('Arrived late'), inOrder = mkNode('In order'), byNumber = mkNode('By number');
+    answer(arrivedLate, 0, '2026-12-02 10:00:00');
+    answer(arrivedLate, 4, '2026-12-01T10:00:00.000Z');
+    answer(inOrder, 4, '2026-12-01T10:00:00.000Z');
+    answer(inOrder, 0, '2026-12-02 10:00:00');
+    answer(byNumber, 0, '2026-12-01 10:00:00');
+    answer(byNumber, 4, '2026-12-02 10:00:00');
+    const [late, order, number] = [arrivedLate, inOrder, byNumber].map(n => { getNodeMastery(n); return rescoreNode(n); });
+    check('an older answer that arrived last is replayed first', near(late, order), `${late} vs ${order}`);
+    check('...which is not what the row-number order gives', !near(late, number), `${late} vs ${number}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 try { db.close(); } catch { }
 try { rmSync(scratch, { recursive: true, force: true }); } catch { }

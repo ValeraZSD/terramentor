@@ -45,7 +45,8 @@
 // answer the app records, so a harness that retries a call writes one row.
 
 import { NOW_ISO } from './database.js';
-import { bktUpdate, getNodeMastery, GUESS_BY_QUESTION_TYPE, practiceCeiling, readAttemptId, recordOnce, ATTEMPT_ID_ERROR } from './mastery.js';
+import { activeRates, getNodeMastery, GUESS_BY_QUESTION_TYPE, practiceCeiling, readAttemptId, recordOnce, ATTEMPT_ID_ERROR } from './mastery.js';
+import { claimStep } from './masteryFold.js';
 import { logAnswers, verdictOf } from './answerLog.js';
 import { getGateConfig } from './settingsStore.js';
 import { WORK_LEAF } from './today.js';
@@ -103,56 +104,24 @@ export function recordClaim({ nodeId, correct, questionType = null, attemptId = 
         const mark = stmt(`SELECT id FROM mastery_evidence WHERE node_id = ?
             ORDER BY created_at DESC, id DESC LIMIT 1`).pluck().get(nodeId) ?? 0;
         const before = row ? Number(row.mastery_score) || 0 : null;
-        let after = before;
-        // What the claim did to the estimate, for the agent's reply.
-        let effect = row ? 'unchanged' : 'no_estimate';
-        if (correct) {
-            // Held while a wrong claim has lowered the topic since the app's
-            // last answer there: lifting it back would let a loop of right and
-            // wrong claims move it up and down with nothing measured between.
-            const lowered = stmt(`
-                SELECT 1 FROM mastery_claims
-                WHERE node_id = ? AND evidence_mark = ? AND mastery_after < mastery_before LIMIT 1
-            `).get(nodeId, mark);
-            if (lowered) {
-                effect = 'held';
-            } else {
-                const stepped = Math.min(cap, bktUpdate(before, true, { p_G }).p_K_posterior);
-                if (stepped > before + 1e-9) {
-                    after = stepped;
-                    stmt('UPDATE node_mastery SET mastery_score = ? WHERE node_id = ?').run(after, nodeId);
-                    effect = 'raised';
-                } else if (before >= cap - 1e-9) {
-                    effect = 'at_cap';
-                }
-            }
-        } else if (row) {
-            // Spent while the estimate still sits where that lowering left it. A
-            // rebuild from the app's own evidence (an item report, a cleared
-            // head start) undoes the lowering without a new evidence id, and
-            // then a claim may lower once more.
-            const last = stmt(`
-                SELECT mastery_after FROM mastery_claims
-                WHERE node_id = ? AND evidence_mark = ? AND mastery_after < mastery_before
-                ORDER BY id DESC LIMIT 1
-            `).get(nodeId, mark);
-            if (last && before <= Number(last.mastery_after) + 1e-9) {
-                effect = 'already_lowered';
-            } else {
-                const stepped = bktUpdate(before, false, { p_G }).p_K_posterior;
-                const seed = Math.max(Number(row.transferred_prior) || 0, Number(row.placement_prior) || 0);
-                // The seed is a floor only while it stands: once the learner's own
-                // answers have put the estimate under it, it is already withdrawn.
-                const floor = seed > 0 && before >= seed ? seed : 0;
-                after = Math.max(floor, Math.min(before, stepped));
-                if (after < before) {
-                    stmt('UPDATE node_mastery SET mastery_score = ? WHERE node_id = ?').run(after, nodeId);
-                    effect = 'lowered';
-                } else if (floor > 0 && floor >= Math.min(before, stepped)) {
-                    effect = 'at_seed';
-                }
-            }
-        }
+        // Held while a wrong claim has lowered the topic since the app's last
+        // answer there: lifting it back would let a loop of right and wrong
+        // claims move it up and down with nothing measured between. A lowering
+        // is spent while the estimate still sits where it left it. A rebuild
+        // from the app's own evidence (an item report, a cleared head start)
+        // undoes the lowering without a new evidence id, and then a claim may
+        // lower once more.
+        const lastLowered = stmt(`
+            SELECT mastery_after FROM mastery_claims
+            WHERE node_id = ? AND evidence_mark = ? AND mastery_after < mastery_before
+            ORDER BY id DESC LIMIT 1
+        `).get(nodeId, mark);
+        const { after, effect } = claimStep({
+            before, correct, p_G, cap, held: !!lastLowered,
+            lastLowered: lastLowered ? Number(lastLowered.mastery_after) : null,
+            seed: row ? Math.max(Number(row.transferred_prior) || 0, Number(row.placement_prior) || 0) : 0,
+        }, activeRates());
+        if (after !== before) stmt('UPDATE node_mastery SET mastery_score = ? WHERE node_id = ?').run(after, nodeId);
         const info = stmt(`
             INSERT INTO mastery_claims (node_id, source, correct, question_type, client, mastery_before, mastery_after, evidence_mark, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${NOW_ISO})
