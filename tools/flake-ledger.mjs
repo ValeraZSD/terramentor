@@ -104,7 +104,8 @@ export function failedSuites(lines) {
 
 const BROKEN = /\b(SyntaxError|ReferenceError|ERR_MODULE_NOT_FOUND)\b|does not provide an export named|Cannot find (module|package)/;
 
-// Read only from the runner's own error lines, never from what a suite printed.
+// Read only from `##[error]` lines. A suite could print one on purpose; the
+// most that buys is one re-run of a job that then fails again.
 const RUNNER_LOST = [
     /The runner has received a shutdown signal/,
     /lost communication with the server/i,
@@ -131,7 +132,9 @@ export function jobCauses({ name, conclusion = 'failure', steps = [], log = '' }
     const errors = lines.filter((l) => l.startsWith('##[error]'));
     const failedStep = (steps.find((s) => s.conclusion === 'failure') || {}).name || '';
     const lost = errors.find((l) => RUNNER_LOST.some((re) => re.test(l)));
-    // A job stopped at its time limit, or one that never got as far as a step.
+    // A job that lists no steps tells nothing: never re-run on it.
+    if (!lost && conclusion === 'failure' && !steps.length) return { causes: [{ key: 'job with no steps listed', flaky: null, first: lastError(lines) }] };
+    // A job stopped at its time limit, or one whose steps all passed.
     if (lost || conclusion !== 'failure' || !failedStep) {
         return { causes: [{ key: 'runner lost or timed out', flaky: true, first: lost ? lost.slice(9, 249) : `${conclusion}, no step failed` }] };
     }
@@ -342,7 +345,7 @@ export function decision(jobs) {
 
 // Log text in the summary is shown as text: a line a pull request printed
 // becomes no link, picture, mention or markup, and none runs long.
-const plain = (s) => String(s).replace(/[`<>[\]()!@*_|\\#]/g, ' ').slice(0, 200);
+const plain = (s) => String(s).replace(/[`<>[\]()!@*_|\\#:]/g, ' ').slice(0, 200);
 
 async function decide({ get, repo, runId }) {
     let d;
