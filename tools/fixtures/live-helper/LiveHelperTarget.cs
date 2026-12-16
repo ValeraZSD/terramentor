@@ -11,7 +11,7 @@
 //
 // Commands: tick on|off, focus password|button, popup on|off, dialog on|off,
 // stray on|off, close, affinity <hwnd>, exstyle <hwnd>, invoke <hwnd> <name>,
-// hotkey <hwnd>, foreground.
+// hotkey <hwnd>, foreground, stall <ms>, notify minimise|hide.
 //
 // A window off every screen gets no paint from Windows (its visible part is empty), so a capture
 // of it would show a blank page. This one hands Windows a picture of itself instead (a layered
@@ -91,6 +91,8 @@ namespace Terramentor.LiveHelperTarget {
         Popup popup;
         bool shown;
         int ticks;
+        /** The window's handle, for the reader thread (set before that thread starts). */
+        IntPtr me;
 
         public Target() {
             AutoScaleMode = AutoScaleMode.None;
@@ -142,6 +144,7 @@ namespace Terramentor.LiveHelperTarget {
         protected override void OnShown(EventArgs e) {
             base.OnShown(e);
             shown = true;
+            me = Handle;
             SetWindowLong(Handle, GWL_EXSTYLE, GetWindowLong(Handle, GWL_EXSTYLE) & ~WS_EX_TOOLWINDOW);
             Layered.Push(this);
             repaint.Start();
@@ -216,6 +219,20 @@ namespace Terramentor.LiveHelperTarget {
                         var cls = new System.Text.StringBuilder(256);
                         GetClassName(fg, cls, cls.Capacity);
                         Say("foreground " + fg.ToInt64() + " " + pid + " " + cls + " root " + GetAncestor(fg, 2).ToInt64());
+                        break;
+                    }
+                case "stall": {
+                        // The window's thread stops answering for a while: what asks it (UI Automation) waits.
+                        int ms = int.Parse(arg);
+                        OnUi(() => { Say("stalled"); Thread.Sleep(ms); Say("unstalled"); });
+                        break;
+                    }
+                case "notify": {
+                        // What Windows tells watchers as the window is minimised (or hidden), told while it is
+                        // not: as a watcher hears it when the window was back before its turn came.
+                        uint ev = arg == "hide" ? 0x8003u : 0x0016u;
+                        NotifyWinEvent(ev, me, 0, 0);
+                        Say("notified " + arg);
                         break;
                     }
                 case "hotkey": {
@@ -333,6 +350,7 @@ namespace Terramentor.LiveHelperTarget {
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] static extern void NotifyWinEvent(uint ev, IntPtr h, int obj, int child);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
         [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);

@@ -376,7 +376,7 @@ namespace Terramentor.LiveHelper {
         bool stopped;
         /** Counts the clears of every mark, so a mark still being looked up during one is not drawn after it. */
         int clearGen;
-        /** Counts the pauses and the times the window was minimised, so a mark still being looked up
+        /** Counts the pauses and the times the window was minimised or hidden, so a mark still being looked up
          *  during one is not drawn after it, even once live or shown again. */
         int pauseGen;
         bool marksDirty = true;
@@ -608,6 +608,10 @@ namespace Terramentor.LiveHelper {
             if (ev == 0x8001) { if (hwnd == Target && idObject == 0) { if (Gone != null) Gone(); } return; }
             if (ev == 0x8005) { cap.FocusMoved(hwnd); return; }
             if (ev == 0x800B && idObject != 0) return;
+            // The window minimised or hidden: a mark still being looked up is not drawn after it. Windows
+            // tells these hooks in their own time, maybe once the window is back, so the word counts, not
+            // what Place finds.
+            if ((ev == 0x0016 || ev == 0x8003) && hwnd == Target && idObject == 0) pauseGen++;
             if (ev == 0x8002 || ev == 0x8003) nextPopups = DateTime.MinValue;
             Place(false);
         }

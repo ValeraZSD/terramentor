@@ -1029,6 +1029,21 @@ async function realHelper(exe, fixtureExe) {
         link.send('clear', {});
         r = await acrossClear;
         ok('a ring looked up while every mark is cleared is not drawn after it, and says why', r?.shown === false && /cleared/.test(r.why ?? ''), JSON.stringify(r));
+        // The same for one still being looked up when the window is minimised or hidden, even when
+        // Windows tells the helper only once the window is back: the program stalls (its lookup waits on
+        // it) and says it was minimised, or hidden, while it is not.
+        for (const [how, id] of [['minimise', 'm6'], ['hide', 'm7']]) {
+            fixOut.length = 0;
+            fixture('stall 1200');
+            await fixtureSays('stalled', 3000);
+            const acrossHide = link.request('mark', { mark: { kind: 'ring', box: ringBox, id, seconds: 30, why: 'Export' }, n: events.filter(e => e.t === 'frame').at(-1)?.n ?? 1 }, 3000).catch(e => e);
+            // The helper takes its lines in order: once it lists the windows, the mark's lookup has begun.
+            await link.request('windows', {}, 3000).catch(() => null);
+            fixture(`notify ${how}`);
+            r = await acrossHide;
+            ok(`a ring looked up while the window is ${how === 'hide' ? 'hidden' : 'minimised'}, heard of once it is back, is not drawn`, r?.shown === false && /hidden/.test(r.why ?? ''), JSON.stringify(r));
+            await fixtureSays('unstalled', 3000);
+        }
 
         fixture('focus password');
         const held = await until(() => events.find(e => e.t === 'held' && e.on === true), 3000);
