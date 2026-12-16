@@ -232,6 +232,34 @@ library through a master into an empty desktop and prints time and peak memory)
 and `node tools/sync-sim.mjs`, the long run, nightly on new seeds
 (`.github/workflows/sync-sim-nightly.yml`).
 
+**Files (protocol 1).** `server/syncFiles.js` moves the stored files the
+travelling rows name (`FILE_HOLDERS`: originals and a written answer's photo in
+the vault store, card media and topic photos in the media store; chat
+attachments wait with the chats) after the rows, by the SHA-256 of their bytes.
+A desktop asks "which of these do you lack?" (`masterFiles`, at most 500 a
+request), sends each lacking file in parts of at most 2 MB (`masterFilePut`)
+and fetches the files its rows name and it lacks (`masterFileGet`); one file per
+request. Parts collect in `parts/<hash>` beside the receiving store
+(`server/blobStore.js`), so a cut transfer resumes from the bytes already there.
+A file is stored under its name only when its bytes hash to it, fit the store's
+cap (100 MB for an original, 40 MB for card media, the app's own limits) and
+are a kind that store holds, worked out from the bytes (`server/fileKinds.js`),
+never from the row. The master holds and serves only files its own rows name.
+A desktop keeps a mark per file (`sync_files`): `both`, so a settled library
+asks nothing; or `local` with a reason, "on this computer only": `damaged` (its
+bytes here do not hash to its name), `too_large`, `wrong_type`, or `over_plan`
+(the site's plan has no room: asked again every round). A restored master
+clears the `both` marks. A row whose file has not arrived is counted as waiting
+(`fileState`) and its route answers 404, which the card shows as its
+placeholder. The routes serve a stored file under the type its bytes show, not
+its row's: card media (`routes/media.js`) and a written answer's photo are
+sniffed, and an original is served as its row's kind only when the bytes agree,
+else as a download. Nothing in the app starts a file round yet. Guards:
+`node tools/sync-files-gates.mjs` (`--library <file> --vault <folder>` sends a
+real library's files, read in place, up to an empty master and prints time,
+requests and peak memory); the simulator adds pictures and originals and checks
+every named file is on every copy.
+
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
 Two mirrors must agree: `LEAF_NODE` / `OPEN_LEAF` in `server/today.js` and `isLeafNode` /

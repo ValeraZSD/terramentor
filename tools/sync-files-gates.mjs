@@ -1,0 +1,511 @@
+// tools/sync-files-gates.mjs — stored files travel between copies of one
+// library by the SHA-256 of their bytes (server/syncFiles.js), and every
+// route serves a stored file under the type its bytes show.
+//
+// Run:  node tools/sync-files-gates.mjs
+//       node tools/sync-files-gates.mjs --library <terramentor.db> --vault <its vault folder>
+//         also sends that library (opened read-only, copied with VACUUM
+//         INTO) and every file its rows name (read in place, never written)
+//         up to an empty master, and prints the time, memory and requests.
+//
+// Asserted:
+//   * every travelling column that holds a file's hash is a file holder, and
+//     the size caps are the app's own;
+//   * a desktop's files go up once ("which do you lack?", then parts), a
+//     settled library asks nothing, another desktop fetches them, and a
+//     restored master is sent them again;
+//   * the bar: a file with the wrong bytes for its name is refused and leaves
+//     nothing behind; an upload or a fetch cut after a part resumes from the
+//     bytes already there; a row whose file has not arrived is counted as
+//     waiting and its route answers 404, which the card shows as its
+//     placeholder ("picture unavailable", src/components/CardMedia.tsx);
+//   * a file of a kind no store holds, too large, or damaged on its own disk
+//     stays "on this computer only" with its reason; a master with no room
+//     (`over_plan`) is asked again next round;
+//   * hostile requests are refused with a reason;
+//   * the routes: card media and a written answer's photo are served under
+//     the type their bytes show, an original under its row's kind only when
+//     the bytes agree, and bytes that are no picture or sound are not served.
+//
+// No model calls, no network beyond the app on 127.0.0.1.
+
+import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes, createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import Database from 'better-sqlite3';
+
+const SELF = fileURLToPath(import.meta.url);
+const B = new URL('../server/', import.meta.url).href;
+
+// The app's own modules below read these at import: a scratch library, never a real one.
+const scratch = mkdtempSync(join(tmpdir(), 'sync-files-gates-'));
+process.env.DB_PATH = join(scratch, 'app.db');
+process.env.VAULT_ROOT = join(scratch, 'app-vault');
+process.env.DATA_DIR = scratch;
+
+const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
+const { masterHello, masterPull, masterPush, enableMaster } = await import(B + 'syncMaster.js');
+const { syncRound, queueWholeLibrary } = await import(B + 'syncDevice.js');
+const { enableSync, disableSync } = await import(B + 'syncChanges.js');
+const { WIRE, WIRE_TABLES, WIRE_PROTOCOL } = await import(B + 'syncWire.js');
+const F = await import(B + 'syncFiles.js');
+const { LocalDiskDriver } = await import(B + 'blobStore.js');
+
+let pass = 0, fail = 0;
+const check = (name, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (ok) pass++; else fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
+};
+const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+const MB = 1_048_576;
+
+/**
+ * A store read in place and never written: the library's own vault. Any
+ * write would throw.
+ */
+class ReadOnlyStore {
+    constructor(root) { this.root = root; }
+    _path(hash) {
+        if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('not a hash');
+        return join(this.root, hash.slice(0, 2), hash);
+    }
+    exists(hash) { return existsSync(this._path(hash)); }
+    size(hash) { try { return statSync(this._path(hash)).size; } catch { return null; } }
+    readRange(hash, offset, length) {
+        const fd = openSync(this._path(hash), 'r');
+        try {
+            const buf = Buffer.allocUnsafe(length);
+            const n = readSync(fd, buf, 0, length, offset);
+            return buf.subarray(0, n);
+        } finally { closeSync(fd); }
+    }
+    partSize() { return 0; }
+    appendPart() { throw new Error('this store is read only'); }
+    readPartRange() { throw new Error('this store is read only'); }
+    adoptPart() { throw new Error('this store is read only'); }
+    dropPart() { throw new Error('this store is read only'); }
+}
+
+// ---- the size run, in its own process -------------------------------------------------
+if (process.argv[2] === '--size-run') {
+    await sizeRun(process.argv[3], process.argv[4], process.argv[5]);
+    rmSync(scratch, { recursive: true, force: true });
+    process.exit(fail ? 1 : 0);
+}
+
+/** Bytes of a kind: a picture, a sound, an original. */
+const jpeg = (n = 3000) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(n)]);
+const png = (n = 3000) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(n)]);
+const pdf = (n = 3000) => Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from('x'.repeat(n))]);
+const html = () => Buffer.from(`<html><body><script>alert(${Math.random()})</script></body></html>`.padEnd(200, ' '));
+
+// ============================================================================
+console.log('--- what travels ---');
+{
+    const hashColumns = WIRE_TABLES.flatMap(t => Object.entries(WIRE[t]).filter(([, s]) => s.kind === 'hash').map(([c]) => `${t}.${c}`)).sort();
+    check('every travelling column holding a file\'s hash is a file holder', F.FILE_HOLDERS.map(h => `${h.table}.${h.column}`).sort(), hashColumns);
+    const constant = (file, name) => {
+        const m = new RegExp(`export const ${name} = ([0-9 *]+);`).exec(readFileSync(new URL(`../server/${file}`, import.meta.url), 'utf8'));
+        return m ? m[1].split('*').reduce((a, b) => a * Number(b.trim()), 1) : null;
+    };
+    check('an original travels up to the size the app keeps one (extract.js MAX_FILE_BYTES)', F.FILE_CAPS.vault, constant('extract.js', 'MAX_FILE_BYTES'));
+    check('a card\'s file up to the size an import takes (ankiMedia.js MAX_MEDIA_BYTES)', F.FILE_CAPS.media, constant('ankiMedia.js', 'MAX_MEDIA_BYTES'));
+    check('a part fits the sync path\'s 2 MB', F.FILE_PART_BYTES, 2 * MB);
+}
+
+const template = S.bootTemplate();
+
+/** A master and desktops, each with its own two stores on disk. */
+function world({ desktops = 2 } = {}) {
+    const sim = { rng: S.rngOf(11), now: S.EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), log: [], did: '' };
+    const dir = mkdtempSync(join(scratch, 'world-'));
+    const storesOf = (name) => ({ vault: new LocalDiskDriver(join(dir, name, 'blobs')), media: new LocalDiskDriver(join(dir, name, 'media')) });
+    const master = new S.Copy(sim, 'master', template, { master: true });
+    master.stores = storesOf('master');
+    const ds = Array.from({ length: desktops }, (_, i) => {
+        const d = new S.Copy(sim, `desktop${i + 1}`, template);
+        d.stores = storesOf(d.name);
+        return d;
+    });
+    const requests = [];
+    const opts = { allow: null, cut: null };
+    const net = {
+        hello: (req) => masterHello(master.db, req, { now: sim.now }),
+        push: (req) => masterPush(master.db, req, { now: sim.now }),
+        pull: (req) => masterPull(master.db, req, { now: sim.now }),
+        files: (req) => { requests.push(['files', req]); return F.masterFiles(master.db, master.stores, req, { allow: opts.allow, now: sim.now }); },
+        put: (req, bytes) => { requests.push(['put', req, bytes.length]); return F.masterFilePut(master.db, master.stores, req, bytes, { allow: opts.allow }); },
+        get: (req) => { requests.push(['get', req]); return F.masterFileGet(master.db, master.stores, req); },
+    };
+    const w = {
+        sim, master, ds, net, opts, requests,
+        rows: (d) => syncRound(d.db, net, { now: sim.now }),
+        files: (d, o = {}) => F.fileRound(d.db, d.stores, net, { now: sim.now, ...o }),
+        both: async (d) => { await w.rows(d); return w.files(d); },
+        close: () => { for (const c of [master, ...ds]) c.db.close(); rmSync(dir, { recursive: true, force: true }); },
+    };
+    return w;
+}
+
+const idOf = (c, table, uuid) => c.one(`SELECT id FROM ${table} WHERE uuid = ?`, uuid)?.id;
+
+/** A course with a topic on `c`, and in it a card picture, an original and a written answer's photo. */
+function course(c, { picture = jpeg(), original = pdf(), photo = png() } = {}) {
+    const at = c.iso();
+    const P = c.sim.rng.uuid(), X = c.sim.rng.uuid();
+    const files = {
+        picture: { store: 'media', hash: c.stores.media.put(picture).hash, bytes: picture },
+        original: { store: 'vault', hash: c.stores.vault.put(original).hash, bytes: original },
+        photo: { store: 'vault', hash: c.stores.vault.put(photo).hash, bytes: photo },
+    };
+    c.stamp(() => {
+        c.run("INSERT INTO projects (uuid, name, created_at, updated_at, status) VALUES (?, 'Course', ?, ?, 'active')", P, at, at);
+        const pid = idOf(c, 'projects', P);
+        c.run("INSERT INTO nodes (uuid, project_id, title, position, created_at, updated_at) VALUES (?, ?, 'Topic', 0, ?, ?)", X, pid, at, at);
+        const nid = idOf(c, 'nodes', X);
+        c.run("INSERT INTO media_files (uuid, project_id, hash, filename, mime, kind, size, created_at) VALUES (?, ?, ?, 'a.jpg', 'image/jpeg', 'image', ?, ?)",
+            c.sim.rng.uuid(), pid, files.picture.hash, picture.length, at);
+        c.run("INSERT INTO documents (uuid, node_id, project_id, title, content, file_type, file_hash, file_size, status, created_at) VALUES (?, ?, ?, 'Notes', 'text', 'pdf', ?, ?, 'ready', ?)",
+            c.sim.rng.uuid(), nid, pid, files.original.hash, original.length, at);
+        c.run("INSERT INTO paper_attempts (uuid, node_id, mode, image_hash, created_at) VALUES (?, ?, 'document', ?, ?)",
+            c.sim.rng.uuid(), nid, files.photo.hash, at);
+    });
+    return { P, X, files };
+}
+const holds = (c, f) => c.stores[f.store].exists(f.hash) && c.stores[f.store].readBuffer(f.hash).equals(f.bytes);
+const marks = (c) => c.all('SELECT state, reason FROM sync_files ORDER BY state, reason').map(m => `${m.state}${m.reason ? `:${m.reason}` : ''}`);
+const req = (d, extra) => ({ protocol: WIRE_PROTOCOL, device: d.device, ...extra });
+
+// ============================================================================
+console.log('--- the round ---');
+{
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { files } = course(d1);
+    const all = Object.values(files);
+    const r1 = await w.both(d1);
+    check('a desktop\'s three files go up: one ask, one part each', [r1.sent, r1.requests, r1.bytesUp, r1.waiting, r1.local],
+        [3, 4, all.reduce((n, f) => n + f.bytes.length, 0), 0, 0]);
+    check('...the master holds each under its name, byte for byte', all.map(f => holds(w.master, f)), [true, true, true]);
+    check('...marked as on both sides', marks(d1), ['both', 'both', 'both']);
+    w.requests.length = 0;
+    const again = await w.files(d1);
+    check('a settled library asks nothing', [again.requests, w.requests.length], [0, 0]);
+
+    await w.rows(d2);
+    const before = F.fileState(d2.db, d2.stores);
+    check('rows arrive before their files: three wait, none here', [before.named, before.here, before.waiting], [3, 0, 3]);
+    const r2 = await w.files(d2);
+    check('...the other desktop fetches them, a part each', [r2.fetched, r2.requests, r2.waiting], [3, 3, 0]);
+    check('...byte for byte', all.map(f => holds(d2, f)), [true, true, true]);
+    check('...and nothing waits', F.fileState(d2.db, d2.stores).waiting, 0);
+
+    // A file the site itself stored (an upload on the master) comes down too.
+    const siteFile = jpeg();
+    const siteHash = w.master.stores.media.put(siteFile).hash;
+    w.master.stamp(() => w.master.run("INSERT INTO media_files (uuid, project_id, hash, filename, mime, kind, created_at) VALUES (?, ?, ?, 'b.jpg', 'image/jpeg', 'image', ?)",
+        w.sim.rng.uuid(), idOf(w.master, 'projects', w.master.one('SELECT uuid FROM projects').uuid), siteHash, w.master.iso()));
+    const r3 = await w.both(d1);
+    check('a file stored on the site comes down to a desktop', [r3.fetched, holds(d1, { store: 'media', hash: siteHash, bytes: siteFile })], [1, true]);
+
+    // A row removed for good takes its mark with it; the file stays on disk
+    // for the app's own sweep to free.
+    w.sim.now += 60_000;
+    d1.stamp(() => d1.run('DELETE FROM paper_attempts'));
+    await w.both(d1);
+    check('a file no row names any more loses its mark', d1.one("SELECT COUNT(*) AS n FROM sync_files WHERE hash = ?", files.photo.hash).n, 0);
+    w.close();
+}
+
+console.log('--- the bar: wrong bytes, resume, placeholder ---');
+{
+    const w = world();
+    const [d1, d2] = w.ds;
+    const big = jpeg(5 * MB);
+    const { files } = course(d1, { picture: big });
+    await w.rows(d1);
+
+    // Wrong bytes for the name, straight at the master.
+    const wrong = { store: 'vault', hash: files.original.hash, size: 4000 };
+    const res = F.masterFilePut(w.master.db, w.master.stores, req(d1, { ...wrong, offset: 0 }), pdf(3991));
+    check('a file whose bytes do not hash to its name is refused', res, { refused: 'damaged' });
+    check('...nothing stored under the name, no part left', [w.master.stores.vault.exists(wrong.hash), w.master.stores.vault.partSize(wrong.hash)], [false, 0]);
+    const long = { store: 'media', hash: files.picture.hash, size: 3 * MB };
+    const first = F.masterFilePut(w.master.db, w.master.stores, req(d1, { ...long, offset: 0 }), jpeg(2 * MB - 4));
+    const last = F.masterFilePut(w.master.db, w.master.stores, req(d1, { ...long, offset: 2 * MB }), randomBytes(MB));
+    check('...and so is one sent in parts, at its last part', [first, last], [{ from: 2 * MB }, { refused: 'damaged' }]);
+    check('...its parts dropped', [w.master.stores.media.exists(long.hash), w.master.stores.media.partSize(long.hash)], [false, 0]);
+    const html1 = html();
+    const htmlHash = sha(html1);
+    d1.stamp(() => d1.run("INSERT INTO media_files (uuid, project_id, hash, filename, mime, kind, created_at) VALUES (?, ?, ?, 'c.png', 'image/png', 'image', ?)",
+        w.sim.rng.uuid(), d1.one('SELECT id FROM projects').id, htmlHash, d1.iso()));
+    await w.rows(d1);
+    check('a page in a picture\'s place is refused for its bytes, whatever its row says',
+        F.masterFilePut(w.master.db, w.master.stores, req(d1, { store: 'media', hash: htmlHash, size: html1.length, offset: 0 }), html1), { refused: 'wrong_type' });
+    check('...and not kept', w.master.stores.media.exists(htmlHash), false);
+    d1.stamp(() => d1.run('DELETE FROM media_files WHERE hash = ?', htmlHash));
+    await w.rows(d1);
+
+    // An upload cut after its first part resumes there.
+    let parts = 0;
+    const cut = await w.files(d1, { fault: (p) => { if (p === 'part' && ++parts === 1) throw new S.Fault('cut'); } }).catch(e => e);
+    check('an upload cut after a part', cut instanceof S.Fault, true);
+    check('...the master keeps the part it has', w.master.stores.media.partSize(files.picture.hash), 2 * MB);
+    const ask = F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash, size: big.length }] }));
+    check('...and says so when asked', ask.answers, [{ lack: true, from: 2 * MB }]);
+    w.requests.length = 0;
+    const resumed = await w.files(d1);
+    const puts = w.requests.filter(r => r[0] === 'put' && r[1].hash === files.picture.hash).map(r => r[1].offset);
+    check('...the next round sends only what is missing', puts, [2 * MB, 4 * MB]);
+    check('...and the file is whole on the master', [resumed.waiting, holds(w.master, files.picture), w.master.stores.media.partSize(files.picture.hash)], [0, true, 0]);
+
+    // A fetch cut after its first part resumes there too.
+    await w.rows(d2);
+    parts = 0;
+    const cut2 = await w.files(d2, { fault: (p) => { if (p === 'part' && ++parts === 1) throw new S.Fault('cut'); } }).catch(e => e);
+    check('a fetch cut after a part keeps it', [cut2 instanceof S.Fault, d2.stores.media.partSize(files.picture.hash)], [true, 2 * MB]);
+
+    // Meanwhile the row is there and its file is not: the placeholder.
+    const state = F.fileState(d2.db, d2.stores);
+    check('a row whose file has not arrived is counted as waiting', [state.waiting >= 1, d2.stores.media.exists(files.picture.hash)], [true, false]);
+    w.requests.length = 0;
+    await w.files(d2);
+    const gets = w.requests.filter(r => r[0] === 'get' && r[1].hash === files.picture.hash).map(r => r[1].offset);
+    check('...the next round fetches from where it stopped', gets, [2 * MB, 4 * MB]);
+    check('...and the file is whole here', [holds(d2, files.picture), d2.stores.media.partSize(files.picture.hash)], [true, 0]);
+
+    // A part here longer than the file: dropped, and the file fetched whole.
+    d2.stores.media.remove(files.picture.hash);
+    d2.stores.media.appendPart(files.picture.hash, Buffer.alloc(big.length + 10));
+    await w.files(d2, { recheck: true });
+    await w.files(d2);
+    check('a file lost from this disk is fetched again on a recheck; a part longer than the file is dropped first', [holds(d2, files.picture), d2.stores.media.partSize(files.picture.hash)], [true, 0]);
+
+    // A master that sends wrong bytes: dropped, fetched again whole.
+    const d3 = new S.Copy(w.sim, 'desktop3', template);
+    d3.stores = { vault: new LocalDiskDriver(join(scratch, 'd3', 'blobs')), media: new LocalDiskDriver(join(scratch, 'd3', 'media')) };
+    await w.rows(d3);
+    const liar = { ...w.net, get: (r) => { const a = w.net.get(r); return a.data ? { ...a, data: Buffer.alloc(a.data.length, 7) } : a; } };
+    const lied = await F.fileRound(d3.db, d3.stores, liar, { now: w.sim.now });
+    check('bytes from the master that do not hash to their name are dropped', [lied.fetched, d3.stores.media.exists(files.picture.hash), d3.stores.media.partSize(files.picture.hash)], [0, false, 0]);
+    d3.db.close();
+    w.close();
+}
+
+console.log('--- on this computer only ---');
+{
+    const w = world();
+    const [d1] = w.ds;
+    const { files } = course(d1);
+    // A file damaged on this disk: its bytes no longer hash to its name.
+    const damaged = join(d1.stores.vault.root, files.photo.hash.slice(0, 2), files.photo.hash);
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(damaged, png(10));
+    await w.rows(d1);
+    w.opts.allow = ({ store }) => (store === 'vault' ? 'over_plan' : null);
+    const r = await w.files(d1);
+    check('a damaged file and files over the plan stay on this computer, with why', [r.sent, r.local, marks(d1)],
+        [1, 2, ['both', 'local:damaged', 'local:over_plan']]);
+    check('...listed for the Sync screen', F.fileState(d1.db, d1.stores).local.map(l => l.reason).sort(), ['damaged', 'over_plan']);
+    w.opts.allow = null;
+    const r2 = await w.files(d1);
+    check('the master has room again: the file over the plan goes up next round, the damaged one never', [r2.sent, marks(d1)],
+        [1, ['both', 'both', 'local:damaged']]);
+    check('...the damaged bytes are not on the master', w.master.stores.vault.exists(files.photo.hash), false);
+    const tooBig = F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash.replace(/^./, 'f'), size: F.FILE_CAPS.media + 1 }] }));
+    check('a file over the store\'s cap is refused at the ask', tooBig.answers, [{ refused: 'too_large' }]);
+    w.close();
+}
+
+console.log('--- a restored master ---');
+{
+    const w = world({ desktops: 1 });
+    const [d1] = w.ds;
+    const backup = w.master.db.serialize();
+    const { files } = course(d1);
+    await w.both(d1);
+    // The site restored last night's backup: its rows and its files are older than the course.
+    w.master.db.close();
+    w.master.db = new Database(backup);
+    w.master.db.pragma('foreign_keys = ON');
+    for (const f of Object.values(files)) w.master.stores[f.store].remove(f.hash);
+    w.sim.now += 60_000;
+    const rows = await w.rows(d1);
+    const r = await w.files(d1);
+    check('a desktop sends its files again to a restored master', [rows.restored, r.sent, Object.values(files).map(f => holds(w.master, f))], [true, 3, [true, true, true]]);
+    w.close();
+}
+
+console.log('--- hostile requests ---');
+{
+    const w = world({ desktops: 1 });
+    const [d1] = w.ds;
+    const { files } = course(d1);
+    await w.rows(d1);
+    const m = w.master;
+    const put = (extra, bytes = jpeg(10)) => F.masterFilePut(m.db, m.stores, req(d1, extra), bytes).refused;
+    const h = files.picture.hash;
+    check('a store other than vault or media', put({ store: '../x', hash: h, size: 10, offset: 0 }), 'bad_value');
+    check('a name that is not a SHA-256', put({ store: 'media', hash: '../../etc/passwd', size: 10, offset: 0 }), 'bad_value');
+    check('a part larger than 2 MB', put({ store: 'media', hash: h, size: 3 * MB, offset: 0 }, Buffer.alloc(2 * MB + 1)), 'bad_value');
+    check('a part past the file\'s end', put({ store: 'media', hash: h, size: 10, offset: 5 }), 'bad_value');
+    check('no bytes', put({ store: 'media', hash: h, size: 10, offset: 0 }, 'abc'), 'bad_value');
+    check('a file no row here names', put({ store: 'media', hash: sha(Buffer.from('x')), size: 14, offset: 0 }), 'not_named');
+    check('...nor is it served', F.masterFileGet(m.db, m.stores, req(d1, { store: 'media', hash: sha(Buffer.from('x')), offset: 0 })).refused, 'not_named');
+    check('an ask of more than 500 files', F.masterFiles(m.db, m.stores, req(d1, { files: Array(501).fill({ store: 'media', hash: h, size: 1 }) })).refused, 'bad_value');
+    check('a protocol this master cannot speak', F.masterFiles(m.db, m.stores, { protocol: WIRE_PROTOCOL + 1, device: d1.device, files: [] }).refused, 'update_needed');
+    check('a library that is not a master', F.masterFiles(d1.db, d1.stores, req(d1, { files: [] })).refused, 'not_master');
+    const odd = F.masterFiles(m.db, m.stores, req(d1, { files: [null, { store: 'media', hash: h, size: -1 }, { store: 'media', hash: h, size: 1.5 }] }));
+    check('malformed entries each get bad_value', odd.answers.map(a => a.refused), ['bad_value', 'bad_value', 'bad_value']);
+    check('a get past the file\'s end', F.masterFileGet(m.db, m.stores, req(d1, { store: 'media', hash: h, offset: -1 })).refused, 'bad_value');
+    w.close();
+}
+
+console.log('--- turning sync off ---');
+{
+    const w = world({ desktops: 1 });
+    const [d1] = w.ds;
+    course(d1);
+    await w.both(d1);
+    disableSync(d1.db);
+    check('the file marks go with the other sync tables', !!d1.one("SELECT 1 AS x FROM sqlite_master WHERE name = 'sync_files'"), false);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- the routes serve a file under the type its bytes show ---');
+{
+    const { default: db } = await import(`${B}database.js`);
+    const { createApp } = await import(`${B}app.js`);
+    const { default: vaultStorage, mediaStorage } = await import(`${B}vaultStorage.js`);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('ui_language', 'en') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    const pid = db.prepare("INSERT INTO projects (name) VALUES ('Files')").run().lastInsertRowid;
+    const nid = db.prepare("INSERT INTO nodes (project_id, title, position) VALUES (?, 'Topic', 0)").run(pid).lastInsertRowid;
+    const server = createServer(createApp());
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    // A file is served while a live card of its course shows it (liveMedia.js).
+    const media = (hash, mime) => {
+        db.prepare("INSERT INTO media_files (project_id, hash, filename, mime, kind) VALUES (?, ?, 'f', ?, 'image')").run(pid, hash, mime);
+        db.prepare("INSERT INTO flashcards (node_id, front, back, media) VALUES (?, 'F', 'B', ?)").run(nid, JSON.stringify({ front: [{ hash, kind: 'image', name: 'f' }] }));
+    };
+    const get = async (path) => { const r = await fetch(base + path); await r.arrayBuffer(); return r; };
+
+    const missing = sha(Buffer.from('not here yet'));
+    media(missing, 'image/jpeg');
+    const waiting = await get(`/api/media/${missing}`);
+    check('a card picture whose file has not arrived answers 404, the card\'s placeholder', waiting.status, 404);
+
+    const page = html();
+    const pageHash = mediaStorage.put(page).hash;
+    media(pageHash, 'text/html');
+    check('a page stored as card media is not served, whatever its row says', (await get(`/api/media/${pageHash}`)).status, 404);
+
+    const pic = jpeg();
+    const picHash = mediaStorage.put(pic).hash;
+    media(picHash, 'text/html');
+    const served = await get(`/api/media/${picHash}`);
+    check('a picture whose row names another type is served as what its bytes are', [served.status, served.headers.get('content-type'), served.headers.get('x-content-type-options')],
+        [200, 'image/jpeg', 'nosniff']);
+
+    const doc = (fileType, bytes) => db.prepare("INSERT INTO documents (node_id, project_id, title, content, file_type, file_hash, status) VALUES (?, ?, 'D', 'text', ?, ?, 'ready')")
+        .run(nid, pid, fileType, vaultStorage.put(bytes).hash).lastInsertRowid;
+    const asPdf = await get(`/api/documents/${doc('pdf', pdf())}/original`);
+    check('an original whose bytes agree with its kind is served as that kind, in the page', [asPdf.status, asPdf.headers.get('content-type'), /^inline/.test(asPdf.headers.get('content-disposition'))],
+        [200, 'application/pdf', true]);
+    const lying = await get(`/api/documents/${doc('text', png())}/original`);
+    check('an original whose bytes are not its row\'s kind is a download, never a page', [lying.status, lying.headers.get('content-type'), /^attachment/.test(lying.headers.get('content-disposition')), lying.headers.get('x-content-type-options')],
+        [200, 'application/octet-stream', true, 'nosniff']);
+
+    const photo = png();
+    const attempt = db.prepare("INSERT INTO paper_attempts (node_id, mode, image_hash) VALUES (?, 'document', ?)").run(nid, vaultStorage.put(photo).hash).lastInsertRowid;
+    const shot = await get(`/api/paper/attempts/${attempt}/image`);
+    check('a written answer\'s photo is served as what its bytes are', [shot.status, shot.headers.get('content-type'), shot.headers.get('x-content-type-options')], [200, 'image/png', 'nosniff']);
+    const pageShot = db.prepare("INSERT INTO paper_attempts (node_id, mode, image_hash) VALUES (?, 'document', ?)").run(nid, vaultStorage.put(Buffer.concat([page, Buffer.from('2')])).hash).lastInsertRowid;
+    check('...and a page in its place is not served', (await get(`/api/paper/attempts/${pageShot}/image`)).status, 404);
+    await new Promise(r => server.close(r));
+    db.close();
+}
+
+// ---- the size run ---------------------------------------------------------------------
+const libraryArg = process.argv.indexOf('--library');
+if (libraryArg > 0) {
+    const source = process.argv[libraryArg + 1];
+    const vaultArg = process.argv.indexOf('--vault');
+    const vault = vaultArg > 0 ? process.argv[vaultArg + 1] : null;
+    if (!vault || !existsSync(join(vault, 'media'))) { fail++; console.log(' FAIL  --vault names the library\'s vault folder (it holds blobs/ and media/)'); }
+    else {
+        const dir = mkdtempSync(join(tmpdir(), 'sync-files-size-'));
+        try {
+            const copy = join(dir, 'library.db');
+            const src = new Database(source, { readonly: true, fileMustExist: true });
+            src.prepare('VACUUM INTO ?').run(copy);
+            src.close();
+            console.log(`--- a library file of ${(statSync(copy).size / 1e6).toFixed(1)} MB and its files up to an empty master ---`);
+            const r = spawnSync(process.execPath, ['--max-old-space-size=256', SELF, '--size-run', copy, dir, vault], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+            if (r.error) { fail++; console.log(' FAIL  the size run did not start:', r.error.message); }
+            else if (r.stdout) process.stdout.write(r.stdout);
+            if (r.error) { /* counted */ } else if (r.status !== 0) { fail++; console.log(' FAIL  the size run ended with status', r.status); }
+            else pass += Number(/(\d+) passed/.exec(r.stdout)?.[1] ?? 0);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }
+}
+
+rmSync(scratch, { recursive: true, force: true });
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
+
+async function sizeRun(copy, dir, vault) {
+    const peakNow = () => process.resourceUsage().maxRSS * 1024;
+    const mb = (n) => `${(n / MB).toFixed(0)} MB`;
+    S.bootLibrary(copy, join(dir, 'vault'));
+    const masterFile = join(dir, 'master.db');
+    S.bootLibrary(masterFile, join(dir, 'vault-m'));
+    const desk = new Database(copy), master = new Database(masterFile);
+    for (const c of [desk, master]) c.pragma('foreign_keys = ON');
+    let now = Date.now();
+    enableMaster(master, { now });
+    enableSync(desk);
+    const deskStores = { vault: new ReadOnlyStore(join(vault, 'blobs')), media: new ReadOnlyStore(join(vault, 'media')) };
+    const masterStores = { vault: new LocalDiskDriver(join(dir, 'm-blobs')), media: new LocalDiskDriver(join(dir, 'm-media')) };
+    const kinds = { files: 0, put: 0 };
+    const net = {
+        hello: (req) => masterHello(master, req, { now }),
+        push: (req) => masterPush(master, req, { now }),
+        pull: (req) => masterPull(master, req, { now }),
+        files: (req) => { kinds.files++; return F.masterFiles(master, masterStores, req, { now }); },
+        put: (req, bytes) => { kinds.put++; return F.masterFilePut(master, masterStores, req, bytes); },
+        get: (req) => F.masterFileGet(master, masterStores, req),
+    };
+    queueWholeLibrary(desk, { at: new Date(now).toISOString() });
+    let t = performance.now();
+    const rows = await syncRound(desk, net, { now });
+    const rowsMs = performance.now() - t;
+    const named = F.fileState(desk, deskStores);
+    const rowsPeak = peakNow();
+    now += 1000;
+    t = performance.now();
+    const up = await F.fileRound(desk, deskStores, net, { now });
+    const upMs = performance.now() - t, upPeak = peakNow();
+    const onMaster = F.fileState(master, masterStores);
+    check('every file the rows name and this computer holds goes up', [up.sent, up.local, up.waiting], [named.here, 0, 0]);
+    check('...and the master holds every one its rows name', onMaster.waiting, named.waiting);
+    now += 1000;
+    t = performance.now();
+    const again = await F.fileRound(desk, deskStores, net, { now });
+    const againMs = performance.now() - t;
+    check('a second round asks nothing', again.requests, 0);
+    console.log(`  rows: ${rows.sent} lines in ${(rowsMs / 1000).toFixed(1)} s. Files: ${named.named} named, ${named.here} here, ${named.waiting} named and not on this computer.`
+        + `\n  up to an empty master: ${up.sent} files, ${mb(up.bytesUp)}, in ${(upMs / 1000).toFixed(1)} s over ${up.requests} requests`
+        + ` (${kinds.files} asks, ${kinds.put} parts). A second round: ${again.requests} requests, ${(againMs / 1000).toFixed(2)} s.`
+        + `\n  Peak memory of the one process holding both libraries: ${mb(rowsPeak)} after the rows, ${mb(upPeak)} after the files (heap limit 256 MB).`);
+    for (const c of [desk, master]) c.close();
+    console.log(`\n${pass} passed, ${fail} failed`);
+}
