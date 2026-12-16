@@ -57,7 +57,7 @@ const CODE = /\.(mjs|cjs|js|jsx|ts|tsx)$/;
 /** A suite's file (the runner, tools/run-gates.mjs, is code the suites that name it run). */
 const SUITE_FILE = /^tools\/(?!run-gates\.mjs$)[^/]+-gates\.mjs$/;
 const GLOB = /[*?{[]/;
-const RESOLVE_EXT = ['', '.ts', '.tsx', '.js', '.mjs', '.jsx', '.json', '/index.ts', '/index.tsx', '/index.js'];
+const RESOLVE_EXT = ['', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.json', '/index.ts', '/index.tsx', '/index.js', '/index.mjs', '/index.jsx'];
 /** A bare file name names a file only when no more than this many files carry it. */
 const MAX_BASENAME_HITS = 3;
 /** An app file importing at least this many modules is a hub: its imports are not followed. */
@@ -146,19 +146,18 @@ function resolveString(tree, s, from, sweep) {
     let p = posix.normalize(relative ? posix.join(posix.dirname(from), s) : s).replace(/\/+$/, '');
     if (p === '.' || p === '' || p.startsWith('..')) return null;
     if (GLOB.test(p)) {
-        // A template's `${x}` is a `*` too; a lone `*` or `*.x` with no folder is too loose to mean a path.
-        if (!p.includes('/') && !/^\*\*?\.\w+$/.test(p) && !/\.\w{1,5}$/.test(p)) return null;
-        if (/^\*+$|^\*+\/|^\*\*$/.test(p)) return null;
+        // A template's `${x}` is a `*` too: `${lang}.json`, with no folder, is too loose to mean a path.
+        if (!p.includes('/') || /^\*+\//.test(p)) return null;
         const re = globRegex(p);
         if (!re) return null;
         const hit = tree.files.filter((f) => re.test(f));
-        return hit.length ? { files: hit, kind: 'sweeps', what: p } : null;
+        return hit.length ? { files: hit, kind: 'sweeps', what: p, pattern: re } : null;
     }
     if (tree.fileSet.has(p)) return { files: [p], kind: 'names' };
     // A folder a listing call reads is swept. Any other folder is a prefix ('server' in
     // join(ROOT, 'server')), unless an import names it for its index file.
     if (tree.dirs.has(p)) {
-        if (sweep) return { files: tree.dirs.get(p), kind: 'sweeps', what: `${p}/` };
+        if (sweep) return { files: tree.dirs.get(p), kind: 'sweeps', what: `${p}/`, pattern: new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`) };
         if (!relative) return null;
     }
     // An import names a module without its extension.
@@ -267,13 +266,13 @@ function stringsOfTestFile(text, file) {
     return out;
 }
 
-const IMPORT_RE = /\bfrom\s*['"]([^'"\n]+)['"]|\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)|\bimport\s+['"]([^'"\n]+)['"]|\brequire\(\s*['"]([^'"\n]+)['"]\s*\)|new\s+URL\(\s*['"](\.{1,2}\/[^'"\n]+)['"]\s*,\s*import\.meta\.url/g;
+const IMPORT_RE = /\bfrom\s*['"]([^'"\n]+)['"]|\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)|\bimport\s+['"]([^'"\n]+)['"]|\brequire\(\s*['"]([^'"\n]+)['"]\s*\)|new\s+URL\(\s*['"](\.{1,2}\/[^'"\n]+)['"]\s*,\s*import\.meta\.url|\bimport\.meta\.glob\s*(?:<[^(]*>)?\(\s*['"](\.{1,2}\/[^'"\n]+)['"]/g;
 
 /** The relative modules an app file imports. */
 function importsOfAppFile(text) {
     const out = [];
     for (const m of text.matchAll(IMPORT_RE)) {
-        const s = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
+        const s = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6];
         if (s.startsWith('./') || s.startsWith('../')) out.push(s);
     }
     return out;
@@ -313,6 +312,8 @@ export function buildMap(tree, suites) {
     const map = new Map();
     for (const s of suites) {
         const deps = new Map([[s.script, { kind: 'suite', via: null, depth: 0 }]]);
+        // The folders and globs it lists: a file the diff deletes from one is no longer in the tree.
+        deps.sweeps = [];
         // A harness is its folder: its entry and fixtures are the suite too.
         if (s.harness) for (const f of tree.dirs.get(posix.dirname(s.script)) ?? []) deps.set(f, { kind: 'suite', via: null, depth: 0 });
         const queue = [...deps.keys()];
@@ -320,9 +321,12 @@ export function buildMap(tree, suites) {
             const f = queue.shift();
             const from = deps.get(f);
             for (const r of targetsOf(f)) {
+                const via = from.kind === 'suite' ? null : (from.via ?? f);
+                if (r.pattern) deps.sweeps.push({ pattern: r.pattern, what: r.what, via, parent: f, depth: 1 });
                 for (const t of r.files) {
-                    if (deps.has(t)) continue;
-                    const via = from.kind === 'suite' ? null : (from.via ?? f);
+                    // A file the suite both sweeps and names runs: the name wins, whichever came first.
+                    const had = deps.get(t);
+                    if (had && !(had.kind === 'sweeps' && r.kind === 'names')) continue;
                     // Depth counts app imports: what test code names is 1, what that imports 2...
                     const depth = isTestCode(t) && r.kind === 'names' ? 0 : isTestCode(f) ? 1 : from.depth + 1;
                     deps.set(t, { kind: r.kind, via, what: r.what, parent: f, depth });
@@ -340,42 +344,58 @@ export function buildMap(tree, suites) {
 
 /** The changed files between `base` and `head` (null: the working tree, untracked files too), with added lines. */
 export function diffOf(root, base, head = null) {
-    const mergeBase = String(git(root, ['merge-base', base, head ?? 'HEAD'])).trim();
+    let mergeBase;
+    try {
+        mergeBase = String(git(root, ['merge-base', base, head ?? 'HEAD'])).trim();
+    } catch (err) {
+        throw new Error(`no merge base between ${base} and ${head ?? 'HEAD'} (a shallow clone? fetch more history): ${err.message}`);
+    }
     const range = head ? [mergeBase, head] : [mergeBase];
     const changes = new Map();
     const status = String(git(root, ['diff', '--name-status', '-z', '-M', ...range, '--']));
     const parts = status.split('\0').filter(Boolean);
     for (let i = 0; i < parts.length;) {
         const code = parts[i++];
-        if (code.startsWith('R') || code.startsWith('C')) {
+        if (code.startsWith('R')) {
             const oldPath = parts[i++], path = parts[i++];
-            changes.set(path, { path, oldPath, status: code[0], added: [] });
+            changes.set(path, { path, oldPath, status: 'R', added: [] });
         } else {
             const path = parts[i++];
             changes.set(path, { path, oldPath: null, status: code[0], added: [] });
         }
     }
-    const patch = String(git(root, ['diff', '-U0', '-M', '--no-color', ...range, '--']));
+    // Fixed prefixes and unquoted names, whatever the user's git config says; a name
+    // with a space ends in a tab. A `+` line counts only inside a hunk, so an added
+    // line that reads "++ x" is never taken for a file header.
+    const patch = String(git(root, ['-c', 'core.quotePath=false', 'diff', '-U0', '-M', '--no-color', '--no-ext-diff',
+        '--src-prefix=a/', '--dst-prefix=b/', ...range, '--']));
     let current = null;
+    let inHunk = false;
     for (const line of patch.split('\n')) {
-        if (line.startsWith('+++ ')) {
-            const p = line.slice(4).replace(/^b\//, '');
+        if (line.startsWith('diff --git ')) { current = null; inHunk = false; }
+        else if (!inHunk && line.startsWith('+++ ')) {
+            const p = line.slice(4).replace(/\t$/, '').replace(/^"(.*)"$/, '$1').replace(/^b\//, '');
             current = changes.get(p) ?? null;
-        } else if (current && line.startsWith('+') && !line.startsWith('+++')) current.added.push(line.slice(1));
+        } else if (line.startsWith('@@')) inHunk = true;
+        else if (inHunk && current && line.startsWith('+')) current.added.push(line.slice(1));
     }
     if (!head) {
         const untracked = String(git(root, ['ls-files', '-z', '--others', '--exclude-standard'])).split('\0').filter(Boolean);
         for (const path of untracked) {
             let text = '';
-            try { text = readFileSync(posix.join(root, path), 'utf8'); } catch { /* unreadable: still a change */ }
-            changes.set(path, { path, oldPath: null, status: 'A', added: text.split('\n') });
+            try {
+                const buf = readFileSync(posix.join(root, path));
+                // Text only, for the content rules: a picture or an archive adds no line.
+                if (buf.length <= 2 << 20 && !buf.includes(0)) text = buf.toString('utf8');
+            } catch { /* unreadable: still a change */ }
+            changes.set(path, { path, oldPath: null, status: 'A', added: text ? text.split('\n') : [] });
         }
     }
     return { mergeBase, changes: [...changes.values()] };
 }
 
-/** A link the suite's own text makes: it is the file, sweeps it, or names it (not through a helper or an import). */
-const ownLink = (d) => d.kind === 'suite' || (d.depth <= 1 && (d.kind === 'sweeps' || !d.via));
+/** A link the suite's own text makes: it is the file, or sweeps or names it itself (not through a helper or an import). */
+const ownLink = (d) => d.kind === 'suite' || (d.depth <= 1 && !d.via);
 
 /**
  * The suites a diff picks: Map(key -> { file, how, depth }), the changed files
@@ -407,7 +427,9 @@ export function selectSuites(map, changes, suiteKeys, { deep = false, slow = new
     }
     for (const c of changes) {
         for (const p of [c.path, c.oldPath].filter(Boolean)) {
-            const reach = [...map].map(([key, deps]) => [key, deps.get(p)]).filter(([, d]) => d);
+            // A path no longer in the tree (deleted, renamed away) still matches the folders and globs a suite sweeps.
+            const reach = [...map].map(([key, deps]) => [key, deps.get(p)
+                ?? (deps.sweeps ?? []).map((w) => w.pattern.test(p) && { kind: 'sweeps', ...w }).find(Boolean)]).filter(([, d]) => d);
             if (reach.length) covered.add(c.path);
             const wide = reach.filter(([, d]) => d.depth <= MAX_DEPTH).length > WIDE;
             for (const [key, d] of reach) {

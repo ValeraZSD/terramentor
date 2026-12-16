@@ -76,8 +76,10 @@
  * Changed. `--changed` reads the diff from the merge base with --base to the
  * working tree (uncommitted and untracked files included) and picks each suite
  * that reads a changed file: one the suite names, a folder or glob it lists,
- * or a module those import, one hop by default (tools/lib/gateMap.mjs builds
- * the map from the tree on every run, so a new suite is in it at once). Lines
+ * or a module those import, up to three imports deep; a file over 120 suites
+ * reach that way, and a browser suite, count only what the suite's own text
+ * names or sweeps, unless --deep (tools/lib/gateMap.mjs builds the map from
+ * the tree on every run, so a new suite is in it at once). Lines
  * the diff adds pick the repo-wide sweeps that went red only in CI (CONTENT_RULES
  * there). Each pick is printed with the changed file that chose it; a changed
  * file no suite reads is printed too. publication-gates always runs.
@@ -330,7 +332,7 @@ if (opts.changed) {
         text += `${far.length} more suite(s) reach a changed file only through deeper or widely shared imports${slowFar.length ? ` (browser: ${slowFar.join(', ')})` : ''}; --deep runs them too, CI runs them all.\n`;
     }
     if (uncovered.length) {
-        text += `\nNO SUITE READS ${uncovered.length} changed file(s): nothing here tests them, check them by hand or add a check:\n${uncovered.map((f) => `  ${f}\n`).join('')}`;
+        text += `\nNO SUITE READS ${uncovered.length} changed file(s)${quick ? ' (of the suites --quick keeps)' : ''}: nothing here tests them, check them by hand or add a check:\n${uncovered.map((f) => `  ${f}\n`).join('')}`;
     }
     const lost = unplaced(map).filter((k) => byKey.has(k) && !picked.has(k));
     if (lost.length) text += `\nThe map ties ${lost.length} suite(s) to no source file, so no diff picks them: ${lost.join(', ')}\n`;
@@ -709,27 +711,46 @@ function finalLine(extra = '') {
         `~${totalAssertions} assertions, ${seconds}s${quick ? ' (--quick: harnesses and browser scans skipped)' : ''}${extra}\n`;
 }
 
+/** `npm run check` while it runs, so a stop takes it too. */
+let checkProc = null;
+const CHECK_TIMEOUT_MS = 600_000;
+
 /** `npm run check` (client and server tsc), as CI's Types step runs it: --changed ends with it. */
 function runCheck() {
     return new Promise((done) => {
         const t = Date.now();
         let output = '';
         // One command line: npm is npm.cmd on Windows, which only a shell runs.
-        const child = spawn('npm run check', { cwd: repoRoot, shell: true, windowsHide: true });
-        if (IDLE) { try { setPriority(child.pid, osConstants.priority.PRIORITY_LOW); } catch { /* it may have ended */ } }
+        const child = spawn('npm run check', { cwd: repoRoot, env: baseEnv, shell: true, windowsHide: true, detached: !WINDOWS });
+        if (child.pid) {
+            checkProc = { pid: child.pid, tag: `${RUN_ID}/check`, start: t, end: null };
+            started.push(checkProc);
+            if (IDLE) { try { setPriority(child.pid, osConstants.priority.PRIORITY_LOW); } catch { /* it may have ended */ } }
+        }
         child.stdout.on('data', (d) => { output += d; });
         child.stderr.on('data', (d) => { output += d; });
         let ended = false;
+        const timer = setTimeout(() => {
+            if (checkProc) killTree(checkProc);
+            end(false, `      killed after ${CHECK_TIMEOUT_MS / 1000}s\n`);
+        }, CHECK_TIMEOUT_MS);
         const end = (ok, why = '') => {
-            if (ended) return;
+            if (ended || stopping) return;
             ended = true;
+            clearTimeout(timer);
+            if (checkProc) checkProc.end = Date.now();
+            checkProc = null;
             if (!ok) failedLabels.push('npm run check');
             let text = `\n${ok ? 'PASS' : 'FAIL'}  ${'npm run check'.padEnd(34)} ${String(Date.now() - t).padStart(6)}ms\n`;
             if (!ok) text += `${why}${output.trimEnd()}\n`;
             done(text);
         };
         child.on('error', (err) => end(false, `      could not be run: ${err.message}\n`));
-        child.on('close', (code) => end(code === 0));
+        child.on('close', (code) => {
+            // Ctrl+C in a Windows console ends it with STATUS_CONTROL_C_EXIT: the run is being stopped.
+            if (WINDOWS && code === 0xC000013A && !stopping) { stop('SIGINT'); return; }
+            end(code === 0);
+        });
     });
 }
 
@@ -752,6 +773,7 @@ function stop(signal) {
     const live = [...running];
     // A suite that already ended may have handed its id on: the sweep below, which checks start times, covers it.
     for (const proc of live) if (!proc.end) killTree(proc, { reapOrphans: false });
+    if (checkProc && !checkProc.end) killTree(checkProc, { reapOrphans: false });
     const leftovers = reap(started);
     const notRun = targets.length - results.length - live.length;
     let text = `\nStopped by ${signal}: ${live.length} running suite(s) killed with everything they started` +
