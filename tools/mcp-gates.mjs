@@ -537,6 +537,8 @@ console.log('\n--- a right claim lifts the estimate a little, and never the gate
     const rearmed = await call('record_claim', { topic: String(held), correct: true, attempt_id: 'held-after-quiz' });
     ok('…until the app records an answer of its own there', effectOf(rearmed) === 'raised' && scoreOf(held) > afterOwn,
         `${afterOwn} → ${scoreOf(held)} (${effectOf(rearmed)})`);
+    // Both sides pinned: the topic's own answers at a fixed time, the arriving one before it.
+    db.prepare("UPDATE mastery_evidence SET created_at = '2026-01-01 00:00:00' WHERE node_id = ?").run(held);
     // With sync an older answer can arrive from another computer after the
     // claim, taking a higher row number: it is no NEW answer, so the claim
     // stays held. The mark is the newest answer by its time, not by row number.
