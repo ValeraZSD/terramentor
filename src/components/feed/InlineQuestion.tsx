@@ -236,7 +236,8 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                 the selected words alone and never answers the question. */}
             <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result && !checking })} data-explainable="">
                 <div className="flow-root mb-3">
-                    <div className="text-base font-medium text-slate-800 dark:text-slate-100">
+                    {/* `data-question-stem`: the hero film (`tools/hero/film.mjs`) finds the question by it. */}
+                    <div data-question-stem="" className="text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />
                     </div>
                 </div>
