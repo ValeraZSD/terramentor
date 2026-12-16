@@ -291,6 +291,8 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
     const at = new Date(now).toISOString();
     const base = { protocol: WIRE_PROTOCOL, device: deviceId(db) };
     const tally = { sent: 0, fetched: 0, bytesUp: 0, bytesDown: 0, requests: 0, waiting: 0, local: 0 };
+    // A fetch cut and its row deleted since leaves a part no round visits.
+    for (const s of STORES) stores?.[s]?.dropStaleParts?.(STALE_PART_MS, now);
     const named = namedFiles(db);
     const marks = new Map(cached(db, 'SELECT store, hash, state, reason FROM sync_files').all().map(m => [keyOf(m.store, m.hash), m]));
     for (const [k, m] of marks) {
@@ -330,7 +332,12 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
         for (const [j, f] of batch.entries()) {
             const a = res.answers[j] ?? {};
             if (a.have) mark(db, f, 'both', null, at);
-            else if (a.lack) await sendFile(db, stores[f.store], f, a.from, master, base, tally, at, fault);
+            else if (a.lack) {
+                // Whatever an older mark said, the master lacks it: unmarked
+                // before the upload, so one cut here resumes next round.
+                cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(f.store, f.hash);
+                await sendFile(db, stores[f.store], f, a.from, master, base, tally, at, fault);
+            }
             else if (LOCAL_REASONS.includes(a.refused) || HELD_FILE_REASONS.includes(a.refused)) {
                 mark(db, f, 'local', a.refused, at);
                 tally.local++;

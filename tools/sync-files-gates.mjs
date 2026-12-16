@@ -29,7 +29,7 @@
 //
 // No model calls, no network beyond the app on 127.0.0.1.
 
-import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, openSync, readSync, closeSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
@@ -266,6 +266,17 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     check('...the next round sends only what is missing', puts, [2 * MB, 4 * MB]);
     check('...and the file is whole on the master', [resumed.waiting, holds(w.master, files.picture), w.master.stores.media.partSize(files.picture.hash)], [0, true, 0]);
 
+    // The master loses it again; a recheck finds out and its upload is cut:
+    // the old "on both sides" mark must not keep the next round from resuming.
+    w.master.stores.media.remove(files.picture.hash);
+    parts = 0;
+    const cut3 = await w.files(d1, { recheck: true, fault: (p) => { if (p === 'part' && ++parts === 1) throw new S.Fault('cut'); } }).catch(e => e);
+    w.requests.length = 0;
+    await w.files(d1);
+    const puts2 = w.requests.filter(r => r[0] === 'put' && r[1].hash === files.picture.hash).map(r => r[1].offset);
+    check('a recheck that finds a settled file gone from the master and is cut: an ordinary round resumes it',
+        [cut3 instanceof S.Fault, puts2, holds(w.master, files.picture)], [true, [2 * MB, 4 * MB], true]);
+
     // A fetch cut after its first part resumes there too.
     await w.rows(d2);
     parts = 0;
@@ -280,6 +291,19 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     const gets = w.requests.filter(r => r[0] === 'get' && r[1].hash === files.picture.hash).map(r => r[1].offset);
     check('...the next round fetches from where it stopped', gets, [2 * MB, 4 * MB]);
     check('...and the file is whole here', [holds(d2, files.picture), d2.stores.media.partSize(files.picture.hash)], [true, 0]);
+
+    // A fetch cut, and its row then deleted: no round visits that part again,
+    // so a week without an append drops it here as on the master.
+    const orphan = sha(Buffer.from('a fetch whose row was deleted'));
+    const fresh = sha(Buffer.from('a fetch still going'));
+    d2.stores.media.appendPart(orphan, Buffer.alloc(16));
+    d2.stores.media.appendPart(fresh, Buffer.alloc(16));
+    const weekAgo = new Date(Date.now() - F.STALE_PART_MS - 60_000);
+    utimesSync(d2.stores.media._partFor(orphan), weekAgo, weekAgo);
+    await w.files(d2, { now: Date.now() });
+    check('a part here untouched for a week is dropped by a round; a recent one stays',
+        [d2.stores.media.partSize(orphan), d2.stores.media.partSize(fresh)], [0, 16]);
+    d2.stores.media.dropPart(fresh);
 
     // A part here longer than the file: dropped, and the file fetched whole.
     d2.stores.media.remove(files.picture.hash);

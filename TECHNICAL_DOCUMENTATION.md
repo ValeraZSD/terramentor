@@ -240,7 +240,9 @@ A desktop asks "which of these do you lack?" (`masterFiles`, at most 500 a
 request), sends each lacking file in parts of at most 2 MB (`masterFilePut`)
 and fetches the files its rows name and it lacks (`masterFileGet`); one file per
 request. Parts collect in `parts/<hash>` beside the receiving store
-(`server/blobStore.js`), so a cut transfer resumes from the bytes already there.
+(`server/blobStore.js`), so a cut transfer resumes from the bytes already there;
+a part no transfer has added to for a week is dropped, on the master at each ask
+and on a desktop at each file round.
 A file is stored under its name only when its bytes hash to it, fit the store's
 cap (100 MB for an original, 40 MB for card media, the app's own limits) and
 are a kind that store holds, worked out from the bytes (`server/fileKinds.js`),
@@ -260,7 +262,8 @@ disk). A restored master clears the
 placeholder. The routes serve a stored file under the type its bytes show, not
 its row's: card media (`routes/media.js`) and a written answer's photo are
 sniffed, and an original is served as its row's kind only when the bytes agree,
-else as a download. Nothing in the app starts a file round yet. Guards:
+else as a download. A picture goes to the vision model (`mediaDescribe.js`)
+only when its bytes are one, whatever its row says. Nothing in the app starts a file round yet. Guards:
 `node tools/sync-files-gates.mjs` (`--library <file> --vault <folder>` sends a
 real library's files, read in place, up to an empty master and prints time,
 requests and peak memory); the simulator adds pictures and originals and checks
