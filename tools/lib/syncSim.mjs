@@ -83,6 +83,22 @@ export function answerHere(c, nodeId, score, total, uuid = c.sim.rng.uuid()) {
     return uuid;
 }
 
+/**
+ * cardEvidence.js recordCardEvidence on copy `c`: one observation over the
+ * ratings `reviews` (review_log uuids here), right where the rating is not
+ * Again, folded here. Returns the row's uuid.
+ */
+export function cardsHere(c, nodeId, reviews, uuid = c.sim.rng.uuid()) {
+    const rec = estimateOf(c, nodeId);
+    const score = reviews.filter(r => c.one('SELECT rating FROM review_log WHERE uuid = ?', r).rating >= 2).length;
+    c.run(`INSERT INTO mastery_evidence (uuid, node_id, evidence_type, score, total, metadata, created_at) VALUES (?, ?, 'flashcard', ?, ?, ?, ?)`,
+        uuid, nodeId, score, reviews.length, JSON.stringify({ source: 'review', reviews }), stampOf(c));
+    const f = foldObservation(rec, score, reviews.length, RATES);
+    c.run('UPDATE node_mastery SET mastery_score = ?, total_attempts = ?, correct_attempts = ?, last_updated = ? WHERE node_id = ?',
+        f.mastery_score, f.total_attempts, f.correct_attempts, stampOf(c), nodeId);
+    return uuid;
+}
+
 /** claims.js recordClaim on copy `c`: the step here and the claim row. Returns the row's uuid. */
 export function claimHere(c, nodeId, correct, uuid = c.sim.rng.uuid()) {
     if (correct) estimateOf(c, nodeId);
@@ -377,6 +393,19 @@ export const MOVES = {
             WHERE id = ?`, days + 1, c.iso(), isoOf(c.time() + days * 24 * HOUR), f.id);
         return true;
     },
+    cards(c) {
+        // A topic's ratings not yet counted here, flushed as one observation (cardEvidence.js).
+        const n = c.pick(`SELECT DISTINCT n.id, n.uuid FROM review_log r JOIN flashcards f ON f.id = r.card_id
+            JOIN nodes n ON n.id = f.node_id WHERE f.deleted_at IS NULL AND n.deleted_at IS NULL ORDER BY n.uuid`);
+        if (!n) return false;
+        const covered = new Set(c.all("SELECT metadata FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard'", n.id)
+            .flatMap(e => JSON.parse(e.metadata ?? 'null')?.reviews ?? []));
+        const pending = c.all(`SELECT r.uuid FROM review_log r JOIN flashcards f ON f.id = r.card_id
+            WHERE f.node_id = ? AND f.deleted_at IS NULL ORDER BY r.reviewed_at, r.uuid`, n.id).map(r => r.uuid).filter(u => !covered.has(u)).slice(0, 20);
+        if (!pending.length) return false;
+        cardsHere(c, n.id, pending, c.made('mastery_evidence', c.sim.rng.uuid()));
+        return true;
+    },
     undo(c) {
         // The app undoes the rating just made, on the copy that made it.
         const own = c.all('SELECT id, uuid, card_id FROM review_log ORDER BY uuid').filter(r => c.sim.created.get(r.uuid)?.copy === c.name);
@@ -448,7 +477,7 @@ export const MOVES = {
 const WEIGHTS = [
     ['newCourse', 2], ['newTopic', 6], ['newCard', 6], ['newLink', 2], ['editCourse', 2], ['editTopic', 6], ['editCard', 5],
     ['progress', 3], ['moveTopic', 5], ['moveCard', 2], ['softDelete', 4], ['restore', 3], ['purge', 2], ['rate', 4],
-    ['undo', 2], ['answer', 3], ['claim', 2], ['seed', 2], ['reportAnswer', 1], ['setting', 3], ['studyTime', 3],
+    ['undo', 2], ['cards', 3], ['answer', 3], ['claim', 2], ['seed', 2], ['reportAnswer', 1], ['setting', 3], ['studyTime', 3],
 ];
 const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
 

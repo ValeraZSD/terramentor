@@ -867,6 +867,50 @@ const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCO
     check('...every copy reads the same', w.same(), [0, 0]);
     w.close();
 }
+for (const first of [0, 1]) {
+    // Two copies each flush card ratings into an observation, over reviews
+    // both hold: each review counts once on the master, whichever comes first.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    await w.settle();
+    w.later(); const R1 = rateOn(d1, C, { rating: 3 });
+    w.later(); const R2 = rateOn(d1, C, { rating: 1 });
+    w.later(); const R3 = rateOn(d1, C, { rating: 3 });
+    await w.settle();
+    w.later(); const E1 = d1.stamp(() => S.cardsHere(d1, idOf(d1, 'nodes', X), [R1, R2, R3]));
+    w.later(); const R4 = rateOn(d2, C, { rating: 3 });
+    w.later(); const E2 = d2.stamp(() => S.cardsHere(d2, idOf(d2, 'nodes', X), [R1, R2, R3, R4]));
+    const order = first ? [d2, d1] : [d1, d2];
+    for (const d of order) await w.sync(d);
+    check(`card observations over the same reviews (${first ? 'the wider' : 'the narrower'} first): settled`, await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...each review counted once on the master', [m.total_attempts, m.correct_attempts], [4, 3]);
+    const rowOn = (c, E) => { const e = c.one('SELECT score, total, metadata FROM mastery_evidence WHERE uuid = ?', E); return e ? [e.score, e.total, JSON.parse(e.metadata).reviews] : null; };
+    const want = first ? [[3, 4, [R1, R2, R3, R4]], null] : [[2, 3, [R1, R2, R3]], [1, 1, [R4]]];
+    check('...the later one keeps only its own reviews, on every copy',
+        [w.master, d1, d2].map(c => [rowOn(c, first ? E2 : E1), rowOn(c, first ? E1 : E2)]), [want, want, want]);
+    check('...every copy reads the same', [w.same(), S.estimatesOff(w.master, d1), S.estimatesOff(w.master, d2)], [[0, 0], [], []]);
+    w.close();
+}
+{
+    // Reviews the master never got (undone before they travelled): the
+    // kept ones take their share of what was right.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    const at = S.isoOf(w.sim.now);
+    const [A, B, U1, U2] = [0, 1, 2, 3].map(() => w.sim.rng.uuid());
+    const cards = (score, reviews) => ({ t: 'mastery_evidence', k: w.sim.rng.uuid(), g: 'new', base: null, at,
+        v: { node_id: X, evidence_type: 'flashcard', score, total: reviews.length, created_at: at, metadata: JSON.stringify({ source: 'review', reviews }) } });
+    const late = cards(2, [A, U1, U2]);
+    check('a card observation whose reviews are not here, partly counted already',
+        pushAs(w, d1, [cards(1, [A, B]), late]).map(a => a[0]), ['accepted', 'merged']);
+    const e = w.master.one('SELECT score, total, metadata FROM mastery_evidence WHERE uuid = ?', late.k);
+    check('...keeps the rest, right in proportion, whole', [e.score, e.total, JSON.parse(e.metadata).reviews, estimateOn(w.master, X).total_attempts], [1, 2, [U1, U2], 4]);
+    w.close();
+}
 {
     // The push goes through but its answer is lost: sent again, folded once.
     const w = world();
