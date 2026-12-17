@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import vaultStorage from '../vaultStorage.js';
+import { kindAgrees, originalKind } from '../fileKinds.js';
 import { dataPaths } from '../paths.js';
 import { makePrivateDir } from '../privateFiles.js';
 import { extractText, isTruncated, MAX_TEXT_ONLY_BYTES } from '../extract.js';
@@ -372,16 +373,22 @@ app.get('/api/documents/:id/original', (req, res) => {
     const doc = db.prepare('SELECT title, file_type, file_hash, original_filename FROM live_documents documents WHERE id = ?').get(req.params.id);
     if (!doc) return res.status(404).json(keyed('Document not found'));
     if (!doc.file_hash) return res.status(404).json(keyed('No original stored for this document (text-only)'));
-    let filePath;
+    let filePath, head;
     try {
         filePath = vaultStorage.pathFor(doc.file_hash);
+        head = vaultStorage.readRange(doc.file_hash, 0, 8000);
     } catch {
         return res.status(404).json(keyed('Original file is missing from the vault'));
     }
     // contentDisposition handles non-Latin-1 filenames, which a raw header
     // would throw on.
-    const inline = doc.file_type === 'pdf' || doc.file_type === 'text' || IMAGE_KINDS.includes(doc.file_type);
-    res.setHeader('Content-Type', MIME_BY_KIND[doc.file_type] || 'application/octet-stream');
+    // The row's kind is believed only when the bytes agree (fileKinds.js): a
+    // row can arrive from another copy (syncFiles.js). Anything else is a
+    // download, never a page.
+    const agrees = kindAgrees(doc.file_type, originalKind(head));
+    const inline = agrees && (doc.file_type === 'pdf' || doc.file_type === 'text' || IMAGE_KINDS.includes(doc.file_type));
+    res.setHeader('Content-Type', (agrees && MIME_BY_KIND[doc.file_type]) || 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', contentDisposition(doc.original_filename || doc.title, { inline }));
     fs.createReadStream(filePath).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
 });

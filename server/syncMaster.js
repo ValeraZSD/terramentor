@@ -33,8 +33,8 @@
 //     head starts it receives (server/syncMastery.js): a copy sends only the
 //     head start, and every evidence row or claim new here is folded once.
 //
-// Not here: files (P4), which computer may connect and how often (the site,
-// H1).
+// Not here: files (syncFiles.js), which computer may connect and how often
+// (the site, H1).
 //
 // No database import: the gates and a server both hand in their connection.
 
@@ -190,8 +190,8 @@ function rowKeys(ctx, t) {
 
 // ---- requests ----------------------------------------------------------------------
 
-/** What every request must carry; null when it may go on. */
-function checkRequest(db, req) {
+/** What every request must carry; null when it may go on. Files ask it too (syncFiles.js). */
+export function checkRequest(db, req) {
     if (!isMaster(db)) return { refused: 'not_master', detail: 'this library is not a sync master' };
     if (!req || typeof req !== 'object') return { refused: 'bad_value', detail: 'a request is an object' };
     const p = checkProtocol(req.protocol);
