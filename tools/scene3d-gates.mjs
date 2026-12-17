@@ -214,6 +214,12 @@ views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
 const LONGVIEWS = `title('Three long view names');
 box({size: [2, 1, 1], color: 'orange'});
 views({'Side': [0, 0, 1], 'Along the axis': [1, 0, 0.01], 'Three-quarter': [1, 0.6, 1]});`;
+// A ring of balls seen from a corner: the box round it is a square whose
+// corners stand far outside the ring from there, so a frame made from the
+// box left the ring small in the middle of the stage.
+const RING = `title('A ring seen from a corner');
+for (let i = 0; i < 8; i++) { const a = i / 8 * 2 * Math.PI; sphere({r: 0.3, at: [3 * Math.cos(a), 0, 3 * Math.sin(a)], color: i % 2 ? 'blue' : 'orange'}); }
+views({'Corner': [1, 0.6, 1], 'Above': [0, 1, 0.01]});`;
 // A name behind see-through water is in plain sight; behind a wall it is not.
 const GLASS = `title('Behind water, behind a wall');
 box({size: [2.4, 2.4, 0.2], at: [-1.6, 0, 1], color: 'blue', opacity: 0.25});
@@ -222,6 +228,14 @@ label(a, 'Under water');
 box({size: [2.4, 2.4, 0.2], at: [1.6, 0, 1], color: 'grey'});
 const b = sphere({r: 0.5, at: [1.6, 0, 0], color: 'orange'});
 label(b, 'Behind a wall');
+views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// A name on a point inside a solid part is where it says, not behind it;
+// a name behind a solid wall still is.
+const INSIDE = `title('Inside the beam');
+box({size: [3, 0.8, 0.8], at: [-1, 0, 0], color: 'orange'});
+label([-1.5, 0, 0], 'Inside the beam');
+box({size: [1.6, 1.6, 0.2], at: [2.2, 0, 1], color: 'grey'});
+label([2.2, 0, 0], 'Behind the wall');
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
 // A wall built straight from three.js with an opacity but not marked
 // transparent: three.js draws it solid, so the name behind it is hidden.
@@ -269,6 +283,7 @@ const BROKEN = {
     'a clock that moves nothing': [`title('Still'); const s = sphere({r: 1}); label(s, 'Ball'); onFrame((t) => { s.position.x = 0.0005 * Math.sin(t); });`, /nothing visibly changes/],
     'a NaN height later on': [`title('Late NaN'); const s = sphere({r: 1}); label(s, 'Ball'); loop(10); onFrame((t) => { s.position.x = Math.sin(t); s.position.y = Math.sqrt(3 - t); });`, /stops being a number \(NaN\)/],
     'a turn added each frame': [`title('Spin'); const s = box({size: [2, 1, 1]}); label(s, 'Bar'); onFrame((t) => { s.rotateY(0.3); s.position.x = Math.sin(t); });`, /somewhere else each time/],
+    'the whole model spinning by itself': [`title('Spinning crystal'); const parts = []; for (let x = -1; x <= 1; x += 2) for (let y = -1; y <= 1; y += 2) for (let z = -1; z <= 1; z += 2) parts.push(sphere({r: 0.3, at: [x, y, z], color: x * y * z > 0 ? 'green' : 'purple'})); const c = group(...parts); label(parts[0], 'Ion'); loop(8); onFrame((t) => { c.rotation.y = deg(90 * progress(t, 0, 6)); }); views({'Corner': [1, 0.8, 1], 'Above': [0, 1, 0.01]});`, /whole model turns by itself/],
     'a syntax error': [`title('Typo'); const s = sphere({r: 1};`, /^JavaScript /],
     'a throw on the clock': [`title('Throws'); const s = sphere({r: 1}); label(s, 'Ball'); onFrame((t) => { if (t > 1) notDefinedAnywhere(); s.position.x = Math.sin(t); });`, /notDefinedAnywhere/],
     'a navigation': [`title('Away'); sphere({r: 1}); window.location.href = 'https://example.com';`, /navigation/],
@@ -753,6 +768,14 @@ async function inBrowser(browserPath, threeCode) {
                 seen.labels.length === 2 && seen.dimmed.length === 1 && seen.dimmed[0] === 'Behind a wall');
         }
         await open();
+        r = await draw(INSIDE, { width: 640, dark: true, still: true });
+        check(`a name inside a beam and one behind a wall draw (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const seen = await read(await frame());
+            check(`...and only the one behind the wall is dimmed (${JSON.stringify(seen.dimmed)} of ${seen.labels.join(', ')})`,
+                seen.labels.length === 2 && seen.dimmed.length === 1 && seen.dimmed[0] === 'Behind the wall');
+        }
+        await open();
         r = await draw(HANDWALL, { width: 640, dark: true, still: true });
         check(`a part behind a hand-built wall with an opacity but not transparent draws (${r})`, r === 'ok');
         if (r === 'ok') {
@@ -773,6 +796,9 @@ async function inBrowser(browserPath, threeCode) {
             await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
             return { drawn, span: (await pixels(await shot(b.stage))).span, seen };
         };
+        const ring = await spanOf(RING, 'ring-640-dark');
+        check(`a ring of balls seen from a corner draws (${ring.drawn})`, ring.drawn === 'ok');
+        check(`...and is framed round the balls, not round the corners of its box (${pct(ring.span)} of the width)`, ring.span >= 0.8);
         const bareOrbit = await spanOf(TILT(false)), farAxis = await spanOf(TILT(true), 'tilt-640-dark');
         check(`an orbit with and without its axis drawn far into space draws (${bareOrbit.drawn}, ${farAxis.drawn})`, bareOrbit.drawn === 'ok' && farAxis.drawn === 'ok');
         check(`...and the far line leaves the orbit its size (${pct(farAxis.span)} of the width with it, ${pct(bareOrbit.span)} without)`,

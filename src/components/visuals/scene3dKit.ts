@@ -101,7 +101,9 @@ export const SCENE3D_KIT_JS = String.raw`
     stageEl.insertBefore(renderer.domElement, labelsEl);
     var canvas = renderer.domElement;
     var scene = new T.Scene();
-    var camera = new T.PerspectiveCamera(35, 1.5, 0.01, 1000);
+    // A narrow lens, as a textbook drawing is nearly flat: framed tight at
+    // 35°, the near ball of a ring stood twice the size of the far ones.
+    var camera = new T.PerspectiveCamera(24, 1.5, 0.01, 1000);
     // Light that travels with the camera: whichever side the reader turns to
     // is the lit side, so nothing they turn to see is in the dark.
     scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 1.7));
@@ -380,7 +382,7 @@ export const SCENE3D_KIT_JS = String.raw`
     var cam = { yaw: 0.8, pitch: 0.35, dist: 10, target: new T.Vector3() };
     // The scene's extent over its whole clock (box, centre, radius), and the
     // pixels a label beside a part needs at the stage's sides.
-    var fit = { center: new T.Vector3(), r: 1, box: null, room: 12 };
+    var fit = { center: new T.Vector3(), r: 1, box: null, pts: null, room: 12 };
     var tween = null, current = -1, dirty = true;
     function place() {
         var cp = Math.cos(cam.pitch);
@@ -401,11 +403,15 @@ export const SCENE3D_KIT_JS = String.raw`
         var h = 2 * Math.atan(Math.tan(v / 2) * camera.aspect);
         return r / Math.sin(Math.min(v, h) / 2) * 1.04;
     }
-    // The closest the camera can stand, looking from yaw/pitch at target, with
-    // every corner of the scene's box on the stage and room at the sides for
-    // the labels that stand beside their parts.
-    function tightDistance(yaw, pitch, target) {
-        if (!fit.box) return fitDistance(fit.r);
+    // The closest the camera can stand, looking from yaw/pitch, with every
+    // point of the scene (fit.pts, over its whole clock) on the stage and
+    // room at the sides for the labels that stand beside their parts; and
+    // where it looks, moved so the scene sits in the middle of the stage
+    // rather than round the centre of its box, which from an angle is off
+    // to one side of what is drawn.
+    function tightPose(yaw, pitch, target) {
+        var P = fit.pts;
+        if (!P || !P.length) return { dist: fitDistance(fit.r), target: target };
         var f = new T.Vector3(Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw));
         var right = new T.Vector3().crossVectors(camera.up, f).normalize();
         var up = new T.Vector3().crossVectors(f, right);
@@ -417,13 +423,33 @@ export const SCENE3D_KIT_JS = String.raw`
         // part takes the inner side or a line to its point instead.
         var room = Math.min(fit.room, W * 0.12);
         var kx = (W / 2 - room) / (W / 2), ky = Math.max(0.5, (H / 2 - 16) / (H / 2));
-        var need = 0, b = fit.box, c = new T.Vector3();
-        for (var i = 0; i < 8; i++) {
-            c.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(target);
-            var z = c.dot(f);
-            need = Math.max(need, z + Math.abs(c.dot(right)) / (tanH * kx), z + Math.abs(c.dot(up)) / (tanV * ky));
+        var at = target.clone(), need = 0;
+        for (var round = 0; round < 4; round++) {
+            need = 0;
+            var i, cx, cy, cz, x, y, z, r;
+            for (i = 0; i < P.length; i += 4) {
+                cx = P[i] - at.x; cy = P[i + 1] - at.y; cz = P[i + 2] - at.z; r = P[i + 3];
+                z = cx * f.x + cy * f.y + cz * f.z;
+                x = cx * right.x + cy * right.y + cz * right.z;
+                y = cx * up.x + cy * up.y + cz * up.z;
+                need = Math.max(need, z + (Math.abs(x) + r) / (tanH * kx), z + (Math.abs(y) + r) / (tanV * ky));
+            }
+            if (round === 3) break;
+            // Where the points fall on the stage from there, -1 to 1 across.
+            var l = Infinity, rt = -Infinity, lo = Infinity, hi = -Infinity;
+            for (i = 0; i < P.length; i += 4) {
+                cx = P[i] - at.x; cy = P[i + 1] - at.y; cz = P[i + 2] - at.z; r = P[i + 3];
+                var d = Math.max(1e-6, need - (cx * f.x + cy * f.y + cz * f.z));
+                x = cx * right.x + cy * right.y + cz * right.z;
+                y = cx * up.x + cy * up.y + cz * up.z;
+                l = Math.min(l, (x - r) / (d * tanH)); rt = Math.max(rt, (x + r) / (d * tanH));
+                lo = Math.min(lo, (y - r) / (d * tanV)); hi = Math.max(hi, (y + r) / (d * tanV));
+            }
+            var mx = (l + rt) / 2, my = (lo + hi) / 2;
+            if (Math.abs(mx) < 0.005 && Math.abs(my) < 0.005) break;
+            at.addScaledVector(right, mx * need * tanH).addScaledVector(up, my * need * tanV);
         }
-        return need;
+        return { dist: need, target: at };
     }
     function poseOf(view) {
         var d = v3(view.from, 'a view direction');
@@ -435,10 +461,9 @@ export const SCENE3D_KIT_JS = String.raw`
         // A close look at one point frames a share of the scene round it; a
         // view of the whole frames it as tight as this side of it allows, but
         // never so close that turning it a little loses much of it.
-        var dist = view.look
-            ? fitDistance(fit.r / Math.max(1, view.zoom))
-            : Math.max(tightDistance(yaw, pitch, target), fitDistance(fit.r) * 0.6) / Math.max(0.2, view.zoom);
-        return { yaw: yaw, pitch: pitch, dist: dist, target: target };
+        if (view.look) return { yaw: yaw, pitch: pitch, dist: fitDistance(fit.r / Math.max(1, view.zoom)), target: target };
+        var tight = tightPose(yaw, pitch, target);
+        return { yaw: yaw, pitch: pitch, dist: Math.max(tight.dist, fitDistance(fit.r) * 0.6) / Math.max(0.2, view.zoom), target: tight.target };
     }
     function goTo(i, instant) {
         var v = viewList[i];
@@ -539,6 +564,19 @@ export const SCENE3D_KIT_JS = String.raw`
     function hides(m) {
         return !m || (m.visible !== false && (!m.transparent || m.opacity >= 0.5));
     }
+    // Whether point p lies inside mesh o, on the ray the raycaster is set to
+    // (camera to p): both faces counted, an odd number of crossings is inside.
+    // The box test first keeps a flat plane in front from counting as one.
+    var holdsBox = new T.Box3();
+    function holds(o, p) {
+        if (!holdsBox.setFromObject(o).containsPoint(p)) return false;
+        var ms = Array.isArray(o.material) ? o.material : [o.material];
+        var sides = ms.map(function (m) { return m ? m.side : 0; });
+        ms.forEach(function (m) { if (m) m.side = T.DoubleSide; });
+        var n = raycaster.intersectObject(o, false).length;
+        ms.forEach(function (m, i) { if (m) m.side = sides[i]; });
+        return n % 2 === 1;
+    }
     function solids() {
         var out = [];
         scene.traverse(function (o) {
@@ -619,6 +657,11 @@ export const SCENE3D_KIT_JS = String.raw`
                 var own = l.target && l.target.isObject3D ? l.target : null;
                 var inside = l.beside ? depthIn(own) : 0;
                 var hits = raycaster.intersectObjects(meshes, false).filter(function (h) { return !own || (h.object !== own && !isInside(h.object, own)); });
+                // A point inside a solid part (a trench's floor inside the
+                // slab, a ridge inside the roof) is where the name is, not
+                // behind: the ray crosses that part's skin an odd number of
+                // times before it gets there.
+                if (hits.length && !own) hits = hits.filter(function (h) { return !holds(h.object, p); });
                 l.behind = hits.length > 0 && hits[0].distance < dist - inside - fit.r * 0.02;
             }
             var rect = l.beside ? screenRect(l.target, W, H) : null;
@@ -848,7 +891,7 @@ export const SCENE3D_KIT_JS = String.raw`
         canvas.style.width = w + 'px';
         canvas.style.height = h + 'px';
         camera.aspect = w / h;
-        if (current >= 0 && viewList[current]) { var to = poseOf(viewList[current]); cam.dist = to.dist; }
+        if (current >= 0 && viewList[current]) { var to = poseOf(viewList[current]); cam.dist = to.dist; cam.target.copy(to.target); }
         place();
         dirty = true;
     }
@@ -916,8 +959,37 @@ export const SCENE3D_KIT_JS = String.raw`
     // counted in full, an axis drawn far into space framed its orbit a
     // third of the stage wide. Every named point stays inside, a name at a
     // guide's far end included; names alone make no frame.
+    //
+    // It also gathers the points the camera frames (fit.pts: x, y, z and a
+    // radius, four numbers each): each sphere as itself, every other shape
+    // as up to 256 of its own corners, where it is at each sampled moment,
+    // and every shown name's point. The eight corners of the box round all
+    // of it framed a crystal that turns as the square round its whole
+    // sweep, half the stage empty round a crystal a third of its height.
     function bounds(times) {
         var box = new T.Box3(), guide = new T.Box3(), named = new T.Box3();
+        var pts = [], guides = [], seen = new Map(), p = new T.Vector3();
+        function push(into, x, y, z, r) { if (isFinite(x) && isFinite(y) && isFinite(z)) into.push(x, y, z, r); }
+        function cornersOf(x, into) {
+            var last = seen.get(x);
+            if (last && last.equals(x.matrixWorld)) return;
+            seen.set(x, x.matrixWorld.clone());
+            var g = x.geometry;
+            if (!g) return;
+            if (g.type === 'SphereGeometry') {
+                if (!g.boundingSphere) g.computeBoundingSphere();
+                p.copy(g.boundingSphere.center).applyMatrix4(x.matrixWorld);
+                push(into, p.x, p.y, p.z, g.boundingSphere.radius * x.matrixWorld.getMaxScaleOnAxis());
+                return;
+            }
+            var pos = g.attributes && g.attributes.position;
+            if (!pos || !pos.count) return;
+            var step = Math.max(1, Math.floor(pos.count / 256));
+            for (var i = 0; i < pos.count; i += step) {
+                p.fromBufferAttribute(pos, i).applyMatrix4(x.matrixWorld);
+                push(into, p.x, p.y, p.z, 0);
+            }
+        }
         times.forEach(function (time) {
             if (frames.length) at(time);
             scene.updateMatrixWorld(true);
@@ -926,21 +998,44 @@ export const SCENE3D_KIT_JS = String.raw`
                     if (!(x.isMesh || x.isLine) || !visibleUp(x)) return;
                     var b = new T.Box3().setFromObject(x);
                     if (!b.isEmpty() && isFinite(b.min.x) && isFinite(b.max.y)) (x.userData.guide ? guide : box).union(b);
+                    cornersOf(x, x.userData.guide ? guides : pts);
                 });
             });
             labels.forEach(function (l) {
                 if (l.shown === false || (l.target && l.target.isObject3D && !visibleUp(l.target))) return;
-                var p = anchorOf(l);
-                if (isFinite(p.x) && isFinite(p.y) && isFinite(p.z)) named.expandByPoint(p);
+                var a = anchorOf(l);
+                if (isFinite(a.x) && isFinite(a.y) && isFinite(a.z)) { named.expandByPoint(a); push(pts, a.x, a.y, a.z, 0); }
             });
         });
-        if (box.isEmpty()) return guide.isEmpty() ? null : guide;
+        if (box.isEmpty()) {
+            fit.pts = guides;
+            return guide.isEmpty() ? null : guide;
+        }
         box.union(named);
         if (!guide.isEmpty()) {
             var size = box.getSize(new T.Vector3());
-            guide.intersect(box.clone().expandByScalar(Math.max(size.x, size.y, size.z) * 0.05));
+            var keep = box.clone().expandByScalar(Math.max(size.x, size.y, size.z) * 0.05);
+            guide.intersect(keep);
             if (!guide.isEmpty()) box.union(guide);
+            // A guide is two points: the part of it inside that box counts.
+            for (var k = 0; k + 7 < guides.length; k += 8) {
+                var t0 = 0, t1 = 1, ok = true;
+                for (var ax = 0; ax < 3 && ok; ax++) {
+                    var a0 = guides[k + ax], d = guides[k + 4 + ax] - a0;
+                    var lo = ax === 0 ? keep.min.x : ax === 1 ? keep.min.y : keep.min.z;
+                    var hi = ax === 0 ? keep.max.x : ax === 1 ? keep.max.y : keep.max.z;
+                    if (Math.abs(d) < 1e-12) { if (a0 < lo || a0 > hi) ok = false; continue; }
+                    var u = (lo - a0) / d, w = (hi - a0) / d;
+                    t0 = Math.max(t0, Math.min(u, w)); t1 = Math.min(t1, Math.max(u, w));
+                    if (t0 > t1) ok = false;
+                }
+                if (!ok) continue;
+                [t0, t1].forEach(function (s) {
+                    pts.push(guides[k] + (guides[k + 4] - guides[k]) * s, guides[k + 1] + (guides[k + 5] - guides[k + 1]) * s, guides[k + 2] + (guides[k + 6] - guides[k + 2]) * s, 0);
+                });
+            }
         }
+        fit.pts = pts;
         return box;
     }
     function checks(times) {
@@ -975,6 +1070,21 @@ export const SCENE3D_KIT_JS = String.raw`
                 if (!finite(first[g]) || !finite(again[g])) continue;
                 if (first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6) {
                     report('the scene is somewhere else each time the same moment is drawn: inside onFrame set every position and angle from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
+                    break;
+                }
+            }
+            // The whole model turning by itself: most of its shapes turned the
+            // same way at one moment. The reader turns it; a crystal that
+            // spins also has to be framed round its whole sweep, small.
+            var solid = first.filter(function (s) { return s.v; }).length;
+            for (var w = 1; w < times.length && solid >= 4; w++) {
+                var then = sample(times[w]), turned = 0;
+                for (var u = 0; u < Math.min(first.length, then.length); u++) {
+                    if (!first[u].v || !finite(first[u]) || !finite(then[u])) continue;
+                    if (2 * Math.acos(Math.min(1, Math.abs(first[u].q.dot(then[u].q)))) > 0.44) turned++;
+                }
+                if (turned >= solid * 0.75) {
+                    report('the whole model turns by itself (most of its shapes turn together over the loop): never spin the whole scene, the reader turns it by hand; move only the part the brief says moves.');
                     break;
                 }
             }
@@ -1021,7 +1131,12 @@ export const SCENE3D_KIT_JS = String.raw`
             if (box) {
                 var sph = box.getBoundingSphere(new T.Sphere());
                 fit.center.copy(sph.center);
-                fit.r = Math.max(sph.radius, 1e-3);
+                // The radius round what is drawn, not round its box's corners.
+                var far = 0, P = fit.pts || [];
+                for (var i = 0; i < P.length; i += 4) {
+                    far = Math.max(far, Math.hypot(P[i] - sph.center.x, P[i + 1] - sph.center.y, P[i + 2] - sph.center.z) + P[i + 3]);
+                }
+                fit.r = Math.max(P.length ? Math.min(far, sph.radius) : sph.radius, 1e-3);
                 fit.box = box;
             }
             labels.forEach(function (l) { if (l.beside) fit.room = Math.max(fit.room, l.el.offsetWidth + 8); });
