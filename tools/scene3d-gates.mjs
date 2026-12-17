@@ -209,6 +209,15 @@ const pts = [];
 for (let i = 0; i <= 24; i++) { const a = Math.PI * i / 24; pts.push([4 * Math.cos(a), 4 * Math.sin(a), 0]); }
 line(pts, {color: 'grey'${dashed ? ', dashed: true' : ''}});
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// A name behind see-through water is in plain sight; behind a wall it is not.
+const GLASS = `title('Behind water, behind a wall');
+box({size: [2.4, 2.4, 0.2], at: [-1.6, 0, 1], color: 'blue', opacity: 0.25});
+const a = sphere({r: 0.5, at: [-1.6, 0, 0], color: 'orange'});
+label(a, 'Under water');
+box({size: [2.4, 2.4, 0.2], at: [1.6, 0, 1], color: 'grey'});
+const b = sphere({r: 0.5, at: [1.6, 0, 0], color: 'orange'});
+label(b, 'Behind a wall');
+views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
 // A moon's unlit half and a part the drawer called black.
 const NIGHT = `title('The unlit half');
 sphere({r: 1, at: [-1.2, 0, 0], color: 'night'});
@@ -711,6 +720,15 @@ async function inBrowser(browserPath, threeCode) {
             await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
             const p = await pixels(await shot(b.stage));
             check(`...stay dark on the dark page yet show on it (${pct(p.inked)} drawn, brightness ${Math.round(p.light)} of 255)`, p.inked > 0.04 && p.light < 128);
+        }
+        // Only what one cannot see through hides a name.
+        await open();
+        r = await draw(GLASS, { width: 640, dark: true, still: true });
+        check(`a part under see-through water and one behind a wall draw (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const seen = await read(await frame());
+            check(`...and only the one behind the wall is dimmed as hidden (${JSON.stringify(seen.dimmed)} of ${seen.labels.join(', ')})`,
+                seen.labels.length === 2 && seen.dimmed.length === 1 && seen.dimmed[0] === 'Behind a wall');
         }
         // A dashed line may run off the stage: an axis drawn far into space
         // is a direction, and framing all of it left the orbit small.

@@ -532,9 +532,15 @@ export const SCENE3D_KIT_JS = String.raw`
     /* ── drawing a frame ── */
     var raycaster = new T.Raycaster();
     var frameNo = 0;
+    // What can hide a name: a part one cannot see through. Behind water
+    // drawn at a quarter opacity, the trench's name was dimmed as hidden.
     function solids() {
         var out = [];
-        scene.traverse(function (o) { if (o.isMesh && o.visible) out.push(o); });
+        scene.traverse(function (o) {
+            if (!o.isMesh || !visibleUp(o)) return;
+            var m = Array.isArray(o.material) ? o.material[0] : o.material;
+            if (!m || m.opacity >= 0.5) out.push(o);
+        });
         return out;
     }
     // Where a solid part is on the stage, in pixels: a sphere as its circle,
