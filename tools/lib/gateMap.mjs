@@ -80,17 +80,21 @@ export function loadTree(root, ref = null) {
         read = (f) => { try { return readFileSync(posix.join(root, f), 'utf8'); } catch { return null; } };
     } else {
         files = String(git(root, ['ls-tree', '-r', '-z', '--name-only', ref])).split('\0').filter(Boolean);
-        const code = files.filter((f) => CODE.test(f));
+        // One request per line, so a name holding a newline would be two and shift every
+        // answer after it onto the wrong name. No import can name such a file: it is left out.
+        const code = files.filter((f) => CODE.test(f) && !f.includes('\n'));
         const out = git(root, ['cat-file', '--batch'], code.map((f) => `${ref}:${f}`).join('\n') + '\n');
         const text = new Map();
         let at = 0;
         for (const f of code) {
             const nl = out.indexOf(10, at);
+            if (nl < 0) throw new Error(`git cat-file --batch: no answer for ${ref}:${f}`);
             const header = out.subarray(at, nl).toString();
             at = nl + 1;
             const m = header.match(/ blob (\d+)$/);
             if (!m) continue;
             const size = Number(m[1]);
+            if (out[at + size] !== 10) throw new Error(`git cat-file --batch: ${ref}:${f} does not end where its header says`);
             text.set(f, out.subarray(at, at + size).toString('utf8'));
             at += size + 1;
         }
@@ -151,13 +155,15 @@ function resolveString(tree, s, from, sweep) {
         const re = globRegex(p);
         if (!re) return null;
         const hit = tree.files.filter((f) => re.test(f));
-        return hit.length ? { files: hit, kind: 'sweeps', what: p, pattern: re } : null;
+        // A listed glob with no match left keeps its pattern: the diff may have deleted the last one.
+        return hit.length || (sweep && inKnownFolder(tree, p)) ? { files: hit, kind: 'sweeps', what: p, pattern: re } : null;
     }
     if (tree.fileSet.has(p)) return { files: [p], kind: 'names' };
     // A folder a listing call reads is swept. Any other folder is a prefix ('server' in
     // join(ROOT, 'server')), unless an import names it for its index file.
+    const folderSweep = () => ({ files: tree.dirs.get(p) ?? [], kind: 'sweeps', what: `${p}/`, pattern: new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`) });
     if (tree.dirs.has(p)) {
-        if (sweep) return { files: tree.dirs.get(p), kind: 'sweeps', what: `${p}/`, pattern: new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`) };
+        if (sweep) return folderSweep();
         if (!relative) return null;
     }
     // An import names a module without its extension.
@@ -173,10 +179,15 @@ function resolveString(tree, s, from, sweep) {
         if (hit.length && hit.length <= MAX_BASENAME_HITS) return { files: hit, kind: 'names' };
         if (!p.includes('/')) return null;
     }
-    // A path to nothing that would be in a known folder: a file the suite names that a diff may delete.
-    if (p.includes('/') && /\.\w{1,5}$/.test(p) && tree.dirs.has(p.split('/')[0])) return { files: [p], kind: 'missing' };
-    return null;
+    if (!inKnownFolder(tree, p)) return null;
+    // A path to nothing that would be in a known folder: a file the suite names that a diff may delete,
+    // or a folder it lists that a diff may have emptied.
+    if (/\.\w{1,5}$/.test(p)) return { files: [p], kind: 'missing' };
+    return sweep ? folderSweep() : null;
 }
+
+/** A path that would sit in a top folder the tree has: src/gone, not gone or nowhere/x. */
+const inKnownFolder = (tree, p) => p.includes('/') && tree.dirs.has(p.split('/')[0]);
 
 /**
  * Calls that list a folder. A folder counts as read whole only when its path
@@ -324,12 +335,13 @@ export function buildMap(tree, suites) {
                 const via = from.kind === 'suite' ? null : (from.via ?? f);
                 if (r.pattern) deps.sweeps.push({ pattern: r.pattern, what: r.what, via, parent: f, depth: 1 });
                 for (const t of r.files) {
-                    // A file the suite both sweeps and names runs: the name wins, whichever came first.
+                    // A file the suite both sweeps and names runs: the name wins, whichever came first,
+                    // and the sweep stays beside it: a suite's own sweep picks it however long the name's chain.
                     const had = deps.get(t);
                     if (had && !(had.kind === 'sweeps' && r.kind === 'names')) continue;
                     // Depth counts app imports: what test code names is 1, what that imports 2...
                     const depth = isTestCode(t) && r.kind === 'names' ? 0 : isTestCode(f) ? 1 : from.depth + 1;
-                    deps.set(t, { kind: r.kind, via, what: r.what, parent: f, depth });
+                    deps.set(t, { kind: r.kind, via, what: r.what, parent: f, depth, ...(had ? { sweep: had } : {}) });
                     // A sweep reads text; a named file runs, so its own imports count. Test code first.
                     // Another suite named by this one (to read or run it) brings its file, not its sources.
                     if (r.kind !== 'names' || (SUITE_FILE.test(t) && t !== s.script)) continue;
@@ -340,6 +352,29 @@ export function buildMap(tree, suites) {
         map.set(s.key, deps);
     }
     return map;
+}
+
+const C_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+
+/**
+ * A path as a patch header spells it: git wraps a name holding a tab, a newline, a
+ * quote or a backslash in quotes, C-escaped, and its other bytes as octal (core.quotePath).
+ */
+export function gitUnquote(s) {
+    if (!s.startsWith('"') || !s.endsWith('"') || s.length < 2) return s;
+    const bytes = [];
+    for (let i = 1; i < s.length - 1; i++) {
+        if (s[i] !== '\\') {
+            const ch = String.fromCodePoint(s.codePointAt(i));
+            bytes.push(...Buffer.from(ch, 'utf8'));
+            i += ch.length - 1;
+            continue;
+        }
+        const next = s[++i];
+        if (/[0-7]/.test(next)) { bytes.push(parseInt(s.slice(i, i + 3), 8)); i += 2; }
+        else bytes.push(C_ESCAPES[next] ?? next.charCodeAt(0));
+    }
+    return Buffer.from(bytes).toString('utf8');
 }
 
 /** The changed files between `base` and `head` (null: the working tree, untracked files too), with added lines. */
@@ -374,7 +409,7 @@ export function diffOf(root, base, head = null) {
     for (const line of patch.split('\n')) {
         if (line.startsWith('diff --git ')) { current = null; inHunk = false; }
         else if (!inHunk && line.startsWith('+++ ')) {
-            const p = line.slice(4).replace(/\t$/, '').replace(/^"(.*)"$/, '$1').replace(/^b\//, '');
+            const p = gitUnquote(line.slice(4).replace(/\t$/, '')).replace(/^b\//, '');
             current = changes.get(p) ?? null;
         } else if (line.startsWith('@@')) inHunk = true;
         else if (inHunk && current && line.startsWith('+')) current.added.push(line.slice(1));
@@ -431,10 +466,12 @@ export function selectSuites(map, changes, suiteKeys, { deep = false, slow = new
             const reach = [...map].map(([key, deps]) => [key, deps.get(p)
                 ?? (deps.sweeps ?? []).map((w) => w.pattern.test(p) && { kind: 'sweeps', ...w }).find(Boolean)]).filter(([, d]) => d);
             if (reach.length) covered.add(c.path);
-            const wide = reach.filter(([, d]) => d.depth <= MAX_DEPTH).length > WIDE;
-            for (const [key, d] of reach) {
-                const ok = deep || (slow.has(key) || wide ? ownLink(d) : d.depth <= MAX_DEPTH);
-                if (!ok) { beyond.add(key); continue; }
+            // A sweep a name replaced still counts when the suite's own text made it.
+            const links = (d) => (d.sweep && ownLink(d.sweep) ? [d, d.sweep] : [d]);
+            const wide = reach.filter(([, d]) => links(d).some((l) => l.depth <= MAX_DEPTH)).length > WIDE;
+            for (const [key, found] of reach) {
+                const d = deep ? found : links(found).find((l) => (slow.has(key) || wide ? ownLink(l) : l.depth <= MAX_DEPTH));
+                if (!d) { beyond.add(key); continue; }
                 const how = d.kind === 'suite' ? 'the suite itself'
                     : d.kind === 'sweeps' ? `reads every file of ${d.what}${d.via ? ` (via ${d.via})` : ''}`
                     : d.via ? `imported via ${d.via}${d.depth > 1 ? `, ${d.depth} imports deep` : ''}` : 'named by the suite';
