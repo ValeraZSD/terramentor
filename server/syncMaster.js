@@ -28,7 +28,7 @@
 //     live children along, and a row restored here brings back what it took;
 //   - a move that would put a topic under itself is refused (readRow).
 //
-// Not here: card schedules and counters and mastery (P3b), files (P4), which
+// Not here: card schedules and counters and mastery (P3b), files (syncFiles.js), which
 // computer may connect and how often (the site, H1).
 //
 // No database import: the gates and a server both hand in their connection.
@@ -169,8 +169,8 @@ function rowKeys(ctx, t) {
 
 // ---- requests ----------------------------------------------------------------------
 
-/** What every request must carry; null when it may go on. */
-function checkRequest(db, req) {
+/** What every request must carry; null when it may go on. Files ask it too (syncFiles.js). */
+export function checkRequest(db, req) {
     if (!isMaster(db)) return { refused: 'not_master', detail: 'this library is not a sync master' };
     if (!req || typeof req !== 'object') return { refused: 'bad_value', detail: 'a request is an object' };
     const p = checkProtocol(req.protocol);

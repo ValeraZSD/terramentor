@@ -184,6 +184,8 @@ const quiz = (n, title) => ins('INSERT INTO quizzes (node_id, title, questions) 
     JSON.stringify([{ type: 'mcq', question: `${title} question`, options: ['a', 'b'], answer: 0 }]));
 const link = (n, title) => ins("INSERT INTO resources (node_id, title, url) VALUES (?, ?, 'https://example.org/')", n, title);
 const review = (c) => ins(`INSERT INTO review_log (card_id, rating, reviewed_at, source) VALUES (?, 3, '2026-01-02T00:00:00.000Z', 'app')`, c);
+// Stored bytes are served only as what they are (fileKinds.js): a card's picture starts as a JPEG does.
+const jpegBytes = (text) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(text)]);
 // A file with one searchable chunk, attached to a course or to a topic.
 const file = (p, n, title) => {
     const d = ins("INSERT INTO documents (project_id, node_id, title, content, status) VALUES (?, ?, ?, ?, 'ready')", p, n, title, `${title} text`);
@@ -627,7 +629,7 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     // Pictures: one of the deleted course, one only a deleted card of a live
     // course shows, one a live card shows.
     const picture = (p, n, name, { deleteCard = false } = {}) => {
-        const { hash } = mediaStorage.put(Buffer.from(`${name} picture bytes`));
+        const { hash } = mediaStorage.put(jpegBytes(`${name} picture bytes`));
         ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/png', 'image', 20)", p, hash, `${name}.png`);
         const c = ins('INSERT INTO flashcards (node_id, front, back, media) VALUES (?, ?, ?, ?)', n, `${name} card`, 'back',
             JSON.stringify({ front: [{ hash, kind: 'image', name: `${name}.png` }] }));
@@ -664,7 +666,7 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     const exercise = ins("INSERT INTO feed_items (node_id, kind, content, status) VALUES (?, 'practice', ?, 'ready')", lTopic,
         JSON.stringify({ prompt: `${LEAK} exercise`, reference_solution: `${LEAK} solution`, rubric: [{ criterion: `${LEAK} step`, points: 1 }] }));
     const attempt = ins("INSERT INTO paper_attempts (node_id, feed_item_id, image_hash, score, total, graded_by) VALUES (?, ?, ?, 0, 1, 'self')",
-        lTopic, exercise, vaultStorage.put(Buffer.from(`${LEAK} photo`)).hash);
+        lTopic, exercise, vaultStorage.put(jpegBytes(`${LEAK} photo`)).hash);
     // Placement: a probe ready to answer.
     const probe = ins("INSERT INTO placement_probes (project_id, state, targets, questions) VALUES (?, 'ready', ?, ?)", lc,
         JSON.stringify([{ node_id: lTopic }]),
@@ -817,7 +819,7 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     // records still counts, so the record still reads. Kept records are a
     // mastery check's or quiz's (`sitting_reviews`) and a course mock's parts.
     const bankPicture = (p, n, name) => {
-        const { hash } = mediaStorage.put(Buffer.from(`${name} bank picture bytes`));
+        const { hash } = mediaStorage.put(jpegBytes(`${name} bank picture bytes`));
         ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/png', 'image', 20)", p, hash, `${name}.png`);
         const question = { type: 'multiple_choice', question: `${name}?`, options: ['a', 'b'], correct_answer: 'a', media: [{ hash, kind: 'image', name: `${name}.png` }] };
         const bank = ins('INSERT INTO quizzes (node_id, title, questions) VALUES (?, ?, ?)', n, `${name} bank`, JSON.stringify([question]));
@@ -840,7 +842,7 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ok('…and to a course mock that asked it', (await served(mocked.hash)).every(s => s === 200), JSON.stringify(await served(mocked.hash)));
     // The same file in a deleted course too, that row first: a kept record of
     // the live course reads the live course's own row and description.
-    const { hash: twinHash } = mediaStorage.put(Buffer.from('twin sat bank picture bytes'));
+    const { hash: twinHash } = mediaStorage.put(jpegBytes('twin sat bank picture bytes'));
     ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by) VALUES (?, ?, 'twin.png', 'image/png', 'image', 20, ?, 'author')",
         lc, twinHash, `${LEAK} deleted course's description`);
     ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by) VALUES (?, ?, 'twin.png', 'image/png', 'image', 20, 'Live course text', 'author')",
@@ -860,7 +862,7 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ok('a picture only a deleted bank showed, asked in no sitting, is a 404 and not queued',
         (await served(unasked.hash)).every(s => s === 404) && !pendingDescriptions().map(p => p.hash).includes(unasked.hash),
         JSON.stringify(await served(unasked.hash)));
-    const { hash: goneHash } = mediaStorage.put(Buffer.from(`${LEAK} sat bank picture bytes`));
+    const { hash: goneHash } = mediaStorage.put(jpegBytes(`${LEAK} sat bank picture bytes`));
     ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'gone.png', 'image/png', 'image', 20)", lc, goneHash);
     kept(lTopic, { ...sat.question, media: [{ hash: goneHash, kind: 'image', name: 'gone.png' }] });
     ok('a sitting of a deleted course does not serve its pictures', (await served(goneHash)).every(s => s === 404), JSON.stringify(await served(goneHash)));

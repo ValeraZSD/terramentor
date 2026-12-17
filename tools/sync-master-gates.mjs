@@ -637,7 +637,7 @@ console.log('--- the simulator, a short seeded run ---');
     const ms = Date.now() - t0;
     check('every seed ends with every copy the same as the master, whole, nothing lost unseen', [r.seeds, r.failed.map(f => f.seed)], [seeds, []]);
     console.log(`  simulator: ${r.seeds} seeds x ${steps} steps, ${r.copies} copies (2 to 4 a seed), ${r.moves} moves, ${r.rounds} rounds `
-        + `(${r.faults} cut short), ${r.restores} masters restored, ${r.merged} merged, ${r.refused} refused, ${(ms / 1000).toFixed(1)} s`);
+        + `(${r.faults} cut short), ${r.restores} masters restored, ${r.merged} merged, ${r.refused} refused, ${r.files} files moved, ${(ms / 1000).toFixed(1)} s`);
 }
 
 // ---- the size run ---------------------------------------------------------------------

@@ -13,8 +13,9 @@
 // links; edits of their text; topics moved in the tree (two copies moving two
 // topics under each other is the loop case); progress; deletes to the bin,
 // Restore, and removal for good (which cascades); ratings and their undo;
-// library settings, a course's own setting among them; study time; and a
-// delete racing a new card under the same topic on another copy.
+// library settings, a course's own setting among them; study time; a card
+// picture or an original added with its file; and a delete racing a new card
+// under the same topic on another copy.
 //
 // After the steps, every desktop syncs until nothing moves, and then:
 //   - every copy holds exactly the master's rows, column by column on the wire;
@@ -22,7 +23,9 @@
 //   - each copy is whole: foreign keys hold, no live row under a deleted one,
 //     no topic under itself;
 //   - no row any copy made is gone unseen: it is on the master, or a copy kept
-//     it (`sync_kept`), or a delete for good removed it.
+//     it (`sync_kept`), or a delete for good removed it;
+//   - every file a row names is on the master and on every copy, byte for byte
+//     under its name (a file round follows each round, server/syncFiles.js).
 //
 // The edits a sync judges are timed by the copy's own clock: each move's
 // change lines are stamped with it after the move, as the change triggers
@@ -30,6 +33,7 @@
 
 import Database from 'better-sqlite3';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -51,6 +55,7 @@ if (process.argv[1] && resolve(process.argv[1]) === SELF && process.argv[2] === 
 const { enableSync } = await import(B + 'syncChanges.js');
 const { enableMaster, masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
 const { syncRound } = await import(B + 'syncDevice.js');
+const { fileRound, masterFileGet, masterFilePut, masterFiles, namedFiles } = await import(B + 'syncFiles.js');
 const { WIRE_TABLES, encodeTable, wireContext } = await import(B + 'syncWire.js');
 const { PROJECT_SETTING_PREFIXES } = await import(B + 'settingsSchema.js');
 
@@ -112,6 +117,24 @@ export class Fault extends Error {}
 
 // ---- a copy ---------------------------------------------------------------------------
 
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+/** A blob store in memory, with the surface syncFiles.js uses (blobStore.js). */
+export class MemoryStore {
+    constructor(files = new Map()) { this.files = files; this.parts = new Map(); }
+    clone() { return new MemoryStore(new Map(this.files)); }
+    put(buf) { const hash = sha256(buf); if (!this.files.has(hash)) this.files.set(hash, Buffer.from(buf)); return { hash, size: buf.length }; }
+    exists(hash) { return this.files.has(hash); }
+    size(hash) { return this.files.get(hash)?.length ?? null; }
+    readBuffer(hash) { return this.files.get(hash); }
+    readRange(hash, offset, length) { return this.files.get(hash).subarray(offset, offset + length); }
+    partSize(hash) { return this.parts.get(hash)?.length ?? 0; }
+    appendPart(hash, buf) { this.parts.set(hash, Buffer.concat([this.parts.get(hash) ?? Buffer.alloc(0), buf])); }
+    readPartRange(hash, offset, length) { return (this.parts.get(hash) ?? Buffer.alloc(0)).subarray(offset, offset + length); }
+    adoptPart(hash) { if (!this.files.has(hash)) this.files.set(hash, this.parts.get(hash)); this.parts.delete(hash); }
+    dropPart(hash) { this.parts.delete(hash); }
+}
+
 export class Copy {
     constructor(sim, name, buf, { offset = 0, master = false } = {}) {
         this.sim = sim;
@@ -123,6 +146,7 @@ export class Copy {
         else enableSync(this.db);
         this.device = sim.rng.uuid();
         this.db.prepare("UPDATE sync_meta SET value = ? WHERE name = 'device'").run(this.device);
+        this.stores = { vault: new MemoryStore(), media: new MemoryStore() };
     }
 
     time() { return this.sim.now + this.offset; }
@@ -224,6 +248,23 @@ export const MOVES = {
         if (!n) return false;
         c.run('INSERT INTO flashcards (uuid, node_id, front, back, created_at) VALUES (?, ?, ?, ?, ?)',
             c.made('flashcards', c.sim.rng.uuid()), n.id, `Front ${word(c.sim.rng)}`, `Back ${word(c.sim.rng)}`, c.iso());
+        return true;
+    },
+    newPicture(c) {
+        const n = c.pick('SELECT id, project_id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
+        if (!n) return false;
+        const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 40 + c.sim.rng.int(200) }, () => c.sim.rng.int(256))]);
+        const { hash, size } = c.stores.media.put(bytes);
+        c.run("INSERT INTO media_files (uuid, project_id, hash, filename, mime, kind, size, created_at) VALUES (?, ?, ?, ?, 'image/jpeg', 'image', ?, ?)",
+            c.made('media_files', c.sim.rng.uuid()), n.project_id, hash, `${word(c.sim.rng)}.jpg`, size, c.iso());
+        return true;
+    },
+    newOriginal(c) {
+        const n = c.pick('SELECT id, project_id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
+        if (!n) return false;
+        const { hash, size } = c.stores.vault.put(Buffer.from(`%PDF-1.7\n${word(c.sim.rng)} ${c.sim.rng.int(1e9)}`));
+        c.run("INSERT INTO documents (uuid, node_id, project_id, title, content, file_type, file_hash, file_size, status, created_at) VALUES (?, ?, ?, ?, 'text', 'pdf', ?, ?, 'ready', ?)",
+            c.made('documents', c.sim.rng.uuid()), n.id, n.project_id, `Notes ${word(c.sim.rng)}`, hash, size, c.iso());
         return true;
     },
     newLink(c) {
@@ -347,7 +388,7 @@ export const MOVES = {
 const WEIGHTS = [
     ['newCourse', 2], ['newTopic', 6], ['newCard', 6], ['newLink', 2], ['editCourse', 2], ['editTopic', 6], ['editCard', 5],
     ['progress', 3], ['moveTopic', 5], ['moveCard', 2], ['softDelete', 4], ['restore', 3], ['purge', 2], ['rate', 4],
-    ['undo', 2], ['setting', 3], ['studyTime', 3],
+    ['undo', 2], ['setting', 3], ['studyTime', 3], ['newPicture', 2], ['newOriginal', 1],
 ];
 const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
 
@@ -385,6 +426,9 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             now: sim.now, fault: fault === 'master' ? () => { throw new Fault('the master fell over before it committed'); } : null,
         }),
         pull: (req) => masterPull(master.db, req, { now: sim.now }),
+        files: (req) => masterFiles(master.db, master.stores, req, { now: sim.now }),
+        put: (req, bytes) => masterFilePut(master.db, master.stores, req, bytes),
+        get: (req) => masterFileGet(master.db, master.stores, req),
     });
     const round = async (d, fault = null) => {
         counts.rounds++;
@@ -396,7 +440,12 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             if (r.paused) problems.push(`${d.name} paused: ${JSON.stringify(r.paused)}`);
             counts.merged += r.merged ?? 0;
             counts.refused += r.refused ?? 0;
-            return r;
+            if (r.paused) return r;
+            // Then the files the rows name, as a desktop's round goes on.
+            const f = await fileRound(d.db, d.stores, transport(null), { now: d.time() });
+            if (f.paused) problems.push(`${d.name} files paused: ${JSON.stringify(f.paused)}`);
+            counts.files = (counts.files ?? 0) + f.sent + f.fetched;
+            return { ...r, files: f.sent + f.fetched, filesWaiting: f.waiting };
         } catch (e) {
             if (!(e instanceof Fault)) throw e;
             counts.faults++;
@@ -416,13 +465,14 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             const r = await round(d, fault);
             log(`${d.name} syncs${fault ? ` (cut at ${fault})` : ''}: ${r ? JSON.stringify(r) : 'cut short'}`);
         } else if (roll < 0.235 && !snapshot) {
-            snapshot = { buf: master.db.serialize(), step: sim.step };
+            snapshot = { buf: master.db.serialize(), step: sim.step, stores: { vault: master.stores.vault.clone(), media: master.stores.media.clone() } };
             log('master backed up');
         } else if (roll < 0.25 && snapshot && sim.step > snapshot.step + 5) {
             log(`master restored from step ${snapshot.step}`);
             // The site restored last night's backup: everything after it is gone from the master.
             master.db.close();
             master.db = new Database(snapshot.buf);
+            master.stores = snapshot.stores;
             master.db.pragma('foreign_keys = ON');
             for (const [uuid, made] of sim.created) if (made.copy === 'master' && made.step >= snapshot.step) sim.exempt.add(uuid);
             snapshot = null;
@@ -463,7 +513,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         let busy = false;
         for (const d of desktops) {
             const r = await round(d);
-            if (!r || r.sent || r.applied || r.waiting) busy = true;
+            if (!r || r.sent || r.applied || r.waiting || r.files || r.filesWaiting) busy = true;
         }
         settled = !busy && pass > 0;
     }
@@ -475,6 +525,13 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         if (lines(c)) problems.push(`${c.name}: ${lines(c)} change lines left`);
         if (c !== master && c.db.prepare('SELECT COUNT(*) FROM sync_inbox').pluck().get()) problems.push(`${c.name}: rows left in its inbox`);
         problems.push(...whole(c));
+    }
+    for (const c of copies) {
+        const missing = [...namedFiles(c.db).values()].filter(f => !c.stores[f.store].exists(f.hash) || !master.stores[f.store].exists(f.hash));
+        if (missing.length) problems.push(`${c.name}: ${missing.length} named files not on it and the master (${missing[0].store} ${missing[0].hash.slice(0, 12)})`);
+        for (const s of ['vault', 'media']) {
+            for (const [hash, buf] of c.stores[s].files) if (sha256(buf) !== hash) problems.push(`${c.name}: ${s} ${hash.slice(0, 12)} holds other bytes`);
+        }
     }
     const want = wireMap(master.db);
     for (const d of desktops) {
@@ -553,7 +610,7 @@ export function whole(c) {
 
 /** Run seeds from `first` until `seeds` are done or `untilMs` passes; returns the tally. */
 export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, untilMs = Infinity, log = () => {} } = {}) {
-    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, copies: 0, failed: [] };
+    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, files: 0, copies: 0, failed: [] };
     const kinds = {}, reasons = {};
     for (let s = first; s < first + seeds && Date.now() < untilMs; s++) {
         let r;
@@ -567,7 +624,7 @@ export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, u
             continue;
         }
         total.seeds++;
-        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows']) total[k] += r.counts[k] ?? 0;
+        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows', 'files']) total[k] += r.counts[k] ?? 0;
         total.copies += r.copies;
         for (const [k, v] of Object.entries(r.counts)) if (MOVES[k] || k === 'race') kinds[k] = (kinds[k] || 0) + v;
         for (const [k, v] of Object.entries(r.counts.reasons || {})) reasons[k] = (reasons[k] || 0) + v;
