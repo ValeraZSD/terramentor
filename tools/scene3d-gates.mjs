@@ -130,6 +130,12 @@ label([0.3, -0.05, 0], 'Trench');
 label([0.6, 1.2, 0], 'Plate boundary');
 caption('The seafloor is deepest at the trench, where the oceanic plate bends down.');
 views({'Side': [0, 0, 1], 'Angled': [0.6, 0.5, 1]});`;
+// A moon's unlit half and a part the drawer called black.
+const NIGHT = `title('The unlit half');
+sphere({r: 1, at: [-1.2, 0, 0], color: 'night'});
+sphere({r: 1, at: [1.2, 0, 0], color: 'black'});
+caption('The half turned away from the Sun is dark.');
+views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
 // Words that had to stand off their point keep a line to its dot (a column
 // of moved words with no lines reads as a list), and no label's dot is
 // drawn over another label's words.
@@ -386,19 +392,21 @@ async function inBrowser(browserPath, threeCode) {
                 const c = new OffscreenCanvas(im.width, im.height), g = c.getContext('2d'); g.drawImage(im, 0, 0); return { d: g.getImageData(0, 0, im.width, im.height).data, w: im.width }; };
             const bg = window.__bg.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16));
             const RA = await read(${JSON.stringify(a)}), A = RA.d, B = ${b ? `(await read(${JSON.stringify(b)})).d` : 'null'};
-            let inked = 0, changed = 0, n = 0, minX = Infinity, maxX = -Infinity;
+            let inked = 0, changed = 0, n = 0, minX = Infinity, maxX = -Infinity, light = 0;
             for (let i = 0; i < A.length; i += 4) {
                 n++;
                 if (Math.abs(A[i] - bg[0]) + Math.abs(A[i + 1] - bg[1]) + Math.abs(A[i + 2] - bg[2]) > 30) {
                     inked++;
+                    light += (A[i] + A[i + 1] + A[i + 2]) / 3;
                     const x = (i / 4) % RA.w;
                     if (x < minX) minX = x;
                     if (x > maxX) maxX = x;
                 }
                 if (B && B.length === A.length && Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]) > 30) changed++;
             }
-            // span: the share of the picture's width between its first and last drawn column.
-            return { inked: inked / n, changed: changed / n, span: maxX >= minX ? (maxX - minX + 1) / RA.w : 0 };
+            // span: the share of the picture's width between its first and last drawn column;
+            // light: how bright the drawn pixels are on average, 0 to 255.
+            return { inked: inked / n, changed: changed / n, span: maxX >= minX ? (maxX - minX + 1) / RA.w : 0, light: inked ? light / inked : 0 };
         })()`);
         const keep = (name, data) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(data, 'base64')); } };
         const pct = (x) => `${(x * 100).toFixed(1)}%`;
@@ -563,6 +571,19 @@ async function inBrowser(browserPath, threeCode) {
             check(`...no dot sits on another label's words (${leads.covered})`, leads.covered === 0);
             check(`...and words off their point keep a line to it (${leads.led} of ${leads.off})`, leads.led === leads.off);
             keep('slab-300-dark', await shot((await boxes(run)).frame));
+        }
+        // The unlit half of a moon is dark on every page: drawn in the
+        // page's ink it turned white on a dark page and read as the lit half.
+        await open();
+        r = await draw(NIGHT, { width: 300, dark: true, still: true });
+        check(`a night side and a black part draw (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const b = await boxes(run);
+            keep('night-300-dark', await shot(b.frame));
+            await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            const p = await pixels(await shot(b.stage));
+            check(`...stay dark on the dark page yet show on it (${pct(p.inked)} drawn, brightness ${Math.round(p.light)} of 255)`, p.inked > 0.04 && p.light < 128);
         }
 
         // ---- broken scenes go back with the reason ----

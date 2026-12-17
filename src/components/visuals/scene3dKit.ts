@@ -64,16 +64,21 @@ export const SCENE3D_KIT_JS = String.raw`
         }
         return best;
     }
-    var NAMED = { ink: P.fg, black: P.fg, muted: P.muted, grey: P.muted, gray: P.muted, accent: P.accent };
+    // Night is a body's unlit side or a shadow: dark on every page, lifted
+    // only as far as it takes to part from a dark one. Ink is the page's text
+    // colour and turns white on a dark page, so a part called black is night.
+    var NIGHT = '#2b3038';
+    var NAMED = { ink: P.fg, night: NIGHT, black: NIGHT, muted: P.muted, grey: P.muted, gray: P.muted, accent: P.accent };
     function colourOf(name, min) {
         var key = String(name == null ? 'blue' : name).trim().toLowerCase();
+        if (NAMED[key] === NIGHT) min = Math.min(min == null ? 3 : min, 1.8);
         var hex = NAMED[key] || (P.hues && P.hues[key]) || key;
         var rgb = hexRgb(hex);
         if (!rgb) {
             // three keeps a CSS name in linear light: read it back as sRGB,
             // as the hex values beside it are, or every named colour darkens.
             try { var c = new T.Color(key), s = { r: 0, g: 0, b: 0 }; c.getRGB(s, T.SRGBColorSpace); rgb = s; } catch (e) { rgb = null; }
-            if (!rgb) { report('the colour "' + name + '" is not a colour: use a name (blue, red, green, orange, purple, teal, pink, yellow, brown, grey, ink) or a #rrggbb value.'); rgb = hexRgb(P.hues.blue || '#2563eb'); }
+            if (!rgb) { report('the colour "' + name + '" is not a colour: use a name (blue, red, green, orange, purple, teal, pink, yellow, brown, grey, ink, night) or a #rrggbb value.'); rgb = hexRgb(P.hues.blue || '#2563eb'); }
         }
         return toHex(readable(rgb, min == null ? 3 : min));
     }
