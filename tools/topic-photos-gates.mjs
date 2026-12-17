@@ -574,6 +574,37 @@ if (hallsTopic && photos?.photosForPart && hallRows[1]?.uuid) {
     ok('a photo placed only by a part reported wrong is offered again', p3Reported.offer.length === 1 && p3Reported.offer[0].uuid === hallRows[1].uuid,
         JSON.stringify(p3Reported.offer.map(p => p.uuid)));
 }
+if (hallsTopic && hallRows[1]?.uuid) {
+    // Part 2 written by the generator itself, so the path from the choice to
+    // the prompt and back to the stored id is covered, not photosForPart alone.
+    // The plan gains a second part for this write only; everything it adds is
+    // taken out again so the card checks below see the one-part lesson.
+    // Part 1's question is marked skipped so part 2 is the next thing written.
+    const plan = db.prepare(`SELECT id, content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan'`).get(hallsTopic.id);
+    const twoParts = JSON.parse(plan.content);
+    twoParts.parts.push({ title: 'A temple hall beside it', focus: 'Lower, plainer, a smaller platform.' });
+    const planMeta = JSON.parse(plan.meta || '{}');
+    db.prepare('UPDATE feed_items SET content = ?, meta = ? WHERE id = ?').run(JSON.stringify(twoParts), JSON.stringify({ ...planMeta, skippedQ: [1] }), plan.id);
+    const before = new Set(db.prepare('SELECT id FROM feed_items WHERE node_id = ?').all(hallsTopic.id).map(r => r.id));
+    calls = [];
+    const ac = new AbortController();
+    const steps = [];
+    try {
+        await generateForNode(hallsTopic.id, { signal: ac.signal, onStep: (l) => { steps.push(l); if (l !== 'lesson 2') ac.abort(); } });
+    } catch { /* the abort, by design */ }
+    const w2 = calls.find(c => c.kind === 'lesson')?.system || '';
+    const row2 = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 3`).get(hallsTopic.id);
+    for (const r of db.prepare('SELECT id FROM feed_items WHERE node_id = ?').all(hallsTopic.id)) if (!before.has(r.id)) db.prepare('DELETE FROM feed_items WHERE id = ?').run(r.id);
+    db.prepare('DELETE FROM lessons WHERE node_id = ? AND part_index = 2').run(hallsTopic.id);
+    db.prepare('UPDATE feed_items SET content = ?, meta = ? WHERE id = ?').run(plan.content, plan.meta, plan.id);
+    ok('the generator writes part 2 next', steps[0] === 'lesson 2', steps.join(', '));
+    ok('...offering only the photo part 1 did not place, as [[photo:1]]', w2.includes('[[photo:1]] Daibutsuden') && !w2.includes('[[photo:2]]') && !w2.includes('Hall of Supreme Harmony Forbidden'),
+        w2.slice(w2.indexOf('PHOTOS:'), w2.indexOf('PHOTOS:') + 700));
+    ok('...and telling it one more was already shown', /One more photo was already shown/.test(w2), w2.slice(w2.indexOf('PHOTOS:'), w2.indexOf('PHOTOS:') + 500));
+    const stored2 = row2?.content || '';
+    ok('part 2 stores [[photo:1]] as that remaining photo\'s id, never part 1\'s', new RegExp(`^\\[\\[photo:${hallRows[1].uuid}\\]\\]$`, 'm').test(stored2) && !stored2.includes(hall.uuid),
+        stored2.slice(0, 400));
+}
 ok('a topic not learned by sight stays null',photos?.photosForPart?.(hallsTopic?.id ?? -1, null, 2)?.offer === null);
 const allShown = lessonPhotoBlock([], { shown: 2 });
 ok('when every photo is already shown, the writer places none and is not told the topic has no pictures',
