@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { readPdfStructure } from './sourceMap.js';
 import { runIsolated } from './isolatedProcess.js';
 import { KeyedError } from './clientError.js';
+import { looksBinary } from './fileKinds.js';
 
 const inflateRawAsync = promisify(inflateRaw);
 
@@ -209,24 +210,7 @@ function isWebp(buf) {
     return buf.length >= 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP';
 }
 
-// Decide whether a buffer is plain text or binary. We sample the head and:
-//   - reject on a NUL byte (the classic git/grep heuristic), and
-//   - reject if too many bytes are non-text control chars (catches binaries
-//     that happen to have no NUL early on, e.g. some images/executables).
-// UTF-8 BOM and ordinary whitespace/printable ranges are fine.
-function looksBinary(buf) {
-    const n = Math.min(buf.length, 8000);
-    if (n === 0) return false;
-    let suspicious = 0;
-    for (let i = 0; i < n; i++) {
-        const b = buf[i];
-        if (b === 0) return true;
-        // Control chars other than tab(9) line-feed(10) carriage-return(13)
-        // form-feed(12) and escape(27, common in ANSI-colored logs).
-        if (b < 9 || (b > 13 && b < 27) || (b > 27 && b < 32)) suspicious++;
-    }
-    return suspicious / n > 0.1;
-}
+// Plain text or binary: fileKinds.js `looksBinary`.
 
 // A UTF-16 text file (PowerShell's `>` redirect, Windows "Unicode" .txt/.csv/
 // .reg) carries a byte-order mark and a NUL in every other byte, so it would

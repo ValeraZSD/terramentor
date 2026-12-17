@@ -147,6 +147,9 @@ const TABLE_LIST = [
     // written, and versions this copy gave up, kept for the learner to open.
     ['sync_inbox', { class: 'device' }],
     ['sync_kept', { class: 'device' }],
+    // Which stored files the master holds too, and which stay on this
+    // computer (server/syncFiles.js).
+    ['sync_files', { class: 'device' }],
     // The master's numbered changes and each row's newest number
     // (server/syncMaster.js); made only on the copy that is the master.
     ['sync_log', { class: 'device' }],
