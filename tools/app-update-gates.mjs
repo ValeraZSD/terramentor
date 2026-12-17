@@ -543,6 +543,21 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     await new Promise((r) => setTimeout(r, 400));
     check('…while a press right after that retry, with no new failure, still starts nothing more', third.ok && tries === 2, `${third.ok},${tries}`);
     rmSync(join(appA, '.update', 'result.json'), { force: true });
+
+    // The retry lands in the same millisecond the failure was written: the
+    // failure opens the window for that one retry only, so a second tab a
+    // moment later is the two-tab case again and starts nothing.
+    appUpdate.resetForTests();
+    tries = 0;
+    appUpdate.setUpdateInstaller(() => { tries++; });
+    appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T });
+    await new Promise((r) => setTimeout(r, 400));
+    writeFileSync(join(appA, '.update', 'result.json'), JSON.stringify(core.startFailure({ version: '1.4.1' }, full, new Date(T + 250))));
+    const same = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T + 250 });
+    const next = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T + 251 });
+    await new Promise((r) => setTimeout(r, 400));
+    check('one failure lets one retry through, even a retry in the same millisecond', [same.ok, next.ok, tries].join() === 'true,true,2', `${same.ok},${next.ok},${tries}`);
+    rmSync(join(appA, '.update', 'result.json'), { force: true });
     appUpdate.resetForTests();
 }
 

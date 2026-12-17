@@ -95,6 +95,9 @@ let job = null;   // { version, channel, phase, received, total, mode, error, co
 /** When Restart last handed over to the updater (requestInstall). */
 let installRequestedAt = -Infinity;
 const INSTALL_LATCH_MS = 15_000;
+/** The time on the failed result that last let a press through the latch: one
+ *  failure lets one retry through, never a second. */
+let retriedFailureAt = null;
 
 const updateDir = (appRoot) => join(appRoot, '.update');
 
@@ -781,8 +784,13 @@ export function requestInstall({ appRoot = APP_ROOT, current = appVersion().vers
     // result's time as of this press, so the page can tell the next result
     // from the one already on disk (UpdateDialog RestartingDialog).
     const before = state.result?.at ?? null;
-    const failedSince = state.result?.ok === false && Date.parse(state.result.at) >= installRequestedAt;
+    // A failure in the same millisecond as the retry it allowed still passes
+    // that `>=`, so the failure that let a press through is remembered and
+    // does not let a second one through.
+    const failedSince = state.result?.ok === false && Date.parse(state.result.at) >= installRequestedAt
+        && state.result.at !== retriedFailureAt;
     if (now - installRequestedAt < INSTALL_LATCH_MS && !failedSince) return { ok: true, version: state.version, before };
+    if (failedSince) retriedFailureAt = state.result.at;
     installRequestedAt = now;
     const run = installer;
     // After the answer has gone out, so the page hears "restarting" before the
@@ -804,4 +812,4 @@ export function installPending(now = Date.now()) { return now - installRequested
 
 /** For the gates: forget the in-memory job. The channel reader stays: the
  *  gate that registers one also takes it away. */
-export function resetForTests() { job = null; installer = null; installRequestedAt = -Infinity; }
+export function resetForTests() { job = null; installer = null; installRequestedAt = -Infinity; retriedFailureAt = null; }
