@@ -30,7 +30,8 @@ import dns from 'node:dns';
 import dnsPromises from 'node:dns/promises';
 import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +42,51 @@ const check = (name, cond, detail = '') => {
     if (cond) { pass++; console.log(`  ok    ${name}`); }
     else { fail++; console.log(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
 };
+
+/**
+ * A self-signed P-256 certificate for one DNS name, valid for a day, built here so the
+ * suite needs no openssl binary: DER pieces by hand, signed with node:crypto.
+ */
+function selfSignedCert(dnsName) {
+    const der = (tag, ...parts) => {
+        const body = Buffer.concat(parts);
+        const n = body.length;
+        const len = n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : [0x82, n >> 8, n & 0xff];
+        return Buffer.concat([Buffer.from([tag, ...len]), body]);
+    };
+    const seq = (...p) => der(0x30, ...p);
+    const oid = (dotted) => {
+        const [a, b, ...rest] = dotted.split('.').map(Number);
+        const bytes = [40 * a + b];
+        for (const v of rest) {
+            const chunk = [v & 0x7f];
+            for (let x = v >> 7; x; x >>= 7) chunk.unshift(0x80 | (x & 0x7f));
+            bytes.push(...chunk);
+        }
+        return der(0x06, Buffer.from(bytes));
+    };
+    const utc = (d) => der(0x17, Buffer.from(`${d.toISOString().slice(2, 19).replace(/[-:T]/g, '')}Z`));
+    const name = seq(der(0x31, seq(oid('2.5.4.3'), der(0x0c, Buffer.from(dnsName)))));
+    const ecdsaSha256 = seq(oid('1.2.840.10045.4.3.2'));
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const now = Date.now();
+    const extensions = der(0xa3, seq(
+        seq(oid('2.5.29.19'), der(0x01, Buffer.from([0xff])), der(0x04, seq(der(0x01, Buffer.from([0xff]))))),
+        seq(oid('2.5.29.17'), der(0x04, seq(der(0x82, Buffer.from(dnsName))))),
+    ));
+    const tbs = seq(
+        der(0xa0, der(0x02, Buffer.from([2]))),
+        der(0x02, Buffer.concat([Buffer.from([1]), randomBytes(8)])),
+        ecdsaSha256, name, seq(utc(new Date(now - 3_600_000)), utc(new Date(now + 86_400_000))), name,
+        publicKey.export({ type: 'spki', format: 'der' }), extensions,
+    );
+    const cert = seq(tbs, ecdsaSha256, der(0x03, Buffer.from([0]), sign('sha256', tbs, privateKey)));
+    const b64 = cert.toString('base64').replace(/.{64}/g, '$&\n').replace(/\n?$/, '\n');
+    return {
+        cert: `-----BEGIN CERTIFICATE-----\n${b64}-----END CERTIFICATE-----\n`,
+        key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    };
+}
 
 const listen = (host, handler) => new Promise((resolve, reject) => {
     const server = createServer(handler);
@@ -179,9 +225,9 @@ if (!CHILD) {
     // The live socket's TLS server uses a certificate made here; the child trusts it as an
     // extra CA (read only at start), so certificate checks stay on.
     const tlsDir = mkdtempSync(join(tmpdir(), 'tm-live-tls-'));
-    const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=live.pin.test',
-        '-addext', 'subjectAltName=DNS:live.pin.test', '-keyout', join(tlsDir, 'key.pem'), '-out', join(tlsDir, 'cert.pem')], { encoding: 'utf8' });
-    check('openssl made the live socket\'s test certificate', made.status === 0, made.error?.message || made.stderr);
+    const made = selfSignedCert('live.pin.test');
+    writeFileSync(join(tlsDir, 'cert.pem'), made.cert);
+    writeFileSync(join(tlsDir, 'key.pem'), made.key);
     const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child'], {
         encoding: 'utf8',
         env: { ...process.env, ALLOW_PRIVATE_FETCH: '1', NODE_EXTRA_CA_CERTS: join(tlsDir, 'cert.pem'), LIVE_TLS_DIR: tlsDir },
