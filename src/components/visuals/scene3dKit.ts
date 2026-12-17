@@ -196,9 +196,10 @@ export const SCENE3D_KIT_JS = String.raw`
     api.line = function (points, o) {
         var pts = (points || []).map(function (p) { return v3(p, 'a line point'); });
         var l = new T.Line(new T.BufferGeometry().setFromPoints(pts), lineMat(o));
-        // A dashed straight line is a guide (where an axis points, a line of
-        // sight): the frame need not hold all of it.
-        if (o && o.dashed) { l.computeLineDistances(); l.userData.guide = true; }
+        // A dashed line from one point to another is a guide (where an axis
+        // points, a line of sight): the frame need not hold all of it. A
+        // dashed curve (a path, a plot) is framed whole.
+        if (o && o.dashed) { l.computeLineDistances(); if (pts.length === 2) l.userData.guide = true; }
         if (pts.length) l.userData.anchor = v3(api.along(pts, 0.5));
         return finish(l);
     };
@@ -617,9 +618,8 @@ export const SCENE3D_KIT_JS = String.raw`
         // parts and the words already placed and the stage's own hint (words
         // on a named part read as its name, so a part costs as much as
         // words), far more of the dots and lines, and stay on the stage.
-        // Beside a part: first
-        // the side away from the scene's middle, then the other side, then
-        // above, then below. On a point: the words start at it, end at it, or
+        // Beside a part: first the side away from the scene's middle, then
+        // the other side, then above, then below. On a point: the words start at it, end at it, or
         // stand just above or below it. Where those are taken (a crowd of
         // points on a phone) the words stand a little way off with a line
         // back, the line's length costing like covering a part, and never
@@ -899,11 +899,13 @@ export const SCENE3D_KIT_JS = String.raw`
         return out;
     }
     // The scene's box over its clock. A guide line counts only a little past
-    // the rest of the scene and may run off the stage: counted in full, an
-    // axis drawn far into space framed its orbit a third of the stage wide.
-    // Every named point stays inside, a name at a guide's far end included.
+    // the rest of the scene (a twentieth of its longest side, so a dashed
+    // normal on a flat plate keeps its start) and may run off the stage:
+    // counted in full, an axis drawn far into space framed its orbit a
+    // third of the stage wide. Every named point stays inside, a name at a
+    // guide's far end included; names alone make no frame.
     function bounds(times) {
-        var box = new T.Box3(), guide = new T.Box3();
+        var box = new T.Box3(), guide = new T.Box3(), named = new T.Box3();
         times.forEach(function (time) {
             if (frames.length) at(time);
             scene.updateMatrixWorld(true);
@@ -917,12 +919,14 @@ export const SCENE3D_KIT_JS = String.raw`
             labels.forEach(function (l) {
                 if (l.shown === false || (l.target && l.target.isObject3D && !visibleUp(l.target))) return;
                 var p = anchorOf(l);
-                if (isFinite(p.x) && isFinite(p.y) && isFinite(p.z)) box.expandByPoint(p);
+                if (isFinite(p.x) && isFinite(p.y) && isFinite(p.z)) named.expandByPoint(p);
             });
         });
         if (box.isEmpty()) return guide.isEmpty() ? null : guide;
+        box.union(named);
         if (!guide.isEmpty()) {
-            guide.intersect(box.clone().expandByVector(box.getSize(new T.Vector3()).multiplyScalar(0.05)));
+            var size = box.getSize(new T.Vector3());
+            guide.intersect(box.clone().expandByScalar(Math.max(size.x, size.y, size.z) * 0.05));
             if (!guide.isEmpty()) box.union(guide);
         }
         return box;

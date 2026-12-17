@@ -170,7 +170,8 @@ onFrame((t) => {
 });`;
 // Earth round the Sun with its axis drawn far into space as a dashed line:
 // counted in full, that one line framed the orbit a third of the stage wide.
-const TILT = (guide) => `title('Tilt and seasons');
+const TILT = (guide, far = false) => `title('Tilt and seasons');${far ? `
+label([0, Math.cos(deg(23.5)) * 6, -4 + Math.sin(deg(23.5)) * 6], 'Pole Star');` : ''}
 const R = 4, tilt = deg(23.5);
 const d = [0, Math.cos(tilt), Math.sin(tilt)];
 const sun = sphere({r: 0.9, color: 'yellow'});
@@ -199,6 +200,15 @@ onFrame((t) => {
   axisTip.position.set(x + d[0] * s, d[1] * s, z + d[2] * s);
   caption('Earth goes around, but its axis stays parallel to itself.');
 });`;
+// A dashed curve is a path, not a guide: it is framed whole, as the same
+// curve drawn solid is.
+const ARC = (dashed) => `title('A path round a pair');
+sphere({r: 0.3, at: [0, -0.5, 0], color: 'orange'});
+sphere({r: 0.3, at: [0, 0.5, 0], color: 'blue'});
+const pts = [];
+for (let i = 0; i <= 24; i++) { const a = Math.PI * i / 24; pts.push([4 * Math.cos(a), 4 * Math.sin(a), 0]); }
+line(pts, {color: 'grey'${dashed ? ', dashed: true' : ''}});
+views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
 // A moon's unlit half and a part the drawer called black.
 const NIGHT = `title('The unlit half');
 sphere({r: 1, at: [-1.2, 0, 0], color: 'night'});
@@ -704,20 +714,30 @@ async function inBrowser(browserPath, threeCode) {
         }
         // A dashed line may run off the stage: an axis drawn far into space
         // is a direction, and framing all of it left the orbit small.
-        const tiltSpan = async (guide) => {
+        const spanOf = async (code, name) => {
             await open();
-            const drawn = await draw(TILT(guide), { width: 640, dark: true, still: true });
-            if (drawn !== 'ok') return { drawn, span: 0 };
+            const drawn = await draw(code, { width: 640, dark: true, still: true });
+            if (drawn !== 'ok') return { drawn, span: 0, seen: null };
             const run = await frame();
+            const seen = await read(run);
             const b = await boxes(run);
-            if (guide) keep('tilt-640-dark', await shot(b.frame));
+            if (name) keep(name, await shot(b.frame));
             await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
-            return { drawn, span: (await pixels(await shot(b.stage))).span };
+            return { drawn, span: (await pixels(await shot(b.stage))).span, seen };
         };
-        const bareOrbit = await tiltSpan(false), farAxis = await tiltSpan(true);
+        const bareOrbit = await spanOf(TILT(false)), farAxis = await spanOf(TILT(true), 'tilt-640-dark');
         check(`an orbit with and without its axis drawn far into space draws (${bareOrbit.drawn}, ${farAxis.drawn})`, bareOrbit.drawn === 'ok' && farAxis.drawn === 'ok');
         check(`...and the far line leaves the orbit its size (${pct(farAxis.span)} of the width with it, ${pct(bareOrbit.span)} without)`,
             bareOrbit.span > 0.3 && farAxis.span >= bareOrbit.span * 0.95);
+        // A name at the far line's end still shows: the frame holds every
+        // named point even where it lets a guide run off.
+        const pole = await spanOf(TILT(true, true));
+        check(`...and a name at the far line's end stays on the stage (${pole.drawn}; ${pole.seen ? pole.seen.labels.join(', ') : ''})`,
+            pole.drawn === 'ok' && pole.seen.inside && pole.seen.labels.includes('Pole Star'));
+        // A dashed curve is a path: framed whole, as the same curve drawn solid.
+        const solidArc = await spanOf(ARC(false)), dashedArc = await spanOf(ARC(true), 'arc-640-dark');
+        check(`a dashed curve is framed as the same curve drawn solid (${pct(dashedArc.span)} of the width dashed, ${pct(solidArc.span)} solid; ${dashedArc.drawn}, ${solidArc.drawn})`,
+            dashedArc.drawn === 'ok' && solidArc.drawn === 'ok' && solidArc.span > 0.5 && solidArc.span < 0.9 && Math.abs(dashedArc.span - solidArc.span) < 0.03);
 
         // ---- broken scenes go back with the reason ----
         section('a broken scene is sent back with what is wrong');
