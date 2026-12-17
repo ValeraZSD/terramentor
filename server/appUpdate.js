@@ -775,7 +775,14 @@ export function requestInstall({ appRoot = APP_ROOT, current = appVersion().vers
     // and both land here together. One updater runs; the other press hears
     // the same answer. A window rather than a flag, so an updater that could
     // not start (the launcher writes result.json) leaves Restart pressable.
-    if (now - installRequestedAt < INSTALL_LATCH_MS) return { ok: true, version: state.version };
+    // A failure written since the last press ends the window at once: the
+    // page shows it within seconds, and a press then must try again rather
+    // than hear "restarting" with nothing to follow. `before` is the last
+    // result's time as of this press, so the page can tell the next result
+    // from the one already on disk (UpdateDialog RestartingDialog).
+    const before = state.result?.at ?? null;
+    const failedSince = state.result?.ok === false && Date.parse(state.result.at) >= installRequestedAt;
+    if (now - installRequestedAt < INSTALL_LATCH_MS && !failedSince) return { ok: true, version: state.version, before };
     installRequestedAt = now;
     const run = installer;
     // After the answer has gone out, so the page hears "restarting" before the
@@ -785,7 +792,7 @@ export function requestInstall({ appRoot = APP_ROOT, current = appVersion().vers
     // (desktop/updater.js).
     const channels = channelsFor(channel);
     setTimeout(() => run({ appRoot, version: state.version, channels }), 250);
-    return { ok: true, version: state.version };
+    return { ok: true, version: state.version, before };
 }
 
 /** Restart has been answered and the hand-over to the updater is under way:

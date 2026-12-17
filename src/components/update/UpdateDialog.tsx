@@ -100,8 +100,10 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         setRestartError(null);
         setAsking(true);
         try {
-            await api.restartToUpdate();
-            setRestarting({ version: view.version, before: status?.install?.result?.at ?? null });
+            const answer = await api.restartToUpdate();
+            // The server's view of the last result at the press, not this
+            // tab's store, which may predate a failure another tab saw.
+            setRestarting({ version: view.version, before: answer.before !== undefined ? answer.before : status?.install?.result?.at ?? null });
         } catch (e) {
             await refresh();
             // A newer version came out after this one was downloaded: the

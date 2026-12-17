@@ -523,6 +523,27 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     const other = core.startFailure?.({ version: '1.4.1' }, Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }), new Date());
     check('…and any other cause keeps its code in the reason', other?.code === 'EPERM' && /EPERM/.test(other?.reason || ''), JSON.stringify(other));
     rmSync(join(appA, '.update', 'result.json'), { force: true });
+
+    // Restart pressed again a few seconds after that failure, inside the
+    // two-tab window: the failure ends the window, so the updater is tried
+    // again instead of a "restarting" answer that nothing follows.
+    appUpdate.resetForTests();
+    let tries = 0;
+    appUpdate.setUpdateInstaller(() => { tries++; });
+    const T = Date.parse('2026-12-16T22:41:00Z');
+    const first = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T });
+    await new Promise((r) => setTimeout(r, 400));
+    const failedAt = new Date(T + 4000);
+    writeFileSync(join(appA, '.update', 'result.json'), JSON.stringify(core.startFailure({ version: '1.4.1' }, full, failedAt)));
+    const again = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T + 6000 });
+    await new Promise((r) => setTimeout(r, 400));
+    check('Restart pressed again right after an updater that could not start tries the updater again', [first.ok, again.ok, tries].join() === 'true,true,2', `${first.ok},${again.ok},${tries}`);
+    check('…and the press names the failure it follows, so the page can tell the next one from it', first.before === null && again.before === failedAt.toISOString(), `${first.before} ${again.before}`);
+    const third = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T + 7000 });
+    await new Promise((r) => setTimeout(r, 400));
+    check('…while a press right after that retry, with no new failure, still starts nothing more', third.ok && tries === 2, `${third.ok},${tries}`);
+    rmSync(join(appA, '.update', 'result.json'), { force: true });
+    appUpdate.resetForTests();
 }
 
 // What changed travels with the staged copy, so the version it installs can

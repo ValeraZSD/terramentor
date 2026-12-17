@@ -284,7 +284,7 @@ function finish(result) {
     log(`unexpected: ${e.stack || e.message}`);
     // Still say something the app can show, and start whatever is installed:
     // the person pressed "Restart" and must not be left with no app.
-    try { finish({ ok: false, step: 'updater', to: readJson(join(upd, 'ready.json'))?.version || null, code: e.code || null, reason: `The updater stopped unexpectedly (${e.code || e.message}).` }); } catch { /* the log line stands */ }
+    try { finish({ ok: false, step: 'updater', to: readJson(join(upd, 'ready.json'))?.version || null, reason: `The updater stopped unexpectedly (${e.code || e.message}).` }); } catch { /* the log line stands */ }
     try { start(); } catch { /* nothing more to try */ }
     process.exitCode = 1;
 });
