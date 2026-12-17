@@ -30,6 +30,9 @@ import dns from 'node:dns';
 import dnsPromises from 'node:dns/promises';
 import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CHILD = process.argv.includes('--child');
@@ -173,11 +176,18 @@ if (!CHILD) {
     }
 
     // --- the pin reaches what it was pinned to ------------------------------
+    // The live socket's TLS server uses a certificate made here; the child trusts it as an
+    // extra CA (read only at start), so certificate checks stay on.
+    const tlsDir = mkdtempSync(join(tmpdir(), 'tm-live-tls-'));
+    const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=live.pin.test',
+        '-addext', 'subjectAltName=DNS:live.pin.test', '-keyout', join(tlsDir, 'key.pem'), '-out', join(tlsDir, 'cert.pem')], { encoding: 'utf8' });
+    check('openssl made the live socket\'s test certificate', made.status === 0, made.error?.message || made.stderr);
     const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child'], {
         encoding: 'utf8',
-        env: { ...process.env, ALLOW_PRIVATE_FETCH: '1' },
+        env: { ...process.env, ALLOW_PRIVATE_FETCH: '1', NODE_EXTRA_CA_CERTS: join(tlsDir, 'cert.pem'), LIVE_TLS_DIR: tlsDir },
         timeout: 30_000,
     });
+    rmSync(tlsDir, { recursive: true, force: true });
     let landed = null;
     try { landed = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
     check('the pinned-connection probe ran', !!landed, (run.stderr || run.stdout || '').slice(0, 300));
@@ -231,21 +241,16 @@ if (!CHILD) {
 /**
  * The live socket through the pinned connection, to a TLS server that offers
  * HTTP/2 first, as Google's does. A WebSocket upgrade is an HTTP/1.1 request:
- * a connection that settled on h2 drops it (close 1006). The certificate is
- * made here by `openssl` and trusted for this child only.
+ * a connection that settled on h2 drops it (close 1006). The certificate comes
+ * from the parent (`LIVE_TLS_DIR`), trusted through `NODE_EXTRA_CA_CERTS`.
  * @param {(url: string, init?: { headers?: Record<string, string> }) => Promise<any>} safeWebSocket
  */
 async function liveSocketProbe(safeWebSocket) {
-    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
     const { createServer: createTlsServer } = await import('node:https');
     const { createHash } = await import('node:crypto');
-    const dir = mkdtempSync(join(tmpdir(), 'tm-live-tls-'));
-    try {
-        const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=live.pin.test',
-            '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { encoding: 'utf8' });
-        if (made.status !== 0) return { error: `openssl could not make a test certificate: ${made.error?.message || made.stderr}` };
+    const dir = process.env.LIVE_TLS_DIR;
+    if (!dir || !existsSync(join(dir, 'cert.pem'))) return { error: 'no test certificate from the parent' };
+    {
         const protocols = [];
         const tls = createTlsServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')), ALPNProtocols: ['h2', 'http/1.1'] });
         tls.on('secureConnection', (s) => protocols.push(s.alpnProtocol || 'none'));
@@ -258,7 +263,6 @@ async function liveSocketProbe(safeWebSocket) {
             sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
         });
         await new Promise(r => tls.listen(0, '127.0.0.1', r));
-        process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
         const outcome = await new Promise((resolve) => {
             safeWebSocket(`wss://live.pin.test:${tls.address().port}/ws`, { headers: { 'x-goog-api-key': 'k' } }).then((sock) => {
                 const t = setTimeout(() => resolve('timeout'), 5000);
@@ -266,11 +270,8 @@ async function liveSocketProbe(safeWebSocket) {
                 sock.addEventListener('close', (e) => { clearTimeout(t); resolve(`closed ${e.code}`); });
             }, (e) => resolve(`refused: ${e?.message || e}`));
         });
-        delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
         for (const s of upgraded) s.destroy();
         tls.closeAllConnections(); tls.close();
         return { outcome, protocols };
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
     }
 }
