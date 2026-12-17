@@ -2087,6 +2087,7 @@
   "Go to the question": "Vai alla domanda",
   "Goal": "Obiettivo",
   "Good": "Buono",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "Google addebita la tua chiave Gemini mentre l'insegnante è in diretta: circa {{low}}-{{high}} USD l'ora ai prezzi di Google ({{month}}).",
   "Got it": "Ho capito",
   "Got it, continue": "Ho capito, continua",
   "GPT models, with your own OpenAI API key.": "Modelli GPT, con la tua chiave API OpenAI.",

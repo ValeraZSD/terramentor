@@ -1691,6 +1691,7 @@
   "Go to the question": "문제로 이동",
   "Goal": "목표",
   "Good": "알맞음",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "선생님이 실시간으로 켜져 있는 동안 Google이 Gemini 키에 요금을 청구합니다. Google 가격({{month}}) 기준 시간당 약 {{low}}~{{high}}달러입니다.",
   "Got it": "알겠어요",
   "Got it, continue": "알겠어요, 계속하기",
   "GPT models, with your own OpenAI API key.": "직접 보유한 OpenAI API 키로 GPT 모델을 사용해요.",
