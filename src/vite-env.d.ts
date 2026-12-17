@@ -5,3 +5,9 @@ declare module 'virtual:runner-worker' {
     const source: string;
     export default source;
 }
+
+/** three.js as one classic script, for the 3D scene frame (tools/vite-plugin-three.mjs). */
+declare module 'virtual:three-classic' {
+    const source: string;
+    export default source;
+}
