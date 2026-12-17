@@ -3632,7 +3632,8 @@ HARD RULES (each of these renders WITHOUT an error, which is why they are listed
 - Motion only where the brief has motion. A structure to look at (a molecule, a lattice, an organ, a solid) has no onFrame at all: the reader turns it by hand. Never spin the whole scene: a scene that turns by itself is hard to study, and the reader can turn it.
 - What moves moves ENOUGH TO SEE: across at least a tenth of the scene, or through a real angle, never a twitch.
 - Every part the brief names gets a label() in the lesson's own words and symbols: at most eight labels, one to three words each. A label is a NAME and stays one: .text() renames a part that becomes something else, and a number that changes or an explanation goes in the caption, never in a label. Never build words out of 3D shapes.
-- views() gives two to four viewpoints that each SHOW something the others do not (from above: the ring of an orbit; from the side: the tilt), each named in one or two plain words ("Above", "Side", "Along the axis"). Use the brief's Views line when it has one.
+- Put each label on the copy of its part that stands clearest in the first view, spread over the model: never every name on one end, one rung or one corner, where the words pile up on a phone and the rest of the model is left unnamed.
+- views() gives two to four viewpoints that each SHOW something the others do not (down a bond: the three atoms in a triangle; from the side: the bond angle), each named in one or two plain words ("Above", "Side", "Along the axis"). Use the brief's Views line when it has one.
 - title() once, at most five words. caption() names the idea the brief's Notice line teaches; when the scene goes through stages, the caption changes with the stage, one short sentence at a time.
 - The shape on screen says what its caption says. A caption that calls a line curved, lifted, leaning, bent or cracked shows that line curved, lifted, leaning, bent or cracked enough to see at that moment; a profile that only slopes straight down under "a gentle curve, a slight lift" teaches the wrong shape.
 
@@ -3644,7 +3645,7 @@ DESIGN RULES:
 - Short: under about 80 lines. Build repeated parts (the atoms of a lattice, the rungs of a ladder, the field lines) with a loop or a small function, never the same line copied out.
 
 TECHNIQUES (syntax to reuse, never scenes to copy):
-- An orbit: const planet = sphere({r: 0.3, color: 'blue'}); ring({r: 3, color: 'grey', dashed: true}); loop(12); onFrame(t => { const a = t / 12 * 2 * Math.PI; planet.position.set(3 * Math.cos(a), 0, -3 * Math.sin(a)); });
+- A lattice: for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) sphere({r: (x + y + z) % 2 ? 0.2 : 0.32, at: [x * 1.2, y * 1.2, z * 1.2], color: (x + y + z) % 2 ? 'purple' : 'green'});
 - A double strand: const A = helix({r: 1, height: 6, turns: 2}), B = helix({r: 1, height: 6, turns: 2, phase: 180}); tube(A, {r: 0.08, color: 'blue'}); tube(B, {r: 0.08, color: 'orange'}); for (let i = 0; i < A.length; i += 5) rod(A[i], B[i], {r: 0.04, color: 'grey'});
 - A part swinging about a joint: const arm = pivot([0, 2, 0], rod([0, 2, 0], [0, 0, 0], {r: 0.08, color: 'ink'}), sphere({r: 0.25, at: [0, 0, 0], color: 'red'})); onFrame(t => { arm.rotation.z = deg(30 * Math.sin(t * 2)); });
 - Stages on one clock, a caption each: loop(12); onFrame(t => { fade(lid, 1 - progress(t, 3, 4)); caption(t < 3 ? 'The closed box' : 'Opened: what is inside'); });
