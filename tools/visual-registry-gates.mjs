@@ -153,6 +153,20 @@ for (const id of VISUAL_KIND_IDS) {
 }
 check('switching one off leaves the others', guideFences(buildVisualsGuide({ p5: true, scene3d: true, widget: true, off: new Set(['smiles']) })).length === fences.length - 1);
 
+section('a flat drawing is the default, a 3D model the exception');
+// Side by side, flat drawings of orbits, seasons, a slice through the ground
+// and a roof profile taught as well as 3D models did, and read better on a
+// phone: the guide keeps 3D for shapes in space and never shows an orbit as
+// its 3D example.
+{
+    const guide = buildVisualsGuide({ p5: true, scene3d: true, widget: true, off: new Set() });
+    const line = guide.split('\n').find(l => l.startsWith('- ```scene3d')) || '';
+    check('the 3D line says a flat drawing is the default', /flat drawing is the default/.test(line) && /When in doubt, draw it flat/.test(line), line);
+    check('the 3D line sends orbits, seasons and moon phases to an animation', /Orbits, seasons and moon phases/.test(line) && /are an ```animation instead/.test(line), line);
+    const example = (guide.split('Example — a ```scene3d')[1] || '').split('\n```\n')[0];
+    check('the 3D example is a shape in space, not an orbit', /Views:/.test(example) && !/orbit|season|Sun\b/i.test(example), example.slice(0, 200));
+}
+
 section('a kind named inside a sentence ("Couldn\'t render this diagram")');
 // The labels are translated, so lower-casing them everywhere made German
 // write "dieser schaubild" and Dutch open "diagram genereren…" in lower
