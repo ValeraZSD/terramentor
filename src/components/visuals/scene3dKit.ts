@@ -1,0 +1,1012 @@
+/**
+ * The toolkit a ```scene3d drawing is written against, as source text.
+ *
+ * A model asked to write three.js from nothing spends most of its code on the
+ * parts every lesson scene shares and gets them wrong in ways that render
+ * without an error: a camera inside the object or so far off it is a dot,
+ * lights that leave the far side black, a white sphere on a white page, labels
+ * drawn as 3D text that turns away from the reader, a canvas that grabs the one
+ * finger a phone scrolls the page with. So the frame provides those parts and
+ * the drawing names only its content: shapes at positions, the labels that
+ * name them, captions, the viewpoints worth seeing from, and what moves on the
+ * clock. `THREE` and `scene` stay in reach for anything the toolkit lacks.
+ *
+ * Runs inside the sandboxed frame after three.js (renderScene3d.ts writes the
+ * document), in a document that cannot import anything, so it is plain script
+ * with no imports. `tools/scene3d-gates.mjs` evaluates it against the real
+ * three.js in a browser.
+ *
+ * Set by the host before it runs (`window.__s3`):
+ *   palette   { bg, fg, muted, accent, hues: { blue: '#…', … } } — theme colours
+ *   rootPx    the host's root font size, so labels follow the text-size setting
+ *   validate  the hidden probe run: checks the drawing and reports what is wrong
+ *   still     arrive held on the first frame until the host says play
+ *   reduce    reduced motion: views jump instead of gliding
+ *   text      the frame's few words, translated by the host
+ */
+export const SCENE3D_KIT_JS = String.raw`
+(function () {
+    var CFG = window.__s3 || {};
+    var T = window.THREE;
+    var P = CFG.palette || { bg: '#ffffff', fg: '#111111', muted: '#64748b', accent: '#2563eb', hues: {} };
+    var WORDS = CFG.text || {};
+    var problems = [];
+    var report = function (msg) { if (problems.indexOf(msg) === -1) problems.push(msg); };
+
+    /* ── colour: names from the theme, any other colour kept readable on the page ── */
+    function hexRgb(h) {
+        var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(h || '').trim());
+        if (!m) return null;
+        var s = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+        return { r: parseInt(s.slice(0, 2), 16) / 255, g: parseInt(s.slice(2, 4), 16) / 255, b: parseInt(s.slice(4, 6), 16) / 255 };
+    }
+    function lin(c) { return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+    function lum(c) { return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b); }
+    function ratio(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+    function toHex(c) {
+        var h = function (v) { return ('0' + Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16)).slice(-2); };
+        return '#' + h(c.r) + h(c.g) + h(c.b);
+    }
+    var BG = hexRgb(P.bg) || { r: 1, g: 1, b: 1 };
+    var FG = hexRgb(P.fg) || { r: 0.07, g: 0.07, b: 0.07 };
+    // A colour keeps its hue and only moves its lightness away from the page
+    // until it reads (palette.ts ensureContrast, the same rule on the host).
+    function readable(rgb, min) {
+        if (ratio(rgb, BG) >= min) return rgb;
+        var col = new T.Color(rgb.r, rgb.g, rgb.b), hsl = {};
+        col.getHSL(hsl, T.LinearSRGBColorSpace);
+        var dir = lum(BG) < 0.5 ? 1 : -1, best = rgb;
+        for (var i = 1; i <= 40; i++) {
+            col.setHSL(hsl.h, hsl.s, Math.max(0, Math.min(1, hsl.l + dir * i * 0.02)), T.LinearSRGBColorSpace);
+            var c = { r: col.r, g: col.g, b: col.b };
+            best = c;
+            if (ratio(c, BG) >= min) return c;
+        }
+        return best;
+    }
+    var NAMED = { ink: P.fg, black: P.fg, muted: P.muted, grey: P.muted, gray: P.muted, accent: P.accent };
+    function colourOf(name, min) {
+        var key = String(name == null ? 'blue' : name).trim().toLowerCase();
+        var hex = NAMED[key] || (P.hues && P.hues[key]) || key;
+        var rgb = hexRgb(hex);
+        if (!rgb) {
+            // three keeps a CSS name in linear light: read it back as sRGB,
+            // as the hex values beside it are, or every named colour darkens.
+            try { var c = new T.Color(key), s = { r: 0, g: 0, b: 0 }; c.getRGB(s, T.SRGBColorSpace); rgb = s; } catch (e) { rgb = null; }
+            if (!rgb) { report('the colour "' + name + '" is not a colour: use a name (blue, red, green, orange, purple, teal, pink, yellow, brown, grey, ink) or a #rrggbb value.'); rgb = hexRgb(P.hues.blue || '#2563eb'); }
+        }
+        return toHex(readable(rgb, min == null ? 3 : min));
+    }
+
+    /* ── stage ── */
+    var stageEl = document.getElementById('s3-stage');
+    var labelsEl = document.getElementById('s3-labels');
+    var renderer;
+    try {
+        renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: !!CFG.validate, powerPreference: 'low-power' });
+    } catch (e) {
+        window.__s3fail('NOWEBGL: this device or browser cannot draw 3D here (WebGL 2 is unavailable).');
+        return;
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor(0x000000, 0);
+    stageEl.insertBefore(renderer.domElement, labelsEl);
+    var canvas = renderer.domElement;
+    var scene = new T.Scene();
+    var camera = new T.PerspectiveCamera(35, 1.5, 0.01, 1000);
+    // Light that travels with the camera: whichever side the reader turns to
+    // is the lit side, so nothing they turn to see is in the dark.
+    scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 1.7));
+    var key = new T.DirectionalLight(0xffffff, 1.9);
+    key.position.set(0.5, 0.8, 1);
+    camera.add(key);
+    camera.add(key.target);
+    key.target.position.set(0, 0, -1);
+    scene.add(camera);
+
+    var made = [];
+    function finish(obj, o) {
+        o = o || {};
+        if (o.at) obj.position.set(+o.at[0] || 0, +o.at[1] || 0, +o.at[2] || 0);
+        if (o.rot) obj.rotation.set(T.MathUtils.degToRad(+o.rot[0] || 0), T.MathUtils.degToRad(+o.rot[1] || 0), T.MathUtils.degToRad(+o.rot[2] || 0));
+        scene.add(obj);
+        made.push(obj);
+        return obj;
+    }
+    function surface(o) {
+        o = o || {};
+        var op = o.opacity == null ? 1 : Math.max(0.05, Math.min(1, +o.opacity));
+        // A shaded solid is told from the page by its own light and shadow, so
+        // it keeps its hue (a yellow Sun stays yellow on white); a thin line or
+        // a label's dot has no shading and must read on its own (3:1).
+        var m = new T.MeshStandardMaterial({
+            color: colourOf(o.color, op < 1 ? 1.3 : 1.6), roughness: 0.55, metalness: 0.05,
+            transparent: op < 1, opacity: op, depthWrite: op >= 1, side: op < 1 ? T.DoubleSide : T.FrontSide,
+        });
+        m.userData.base = op;
+        return m;
+    }
+    function v3(p, name) {
+        if (p && p.isVector3) return p.clone();
+        if (p && p.isObject3D) { var w = new T.Vector3(); p.getWorldPosition(w); return w; }
+        if (!p || p.length < 2) { report((name || 'a point') + ' must be [x, y, z].'); return new T.Vector3(); }
+        return new T.Vector3(+p[0] || 0, +p[1] || 0, +p[2] || 0);
+    }
+    var api = {};
+    api.THREE = T;
+    api.scene = scene;
+    api.sphere = function (o) { o = o || {}; return finish(new T.Mesh(new T.SphereGeometry(o.r || 1, 48, 32), surface(o)), o); };
+    api.box = function (o) {
+        o = o || {}; var s = o.size || [1, 1, 1];
+        return finish(new T.Mesh(new T.BoxGeometry(+s[0] || 1, +s[1] || 1, +s[2] || 1), surface(o)), o);
+    };
+    api.cylinder = function (o) { o = o || {}; return finish(new T.Mesh(new T.CylinderGeometry(o.r || 0.5, o.r || 0.5, o.h || 1, 40), surface(o)), o); };
+    api.cone = function (o) { o = o || {}; return finish(new T.Mesh(new T.ConeGeometry(o.r || 0.5, o.h || 1, 40), surface(o)), o); };
+    api.torus = function (o) { o = o || {}; return finish(new T.Mesh(new T.TorusGeometry(o.r || 1, o.tube || 0.15, 24, 96), surface(o)), o); };
+    api.plane = function (o) {
+        o = o || {}; var s = o.size || [6, 6];
+        var g = new T.PlaneGeometry(+s[0] || 6, +s[1] || 6);
+        g.rotateX(-Math.PI / 2);
+        return finish(new T.Mesh(g, surface(o)), o);
+    };
+    // A solid stick from one point to another: a bond, a rod, a beam, a bone.
+    function between(a, b, r, mat, head) {
+        var dir = new T.Vector3().subVectors(b, a);
+        var len = dir.length();
+        var g = new T.Group();
+        if (len < 1e-6) return g;
+        var shaft = head ? Math.max(len - head * 2.6, len * 0.55) : len;
+        var m = new T.Mesh(new T.CylinderGeometry(r, r, shaft, 20), mat);
+        m.position.y = shaft / 2;
+        g.add(m);
+        if (head) {
+            var h = new T.Mesh(new T.ConeGeometry(head, len - shaft, 24), mat);
+            h.position.y = shaft + (len - shaft) / 2;
+            g.add(h);
+        }
+        g.position.copy(a);
+        g.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir.normalize());
+        // A label on it names its middle (a rod) or near its head (an arrow).
+        g.userData.anchor = new T.Vector3(0, len * (head ? 0.72 : 0.5), 0);
+        return g;
+    }
+    api.rod = function (a, b, o) { o = o || {}; return finish(between(v3(a, 'rod start'), v3(b, 'rod end'), o.r || 0.08, surface(o), 0)); };
+    api.arrow = function (a, b, o) {
+        o = o || {};
+        var A = v3(a, 'arrow start'), B = v3(b, 'arrow end');
+        var len = A.distanceTo(B);
+        var r = o.r || Math.max(0.03, Math.min(0.12, len * 0.035));
+        return finish(between(A, B, r, surface(o), r * 2.4));
+    };
+    function lineMat(o) {
+        o = o || {};
+        var c = colourOf(o.color == null ? 'muted' : o.color, 3);
+        return o.dashed
+            ? new T.LineDashedMaterial({ color: c, dashSize: o.dash || 0.25, gapSize: o.dash || 0.18, transparent: true })
+            : new T.LineBasicMaterial({ color: c, transparent: true });
+    }
+    api.line = function (points, o) {
+        var pts = (points || []).map(function (p) { return v3(p, 'a line point'); });
+        var l = new T.Line(new T.BufferGeometry().setFromPoints(pts), lineMat(o));
+        if (o && o.dashed) l.computeLineDistances();
+        if (pts.length) l.userData.anchor = v3(api.along(pts, 0.5));
+        return finish(l);
+    };
+    api.ring = function (o) {
+        o = o || {}; var r = o.r || 1, pts = [];
+        for (var i = 0; i <= 128; i++) { var a = i / 128 * Math.PI * 2; pts.push(new T.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r)); }
+        var l = new T.Line(new T.BufferGeometry().setFromPoints(pts), lineMat(o));
+        if (o.dashed) l.computeLineDistances();
+        // A label on a ring (an orbit, an equator) sits on the ring itself.
+        l.userData.anchor = new T.Vector3(r * 0.7071, 0, r * 0.7071);
+        return finish(l, o);
+    };
+    api.tube = function (points, o) {
+        o = o || {};
+        var pts = (points || []).map(function (p) { return v3(p, 'a tube point'); });
+        if (pts.length < 2) { report('tube() needs at least two points.'); return finish(new T.Group()); }
+        var curve = new T.CatmullRomCurve3(pts, !!o.closed);
+        var m = new T.Mesh(new T.TubeGeometry(curve, Math.max(32, pts.length * 6), o.r || 0.08, 12, !!o.closed), surface(o));
+        m.userData.anchor = curve.getPointAt(0.5);
+        return finish(m);
+    };
+    api.helix = function (o) {
+        o = o || {};
+        var r = o.r || 1, h = o.height || 4, turns = o.turns || 2, ph = T.MathUtils.degToRad(o.phase || 0), at = o.at || [0, 0, 0], n = Math.max(24, Math.round(turns * 48)), pts = [];
+        for (var i = 0; i <= n; i++) {
+            var k = i / n, a = ph + k * turns * Math.PI * 2;
+            pts.push([at[0] + Math.cos(a) * r, at[1] - h / 2 + k * h, at[2] + Math.sin(a) * r]);
+        }
+        return pts;
+    };
+    api.group = function () {
+        var g = new T.Group();
+        for (var i = 0; i < arguments.length; i++) if (arguments[i] && arguments[i].isObject3D) g.attach(arguments[i]);
+        return finish(g);
+    };
+    // A group that turns about a point of its own: a hinge, a lever's pivot.
+    api.pivot = function (at) {
+        var g = new T.Group();
+        g.position.copy(v3(at, 'a pivot'));
+        scene.add(g);
+        made.push(g);
+        for (var i = 1; i < arguments.length; i++) if (arguments[i] && arguments[i].isObject3D) g.attach(arguments[i]);
+        return g;
+    };
+    api.fade = function (obj, k) {
+        if (!obj || !obj.traverse) return;
+        k = Math.max(0, Math.min(1, +k || 0));
+        obj.visible = k > 0.001;
+        obj.traverse(function (o) {
+            var ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+            ms.forEach(function (m) {
+                var base = m.userData.base == null ? (m.userData.base = m.opacity) : m.userData.base;
+                m.opacity = base * k;
+                // Whether a material is see-through is compiled into its
+                // shader: an opaque one drawn at half strength stays solid
+                // until it is told to rebuild.
+                var see = m.opacity < 1;
+                if (m.transparent !== see) { m.transparent = see; m.needsUpdate = true; }
+                if (m.isMeshStandardMaterial) m.depthWrite = m.opacity >= 1;
+            });
+        });
+        labels.forEach(function (l) { if (l.target === obj || isInside(l.target, obj)) l.fade = k; });
+    };
+    function isInside(a, b) { for (var o = a && a.parent; o; o = o.parent) if (o === b) return true; return false; }
+    api.deg = function (d) { return d * Math.PI / 180; };
+    api.lerp = function (a, b, k) { return a + (b - a) * k; };
+    api.ease = function (k) { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
+    // How far into the stretch from a to b the time t is: 0 before, 1 after, smooth between.
+    api.progress = function (t, a, b) { return api.ease((t - a) / Math.max(1e-6, b - a)); };
+    // The point a fraction k along a path of points (k from 0 to 1).
+    api.along = function (points, k) {
+        var pts = (points || []).map(function (p) { return v3(p, 'a path point'); });
+        if (!pts.length) return [0, 0, 0];
+        if (pts.length === 1) return pts[0].toArray();
+        var lens = [0], total = 0;
+        for (var i = 1; i < pts.length; i++) { total += pts[i].distanceTo(pts[i - 1]); lens.push(total); }
+        var d = Math.max(0, Math.min(1, k)) * total;
+        for (var j = 1; j < pts.length; j++) if (lens[j] >= d) {
+            var seg = lens[j] - lens[j - 1], f = seg > 0 ? (d - lens[j - 1]) / seg : 0;
+            return pts[j - 1].clone().lerp(pts[j], f).toArray();
+        }
+        return pts[pts.length - 1].toArray();
+    };
+
+    /* ── words: title, caption, labels pinned to points ── */
+    var titleEl = document.getElementById('s3-title');
+    var started = false, wordChanges = 0;
+    var captionEl = document.getElementById('s3-caption');
+    api.title = function (text) { titleEl.textContent = String(text || ''); titleEl.hidden = !text || !!CFG.thumb; };
+    var captionNow = null, captionTimer = 0;
+    captionEl.hidden = true;
+    api.caption = function (text) {
+        text = String(text == null ? '' : text);
+        captionEl.hidden = !!CFG.thumb;
+        if (text === captionNow) return;
+        var first = captionNow === null;
+        captionNow = text;
+        wordChanges++;
+        clearTimeout(captionTimer);
+        if (first || CFG.reduce || !started) { captionEl.textContent = text; captionEl.style.opacity = 1; return; }
+        // The old words leave before the new ones come.
+        captionEl.style.opacity = 0;
+        captionTimer = setTimeout(function () { captionEl.textContent = captionNow; captionEl.style.opacity = 1; }, 220);
+    };
+    var labels = [];
+    api.label = function (target, text, o) {
+        o = o || {};
+        var el = document.createElement('div');
+        el.className = 's3-label';
+        var dot = document.createElement('i');
+        var span = document.createElement('span');
+        // The line from the dot to its words, drawn only when the words had
+        // to stand off their point; without it a column of moved words reads
+        // as a list, its dots as nobody's. Thin and in the words' colour, not
+        // the part's: a bright line in a part's colour reads as a part.
+        var lead = document.createElement('b');
+        span.textContent = String(text == null ? '' : text);
+        el.appendChild(lead);
+        el.appendChild(dot);
+        el.appendChild(span);
+        labelsEl.appendChild(el);
+        var body = null;
+        if (target && target.isObject3D) target.traverse(function (x) { if (!body && x.material && x.material.color) body = x; });
+        var tint = o.color != null ? colourOf(o.color, 3) : body ? '#' + body.material.color.getHexString() : P.fg;
+        // Where on its part a label points: the part's own anchor (a rod's
+        // middle, a path's midpoint), else a group's middle, else its origin.
+        if (!o.at && target && target.isObject3D && !target.userData.anchor && target.isGroup) {
+            target.updateWorldMatrix(true, true);
+            var bb = new T.Box3().setFromObject(target);
+            if (!bb.isEmpty()) { target.userData.anchor = target.worldToLocal(bb.getCenter(new T.Vector3())); target.userData.boxed = true; }
+        }
+        // A label on a solid part stands BESIDE it, its dot on the part's
+        // edge, so the words never cover what they name; one on a point, a
+        // stick, a path or a see-through region sits on its point.
+        var beside = !o.at && !!target && !!target.isObject3D && (target.isGroup
+            ? !!target.userData.boxed
+            : !!target.isMesh && !target.userData.anchor && !!body && body.material.opacity >= 1);
+        dot.style.background = tint;
+        var l = { el: el, span: span, dot: dot, lead: lead, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0 };
+        labels.push(l);
+        var handle = {
+            text: function (s) { s = String(s); if (s !== span.textContent) { span.textContent = s; l.w = 0; wordChanges++; } return handle; },
+            show: function (on) { l.shown = on !== false; return handle; },
+        };
+        return handle;
+    };
+    function anchorOf(l) {
+        if (l.target && l.target.isObject3D) {
+            var w = new T.Vector3();
+            var local = l.at || l.target.userData.anchor;
+            if (local) { w.copy(local); l.target.localToWorld(w); } else l.target.getWorldPosition(w);
+            return w;
+        }
+        return l.at || v3(l.target, 'a label point');
+    }
+
+    /* ── clock ── */
+    var frames = [];
+    var loopLen = 0;
+    api.onFrame = function (fn) { if (typeof fn === 'function') frames.push(fn); };
+    api.loop = function (seconds) { loopLen = Math.max(0, +seconds || 0); };
+    var t = 0, playing = !CFG.still, lastReal = 0;
+    function at(time) {
+        var tt = loopLen ? ((time % loopLen) + loopLen) % loopLen : time;
+        for (var i = 0; i < frames.length; i++) frames[i](tt, 1 / 60);
+    }
+
+    /* ── views and the reader's hands ── */
+    var viewList = [];
+    api.views = function (map) {
+        viewList = [];
+        Object.keys(map || {}).forEach(function (name) {
+            var v = map[name];
+            var spec = Array.isArray(v) ? { from: v } : (v || {});
+            viewList.push({ name: name, from: spec.from || [1, 0.6, 1], look: spec.look || null, zoom: +spec.zoom || 1 });
+        });
+    };
+    var cam = { yaw: 0.8, pitch: 0.35, dist: 10, target: new T.Vector3() };
+    // The scene's extent over its whole clock (box, centre, radius), and the
+    // pixels a label beside a part needs at the stage's sides.
+    var fit = { center: new T.Vector3(), r: 1, box: null, room: 12 };
+    var tween = null, current = -1, dirty = true;
+    function place() {
+        var cp = Math.cos(cam.pitch);
+        camera.position.set(
+            cam.target.x + cam.dist * cp * Math.sin(cam.yaw),
+            cam.target.y + cam.dist * Math.sin(cam.pitch),
+            cam.target.z + cam.dist * cp * Math.cos(cam.yaw));
+        camera.lookAt(cam.target);
+        // Never a hair from the camera: a near plane of 0.00025 against a far
+        // one of tens of units leaves thin and touching parts fighting.
+        camera.near = Math.max(0.001, cam.dist * 0.02, (cam.dist - fit.r * 4) * 0.25);
+        camera.far = cam.dist + fit.r * 6;
+        camera.updateProjectionMatrix();
+        dirty = true;
+    }
+    function fitDistance(r) {
+        var v = T.MathUtils.degToRad(camera.fov);
+        var h = 2 * Math.atan(Math.tan(v / 2) * camera.aspect);
+        return r / Math.sin(Math.min(v, h) / 2) * 1.04;
+    }
+    // The closest the camera can stand, looking from yaw/pitch at target, with
+    // every corner of the scene's box on the stage and room at the sides for
+    // the labels that stand beside their parts.
+    function tightDistance(yaw, pitch, target) {
+        if (!fit.box) return fitDistance(fit.r);
+        var f = new T.Vector3(Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw));
+        var right = new T.Vector3().crossVectors(camera.up, f).normalize();
+        var up = new T.Vector3().crossVectors(f, right);
+        var W = Math.max(1, stageEl.clientWidth), H = Math.max(1, stageEl.clientHeight);
+        var tanV = Math.tan(T.MathUtils.degToRad(camera.fov) / 2), tanH = tanV * camera.aspect;
+        // Room for the words at the sides, but never more than a slice of the
+        // stage: the widest label held clear on both sides of a phone left the
+        // scene a third of its width, and a label with no room outside its
+        // part takes the inner side or a line to its point instead.
+        var room = Math.min(fit.room, W * 0.12);
+        var kx = (W / 2 - room) / (W / 2), ky = Math.max(0.5, (H / 2 - 16) / (H / 2));
+        var need = 0, b = fit.box, c = new T.Vector3();
+        for (var i = 0; i < 8; i++) {
+            c.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(target);
+            var z = c.dot(f);
+            need = Math.max(need, z + Math.abs(c.dot(right)) / (tanH * kx), z + Math.abs(c.dot(up)) / (tanV * ky));
+        }
+        return need;
+    }
+    function poseOf(view) {
+        var d = v3(view.from, 'a view direction');
+        if (d.lengthSq() < 1e-9) d.set(1, 0.6, 1);
+        d.normalize();
+        var target = view.look ? v3(view.look, 'a view target') : fit.center.clone();
+        var yaw = Math.atan2(d.x, d.z);
+        var pitch = Math.max(-1.53, Math.min(1.53, Math.asin(Math.max(-1, Math.min(1, d.y)))));
+        // A close look at one point frames a share of the scene round it; a
+        // view of the whole frames it as tight as this side of it allows, but
+        // never so close that turning it a little loses much of it.
+        var dist = view.look
+            ? fitDistance(fit.r / Math.max(1, view.zoom))
+            : Math.max(tightDistance(yaw, pitch, target), fitDistance(fit.r) * 0.6) / Math.max(0.2, view.zoom);
+        return { yaw: yaw, pitch: pitch, dist: dist, target: target };
+    }
+    function goTo(i, instant) {
+        var v = viewList[i];
+        if (!v) return;
+        current = i;
+        markView();
+        var to = poseOf(v);
+        if (instant || CFG.reduce) {
+            cam.yaw = to.yaw; cam.pitch = to.pitch; cam.dist = to.dist; cam.target.copy(to.target);
+            tween = null; place(); return;
+        }
+        var dy = to.yaw - cam.yaw;
+        while (dy > Math.PI) dy -= Math.PI * 2;
+        while (dy < -Math.PI) dy += Math.PI * 2;
+        tween = { t0: performance.now(), ms: 750, from: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, target: cam.target.clone() }, to: { yaw: cam.yaw + dy, pitch: to.pitch, dist: to.dist, target: to.target } };
+        wake();
+    }
+    // The Settings sample, switched on, turns once round and stops where it
+    // started: the 3D card's "yes, this one", as the flock's is a push.
+    window.__s3nudge = function () {
+        if (CFG.reduce) return;
+        tween = { t0: performance.now(), ms: 1400, from: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, target: cam.target.clone() }, to: { yaw: cam.yaw + Math.PI * 2, pitch: cam.pitch, dist: cam.dist, target: cam.target.clone() } };
+        wake();
+    };
+    var viewsEl = document.getElementById('s3-views');
+    function markView() {
+        Array.prototype.forEach.call(viewsEl.children, function (b, i) { b.setAttribute('aria-pressed', i === current ? 'true' : 'false'); });
+    }
+    function freeView() { if (current !== -1) { current = -1; markView(); } tween = null; }
+    var pointers = new Map(), pinch = 0, pinchMid = 0, hint = document.getElementById('s3-turn');
+    // Where the stage's own hint and Play button sit, which words keep off;
+    // read again after the stage changes size or either goes.
+    var hintBoxes = null;
+    function turned() { if (hint) { hint.remove(); hint = null; hintBoxes = null; } }
+    function active() { if (window.__s3active) window.__s3active(); }
+    canvas.addEventListener('pointerdown', function (e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) { }
+        if (pointers.size === 2) {
+            var ps = Array.from(pointers.values());
+            pinch = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
+            pinchMid = (ps[0].y + ps[1].y) / 2;
+        }
+        active();
+    });
+    canvas.addEventListener('pointermove', function (e) {
+        var p = pointers.get(e.pointerId);
+        if (!p) return;
+        var dx = e.clientX - p.x, dy = e.clientY - p.y;
+        p.x = e.clientX; p.y = e.clientY;
+        var turn = 4.2 / Math.max(240, canvas.clientWidth);
+        if (pointers.size === 1) {
+            // One finger turns the model sideways only: up and down belong to
+            // the page, which the canvas leaves them to (touch-action: pan-y).
+            cam.yaw -= dx * turn;
+            if (p.type === 'mouse' || p.type === 'pen') cam.pitch = Math.max(-1.53, Math.min(1.53, cam.pitch + dy * turn));
+        } else if (pointers.size === 2) {
+            var ps = Array.from(pointers.values());
+            var d = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
+            var mid = (ps[0].y + ps[1].y) / 2;
+            if (pinch > 0 && d > 0) cam.dist = Math.max(fit.r * 0.6, Math.min(fit.r * 12, cam.dist * pinch / d));
+            cam.pitch = Math.max(-1.53, Math.min(1.53, cam.pitch + (mid - pinchMid) * turn));
+            pinch = d; pinchMid = mid;
+        }
+        freeView(); turned(); place(); wake(); active();
+    });
+    var lift = function (e) { pointers.delete(e.pointerId); pinch = 0; };
+    canvas.addEventListener('pointerup', lift);
+    canvas.addEventListener('pointercancel', lift);
+    // A plain wheel scrolls the page; Ctrl or Cmd with it zooms the model.
+    canvas.addEventListener('wheel', function (e) {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        cam.dist = Math.max(fit.r * 0.6, Math.min(fit.r * 12, cam.dist * Math.exp(e.deltaY * 0.0015)));
+        freeView(); place(); wake(); active();
+    }, { passive: false });
+    stageEl.addEventListener('keydown', function (e) {
+        var step = 0.26, k = e.key;
+        if (k === 'ArrowLeft') cam.yaw += step;
+        else if (k === 'ArrowRight') cam.yaw -= step;
+        else if (k === 'ArrowUp') cam.pitch = Math.min(1.53, cam.pitch + step);
+        else if (k === 'ArrowDown') cam.pitch = Math.max(-1.53, cam.pitch - step);
+        else if (k === '+' || k === '=') cam.dist = Math.max(fit.r * 0.6, cam.dist * 0.85);
+        else if (k === '-' || k === '_') cam.dist = Math.min(fit.r * 12, cam.dist / 0.85);
+        else return;
+        e.preventDefault();
+        freeView(); turned(); place(); wake(); active();
+    });
+
+    /* ── drawing a frame ── */
+    var raycaster = new T.Raycaster();
+    var frameNo = 0;
+    function solids() {
+        var out = [];
+        scene.traverse(function (o) { if (o.isMesh && o.visible) out.push(o); });
+        return out;
+    }
+    // Where a solid part is on the stage, in pixels: a sphere as its circle,
+    // anything else as the box round its corners. Null when it is not wholly
+    // in front of the camera.
+    var corner = new T.Vector3();
+    function screenRect(target, W, H) {
+        var r = { l: Infinity, r: -Infinity, t: Infinity, b: -Infinity }, ok = true;
+        function put(v) {
+            v.project(camera);
+            if (v.z > 1 || v.z < -1) { ok = false; return; }
+            var x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H;
+            r.l = Math.min(r.l, x); r.r = Math.max(r.r, x); r.t = Math.min(r.t, y); r.b = Math.max(r.b, y);
+        }
+        target.updateWorldMatrix(true, true);
+        if (target.isMesh && target.geometry && target.geometry.type === 'SphereGeometry') {
+            var g = target.geometry;
+            if (!g.boundingSphere) g.computeBoundingSphere();
+            var c = g.boundingSphere.center.clone().applyMatrix4(target.matrixWorld);
+            var s = new T.Vector3(); target.getWorldScale(s);
+            var rad = g.boundingSphere.radius * Math.max(s.x, s.y, s.z);
+            var depth = -c.clone().applyMatrix4(camera.matrixWorldInverse).z;
+            if (depth <= 1e-6) return null;
+            var px = rad * H / (2 * Math.tan(T.MathUtils.degToRad(camera.fov) / 2) * depth);
+            put(c);
+            if (!ok) return null;
+            return { l: r.l - px, r: r.r + px, t: r.t - px, b: r.b + px };
+        }
+        target.traverse(function (m) {
+            if (!m.isMesh || !m.geometry || !visibleUp(m)) return;
+            if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+            var bb = m.geometry.boundingBox;
+            for (var i = 0; i < 8; i++) {
+                corner.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyMatrix4(m.matrixWorld);
+                put(corner);
+            }
+        });
+        return ok && isFinite(r.l) ? r : null;
+    }
+    // How far into its own part a label's point lies (a sphere's centre is a
+    // radius in): a hit closer than that is the part itself or what it holds.
+    function depthIn(target) {
+        if (!target || !target.isObject3D) return 0;
+        var sph = new T.Box3().setFromObject(target).getBoundingSphere(new T.Sphere());
+        return isFinite(sph.radius) ? sph.radius : 0;
+    }
+    function layoutLabels() {
+        var W = stageEl.clientWidth, H = stageEl.clientHeight;
+        var boxes = [];
+        // Which labels are behind something: every fourth frame while the
+        // clock runs, every frame else (a turned structure draws no frame after
+        // its last move, so that one must be right).
+        var occlude = frameNo % 4 === 0 || !(playing && frames.length);
+        var meshes = occlude ? solids() : null;
+        var mid = fit.center.clone().project(camera);
+        var midX = (mid.x + 1) / 2 * W;
+        var items = [];
+        labels.forEach(function (l) {
+            var p = anchorOf(l);
+            var q = p.clone().project(camera);
+            var x = (q.x + 1) / 2 * W, y = (1 - q.y) / 2 * H;
+            var off = q.z > 1 || q.z < -1 || !l.shown || l.fade <= 0.01 || !isFinite(x) || !isFinite(y)
+                || x < -4 || x > W + 4 || y < -4 || y > H + 4 || (l.target && l.target.isObject3D && !visibleUp(l.target));
+            l.el.style.display = off ? 'none' : '';
+            if (off) return;
+            if (!l.w) { l.w = l.el.offsetWidth; l.h = l.el.offsetHeight; }
+            if (occlude) {
+                var dir = p.clone().sub(camera.position);
+                var dist = dir.length();
+                raycaster.set(camera.position, dir.normalize());
+                raycaster.far = dist;
+                var own = l.target && l.target.isObject3D ? l.target : null;
+                var inside = l.beside ? depthIn(own) : 0;
+                var hits = raycaster.intersectObjects(meshes, false).filter(function (h) { return !own || (h.object !== own && !isInside(h.object, own)); });
+                l.behind = hits.length > 0 && hits[0].distance < dist - inside - fit.r * 0.02;
+            }
+            var rect = l.beside ? screenRect(l.target, W, H) : null;
+            items.push({ l: l, x: x, y: y, rect: rect && rect.r - rect.l < W * 0.4 ? rect : null });
+        });
+        // Each label goes where its words cover the least: of the other named
+        // parts, far more of the words, dots and lines already placed and of
+        // the stage's own hint, and stay on the stage. Beside a part: first
+        // the side away from the scene's middle, then the other side, then
+        // above, then below. On a point: the words start at it, end at it, or
+        // stand just above or below it. Where those are taken (a crowd of
+        // points on a phone) the words stand a little way off with a line
+        // back, the line's length costing like covering a part, and never
+        // crossing other words or lines: piled under the scene, moved words
+        // read as a list and their lines as parts of the drawing.
+        var gap = 7;
+        if (!hintBoxes) {
+            hintBoxes = [];
+            ['s3-turn', 's3-playmotion'].forEach(function (id) {
+                var e = document.getElementById(id);
+                if (e && e.offsetWidth) hintBoxes.push({ l: e.offsetLeft - 4, t: e.offsetTop - 4, r: e.offsetLeft + e.offsetWidth + 4, b: e.offsetTop + e.offsetHeight + 4 });
+            });
+        }
+        function overlap(bx, by, w, h, l, r, t, b) {
+            var ix = Math.min(bx + w, r) - Math.max(bx, l), iy = Math.min(by + h, b) - Math.max(by, t);
+            return ix > 0 && iy > 0 ? ix * iy : 0;
+        }
+        function covered(bx, by, w, h, self) {
+            // Off the stage is never a place for words.
+            if (bx < 2 || bx + w > W - 2 || by < 2 || by + h > H - 2) return Infinity;
+            var a = 0;
+            items.forEach(function (o) {
+                if (o === self) return;
+                if (o.rect) a += overlap(bx, by, w, h, o.rect.l, o.rect.r, o.rect.t, o.rect.b) * 1.5;
+                // A point's dot sits where it is whatever its words do.
+                else a += overlap(bx, by, w, h, o.x - 6, o.x + 6, o.y - 6, o.y + 6) * 30;
+            });
+            boxes.forEach(function (o) {
+                a += overlap(bx, by, w, h, o.x, o.x + o.l.w, o.y, o.y + o.l.h) * 4;
+                a += overlap(bx, by, w, h, o.ax - 6, o.ax + 6, o.ay - 6, o.ay + 6) * 30;
+            });
+            hintBoxes.forEach(function (o) { a += overlap(bx, by, w, h, o.l, o.r, o.t, o.b) * 4; });
+            return a;
+        }
+        // The line from a point to the nearest edge of its words, or null when
+        // the words sit on it.
+        function leadOf(bx, by, w, h, ax, ay) {
+            var ex = Math.max(bx, Math.min(bx + w, ax)), ey = Math.max(by, Math.min(by + h, ay));
+            return Math.hypot(ex - ax, ey - ay) > 4 ? [ax, ay, ex, ey] : null;
+        }
+        function through(s, l, t, r, b) {
+            for (var k = 1; k < 8; k++) {
+                var px = s[0] + (s[2] - s[0]) * k / 8, py = s[1] + (s[3] - s[1]) * k / 8;
+                if (px > l && px < r && py > t && py < b) return true;
+            }
+            return false;
+        }
+        function cross(a, b) {
+            function side(x1, y1, x2, y2, x, y) { return (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1); }
+            return side(a[0], a[1], a[2], a[3], b[0], b[1]) * side(a[0], a[1], a[2], a[3], b[2], b[3]) < 0
+                && side(b[0], b[1], b[2], b[3], a[0], a[1]) * side(b[0], b[1], b[2], b[3], a[2], a[3]) < 0;
+        }
+        function scoreOf(c, w, h, it) {
+            var s = covered(c.bx, c.by, w, h, it);
+            if (s === Infinity) return s;
+            c.seg = leadOf(c.bx, c.by, w, h, c.ax, c.ay);
+            if (c.seg) s += 40 + Math.hypot(c.seg[2] - c.seg[0], c.seg[3] - c.seg[1]) * 12;
+            boxes.forEach(function (o) {
+                if (c.seg && through(c.seg, o.x - 2, o.y - 2, o.x + o.l.w + 2, o.y + o.l.h + 2)) s += 1500;
+                if (o.seg && through(o.seg, c.bx - 2, c.by - 2, c.bx + w + 2, c.by + h + 2)) s += 1500;
+                if (c.seg && o.seg && cross(c.seg, o.seg)) s += 1500;
+            });
+            return s;
+        }
+        var RING = [[1, 0], [-1, 0], [0, -1], [0, 1], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7], [-0.7, 0.7]];
+        items.forEach(function (it, n) {
+            var l = it.l, w = l.w, h = l.h, rect = it.rect, best = null, tries;
+            if (rect) {
+                var yIn = Math.max(rect.t + Math.min(6, (rect.b - rect.t) / 2), Math.min(rect.b - Math.min(6, (rect.b - rect.t) / 2), it.y));
+                var xIn = Math.max(rect.l, Math.min(rect.r, it.x));
+                // The dot stands just clear of the edge: on it, its ring would
+                // bite a notch out of the part.
+                var right = { key: 'r', ax: rect.r + gap, ay: yIn, left: false }, leftSide = { key: 'l', ax: rect.l - gap, ay: yIn, left: true };
+                tries = (it.x >= midX ? [right, leftSide] : [leftSide, right]).concat([
+                    { key: 'u', ax: xIn, ay: rect.t - 4 - h / 2, left: false },
+                    { key: 'd', ax: xIn, ay: rect.b + 4 + h / 2, left: false },
+                ]);
+                tries.forEach(function (c) { c.bx = c.left ? c.ax - w + 5 : c.ax - 5; c.by = c.ay - h / 2; });
+                [16, 32].forEach(function (r) {
+                    tries.slice(0, 4).forEach(function (c) {
+                        var dx = c.key === 'r' ? r : c.key === 'l' ? -r : 0, dy = c.key === 'u' ? -r : c.key === 'd' ? r : 0;
+                        tries.push({ key: c.key + r, ax: c.ax, ay: c.ay, left: c.left, bx: c.bx + dx, by: c.by + dy });
+                    });
+                });
+            } else {
+                var lf = it.x > W * 0.62;
+                var start = { key: 's', left: false, bx: it.x - 5 }, end = { key: 'e', left: true, bx: it.x - w + 5 };
+                tries = (lf ? [end, start] : [start, end]).concat([
+                    { key: 'u', left: false, bx: it.x - 12, by: it.y - 8 - h },
+                    { key: 'd', left: false, bx: it.x - 12, by: it.y + 8 },
+                ]);
+                [16, 30, 46].forEach(function (r) {
+                    RING.forEach(function (d, k) {
+                        var px = it.x + d[0] * r, py = it.y + d[1] * r;
+                        tries.push({
+                            key: 'o' + k + '-' + r, left: d[0] < -0.3,
+                            bx: d[0] > 0.3 ? px : d[0] < -0.3 ? px - w : px - w / 2,
+                            by: d[1] > 0.3 ? py : d[1] < -0.3 ? py - h : py - h / 2,
+                        });
+                    });
+                });
+                tries.forEach(function (c) { c.ax = it.x; c.ay = it.y; if (c.by == null) c.by = it.y - h / 2; });
+            }
+            var kept = null;
+            tries.forEach(function (c, k) {
+                c.score = scoreOf(c, w, h, it) + k;
+                if (c.score < Infinity && (!best || c.score < best.score)) best = c;
+                if (c.key === l.place && c.score < Infinity) kept = c;
+            });
+            // A label on a moving part keeps its side until another is
+            // clearly better: words hopping sides each frame read as a flicker.
+            if (kept && best && kept.score <= best.score + w * h * 0.3) best = kept;
+            l.place = best ? best.key : null;
+            if (!best) {
+                var lf2 = it.x > W * 0.62;
+                best = { ax: it.x, ay: it.y, left: lf2, bx: lf2 ? it.x - w + 5 : it.x - 5, by: it.y - h / 2 };
+            }
+            var bx = Math.max(2, Math.min(W - w - 2, best.bx));
+            boxes.push({ l: l, x: bx, y: best.by, ax: best.ax, ay: best.ay, left: best.left, n: n, seg: leadOf(bx, best.by, w, h, best.ax, best.ay) });
+        });
+        // Words that would cover each other move apart (the lower one down,
+        // or up where down would leave the stage), and words on another
+        // label's dot step off it the shorter way. (A dot is drawn
+        // over every word: words under it lose a letter.) Words go last, and
+        // every move stays on the stage: a move off a dot, or back onto the
+        // stage at its foot, once left two names one on the other.
+        function onStage(b) { b.y = Math.max(2, Math.min(H - b.l.h - 2, b.y)); }
+        function wordsApart() {
+            boxes.sort(function (a, b) { return a.y - b.y; });
+            for (var i = 1; i < boxes.length; i++) for (var j = 0; j < i; j++) {
+                var a = boxes[j], b = boxes[i];
+                if (a.x < b.x + b.l.w && b.x < a.x + a.l.w && a.y < b.y + b.l.h && b.y < a.y + a.l.h) {
+                    b.y = a.y + a.l.h + 2 + b.l.h <= H - 2 ? a.y + a.l.h + 2 : a.y - b.l.h - 2;
+                    onStage(b);
+                }
+            }
+        }
+        for (var pass = 0; pass < 3; pass++) {
+            wordsApart();
+            boxes.forEach(function (b) {
+                boxes.forEach(function (d) {
+                    if (d === b || d.ax < b.x - 6 || d.ax > b.x + b.l.w + 6 || d.ay < b.y - 6 || d.ay > b.y + b.l.h + 6) return;
+                    // The shorter way off the dot: always down slid one name
+                    // past dot after dot until it sat under another part.
+                    var down = d.ay + 7, up = d.ay - 7 - b.l.h;
+                    var canDown = down + b.l.h <= H - 2, canUp = up >= 2;
+                    b.y = canDown && (!canUp || down - b.y <= b.y - up) ? down : canUp ? up : down;
+                    onStage(b);
+                });
+            });
+        }
+        wordsApart();
+        boxes.forEach(function (b) {
+            var y = Math.max(2, Math.min(H - b.l.h - 2, b.y));
+            b.l.el.style.transform = 'translate(' + Math.round(b.x) + 'px,' + Math.round(y) + 'px)';
+            b.l.el.classList.toggle('s3-left', b.left);
+            b.l.el.style.opacity = String((b.l.behind ? 0.45 : 1) * Math.max(0, Math.min(1, b.l.fade)));
+            // The dot stays on the point it names even when the words had to move.
+            b.l.dot.style.transform = 'translate(' + Math.round(b.ax - b.x - (b.left ? b.l.w - 5 : 5)) + 'px,' + Math.round(b.ay - y - b.l.h / 2) + 'px)';
+            // Words moved off their dot get a line to it, from the dot to the
+            // nearest edge of the words.
+            var cx = b.ax - b.x, cy = b.ay - y;
+            var ex = Math.max(0, Math.min(b.l.w, cx)), ey = Math.max(0, Math.min(b.l.h, cy));
+            var len = Math.hypot(ex - cx, ey - cy);
+            if (len > 4) {
+                b.l.lead.style.display = 'block';
+                b.l.lead.style.width = Math.round(len) + 'px';
+                b.l.lead.style.transform = 'translate(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px) rotate(' + Math.atan2(ey - cy, ex - cx).toFixed(3) + 'rad)';
+            } else b.l.lead.style.display = 'none';
+        });
+    }
+    function visibleUp(o) { for (var x = o; x; x = x.parent) if (!x.visible) return false; return true; }
+    function draw() {
+        renderer.render(scene, camera);
+        layoutLabels();
+        frameNo++;
+        dirty = false;
+    }
+    // The stage's height follows its width: taller than wide on a phone is
+    // too tall to scroll past, so a narrow stage is nearly square and a wide
+    // one a landscape picture, both within what a card holds.
+    function size() {
+        var w = Math.max(1, stageEl.clientWidth);
+        var h = CFG.thumb ? Math.max(80, Math.round(CFG.thumb) - 8)
+            : Math.round(w < 560 ? Math.max(240, Math.min(380, w * 0.85)) : Math.max(260, Math.min(460, w * 0.6)));
+        if (stageEl.style.height !== h + 'px') stageEl.style.height = h + 'px';
+        if (canvas.width === Math.round(w * renderer.getPixelRatio()) && canvas.height === Math.round(h * renderer.getPixelRatio())) return;
+        renderer.setSize(w, h, false);
+        canvas.style.width = w + 'px';
+        canvas.style.height = h + 'px';
+        camera.aspect = w / h;
+        if (current >= 0 && viewList[current]) { var to = poseOf(viewList[current]); cam.dist = to.dist; }
+        place();
+        dirty = true;
+    }
+    var awake = false;
+    function wake() { if (!awake) { awake = true; requestAnimationFrame(tick); } }
+    function tick(now) {
+        awake = false;
+        // Only a clock that drives something draws every frame: a structure
+        // to turn draws when it is turned, resized or tweened, and is idle else.
+        if (playing && frames.length) {
+            if (lastReal) t += Math.min(0.1, (now - lastReal) / 1000);
+            lastReal = now;
+            try { at(t); } catch (e) { window.__s3fail(e && e.message ? e.message : e); return; }
+            dirty = true;
+        } else lastReal = 0;
+        if (tween) {
+            var k = api.ease((performance.now() - tween.t0) / tween.ms);
+            cam.yaw = api.lerp(tween.from.yaw, tween.to.yaw, k);
+            cam.pitch = api.lerp(tween.from.pitch, tween.to.pitch, k);
+            cam.dist = api.lerp(tween.from.dist, tween.to.dist, k);
+            cam.target.copy(tween.from.target).lerp(tween.to.target, k);
+            place();
+            if (k >= 1) tween = null;
+        }
+        if (dirty) draw();
+        if ((playing && frames.length) || tween) wake();
+    }
+
+    /* ── the reader's controls: one button per viewpoint ── */
+    function buildViews() {
+        viewsEl.innerHTML = '';
+        if (viewList.length < 2 || CFG.thumb) { viewsEl.hidden = true; return; }
+        viewsEl.hidden = false;
+        viewsEl.setAttribute('aria-label', WORDS.views || 'Viewpoints');
+        viewList.forEach(function (v, i) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = v.name;
+            b.addEventListener('click', function () { goTo(i); turned(); active(); });
+            viewsEl.appendChild(b);
+        });
+        markView();
+    }
+
+    /* ── checks the hidden probe makes, so a broken drawing goes back to be fixed ── */
+    function sample(time) {
+        at(time);
+        scene.updateMatrixWorld(true);
+        var out = [];
+        made.forEach(function (o) {
+            o.traverse(function (x) {
+                if (!(x.isMesh || x.isLine)) return;
+                var p = new T.Vector3(), q = new T.Quaternion(), s = new T.Vector3();
+                x.matrixWorld.decompose(p, q, s);
+                var ms = Array.isArray(x.material) ? x.material : [x.material];
+                out.push({ p: p, q: q, s: s, v: visibleUp(x), o: ms.reduce(function (a, m) { return a + (m ? m.opacity : 1); }, 0),
+                    c: ms.reduce(function (a, m) { return a + (m && m.color ? m.color.r + m.color.g + m.color.b : 0); }, 0) });
+            });
+        });
+        return out;
+    }
+    function bounds(times) {
+        var box = new T.Box3(), any = false;
+        times.forEach(function (time) {
+            if (frames.length) at(time);
+            scene.updateMatrixWorld(true);
+            made.forEach(function (o) {
+                o.traverse(function (x) {
+                    if (!(x.isMesh || x.isLine) || !visibleUp(x)) return;
+                    var b = new T.Box3().setFromObject(x);
+                    if (!b.isEmpty() && isFinite(b.min.x) && isFinite(b.max.y)) { box.union(b); any = true; }
+                });
+            });
+        });
+        return any ? box : null;
+    }
+    function checks(times) {
+        var meshes = 0;
+        scene.traverse(function (o) { if (o.isMesh) meshes++; });
+        if (!meshes) report('the scene draws no solid shapes: use sphere(), box(), cylinder(), rod(), tube() and the rest to build what the brief shows.');
+        var first = sample(times[0]);
+        function finite(s) { return isFinite(s.p.x) && isFinite(s.p.y) && isFinite(s.p.z) && isFinite(s.s.x) && isFinite(s.s.y) && isFinite(s.s.z); }
+        if (!first.every(finite)) {
+            report('a shape has a position that is not a number (NaN) at the start: check divisions and variables used before they are set.');
+        }
+        if (frames.length) {
+            var moved = 0, span = Math.max(fit.r, 1e-6), words0 = wordChanges;
+            for (var i = 1; i < times.length; i++) {
+                var next = sample(times[i]);
+                for (var j = 0; j < Math.min(first.length, next.length); j++) {
+                    var a = first[j], b = next[j];
+                    if (!finite(b)) { report('a shape\'s position stops being a number (NaN) at ' + times[i].toFixed(1) + ' s.'); continue; }
+                    if (!finite(a)) continue;
+                    var shift = a.p.distanceTo(b.p) / span;
+                    var turn = 1 - Math.abs(a.q.dot(b.q));
+                    var grow = Math.abs(a.s.x - b.s.x) + Math.abs(a.s.y - b.s.y) + Math.abs(a.s.z - b.s.z);
+                    var shown = a.v !== b.v || Math.abs(a.o - b.o) > 0.2 || Math.abs(a.c - b.c) > 0.15;
+                    moved = Math.max(moved, shift, turn * 4, grow, shown ? 1 : 0);
+                }
+            }
+            // The same moment twice is the same picture: a scene that adds to
+            // its positions each frame (x += v, rotateY(dt)) is elsewhere the
+            // second time, and every sampled frame and fit is wrong.
+            var again = sample(times[0]);
+            for (var g = 0; g < Math.min(first.length, again.length); g++) {
+                if (!finite(first[g]) || !finite(again[g])) continue;
+                if (first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6) {
+                    report('the scene is somewhere else each time the same moment is drawn: inside onFrame set every position and angle from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
+                    break;
+                }
+            }
+            if (moved < 0.04 && wordChanges === words0) report('onFrame() is set but nothing visibly changes: over the loop no shape moves more than a few hundredths of the scene. Make the motion the brief describes big enough to see, set from t.');
+        }
+    }
+    function blank() {
+        var gl = renderer.getContext();
+        draw();
+        var w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+        var px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        var lit = 0, n = 0;
+        for (var p = 3; p < px.length; p += 64) { n++; if (px[p] > 8) lit++; }
+        if (lit < n * 0.003) report('the scene draws nothing visible from its first view: build the shapes around the origin and give them sizes of about 0.2 to 5 units.');
+    }
+    // The held picture: the sampled moment with the most of the scene showing
+    // (a scene that builds itself up is held built, not empty), earliest on a tie.
+    function poster(times) {
+        if (!frames.length) return 0;
+        var best = times[0], most = -1;
+        times.forEach(function (time) {
+            at(time);
+            var n = 0;
+            scene.traverse(function (o) {
+                if (!(o.isMesh || o.isLine) || !visibleUp(o)) return;
+                var m = Array.isArray(o.material) ? o.material[0] : o.material;
+                n += m ? Math.min(1, m.opacity) : 1;
+            });
+            labels.forEach(function (l) { if (l.shown && l.fade > 0.5) n += 0.5; });
+            if (n > most + 1e-6) { most = n; best = time; }
+        });
+        return best;
+    }
+
+    /* ── start, after the drawing's own code has run ── */
+    window.__s3start = function () {
+        try {
+            size();
+            var times = loopLen
+                ? [0, loopLen * 0.2, loopLen * 0.4, loopLen * 0.6, loopLen * 0.8]
+                : frames.length ? [0, 1.5, 3, 4.5, 6, 8] : [0];
+            var box = bounds(times);
+            if (box) {
+                var sph = box.getBoundingSphere(new T.Sphere());
+                fit.center.copy(sph.center);
+                fit.r = Math.max(sph.radius, 1e-3);
+                fit.box = box;
+            }
+            labels.forEach(function (l) { if (l.beside) fit.room = Math.max(fit.room, l.el.offsetWidth + 8); });
+            if (!viewList.length) viewList = [{ name: WORDS.overview || 'Overview', from: [1, 0.6, 1], look: null, zoom: 1 }];
+            if (CFG.validate) checks(times);
+            // Held, it shows its fullest moment; played, it starts at its
+            // start, so a scene that builds itself up is seen building.
+            // (The hidden probe judges the fullest moment: a build-up is empty at 0.)
+            t = playing && !CFG.validate ? 0 : poster(times);
+            fromStart = !playing;
+            at(t);
+            buildViews();
+            goTo(0, true);
+            if (CFG.validate) blank();
+            if (CFG.validate && problems.length) { window.__s3fail(problems.join(' ')); return; }
+            if (!labels.length) labelsEl.hidden = true;
+            // A thumbnail (the settings gallery) is a picture of a scene: no
+            // words round it, no buttons, nothing to turn.
+            if (CFG.thumb) viewsEl.hidden = true;
+            if (!CFG.validate && !CFG.thumb) {
+                hint = document.createElement('div');
+                hint.id = 's3-turn';
+                hint.textContent = window.matchMedia && window.matchMedia('(hover: none)').matches ? WORDS.turnTouch : WORDS.turnMouse;
+                stageEl.appendChild(hint);
+                // Reduced motion, where no host Play holds the scene: it waits
+                // on its picture with a Play of its own.
+                if (!playing && !CFG.heldForHost && frames.length) {
+                    var pm = document.createElement('button');
+                    pm.type = 'button';
+                    pm.id = 's3-playmotion';
+                    pm.textContent = WORDS.play || 'Play';
+                    pm.addEventListener('click', function () { pm.remove(); hintBoxes = null; window.__s3play(); active(); });
+                    stageEl.appendChild(pm);
+                }
+            }
+            started = true;
+            draw();
+            if (playing && frames.length) wake();
+            new ResizeObserver(function () { size(); hintBoxes = null; wake(); }).observe(stageEl);
+            window.__s3ready({ views: viewList.map(function (v) { return v.name; }), moves: frames.length > 0, labels: labels.length });
+        } catch (e) {
+            window.__s3fail(e && e.message ? e.message : e);
+        }
+    };
+    var fromStart = false;
+    window.__s3play = function () {
+        if (playing) return;
+        if (fromStart) { fromStart = false; t = 0; }
+        playing = true; lastReal = 0; wake();
+    };
+    window.__s3hold = function () { playing = false; };
+    window.__s3moves = function () { return frames.length > 0; };
+    for (var name in api) window[name] = api[name];
+})();
+`;

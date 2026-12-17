@@ -1,0 +1,603 @@
+#!/usr/bin/env node
+/**
+ * tools/scene3d-gates.mjs — a lesson's 3D model (```scene3d) draws, can be
+ * turned, names its parts, and is sent back when it is broken.
+ *
+ *   node tools/scene3d-gates.mjs                  the checks below
+ *   node tools/scene3d-gates.mjs --shots <dir>    also writes each drawn scene as a PNG there
+ *   node tools/scene3d-gates.mjs --browser <p>    a Chromium-based browser (default: Edge or Chrome)
+ *
+ * WHY. A scene is model-written three.js run in the sandboxed frame against a
+ * toolkit (src/components/visuals/scene3dKit.ts). Most ways a scene goes wrong
+ * render without an error: no shapes, a NaN position, a camera that sees
+ * nothing, a clock that moves nothing. The frame's hidden probe catches those
+ * and sends the drawing to the repair loop; this holds the probe to it, and
+ * holds the drawn scene to what a reader needs: it shows, its labels can be
+ * read, its view buttons and arrow keys turn it, a moving scene waits under
+ * Play and a still one does not, and on a phone one finger swiping up still
+ * scrolls the page.
+ *
+ * Two halves:
+ *  1. Text alone (no browser): the client's and the server's `isSceneCode`
+ *     agree, `viewCount`, `sceneProblems`, `sceneTwin`, and three.js as one
+ *     classic script that cannot end its <script> element early.
+ *  2. The real renderer (renderScene3d.ts) in a real browser, its frame
+ *     served with the app's own sandbox shell and policy. The browser runs
+ *     with the software WebGL renderer allowed, as a CI runner has no
+ *     graphics card. Without Edge or Chrome the half is SKIPPED locally and
+ *     fails in CI.
+ */
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const value = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
+const SHOTS = value('--shots') ? resolve(value('--shots')) : null;
+const require = createRequire(join(ROOT, 'package.json'));
+const esbuild = require('esbuild');
+const mod = (p) => import(pathToFileURL(join(ROOT, p)).href);
+const { findBrowser, openBrowser, removeScratch } = await mod('tools/docs-shots.mjs');
+const { buildThreeClassic } = await mod('tools/lib/threeClassic.mjs');
+const server = await mod('server/scene3dCheck.js');
+const { SANDBOX_FRAME_PATH, SANDBOX_FRAME_CSP, SANDBOX_FRAME_HTML } = await mod('server/sandboxFrame.js');
+
+let pass = 0, fail = 0;
+const check = (name, ok, detail = '') => {
+    if (ok) { pass++; console.log(`  ok    ${name}`); }
+    else { fail++; console.log(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
+};
+const section = (name) => console.log(`\n${name}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const scratch = mkdtempSync(join(tmpdir(), 'scene3d-gates-'));
+const posix = (p) => p.replace(/\\/g, '/');
+
+// ---- the scenes ----
+// A structure to look at: no clock, two views, three named parts.
+const WATER = `title('A water molecule');
+const half = deg(104.5 / 2);
+const O = sphere({r: 0.62, color: 'red'});
+const H1 = sphere({r: 0.38, at: [1.5 * Math.sin(half), -1.5 * Math.cos(half), 0], color: 'blue'});
+const H2 = sphere({r: 0.38, at: [-1.5 * Math.sin(half), -1.5 * Math.cos(half), 0], color: 'blue'});
+rod(O, H1, {r: 0.09, color: 'grey'});
+rod(O, H2, {r: 0.09, color: 'grey'});
+label(O, 'Oxygen');
+label(H1, 'Hydrogen');
+label(H2, 'Hydrogen');
+caption('The two bonds meet at 104.5°, so the molecule is bent.');
+views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// Something that moves: a planet on its orbit, a caption per half.
+const ORBIT = `title('A year around the Sun');
+const sun = sphere({r: 0.8, color: 'yellow'});
+ring({r: 3, color: 'grey', dashed: true});
+const earth = sphere({r: 0.32, color: 'blue'});
+label(sun, 'Sun');
+label(earth, 'Earth');
+loop(12);
+onFrame((t) => {
+    const a = t / 12 * 2 * Math.PI;
+    earth.position.set(3 * Math.cos(a), 0, -3 * Math.sin(a));
+    caption(t < 6 ? 'The first half of the year.' : 'The second half of the year.');
+});
+views({'Above': [0, 1, 0.01], 'Side': [1, 0.3, 1]});`;
+// Wide and crowded: a light source far to one side and six names, the shape
+// of a phases-of-the-Moon lesson. On a phone card its words cannot all stand
+// beside their parts.
+const WIDE = `title('Sunlight on the Moon');
+const sun = sphere({r: 0.8, at: [-7, 0, 0], color: 'yellow'});
+label(sun, 'Sun');
+for (let i = -2; i <= 2; i++) arrow([-6, 0, i * 1.4], [-4.2, 0, i * 1.4], {color: 'yellow'});
+label([-5.1, 0, 3.3], 'Sunlight');
+const earth = sphere({r: 0.5, color: 'blue'});
+label(earth, 'Earth');
+ring({r: 3, color: 'grey', dashed: true});
+label([0, 0, -3.4], "Moon's orbit");
+const moon = sphere({r: 0.35, at: [-3, 0, 0], color: 'grey'});
+label(moon, 'Moon');
+label([1.5, 0, 0.4], 'Observer');
+caption('The Sun lights half of the Moon at every point of its orbit.');
+views({'Above': [0, 1, 0.01], 'Tilted': [0.3, 0.6, 1]});`;
+// Four names on points a few pixels apart: their words cannot all start at
+// their points, so some stand round them (left, above, below) and some move.
+const CROWD = `title('Four close points');
+box({size: [6, 0.2, 3], color: 'grey'});
+for (let i = 0; i < 4; i++) label([i * 0.25, 0.2, 0], ['First', 'Second', 'Third', 'Fourth'][i] + ' point');
+views({'Above': [0, 1, 0.01], 'Side': [0, 0.5, 1]});`;
+const BROKEN = {
+    'no shapes': [`title('Nothing'); label([0, 0, 0], 'here'); views({'A': [0, 0, 1], 'B': [0, 1, 0.01]});`, /no solid shapes/],
+    'a NaN position': [`title('NaN'); const s = sphere({r: 1}); let k; s.position.x = k * 2; label(s, 'Ball');`, /not a number \(NaN\)/],
+    'a blank first view': [`title('Hidden'); const s = sphere({r: 1}); fade(s, 0); label(s, 'Ball');`, /draws nothing visible/],
+    'a clock that moves nothing': [`title('Still'); const s = sphere({r: 1}); label(s, 'Ball'); onFrame((t) => { s.position.x = 0.0005 * Math.sin(t); });`, /nothing visibly changes/],
+    'a NaN height later on': [`title('Late NaN'); const s = sphere({r: 1}); label(s, 'Ball'); loop(10); onFrame((t) => { s.position.x = Math.sin(t); s.position.y = Math.sqrt(3 - t); });`, /stops being a number \(NaN\)/],
+    'a turn added each frame': [`title('Spin'); const s = box({size: [2, 1, 1]}); label(s, 'Bar'); onFrame((t) => { s.rotateY(0.3); s.position.x = Math.sin(t); });`, /somewhere else each time/],
+    'a syntax error': [`title('Typo'); const s = sphere({r: 1};`, /^JavaScript /],
+    'a throw on the clock': [`title('Throws'); const s = sphere({r: 1}); label(s, 'Ball'); onFrame((t) => { if (t > 1) notDefinedAnywhere(); s.position.x = Math.sin(t); });`, /notDefinedAnywhere/],
+    'a navigation': [`title('Away'); sphere({r: 1}); window.location.href = 'https://example.com';`, /navigation/],
+};
+
+try {
+    // ---- 1. text alone ----
+    section('what a fence holds, read without running it');
+    const specOut = join(scratch, 'scene3dSpec.mjs');
+    await esbuild.build({ entryPoints: [join(ROOT, 'src/components/visuals/scene3dSpec.ts')], bundle: true, format: 'esm', platform: 'node', outfile: specOut, logLevel: 'silent' });
+    const client = await import(pathToFileURL(specOut).href);
+    const texts = [
+        ['a drawn scene', WATER, true],
+        ['a moving drawn scene', ORBIT, true],
+        ['a brief in plain words, naming shapes as prose does', 'Show a blue sphere (the Earth) with its axis tilted 23.4°, a ring (its orbit) and a yellow sphere (the Sun).\nViews: above, side.', false],
+        ['one toolkit call is not yet a scene', 'const s = sphere({r: 1});', false],
+        ['two calls written as prose, no statement', 'Use sphere( and label( for the parts', false],
+        ['two calls as code', 'const s = sphere({r: 1});\nlabel(s, "Ball");', true],
+    ];
+    for (const [name, text, want] of texts) {
+        const c = client.isSceneCode(text), s = server.isSceneCode(text);
+        check(`${name}: client ${c}, server ${s}, both ${want}`, c === want && s === want);
+    }
+    const views = [
+        [`views({'Above': [0, 1, 0.01], 'Side': {from: [1, 0, 0], look: [0, 0, 0], zoom: 2}, "Along: the axis": [0, 0, 1]})`, 3],
+        [`views({Front: [0, 0, 1]})`, 1],
+        [`title('no views')`, 0],
+        // Brackets, colons and escaped quotes inside a name are words, not code.
+        [`views({'Earth\\'s side': [1, 0, 0], 'Top :)': [0, 1, 0.01], "Front (close)": {from: [0, 0, 1], zoom: 2}})`, 3],
+        // A variable's keys cannot be read from the text: no count, and no fault.
+        [`const V = {'A': [0, 0, 1], 'B': [0, 1, 0.01]}; views(V);`, null],
+    ];
+    for (const [text, want] of views) check(`viewCount ${want}: ${text.slice(0, 48)}…`, server.viewCount(text) === want, `got ${server.viewCount(text)}`);
+    check('a good scene has no problems to send back', server.sceneProblems(WATER).length === 0 && server.sceneProblems(ORBIT).length === 0,
+        JSON.stringify([server.sceneProblems(WATER), server.sceneProblems(ORBIT)]));
+    const fine = [
+        ['views handed a variable', WATER.replace(/views\(.*\);/, `const V = {'Front': [0, 0, 1], 'Above': [0, 1, 0.01]};\nviews(V);`)],
+        ['a part placed once with +=', WATER.replace("label(O, 'Oxygen');", "H1.position.x += 0.1;\nlabel(O, 'Oxygen');")],
+    ];
+    for (const [name, text] of fine) check(`${name} is not sent back (${JSON.stringify(server.sceneProblems(text))})`, server.sceneProblems(text).length === 0);
+    const faults = [
+        ['nothing named', WATER.replace(/label\([^)]*\);\n/g, ''), /Nothing in the scene is named/],
+        ['no title', WATER.replace(/title\([^)]*\);\n/, ''), /no title\(\)/],
+        ['one viewpoint', WATER.replace(/views\(.*\);/, `views({'Front': [0, 0, 1]});`), /one viewpoint/],
+        ['a position added to each frame', ORBIT.replace('earth.position.set(3 * Math.cos(a), 0, -3 * Math.sin(a));', 'earth.position.x += 0.01;'), /\+= or -=/],
+        ['a camera of its own', WATER + '\nconst cam = new THREE.PerspectiveCamera(50, 1, 0.1, 100);', /own renderer, camera/],
+        ['a loop of its own', WATER + '\nrequestAnimationFrame(() => {});', /own renderer, camera, controls or animation loop/],
+    ];
+    for (const [name, text, re] of faults) {
+        const p = server.sceneProblems(text);
+        check(`${name} is sent back with what to fix (${p.length})`, p.length === 1 && re.test(p[0]), JSON.stringify(p));
+    }
+    const census = server.sceneCensus(WATER);
+    check(`the census counts shapes and labels (${JSON.stringify(census)})`, census.shapes === 5 && census.labels === 3);
+    const twin = client.sceneTwin(WATER);
+    check(`the text twin has the title, the named parts and the caption (${JSON.stringify(twin)})`,
+        twin.title === 'A water molecule' && twin.lines?.[0] === 'Oxygen, Hydrogen' && /104\.5°/.test(twin.lines?.[1] ?? ''));
+
+    section('three.js as one classic script');
+    const three = await buildThreeClassic();
+    check(`it is one script that names THREE (${Math.round(three.code.length / 1024)} KiB)`, /var THREE\s*=/.test(three.code.slice(0, 200)) && three.code.length > 300_000);
+    check('it cannot end its <script> element early', !/<\/script/i.test(three.code) && !three.code.includes('<!--'));
+
+    // ---- 2. the real renderer in a real browser ----
+    section('the real renderer in a browser');
+    let browserPath = null;
+    try { browserPath = findBrowser(value('--browser')); } catch (err) {
+        if (process.env.CI) check('a browser to run in', false, err.message);
+        else console.log(`  SKIPPED: ${err.message}`);
+    }
+    if (browserPath) await inBrowser(browserPath, three.code);
+} finally {
+    removeScratch(scratch);
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
+
+async function inBrowser(browserPath, threeCode) {
+    const site = join(scratch, 'site');
+    mkdirSync(site, { recursive: true });
+    const entry = join(scratch, 'entry.ts');
+    writeFileSync(entry, `
+        import render from ${JSON.stringify(posix(join(ROOT, 'src/components/visuals/renderScene3d.ts')))};
+        import { readVisualPalette } from ${JSON.stringify(posix(join(ROOT, 'src/components/visuals/palette.ts')))};
+        const w = window as any;
+        w.__render = async (code: string, o: { width: number; dark: boolean; still?: boolean; maxHeight?: number }) => {
+            if (w.__dispose) { w.__dispose(); w.__dispose = null; }
+            const host = document.getElementById('host')!;
+            host.replaceChildren();
+            host.style.width = o.width + 'px';
+            const palette = readVisualPalette(o.dark ? 'dark:' : 'light:');
+            document.body.style.background = palette.bg;
+            // As the app's own \`.dark { color-scheme: dark }\` (index.css): a frame
+            // whose document names another scheme gets an opaque backdrop.
+            document.documentElement.style.colorScheme = o.dark ? 'dark' : 'light';
+            w.__bg = palette.bg;
+            w.__held = null; w.__paused = null;
+            const ctx = { isDark: o.dark, palette, width: o.width, still: o.still, keep: new Map(),
+                ...(o.maxHeight ? { thumbnail: true, maxHeight: o.maxHeight } : {}),
+                onStill: (play: () => void) => { w.__held = play; }, onPaused: (play: () => void) => { w.__paused = play; } };
+            try { w.__dispose = await render(host, code, ctx as never); return 'ok'; }
+            catch (e) { return 'ERR ' + (e as Error).message; }
+        };
+        w.__ready = true;`);
+    // The renderer's own modules, but for a brief resolver (a scene here is
+    // always drawn code), the app's translations (the words pass through),
+    // and three.js, which Vite would serve as a virtual module.
+    const stubs = {
+        i18n: 'export default { t: (k) => k };',
+        resolveBrief: 'export const resolveVisualSpec = async (_kind, code) => code;',
+        three: `export default ${JSON.stringify(threeCode)};`,
+    };
+    await esbuild.build({
+        entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', outfile: join(site, 'page.js'),
+        nodePaths: [join(ROOT, 'node_modules')], logLevel: 'silent',
+        plugins: [{
+            name: 'stubs',
+            setup(b) {
+                b.onResolve({ filter: /^(?:\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
+                b.onResolve({ filter: /^\.\/resolveBrief$/ }, () => ({ path: 'resolveBrief', namespace: 'stub' }));
+                b.onResolve({ filter: /^virtual:three-classic$/ }, () => ({ path: 'three', namespace: 'stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js' }));
+            },
+        }],
+    });
+    // A lesson column: text above and below the scene, taller than the window.
+    const page = '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'
+        + '<style>body{margin:0;font-family:system-ui}.pad{height:520px}#host{margin:0 auto;max-width:100%}</style>'
+        + '<div class=pad></div><div id=host></div><div class=pad></div><div class=pad></div><script src="/page.js"></script>';
+    writeFileSync(join(site, 'index.html'), page);
+    const http = createServer((req, res) => {
+        const path = new URL(req.url, 'http://x').pathname;
+        if (path === SANDBOX_FRAME_PATH) {
+            res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': SANDBOX_FRAME_CSP, 'cache-control': 'no-cache' });
+            return res.end(SANDBOX_FRAME_HTML);
+        }
+        if (path === '/' || path === '/page.js') {
+            res.writeHead(200, { 'content-type': path === '/' ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8' });
+            return res.end(require('node:fs').readFileSync(join(site, path === '/' ? 'index.html' : 'page.js')));
+        }
+        res.writeHead(404); res.end();
+    });
+    await new Promise((r) => http.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${http.address().port}/`;
+
+    // The software WebGL renderer allowed: a CI runner has no graphics card.
+    // The scene's frame kept in the page's process: the browser gives a
+    // sandboxed frame a process of its own, and DevTools' phone emulation does
+    // not reach into one. Measured in Edge at 390px and scale 2: the frame
+    // laid itself out 179px wide in a 358px box (the scale applied twice), saw
+    // a hover-capable mouse, and took no emulated touch. A real phone's frame
+    // is the width of its box (checked below, so a browser that changes this
+    // fails here rather than measuring half a phone).
+    const browser = await openBrowser(browserPath, { width: 1280, height: 900, scale: 1, flags: ['--enable-unsafe-swiftshader', '--disable-features=IsolateSandboxedIframes'] });
+    const { send, evaluate } = browser;
+    try {
+        const open = async ({ width = 1280, height = 900, scale = 1, touch = false, reduce = false } = {}) => {
+            await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: touch });
+            await send('Emulation.setTouchEmulationEnabled', touch ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
+            await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' }] });
+            await send('Page.navigate', { url: 'about:blank' });
+            await send('Page.navigate', { url });
+            for (let i = 0; i < 100; i++) { await sleep(100); if (await evaluate('window.__ready === true').catch(() => false)) return; }
+            throw new Error('the page did not load');
+        };
+        const webgl = await (async () => { await open(); return evaluate(`!!document.createElement('canvas').getContext('webgl2')`); })();
+        check('the browser can draw WebGL 2 (software or not)', webgl === true);
+        if (!webgl) return;
+
+        // The visible scene's frame: a frame the browser runs in its own
+        // process is a target to attach to; one in the page's process is
+        // reached through a world of the gate's own in it. Either way only
+        // its DOM is read, never the drawing's variables.
+        const frame = async () => {
+            for (let i = 0; i < 60; i++) {
+                const { targetInfos } = await send('Target.getTargets');
+                const t = targetInfos.filter((x) => x.type === 'iframe' && x.url.endsWith(SANDBOX_FRAME_PATH)).pop();
+                let run = null;
+                if (t) {
+                    const { sessionId } = await send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+                    run = async (expression) => {
+                        const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+                        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+                        return r.result.value;
+                    };
+                } else {
+                    const { frameTree } = await send('Page.getFrameTree');
+                    const f = (frameTree.childFrames ?? []).map((c) => c.frame).filter((x) => x.url.endsWith(SANDBOX_FRAME_PATH)).pop();
+                    if (f) {
+                        const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id, worldName: 'scene3d-gates' });
+                        run = async (expression) => {
+                            const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, contextId: executionContextId });
+                            if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+                            return r.result.value;
+                        };
+                    }
+                }
+                // Drawn: the stage has its canvas and its height, and the labels have been placed.
+                if (run && await run(`!!document.querySelector('#s3-stage canvas') && !!document.getElementById('s3-stage').style.height`).catch(() => false)) {
+                    await sleep(400);
+                    return run;
+                }
+                await sleep(150);
+            }
+            throw new Error('the scene\'s frame never drew');
+        };
+        const draw = async (code, o) => {
+            const r = await evaluate(`window.__render(${JSON.stringify(code)}, ${JSON.stringify(o)})`);
+            return r;
+        };
+        // Where the frame and its stage are, in the document's coordinates (a screenshot's clip).
+        const boxes = async (run) => {
+            await evaluate(`document.querySelector('#host iframe').scrollIntoView({ block: 'center' })`);
+            await sleep(150);
+            const f = await evaluate(`(() => { const r = document.querySelector('#host iframe').getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, vx: r.left, vy: r.top }; })()`);
+            const s = await run(`(() => { const r = document.getElementById('s3-stage').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+            return { frame: f, stage: { x: f.x + s.x, y: f.y + s.y, w: s.w, h: s.h, vx: f.vx + s.x, vy: f.vy + s.y } };
+        };
+        const shot = async (b) => (await send('Page.captureScreenshot', { format: 'png', clip: { x: b.x, y: b.y, width: b.w, height: b.h, scale: 1 } })).data;
+        // Read in the page itself: how much of a picture is not the page's own
+        // colour, and how much of it differs from another picture.
+        const pixels = (a, b = null) => evaluate(`(async () => {
+            const read = async (data) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+                const c = new OffscreenCanvas(im.width, im.height), g = c.getContext('2d'); g.drawImage(im, 0, 0); return { d: g.getImageData(0, 0, im.width, im.height).data, w: im.width }; };
+            const bg = window.__bg.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16));
+            const RA = await read(${JSON.stringify(a)}), A = RA.d, B = ${b ? `(await read(${JSON.stringify(b)})).d` : 'null'};
+            let inked = 0, changed = 0, n = 0, minX = Infinity, maxX = -Infinity;
+            for (let i = 0; i < A.length; i += 4) {
+                n++;
+                if (Math.abs(A[i] - bg[0]) + Math.abs(A[i + 1] - bg[1]) + Math.abs(A[i + 2] - bg[2]) > 30) {
+                    inked++;
+                    const x = (i / 4) % RA.w;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                }
+                if (B && B.length === A.length && Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]) > 30) changed++;
+            }
+            // span: the share of the picture's width between its first and last drawn column.
+            return { inked: inked / n, changed: changed / n, span: maxX >= minX ? (maxX - minX + 1) / RA.w : 0 };
+        })()`);
+        const keep = (name, data) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(data, 'base64')); } };
+        const pct = (x) => `${(x * 100).toFixed(1)}%`;
+        // What the reader sees inside the frame: its words, its labels, its buttons.
+        const read = (run) => run(`(() => {
+            const lab = [...document.querySelectorAll('.s3-label')].filter((l) => l.style.display !== 'none');
+            const rects = lab.map((l) => l.querySelector('span').getBoundingClientRect());
+            let overlaps = 0;
+            for (let i = 0; i < rects.length; i++) for (let j = 0; j < i; j++) { const a = rects[i], b = rects[j];
+                if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlaps++; }
+            const st = document.getElementById('s3-stage').getBoundingClientRect();
+            return {
+                title: document.getElementById('s3-title').hidden ? null : document.getElementById('s3-title').textContent,
+                caption: document.getElementById('s3-caption').textContent,
+                labels: lab.map((l) => l.textContent), overlaps,
+                dimmed: lab.filter((l) => parseFloat(l.style.opacity || '1') < 0.9).map((l) => l.textContent),
+                inside: rects.every((r) => r.left >= st.left - 1 && r.right <= st.right + 1 && r.top >= st.top - 1 && r.bottom <= st.bottom + 1),
+                smallest: Math.min(...lab.map((l) => parseFloat(getComputedStyle(l.querySelector('span')).fontSize))),
+                labelInk: lab.length ? getComputedStyle(lab[0].querySelector('span')).color : null,
+                views: [...document.querySelectorAll('#s3-views button')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')),
+                viewHeight: document.querySelector('#s3-views button')?.getBoundingClientRect().height ?? 0,
+                play: !!document.getElementById('s3-playmotion'),
+                error: document.getElementById('s3-error')?.textContent ?? null,
+            };
+        })()`);
+        const frameState = () => evaluate(`(() => { const f = document.querySelector('#host iframe'); return f ? { h: f.getBoundingClientRect().height, inert: f.inert, held: !!window.__held } : null; })()`);
+
+        // ---- a still structure, on a desktop ----
+        for (const dark of [false, true]) {
+            const theme = dark ? 'dark' : 'light';
+            section(`a molecule to turn, 720px wide, ${theme}`);
+            await open();
+            const r = await draw(WATER, { width: 720, dark, still: true });
+            check(`it draws (${r})`, r === 'ok');
+            if (r !== 'ok') continue;
+            const run = await frame();
+            const fs = await frameState();
+            check(`its frame stands at its own height, within a card (${fs.h}px)`, fs.h >= 300 && fs.h <= 680);
+            check('a scene that does not move is there to turn at once: no Play holds it', !fs.held && !fs.inert);
+            const seen = await read(run);
+            check(`its title, caption and three labels show (${JSON.stringify({ t: seen.title, c: seen.caption, l: seen.labels })})`,
+                seen.title === 'A water molecule' && /104\.5°/.test(seen.caption) && seen.labels.length === 3);
+            check(`its labels sit inside the stage, apart, at 12px or more (${seen.overlaps} overlapping, smallest ${seen.smallest}px)`,
+                seen.inside && seen.overlaps === 0 && seen.smallest >= 12);
+            // From the front every atom is in plain sight: none of the labels is
+            // dimmed as hidden (a bond inside an atom is not something in front of it).
+            check(`no label of a part in plain sight is dimmed as hidden (${JSON.stringify(seen.dimmed)})`, seen.dimmed.length === 0);
+            check(`one button per view, the first chosen, a finger tall (${seen.views.join(', ')}; ${seen.viewHeight}px)`,
+                seen.views.join() === 'Front*,Above' && seen.viewHeight >= 36);
+            if (dark) {
+                const ink = (await read(run)).labelInk.match(/\d+/g).map(Number);
+                check(`a label's words are light on the dark page (${ink.slice(0, 3)})`, ink[0] + ink[1] + ink[2] > 600);
+            }
+            const b = await boxes(run);
+            const front = await shot(b.stage);
+            keep(`water-720-${theme}`, await shot(b.frame));
+            const p0 = await pixels(front);
+            check(`the stage shows the molecule (${pct(p0.inked)} of it drawn)`, p0.inked > 0.04);
+            // ...on the page's own paper: a frame painting its own backdrop (a
+            // white stage on a dark page) reads as almost all "drawn".
+            check(`...on the page's own colour, not a backdrop of the frame's (${pct(1 - p0.inked)} is paper)`, p0.inked < 0.5);
+            await run(`[...document.querySelectorAll('#s3-views button')][1].click()`);
+            await sleep(1100);
+            const above = await shot(b.stage);
+            const p1 = await pixels(front, above);
+            const after = await read(run);
+            check(`the Above button turns the camera to look down (${pct(p1.changed)} of the stage changed; ${after.views.join(', ')})`,
+                p1.changed > 0.01 && after.views.join() === 'Front,Above*');
+            keep(`water-720-${theme}-above`, await shot(b.frame));
+            if (!dark) {
+                // From the keyboard as a reader gets there: Tab from the page
+                // lands on the stage, the frame's first stop.
+                const key = async (k, code, vk) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk }); };
+                await evaluate(`document.activeElement && document.activeElement.blur && document.activeElement.blur()`);
+                await key('Tab', 'Tab', 9);
+                await sleep(150);
+                const focused = await run(`document.activeElement && document.activeElement.id`);
+                for (let i = 0; i < 3; i++) await key('ArrowLeft', 'ArrowLeft', 37);
+                await sleep(300);
+                const turned = await pixels(above, await shot(b.stage));
+                const free = await read(run);
+                check(`Tab reaches the stage, the arrow keys turn it, and no view button stays chosen (${focused}; ${pct(turned.changed)} changed; ${free.views.join(', ')})`,
+                    focused === 's3-stage' && turned.changed > 0.01 && free.views.join() === 'Front,Above');
+            }
+        }
+
+        // ---- a moving scene ----
+        section('a moving scene waits under Play, then moves');
+        await open();
+        let r = await draw(ORBIT, { width: 720, dark: false, still: true });
+        check(`it draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const fs = await frameState();
+            check('it arrives held, under the host\'s Play, and takes no input until then', fs.held && fs.inert);
+            const b = await boxes(run);
+            const a0 = await shot(b.stage); await sleep(700);
+            const a1 = await shot(b.stage);
+            const still = await pixels(a0, a1);
+            check(`held, it does not move (${pct(still.changed)} changed in 0.7 s)`, still.changed < 0.002);
+            const seen = await read(run);
+            check(`held on a picture with its parts named (${seen.labels.join(', ')}; ${seen.caption})`, seen.labels.length === 2 && seen.caption.length > 0);
+            keep('orbit-720-held', await shot(b.frame));
+            await evaluate('window.__held()');
+            await sleep(300);
+            const m0 = await shot(b.stage); await sleep(700);
+            const moving = await pixels(m0, await shot(b.stage));
+            check(`after Play the Earth moves along its orbit (${pct(moving.changed)} changed in 0.7 s)`, moving.changed > 0.002);
+        }
+        // The reader asked for less motion: a moving scene waits on a Play of its own.
+        await open({ reduce: true });
+        r = await draw(ORBIT, { width: 720, dark: false });
+        if (r === 'ok') {
+            const run = await frame();
+            const seen = await read(run);
+            const b = await boxes(run);
+            const a0 = await shot(b.stage); await sleep(700);
+            const still = await pixels(a0, await shot(b.stage));
+            check(`with less motion asked for, it waits with a Play of its own (${seen.play}; ${pct(still.changed)} changed)`, seen.play && still.changed < 0.002);
+        } else check(`with less motion asked for it still draws (${r})`, false);
+
+        // ---- a wide, crowded scene on a phone card ----
+        section('a wide scene with six names on a 300px card, dark');
+        await open();
+        r = await draw(WIDE, { width: 300, dark: true, still: true });
+        check(`it draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const seen = await read(run);
+            check(`its six labels sit inside the stage, apart (${seen.overlaps} overlapping; ${seen.labels.join(', ')})`,
+                seen.inside && seen.overlaps === 0 && seen.labels.length === 6);
+            const b = await boxes(run);
+            keep('wide-300-dark', await shot(b.frame));
+            // The scene, without its words, fills the stage's width: room held
+            // for the widest label on both sides once left it a third.
+            await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            const bare = await pixels(await shot(b.stage));
+            check(`the scene spans most of the stage's width (${pct(bare.span)})`, bare.span >= 0.7);
+        }
+        await open();
+        r = await draw(CROWD, { width: 300, dark: true, still: true });
+        check(`four names on close points draw (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const seen = await read(run);
+            check(`...their words move apart (${seen.overlaps} overlapping; ${seen.labels.join(', ')})`, seen.inside && seen.overlaps === 0 && seen.labels.length === 4);
+            // Words that had to stand off their point keep a line to its dot:
+            // a column of moved words with no lines reads as a list.
+            const leads = await run(`(() => {
+                let off = 0, led = 0, covered = 0;
+                const shown = [...document.querySelectorAll('.s3-label')].filter((x) => x.style.display !== 'none');
+                for (const l of shown) {
+                    const d = l.querySelector('i').getBoundingClientRect(), s = l.querySelector('span').getBoundingClientRect();
+                    const cx = (d.left + d.right) / 2, cy = (d.top + d.bottom) / 2;
+                    // Another label's words under this dot: the dot is drawn over them.
+                    for (const o of shown) { if (o === l) continue; const w = o.querySelector('span').getBoundingClientRect();
+                        if (cx > w.left - 3 && cx < w.right + 3 && cy > w.top - 3 && cy < w.bottom + 3) covered++; }
+                    const dist = Math.hypot(Math.max(s.left, Math.min(s.right, cx)) - cx, Math.max(s.top, Math.min(s.bottom, cy)) - cy);
+                    if (dist <= 6) continue;
+                    off++;
+                    const b = l.querySelector('b');
+                    if (b && getComputedStyle(b).display !== 'none' && Math.abs(parseFloat(b.style.width) - dist) < 3) led++;
+                }
+                return { off, led, covered };
+            })()`);
+            check(`every label whose words stand off its point has a line to it (${leads.led} of ${leads.off})`, leads.off >= 2 && leads.led === leads.off);
+            check(`...and no dot sits on another label's words (${leads.covered})`, leads.covered === 0);
+            keep('crowd-300-dark', await shot((await boxes(run)).frame));
+        }
+
+        // ---- broken scenes go back with the reason ----
+        section('a broken scene is sent back with what is wrong');
+        await open();
+        for (const [name, [code, re]] of Object.entries(BROKEN)) {
+            const got = await draw(code, { width: 720, dark: false });
+            check(`${name}: ${String(got).slice(0, 110)}`, typeof got === 'string' && got.startsWith('ERR ') && re.test(got.slice(4)));
+        }
+        const left = await evaluate(`document.querySelectorAll('iframe').length`);
+        check(`no probe frame is left behind (${left})`, left === 0);
+
+        // ---- the settings gallery's thumbnail ----
+        section('a thumbnail in the settings gallery, 144px tall');
+        await open();
+        r = await draw(WATER, { width: 320, dark: false, maxHeight: 144 });
+        check(`it draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const fs = await frameState();
+            const seen = await read(run);
+            check(`it fits the 144px stage: the picture alone, no title, caption or buttons (${fs.h}px; ${JSON.stringify({ t: seen.title, v: seen.views.length, c: seen.caption })})`,
+                fs.h <= 144 && seen.title === null && seen.views.length === 0
+                && await run(`document.getElementById('s3-caption').hidden && !document.getElementById('s3-turn')`));
+            const b = await boxes(run);
+            keep('water-thumb-light', await shot(b.frame));
+            check(`...and the molecule is drawn in it (${pct((await pixels(await shot(b.stage))).inked)})`, (await pixels(await shot(b.stage))).inked > 0.04);
+        }
+
+        // ---- a phone ----
+        section('on a phone, 390px with touch');
+        await open({ width: 390, height: 760, scale: 2, touch: true });
+        r = await draw(WATER, { width: 358, dark: false, still: true });
+        check(`it draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const seen = await read(run);
+            check(`its labels still fit inside the stage, apart, at 12px or more (${seen.overlaps} overlapping; ${seen.labels.join(', ')})`,
+                seen.inside && seen.overlaps === 0 && seen.smallest >= 12 && seen.labels.length === 3);
+            const fill = await run(`(() => { const s = document.getElementById('s3-stage'), c = s.querySelector('canvas');
+                return { inner: innerWidth, stage: s.clientWidth, canvas: c.getBoundingClientRect().width, buffer: c.width, dpr: devicePixelRatio, noHover: matchMedia('(hover: none)').matches }; })()`);
+            fill.box = await evaluate(`document.querySelector('#host iframe').clientWidth`);
+            check(`the frame is as wide as its box, and the drawing fills its stage at the screen's scale (${JSON.stringify(fill)})`,
+                fill.inner === fill.box && fill.dpr === 2 && Math.abs(fill.stage - fill.inner) <= 6 && Math.abs(fill.canvas - fill.stage) <= 1 && Math.abs(fill.buffer - fill.canvas * 2) <= 2);
+            // A touch screen has no hover: the view buttons grow to a thumb's
+            // height, as the app's own controls do (the `touch:` variant).
+            check(`its view buttons are a thumb tall on a screen with no hover (${seen.viewHeight}px; no hover: ${fill.noHover})`, fill.noHover && seen.viewHeight >= 44);
+            let b = await boxes(run);
+            keep('water-390-light', await shot(b.frame));
+            const fingers = (type, pts) => send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i + 1 })) });
+            // From the middle of the stage where it is now (the page may have scrolled).
+            const swipe = async (dx, dy) => {
+                const cx = Math.round(b.stage.vx + b.stage.w / 2), cy = Math.round(b.stage.vy + b.stage.h / 2);
+                await fingers('touchStart', [[cx, cy]]); await sleep(30);
+                for (let k = 1; k <= 20; k++) { await fingers('touchMove', [[cx + dx * k / 20, cy + dy * k / 20]]); await sleep(16); }
+                await fingers('touchEnd', []); await sleep(400);
+            };
+            const y0 = await evaluate('scrollY');
+            const before = await shot(b.stage);
+            await swipe(0, -160);
+            const y1 = await evaluate('scrollY');
+            check(`one finger swiping up on the model scrolls the page (moved ${Math.round(y1 - y0)}px)`, y1 - y0 >= 100);
+            b = await boxes(run);
+            const afterUp = await shot(b.stage);
+            const sideways = await evaluate('scrollY');
+            await swipe(-150, 0);
+            const y2 = await evaluate('scrollY');
+            const turned = await pixels(afterUp, await shot(b.stage));
+            check(`one finger swiping sideways turns the model and leaves the page (${pct(turned.changed)} changed; page moved ${Math.round(y2 - sideways)}px)`,
+                turned.changed > 0.01 && Math.abs(y2 - sideways) <= 2);
+            void before;
+        }
+    } catch (err) {
+        check('the browser half ran', false, err.message.split('\n')[0]);
+    } finally {
+        await browser.close();
+        await new Promise((r) => http.close(r));
+    }
+}

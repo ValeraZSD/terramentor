@@ -1,0 +1,109 @@
+/**
+ * What can be told about a drawn ```scene3d from its text alone, before any
+ * frame runs it.
+ *
+ * The frame's probe (src/components/visuals/scene3dKit.ts) catches what only
+ * running shows: no shapes, a NaN position, a blank first view, a clock that
+ * moves nothing. These are the faults that RUN fine and still leave the
+ * reader worse off: nothing named, one viewpoint where the brief asked for
+ * several, positions that pile up frame on frame, a second camera. They send
+ * the drawing back once with what is wrong, as the layout pass does for an
+ * animation (server/visualAuthor.js).
+ */
+
+// The toolkit's calls a drawing is made of, with no space before the bracket
+// (a brief's prose says "a blue sphere (the Earth)"). Mirrors
+// src/components/visuals/scene3dSpec.ts; tools/scene3d-gates.mjs holds them equal.
+const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\(/g;
+const CODE_SHAPE = /\b(const|let|var)\s+\w+\s*=|\);\s*$/m;
+const SHAPE_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane)\(/g;
+
+/** Drawn toolkit code (two or more of its calls, written as code), not a brief. */
+export function isSceneCode(code) {
+    const text = String(code || '');
+    const calls = new Set((text.match(KIT_CALL) ?? []).map(c => c.slice(0, -1)));
+    return calls.size >= 2 && CODE_SHAPE.test(text);
+}
+
+/** Where the string opened by the quote at `i` ends (its closing quote), past escaped quotes. */
+function stringEnd(text, i) {
+    const q = text[i];
+    for (let j = i + 1; j < text.length; j++) {
+        if (text[j] === '\\') j++;
+        else if (text[j] === q) return j;
+    }
+    return text.length;
+}
+const QUOTE = new Set(['"', "'", '`']);
+
+/** The text between the brackets of the first `name(` call, or null. Brackets inside strings do not count. */
+function callArgs(code, name) {
+    const at = new RegExp(`\\b${name}\\(`).exec(code);
+    if (!at) return null;
+    let depth = 0;
+    for (let i = at.index + at[0].length - 1; i < code.length; i++) {
+        const c = code[i];
+        if (QUOTE.has(c)) i = stringEnd(code, i);
+        else if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') {
+            depth--;
+            if (depth === 0) return code.slice(at.index + at[0].length, i);
+        }
+    }
+    return null;
+}
+
+/**
+ * How many viewpoints a `views({...})` call names: keys at the object's top
+ * level. 0 with no views() at all; null when it is handed a variable, whose
+ * keys cannot be counted from the text.
+ */
+export function viewCount(code) {
+    const args = callArgs(String(code || ''), 'views');
+    if (args == null) return 0;
+    const trimmed = args.trim();
+    if (!trimmed.startsWith('{')) return null;
+    let depth = 0, keys = 0;
+    const text = trimmed.replace(/^\{/, '').replace(/\}$/, '');
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (QUOTE.has(c)) i = stringEnd(text, i);
+        else if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') depth--;
+        else if (c === ':' && depth === 0) keys++;
+    }
+    return keys;
+}
+
+/** Shapes and labels, so a redraw that drops parts to pass the check is not kept. */
+export function sceneCensus(code) {
+    const text = String(code || '');
+    return {
+        shapes: (text.match(SHAPE_CALL) ?? []).length,
+        labels: (text.match(/\blabel\(/g) ?? []).length,
+    };
+}
+
+/** What is wrong with a drawn scene that the reader would see, as sentences for the drawer. */
+export function sceneProblems(code) {
+    const text = String(code || '');
+    const out = [];
+    if (!/\blabel\(/.test(text)) out.push('Nothing in the scene is named. Give every part the brief names a label(part, \'its name\').');
+    if (!/\btitle\(/.test(text)) out.push('The scene has no title(). Name what it shows in a few words.');
+    const views = viewCount(text);
+    if (views !== null && views < 2) out.push(`The scene offers ${views === 0 ? 'no views() at all' : 'one viewpoint'}. Give views() two to four named viewpoints that each show something the others do not (from above, from the side, along an axis).`);
+    // Only inside onFrame: building a part with `.position.x += 0.5` once is fine.
+    const perFrame = callArgs(text, 'onFrame') ?? '';
+    if (/\.(position|rotation|scale)\.[xyz]\s*[+-]=|\.(position|rotation)\.[xyz]\s*\+\+/.test(perFrame)) {
+        out.push('Inside onFrame a position or angle is added to each frame (+= or -=). Set it from t alone (x = 2 * Math.cos(t)), so the scene is in the same place at the same moment however it is sampled.');
+    }
+    if (/\bnew\s+(THREE\.)?(WebGLRenderer|PerspectiveCamera|OrthographicCamera|OrbitControls)\b|\brequestAnimationFrame\s*\(/.test(text)) {
+        out.push('The scene makes its own renderer, camera, controls or animation loop. The stage already has them: remove these, and move per-frame work into onFrame().');
+    }
+    return out;
+}
+
+/** The problems as a reader's note for the one redraw. */
+export function sceneError(problems) {
+    return `Fix these in the scene, and keep every shape and label that is already right:\n- ${problems.join('\n- ')}`;
+}

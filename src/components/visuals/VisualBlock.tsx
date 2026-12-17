@@ -26,11 +26,11 @@ import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
 import ScrollMeter from './ScrollMeter';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
-const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
+const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'scene3d', 'widget']);
 // Kinds whose stage holds controls (an animation's pause button, a sketch, a
 // widget): `role="img"` would make every control inside it presentational,
 // so these stages are a named group instead.
-const INTERACTIVE_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'widget']);
+const INTERACTIVE_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'scene3d', 'widget']);
 // A function graph holds its key's Values button and fields, except in a
 // question, where it is drawn without them (renderPlot).
 const stageHoldsControls = (kind: string, surface?: string) =>
@@ -40,7 +40,9 @@ const stageHoldsControls = (kind: string, surface?: string) =>
 // first loop to nobody when it was further down a lesson, and met a reader
 // who scrolled to it halfway through. A graph, a diagram or a widget never
 // moves on its own, so it is never held.
-const STILL_KINDS = new Set(['animation', 'p5']);
+// A 3D scene is held only when it moves (renderScene3d): one that stands still
+// is there to be turned at once.
+const STILL_KINDS = new Set(['animation', 'p5', 'scene3d']);
 
 /**
  * The text twin, for a screen reader and an agent reading the page: the
@@ -1105,6 +1107,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 }
                 const message = e instanceof Error ? e.message : String(e);
                 const render = loadedRender as VisualRenderer | null;
+                if (/^NOWEBGL\b/.test(message)) {
+                    // The device cannot draw 3D at all (renderScene3d.ts): no
+                    // drawing can fix that, so no repair and no model call.
+                    setAppFault(true);
+                    setStatus('error');
+                    setError(message.replace(/^NOWEBGL:\s*/, ''));
+                    return;
+                }
                 if (!render) {
                     // The renderer's own module never loaded: nothing the
                     // spec holds can be at fault, so no repair. The next

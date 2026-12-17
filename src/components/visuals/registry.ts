@@ -167,6 +167,8 @@ const RENDERERS: Record<string, () => Promise<VisualRenderer>> = {
     // Code-as-animation: time-varying visuals as code, never video.
     animation: () => import('./renderAnimation').then(m => m.default),
     p5: () => import('./renderP5').then(m => m.default),
+    // A three.js scene the reader turns, built against the toolkit in scene3dKit.ts.
+    scene3d: () => import('./renderScene3d').then(m => m.default),
     // Interactive widgets: the fence holds a functional SPEC; a queued
     // server-side LLM pass compiles it to sandboxed HTML (see renderWidget).
     widget: () => import('./renderWidget').then(m => m.default),
@@ -199,6 +201,11 @@ const ALIASES: Record<string, string> = {
     'p5-js': 'p5',
     sketch: 'p5',
     simulation: 'p5',
+    scene3d: 'scene3d',
+    '3d': 'scene3d',
+    'scene-3d': 'scene3d',
+    // Never `three` or `threejs`: a lesson on three.js shows its real code
+    // in those fences, and as a brief it would be redrawn as a scene.
     widget: 'widget',
     interactive: 'widget',
     applet: 'widget',
@@ -236,6 +243,7 @@ export const VISUAL_KIND_LABELS: Record<string, string> = {
     math: k("Math"),
     animation: k("Animation"),
     p5: k("Simulation"),
+    scene3d: k("3D model"),
     widget: k("Interactive"),
 };
 

@@ -140,16 +140,18 @@ section('a kind switched off is not advertised');
 // they are gated on model SIZE as well as on the gallery, and a caller may
 // suppress one while keeping the other (the feed allows one widget per topic,
 // so every part after the first asks for the guide with `widget: false`).
-// Passing the flag is therefore the real mechanism for those two.
+// Passing the flag is therefore the real mechanism for those two, and for
+// scene3d, which is gated the same way.
 for (const id of VISUAL_KIND_IDS) {
-    const opts = id === 'p5' ? { p5: false, widget: true, off: new Set() }
-        : id === 'widget' ? { p5: true, widget: false, off: new Set() }
-            : { p5: true, widget: true, off: new Set([id]) };
+    const opts = id === 'p5' ? { p5: false, scene3d: true, widget: true, off: new Set() }
+        : id === 'scene3d' ? { p5: true, scene3d: false, widget: true, off: new Set() }
+            : id === 'widget' ? { p5: true, scene3d: true, widget: false, off: new Set() }
+                : { p5: true, scene3d: true, widget: true, off: new Set([id]) };
     const trimmed = buildVisualsGuide(opts);
     check(`"${id}" disappears from the guide when switched off`, !guideFences(trimmed).includes(id),
         JSON.stringify(guideFences(trimmed)));
 }
-check('switching one off leaves the others', guideFences(buildVisualsGuide({ p5: true, widget: true, off: new Set(['smiles']) })).length === fences.length - 1);
+check('switching one off leaves the others', guideFences(buildVisualsGuide({ p5: true, scene3d: true, widget: true, off: new Set(['smiles']) })).length === fences.length - 1);
 
 section('a kind named inside a sentence ("Couldn\'t render this diagram")');
 // The labels are translated, so lower-casing them everywhere made German

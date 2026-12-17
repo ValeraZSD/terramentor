@@ -13,6 +13,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
 import { drawingCensus, layoutError, layoutProblems } from './svgLayout.js';
+import { isSceneCode, sceneCensus, sceneError, sceneProblems } from './scene3dCheck.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 import { expandDetailsTags } from '../src/utils/details.ts';
 import { expandTimelineTags } from '../src/utils/timeline.ts';
@@ -21,7 +22,7 @@ import { fixMarkdownMathTypography } from '../src/utils/mathText.ts';
 /**
  * The specialist pass, generalised from the widget compiler.
  *
- * ```animation and ```p5 are hard for the conversational model: it must hold a
+ * ```animation, ```p5 and ```scene3d are hard for the conversational model: it must hold a
  * coordinate system, a clock and an engine's semantics while also writing a
  * teaching reply, and mistakes throw nothing (a still scene, an invisible line).
  * So the model writes a short scene brief in plain words, and this pass compiles
@@ -65,6 +66,7 @@ export function isVisualBrief(kind, code) {
     if (!VISUAL_BRIEF_KINDS.has(kind)) return false;
     if (kind === 'animation') return !/<svg[\s>]/i.test(text);
     if (kind === 'p5') return !/\bfunction\s+(setup|draw)\s*\(/.test(text);
+    if (kind === 'scene3d') return !isSceneCode(text);
     return false;
 }
 
@@ -78,6 +80,7 @@ const BRIEF_FENCES = new Map([
     ['animation', 'animation'], ['animate', 'animation'], ['anim', 'animation'], ['smil', 'animation'],
     ['svg-anim', 'animation'], ['svg-animation', 'animation'],
     ['p5', 'p5'], ['p5js', 'p5'], ['p5-js', 'p5'], ['sketch', 'p5'], ['simulation', 'p5'],
+    ['scene3d', 'scene3d'], ['3d', 'scene3d'], ['scene-3d', 'scene3d'],
 ]);
 
 /**
@@ -201,6 +204,26 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
                 if (!signal?.aborted) console.warn(`Visual author: the layout pass failed, keeping the first drawing: ${err.message}`);
             }
         }
+        // A scene that runs but leaves the reader worse off (nothing named,
+        // one viewpoint, positions that pile up frame on frame) goes back
+        // once the same way; the redraw is kept only if it has fewer such
+        // faults and keeps its shapes and labels (server/scene3dCheck.js).
+        const faults = kind === 'scene3d' ? sceneProblems(spec) : [];
+        if (faults.length) {
+            drawnBefore += raw.length;
+            try {
+                const redrawn = await draw({ readerNote: sceneError(faults), previousSpec: spec, theme });
+                const before = sceneCensus(spec);
+                const after = redrawn === null ? null : sceneCensus(redrawn);
+                if (after && sceneProblems(redrawn).length < faults.length
+                    && after.labels >= before.labels && after.shapes >= Math.ceil(before.shapes * 0.8)) {
+                    save(redrawn);
+                    spec = redrawn;
+                }
+            } catch (err) {
+                if (!signal?.aborted) console.warn(`Visual author: the scene check's redraw failed, keeping the first drawing: ${err.message}`);
+            }
+        }
         return { spec, briefHash: hash, kind };
     } catch (err) {
         if (signal?.aborted) return { cancelled: true };
@@ -216,6 +239,6 @@ export function visualBriefLabel(kind, brief) {
     const s = String(brief);
     const m = s.match(/^\s*(?:title|shows|scene)\s*:\s*(.+)$/im);
     const t = (m ? m[1] : s).trim().replace(/\s+/g, ' ');
-    const label = t || (kind === 'p5' ? 'Simulation' : 'Animation');
+    const label = t || (kind === 'p5' ? 'Simulation' : kind === 'scene3d' ? '3D model' : 'Animation');
     return label.length > 60 ? `${label.slice(0, 57)}…` : label;
 }

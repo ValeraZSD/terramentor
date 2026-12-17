@@ -743,7 +743,7 @@ const widgetAt = burst.indexOf('pendingWidget(f.nodeId)');
 check('…and the rest of the topic\'s briefs later: after the paper exercise, before the widget builds',
     practiceAt !== -1 && farAt !== -1 && widgetAt !== -1 && practiceAt < farAt && farAt < widgetAt, `practice ${practiceAt}, far ${farAt}, widget ${widgetAt}`);
 check('the step names what it does on the chip, and carries the build key while it draws',
-    /missing\.type === 'visual' \? \(missing\.kind === 'p5' \? 'drawing simulation' : 'drawing animation'\)/.test(burst)
+    /missing\.type === 'visual' \? \(missing\.kind === 'p5' \? 'drawing simulation' : missing\.kind === 'scene3d' \? 'drawing 3D model' : 'drawing animation'\)/.test(burst)
     && /handle\.building\(missing\.type === 'visual' \? `visual:\$\{missing\.hash\}` : null\)/.test(burst));
 const one = src.slice(src.indexOf('async function generateOne'), src.indexOf("if (missing.type === 'widget')"));
 check('generateOne hands a missing drawing to drawAheadStep', /if \(missing\.type === 'visual'\) return drawAheadStep\(f, missing, signal\);/.test(one), one.slice(-300));
