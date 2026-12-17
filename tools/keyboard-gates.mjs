@@ -491,7 +491,7 @@ section('Ctrl/⌘+S: which presses are it, and the field saves as if left');
     }
 }
 
-section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit kept');
+section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit kept and landed last');
 {
     // Ctrl+S leaves the field (the save goes out) and takes it back, and taking
     // it back clears the field's "saving, skip the blur" flag. The refused save
@@ -561,6 +561,23 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
         m.field.blur();
         await settle();
         check(`...and leaving the field saves it (${how})`, m.puts.length === 2 && m.puts[1] === 'http://c.example', JSON.stringify(m.puts));
+        await m.done();
+    }
+
+    // Typed on AND left while the first save is out: two writes of one
+    // setting. The newer one waits for the older, so it lands last.
+    for (const how of ['saved', 'refused']) {
+        const m = await start();
+        if (!m.field) continue;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await type(m.field, 'http://c.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        m.field.blur();
+        await settle();
+        check(`left with a newer address while a save is out (${how}): it waits for that save`, m.puts.length === 1, JSON.stringify(m.puts));
+        m.answer(how);
+        await settle();
+        check(`...then goes, last`, m.puts.length === 2 && m.puts[1] === 'http://c.example', JSON.stringify(m.puts));
         await m.done();
     }
 }

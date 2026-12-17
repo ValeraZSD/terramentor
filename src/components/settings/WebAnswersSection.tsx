@@ -46,6 +46,14 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     const searxngSkipBlurRef = useRef(false);
     // What the server holds, put back in the field when it refuses a new one.
     const savedSearxngRef = useRef('');
+    // The last address write, settled either way. Each write waits for the one
+    // before it, so an older address can never land after a newer one.
+    const searxngWriteRef = useRef<Promise<unknown>>(Promise.resolve());
+    const writeSearxng = (value: string) => {
+        const write = searxngWriteRef.current.then(() => api.setSetting('searxng_url', value));
+        searxngWriteRef.current = write.catch(() => { });
+        return write;
+    };
 
     // This section's half of the one settings read (see settingsSnapshot.ts).
     useEffect(() => {
@@ -135,7 +143,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         searxngSkipBlurRef.current = true;
         const sent = searxngUrl;
         try {
-            await api.setSetting('searxng_url', sent);
+            await writeSearxng(sent);
             savedSearxngRef.current = sent.trim();
             addToast('success', tr("SearXNG URL saved"));
         } catch (e) {
@@ -175,7 +183,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     const handleSetDefaultSearxng = async () => {
         setSearxngUrl(SEARXNG_DEFAULT_URL);
         try {
-            await api.setSetting('searxng_url', SEARXNG_DEFAULT_URL);
+            await writeSearxng(SEARXNG_DEFAULT_URL);
             savedSearxngRef.current = SEARXNG_DEFAULT_URL;
             addToast('success', tr("SearXNG URL set to default"));
         } catch (e) {
