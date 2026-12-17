@@ -186,6 +186,9 @@ if (!CHILD) {
         && landed?.hosts?.[1] === `second.pin.test:${landed?.port}`, JSON.stringify(landed?.hosts));
     check('the redirect hop was resolved again, by the vetted path', landed?.vetted?.join(',') === 'first.pin.test,second.pin.test', JSON.stringify(landed?.vetted));
     check('…and neither hop asked the OS resolver at connect time', Array.isArray(landed?.osLookups) && landed.osLookups.length === 0, JSON.stringify(landed?.osLookups));
+    check('the live socket opens through the pinned connection to a server that offers HTTP/2 first',
+        landed?.ws?.outcome === 'open', JSON.stringify(landed?.ws));
+    check('…over HTTP/1.1, the only protocol a WebSocket upgrade speaks', landed?.ws?.protocols?.join(',') === 'http/1.1', JSON.stringify(landed?.ws));
 
     console.log(`\n${pass} passed, ${fail} failed`);
     // Exit rather than drain: the aborted attempts at the TEST-NET addresses
@@ -212,13 +215,62 @@ if (!CHILD) {
         vet: (host) => { vetted.push(host); return [{ address: '127.0.0.1', family: 4 }]; },
         socket: () => null,
     });
-    const { safeFetch } = await import('../server/netSafety.js');
+    const { safeFetch, safeWebSocket } = await import('../server/netSafety.js');
     let body = null, error = null;
     try {
         const res = await safeFetch(`http://first.pin.test:${port}/start`, { signal: AbortSignal.timeout(5000) });
         body = await res.text();
     } catch (e) { error = e?.cause?.message || e?.message || String(e); }
+    const fetchVetted = [...vetted];
+    const ws = await liveSocketProbe(safeWebSocket);
     restoreResolvers();
     server.closeAllConnections(); server.close();
-    console.log(JSON.stringify({ body, error, hosts, vetted, osLookups, port }));
+    console.log(JSON.stringify({ body, error, hosts, vetted: fetchVetted, osLookups, port, ws }));
+}
+
+/**
+ * The live socket through the pinned connection, to a TLS server that offers
+ * HTTP/2 first, as Google's does. A WebSocket upgrade is an HTTP/1.1 request:
+ * a connection that settled on h2 drops it (close 1006). The certificate is
+ * made here by `openssl` and trusted for this child only.
+ * @param {(url: string, init?: { headers?: Record<string, string> }) => Promise<any>} safeWebSocket
+ */
+async function liveSocketProbe(safeWebSocket) {
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { createServer: createTlsServer } = await import('node:https');
+    const { createHash } = await import('node:crypto');
+    const dir = mkdtempSync(join(tmpdir(), 'tm-live-tls-'));
+    try {
+        const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=live.pin.test',
+            '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { encoding: 'utf8' });
+        if (made.status !== 0) return { error: `openssl could not make a test certificate: ${made.error?.message || made.stderr}` };
+        const protocols = [];
+        const tls = createTlsServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')), ALPNProtocols: ['h2', 'http/1.1'] });
+        tls.on('secureConnection', (s) => protocols.push(s.alpnProtocol || 'none'));
+        // An upgraded socket is outside `closeAllConnections`: kept here to be cut at the end.
+        const upgraded = [];
+        tls.on('upgrade', (req, sock) => {
+            upgraded.push(sock);
+            sock.on('error', () => { /* the client cutting it is expected */ });
+            const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+            sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+        });
+        await new Promise(r => tls.listen(0, '127.0.0.1', r));
+        process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+        const outcome = await new Promise((resolve) => {
+            safeWebSocket(`wss://live.pin.test:${tls.address().port}/ws`, { headers: { 'x-goog-api-key': 'k' } }).then((sock) => {
+                const t = setTimeout(() => resolve('timeout'), 5000);
+                sock.addEventListener('open', () => { clearTimeout(t); resolve('open'); sock.close(1000); });
+                sock.addEventListener('close', (e) => { clearTimeout(t); resolve(`closed ${e.code}`); });
+            }, (e) => resolve(`refused: ${e?.message || e}`));
+        });
+        delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+        for (const s of upgraded) s.destroy();
+        tls.closeAllConnections(); tls.close();
+        return { outcome, protocols };
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 }
