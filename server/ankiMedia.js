@@ -22,6 +22,7 @@
 import { zstdDecompressSync } from './zstd.js';
 import { readZipEntry } from './extract.js';
 import { mediaStorage } from './vaultStorage.js';
+import { sniffMediaType } from './fileKinds.js';
 
 /**
  * One file bigger than this is skipped. Also the ceiling every media entry is
@@ -43,50 +44,8 @@ export const MEDIA_SKIP_REASONS = {
     BUDGET: 'the deck exceeded the total media limit',
 };
 
-// Magic bytes decide the type. The extension is attacker-controlled and often
-// wrong, so it is never consulted.
-
-const startsWith = (buf, bytes, offset = 0) =>
-    bytes.every((b, i) => buf[offset + i] === b);
-
-const ascii = (buf, offset, text) =>
-    [...text].every((ch, i) => buf[offset + i] === ch.charCodeAt(0));
-
-/**
- * What this actually is, from its first bytes. Returns null for anything not
- * recognised, which is what gets it dropped rather than served.
- */
-export function sniffMediaType(buf) {
-    if (!buf || buf.length < 12) return null;
-
-    if (startsWith(buf, [0xff, 0xd8, 0xff])) return { kind: 'image', mime: 'image/jpeg', ext: 'jpg' };
-    if (startsWith(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return { kind: 'image', mime: 'image/png', ext: 'png' };
-    if (startsWith(buf, [0x47, 0x49, 0x46, 0x38])) return { kind: 'image', mime: 'image/gif', ext: 'gif' };
-    if (ascii(buf, 0, 'RIFF') && ascii(buf, 8, 'WEBP')) return { kind: 'image', mime: 'image/webp', ext: 'webp' };
-    if (startsWith(buf, [0x42, 0x4d])) return { kind: 'image', mime: 'image/bmp', ext: 'bmp' };
-    // AVIF / HEIC share the ISO-BMFF `ftyp` box; the brand distinguishes them.
-    if (ascii(buf, 4, 'ftyp')) {
-        const brand = buf.slice(8, 12).toString('latin1');
-        if (brand === 'avif' || brand === 'avis') return { kind: 'image', mime: 'image/avif', ext: 'avif' };
-        if (brand.startsWith('hei') || brand.startsWith('mif')) return { kind: 'image', mime: 'image/heic', ext: 'heic' };
-        // The same box starts MP4/M4A audio.
-        if (brand === 'M4A ' || brand === 'M4B ' || brand.startsWith('mp4') || brand === 'isom') {
-            return { kind: 'audio', mime: 'audio/mp4', ext: 'm4a' };
-        }
-    }
-    // SVG is not accepted: it is a script host and these files are served from
-    // the app's own origin.
-    if (ascii(buf, 0, '<svg') || (ascii(buf, 0, '<?xml') && buf.slice(0, 200).includes('<svg'))) return null;
-
-    if (ascii(buf, 0, 'ID3')) return { kind: 'audio', mime: 'audio/mpeg', ext: 'mp3' };
-    // A bare MPEG frame sync — an MP3 with no ID3 tag at all.
-    if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return { kind: 'audio', mime: 'audio/mpeg', ext: 'mp3' };
-    if (ascii(buf, 0, 'OggS')) return { kind: 'audio', mime: 'audio/ogg', ext: 'ogg' };
-    if (ascii(buf, 0, 'fLaC')) return { kind: 'audio', mime: 'audio/flac', ext: 'flac' };
-    if (ascii(buf, 0, 'RIFF') && ascii(buf, 8, 'WAVE')) return { kind: 'audio', mime: 'audio/wav', ext: 'wav' };
-
-    return null;
-}
+// The type is decided from the bytes (fileKinds.js), never the extension.
+export { sniffMediaType } from './fileKinds.js';
 
 function varint(buf, pos) {
     let result = 0, shift = 0;

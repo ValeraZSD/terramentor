@@ -1889,6 +1889,7 @@
   "Go to the question": "प्रश्न पर जाएँ",
   "Goal": "लक्ष्य",
   "Good": "अच्छा",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "जब तक शिक्षक लाइव है, Google आपकी Gemini कुंजी से शुल्क लेता है: Google की कीमतों पर ({{month}}) लगभग {{low}} से {{high}} USD प्रति घंटा।",
   "Got it": "ठीक है",
   "Got it, continue": "ठीक है, जारी रखें",
   "GPT models, with your own OpenAI API key.": "GPT मॉडल, आपकी अपनी OpenAI API कुंजी के साथ।",

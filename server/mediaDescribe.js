@@ -23,6 +23,7 @@
 
 import db from './database.js';
 import { mediaStorage } from './vaultStorage.js';
+import { sniffMediaType } from './fileKinds.js';
 import { transcribeImageToText, aiProvenance, withAnswerScope } from './ai.js';
 import { decidePaperVision } from './paper.js';
 import * as tasks from './tasks.js';
@@ -216,6 +217,10 @@ export async function describeMedia(hash, { force = false, model, signal, projec
     } catch {
         return { ok: false, reason: k('the file is missing from the media store') };
     }
+    // The bytes decide, not the row: a row can come from another copy
+    // (syncFiles.js), and only a picture goes to the vision model.
+    const sniffed = sniffMediaType(bytes);
+    if (sniffed?.kind !== 'image') return { ok: false, reason: k('only images can be described') };
 
     // The language of the course that uses it, not of whichever row is first.
     const language = describeLanguageFor(hash, row.project_id);
@@ -224,7 +229,7 @@ export async function describeMedia(hash, { force = false, model, signal, projec
         text = await transcribeImageToText(bytes, {
             callId: 'vision.describe',
             prompt: describePrompt(language),
-            mime: row.mime,
+            mime: sniffed.mime,
             model,
             timeout: 90_000,
             signal,

@@ -1691,6 +1691,7 @@
   "Go to the question": "ไปที่คำถาม",
   "Goal": "เป้าหมาย",
   "Good": "ดี",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "Google เรียกเก็บเงินจากคีย์ Gemini ของคุณขณะที่ครูทำงานแบบสด: ประมาณ {{low}} ถึง {{high}} ดอลลาร์สหรัฐต่อชั่วโมง ตามราคาของ Google ({{month}})",
   "Got it": "เข้าใจแล้ว",
   "Got it, continue": "เข้าใจแล้ว ดำเนินการต่อ",
   "GPT models, with your own OpenAI API key.": "โมเดล GPT โดยใช้คีย์ OpenAI API ของคุณเอง",
