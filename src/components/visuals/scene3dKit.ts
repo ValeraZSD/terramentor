@@ -612,8 +612,10 @@ export const SCENE3D_KIT_JS = String.raw`
             items.push({ l: l, x: x, y: y, rect: rect && rect.r - rect.l < W * 0.4 ? rect : null });
         });
         // Each label goes where its words cover the least: of the other named
-        // parts, far more of the words, dots and lines already placed and of
-        // the stage's own hint, and stay on the stage. Beside a part: first
+        // parts and the words already placed and the stage's own hint (words
+        // on a named part read as its name, so a part costs as much as
+        // words), far more of the dots and lines, and stay on the stage.
+        // Beside a part: first
         // the side away from the scene's middle, then the other side, then
         // above, then below. On a point: the words start at it, end at it, or
         // stand just above or below it. Where those are taken (a crowd of
@@ -639,7 +641,7 @@ export const SCENE3D_KIT_JS = String.raw`
             var a = 0;
             items.forEach(function (o) {
                 if (o === self) return;
-                if (o.rect) a += overlap(bx, by, w, h, o.rect.l, o.rect.r, o.rect.t, o.rect.b) * 1.5;
+                if (o.rect) a += overlap(bx, by, w, h, o.rect.l, o.rect.r, o.rect.t, o.rect.b) * 4;
                 // A point's dot sits where it is whatever its words do.
                 else a += overlap(bx, by, w, h, o.x - 6, o.x + 6, o.y - 6, o.y + 6) * 30;
             });
