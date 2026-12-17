@@ -345,6 +345,32 @@ eq(splitAiWrittenTag([aiWrittenTag(JSON.stringify({ model: longName }))]).model,
 eq(aiWrittenTag(JSON.stringify({ model: `${'m'.repeat(MODEL_MAX - 1)}:${'x'.repeat(50)}` })), `ai-written::${'m'.repeat(MODEL_MAX - 1)}`,
     'a cut that ends on a colon drops it, so the tag adds no empty level');
 
+// The course page says it once: GET /api/projects/:id/study-dashboard names a
+// model when anything the course teaches or tests was a model's (a topic, a
+// feed lesson, a card), and nothing otherwise.
+{
+    const courseWriter = async (id) => (await (await fetch(`${base}/api/projects/${id}/study-dashboard`)).json())?.stats?.writtenBy ?? null;
+    const typed = Number(db.prepare("INSERT INTO projects (name, description) VALUES ('Typed', '')").run().lastInsertRowid);
+    db.prepare(`INSERT INTO nodes (project_id, parent_id, title, description, notes, status, is_note, position, generated_by)
+        VALUES (?, NULL, 'Typed topic', 'By hand.', '', 'not_started', 0, 0, NULL)`).run(typed);
+    const written = Number(db.prepare("INSERT INTO projects (name, description) VALUES ('Written', '')").run().lastInsertRowid);
+    const addTopic = db.prepare(`INSERT INTO nodes (project_id, parent_id, title, description, notes, status, is_note, position, generated_by)
+        VALUES (?, NULL, ?, 'Text.', '', 'not_started', 0, ?, ?)`);
+    addTopic.run(written, 'Typed first', 0, null);
+    addTopic.run(written, 'Model second', 1, STAMP);
+    eq(await courseWriter(written), BY_GATE, 'the course page names the model when one of its topics is a model\'s');
+    eq(await courseWriter(typed), null, 'a course typed by hand says nothing about AI on its page');
+    // A hand-typed outline the feed teaches: the lesson the learner reads is a model's.
+    const taught = Number(db.prepare("INSERT INTO projects (name, description) VALUES ('Taught', '')").run().lastInsertRowid);
+    feedRow(Number(addTopic.run(taught, 'Typed, taught by the feed', 0, null).lastInsertRowid), 'lesson', 'A lesson.', { partIndex: 1, provider: 'ollama', model: 'other:70b' });
+    eq(await courseWriter(taught), BY_OTHER, 'a typed outline whose feed lessons a model wrote names that model');
+    // A typed outline with a model's cards in it.
+    const carded = Number(db.prepare("INSERT INTO projects (name, description) VALUES ('Carded', '')").run().lastInsertRowid);
+    const cardedTopic = Number(addTopic.run(carded, 'Typed, with cards', 0, null).lastInsertRowid);
+    db.prepare('INSERT INTO flashcards (node_id, front, back, generated_by) VALUES (?, ?, ?, ?)').run(cardedTopic, 'f', 'b', STAMP);
+    eq(await courseWriter(carded), BY_GATE, 'a typed outline holding a model\'s cards names that model');
+}
+
 await new Promise(r => server.close(r));
 
 // --- 6. the flag says it -----------------------------------------------------
@@ -372,8 +398,29 @@ await build({
             import { createRoot } from 'react-dom/client';
             import i18n from 'i18next';
             import { initReactI18next } from 'react-i18next';
-            import ReportItem from './components/ui/ReportItem';
+            import ReportItem, { WrittenByAi } from './components/ui/ReportItem';
             import { useItemReports } from './utils/itemReportStore';
+            // The mark the course page shows once.
+            export function mark(model) {
+                const el = document.createElement('div');
+                const root = createRoot(el);
+                React.act(() => root.render(React.createElement(WrittenByAi, { model })));
+                const html = el.innerHTML;
+                React.act(() => root.unmount());
+                return html;
+            }
+            // The flag pressed: the text of the dialog it opens (portalled into the body).
+            export function dialog(itemRef) {
+                const el = document.createElement('div');
+                document.body.appendChild(el);
+                const root = createRoot(el);
+                React.act(() => root.render(React.createElement(ReportItem, { itemRef, surface: 'feed' })));
+                React.act(() => { el.querySelector('button[aria-label="This is wrong"]')?.click(); });
+                const text = document.querySelector('[role="dialog"]')?.textContent ?? null;
+                React.act(() => root.unmount());
+                el.remove();
+                return text;
+            }
             export async function boot() { await i18n.use(initReactI18next).init({ lng: 'en', resources: {}, returnEmptyString: false }); }
             // Every ref already known, so mounting asks the server nothing.
             export const setWritten = (written, refs) => useItemReports.setState({ written, byRef: Object.fromEntries(refs.map(r => [r, null])) });
@@ -420,16 +467,35 @@ const readMark = (html) => {
         .map(e => e.textContent).join(' ').replace(/\s+/g, ' ').trim();
     return { seen, hover: mark.getAttribute('title'), heard, flag: /This is wrong/.test(html) };
 };
-const named = readMark(R.flag('fi:1'));
-const unnamed = readMark(R.flag('fi:2'));
-const noneHtml = R.flag('card:3');
-eq(named?.seen, 'Written by AI', 'the flag of a model\'s item shows "Written by AI"');
+// The machine-readable mark on an item: the model's name, '' for an unnamed one, null for none.
+const itemMark = (html) => {
+    const box = page.document.createElement('div');
+    box.innerHTML = html;
+    return box.querySelector('[data-ai-written]')?.getAttribute('data-ai-written') ?? null;
+};
+// The mark the course page shows once (16 Dec 2026: no caption beside each item).
+const named = readMark(R.mark('gate-model:9b'));
+const unnamed = readMark(R.mark(null));
+eq(named?.seen, 'Written by AI', 'the course page\'s mark shows "Written by AI"');
 eq(named?.hover, 'Written by AI (gate-model:9b)', 'hovering it names the model');
 ok(named?.heard.includes('Written by AI (gate-model:9b)') && named.heard.split('Written by AI').length === 2,
     'a screen reader hears the model named, and the mark once');
-eq([unnamed?.seen, unnamed?.hover ?? null], ['Written by AI', null], 'an unnamed model\'s item says "Written by AI" with no empty name');
-ok(!/Written by AI/.test(noneHtml), 'an item no model wrote says nothing about AI');
-ok(/This is wrong/.test(noneHtml), 'and still carries its flag');
+eq([unnamed?.seen, unnamed?.hover ?? null], ['Written by AI', null], 'an unnamed model\'s mark says "Written by AI" with no empty name');
+// Each item: its flag alone on screen, the writer in its markup and its dialog.
+const namedFlag = R.flag('fi:1');
+const noneHtml = R.flag('card:3');
+eq([itemMark(namedFlag), itemMark(R.flag('fi:2')), itemMark(noneHtml)], ['gate-model:9b', '', null],
+    'an item\'s flag carries who wrote it in its markup: the model, an unnamed model, or nothing');
+ok(!/Written by AI/.test(namedFlag) && /This is wrong/.test(namedFlag), 'a model\'s item shows only its flag, no caption beside it');
+ok(/This is wrong/.test(noneHtml), 'an item no model wrote still carries its flag');
+const realFetchForDialog = globalThis.fetch;
+// The dialog asks for its preview; no server here, and it works without one.
+globalThis.fetch = async () => new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } });
+const namedDialog = R.dialog('fi:1');
+ok(namedDialog?.includes('Written by AI (gate-model:9b)'), 'pressing the flag of a model\'s item names the model in its dialog', namedDialog);
+const noneDialog = R.dialog('card:3');
+ok(noneDialog != null && !/Written by AI/.test(noneDialog), 'the dialog of an item no model wrote says nothing about AI', noneDialog);
+globalThis.fetch = realFetchForDialog;
 
 // A course update or its undo rewrites items, so who wrote one is asked again;
 // an answer already on its way when the update lands does not put the old writer back.
@@ -463,13 +529,13 @@ ok(/This is wrong/.test(noneHtml), 'and still carries its flag');
     await store.getState().load(['fi:8']);
     eq([store.getState().written['fi:8']?.model, asked.length], ['after-update', 3],
         'an item known before the update is asked again on its next load');
-    // A flag already on screen asks again by itself, so its "Written by AI" stays.
+    // A flag already on screen asks again by itself, so its mark stays.
     R.setWritten({ 'fi:9': { model: 'before-update' } }, ['fi:9']);
     const shown = R.mount('fi:9');
     R.act(() => store.getState().forgetWriters());
     await tick();
     R.act(() => { });
-    ok(asked.some(u => /refs=fi%3A9/.test(u)) && readMark(shown.html())?.hover === 'Written by AI (after-update)',
+    ok(asked.some(u => /refs=fi%3A9/.test(u)) && itemMark(shown.html()) === 'after-update',
         'a mounted flag asks who wrote its item again after a course update and keeps its mark', asked);
     shown.unmount();
     // Two asks about one item overlap and the first fails: the second is still
@@ -496,7 +562,8 @@ ok(/This is wrong/.test(noneHtml), 'and still carries its flag');
     globalThis.fetch = realFetch;
 }
 
-// The Overview card has no row and no flag; the server says who wrote it.
+// The Overview card has no row and no flag; the server says who wrote it, and
+// the card keeps that in its markup only.
 // Its own bundle, loaded last: the card's modules start loads of their own,
 // which would count in the asks above.
 {
@@ -528,9 +595,11 @@ ok(/This is wrong/.test(noneHtml), 'and still carries its flag');
         key: 'read-9', kind: 'lesson', feedItemId: null, nodeId: 9, projectId: 1, projectName: 'C', projectColor: '#3B82F6', nodeTitle: 'T',
         partIndex: 1, partCount: 1, partTitle: null, markdown: 'The topic, as written.', degraded: true, source: 'authored', saved: true, readAt: null, ...extra,
     });
-    const modelOverview = readMark(O.overview(overviewCard({ writtenBy: { model: 'gate-model:9b' } })));
-    eq([modelOverview?.seen, modelOverview?.hover], ['Written by AI', 'Written by AI (gate-model:9b)'], 'a model-written Overview card shows the mark and names the model');
-    ok(!/Written by AI/.test(O.overview(overviewCard({}))), 'an Overview the learner wrote says nothing about AI');
+    const modelOverview = O.overview(overviewCard({ writtenBy: { model: 'gate-model:9b' } }));
+    eq(itemMark(modelOverview), 'gate-model:9b', 'a model-written Overview card carries the model in its markup');
+    ok(!/Written by AI/.test(modelOverview), 'and shows no caption: the course page says it once');
+    const typedOverview = O.overview(overviewCard({}));
+    ok(itemMark(typedOverview) == null && !/Written by AI/.test(typedOverview), 'an Overview the learner wrote says nothing about AI');
 }
 
 db.close();

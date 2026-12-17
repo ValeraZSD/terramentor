@@ -580,6 +580,99 @@ check('…but one that shows for part of it is',
 started = Date.now();
 check('counting a deeply nested drawing stays fast', drawingCensus(plain(`${'<g>'.repeat(4000)}${'<rect width="1" height="1"/>'.repeat(900)}${'</g>'.repeat(4000)}`)).shapes === 900 && Date.now() - started < 1000, `${Date.now() - started} ms`);
 
+/* ── server: words that do not teach (svgLayout.js wordingProblems) ──────── */
+
+// Lesson drawings can name their parts with letter codes no key explains
+// ("H", "P", "T" for the three lines of a legion), write captions as notes
+// ("coiling; envelope breaks", "warm air = rises") and leave the rooms of a
+// floor plan as unnamed coloured boxes. None of it throws or collides, so the
+// layout pass passes it.
+section('a caption written as a note is found, a sentence or a formula is not');
+const { wordingProblems } = await import('../server/svgLayout.js');
+const noteIn = (text) => wordingProblems(plain(label(20, 200, text))).filter(p => p.kind === 'note');
+check('a semicolon joining two notes is reported', noteIn('coiling; envelope breaks').length === 1, JSON.stringify(noteIn('coiling; envelope breaks')));
+check('an equals sign between words is reported', noteIn('warm air = rises').length === 1);
+check('an arrow between words is reported', noteIn('heat → expands').length === 1);
+check('an ampersand and "w/" are reported', noteIn('pairs &amp; twins').length === 1 && noteIn('room w/ window').length === 1);
+check('a plain sentence is not', noteIn('The threads coil into chromosomes').length === 0);
+check('a quantity with its symbol is not', noteIn('θ₁ = 30°').length === 0 && noteIn('target = 25').length === 0 && noteIn('v = 3 m/s').length === 0);
+check('a reaction arrow between formulas is not', noteIn('2H₂O → O₂ + 4H⁺').length === 0);
+check('a word equation is not', noteIn('speed = distance / time').length === 0 && noteIn('carbon dioxide + water → glucose + oxygen').length === 0);
+check('a word equation with a times sign is not', noteIn('force = mass x acceleration').length === 0);
+check('an ampersand inside a name is not', noteIn('AT&amp;T lays the cable').length === 0);
+check('a back or two-way arrow between words is reported', noteIn('warm ↔ cold').length === 1 && noteIn('heat ⇌ light').length === 1);
+const twoLines = wordingProblems(plain('<text x="20" y="190" font-size="16" fill="#111111"><tspan x="20" dy="0">The threads coil</tspan><tspan x="20" dy="18">into chromosomes; envelope breaks</tspan></text>')).filter(p => p.kind === 'note');
+check('a caption on two lines is quoted with its lines apart', twoLines.length === 1 && /coil into/.test(twoLines[0].message), JSON.stringify(twoLines));
+
+section('a letter code the picture never explains is found');
+const codes = (...texts) => wordingProblems(plain(texts.map((t, i) => label(20 + 40 * i, 120, t)).join(''))).filter(p => p.kind === 'code');
+const legion = codes('H', 'H', 'H', 'P', 'P', 'T', 'T');
+check('a code written on several blocks with no key is reported once per code',
+    legion.length === 3 && legion.map(p => p.label).sort().join('') === 'HPT', JSON.stringify(legion));
+check('…not when a key on the picture spells it out',
+    wordingProblems(plain(`${label(20, 120, 'H')}${label(60, 120, 'H')}${label(20, 200, 'H = hastati, the youngest')}`)).filter(p => p.kind === 'code').length === 0);
+check('a caption listing the codes is not a key, nor a word that starts with one',
+    wordingProblems(plain(`${label(20, 120, 'T')}${label(60, 120, 'T')}${label(20, 200, 'Three lines: H, P, T')}`)).filter(p => p.kind === 'code').length === 1);
+check('a code written once (a point P, the vanishing point) is left alone', codes('P', 'VP').length === 0);
+check('atoms in a molecule are symbols, not codes', codes('H', 'H', 'H', 'C', 'Br', 'O').length === 0);
+check('a group of atoms is a symbol too', codes('OH', 'OH', 'O2', 'O2').length === 0);
+check('a later word in a caption is not a key',
+    wordingProblems(plain(`${label(20, 120, 'A')}${label(60, 120, 'A')}${label(20, 200, 'A wave travels right')}`)).filter(p => p.kind === 'code').length === 1);
+check('a name with the code in brackets is a key',
+    wordingProblems(plain(`${label(20, 120, 'T')}${label(60, 120, 'T')}${label(20, 200, 'triarii (T)')}`)).filter(p => p.kind === 'code').length === 0);
+
+section('a solid shape nothing names is found');
+const box = (x, y, w, h, fill = '#2563eb', extra = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${extra}/>`;
+const unnamed = (body) => wordingProblems(plain(body)).filter(p => p.kind === 'unnamed');
+const plan = unnamed(`${box(60, 80, 24, 52)}${box(276, 80, 24, 52)}${box(150, 60, 60, 24, '#dc2626')}${label(130, 220, 'central axis')}`);
+check('two unnamed blue rooms are one problem, the red room another',
+    plan.length === 2 && /2 shapes/.test(plan.map(p => p.message).join(' ')), JSON.stringify(plan));
+check('a shape with its name beside it is named',
+    unnamed(`${box(150, 60, 60, 24, '#dc2626')}${label(150, 104, 'Main room')}`).length === 0);
+check('one of a matching pair named names both',
+    unnamed(`${box(60, 80, 24, 52)}${box(276, 80, 24, 52)}${label(40, 150, 'side room')}`).length === 0);
+check('a box holding its own words is named', unnamed(`${box(40, 80, 40, 30, '#94a3b8')}${label(50, 100, '25')}`).length === 0);
+check('dots, tints and the backdrop are not shapes to name',
+    unnamed(`${box(0, 0, 360, 240, '#2563eb', ' fill-opacity="0.18"')}${box(0, 0, 360, 240, '#111111')}<circle cx="100" cy="100" r="4" fill="#111111"/>${box(40, 40, 80, 60, '#2563eb', ' fill-opacity="0.2"')}`).length === 0);
+const outlined = ' fill-opacity="0.25" stroke="#1e40af" stroke-width="2"';
+check('a tinted box with a drawn outline is a thing to name, not a region',
+    unnamed(`${box(60, 80, 24, 52, '#2563eb', outlined)}${box(276, 80, 24, 52, '#2563eb', outlined)}${label(130, 220, 'central axis')}`).length === 1);
+check('an outlined tint with its name beside it is named',
+    unnamed(`${box(150, 60, 60, 24, '#b45309', outlined)}${label(150, 104, 'Main hall')}`).length === 0);
+check('a row name at the start of its row names the row',
+    unnamed(`${label(12, 106, 'hastati')}${box(104, 88, 32, 24, '#2563eb', outlined)}${box(156, 88, 32, 24, '#2563eb', outlined)}`).length === 0);
+check('a word far along the row does not',
+    unnamed(`${label(12, 106, 'hastati')}${box(204, 88, 32, 24, '#2563eb', outlined)}`).length === 1);
+check('a level word in the middle of the picture is not a row name (a phase label beside a planet)',
+    unnamed(`${label(110, 166, 'New')}<circle cx="210" cy="160" r="16" fill="#2563eb"/>`).length === 1);
+check('a name joined to the shape by a leader line names it',
+    unnamed(`<circle cx="210" cy="160" r="16" fill="#2563eb"/><line x1="210" y1="176" x2="210" y2="198" stroke="#1e3a8a"/>${label(190, 213, 'Earth')}`).length === 0);
+check('words drawn in the same group as a moving box name it',
+    unnamed(`<g><animateTransform attributeName="transform" type="translate" values="0 0;80 0;80 0;80 0" dur="8s" repeatCount="indefinite"/><g>${box(40, 80, 72, 32, '#16a34a', outlined)}${label(52, 100, 'Morgen')}</g></g>`).length === 0);
+const popIn = '<animateTransform attributeName="transform" type="scale" values="0.2;0.2;1;1;0.2" keyTimes="0;0.02;0.07;0.95;1" dur="12s" repeatCount="indefinite"/>';
+check('a shape that pops in and then holds is read where it rests',
+    unnamed(`<g transform="translate(100 155)"><g>${popIn}${box(-14, -32, 28, 64)}</g></g>`).length === 1);
+check('a shape that moves is left to the clock',
+    unnamed(`<g>${box(60, 80, 24, 52)}<animateTransform attributeName="transform" type="translate" values="0 0;100 0" dur="4s" repeatCount="indefinite"/></g>`).length === 0);
+check('a name beside a box in its own growing group names it',
+    unnamed(`<g>${popIn}${box(100, 100, 40, 30)}${label(150, 120, 'hastati')}</g>`).length === 0);
+const slideIn = unnamed(`<g><animateTransform attributeName="transform" type="translate" values="-300 0;-300 0;0 0;0 0" keyTimes="0;0.7;0.75;1" dur="12s" repeatCount="indefinite"/>${box(100, 100, 40, 30)}</g>${label(150, 120, 'hastati')}`);
+check('a part that slides in late is read where it lands, not off the frame', slideIn.length === 0, JSON.stringify(slideIn));
+check('a stack drawn as one group is named by one name beside the stack',
+    unnamed(`<g fill="#2563eb">${box(106, 112, 88, 6, '#2563eb')}${box(118, 124, 64, 6, '#2563eb')}${box(130, 136, 40, 6, '#2563eb')}</g>${label(104, 148, 'bracket set', ' text-anchor="end"')}`).length === 0);
+check('…but shapes far apart in one group are not one part',
+    unnamed(`<g>${box(20, 40, 30, 30)}${box(300, 180, 40, 30)}</g>${label(54, 60, 'house')}`).length === 1);
+const waitIn = (attr, values) => `<animate${attr === 'transform' ? 'Transform attributeName="transform" type="translate"' : ` attributeName="${attr}"`} values="${values}" keyTimes="0;0.7;0.72;1" dur="12s" repeatCount="indefinite"/>`;
+check('a part that waits unseen and fades in where it lands is read where it lands',
+    unnamed(`<g>${waitIn('transform', '0 60;0 60;0 0;0 0')}<rect x="100" y="60" width="40" height="30" fill="#2563eb">${waitIn('opacity', '0;0;1;1')}</rect></g>${label(150, 80, 'hastati')}`).length === 0);
+check('a legend swatch names the shapes of its colour',
+    unnamed(`${box(40, 40, 80, 40, '#16a34a')}${box(250, 200, 14, 14, '#16a34a')}${label(270, 212, 'Reactant')}`).length === 0);
+check('a shape placed by its own transform is compared where it is drawn',
+    unnamed(`<g>${popIn}<rect transform="translate(200 100)" x="0" y="0" width="40" height="30" fill="#2563eb"/>${label(245, 120, 'Name')}</g>`).length === 0);
+check('a ground strip across the frame is ground, not a part',
+    unnamed(`${box(0, 190, 360, 30, '#d1d5db')}${box(150, 100, 40, 40)}${label(200, 125, 'block')}`).length === 0);
+check('a drawing it cannot read is not judged', wordingProblems('<svg') === null);
+
 // ai.js opened the scratch database at import; Windows refuses to delete an
 // open file, so close it first and treat a leftover temp dir as cosmetic.
 try { (await import('../server/database.js')).default.close(); } catch { /* already closed */ }

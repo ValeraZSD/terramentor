@@ -12,6 +12,7 @@ import { useOpenMasteryCheck } from '../hooks/useOpenMasteryCheck';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { Button, IconButton } from './ui/Button';
+import { WrittenByAi } from './ui/ReportItem';
 import { ProjectIcon } from './ProjectIcon';
 import BulkGenerateModal from './BulkGenerateModal';
 import Modal from './Modal';
@@ -362,6 +363,9 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                             header, on every tab. */}
                         <p className="text-slate-500 dark:text-slate-400 mt-1 ms-[3.25rem]">
                             {tr("{{progressPercent}}% complete", { progressPercent: stats.progressPercent })}
+                            {/* Who wrote the course, once here rather than
+                                beside every question and part. */}
+                            {stats.writtenBy && <>{' · '}<WrittenByAi model={stats.writtenBy.model} /></>}
                         </p>
                     </div>
                     <IconButton onClick={handleRefresh} label={tr("Refresh")} icon={<RefreshCw className="w-5 h-5" />} />

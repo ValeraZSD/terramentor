@@ -347,7 +347,16 @@ function pageKit(browser, base) {
         },
         /** Press an element like a pointer would: move, press, release at its centre. */
         press: async (expr, what) => {
-            const p = await evaluate(`(() => { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+            const centre = () => evaluate(`(() => { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+            // A screen still loading moves what is under the pointer (a topic's
+            // text arrives above its Status row): press where it has come to rest.
+            let p = await centre();
+            for (let t0 = Date.now(); p && Date.now() - t0 < 5000;) {
+                await sleep(250);
+                const q = await centre();
+                if (q && q.x === p.x && q.y === p.y) break;
+                p = q;
+            }
             if (!p) throw new Error(`nothing to press: ${what}`);
             await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
             for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
@@ -441,6 +450,8 @@ export const STATES = {
 
     async 'mastery-result'(page, { ids, cast }) {
         await page.go(`/project/${ids.project}/tree/${ids.prove}`, 'Details');
+        // The topic's text is read after the panel opens and lands above the Status row.
+        await page.waitFor(`document.querySelector('button[title="Completed"]')?.closest('.overflow-auto')?.innerText.includes('Overview')`, "the topic's Overview");
         await page.press(`document.querySelector('button[title="Completed"]')`, 'the Completed status');
         await page.waitFor(`${DIALOG} && /Question \\d+ of \\d+/.test(${DIALOG}.innerText)`, 'the mastery check');
         const keys = await page.evaluate(`fetch('/api/ai/quizzes/${ids.prove}').then((r) => r.json())`);
@@ -595,10 +606,12 @@ async function fitScroll(page) {
             r.selectNodeContents(n);
             for (const q of r.getClientRects()) spans.push([q.top - box.top, q.bottom - box.top]);
         }
+        // No further than the result's first line: past it the score leaves the picture.
+        const first = Math.min(...spans.map(([a]) => a));
         for (const e of s.querySelectorAll('*')) { const q = e.getBoundingClientRect(); if (q.height > 0 && q.height < 120) spans.push([q.top - box.top, q.bottom - box.top]); }
         // The least scroll that cuts no line at either edge, so the top of the result (the score) stays in view.
         let best = null;
-        for (let y = 0; y <= Math.min(240, s.scrollHeight - s.clientHeight); y++) {
+        for (let y = 0; y <= Math.min(240, first, s.scrollHeight - s.clientHeight); y++) {
             let margin = Infinity;
             for (const [a, b] of spans) {
                 for (const edge of [y, y + s.clientHeight]) {

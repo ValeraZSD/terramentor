@@ -20,7 +20,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DialogFooter } from './ui/Dialog';
-import ReportItem, { reportedLine } from './ui/ReportItem';
+import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
 import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
@@ -768,13 +768,26 @@ export default function MasteryGateModal({
                     stays put while a long question scrolls underneath it. */}
                 {questionPhase && (
                     <div className="flex-shrink-0 px-6 pt-4 pb-3 border-b border-slate-200 dark:border-slate-700">
-                        <div className="flex justify-between text-sm text-slate-500 dark:text-slate-400 mb-1">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-slate-500 dark:text-slate-400 mb-1">
                             <span>{t("Question {{n}} of {{total}}", { n: currentQ + 1, total: questions.length })}</span>
-                            {/* The reported ones named beside the answered count, so the
-                                two add up to the "of N" on the left. */}
-                            <span>
-                                {t("{{answeredCount}}/{{length}} answered", { answeredCount, length: keptCount })}
-                                {keptCount < questions.length && <> · {t('Reported: {{n}}', { n: questions.length - keptCount })}</>}
+                            <span className="ms-auto flex items-center gap-2">
+                                {/* The reported ones named beside the answered count, so the
+                                    two add up to the "of N" on the left. */}
+                                <span>
+                                    {t("{{answeredCount}}/{{length}} answered", { answeredCount, length: keptCount })}
+                                    {keptCount < questions.length && <> · {t('Reported: {{n}}', { n: questions.length - keptCount })}</>}
+                                </span>
+                                {/* The question's flag ends the line that names it:
+                                    in the stem's corner it read as part of the
+                                    question. inert while grading, as the answers are. */}
+                                <span inert={submitting} className={FLAG_IN_ROW}>
+                                    <ReportItem
+                                        key={questionRef(questions[currentQ]) ?? currentQ}
+                                        itemRef={questionRef(questions[currentQ])}
+                                        surface="mastery_check"
+                                        shown={answers[currentQ] ? { answer: answers[currentQ] } : undefined}
+                                    />
+                                </span>
                             </span>
                         </div>
                         <ProgressBar value={keptCount ? (answeredCount / keptCount) * 100 : 100} decorative />
@@ -868,23 +881,16 @@ export default function MasteryGateModal({
                         <div>
                             {(() => {
                                 const q = questions[currentQ];
-                                const ref = questionRef(q);
                                 return (
                                     // Explain on the question's words before Submit
                                     // too (`SelectionExplain`): it never answers it,
                                     // and the answer is left out of the score.
                                     <div ref={answerArea} {...(() => { const at = questionTopic(q, { nodeId, nodeTitle }); return explainRegion(at.nodeId, at.nodeTitle, 'question', { unanswered: true, uncounted: !awaitingReply, item: currentQ }); })()} data-explainable="">
-                                        <div className="flex items-start gap-2 mb-4">
-                                            <div className="min-w-0 flex-1 text-slate-800 dark:text-slate-100 font-medium">
+                                        {/* The flag is on the counter line above. */}
+                                        <div className="flow-root mb-4">
+                                            <div className="text-slate-800 dark:text-slate-100 font-medium">
                                                 <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />
                                             </div>
-                                            <ReportItem
-                                                key={ref ?? currentQ}
-                                                itemRef={ref}
-                                                surface="mastery_check"
-                                                shown={answers[currentQ] ? { answer: answers[currentQ] } : undefined}
-                                                className="-mt-1.5 -me-1.5"
-                                            />
                                         </div>
 
                                         {/* Keyed on the question so moving on remounts the

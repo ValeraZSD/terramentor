@@ -7,7 +7,7 @@ import { Button } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { TextArea } from '../ui/Field';
 import { cx } from '../ui/vocabulary';
-import ReportItem, { ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
+import ReportItem, { FLAG_IN_ROW, ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
 import { gradeLocally } from '../../utils/grading';
 import { explainRegion } from '../../utils/lessonSelection';
 import { gotNoAnswer } from '../../utils/serverReach';
@@ -25,8 +25,10 @@ import { useTranslation } from 'react-i18next';
 type PreQuestion = NonNullable<FeedLessonCard['preQuestions']>[number];
 
 /** One question asked before the part: no verdict and no key, the part is the answer. */
-function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled }: {
+function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled, flagAbove }: {
     item: PreQuestion;
+    /** The flag is already on the "Before you read" line (the only question). */
+    flagAbove: boolean;
     nodeId: number;
     nodeTitle: string;
     value: string;
@@ -43,11 +45,18 @@ function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled }:
                 answer: it gets no verdict here, and the part below answers it. */}
             <div className="py-4 first:pt-0 border-t border-slate-200 dark:border-slate-700 first:border-t-0" data-explainable=""
                 {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: true })}>
-                <div className="flex items-start gap-2 mb-3">
-                    <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
+                {/* The flag never sits in the stem's own lines (it read as
+                    part of the question): on the label line above, or on a
+                    short row of its own. */}
+                {ref && !flagAbove && (
+                    <div className="flex justify-end mb-3">
+                        <span className={FLAG_IN_ROW}><ReportItem itemRef={ref} surface="feed" inStream /></span>
+                    </div>
+                )}
+                <div className="flow-root mb-3">
+                    <div className="text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={item.question.question} nodeId={nodeId} surface="feed-question" media={item.question.media} />
                     </div>
-                    {ref && <div className="-mt-1 -me-1"><ReportItem itemRef={ref} surface="feed" inStream /></div>}
                 </div>
                 {reported
                     ? <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
@@ -87,6 +96,7 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
         return !(ref && flagged[ref]) && answered(p.question, drafts[i]);
     };
     const given = items.filter(counts).length;
+    const loneRef = items.length === 1 ? refOf(items[0]) : null;
 
     const finish = async () => {
         setBusy(true);
@@ -103,10 +113,17 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
 
     return (
         <section aria-label={t("Before you read")}>
-            <p className="flex items-center gap-1.5 text-2xs font-semibold text-accent-fg">
-                <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                {t("Before you read")}
-            </p>
+            <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-2xs font-semibold text-accent-fg">
+                    <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                    {t("Before you read")}
+                </p>
+                {/* One question (the usual case): its flag ends this line. A
+                    scope of its own: in the lesson's, it would take the
+                    lesson's place and leave with it, and "Report it" under a
+                    weak explain-back would find no flag. */}
+                {loneRef && <ReportScope><span className={FLAG_IN_ROW}><ReportItem itemRef={loneRef} surface="feed" inStream /></span></ReportScope>}
+            </div>
             <p className="mt-1 mb-4 text-sm text-slate-600 dark:text-slate-400">
                 {t("You may know some of this already. Guess first: trying before you read makes the part stick.")}
             </p>
@@ -119,6 +136,7 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
                     value={drafts[i]}
                     onChange={v => setDrafts(d => d.map((x, j) => (j === i ? v : x)))}
                     disabled={busy}
+                    flagAbove={!!loneRef}
                 />
             ))}
             <div className="mt-4 flex justify-end">

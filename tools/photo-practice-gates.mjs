@@ -28,7 +28,7 @@
 //   6. "This is wrong" on a photo takes its answers out of the evidence and
 //      the photo out of practice; Undo puts both back;
 //   7. every found photo gets ONE card (photo on the front, the example's name
-//      and what to look at on the back, credit beside the photo once turned),
+//      and what to look at on the back, its credit for the full-screen view once turned),
 //      made once: a card the learner deleted or reported is not made again,
 //      and a photo found again gives its card the new picture;
 //   8. course files leave the photo cards out (they are made from the photos),

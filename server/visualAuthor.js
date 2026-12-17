@@ -12,7 +12,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
-import { drawingCensus, layoutError, layoutProblems } from './svgLayout.js';
+import { drawingCensus, layoutError, layoutProblems, wordingError, wordingProblems } from './svgLayout.js';
 import { isSceneCode, sceneCensus, sceneError, sceneProblems } from './scene3dCheck.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 import { expandDetailsTags } from '../src/utils/details.ts';
@@ -187,21 +187,34 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         // a cancelled caller finds in the cache.
         // A drawing the check could not judge (null) is never sent back, and a
         // redraw it could not judge is not shown to be better, so it is not kept.
+        // Words that do not teach (letter codes, notes for captions, unnamed
+        // shapes) go back in the same pass: the redraw is kept when it has
+        // fewer problems of both kinds together and no more collisions, so a
+        // redraw that clears a collision but adds a wording problem is not.
         const problems = kind === 'animation' ? (layoutProblems(spec) ?? []) : [];
-        if (problems.length) {
+        const wording = kind === 'animation' ? (wordingProblems(spec) ?? []) : [];
+        if (problems.length || wording.length) {
             drawnBefore += raw.length;
             try {
-                const redrawn = await draw({ readerNote: layoutError(problems), previousSpec: spec, theme });
+                const note = [problems.length ? layoutError(problems) : '', wording.length ? wordingError(wording) : ''].filter(Boolean).join('\n\n');
+                const redrawn = await draw({ readerNote: note, previousSpec: spec, theme });
                 const left = redrawn === null ? null : layoutProblems(redrawn);
+                const leftWording = redrawn === null ? null : wordingProblems(redrawn);
                 const before = drawingCensus(spec);
-                const after = left === null ? null : drawingCensus(redrawn);
-                if (before && after && left.length < problems.length
-                    && after.words >= before.words && after.shapes >= Math.ceil(before.shapes * 0.8)) {
+                const after = left === null || leftWording === null ? null : drawingCensus(redrawn);
+                // Letter codes may go ("T", "T", "T" to "triarii"), but every
+                // other word stays, and a redraw sent back for codes writes
+                // at least one new name.
+                const named = wording.some(p => p.kind === 'code') ? 1 : 0;
+                if (before && after && left.length <= problems.length
+                    && left.length + leftWording.length < problems.length + wording.length
+                    && after.words - after.codes >= before.words - before.codes + named
+                    && after.shapes >= Math.ceil((before.shapes - before.codes) * 0.8)) {
                     save(redrawn);
                     spec = redrawn;
                 }
             } catch (err) {
-                if (!signal?.aborted) console.warn(`Visual author: the layout pass failed, keeping the first drawing: ${err.message}`);
+                if (!signal?.aborted) console.warn(`Visual author: the redraw pass failed, keeping the first drawing: ${err.message}`);
             }
         }
         // A scene that runs but leaves the reader worse off (nothing named,
