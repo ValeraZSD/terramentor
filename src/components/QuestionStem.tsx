@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef } from 'react';
 import { useStore } from '../store';
 import ReadAloudButton from './ui/ReadAloudButton';
+import { FLAG_FLOAT } from './ui/ReportItem';
 import MathText from './MathText';
 import Markdown from './Markdown';
 import CardMedia, { parseMediaList, type CardMediaRef } from './CardMedia';
@@ -97,7 +98,7 @@ const QuestionStem = memo(({ content, className = '', nodeId, surface, onRepaire
         : <MathText content={content} className={className} lines />;
 
     const stem = !pictures.length ? words : (
-        <div className="flex flex-col gap-3">
+        <div className="space-y-3">
             {words}
             {/* The picture is BELOW the question, not above it: the words say
                 what is being asked, and a learner who meets the photo first has
@@ -106,13 +107,17 @@ const QuestionStem = memo(({ content, className = '', nodeId, surface, onRepaire
             <CardMedia media={pictures} size={mediaSize} />
         </div>
     );
-    // Read aloud (Settings → Accessibility) sits after the question's words;
-    // with it off the stem is exactly what it was.
+    // Read aloud (Settings → Accessibility) sits at the end of the question's
+    // first line; with it off the stem is exactly what it was. The button floats in the
+    // first line's corner rather than standing in a column of its own: a
+    // column (or any flex box) would also be squeezed whole by an item's
+    // flag floated beside the stem, while plain blocks only wrap round it.
     if (!readAloud) return stem;
     return (
-        <div className="flex items-start gap-1.5">
-            <div ref={wordsRef} className="min-w-0 flex-1">{stem}</div>
-            <ReadAloudButton target={wordsRef} className="-mt-1" />
+        <div>
+            <ReadAloudButton target={wordsRef} className={FLAG_FLOAT} />
+            <div ref={wordsRef}>{stem}</div>
+            <div className="clear-both" />
         </div>
     );
 });

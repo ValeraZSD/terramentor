@@ -36,6 +36,7 @@
 import { GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, quietly, syncIsOn } from './syncChanges.js';
+import { forgetFileMarks } from './syncFiles.js';
 import {
     DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, wireContext, writeRow,
 } from './syncWire.js';
@@ -116,6 +117,7 @@ function startOver(db, now) {
         cached(db,'DELETE FROM sync_inbox').run();
         setMeta(db, 'pulled', '0');
         cached(db,"DELETE FROM sync_meta WHERE name = 'known'").run();
+        forgetFileMarks(db);
         queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
     })();
 }
