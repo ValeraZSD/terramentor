@@ -20,6 +20,17 @@ const SEARCH_PROVIDERS: { id: SearchProvider; label: string }[] = [
     { id: 'jina', label: 'Jina' },
 ];
 
+// The last SearXNG address write, settled either way. Each write waits for the
+// one before it, so an older address never lands after a newer one. Held here,
+// not in the component: Settings opened again is a new instance, and a write
+// still waiting from the last one must stay ahead of what is typed now.
+let searxngWrites: Promise<unknown> = Promise.resolve();
+function writeSearxng(value: string) {
+    const write = searxngWrites.then(() => api.setSetting('searxng_url', value));
+    searxngWrites = write.catch(() => { });
+    return write;
+}
+
 /** Settings → Web & research → Answering with the web: the switch, and behind
  *  "Advanced search" SearXNG and the hosted search keys. */
 export default function WebAnswersSection({ active, snapshot }: { active: boolean; snapshot: SettingsSnapshot | null }) {
@@ -46,14 +57,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     const searxngSkipBlurRef = useRef(false);
     // What the server holds, put back in the field when it refuses a new one.
     const savedSearxngRef = useRef('');
-    // The last address write, settled either way. Each write waits for the one
-    // before it, so an older address can never land after a newer one.
-    const searxngWriteRef = useRef<Promise<unknown>>(Promise.resolve());
-    const writeSearxng = (value: string) => {
-        const write = searxngWriteRef.current.then(() => api.setSetting('searxng_url', value));
-        searxngWriteRef.current = write.catch(() => { });
-        return write;
-    };
 
     // This section's half of the one settings read (see settingsSnapshot.ts).
     useEffect(() => {

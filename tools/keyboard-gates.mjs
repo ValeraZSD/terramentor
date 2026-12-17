@@ -580,6 +580,36 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
         check(`...then goes, last`, m.puts.length === 2 && m.puts[1] === 'http://c.example', JSON.stringify(m.puts));
         await m.done();
     }
+
+    // Settings closed and opened again while B is out and C waits behind it:
+    // the new Settings is a new instance, and D typed there still goes last.
+    {
+        const m = await start();
+        if (m.field) {
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await type(m.field, 'http://c.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            m.field.blur();
+            await settle();
+            await m.done();
+            const host = doc.createElement('div'); doc.body.append(host);
+            const r = createRoot(host);
+            await React.act(async () => r.render(React.createElement(WebAnswersSection,
+                { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+            const again = doc.querySelector('input[placeholder="http://localhost:8080"]');
+            await React.act(async () => { again.focus(); });
+            await type(again, 'http://d.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            again.blur();
+            await settle();
+            check('Settings opened again while a save is out: an address typed there waits too', m.puts.length === 1, JSON.stringify(m.puts));
+            m.answer('saved');
+            await settle();
+            check('...and lands last, after the one left waiting', m.puts.join() === 'http://b.example,http://c.example,http://d.example', JSON.stringify(m.puts));
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await React.act(async () => r.unmount()); host.remove();
+        }
+    }
 }
 
 section('a letter shortcut is the same letter on any keyboard layout');
