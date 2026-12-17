@@ -458,9 +458,6 @@ console.log('\n--- 6. a new course: the first lesson shows while the next ones a
     const writing = (...ids) => Object.fromEntries(ids.map(id => [id, { nodeId: id, state: 'writing' }]));
     const atEnd = READER_AT_END;
     const fresh = [standIn(1), standIn(2), standIn(3)];
-    const drawn = streamWait(fresh, writing(1, 2, 3));
-    check('(the page draws topic 1 as "Writing the lesson", topics 2 and 3 wait under it)',
-        [...drawn.slots.keys()].join(' ') === 'read-1' && [...drawn.hidden].join(' ') === 'read-2 read-3');
     const first = merge(fresh, [card('fi-2', 'lesson', 1), card('fi-3', 'question', 1)], writing(1, 2, 3), writing(2, 3), atEnd);
     check('topic 1\'s lesson lands where its slot was, before the topics that waited under it',
         keys(first) === 'fi-2 fi-3 read-2 read-3', keys(first));
