@@ -728,38 +728,36 @@ export const SCENE3D_KIT_JS = String.raw`
             var bx = Math.max(2, Math.min(W - w - 2, best.bx));
             boxes.push({ l: l, x: bx, y: best.by, ax: best.ax, ay: best.ay, left: best.left, n: n, seg: leadOf(bx, best.by, w, h, best.ax, best.ay) });
         });
-        // Words that would cover each other move apart (the lower one down,
-        // or up where down would leave the stage), and words on another
-        // label's dot step off it the shorter way. (A dot is drawn
-        // over every word: words under it lose a letter.) Words go last, and
-        // every move stays on the stage: a move off a dot, or back onto the
-        // stage at its foot, once left two names one on the other.
-        function onStage(b) { b.y = Math.max(2, Math.min(H - b.l.h - 2, b.y)); }
-        function wordsApart() {
-            boxes.sort(function (a, b) { return a.y - b.y; });
-            for (var i = 1; i < boxes.length; i++) for (var j = 0; j < i; j++) {
-                var a = boxes[j], b = boxes[i];
-                if (a.x < b.x + b.l.w && b.x < a.x + a.l.w && a.y < b.y + b.l.h && b.y < a.y + a.l.h) {
-                    b.y = a.y + a.l.h + 2 + b.l.h <= H - 2 ? a.y + a.l.h + 2 : a.y - b.l.h - 2;
-                    onStage(b);
-                }
+        // What placement could not keep apart is settled here. From the top
+        // down, a label whose words cover a settled label's words, or any
+        // other label's dot (drawn over every word, a dot takes a letter),
+        // moves up or down to the nearest place clear of both, the side
+        // nearer its own point on a tie, never off the stage. Each label
+        // moves once: rules that pushed words down, then off a dot, then
+        // apart again slid one name past dot after dot and left another
+        // dot on the first letter of a name.
+        function clash(b, y, settled) {
+            for (var j = 0; j < settled; j++) {
+                var a = boxes[j];
+                if (a.x < b.x + b.l.w && b.x < a.x + a.l.w && a.y < y + b.l.h + 2 && y < a.y + a.l.h + 2) return true;
             }
+            for (var k = 0; k < boxes.length; k++) {
+                var d = boxes[k];
+                if (d !== b && d.ax > b.x - 6 && d.ax < b.x + b.l.w + 6 && d.ay > y - 6 && d.ay < y + b.l.h + 6) return true;
+            }
+            return false;
         }
-        for (var pass = 0; pass < 3; pass++) {
-            wordsApart();
-            boxes.forEach(function (b) {
-                boxes.forEach(function (d) {
-                    if (d === b || d.ax < b.x - 6 || d.ax > b.x + b.l.w + 6 || d.ay < b.y - 6 || d.ay > b.y + b.l.h + 6) return;
-                    // The shorter way off the dot: always down slid one name
-                    // past dot after dot until it sat under another part.
-                    var down = d.ay + 7, up = d.ay - 7 - b.l.h;
-                    var canDown = down + b.l.h <= H - 2, canUp = up >= 2;
-                    b.y = canDown && (!canUp || down - b.y <= b.y - up) ? down : canUp ? up : down;
-                    onStage(b);
-                });
-            });
-        }
-        wordsApart();
+        boxes.sort(function (a, b) { return a.y - b.y; });
+        boxes.forEach(function (b, i) {
+            b.y = Math.max(2, Math.min(H - b.l.h - 2, b.y));
+            if (!clash(b, b.y, i)) return;
+            for (var s = 1; s < H; s++) {
+                var dn = b.y + s, up = b.y - s;
+                var okD = dn + b.l.h <= H - 2 && !clash(b, dn, i), okU = up >= 2 && !clash(b, up, i);
+                if (okD && okU) { b.y = Math.abs(dn + b.l.h / 2 - b.ay) <= Math.abs(up + b.l.h / 2 - b.ay) ? dn : up; return; }
+                if (okD || okU) { b.y = okD ? dn : up; return; }
+            }
+        });
         boxes.forEach(function (b) {
             var y = Math.max(2, Math.min(H - b.l.h - 2, b.y));
             b.l.el.style.transform = 'translate(' + Math.round(b.x) + 'px,' + Math.round(y) + 'px)';

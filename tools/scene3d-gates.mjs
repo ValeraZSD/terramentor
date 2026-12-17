@@ -107,6 +107,51 @@ const CROWD = `title('Four close points');
 box({size: [6, 0.2, 3], color: 'grey'});
 for (let i = 0; i < 4; i++) label([i * 0.25, 0.2, 0], ['First', 'Second', 'Third', 'Fourth'][i] + ' point');
 views({'Above': [0, 1, 0.01], 'Side': [0, 0.5, 1]});`;
+// A plate seen from the side, as a drawer wrote it: six names, four of them
+// on points within a few pixels of one edge on a phone. Its first layout left
+// the mantle's dot on the first letter of "Oceanic plate".
+const SLAB = `title('Ocean Plate Subduction');
+const pts = [];
+for (let x = -5; x < 0; x += 0.25) pts.push([x, -0.25, 0]);
+for (let a = 0; a <= 45; a += 3) pts.push([2 * Math.sin(deg(a)), -2.25 + 2 * Math.cos(deg(a)), 0]);
+const c45 = Math.cos(deg(45)), s45 = Math.sin(deg(45));
+for (let d = 0.25; d <= 3; d += 0.25) pts.push([2 * s45 + d * c45, -2.25 + 2 * c45 - d * s45, 0]);
+const slab = tube(pts, {r: 0.25, color: 'purple'});
+const cont = box({size: [4.4, 0.8, 1.5], at: [2.8, 0.3, 0], color: 'brown'});
+const water = box({size: [5.6, 0.75, 1.5], at: [-2.2, 0.35, 0], color: 'blue', opacity: 0.25});
+const mantle = box({size: [10, 3.2, 1.5], at: [0, -2.4, 0], color: 'orange', opacity: 0.18});
+line([[0.6, 1.2, 0], [0.6, -1.2, 0]], {color: 'grey', dashed: true});
+arrow([-4, 0.95, 0], [-2.4, 0.95, 0], {color: 'purple'});
+label(slab, 'Oceanic plate');
+label(cont, 'Continental plate');
+label(water, 'Ocean');
+label(mantle, 'Mantle');
+label([0.3, -0.05, 0], 'Trench');
+label([0.6, 1.2, 0], 'Plate boundary');
+caption('The seafloor is deepest at the trench, where the oceanic plate bends down.');
+views({'Side': [0, 0, 1], 'Angled': [0.6, 0.5, 1]});`;
+// Words that had to stand off their point keep a line to its dot (a column
+// of moved words with no lines reads as a list), and no label's dot is
+// drawn over another label's words.
+async function leadFacts(run) {
+    return run(`(() => {
+            let off = 0, led = 0, covered = 0;
+            const shown = [...document.querySelectorAll('.s3-label')].filter((x) => x.style.display !== 'none');
+            for (const l of shown) {
+                const d = l.querySelector('i').getBoundingClientRect(), s = l.querySelector('span').getBoundingClientRect();
+                const cx = (d.left + d.right) / 2, cy = (d.top + d.bottom) / 2;
+                // Another label's words under this dot: the dot is drawn over them.
+                for (const o of shown) { if (o === l) continue; const w = o.querySelector('span').getBoundingClientRect();
+                    if (cx > w.left - 3 && cx < w.right + 3 && cy > w.top - 3 && cy < w.bottom + 3) covered++; }
+                const dist = Math.hypot(Math.max(s.left, Math.min(s.right, cx)) - cx, Math.max(s.top, Math.min(s.bottom, cy)) - cy);
+                if (dist <= 6) continue;
+                off++;
+                const b = l.querySelector('b');
+                if (b && getComputedStyle(b).display !== 'none' && Math.abs(parseFloat(b.style.width) - dist) < 3) led++;
+            }
+            return { off, led, covered };
+        })()`);
+}
 const BROKEN = {
     'no shapes': [`title('Nothing'); label([0, 0, 0], 'here'); views({'A': [0, 0, 1], 'B': [0, 1, 0.01]});`, /no solid shapes/],
     'a NaN position': [`title('NaN'); const s = sphere({r: 1}); let k; s.position.x = k * 2; label(s, 'Ball');`, /not a number \(NaN\)/],
@@ -502,26 +547,22 @@ async function inBrowser(browserPath, threeCode) {
             check(`...their words move apart (${seen.overlaps} overlapping; ${seen.labels.join(', ')})`, seen.inside && seen.overlaps === 0 && seen.labels.length === 4);
             // Words that had to stand off their point keep a line to its dot:
             // a column of moved words with no lines reads as a list.
-            const leads = await run(`(() => {
-                let off = 0, led = 0, covered = 0;
-                const shown = [...document.querySelectorAll('.s3-label')].filter((x) => x.style.display !== 'none');
-                for (const l of shown) {
-                    const d = l.querySelector('i').getBoundingClientRect(), s = l.querySelector('span').getBoundingClientRect();
-                    const cx = (d.left + d.right) / 2, cy = (d.top + d.bottom) / 2;
-                    // Another label's words under this dot: the dot is drawn over them.
-                    for (const o of shown) { if (o === l) continue; const w = o.querySelector('span').getBoundingClientRect();
-                        if (cx > w.left - 3 && cx < w.right + 3 && cy > w.top - 3 && cy < w.bottom + 3) covered++; }
-                    const dist = Math.hypot(Math.max(s.left, Math.min(s.right, cx)) - cx, Math.max(s.top, Math.min(s.bottom, cy)) - cy);
-                    if (dist <= 6) continue;
-                    off++;
-                    const b = l.querySelector('b');
-                    if (b && getComputedStyle(b).display !== 'none' && Math.abs(parseFloat(b.style.width) - dist) < 3) led++;
-                }
-                return { off, led, covered };
-            })()`);
+            const leads = await leadFacts(run);
             check(`every label whose words stand off its point has a line to it (${leads.led} of ${leads.off})`, leads.off >= 2 && leads.led === leads.off);
             check(`...and no dot sits on another label's words (${leads.covered})`, leads.covered === 0);
             keep('crowd-300-dark', await shot((await boxes(run)).frame));
+        }
+        await open();
+        r = await draw(SLAB, { width: 300, dark: true, still: true });
+        check(`six names crowded over one edge of a plate draw (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const seen = await read(run);
+            check(`...their words stay on the stage and apart (${seen.overlaps} overlapping; ${seen.labels.join(', ')})`, seen.inside && seen.overlaps === 0 && seen.labels.length === 6);
+            const leads = await leadFacts(run);
+            check(`...no dot sits on another label's words (${leads.covered})`, leads.covered === 0);
+            check(`...and words off their point keep a line to it (${leads.led} of ${leads.off})`, leads.led === leads.off);
+            keep('slab-300-dark', await shot((await boxes(run)).frame));
         }
 
         // ---- broken scenes go back with the reason ----
