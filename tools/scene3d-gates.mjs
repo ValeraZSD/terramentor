@@ -168,6 +168,37 @@ onFrame((t) => {
   sight.rotation.y = a;
   caption('Full moon: we face the whole lit half. The Moon is always half-lit.');
 });`;
+// Earth round the Sun with its axis drawn far into space as a dashed line:
+// counted in full, that one line framed the orbit a third of the stage wide.
+const TILT = (guide) => `title('Tilt and seasons');
+const R = 4, tilt = deg(23.5);
+const d = [0, Math.cos(tilt), Math.sin(tilt)];
+const sun = sphere({r: 0.9, color: 'yellow'});
+label(sun, 'Sun');
+ring({r: R, color: 'grey', dashed: true});
+const spots = [['June', 0, -R], ['September', R, 0], ['December', 0, R], ['March', -R, 0]];
+for (const [name, x, z] of spots) {
+  const g = sphere({r: 0.3, at: [x, 0, z], color: 'blue', opacity: 0.25});
+  rod([x - d[0] * 0.6, -d[1] * 0.6, z - d[2] * 0.6], [x + d[0] * 0.6, d[1] * 0.6, z + d[2] * 0.6], {r: 0.03, color: 'grey'});
+  label([x, -0.7, z], name);
+}
+const s = 0.75;
+const earth = group(
+  sphere({r: 0.35, color: 'blue'}),
+  arrow([-d[0] * s, -d[1] * s, -d[2] * s], [d[0] * s, d[1] * s, d[2] * s], {color: 'red'})${guide ? `,
+  line([[d[0] * s, d[1] * s, d[2] * s], [d[0] * 6, d[1] * 6, d[2] * 6]], {color: 'grey', dashed: true})` : ''}
+);
+const axisTip = sphere({r: 0.01, color: 'red'});
+label(axisTip, "Earth's axis");
+views({'Above': [0, 0.5, 1], 'Top': [0, 1, 0.01], 'Side': [1, 0.1, 0]});
+loop(20);
+onFrame((t) => {
+  const a = t / 20 * 2 * Math.PI;
+  const x = R * Math.sin(a), z = -R * Math.cos(a);
+  earth.position.set(x, 0, z);
+  axisTip.position.set(x + d[0] * s, d[1] * s, z + d[2] * s);
+  caption('Earth goes around, but its axis stays parallel to itself.');
+});`;
 // A moon's unlit half and a part the drawer called black.
 const NIGHT = `title('The unlit half');
 sphere({r: 1, at: [-1.2, 0, 0], color: 'night'});
@@ -671,6 +702,22 @@ async function inBrowser(browserPath, threeCode) {
             const p = await pixels(await shot(b.stage));
             check(`...stay dark on the dark page yet show on it (${pct(p.inked)} drawn, brightness ${Math.round(p.light)} of 255)`, p.inked > 0.04 && p.light < 128);
         }
+        // A dashed line may run off the stage: an axis drawn far into space
+        // is a direction, and framing all of it left the orbit small.
+        const tiltSpan = async (guide) => {
+            await open();
+            const drawn = await draw(TILT(guide), { width: 640, dark: true, still: true });
+            if (drawn !== 'ok') return { drawn, span: 0 };
+            const run = await frame();
+            const b = await boxes(run);
+            if (guide) keep('tilt-640-dark', await shot(b.frame));
+            await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            return { drawn, span: (await pixels(await shot(b.stage))).span };
+        };
+        const bareOrbit = await tiltSpan(false), farAxis = await tiltSpan(true);
+        check(`an orbit with and without its axis drawn far into space draws (${bareOrbit.drawn}, ${farAxis.drawn})`, bareOrbit.drawn === 'ok' && farAxis.drawn === 'ok');
+        check(`...and the far line leaves the orbit its size (${pct(farAxis.span)} of the width with it, ${pct(bareOrbit.span)} without)`,
+            bareOrbit.span > 0.3 && farAxis.span >= bareOrbit.span * 0.95);
 
         // ---- broken scenes go back with the reason ----
         section('a broken scene is sent back with what is wrong');

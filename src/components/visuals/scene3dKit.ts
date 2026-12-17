@@ -196,7 +196,9 @@ export const SCENE3D_KIT_JS = String.raw`
     api.line = function (points, o) {
         var pts = (points || []).map(function (p) { return v3(p, 'a line point'); });
         var l = new T.Line(new T.BufferGeometry().setFromPoints(pts), lineMat(o));
-        if (o && o.dashed) l.computeLineDistances();
+        // A dashed straight line is a guide (where an axis points, a line of
+        // sight): the frame need not hold all of it.
+        if (o && o.dashed) { l.computeLineDistances(); l.userData.guide = true; }
         if (pts.length) l.userData.anchor = v3(api.along(pts, 0.5));
         return finish(l);
     };
@@ -896,8 +898,12 @@ export const SCENE3D_KIT_JS = String.raw`
         });
         return out;
     }
+    // The scene's box over its clock. A guide line counts only a little past
+    // the rest of the scene and may run off the stage: counted in full, an
+    // axis drawn far into space framed its orbit a third of the stage wide.
+    // Every named point stays inside, a name at a guide's far end included.
     function bounds(times) {
-        var box = new T.Box3(), any = false;
+        var box = new T.Box3(), guide = new T.Box3();
         times.forEach(function (time) {
             if (frames.length) at(time);
             scene.updateMatrixWorld(true);
@@ -905,11 +911,21 @@ export const SCENE3D_KIT_JS = String.raw`
                 o.traverse(function (x) {
                     if (!(x.isMesh || x.isLine) || !visibleUp(x)) return;
                     var b = new T.Box3().setFromObject(x);
-                    if (!b.isEmpty() && isFinite(b.min.x) && isFinite(b.max.y)) { box.union(b); any = true; }
+                    if (!b.isEmpty() && isFinite(b.min.x) && isFinite(b.max.y)) (x.userData.guide ? guide : box).union(b);
                 });
             });
+            labels.forEach(function (l) {
+                if (l.shown === false || (l.target && l.target.isObject3D && !visibleUp(l.target))) return;
+                var p = anchorOf(l);
+                if (isFinite(p.x) && isFinite(p.y) && isFinite(p.z)) box.expandByPoint(p);
+            });
         });
-        return any ? box : null;
+        if (box.isEmpty()) return guide.isEmpty() ? null : guide;
+        if (!guide.isEmpty()) {
+            guide.intersect(box.clone().expandByVector(box.getSize(new T.Vector3()).multiplyScalar(0.05)));
+            if (!guide.isEmpty()) box.union(guide);
+        }
+        return box;
     }
     function checks(times) {
         var meshes = 0;
