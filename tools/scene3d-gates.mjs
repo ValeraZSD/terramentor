@@ -200,6 +200,8 @@ const BROKEN = {
     'no shapes': [`title('Nothing'); label([0, 0, 0], 'here'); views({'A': [0, 0, 1], 'B': [0, 1, 0.01]});`, /no solid shapes/],
     'a NaN position': [`title('NaN'); const s = sphere({r: 1}); let k; s.position.x = k * 2; label(s, 'Ball');`, /not a number \(NaN\)/],
     'a blank first view': [`title('Hidden'); const s = sphere({r: 1}); fade(s, 0); label(s, 'Ball');`, /draws nothing visible/],
+    // three only warns on a name it does not know and leaves the part white.
+    'a colour that is not one': [`title('Typo'); const s = sphere({r: 1, color: 'bluu'}); label(s, 'Ball');`, /"bluu" is not a colour/],
     'a clock that moves nothing': [`title('Still'); const s = sphere({r: 1}); label(s, 'Ball'); onFrame((t) => { s.position.x = 0.0005 * Math.sin(t); });`, /nothing visibly changes/],
     'a NaN height later on': [`title('Late NaN'); const s = sphere({r: 1}); label(s, 'Ball'); loop(10); onFrame((t) => { s.position.x = Math.sin(t); s.position.y = Math.sqrt(3 - t); });`, /stops being a number \(NaN\)/],
     'a turn added each frame': [`title('Spin'); const s = box({size: [2, 1, 1]}); label(s, 'Bar'); onFrame((t) => { s.rotateY(0.3); s.position.x = Math.sin(t); });`, /somewhere else each time/],
@@ -234,6 +236,8 @@ try {
         [`views({'Earth\\'s side': [1, 0, 0], 'Top :)': [0, 1, 0.01], "Front (close)": {from: [0, 0, 1], zoom: 2}})`, 3],
         // A variable's keys cannot be read from the text: no count, and no fault.
         [`const V = {'A': [0, 0, 1], 'B': [0, 1, 0.01]}; views(V);`, null],
+        // A comment's apostrophe or bracket is a word too, not a quote or code.
+        [`views({\n  // the Moon's side\n  'Side': [1, 0, 0], /* top (close) */ 'Top': [0, 1, 0.01]\n})`, 2],
     ];
     for (const [text, want] of views) check(`viewCount ${want}: ${text.slice(0, 48)}…`, server.viewCount(text) === want, `got ${server.viewCount(text)}`);
     check('a good scene has no problems to send back', server.sceneProblems(WATER).length === 0 && server.sceneProblems(ORBIT).length === 0,
@@ -248,6 +252,7 @@ try {
         ['no title', WATER.replace(/title\([^)]*\);\n/, ''), /no title\(\)/],
         ['one viewpoint', WATER.replace(/views\(.*\);/, `views({'Front': [0, 0, 1]});`), /one viewpoint/],
         ['a position added to each frame', ORBIT.replace('earth.position.set(3 * Math.cos(a), 0, -3 * Math.sin(a));', 'earth.position.x += 0.01;'), /\+= or -=/],
+        ['a position added to each frame after a comment', ORBIT.replace('earth.position.set(3 * Math.cos(a), 0, -3 * Math.sin(a));', "// the Earth's step\nearth.position.x += 0.01;"), /\+= or -=/],
         ['a camera of its own', WATER + '\nconst cam = new THREE.PerspectiveCamera(50, 1, 0.1, 100);', /own renderer, camera/],
         ['a loop of its own', WATER + '\nrequestAnimationFrame(() => {});', /own renderer, camera, controls or animation loop/],
     ];
@@ -676,6 +681,8 @@ async function inBrowser(browserPath, threeCode) {
         }
         const left = await evaluate(`document.querySelectorAll('iframe').length`);
         check(`no probe frame is left behind (${left})`, left === 0);
+        const named = await draw(`title('Navy'); const s = sphere({r: 1, color: 'navy'}); label(s, 'Ball');`, { width: 720, dark: false });
+        check(`a CSS colour name is a colour (${named})`, named === 'ok');
 
         // ---- the settings gallery's thumbnail ----
         section('a thumbnail in the settings gallery, 144px tall');

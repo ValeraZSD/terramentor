@@ -77,7 +77,10 @@ export const SCENE3D_KIT_JS = String.raw`
         if (!rgb) {
             // three keeps a CSS name in linear light: read it back as sRGB,
             // as the hex values beside it are, or every named colour darkens.
-            try { var c = new T.Color(key), s = { r: 0, g: 0, b: 0 }; c.getRGB(s, T.SRGBColorSpace); rgb = s; } catch (e) { rgb = null; }
+            // A name three does not know it only warns about and leaves white.
+            if (Object.prototype.hasOwnProperty.call(T.Color.NAMES, key)) {
+                try { var c = new T.Color(key), s = { r: 0, g: 0, b: 0 }; c.getRGB(s, T.SRGBColorSpace); rgb = s; } catch (e) { rgb = null; }
+            }
             if (!rgb) { report('the colour "' + name + '" is not a colour: use a name (blue, red, green, orange, purple, teal, pink, yellow, brown, grey, ink, night) or a #rrggbb value.'); rgb = hexRgb(P.hues.blue || '#2563eb'); }
         }
         return toHex(readable(rgb, min == null ? 3 : min));
@@ -756,6 +759,11 @@ export const SCENE3D_KIT_JS = String.raw`
             for (var k = 0; k < boxes.length; k++) {
                 var d = boxes[k];
                 if (d !== b && d.ax > b.x - 6 && d.ax < b.x + b.l.w + 6 && d.ay > y - 6 && d.ay < y + b.l.h + 6) return true;
+            }
+            // Nor onto the stage's own hint or Play button.
+            for (var q = 0; q < hintBoxes.length; q++) {
+                var o = hintBoxes[q];
+                if (b.x < o.r && o.l < b.x + b.l.w && y < o.b && o.t < y + b.l.h) return true;
             }
             return false;
         }

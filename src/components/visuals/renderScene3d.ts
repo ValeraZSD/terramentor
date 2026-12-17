@@ -268,12 +268,14 @@ function probeScene(doc: string, token: string, width: number): Promise<{ h: num
 
 /**
  * Whether this browser can draw a scene at all: no WebGL 2, no scene, and
- * nothing to repair. Asked once a page load, and the context it opened to ask
- * is given back at once: a browser keeps only so many, and drops the oldest.
+ * nothing to repair. A yes is kept for the page load, a no asked again (a
+ * context lost for a moment is not a browser without WebGL 2), and the
+ * context opened to ask is given back at once: a browser keeps only so many,
+ * and drops the oldest.
  */
 let webgl2: boolean | null = null;
 function webgl2Missing(): boolean {
-    if (webgl2 === null) {
+    if (webgl2 !== true) {
         try {
             const gl = document.createElement('canvas').getContext('webgl2');
             webgl2 = !!gl;

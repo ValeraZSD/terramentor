@@ -36,6 +36,26 @@ function stringEnd(text, i) {
 }
 const QUOTE = new Set(['"', "'", '`']);
 
+/** The last character of the comment opened at `i` (a line comment stops before its newline), or -1 when none opens there. */
+function commentEnd(text, i) {
+    if (text[i] !== '/') return -1;
+    if (text[i + 1] === '/') { const n = text.indexOf('\n', i); return n < 0 ? text.length - 1 : n - 1; }
+    if (text[i + 1] === '*') { const n = text.indexOf('*/', i + 2); return n < 0 ? text.length - 1 : n + 1; }
+    return -1;
+}
+
+/** The text with its comments blanked: an apostrophe or bracket in one is a word, not code. */
+function withoutComments(text) {
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+        const end = commentEnd(text, i);
+        if (end >= 0) { out += ' '; i = end; continue; }
+        if (QUOTE.has(text[i])) { const j = stringEnd(text, i); out += text.slice(i, j + 1); i = j; continue; }
+        out += text[i];
+    }
+    return out;
+}
+
 /** The text between the brackets of the first `name(` call, or null. Brackets inside strings do not count. */
 function callArgs(code, name) {
     const at = new RegExp(`\\b${name}\\(`).exec(code);
@@ -59,7 +79,7 @@ function callArgs(code, name) {
  * keys cannot be counted from the text.
  */
 export function viewCount(code) {
-    const args = callArgs(String(code || ''), 'views');
+    const args = callArgs(withoutComments(String(code || '')), 'views');
     if (args == null) return 0;
     const trimmed = args.trim();
     if (!trimmed.startsWith('{')) return null;
@@ -77,7 +97,7 @@ export function viewCount(code) {
 
 /** Shapes and labels, so a redraw that drops parts to pass the check is not kept. */
 export function sceneCensus(code) {
-    const text = String(code || '');
+    const text = withoutComments(String(code || ''));
     return {
         shapes: (text.match(SHAPE_CALL) ?? []).length,
         labels: (text.match(/\blabel\(/g) ?? []).length,
@@ -86,7 +106,8 @@ export function sceneCensus(code) {
 
 /** What is wrong with a drawn scene that the reader would see, as sentences for the drawer. */
 export function sceneProblems(code) {
-    const text = String(code || '');
+    // Commented-out code is not part of the scene.
+    const text = withoutComments(String(code || ''));
     const out = [];
     if (!/\blabel\(/.test(text)) out.push('Nothing in the scene is named. Give every part the brief names a label(part, \'its name\').');
     if (!/\btitle\(/.test(text)) out.push('The scene has no title(). Name what it shows in a few words.');
