@@ -281,6 +281,9 @@ async function leadFacts(run) {
             return { off, led, covered };
         })()`);
 }
+// An SN2 attack seen from the side, the incoming and leaving atoms `far`
+// units out at the ends of the loop.
+const STRIP_SCENE = (far) => `title('Backside attack'); const C = sphere({r: 0.4, color: 'grey'}); for (let i = 0; i < 3; i++) { const a = deg(i * 120); rod([0, 0, 0], [-0.35, Math.cos(a), Math.sin(a)], {r: 0.06, color: 'grey'}); sphere({r: 0.22, at: [-0.35, Math.cos(a), Math.sin(a)], color: 'teal'}); } const O = sphere({r: 0.35, color: 'red'}); const Br = sphere({r: 0.5, color: 'brown'}); label(C, 'C'); label(O, 'O'); label(Br, 'Br'); loop(10); onFrame((t) => { const k = progress(t, 1, 8); O.position.x = lerp(-${far}, -1.5, k); Br.position.x = lerp(1.9, ${far}, k); }); views({'Side': [0, 0, 1], 'Along the axis': [-1, 0.1, 0.02]});`;
 const BROKEN = {
     'no shapes': [`title('Nothing'); label([0, 0, 0], 'here'); views({'A': [0, 0, 1], 'B': [0, 1, 0.01]});`, /no solid shapes/],
     'a NaN position': [`title('NaN'); const s = sphere({r: 1}); let k; s.position.x = k * 2; label(s, 'Ball');`, /not a number \(NaN\)/],
@@ -523,7 +526,7 @@ async function inBrowser(browserPath, threeCode) {
                 const c = new OffscreenCanvas(im.width, im.height), g = c.getContext('2d'); g.drawImage(im, 0, 0); return { d: g.getImageData(0, 0, im.width, im.height).data, w: im.width }; };
             const bg = window.__bg.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16));
             const RA = await read(${JSON.stringify(a)}), A = RA.d, B = ${b ? `(await read(${JSON.stringify(b)})).d` : 'null'};
-            let inked = 0, changed = 0, n = 0, minX = Infinity, maxX = -Infinity, light = 0;
+            let inked = 0, changed = 0, n = 0, minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, light = 0;
             for (let i = 0; i < A.length; i += 4) {
                 n++;
                 if (Math.abs(A[i] - bg[0]) + Math.abs(A[i + 1] - bg[1]) + Math.abs(A[i + 2] - bg[2]) > 30) {
@@ -532,12 +535,16 @@ async function inBrowser(browserPath, threeCode) {
                     const x = (i / 4) % RA.w;
                     if (x < minX) minX = x;
                     if (x > maxX) maxX = x;
+                    const y = Math.floor(i / 4 / RA.w);
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
                 }
                 if (B && B.length === A.length && Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]) > 30) changed++;
             }
             // span: the share of the picture's width between its first and last drawn column;
-            // light: how bright the drawn pixels are on average, 0 to 255.
-            return { inked: inked / n, changed: changed / n, span: maxX >= minX ? (maxX - minX + 1) / RA.w : 0, light: inked ? light / inked : 0 };
+            // tall: the same down its height; light: how bright the drawn pixels are on average, 0 to 255.
+            return { inked: inked / n, changed: changed / n, span: maxX >= minX ? (maxX - minX + 1) / RA.w : 0,
+                tall: maxY >= minY ? (maxY - minY + 1) / (A.length / 4 / RA.w) : 0, light: inked ? light / inked : 0 };
         })()`);
         // How many pixels inside each box differ between two pictures of one size.
         const differIn = (a, b, rects) => evaluate(`(async () => {
@@ -813,6 +820,30 @@ async function inBrowser(browserPath, threeCode) {
             await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
             return { drawn, span: (await pixels(await shot(b.stage))).span, seen };
         };
+        // An attacker flying in from 6 units off and a leaving atom flying 6
+        // the other way: framed round the flight, the molecule stood a
+        // quarter of a 640 stage high and a sixth of a phone's, in an empty
+        // band. A wide, flat model gets a shorter stage instead.
+        for (const width of [640, 300]) {
+            await open();
+            const drawn = await draw(STRIP_SCENE(6), { width, dark: true, still: true });
+            if (drawn !== 'ok') { check(`a molecule framed round a long flight draws at ${width}px`, false, drawn); continue; }
+            const run = await frame();
+            const b = await boxes(run);
+            keep(`strip-${width}-dark`, await shot(b.frame));
+            await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            const px = await pixels(await shot(b.stage));
+            // On a phone the stage stops at 180 px: the band goes, the
+            // molecule stays as wide as before (a shorter flight is the
+            // drawer's to make).
+            if (width >= 560) {
+                check(`a molecule framed round a long flight stands over a third of its shortened stage high at ${width}px, as wide as before (${pct(px.tall)} of ${Math.round(b.stage.h)} px, ${pct(px.span)} wide)`,
+                    px.tall >= 0.35 && px.span > 0.5 && b.stage.h < 300);
+            } else {
+                check(`a molecule framed round a long flight gets a 180 px stage on a phone, as wide as before (${pct(px.tall)} of ${Math.round(b.stage.h)} px, ${pct(px.span)} wide)`,
+                    b.stage.h <= 181 && px.span > 0.45);
+            }
+        }
         const ring = await spanOf(RING, 'ring-640-dark');
         check(`a ring of balls seen from a corner draws (${ring.drawn})`, ring.drawn === 'ok');
         check(`...and is framed round the balls, not round the corners of its box (${pct(ring.span)} of the width)`, ring.span >= 0.8);

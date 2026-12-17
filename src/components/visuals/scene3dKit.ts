@@ -462,10 +462,12 @@ export const SCENE3D_KIT_JS = String.raw`
         var pitch = Math.max(-1.53, Math.min(1.53, Math.asin(Math.max(-1, Math.min(1, d.y)))));
         // A close look at one point frames a share of the scene round it; a
         // view of the whole frames it as tight as this side of it allows, but
-        // never so close that turning it a little loses much of it.
+        // never so close that turning it a little loses much of it. That
+        // floor is measured on the stage's height, so a stage shortened for
+        // a wide, flat model lowers it as much: else the model shrinks with it.
         if (view.look) return { yaw: yaw, pitch: pitch, dist: fitDistance(fit.r / Math.max(1, view.zoom)), target: target };
         var tight = tightPose(yaw, pitch, target);
-        return { yaw: yaw, pitch: pitch, dist: Math.max(tight.dist, fitDistance(fit.r) * 0.6) / Math.max(0.2, view.zoom), target: tight.target };
+        return { yaw: yaw, pitch: pitch, dist: Math.max(tight.dist, fitDistance(fit.r) * 0.6 * squatK) / Math.max(0.2, view.zoom), target: tight.target };
     }
     function goTo(i, instant) {
         var v = viewList[i];
@@ -892,11 +894,15 @@ export const SCENE3D_KIT_JS = String.raw`
     }
     // The stage's height follows its width: taller than wide on a phone is
     // too tall to scroll past, so a narrow stage is nearly square and a wide
-    // one a landscape picture, both within what a card holds.
+    // one a landscape picture, both within what a card holds. A wide, flat
+    // model shortens it (squat(), below), never under 180 px.
+    var shortBy = 1, squatK = 1;
     function size() {
         var w = Math.max(1, stageEl.clientWidth);
+        var full = w < 560 ? Math.max(240, Math.min(380, w * 0.85)) : Math.max(260, Math.min(460, w * 0.6));
         var h = CFG.thumb ? Math.max(80, Math.round(CFG.thumb) - 8)
-            : Math.round(w < 560 ? Math.max(240, Math.min(380, w * 0.85)) : Math.max(260, Math.min(460, w * 0.6)));
+            : Math.round(shortBy < 1 ? Math.max(Math.min(180, full), full * shortBy) : full);
+        squatK = CFG.thumb ? 1 : Math.min(1, h / full);
         if (stageEl.style.height !== h + 'px') stageEl.style.height = h + 'px';
         if (canvas.width === Math.round(w * renderer.getPixelRatio()) && canvas.height === Math.round(h * renderer.getPixelRatio())) return;
         renderer.setSize(w, h, false);
@@ -1131,6 +1137,48 @@ export const SCENE3D_KIT_JS = String.raw`
         for (var p = 3; p < px.length; p += 64) { n++; if (px[p] > 8) lit++; }
         if (lit < n * 0.003) report('the scene draws nothing visible from its first view: build the shapes around the origin and give them sizes of about 0.2 to 5 units.');
     }
+    // A model that is a wide, flat strip from its first view gets a shorter
+    // stage, so it does not sit in an empty band of stage above and below.
+    // A part that flies in from far off and another that leaves far the
+    // other way make the camera frame the flight (an SN2 reaction: HO- and
+    // Br- 13 units apart round a molecule 2 units tall stood a quarter of a
+    // 640 stage high, a sixth of a phone's). Sending it back instead would
+    // leave an error card where the second drawing is a strip too.
+    // Only a WIDE strip: a helix or a tower is tall and narrow by nature, and
+    // on the bench every other scene stands at least 0.6 of its width high.
+    function squat() {
+        if (CFG.thumb) return;
+        var s = spread();
+        if (!s || s.fh >= 0.6 * s.fw) return;
+        // The stage keeps its width, which binds the fit, so the model keeps
+        // its size and the band round it goes: at most to 0.55 of the height.
+        shortBy = Math.max(0.55, s.fh / (0.6 * s.fw));
+        size();
+    }
+    // From the camera where it stands, the share of the stage's width and
+    // height the points it frames cover (the whole loop, every name).
+    function spread() {
+        var P = fit.pts || [];
+        if (P.length < 8) return null;
+        camera.updateMatrixWorld(true);
+        var right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+        var up = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+        var q = new T.Vector3(), x0 = 1, x1 = -1, y0 = 1, y1 = -1;
+        for (var i = 0; i < P.length; i += 4) {
+            for (var k = 0; k < 5; k++) {
+                var r = k === 0 ? 0 : P[i + 3];
+                if (k > 0 && !r) break;
+                q.set(P[i], P[i + 1], P[i + 2]);
+                if (k === 1) q.addScaledVector(right, r); else if (k === 2) q.addScaledVector(right, -r);
+                else if (k === 3) q.addScaledVector(up, r); else if (k === 4) q.addScaledVector(up, -r);
+                q.project(camera);
+                if (!isFinite(q.x) || !isFinite(q.y) || q.z > 1) continue;
+                x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+            }
+        }
+        if (x1 < x0 || y1 < y0) return null;
+        return { fw: Math.min(1, (x1 - x0) / 2), fh: Math.min(1, (y1 - y0) / 2) };
+    }
     // The held picture: the sampled moment with the most of the scene showing
     // (a scene that builds itself up is held built, not empty), earliest on a tie.
     function poster(times) {
@@ -1180,6 +1228,7 @@ export const SCENE3D_KIT_JS = String.raw`
             at(t);
             buildViews();
             goTo(0, true);
+            squat();
             if (CFG.validate) blank();
             if (CFG.validate && problems.length) { window.__s3fail(problems.join(' ')); return; }
             if (!labels.length) labelsEl.hidden = true;
