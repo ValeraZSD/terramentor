@@ -534,12 +534,16 @@ export const SCENE3D_KIT_JS = String.raw`
     var frameNo = 0;
     // What can hide a name: a part one cannot see through. Behind water
     // drawn at a quarter opacity, the trench's name was dimmed as hidden.
+    // three.js draws a material solid unless it is transparent, whatever its
+    // opacity; a mesh hides names when any of its shown materials is solid.
+    function hides(m) {
+        return !m || (m.visible !== false && (!m.transparent || m.opacity >= 0.5));
+    }
     function solids() {
         var out = [];
         scene.traverse(function (o) {
             if (!o.isMesh || !visibleUp(o)) return;
-            var m = Array.isArray(o.material) ? o.material[0] : o.material;
-            if (!m || m.opacity >= 0.5) out.push(o);
+            if (Array.isArray(o.material) ? o.material.some(hides) : hides(o.material)) out.push(o);
         });
         return out;
     }
@@ -777,8 +781,8 @@ export const SCENE3D_KIT_JS = String.raw`
             }
             return false;
         }
-        // How much of the other named parts words at height y cover, as rows
-        // of the words' width; a part holding the label's own point is its own.
+        // How much of the other named parts words at height y cover, as pixel
+        // rows of the words' width; a part holding the label's own point is its own.
         function onParts(b, y) {
             var a = 0;
             items.forEach(function (o, k) {
@@ -796,8 +800,8 @@ export const SCENE3D_KIT_JS = String.raw`
             for (var s = 1; s < reach; s++) {
                 [b.y + s, b.y - s].forEach(function (y) {
                     if (y < 2 || y + b.l.h > H - 2 || clash(b, y, i)) return;
-                    // Two rows of words on a part cost three label heights:
-                    // at three a row, 6 px down onto the Earth beat 28 px up.
+                    // Two pixel rows of words on a part already cost three label
+                    // heights: at three a row, 6 px down onto the Earth beat 28 px up.
                     var cost = s + Math.min(1, onParts(b, y) / 2) * b.l.h * 3 + Math.abs(y + b.l.h / 2 - b.ay) * 0.01;
                     if (!best || cost < best.cost) best = { y: y, cost: cost };
                     reach = Math.min(reach, s + b.l.h * 3 + 1);

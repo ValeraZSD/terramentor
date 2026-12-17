@@ -223,6 +223,15 @@ box({size: [2.4, 2.4, 0.2], at: [1.6, 0, 1], color: 'grey'});
 const b = sphere({r: 0.5, at: [1.6, 0, 0], color: 'orange'});
 label(b, 'Behind a wall');
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// A wall built straight from three.js with an opacity but not marked
+// transparent: three.js draws it solid, so the name behind it is hidden.
+const HANDWALL = `title('A wall built by hand');
+const w = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 0.2), new THREE.MeshStandardMaterial({color: 0x888888, opacity: 0.3}));
+w.position.set(0, 0, 1);
+scene.add(w);
+const a = sphere({r: 0.5, at: [0, 0, 0], color: 'orange'});
+label(a, 'Behind a hand-built wall');
+views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
 // A moon's unlit half and a part the drawer called black.
 const NIGHT = `title('The unlit half');
 sphere({r: 1, at: [-1.2, 0, 0], color: 'night'});
@@ -742,6 +751,14 @@ async function inBrowser(browserPath, threeCode) {
             const seen = await read(await frame());
             check(`...and only the one behind the wall is dimmed as hidden (${JSON.stringify(seen.dimmed)} of ${seen.labels.join(', ')})`,
                 seen.labels.length === 2 && seen.dimmed.length === 1 && seen.dimmed[0] === 'Behind a wall');
+        }
+        await open();
+        r = await draw(HANDWALL, { width: 640, dark: true, still: true });
+        check(`a part behind a hand-built wall with an opacity but not transparent draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const seen = await read(await frame());
+            check(`...and its name is dimmed as hidden, as three.js draws that wall solid (${JSON.stringify(seen.dimmed)} of ${seen.labels.join(', ')})`,
+                seen.labels.length === 1 && seen.dimmed.length === 1);
         }
         // A dashed line may run off the stage: an axis drawn far into space
         // is a direction, and framing all of it left the orbit small.
