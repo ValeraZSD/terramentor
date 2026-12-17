@@ -237,6 +237,13 @@ label([-1.5, 0, 0], 'Inside the beam');
 box({size: [1.6, 1.6, 0.2], at: [2.2, 0, 1], color: 'grey'});
 label([2.2, 0, 0], 'Behind the wall');
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// A name at the very centre of a box seen square on: the line of sight
+// runs through the seam between each face's two triangles, where three.js
+// reports the crossing twice.
+const CORE = `title('The core');
+box({size: [2, 2, 2], at: [0, 0, 0], color: 'orange'});
+label([0, 0, 0], 'Core');
+views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
 // A wall built straight from three.js with an opacity but not marked
 // transparent: three.js draws it solid, so the name behind it is hidden.
 const HANDWALL = `title('A wall built by hand');
@@ -284,6 +291,8 @@ const BROKEN = {
     'a NaN height later on': [`title('Late NaN'); const s = sphere({r: 1}); label(s, 'Ball'); loop(10); onFrame((t) => { s.position.x = Math.sin(t); s.position.y = Math.sqrt(3 - t); });`, /stops being a number \(NaN\)/],
     'a turn added each frame': [`title('Spin'); const s = box({size: [2, 1, 1]}); label(s, 'Bar'); onFrame((t) => { s.rotateY(0.3); s.position.x = Math.sin(t); });`, /somewhere else each time/],
     'the whole model spinning by itself': [`title('Spinning crystal'); const parts = []; for (let x = -1; x <= 1; x += 2) for (let y = -1; y <= 1; y += 2) for (let z = -1; z <= 1; z += 2) parts.push(sphere({r: 0.3, at: [x, y, z], color: x * y * z > 0 ? 'green' : 'purple'})); const c = group(...parts); label(parts[0], 'Ion'); loop(8); onFrame((t) => { c.rotation.y = deg(90 * progress(t, 0, 6)); }); views({'Corner': [1, 0.8, 1], 'Above': [0, 1, 0.01]});`, /whole model turns by itself/],
+    // Still guide lines beside it do not hide the spin: only shapes count.
+    'the whole model spinning beside still axes': [`title('Spinning crystal'); const parts = []; for (let x = -1; x <= 1; x += 2) for (let y = -1; y <= 1; y += 2) for (let z = -1; z <= 1; z += 2) parts.push(sphere({r: 0.3, at: [x, y, z], color: x * y * z > 0 ? 'green' : 'purple'})); const c = group(...parts); for (const d of [[2, 0, 0], [0, 2, 0], [0, 0, 2], [2, 2, 0]]) line([[-d[0], -d[1], -d[2]], d], {color: 'grey'}); label(parts[0], 'Ion'); loop(8); onFrame((t) => { c.rotation.y = deg(90 * progress(t, 0, 6)); }); views({'Corner': [1, 0.8, 1], 'Above': [0, 1, 0.01]});`, /whole model turns by itself/],
     'a syntax error': [`title('Typo'); const s = sphere({r: 1};`, /^JavaScript /],
     'a throw on the clock': [`title('Throws'); const s = sphere({r: 1}); label(s, 'Ball'); onFrame((t) => { if (t > 1) notDefinedAnywhere(); s.position.x = Math.sin(t); });`, /notDefinedAnywhere/],
     'a navigation': [`title('Away'); sphere({r: 1}); window.location.href = 'https://example.com';`, /navigation/],
@@ -776,6 +785,14 @@ async function inBrowser(browserPath, threeCode) {
                 seen.labels.length === 2 && seen.dimmed.length === 1 && seen.dimmed[0] === 'Behind the wall');
         }
         await open();
+        r = await draw(CORE, { width: 640, dark: true, still: true });
+        check(`a name at the centre of a box seen square on draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const seen = await read(await frame());
+            check(`...and is not dimmed by the box it is inside (${JSON.stringify(seen.dimmed)} of ${seen.labels.join(', ')})`,
+                seen.labels.length === 1 && seen.dimmed.length === 0);
+        }
+        await open();
         r = await draw(HANDWALL, { width: 640, dark: true, still: true });
         check(`a part behind a hand-built wall with an opacity but not transparent draws (${r})`, r === 'ok');
         if (r === 'ok') {
@@ -820,8 +837,15 @@ async function inBrowser(browserPath, threeCode) {
             const got = await draw(code, { width: 720, dark: false });
             check(`${name}: ${String(got).slice(0, 110)}`, typeof got === 'string' && got.startsWith('ERR ') && re.test(got.slice(4)));
         }
+        // Counted before any scene below draws: a scene that draws keeps its frame.
         const left = await evaluate(`document.querySelectorAll('iframe').length`);
         check(`no probe frame is left behind (${left})`, left === 0);
+        // Parts that each turn where they stand are not the model spinning:
+        // compass needles swinging round together, gears turning in turn.
+        const needles = await draw(`title('Needles in a field'); const n = []; for (let i = 0; i < 6; i++) n.push(box({size: [1, 0.12, 0.12], at: [i * 1.5 - 3.75, 0, 0], color: 'red'})); label(n[0], 'Needle'); loop(8); onFrame((t) => { n.forEach((b) => { b.rotation.y = deg(90 * progress(t, 0, 6)); }); }); views({'Above': [0, 1, 0.01], 'Side': [0, 0.3, 1]});`, { width: 720, dark: false });
+        check(`needles that each turn where they stand are not the whole model spinning (${String(needles).slice(0, 110)})`, needles === 'ok');
+        const gears = await draw(`title('Gears'); const g = []; for (let i = 0; i < 5; i++) g.push(box({size: [1.2, 1.2, 0.3], at: [i * 1.6 - 3.2, 0, 0], color: i % 2 ? 'blue' : 'orange'})); label(g[0], 'Gear'); loop(8); onFrame((t) => { g.forEach((b, i) => { b.rotation.z = deg((i % 2 ? -1 : 1) * 90 * progress(t, 0, 6)); }); }); views({'Front': [0, 0, 1], 'Corner': [1, 0.6, 1]});`, { width: 720, dark: false });
+        check(`gears turning in turn are not the whole model spinning (${String(gears).slice(0, 110)})`, gears === 'ok');
         const named = await draw(`title('Navy'); const s = sphere({r: 1, color: 'navy'}); label(s, 'Ball');`, { width: 720, dark: false });
         check(`a CSS colour name is a colour (${named})`, named === 'ok');
 

@@ -449,7 +449,9 @@ export const SCENE3D_KIT_JS = String.raw`
             if (Math.abs(mx) < 0.005 && Math.abs(my) < 0.005) break;
             at.addScaledVector(right, mx * need * tanH).addScaledVector(up, my * need * tanV);
         }
-        return { dist: need, target: at };
+        // A little to spare: a sphere's edge seen off the axis, and the
+        // corners of a long mesh between its sampled points, reach past them.
+        return { dist: need * 1.04, target: at };
     }
     function poseOf(view) {
         var d = v3(view.from, 'a view direction');
@@ -564,18 +566,28 @@ export const SCENE3D_KIT_JS = String.raw`
     function hides(m) {
         return !m || (m.visible !== false && (!m.transparent || m.opacity >= 0.5));
     }
-    // Whether point p lies inside mesh o, on the ray the raycaster is set to
-    // (camera to p): both faces counted, an odd number of crossings is inside.
+    // Whether point p lies inside mesh o: from p outwards, both faces
+    // counted, an odd number of crossings is inside. A line through the seam
+    // between two triangles crosses twice (a name at the centre of a box
+    // seen square on), so three lines that cannot all hit seams vote.
     // The box test first keeps a flat plane in front from counting as one.
-    var holdsBox = new T.Box3();
+    var holdsBox = new T.Box3(), holdsRay = new T.Raycaster();
+    var holdsDirs = [[0.267, 0.534, 0.802], [-0.732, 0.183, 0.656], [0.408, -0.816, 0.408]].map(function (d) { return new T.Vector3(d[0], d[1], d[2]).normalize(); });
     function holds(o, p) {
         if (!holdsBox.setFromObject(o).containsPoint(p)) return false;
         var ms = Array.isArray(o.material) ? o.material : [o.material];
         var sides = ms.map(function (m) { return m ? m.side : 0; });
-        ms.forEach(function (m) { if (m) m.side = T.DoubleSide; });
-        var n = raycaster.intersectObject(o, false).length;
-        ms.forEach(function (m, i) { if (m) m.side = sides[i]; });
-        return n % 2 === 1;
+        var odd = 0;
+        try {
+            ms.forEach(function (m) { if (m) m.side = T.DoubleSide; });
+            holdsDirs.forEach(function (d) {
+                holdsRay.set(p, d);
+                if (holdsRay.intersectObject(o, false).length % 2 === 1) odd++;
+            });
+        } finally {
+            ms.forEach(function (m, i) { if (m) m.side = sides[i]; });
+        }
+        return odd >= 2;
     }
     function solids() {
         var out = [];
@@ -940,14 +952,16 @@ export const SCENE3D_KIT_JS = String.raw`
     function sample(time) {
         at(time);
         scene.updateMatrixWorld(true);
-        var out = [];
+        var out = [], seen = new Set();
         made.forEach(function (o) {
             o.traverse(function (x) {
-                if (!(x.isMesh || x.isLine)) return;
+                // A shape put in a group is reached from both: once each.
+                if (!(x.isMesh || x.isLine) || seen.has(x)) return;
+                seen.add(x);
                 var p = new T.Vector3(), q = new T.Quaternion(), s = new T.Vector3();
                 x.matrixWorld.decompose(p, q, s);
                 var ms = Array.isArray(x.material) ? x.material : [x.material];
-                out.push({ p: p, q: q, s: s, v: visibleUp(x), o: ms.reduce(function (a, m) { return a + (m ? m.opacity : 1); }, 0),
+                out.push({ p: p, q: q, s: s, v: visibleUp(x), m: !!x.isMesh, o: ms.reduce(function (a, m) { return a + (m ? m.opacity : 1); }, 0),
                     c: ms.reduce(function (a, m) { return a + (m && m.color ? m.color.r + m.color.g + m.color.b : 0); }, 0) });
             });
         });
@@ -1008,7 +1022,7 @@ export const SCENE3D_KIT_JS = String.raw`
             });
         });
         if (box.isEmpty()) {
-            fit.pts = guides;
+            fit.pts = guides.concat(pts);
             return guide.isEmpty() ? null : guide;
         }
         box.union(named);
@@ -1073,17 +1087,33 @@ export const SCENE3D_KIT_JS = String.raw`
                     break;
                 }
             }
-            // The whole model turning by itself: most of its shapes turned the
-            // same way at one moment. The reader turns it; a crystal that
-            // spins also has to be framed round its whole sweep, small.
-            var solid = first.filter(function (s) { return s.v; }).length;
-            for (var w = 1; w < times.length && solid >= 4; w++) {
-                var then = sample(times[w]), turned = 0;
+            // The whole model turning by itself: at one moment most of its
+            // shapes have turned by the same rotation AND stand where that
+            // rotation carries them, as one rigid body. The reader turns it;
+            // a crystal that spins also has to be framed round its whole
+            // sweep, small. Needles or gears that each turn where they
+            // stand keep their places, so they are not counted.
+            var solid = first.filter(function (s) { return s.v && s.m; }).length;
+            var angleOf = function (q) { return 2 * Math.acos(Math.min(1, Math.abs(q.w))); };
+            var spun = false;
+            for (var w = 1; w < times.length && solid >= 4 && !spun; w++) {
+                var then = sample(times[w]), turns = [];
                 for (var u = 0; u < Math.min(first.length, then.length); u++) {
-                    if (!first[u].v || !finite(first[u]) || !finite(then[u])) continue;
-                    if (2 * Math.acos(Math.min(1, Math.abs(first[u].q.dot(then[u].q)))) > 0.44) turned++;
+                    if (!first[u].v || !first[u].m || !finite(first[u]) || !finite(then[u])) continue;
+                    turns.push({ d: then[u].q.clone().multiply(first[u].q.clone().invert()), p0: first[u].p, p1: then[u].p });
                 }
-                if (turned >= solid * 0.75) {
+                for (var c = 0; c < turns.length && c < 12 && !spun; c++) {
+                    var R = turns[c].d;
+                    if (angleOf(R) <= 0.44) continue;
+                    var together = 0, rel = new T.Vector3();
+                    for (var k = 0; k < turns.length; k++) {
+                        if (angleOf(turns[k].d.clone().multiply(R.clone().invert())) > 0.2) continue;
+                        rel.subVectors(turns[k].p0, turns[c].p0).applyQuaternion(R).add(turns[c].p1);
+                        if (rel.distanceTo(turns[k].p1) <= span * 0.05) together++;
+                    }
+                    spun = together >= solid * 0.75;
+                }
+                if (spun) {
                     report('the whole model turns by itself (most of its shapes turn together over the loop): never spin the whole scene, the reader turns it by hand; move only the part the brief says moves.');
                     break;
                 }
