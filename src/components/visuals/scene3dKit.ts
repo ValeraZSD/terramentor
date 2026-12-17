@@ -790,7 +790,9 @@ export const SCENE3D_KIT_JS = String.raw`
             for (var s = 1; s < reach; s++) {
                 [b.y + s, b.y - s].forEach(function (y) {
                     if (y < 2 || y + b.l.h > H - 2 || clash(b, y, i)) return;
-                    var cost = s + onParts(b, y) * 3 + Math.abs(y + b.l.h / 2 - b.ay) * 0.01;
+                    // Two rows of words on a part cost three label heights:
+                    // at three a row, 6 px down onto the Earth beat 28 px up.
+                    var cost = s + Math.min(1, onParts(b, y) / 2) * b.l.h * 3 + Math.abs(y + b.l.h / 2 - b.ay) * 0.01;
                     if (!best || cost < best.cost) best = { y: y, cost: cost };
                     reach = Math.min(reach, s + b.l.h * 3 + 1);
                 });
