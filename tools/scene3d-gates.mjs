@@ -130,6 +130,44 @@ label([0.3, -0.05, 0], 'Trench');
 label([0.6, 1.2, 0], 'Plate boundary');
 caption('The seafloor is deepest at the trench, where the oceanic plate bends down.');
 views({'Side': [0, 0, 1], 'Angled': [0.6, 0.5, 1]});`;
+// A drawer's moon phases, held with the Moon up and right of the Earth, the
+// Earth in a colour given. On a phone the Moon's words could not start at
+// its dot above or below it (they ran off the stage) and went on the Earth.
+const PHASES = (earth) => `title('Moon phases from above');
+const R = 3, mr = 0.35;
+const sun = sphere({r: 0.9, at: [-7.5, 0, 0], color: 'yellow'});
+label(sun, 'Sun');
+for (let i = -3; i <= 3; i++) arrow([-6.3, 0, i * 1.1], [-4.6, 0, i * 1.1], {color: 'yellow'});
+label([-5.4, 0, 2.6], 'Sunlight');
+const earth = sphere({r: 0.5, at: [0, 0, 0], color: '${earth}'});
+label(earth, 'Earth');
+const orbit = ring({r: R, color: 'grey', dashed: true});
+label([0, 0, R + 0.3], 'Orbit');
+const head = sphere({r: 0.09, at: [0.92, 0.15, 0], color: 'orange'});
+const figure = pivot([0, 0, 0],
+  rod([0.5, 0.15, 0], [0.82, 0.15, 0], {r: 0.035, color: 'orange'}),
+  rod([0.62, 0.15, 0], [0.72, 0.15, 0.14], {r: 0.03, color: 'orange'}),
+  rod([0.62, 0.15, 0], [0.72, 0.15, -0.14], {r: 0.03, color: 'orange'}),
+  rod([0.5, 0.15, 0], [0.58, 0.15, 0.12], {r: 0.03, color: 'orange'}),
+  rod([0.5, 0.15, 0], [0.58, 0.15, -0.12], {r: 0.03, color: 'orange'}),
+  head);
+label(head, 'Observer');
+const lit = sphere({r: mr, at: [0, 0, 0], color: 'yellow'});
+const dark = sphere({r: mr * 1.01, at: [0, 0, 0], color: 'night'});
+dark.geometry = new THREE.SphereGeometry(mr * 1.01, 32, 16, 0, Math.PI);
+dark.rotation.y = deg(90);
+const moon = group(lit, dark);
+label(lit, 'Moon');
+const sight = line([[0, 0, 0], [R, 0, 0]], {color: 'grey', dashed: true});
+views({'Above': [0, 1, 0.01], 'Tilted': [0.2, 0.8, 1]});
+loop(32);
+onFrame((t) => {
+  const a = t / 32 * 2 * Math.PI + 0.236;
+  moon.position.set(R * Math.cos(a), 0, -R * Math.sin(a));
+  figure.rotation.y = a;
+  sight.rotation.y = a;
+  caption('Full moon: we face the whole lit half. The Moon is always half-lit.');
+});`;
 // A moon's unlit half and a part the drawer called black.
 const NIGHT = `title('The unlit half');
 sphere({r: 1, at: [-1.2, 0, 0], color: 'night'});
@@ -408,6 +446,21 @@ async function inBrowser(browserPath, threeCode) {
             // light: how bright the drawn pixels are on average, 0 to 255.
             return { inked: inked / n, changed: changed / n, span: maxX >= minX ? (maxX - minX + 1) / RA.w : 0, light: inked ? light / inked : 0 };
         })()`);
+        // How many pixels inside each box differ between two pictures of one size.
+        const differIn = (a, b, rects) => evaluate(`(async () => {
+            const read = async (data) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+                const c = new OffscreenCanvas(im.width, im.height), g = c.getContext('2d'); g.drawImage(im, 0, 0); return { d: g.getImageData(0, 0, im.width, im.height).data, w: im.width, h: im.height }; };
+            const A = await read(${JSON.stringify(a)}), B = await read(${JSON.stringify(b)});
+            return ${JSON.stringify(rects)}.map((r) => {
+                let n = 0;
+                for (let y = Math.max(0, Math.floor(r.t)); y < Math.min(A.h, Math.ceil(r.b)); y++)
+                    for (let x = Math.max(0, Math.floor(r.l)); x < Math.min(A.w, Math.ceil(r.r)); x++) {
+                        const i = (y * A.w + x) * 4;
+                        if (Math.abs(A.d[i] - B.d[i]) + Math.abs(A.d[i + 1] - B.d[i + 1]) + Math.abs(A.d[i + 2] - B.d[i + 2]) > 30) n++;
+                    }
+                return n;
+            });
+        })()`);
         const keep = (name, data) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(data, 'base64')); } };
         const pct = (x) => `${(x * 100).toFixed(1)}%`;
         // What the reader sees inside the frame: its words, its labels, its buttons.
@@ -571,6 +624,34 @@ async function inBrowser(browserPath, threeCode) {
             check(`...no dot sits on another label's words (${leads.covered})`, leads.covered === 0);
             check(`...and words off their point keep a line to it (${leads.led} of ${leads.off})`, leads.led === leads.off);
             keep('slab-300-dark', await shot((await boxes(run)).frame));
+        }
+        // Words moved off a dot stand beside the other named parts, not on
+        // them. The Earth drawn blue and then red: the pixels that differ are
+        // the Earth, and no name but its own may cover them.
+        await open();
+        r = await draw(PHASES('blue'), { width: 300, dark: true, still: true });
+        check(`a crowded orbit on a 300px card draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const words = await run(`(() => { const st = document.getElementById('s3-stage').getBoundingClientRect();
+                return [...document.querySelectorAll('.s3-label')].filter((l) => l.style.display !== 'none').map((l) => {
+                    const s = l.querySelector('span').getBoundingClientRect();
+                    return { text: l.textContent, l: s.left - st.left, r: s.right - st.left, t: s.top - st.top, b: s.bottom - st.top };
+                }); })()`);
+            const b = await boxes(run);
+            keep('phases-300-dark', await shot(b.frame));
+            await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            const blue = await shot(b.stage);
+            await open();
+            await draw(PHASES('red'), { width: 300, dark: true, still: true });
+            const run2 = await frame();
+            await run2(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            const red = await shot((await boxes(run2)).stage);
+            const others = words.filter((w) => w.text !== 'Earth');
+            const under = await differIn(blue, red, others);
+            const onEarth = others.filter((w, i) => under[i] > 4).map((w) => w.text);
+            check(`...and no other name's words sit on the Earth (${onEarth.join(', ') || 'none'}; ${under.reduce((s, n) => s + n, 0)} px under words)`,
+                (await differIn(blue, red, [{ l: 0, t: 0, r: 9999, b: 9999 }]))[0] > 50 && onEarth.length === 0);
         }
         // The unlit half of a moon is dark on every page: drawn in the
         // page's ink it turned white on a dark page and read as the lit half.

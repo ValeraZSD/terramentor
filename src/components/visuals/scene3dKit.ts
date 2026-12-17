@@ -697,6 +697,11 @@ export const SCENE3D_KIT_JS = String.raw`
                         tries.push({ key: c.key + r, ax: c.ax, ay: c.ay, left: c.left, bx: c.bx + dx, by: c.by + dy });
                     });
                 });
+                // Above and below, the words may also end at the dot: near the
+                // stage's right edge, words starting there run off it, and the
+                // only place left was across the next part.
+                tries.push({ key: 'uL', ax: xIn, ay: rect.t - 4 - h / 2, left: true, bx: xIn - w + 5, by: rect.t - 4 - h },
+                    { key: 'dL', ax: xIn, ay: rect.b + 4 + h / 2, left: true, bx: xIn - w + 5, by: rect.b + 4 });
             } else {
                 var lf = it.x > W * 0.62;
                 var start = { key: 's', left: false, bx: it.x - 5 }, end = { key: 'e', left: true, bx: it.x - w + 5 };
@@ -737,10 +742,12 @@ export const SCENE3D_KIT_JS = String.raw`
         // down, a label whose words cover a settled label's words, or any
         // other label's dot (drawn over every word, a dot takes a letter),
         // moves up or down to the nearest place clear of both, the side
-        // nearer its own point on a tie, never off the stage. Each label
-        // moves once: rules that pushed words down, then off a dot, then
-        // apart again slid one name past dot after dot and left another
-        // dot on the first letter of a name.
+        // nearer its own point on a tie, never off the stage. A place off
+        // the other named parts wins over a nearer one on them, up to three
+        // label heights further: the nearest place put "Moon" on the Earth.
+        // Each label moves once: rules that pushed words down, then off a
+        // dot, then apart again slid one name past dot after dot and left
+        // another dot on the first letter of a name.
         function clash(b, y, settled) {
             for (var j = 0; j < settled; j++) {
                 var a = boxes[j];
@@ -752,16 +759,31 @@ export const SCENE3D_KIT_JS = String.raw`
             }
             return false;
         }
+        // How much of the other named parts words at height y cover, as rows
+        // of the words' width; a part holding the label's own point is its own.
+        function onParts(b, y) {
+            var a = 0;
+            items.forEach(function (o, k) {
+                var r = o.rect;
+                if (!r || k === b.n || (b.ax >= r.l && b.ax <= r.r && b.ay >= r.t && b.ay <= r.b)) return;
+                a += overlap(b.x, y, b.l.w, b.l.h, r.l, r.r, r.t, r.b);
+            });
+            return a / b.l.w;
+        }
         boxes.sort(function (a, b) { return a.y - b.y; });
         boxes.forEach(function (b, i) {
             b.y = Math.max(2, Math.min(H - b.l.h - 2, b.y));
             if (!clash(b, b.y, i)) return;
-            for (var s = 1; s < H; s++) {
-                var dn = b.y + s, up = b.y - s;
-                var okD = dn + b.l.h <= H - 2 && !clash(b, dn, i), okU = up >= 2 && !clash(b, up, i);
-                if (okD && okU) { b.y = Math.abs(dn + b.l.h / 2 - b.ay) <= Math.abs(up + b.l.h / 2 - b.ay) ? dn : up; return; }
-                if (okD || okU) { b.y = okD ? dn : up; return; }
+            var best = null, reach = H;
+            for (var s = 1; s < reach; s++) {
+                [b.y + s, b.y - s].forEach(function (y) {
+                    if (y < 2 || y + b.l.h > H - 2 || clash(b, y, i)) return;
+                    var cost = s + onParts(b, y) * 3 + Math.abs(y + b.l.h / 2 - b.ay) * 0.01;
+                    if (!best || cost < best.cost) best = { y: y, cost: cost };
+                    reach = Math.min(reach, s + b.l.h * 3 + 1);
+                });
             }
+            if (best) b.y = best.y;
         });
         boxes.forEach(function (b) {
             var y = Math.max(2, Math.min(H - b.l.h - 2, b.y));
