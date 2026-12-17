@@ -2687,6 +2687,7 @@
   "Go to the question": "الانتقال إلى السؤال",
   "Goal": "الهدف",
   "Good": "جيدا",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "تحاسب Google مفتاح Gemini الخاص بك ما دام المعلّم يعمل مباشرةً: نحو {{low}} إلى {{high}} دولار أمريكي في الساعة بأسعار Google ({{month}}).",
   "Got it": "فهمت",
   "Got it, continue": "فهمت، متابعة",
   "GPT models, with your own OpenAI API key.": "نماذج GPT، بمفتاح OpenAI API الخاص بك.",
