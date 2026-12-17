@@ -209,6 +209,11 @@ const pts = [];
 for (let i = 0; i <= 24; i++) { const a = Math.PI * i / 24; pts.push([4 * Math.cos(a), 4 * Math.sin(a), 0]); }
 line(pts, {color: 'grey'${dashed ? ', dashed: true' : ''}});
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// Three views with long names on a phone: each button is as wide as its name
+// needs, not a third of the row with the rest cut to "Three-qu...".
+const LONGVIEWS = `title('Three long view names');
+box({size: [2, 1, 1], color: 'orange'});
+views({'Side': [0, 0, 1], 'Along the axis': [1, 0, 0.01], 'Three-quarter': [1, 0.6, 1]});`;
 // A name behind see-through water is in plain sight; behind a wall it is not.
 const GLASS = `title('Behind water, behind a wall');
 box({size: [2.4, 2.4, 0.2], at: [-1.6, 0, 1], color: 'blue', opacity: 0.25});
@@ -535,6 +540,7 @@ async function inBrowser(browserPath, threeCode) {
                 smallest: Math.min(...lab.map((l) => parseFloat(getComputedStyle(l.querySelector('span')).fontSize))),
                 labelInk: lab.length ? getComputedStyle(lab[0].querySelector('span')).color : null,
                 views: [...document.querySelectorAll('#s3-views button')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')),
+                cut: [...document.querySelectorAll('#s3-views button')].filter((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1).map((b) => b.textContent),
                 viewHeight: document.querySelector('#s3-views button')?.getBoundingClientRect().height ?? 0,
                 play: !!document.getElementById('s3-playmotion'),
                 error: document.getElementById('s3-error')?.textContent ?? null,
@@ -720,6 +726,13 @@ async function inBrowser(browserPath, threeCode) {
             await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
             const p = await pixels(await shot(b.stage));
             check(`...stay dark on the dark page yet show on it (${pct(p.inked)} drawn, brightness ${Math.round(p.light)} of 255)`, p.inked > 0.04 && p.light < 128);
+        }
+        await open();
+        r = await draw(LONGVIEWS, { width: 300, dark: true, still: true });
+        check(`three views with long names on a 300px card draw (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const seen = await read(await frame());
+            check(`...and no view's name is cut short (${JSON.stringify(seen.cut)} of ${seen.views.join(', ')})`, seen.views.length === 3 && seen.cut.length === 0);
         }
         // Only what one cannot see through hides a name.
         await open();

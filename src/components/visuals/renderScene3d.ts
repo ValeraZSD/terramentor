@@ -101,9 +101,11 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         + `min-height:2.25rem;padding:0 .875rem;border-radius:.5rem;border:1px solid ${p.border};background:${p.bg};color:${p.fg};cursor:pointer}`
         + `#s3-caption{margin:0;min-height:2.8em;font-size:max(12px,.875rem);line-height:1.4;transition:opacity .2s}`
         + `#s3-views{display:flex;gap:2px;padding:.25rem;border-radius:.5rem;background:${track}}`
-        + `#s3-views button{flex:1 1 0;min-width:0;min-height:2.5rem;padding:0 .375rem;border:0;border-radius:.375rem;background:transparent;`
-        + `font:inherit;font-size:max(12px,.875rem);font-weight:500;color:${p.muted};cursor:pointer;touch-action:manipulation;`
-        + `white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`
+        // Each button starts from its own name's width: equal thirds cut
+        // "Three-quarter" short on a phone while "Side" had room to spare.
+        + `#s3-views button{flex:1 1 auto;min-width:0;min-height:2.5rem;padding:0 .375rem;border:0;border-radius:.375rem;background:transparent;`
+        + `font:inherit;font-size:max(12px,.875rem);font-weight:500;line-height:1.2;color:${p.muted};cursor:pointer;touch-action:manipulation;`
+        + `overflow-wrap:break-word}`
         + `@media (hover:hover){#s3-views button:hover{color:${p.fg}}}`
         + `@media (hover:none){#s3-views button{min-height:2.75rem}}`
         + `#s3-views button[aria-pressed=true]{background:${p.bg};color:${p.fg};box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 1px ${p.border}}`
