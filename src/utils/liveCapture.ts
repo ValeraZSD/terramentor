@@ -119,3 +119,15 @@ export function fromPcm16Base64(data: string): Float32Array<ArrayBuffer> {
 export function takesOver(last: { id: string; seq: number } | null, next: { id: string; seq: number }): boolean {
     return !last || last.id !== next.id || next.seq >= last.seq;
 }
+
+/**
+ * Whether a paused state from the server lets go of the page's Pause hold in a
+ * window session. `out` holds the Pause presses whose request is still on its
+ * way, `latest` the newest press. With an older press still out the state may
+ * be that press's, and the newest one (on its way, or not heard at all) still
+ * holds: a late Resume made before it would otherwise let the microphone flow.
+ */
+export function pausedStateReleases(out: Iterable<number>, latest: number): boolean {
+    for (const press of out) if (press !== latest) return false;
+    return true;
+}

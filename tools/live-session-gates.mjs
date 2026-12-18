@@ -1140,7 +1140,12 @@ section('9. the page: what it shares and sends');
 {
     const out = join(scratch, 'liveCapture.mjs');
     await esbuild.build({ entryPoints: [join(ROOT, 'src/utils/liveCapture.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'silent' });
-    const { shareProblem, frameChanged, toPcm16, toThumb, noPicturesSent, pictureToSend, pictureSent, RETURN_BEATS, takesOver } = await import(pathToFileURL(out).href);
+    const { shareProblem, frameChanged, toPcm16, toThumb, noPicturesSent, pictureToSend, pictureSent, RETURN_BEATS, takesOver, pausedStateReleases } = await import(pathToFileURL(out).href);
+    // Pause presses numbered in order; `out` holds those whose request is still on its way.
+    ok('a paused state lets go of the hold of the one Pause on its way (a Resume on the strip after it is not paused again)', pausedStateReleases(new Set([1]), 1));
+    ok('and of a hold with no Pause on its way (the strip or the server paused it)', pausedStateReleases(new Set(), 2));
+    ok('not while an older Pause is on its way beside the newest (its state may be the older one\'s)', !pausedStateReleases(new Set([1, 2]), 2));
+    ok('nor once the newest Pause failed every try while an older one is still on its way', !pausedStateReleases(new Set([1]), 2));
     ok('the first state the page hears is taken', takesOver(null, { id: 'a', seq: 4 }));
     ok('a newer state of the same session is taken', takesOver({ id: 'a', seq: 4 }, { id: 'a', seq: 5 }));
     ok('one made before the state taken last is not (a late answer cannot undo a pause)', !takesOver({ id: 'a', seq: 5 }, { id: 'a', seq: 4 }));
