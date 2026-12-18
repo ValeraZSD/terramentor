@@ -305,7 +305,8 @@ if (opts.changed) {
     const base = opts.base ?? (hasRef('origin/main') ? 'origin/main' : 'main');
     if (!hasRef(base)) usageError(`--base ${base} is not a commit here (git fetch first?)`);
     if (opts.head && !hasRef(opts.head)) usageError(`--head ${opts.head} is not a commit here (git fetch first?)`);
-    const tree = loadTree(repoRoot, opts.head);
+    const { mergeBase, changes } = diffOf(repoRoot, base, opts.head);
+    const tree = loadTree(repoRoot, opts.head, changes.flatMap((c) => [c.path, c.oldPath]).filter(Boolean));
     // --head: the suites of that commit, by the same rules as `targets` (quick, harnesses).
     const pool = opts.head
         ? tree.files.filter((f) => /^tools\/[^/]+-gates\.mjs$/.test(f) && f !== `tools/${self}` && !(quick && BROWSER_SUITES.includes(basename(f))))
@@ -315,7 +316,6 @@ if (opts.changed) {
         : targets;
     const suiteList = pool.map((t) => ({ key: keyOf(t), script: relScript(t), harness: t.harness }));
     const map = buildMap(tree, suiteList);
-    const { mergeBase, changes } = diffOf(repoRoot, base, opts.head);
     const slow = new Set(pool.filter((t) => t.browser).map(keyOf));
     const { picked, uncovered, beyond } = selectSuites(map, changes, new Set(suiteList.map((s) => s.key)), { deep: opts.deep, slow });
     const byKey = new Map(pool.map((t) => [keyOf(t), t]));

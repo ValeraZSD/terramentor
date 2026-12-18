@@ -70,7 +70,7 @@ const git = (root, args, input) => {
 };
 
 /** Every file of a tree: the working tree (ref null, untracked files included) or a commit. */
-export function loadTree(root, ref = null) {
+export function loadTree(root, ref = null, gone = []) {
     let files;
     let read;
     if (ref == null) {
@@ -110,6 +110,16 @@ export function loadTree(root, ref = null) {
             dirs.get(d).push(f);
         }
     }
+    // The folders of paths a diff deleted stay known, empty when nothing is left in them, so a
+    // suite naming or listing something there is still tied to it.
+    for (const f of gone) {
+        if (fileSet.has(f)) continue;
+        const parts = f.split('/');
+        for (let i = 1; i < parts.length; i++) {
+            const d = parts.slice(0, i).join('/');
+            if (!dirs.has(d)) dirs.set(d, []);
+        }
+    }
     const byBase = new Map();
     for (const f of files) {
         const b = posix.basename(f);
@@ -141,7 +151,7 @@ function globRegex(glob) {
 
 /**
  * What one string in a file at `from` points at in the tree:
- * { files, kind } with kind 'names' | 'sweeps' | 'missing', or null.
+ * { files, kind } with kind 'names' | 'sweeps' | 'missing', a list of them, or null.
  */
 function resolveString(tree, s, from, sweep) {
     if (!s || s.length > 240 || /[\s<>|"'`\n]/.test(s) || /^[a-z][\w+.-]*:/i.test(s) || s.startsWith('/') || s.startsWith('#')) return null;
@@ -176,7 +186,8 @@ function resolveString(tree, s, from, sweep) {
         // A file named from a folder the suite holds in a const: 'X.tsx', 'feed/X.tsx'.
         const base = posix.basename(p);
         const hit = (tree.byBase.get(base) ?? []).filter((f) => f === p || f.endsWith(`/${p}`));
-        if (hit.length && hit.length <= MAX_BASENAME_HITS) return { files: hit, kind: 'names' };
+        // The path as written may be one a diff deleted ('README.md' beside docs/README.md): kept too.
+        if (hit.length && hit.length <= MAX_BASENAME_HITS) return inKnownFolder(tree, p) ? [{ files: hit, kind: 'names' }, { files: [p], kind: 'missing' }] : { files: hit, kind: 'names' };
     }
     if (!inKnownFolder(tree, p)) return null;
     // A path to nothing that would be in a known folder: a file the suite names that a diff may delete,
@@ -315,8 +326,9 @@ export function buildMap(tree, suites) {
                 return [];
             }
             for (const { s, sweep } of raw) {
-                const r = resolveString(tree, s, f, sweep);
-                if (r && !(r.files.length === 1 && r.files[0] === f)) found.push(r);
+                for (const r of [resolveString(tree, s, f, sweep) ?? []].flat()) {
+                    if (!(r.files.length === 1 && r.files[0] === f)) found.push(r);
+                }
             }
         }
         strings.set(f, found);
