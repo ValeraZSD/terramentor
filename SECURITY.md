@@ -1303,7 +1303,8 @@ desktop app, or on an older Windows, the page shares a window through the browse
   looks every half second and sends a picture only when something changed, up to 1600 px on the
   long side; the server checks that each one is the size it says and applies the same limits as
   to a page's pictures. Through UI Automation it reads the position, kind and name of the control
-  a mark is drawn on, only in that program, never the text in a field; when a watch starts it
+  a mark is drawn on, only in the watched window and its pop-ups (checked again once the control is
+  found, as another window of the same program may have come in front), never the text in a field; when a watch starts it
   reads the kind of the watched window itself, so the first mark does not wait for that program. To place its strip it is
   told which window comes to the front, never what is in it.
   The window list it gives the page holds each window's title, program name and icon, and goes

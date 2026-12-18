@@ -346,6 +346,8 @@ namespace Terramentor.LiveHelper {
         public string Id, Kind, Text;
         // Positions in physical pixels from the window's top left (its drawn frame).
         public double X0, Y0, X1, Y1;
+        // How long it shows, from when it is drawn (a lookup may take most of a short mark's time).
+        public double Seconds;
         public DateTime Until;
         public AutomationElement Element;
     }
@@ -529,7 +531,7 @@ namespace Terramentor.LiveHelper {
                 (float)(geo.OffX + J.Num(p, "x", 0) / 1000.0 * geo.W),
                 (float)(geo.OffY + J.Num(p, "y", 0) / 1000.0 * geo.H));
             var mark = new Mark { Id = id, Kind = kind, Text = J.Str(m, "text") };
-            mark.Until = DateTime.UtcNow.AddSeconds(Math.Max(1, Math.Min(300, J.Num(m, "seconds", 20))));
+            mark.Seconds = Math.Max(1, Math.Min(300, J.Num(m, "seconds", 20)));
             var box = J.Sub(m, "box");
             if (kind == "ring" && box != null) {
                 mark.X0 = geo.OffX + J.Num(box, "left", 0) / 1000.0 * geo.W;
@@ -579,6 +581,7 @@ namespace Terramentor.LiveHelper {
             if (!Live) { Reply(q, mark.Id, false, "the session is paused", null, null); return; }
             if (Native.IsIconic(Target) || !Native.IsWindowVisible(Target)) { Reply(q, mark.Id, false, "the window is minimised", null, null); return; }
             marks.RemoveAll(x => x.Id == mark.Id);
+            mark.Until = DateTime.UtcNow.AddSeconds(mark.Seconds);
             marks.Add(mark);
             marksDirty = true;
             Place(false);
@@ -621,8 +624,11 @@ namespace Terramentor.LiveHelper {
             if (!Native.IsWindow(Target)) { if (Gone != null) Gone(); return; }
             int before = marks.Count;
             marks.RemoveAll(m => m.Until <= DateTime.UtcNow);
-            if (marks.Count != before) marksDirty = true;
+            bool expired = marks.Count != before;
+            if (expired) marksDirty = true;
             Place(false);
+            // (What the tests read is written again once a mark has run its time.)
+            if (expired) Snap();
             RefreshAnchors();
         }
 
@@ -710,7 +716,10 @@ namespace Terramentor.LiveHelper {
                 y = ext.B + gap;
             } else {
                 Native.RECT work = Native.WorkArea(mon);
-                if (w > work.W - 2 * gap) { strip.FitWidth(work.W - 2 * gap); w = strip.Width; x = ext.L + (ext.W - w) / 2; }
+                // Each screen's own width: a strip narrowed on a small screen widens again on a larger one
+                // (FitWidth lays out again only when the width changes).
+                strip.FitWidth(work.W - 2 * gap);
+                w = strip.Width; h = strip.Height; x = ext.L + (ext.W - w) / 2;
                 if (ext.B + gap + h <= work.B) y = ext.B + gap;
                 else if (ext.T - gap - h >= work.T) y = ext.T - gap - h;
                 else y = Math.Max(ext.T, work.T) + gap;
@@ -1725,6 +1734,17 @@ namespace Terramentor.LiveHelper {
             return by == OwnPid;
         }
 
+        /** Whether an element found at a point is the watched window's or one of its pop-ups': by its own
+         *  window when it has one; one drawn without a window of its own (most of a modern program's
+         *  controls) by what shows at that point now. */
+        static bool InWatched(AutomationElement e, Ask a, System.Windows.Point p) {
+            int own;
+            try { own = e.Current.NativeWindowHandle; } catch (Exception) { return false; }
+            if (own == 0) return ShowsAt(a, p);
+            IntPtr root = Native.GetAncestor(new IntPtr(own), 2); // GA_ROOT
+            return root == a.Target || a.Popups.Contains(root);
+        }
+
         static Found Find(Ask a) {
             var want = new System.Windows.Rect(new System.Windows.Point(Math.Min(a.Left, a.Right), Math.Min(a.Top, a.Bottom)), new System.Windows.Point(Math.Max(a.Left, a.Right), Math.Max(a.Top, a.Bottom)));
             var centre = new System.Windows.Point((a.Left + a.Right) / 2, (a.Top + a.Bottom) / 2);
@@ -1732,6 +1752,8 @@ namespace Terramentor.LiveHelper {
             // of its pop-ups shows there, since another window of the same program on top would answer instead.
             AutomationElement at = null;
             if (ShowsAt(a, centre)) try { at = AutomationElement.FromPoint(centre); } catch (Exception) { }
+            // Checked again once found: another window of the program may have come in front between the two.
+            if (at != null && !InWatched(at, a, centre)) at = null;
             var walker = TreeWalker.ControlViewWalker;
             for (int up = 0; at != null && up < 4; up++) {
                 System.Windows.Rect r;
