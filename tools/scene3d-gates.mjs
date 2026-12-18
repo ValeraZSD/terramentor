@@ -216,6 +216,14 @@ const LONGNAME = (colour) => `title('A long name on a narrow part');
 const strand = cylinder({r: 0.25, h: 6, at: [0, 0, 0], color: '${colour}'});
 label(strand, 'sugar-phosphate backbone');
 views({'Side': [0, 0, 1]});`;
+// Three named parts on a tall, thin model, each in its own colour: on a phone
+// the names leave the model for a key under it; two parts in one colour
+// (second) keep their names on the model, as a key could not tell them apart.
+const KEYED = (second) => `title('Three coloured parts');
+label(cylinder({r: 0.3, h: 5, at: [-0.7, 0, 0], color: 'green'}), 'adenine');
+label(cylinder({r: 0.3, h: 5, at: [0, 0, 0], color: '${second}'}), 'thymine');
+label(cylinder({r: 0.3, h: 5, at: [0.7, 0, 0], color: 'grey'}), 'sugar-phosphate backbone');
+views({'Side': [0, 0, 1]});`;
 // Three views with long names on a phone: each button is as wide as its name
 // needs, not a third of the row with the rest cut to "Three-qu...".
 const LONGVIEWS = `title('Three long view names');
@@ -793,6 +801,39 @@ async function inBrowser(browserPath, threeCode) {
             const seen = await read(await frame());
             check(`...and on one line on a 640px card (${seen.lines.join(',')} lines; ${seen.labels.join(', ')})`, seen.lines[0] === 1 && seen.labels[0] === 'sugar-phosphate backbone');
         } else check(`a long name on a 640px card draws (${r})`, false);
+        // Names on parts that each have their own colour: a key under the
+        // stage on a phone, names on the model on a wide card.
+        const keyFacts = (run) => run(`(() => {
+            const key = document.getElementById('s3-key'), st = document.getElementById('s3-stage').getBoundingClientRect();
+            const items = key && !key.hidden ? [...key.children].map((s) => ({ text: s.textContent, dot: getComputedStyle(s.querySelector('i')).backgroundColor })) : [];
+            const dots = [...document.querySelectorAll('.s3-label')].map((l) => getComputedStyle(l.querySelector('i')).backgroundColor);
+            const onModel = [...document.querySelectorAll('.s3-label')].filter((l) => l.style.display !== 'none' && l.offsetParent).length;
+            return { items, dots, onModel, below: key && !key.hidden ? key.getBoundingClientRect().top >= st.bottom : false };
+        })()`);
+        await open();
+        r = await draw(KEYED('red'), { width: 300, dark: true, still: true });
+        check(`three parts in their own colours on a 300px card draw (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const k = await keyFacts(run);
+            check(`...their names stand in a key under the model, none on it (${k.items.map((i) => i.text).join(', ') || 'no key'}; ${k.onModel} on the model)`,
+                k.items.map((i) => i.text).join('|') === 'adenine|thymine|sugar-phosphate backbone' && k.below && k.onModel === 0);
+            check(`...each beside a dot in its part's colour (${k.items.map((i) => i.dot).join(', ')})`,
+                k.items.length === 3 && k.items.every((i, n) => i.dot === k.dots[n]) && new Set(k.items.map((i) => i.dot)).size === 3);
+            keep('key-300-dark', await shot((await boxes(run)).frame));
+        }
+        await open();
+        r = await draw(KEYED('red'), { width: 640, dark: true, still: true });
+        if (r === 'ok') {
+            const k = await keyFacts(await frame());
+            check(`...and on the model on a 640px card (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
+        } else check(`three coloured parts on a 640px card draw (${r})`, false);
+        await open();
+        r = await draw(KEYED('green'), { width: 300, dark: true, still: true });
+        if (r === 'ok') {
+            const k = await keyFacts(await frame());
+            check(`two parts in one colour keep every name on the model (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
+        } else check(`two parts in one colour on a 300px card draw (${r})`, false);
         // The unlit half of a moon is dark on every page: drawn in the
         // page's ink it turned white on a dark page and read as the lit half.
         await open();

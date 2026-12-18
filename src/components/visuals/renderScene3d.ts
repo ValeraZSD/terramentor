@@ -115,6 +115,10 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         + `padding:.125rem .5rem;border-radius:999px;background:${pillBg};color:${p.muted}}`
         + `#s3-playmotion{position:absolute;right:.5rem;bottom:.5rem;font:inherit;font-size:max(12px,.8125rem);font-weight:500;`
         + `min-height:2.25rem;padding:0 .875rem;border-radius:.5rem;border:1px solid ${p.border};background:${p.bg};color:${p.fg};cursor:pointer}`
+        // The key that stands for the names on a narrow stage (useKey in the kit).
+        + `#s3-key{display:flex;flex-wrap:wrap;gap:.25rem .875rem;font-size:max(12px,.8125rem);line-height:1.3;font-weight:500}`
+        + `#s3-key span{display:inline-flex;align-items:center;gap:.375rem}`
+        + `#s3-key i{flex:none;width:10px;height:10px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(128,128,128,.45)}`
         + `#s3-caption{margin:0;min-height:2.8em;font-size:max(12px,.875rem);line-height:1.4;transition:opacity .2s}`
         + `#s3-views{display:flex;gap:2px;padding:.25rem;border-radius:.5rem;background:${track}}`
         // Each button starts from its own name's width: equal thirds cut
@@ -244,6 +248,7 @@ ${sceneCsp()}
 <div id="s3-root">
 <p id="s3-title" hidden></p>
 <div id="s3-stage" tabindex="0" role="img" aria-label="${stageLabel}"><div id="s3-labels"></div></div>
+<div id="s3-key" hidden></div>
 <p id="s3-caption" aria-live="polite"></p>
 <div id="s3-views" role="group" hidden></div>
 </div>

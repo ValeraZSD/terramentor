@@ -346,6 +346,11 @@ export const SCENE3D_KIT_JS = String.raw`
         var body = null;
         if (target && target.isObject3D) target.traverse(function (x) { if (!body && x.material && x.material.color) body = x; });
         var tint = o.color != null ? colourOf(o.color, 3) : body ? '#' + body.material.color.getHexString() : P.fg;
+        // The one colour the part is drawn in, if it has one: what a key
+        // under the stage (useKey) matches the name to.
+        var hues = {};
+        if (target && target.isObject3D) target.traverse(function (x) { if (x.material && x.material.color) hues['#' + x.material.color.getHexString()] = 1; });
+        var hue = Object.keys(hues).length === 1 ? Object.keys(hues)[0] : null;
         // Where on its part a label points: the part's own anchor (a rod's
         // middle, a path's midpoint), else a group's middle, else its origin.
         if (!o.at && target && target.isObject3D && !target.userData.anchor && target.isGroup) {
@@ -360,7 +365,7 @@ export const SCENE3D_KIT_JS = String.raw`
             ? !!target.userData.boxed
             : !!target.isMesh && !target.userData.anchor && !!body && body.material.opacity >= 1);
         dot.style.background = tint;
-        var l = { el: el, span: span, dot: dot, lead: lead, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0, text: span.textContent };
+        var l = { el: el, span: span, dot: dot, lead: lead, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0, text: span.textContent, hue: hue };
         setWords(l);
         labels.push(l);
         var handle = {
@@ -369,6 +374,39 @@ export const SCENE3D_KIT_JS = String.raw`
         };
         return handle;
     };
+    // On a narrow stage, names on three or more parts that each have their
+    // own colour leave the model for a key under it, a dot in the part's
+    // colour beside each name: five names round a helix on a phone took
+    // every place beside it, and the last stood off its point with a line
+    // across another's words. The key holds every name, those not shown at
+    // the moment faded, so it keeps one height while the model moves: one
+    // made of the names shown would come and go as they do.
+    var keyEl = document.getElementById('s3-key'), keyNow = null;
+    function apart(a, b) {
+        var x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+        return Math.hypot((x >> 16) - (y >> 16), ((x >> 8) & 255) - ((y >> 8) & 255), (x & 255) - (y & 255)) > 60;
+    }
+    function useKey() {
+        var on = !!keyEl && narrow && !CFG.thumb && labels.length >= 3 && labels.every(function (l, i) {
+            return !!l.hue && labels.every(function (m, j) { return j <= i || (!!m.hue && apart(l.hue, m.hue)); });
+        });
+        var now = on ? labels.map(function (l) { return l.hue + l.text; }).join('|') : '';
+        if (now !== keyNow) {
+            keyNow = now;
+            keyEl.textContent = '';
+            if (on) labels.forEach(function (l) {
+                var item = document.createElement('span'), dot = document.createElement('i');
+                dot.style.background = l.hue;
+                item.appendChild(dot);
+                item.appendChild(document.createTextNode(l.text));
+                keyEl.appendChild(item);
+            });
+            keyEl.hidden = !on;
+            labelsEl.hidden = on;
+        }
+        if (on) labels.forEach(function (l, i) { keyEl.children[i].style.opacity = l.shown ? '' : '0.45'; });
+        return on;
+    }
     function anchorOf(l) {
         if (l.target && l.target.isObject3D) {
             var w = new T.Vector3();
@@ -665,6 +703,7 @@ export const SCENE3D_KIT_JS = String.raw`
         return isFinite(sph.radius) ? sph.radius : 0;
     }
     function layoutLabels() {
+        if (useKey()) return;
         var W = stageEl.clientWidth, H = stageEl.clientHeight;
         var boxes = [];
         // Which labels are behind something: every fourth frame while the
