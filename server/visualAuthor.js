@@ -229,7 +229,8 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
                 const before = sceneCensus(spec);
                 const after = redrawn === null ? null : sceneCensus(redrawn);
                 if (after && sceneProblems(redrawn).length < faults.length
-                    && after.labels >= before.labels && after.shapes >= Math.ceil(before.shapes * 0.8)) {
+                    && after.labels >= before.labels && after.shapes >= Math.ceil(before.shapes * 0.8)
+                    && after.repeats >= before.repeats) {
                     save(redrawn);
                     spec = redrawn;
                 }

@@ -74,33 +74,52 @@ function callArgs(code, name) {
 }
 
 /**
- * How many viewpoints a `views({...})` call names: keys at the object's top
- * level. 0 with no views() at all; null when it is handed a variable, whose
- * keys cannot be counted from the text.
+ * How many viewpoints a `views({...})` call names: entries at the object's
+ * top level (`Front: [...]` and shorthand `Front` alike). 0 with no views()
+ * at all; null when it is handed a variable or a spread, whose keys cannot be
+ * counted from the text.
  */
 export function viewCount(code) {
     const args = callArgs(withoutComments(String(code || '')), 'views');
     if (args == null) return 0;
     const trimmed = args.trim();
     if (!trimmed.startsWith('{')) return null;
-    let depth = 0, keys = 0;
+    let depth = 0, entries = 0, entry = '';
     const text = trimmed.replace(/^\{/, '').replace(/\}$/, '');
+    const close = () => {
+        const e = entry.trim();
+        entry = '';
+        if (!e) return true;
+        if (e.startsWith('...')) return false;
+        entries++;
+        return true;
+    };
     for (let i = 0; i < text.length; i++) {
         const c = text[i];
-        if (QUOTE.has(c)) i = stringEnd(text, i);
-        else if (c === '(' || c === '[' || c === '{') depth++;
+        if (QUOTE.has(c)) { const end = stringEnd(text, i); entry += text.slice(i, end + 1); i = end; continue; }
+        if (c === '(' || c === '[' || c === '{') depth++;
         else if (c === ')' || c === ']' || c === '}') depth--;
-        else if (c === ':' && depth === 0) keys++;
+        else if (c === ',' && depth === 0) { if (!close()) return null; continue; }
+        entry += c;
     }
-    return keys;
+    return close() ? entries : null;
 }
 
-/** Shapes and labels, so a redraw that drops parts to pass the check is not kept. */
+// A loop or helper that builds parts: a call site inside it may make many.
+const REPEATS = /\bfor\s*\(|\bwhile\s*\(|\.(forEach|map|flatMap)\(|\bArray\.from\(|\bfunction\b|=>/g;
+
+/**
+ * Shapes and labels, so a redraw that drops parts to pass the check is not
+ * kept. Shapes are counted by call site, so `repeats` counts what can make a
+ * call site build many (loops, helpers): a redraw that unrolls a loop of
+ * three spheres into one sphere keeps the call count but loses the loop.
+ */
 export function sceneCensus(code) {
     const text = withoutComments(String(code || ''));
     return {
         shapes: (text.match(SHAPE_CALL) ?? []).length,
         labels: (text.match(/\blabel\(/g) ?? []).length,
+        repeats: (text.match(REPEATS) ?? []).length,
     };
 }
 
