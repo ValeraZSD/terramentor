@@ -19,7 +19,7 @@
 # (.github/dependabot.yml, the `docker` entry) as a reviewed pull request.
 
 # ---- deps: production node_modules ------------------------------------------
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS deps
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS deps
 WORKDIR /app
 # Toolchain for a dependency that compiles with node-gyp on install. None of the
 # current ones does (better-sqlite3 ships its binaries from 13 on). Present in
@@ -33,7 +33,7 @@ RUN npm ci --omit=dev
 # ---- build: the SPA ----------------------------------------------------------
 # A separate stage because `vite build` needs devDependencies that must not end
 # up in the runtime image.
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS build
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 make g++ ca-certificates \
@@ -44,7 +44,7 @@ COPY . .
 RUN npm run build
 
 # ---- runtime -----------------------------------------------------------------
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS runtime
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3001 \
