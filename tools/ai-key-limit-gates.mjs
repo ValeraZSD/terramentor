@@ -221,6 +221,31 @@ try {
             check(`${name}: …and does not lead with Try again`, !retryMayHelp(inUse(status, body)));
         }
         check('a plain 403 in use is still the key', /rejected the API key/.test(plainCause({ message: 'failed (403): Forbidden', httpStatus: 403 })?.messageKey ?? ''));
+
+        // An account with no credit left, as each provider says it: the chat
+        // card once printed the request line and the JSON body for it.
+        const { addCreditUrl, providerWords } = await loadTs('src/utils/failureCause.ts');
+        const OR_CREDITS = '{"error":{"message":"Insufficient credits. Add more using https://openrouter.ai/settings/credits","code":402,"source":"openrouter_credits"}}';
+        const OAI_QUOTA = '{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}';
+        const ANTH_LOW = '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}';
+        const atOR = (status, body) => ({ ...inUse(status, body), endpoint: 'https://openrouter.ai/api/v1' });
+        for (const [name, status, body] of [['OpenRouter 402', 402, OR_CREDITS], ['OpenAI 429 insufficient_quota', 429, OAI_QUOTA], ['Anthropic 400', 400, ANTH_LOW]]) {
+            const cause = plainCause(inUse(status, body))?.messageKey ?? '';
+            check(`${name}: says the account is out of credit`, /out of credit/.test(cause), cause);
+            check(`${name}: …and does not lead with Try again`, !retryMayHelp(inUse(status, body)));
+        }
+        check('OpenRouter out of credit links its own credits page', addCreditUrl(atOR(402, OR_CREDITS)) === 'https://openrouter.ai/settings/credits', addCreditUrl(atOR(402, OR_CREDITS)));
+        check('…another endpoint gets no link, whatever its body names', addCreditUrl(inUse(402, OR_CREDITS)) === null);
+        check('…nor does OpenRouter refusing for another reason', addCreditUrl(atOR(429, '{"error":{"message":"Rate limit exceeded"}}')) === null);
+        const GEMINI_RATE = '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. Please retry in 31s.","status":"RESOURCE_EXHAUSTED"}}';
+        check('Gemini\'s free-tier rate limit is not read as an empty account', !/out of credit/.test(plainCause(inUse(429, GEMINI_RATE))?.messageKey ?? '') && retryMayHelp(inUse(429, GEMINI_RATE)), plainCause(inUse(429, GEMINI_RATE))?.messageKey);
+        check('a spent limit is still a limit, not no credit', /spending limit/.test(plainCause(inUse(403, OR_KEY_LIMIT))?.messageKey ?? ''));
+        // A refusal the app has no words for keeps what the provider said,
+        // without the request line and the JSON around it.
+        const odd = inUse(418, '{"error":{"message":"The teapot is busy brewing."}}');
+        check('an unknown refusal has no plain cause', plainCause(odd) === null, JSON.stringify(plainCause(odd)));
+        check('…and shows the provider\'s own words', providerWords(odd) === 'The teapot is busy brewing.', providerWords(odd));
+        check('…or the whole message when the body is not JSON', providerWords({ message: 'Chat request to x failed (418): short and stout', httpStatus: 418, responseBody: 'short and stout' }) === 'Chat request to x failed (418): short and stout');
     }
 } finally {
     appServer.close();

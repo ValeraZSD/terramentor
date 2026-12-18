@@ -789,7 +789,7 @@ async function* streamChatSse(
         // died under a running turn, which it would follow again.
         // `noModel`: the refusal is "no AI model is connected"
         // (the failure record's own flag, server/tasks.js).
-        if (json.error) throw Object.assign(new Error(serverText(json) ?? String(json.error)), { turnEnded: true, noModel: json.failure?.noModel === true });
+        if (json.error) throw Object.assign(new Error(serverText(json) ?? String(json.error)), { turnEnded: true, noModel: json.failure?.noModel === true, failure: json.failure ?? null });
         if (json.done || json.cancelled) {
             // On cancel the server already persisted the partial
             // turn (with reasoning) — same finalize path as done.
