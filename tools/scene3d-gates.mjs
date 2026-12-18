@@ -224,6 +224,13 @@ label(cylinder({r: 0.3, h: 5, at: [-0.7, 0, 0], color: 'green'}), 'adenine');
 label(cylinder({r: 0.3, h: 5, at: [0, 0, 0], color: '${second}'}), 'thymine');
 label(cylinder({r: 0.3, h: 5, at: [0.7, 0, 0], color: 'grey'}), 'sugar-phosphate backbone');
 views({'Side': [0, 0, 1]});`;
+// Atoms named by their symbols, each in its own colour: short names stay on
+// their parts on a phone, as a molecule is drawn.
+const ATOMS = `title('Three atoms');
+label(sphere({r: 0.5, at: [-1.6, 0, 0], color: 'teal'}), 'C');
+label(sphere({r: 0.3, at: [0, 0, 0], color: 'blue'}), 'H');
+label(sphere({r: 0.6, at: [1.6, 0, 0], color: 'brown'}), 'Br');
+views({'Side': [0, 0, 1]});`;
 // Three views with long names on a phone: each button is as wide as its name
 // needs, not a third of the row with the rest cut to "Three-qu...".
 const LONGVIEWS = `title('Three long view names');
@@ -834,6 +841,12 @@ async function inBrowser(browserPath, threeCode) {
             const k = await keyFacts(await frame());
             check(`two parts in one colour keep every name on the model (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
         } else check(`two parts in one colour on a 300px card draw (${r})`, false);
+        await open();
+        r = await draw(ATOMS, { width: 300, dark: true, still: true });
+        if (r === 'ok') {
+            const k = await keyFacts(await frame());
+            check(`atoms named by short symbols keep their names on them (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
+        } else check(`three named atoms on a 300px card draw (${r})`, false);
         // The unlit half of a moon is dark on every page: drawn in the
         // page's ink it turned white on a dark page and read as the lit half.
         await open();
