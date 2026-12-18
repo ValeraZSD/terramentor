@@ -134,7 +134,8 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         // label dots lose their colour; the pills already wear the paper's.
         + `#s3-stage canvas,.s3-label i,.s3-label b{transition:filter .3s cubic-bezier(.2,.7,.2,1)}`
         + `.s3-muted #s3-stage canvas,.s3-muted .s3-label i,.s3-muted .s3-label b{filter:grayscale(1)}`
-        + `@media (prefers-reduced-motion:reduce){#s3-stage canvas,.s3-label i,.s3-label b{transition:none}}`;
+        // The app's motion setting, not the system's alone (motionReduced()).
+        + (motionReduced() ? `#s3-stage canvas,.s3-label i,.s3-label b{transition:none}` : '');
 }
 
 export interface SceneDocOptions {
