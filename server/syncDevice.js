@@ -287,10 +287,13 @@ function takeAnswers(ctx, batch, res, tally, now) {
         batch.forEach(({ wire, local, holds, sent }, i) => {
             const a = res.answers[i] || {};
             const same = local ? stillSent(ctx, local, wire, sent) : true;
+            // The master counted the line's reviews (a schedule merged there counts too):
+            // its counters are the base the next line moves from.
+            const counted = a.s === 'accepted' || (a.s === 'merged' && wire.g === 'schedule');
+            if (counted && wire.t === 'flashcards' && same && wire.v && COUNTERS.every(c => Object.hasOwn(wire.v, c))) setCounts(db, wire.k, wire.v);
             if (a.s === 'accepted') {
                 tally.accepted++;
                 if (local && same && !holds) clearLine(db, local);
-                if (wire.t === 'flashcards' && same && wire.v && COUNTERS.every(c => Object.hasOwn(wire.v, c))) setCounts(db, wire.k, wire.v);
                 // A topic's estimate: the columns this copy does not send are the master's word.
                 if (a.row && wire.t === 'node_mastery') toInbox(db, wire.t, wire.k, a.seq, a.row);
                 return;

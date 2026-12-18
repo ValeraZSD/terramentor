@@ -496,14 +496,21 @@ function outOfBounds(v) {
     return null;
 }
 
+/** What a schedule line carries, in one string: its columns by name and its counter steps. */
+const lineSignature = (line) => JSON.stringify([Object.keys(line.v).sort().map(c => [c, line.v[c]]), line.add ?? null]);
+
 const ratedMs = (iso) => (typeof iso === 'string' && readableTime(iso) ? timeMs(iso) : -Infinity);
 
 function judgeSchedule(ctx, device, line, at, rival, head) {
     const { t, k } = line;
     const before = encodeByKey(ctx, t, k)?.v ?? {};
     const counted = ctx.prep('SELECT sent_at, counts FROM sync_counted WHERE device = ? AND row_key = ?').get(device, k);
+    let was = null;
+    try { was = JSON.parse(counted?.counts ?? 'null'); } catch { /* none kept */ }
     // The same line sent again (its answer was lost): its counters are in already.
-    const again = counted?.sent_at === line.at;
+    // Its time and what it carries: a second edit within the same millisecond is new.
+    const sig = lineSignature(line);
+    const again = counted?.sent_at === line.at && (typeof was?.sig !== 'string' || was.sig === sig);
     const mine = ratedMs(line.v.last_reviewed), theirs = ratedMs(before.last_reviewed);
     const wins = !again && (!rival || mine > theirs || (mine === theirs && at > rival.at));
     const v = wins ? { ...line.v } : {};
@@ -515,8 +522,6 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
         from[c] = to[c] - line.add[c];
     }
     if (line.add && !again) {
-        let was = null;
-        try { was = JSON.parse(counted?.counts ?? 'null'); } catch { /* none kept */ }
         // From the base a line taken here had (the same revision and counts):
         // that line's part is in already. A later revision with the same counts is new.
         const sameBase = isPlainObject(was?.base) && (was.rev ?? null) === (line.base ?? null)
@@ -540,7 +545,7 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
     if (!again) {
         ctx.prep(`INSERT INTO sync_counted (device, row_key, sent_at, counts) VALUES (?, ?, ?, ?)
             ON CONFLICT (device, row_key) DO UPDATE SET sent_at = excluded.sent_at, counts = excluded.counts`)
-            .run(device, k, line.at, Object.keys(from).length ? JSON.stringify({ base: from, sent: to, rev: line.base ?? null }) : null);
+            .run(device, k, line.at, JSON.stringify({ ...(Object.keys(from).length ? { base: from, sent: to, rev: line.base ?? null } : {}), sig }));
     }
     const after = encodeByKey(ctx, t, k)?.v ?? null;
     const seq = headOf(ctx, t, k)?.seq ?? head?.seq ?? null;

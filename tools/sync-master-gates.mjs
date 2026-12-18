@@ -773,6 +773,13 @@ const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcar
     check('counters added: a later line from the same counts at a newer revision counts again', [count(),
         push([line({ review_count: 1 }, { add: { review_count: 1 }, at: atOf(4), base: headSeq() })]), count()],
         [1, [['merged', null, null]], 2]);
+    // A line collected, then a second rating within the same millisecond: the
+    // second line carries the same `at` and base, but other counts.
+    const b5 = headSeq();
+    push([line({ review_count: 3 }, { add: { review_count: 1 }, at: atOf(5), base: b5 })]);
+    const second = line({ review_count: 4 }, { add: { review_count: 2 }, at: atOf(5), base: b5 });
+    check('counters added: a second rating in the same millisecond counts, sent again it counts once',
+        [count(), (push([second]), count()), (push([second]), count())], [3, 4, 4]);
     w.close();
 }
 
@@ -822,6 +829,28 @@ const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcar
     await syncRound(d1.db, during, { now: d1.time() });
     await w.settle();
     check('a rating made while the push was out: two ratings count two', [rated, cardOn(w.master, C).review_count, reviewsOn(w.master, C).length, w.same()], [true, 2, 2, [0, 0]]);
+    w.close();
+}
+{
+    // A rating still waiting here while a pull moves the card's revision on;
+    // the master then merges it (a later rating stands there) and counts it;
+    // another rating made before the master's row is applied here counts once.
+    const w = world({ offsets: [0, 30 * MIN] });
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d2, C);
+    await w.sync(d2);
+    let rated = 0;
+    const rateDuringPull = { ...w.net, pull: (req) => {
+        if (rated < 2) { rated++; w.later(); rateOn(d1, C); }
+        return w.net.pull(req);
+    } };
+    await syncRound(d1.db, rateDuringPull, { now: d1.time() });
+    await syncRound(d1.db, rateDuringPull, { now: d1.time() });
+    await w.settle();
+    check('a merged rating, then another before the master\'s row lands: three ratings count three',
+        [rated, cardOn(w.master, C).review_count, reviewsOn(w.master, C).length, w.same()], [2, 3, 3, [0, 0]]);
     w.close();
 }
 {
@@ -1164,6 +1193,34 @@ for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
     w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
     await w.settle();
     check('...withdrawn after it: withdrawn everywhere', [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    // Within one second: withdrawn at .100 on one copy, placed again at .200 on
+    // the other, the withdrawal arriving first. The later head start stands.
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    await w.settle();
+    w.later(1000 - (w.sim.now % 1000) + 100); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    w.later(100); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.7));
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('...withdrawn, then placed again later in the same second: the later stands',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d2, X).mastery_score, w.same()], [0.7, 0.7, [0, 0]]);
+    w.close();
+}
+{
+    // An answer whose time comes in ISO form ('...Z'): the estimate's decay
+    // timer is kept in SQLite's form, which decayedMastery and fading.js read.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    const iso = S.isoOf(w.sim.now).replace(/\.\d{3}Z$/, 'Z');
+    d1.stamp(() => d1.run('UPDATE mastery_evidence SET created_at = ? WHERE node_id = ?', iso, idOf(d1, 'nodes', X)));
+    await w.settle();
+    const at = estimateOn(w.master, X).last_updated;
+    // As mastery.js decayedMastery reads it (that module opens the app's library when loaded).
+    const decayReads = (s) => Number.isFinite(new Date(s.replace(' ', 'T') + 'Z').getTime());
+    check('an answer timed in ISO form: the decay timer is kept in SQLite\'s form',
+        [at, decayReads(at)], [iso.replace('T', ' ').slice(0, 19), true]);
     w.close();
 }
 {

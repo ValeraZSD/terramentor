@@ -152,7 +152,8 @@ export function seedHere(c, nodeId, prior, kind = 'placement') {
     const [colPrior, colSources, colAt] = SEED_KINDS[kind];
     const value = prior > 0 ? prior : null;
     // A withdrawal keeps its time; an empty kind left empty keeps its column.
-    const at = value != null || rec[colPrior] != null ? stampOf(c) : rec[colAt];
+    // To the millisecond, as mastery.js stamps it (NOW_ISO).
+    const at = value != null || rec[colPrior] != null ? c.iso() : rec[colAt];
     c.run(`UPDATE node_mastery SET ${colPrior} = ?, ${colSources} = ?, ${colAt} = ? WHERE node_id = ?`,
         value, value == null ? null : '[]', at, nodeId);
     const after = c.one('SELECT transferred_prior, placement_prior FROM node_mastery WHERE node_id = ?', nodeId);

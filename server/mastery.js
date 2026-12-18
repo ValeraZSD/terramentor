@@ -1,4 +1,4 @@
-import db from './database.js';
+import db, { NOW_ISO } from './database.js';
 import { GUESS_BY_FORMAT } from './answerFormats.js';
 import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading.js';
 import { statementCache } from './statements.js';
@@ -371,10 +371,12 @@ export function applySeededPrior(nodeId, kind, prior, sources = []) {
     // A withdrawal keeps its time in the time column (readers ignore it while
     // the seed is empty): synced, it tells a withdrawn head start from one
     // never placed (server/syncMastery.js takeSeeds). An empty kind left empty keeps its column.
+    // To the millisecond, as a change line's time: a withdrawal synced from another
+    // copy carries that, and a head start placed later in the same second is later.
     const stamped = value != null || record[col.prior] != null;
     db.prepare(`
         UPDATE node_mastery
-        SET ${col.prior} = ?, ${col.sources} = ?, ${col.at} = ${stamped ? 'CURRENT_TIMESTAMP' : col.at}
+        SET ${col.prior} = ?, ${col.sources} = ?, ${col.at} = ${stamped ? NOW_ISO : col.at}
         WHERE node_id = ?
     `).run(value, value == null ? null : JSON.stringify(sources), nodeId);
 

@@ -59,21 +59,25 @@ const metaOf = (text) => { try { return text ? JSON.parse(text) : null; } catch 
 const seedOf = (rec) => Math.max(Number(rec?.transferred_prior) || 0, Number(rec?.placement_prior) || 0);
 
 const rowOf = (ctx, nodeId) => ctx.prep('SELECT * FROM node_mastery WHERE node_id = ?').get(nodeId) ?? null;
+/**
+ * SQLite's CURRENT_TIMESTAMP form ('YYYY-MM-DD HH:MM:SS', UTC), which
+ * mastery.js decayedMastery parses and fading.js compares as text.
+ */
+const sqliteTime = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
 /** The topic's row, made as mastery.js getNodeMastery makes it when there is none, at this clock. */
 function ensureRow(ctx, nodeId) {
     const had = rowOf(ctx, nodeId);
     if (had) return had;
-    // SQLite's CURRENT_TIMESTAMP form, which mastery.js decayedMastery reads.
-    const now = new Date(ctx.now).toISOString().replace('T', ' ').slice(0, 19);
+    const now = sqliteTime(ctx.now);
     ctx.prep('INSERT INTO node_mastery (node_id, mastery_score, created_at, last_updated) VALUES (?, 0.0, ?, ?)').run(nodeId, now, now);
     return rowOf(ctx, nodeId);
 }
 
-/** The later of two times, as stored; an unreadable one gives way. */
+/** The later of two times, in last_updated's form; an unreadable one gives way. */
 function laterOf(a, b) {
     if (!readableTime(b)) return a;
-    if (!readableTime(a)) return b;
-    return timeMs(b) > timeMs(a) ? b : a;
+    if (!readableTime(a)) return sqliteTime(timeMs(b));
+    return timeMs(b) > timeMs(a) ? sqliteTime(timeMs(b)) : a;
 }
 
 /** One evidence row that is new here, folded into its topic. */
@@ -84,7 +88,8 @@ export function foldEvidence(ctx, e) {
         { p_G: guessOf(metaOf(e.metadata), FORMAT_GUESS), ...ratesHere(ctx) });
     // The decay timer runs from the newest answer (applyAttempt stamps it when
     // answered): on a measured topic the later of the two; else this one's.
-    const at = (rec.total_attempts || 0) > 0 ? laterOf(rec.last_updated, e.created_at) : (e.created_at ?? rec.last_updated);
+    const at = (rec.total_attempts || 0) > 0 ? laterOf(rec.last_updated, e.created_at)
+        : readableTime(e.created_at) ? sqliteTime(timeMs(e.created_at)) : rec.last_updated;
     ctx.prep(`UPDATE node_mastery SET mastery_score = ?, total_attempts = ?, correct_attempts = ?, last_updated = ?
         WHERE node_id = ?`).run(folded.mastery_score, folded.total_attempts, folded.correct_attempts, at, e.node_id);
 }
@@ -264,7 +269,9 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
         // applySeededPrior writes no head start onto a measured topic: one
         // placed before every answer here was there first (the copy answered on
         // top of it; answers travel ahead of estimates), and the answers are replayed on it.
-        if (measured && !(readableTime(seeds[col.at]) && firstAnswerMs(ctx, nodeId) >= timeMs(seeds[col.at]))) continue;
+        // By the whole second: an answer's time keeps no more (CURRENT_TIMESTAMP).
+        const sec = (ms) => Math.floor(ms / 1000);
+        if (measured && !(readableTime(seeds[col.at]) && sec(firstAnswerMs(ctx, nodeId)) >= sec(timeMs(seeds[col.at])))) continue;
         if (readableTime(rec[col.at]) && readableTime(seeds[col.at]) && timeMs(seeds[col.at]) < timeMs(rec[col.at])) continue;
         // The same head start sent again (its answer lost) changes nothing: a
         // replay would drop the claims taken on top of it since.
