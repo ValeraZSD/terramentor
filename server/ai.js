@@ -4084,19 +4084,19 @@ export const DESCRIPTION_PROMISE_RULE = `WHAT A DESCRIPTION SAYS: what the topic
  */
 export function lessonPhotoBlock(photos, { shown = 0 } = {}) {
     if (!Array.isArray(photos)) return '';
-    // `shown`: photos another part of this lesson already places
-    // (topicPhotos.js `photosForPart`), left off the list so no photo comes
-    // back in every part.
+    // `shown`: photos the plan gives another part of this lesson, or another
+    // part already places (topicPhotos.js `photosForPart`), left off the list
+    // so each is shown once, in its own part.
     if (photos.length === 0 && shown > 0) {
-        return '\n\nPHOTOS: this topic\'s photos were already shown in earlier parts of this lesson. Show none here: write no photo marker, image link or Markdown image, and do not ask the learner to look at a photo again; say in words what to look for.';
+        return '\n\nPHOTOS: this topic\'s photos are shown with other parts of this lesson, none with this one. Write no photo marker, image link or Markdown image, and do not ask the learner to look at a photo; say in words what to look for.';
     }
-    const before = shown > 0 ? ` ${shown === 1 ? 'One more photo was' : `${shown} more photos were`} already shown in another part of this lesson and ${shown === 1 ? 'is' : 'are'} not listed: never ask the learner to look at a photo that is not listed.` : '';
+    const before = shown > 0 ? ` ${shown === 1 ? 'One other photo of this topic is' : `${shown} other photos of this topic are`} shown with another part of this lesson and not listed: never ask the learner to look at a photo that is not listed.` : '';
     if (photos.length === 0) {
         return '\n\nNO PICTURES: this topic is learned by recognising things by their look, but the learner sees no photo with it. Never tell them to look at a picture, photo or image, and never promise one; say in words what to look for.';
     }
     const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
     const list = photos.map((p, i) => `[[photo:${i + 1}]] ${clean(p.subject, 160)}${p.shows ? ` (what to look at: ${clean(p.shows, 240)})` : ''}`).join('\n');
-    return `\n\nPHOTOS: the learner sees the real photos listed below with this topic. Where one shows what you are explaining, put its marker on a line of its own, right after the paragraph that talks about it: [[photo:1]] for photo 1 and so on, only these numbers, each at most once, and only the photos this part needs. Then tell the learner what to notice in it. Never write an image link, an image address or a Markdown image, and never describe a photo that is not listed.${before}\n${list}`;
+    return `\n\nPHOTOS: the learner sees the real photos listed below with this part. Where one shows what you are explaining, put its marker on a line of its own, right after the paragraph that talks about it: [[photo:1]] for photo 1 and so on, only these numbers, each at most once, and only the photos this part needs. Then tell the learner what to notice in it. Never write an image link, an image address or a Markdown image, and never describe a photo that is not listed.${before}\n${list}`;
 }
 
 /**
@@ -4966,6 +4966,30 @@ ${outline.map((p, k) => `Part ${k + 1}: ${p.title}${p.focus ? ` — ${p.focus}` 
 QUESTIONS (${stems.length}):
 ${stems.map((s, k) => `${k + 1}. ${s}`).join('\n')}`,
     }),
+    // Which part of a topic's lesson shows each of its photos (feedGen's
+    // `givePhotosParts`, before a part is written), read off the parts'
+    // focus and what each photo shows: offered every photo, the first part
+    // placed them all. `open`: the parts a photo may still go to; `shownIn`:
+    // by part, what each written part already shows.
+    feed_photo_parts: (nodeTitle, outline, photos, { open = [], shownIn = {} } = {}) => {
+        const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+        const written = (k) => !open.includes(k);
+        const partLine = (p, k) => `Part ${k}: ${p.title}${p.focus ? ` — ${p.focus}` : ''}${written(k)
+            ? ` [already written${shownIn[k]?.length ? `; it shows ${shownIn[k].map(s => clean(s, 120)).join('; ')}` : ''}]` : ''}`;
+        return {
+            system: `You decide which part of a lesson shows each photo of its topic. The learner reads the parts in order and sees each photo once: in the part you give it, beside the text that explains what it shows.
+CRITICAL: Output ONLY a JSON object: {"parts": [n, n, ...]} — exactly one part number per photo, in the order the photos are given.
+For each photo, n is the part whose focus that photo shows best: the part where a learner reading about that thing wants to see it. Spread them by meaning: when the photos show things that different parts teach, each of those parts gets its own, and the first part never takes them all because it comes first. A part whose focus no photo shows gets none. A photo that fits no part well still goes to the part it fits best.${open.length < outline.length ? `
+Parts marked [already written] take no more photos: every n is one of ${open.join(', ')}.` : ''}`,
+            user: `Topic: ${nodeTitle}
+
+LESSON PARTS (read in this order):
+${outline.map((p, k) => partLine(p, k + 1)).join('\n')}
+
+PHOTOS (${photos.length}):
+${photos.map((p, k) => `${k + 1}. ${clean(p.subject, 160)}${p.shows ? ` (what to look at: ${clean(p.shows, 240)})` : ''}`).join('\n')}`,
+        };
+    },
     // `outline` is the full plan [{title, focus}], `priorParts` the already-written
     // text of parts before this one [{title, content}] (visuals stripped, budgeted
     // in feedGen). `allowWidget` is false once some other part of this topic spent
