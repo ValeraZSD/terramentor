@@ -1424,6 +1424,67 @@ const asked8 = await writeParts(later, ['lesson 3']);
 const later3 = shownByPart(later)[3] || [];
 ok('with one part left to write, a new photo goes to it with no call', asked8.length === 0 && later3.includes('Hall of Preserving Harmony'),
     JSON.stringify({ asked: asked8.length, later3 }));
+
+// Before the plan has given any photo a part (none was found while part 1 was
+// written), a photo found now still waits for the parts to come.
+const mapless = spreadTopic('Gates and towers, no map yet', [
+    ['Pagoda of the Temple of Six Banyan Trees', 'The tiers of eaves, one per storey.'],
+]);
+await writeParts(mapless, ['lesson 1']);
+const maplessMeta = planMetaOf(mapless);
+delete maplessMeta.photoParts;
+db.prepare(`UPDATE feed_items SET meta = ? WHERE node_id = ? AND kind = 'plan'`).run(JSON.stringify(maplessMeta), mapless);
+addSpreadPhoto(mapless, 1, ['Moon gate of the Garden of Harmony', 'The round opening framing the pond behind it.']);
+const maplessContent = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 1`).get(mapless)?.content || '';
+const maplessCard = photos?.lessonPhotoFields(mapless, maplessContent, { partIndex: 1, partCount: 3 }) || {};
+ok('with no photo given a part yet, a photo found while parts are still to write waits for them, not in part 1\'s card',
+    !maplessCard.photoStrip, JSON.stringify(maplessCard));
+
+// Parts written before plans gave photos parts, both asked for again: the
+// part being written keeps the photo it shows, so another part's call cannot take it.
+const rewriteBoth = spreadTopic('Buildings, both parts asked again', [
+    ['Hall of Supreme Harmony in the Forbidden City', 'The double-eaved roof over the marble terrace.'],
+    ['Iron Pagoda of Kaifeng', 'The tiers of eaves narrowing to the top.'],
+]);
+await writeParts(rewriteBoth, ['lesson 1', 'lesson 2']);
+const rbMeta = planMetaOf(rewriteBoth);
+delete rbMeta.photoParts;
+db.prepare(`UPDATE feed_items SET meta = ? WHERE node_id = ? AND kind = 'plan'`).run(JSON.stringify(rbMeta), rewriteBoth);
+const rbHall = photoRows(rewriteBoth).find(r => /Supreme Harmony/.test(r.subject))?.uuid;
+const rbTodo = photos?.photoPartsTodo(rewriteBoth, photoRows(rewriteBoth), 1, 3) || {};
+ok('the part being written again keeps the photo it shows: pinned to it, not left for a call to place elsewhere',
+    !!rbHall && rbTodo.pinned?.[rbHall] === 1 && !(rbTodo.todo || []).some(p => p.uuid === rbHall) && !rbTodo.shownIn?.[1],
+    JSON.stringify({ rbHall, pinned: rbTodo.pinned, todo: (rbTodo.todo || []).map(p => p.subject), shownIn: rbTodo.shownIn }));
+
+// Part 2 of three reported wrong. While its rewrite is asked for, it is still
+// to be written: a new photo may go to it, and waits for it meanwhile. A part
+// reported with no rewrite asked is not: its photo is not held for it forever.
+const reportedTopic = spreadTopic('Buildings, part 2 reported', [
+    ['Hall of Supreme Harmony seen from the square', 'The double-eaved roof over the marble terrace.'],
+    ['Big Wild Goose Pagoda', 'The tiers of eaves narrowing to the top.'],
+    ['Moon gate of the Lion Grove Garden', 'The round opening framing the rockery behind it.'],
+]);
+await writeParts(reportedTopic, ['lesson 1', 'lesson 2', 'lesson 3']);
+const rep2 = db.prepare(`SELECT id, result FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 3`).get(reportedTopic);
+db.prepare('UPDATE feed_items SET result = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(rep2?.result || '{}'), reported: 1 }), rep2?.id);
+const repReport = Number(db.prepare(`INSERT INTO item_reports (kind, item_key, node_id, reason, item, undo, rewrite, created_at)
+    VALUES ('lesson', ?, ?, 'wrong', '{}', ?, ?, ?)`).run(`lesson:${rep2?.id}`, reportedTopic, JSON.stringify({ feedRow: { id: rep2?.id, seq: 3 } }),
+    JSON.stringify({ state: 'requested' }), new Date().toISOString()).lastInsertRowid);
+addSpreadPhoto(reportedTopic, 3, ['Pagoda of the Temple of Heaven', 'The tiers of roofs on the round base.']);
+const repNew = photoRows(reportedTopic).find(r => /Temple of Heaven/.test(r.subject))?.uuid;
+const repTodo = photos?.photoPartsTodo(reportedTopic, photoRows(reportedTopic), 3, 3) || {};
+ok('a reported part whose rewrite is asked for is open to a new photo', same(repTodo.open, [2, 3]), JSON.stringify(repTodo.open));
+const repPlan = planMetaOf(reportedTopic);
+repPlan.photoParts = { ...(repPlan.photoParts || {}), map: { ...(repPlan.photoParts?.map || {}), [repNew]: 2 } };
+db.prepare(`UPDATE feed_items SET meta = ? WHERE node_id = ? AND kind = 'plan'`).run(JSON.stringify(repPlan), reportedTopic);
+const repLast = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 5`).get(reportedTopic)?.content || '';
+const repStrip = (photos?.lessonPhotoFields(reportedTopic, repLast, { partIndex: 3, partCount: 3 })?.photoStrip || []).map(p => p.uuid);
+ok('...and the photo the plan gives it waits for the new version, not in the strip meanwhile', !!repNew && !repStrip.includes(repNew), JSON.stringify(repStrip));
+db.prepare('UPDATE item_reports SET rewrite = NULL WHERE id = ?').run(repReport);
+const repTodoNo = photos?.photoPartsTodo(reportedTopic, photoRows(reportedTopic), 3, 3) || {};
+const repStripNo = (photos?.lessonPhotoFields(reportedTopic, repLast, { partIndex: 3, partCount: 3 })?.photoStrip || []).map(p => p.uuid);
+ok('a part reported with no rewrite asked for gets no new photo, and its photo shows in the strip', same(repTodoNo.open, [3]) && repStripNo.includes(repNew),
+    JSON.stringify({ open: repTodoNo.open, repStripNo }));
 partsReply = null;
 lessonReply = null;
 backOffLessonsForTest(0);
