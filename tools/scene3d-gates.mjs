@@ -392,6 +392,19 @@ try {
         looped.shapes === unrolled.shapes && !server.keepsParts(looped, unrolled) && !server.keepsParts(looped, shortened));
     const helper = server.sceneCensus(`const atom = (x) => sphere({r: 0.3, at: [x, 0, 0]}); atom(0); atom(1);`);
     check(`a named helper that builds parts counts as a repeat (${helper.repeats})`, helper.repeats === 1);
+    // Space before the bracket is still a loop: shortening its array is not kept.
+    const spaced = [
+        `[0, 1, 2].forEach (i => sphere({r: 0.3, at: [i, 0, 0]}));`,
+        `[0, 1, 2] . map(i => sphere({r: 0.3, at: [i, 0, 0]}));`,
+        `Array . from ({length: 3}, (_, i) => sphere({r: 0.3, at: [i, 0, 0]}));`,
+        `for(let i = 0; i < 3; i++) sphere({r: 0.3});`,
+        `let i = 0; do { sphere({r: 0.3, at: [i, 0, 0]}); i++; } while (i < 3);`,
+        `function* row() { yield sphere({r: 0.3}); } [...row()];`,
+    ];
+    for (const code of spaced) {
+        const c = server.sceneCensus(code);
+        check(`a loop written with spaces is a repeat (${c.repeats}): ${code.slice(0, 40)}…`, c.repeats >= 1 && !server.keepsParts(c, { ...c, repeats: 0 }));
+    }
     check(`onFrame's own callback is not a repeat (${server.sceneCensus(ORBIT).repeats})`, server.sceneCensus(ORBIT).repeats === 0);
     const more = server.sceneCensus(WATER + `\nsphere({r: 0.2, at: [0, 2, 0]});`);
     check('a redraw of a scene drawn call by call that keeps its parts is kept', server.keepsParts(census, more) && server.keepsParts(census, census));

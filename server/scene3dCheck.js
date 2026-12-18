@@ -111,7 +111,8 @@ export function viewCount(code) {
 
 // What can make one shape call build many parts: a loop, or a named helper
 // (`function cell(`, `const cell = (…) =>`). onFrame's own callback is not one.
-const REPEATS = /\bfor\s*\(|\bwhile\s*\(|\.(forEach|map|flatMap)\(|\bArray\.from\(|\bfunction\s+\w+\s*\(|\b(?:const|let|var)\s+\w+\s*=\s*(?:function\b|(?:\([^()]*\)|\w+)\s*=>)/g;
+// Space is allowed wherever JavaScript allows it (`.forEach (`, `Array . from(`).
+const REPEATS = /\bfor\s*\(|\bwhile\s*\(|\bdo\s*\{|\.\s*(forEach|map|flatMap|reduce)\s*\(|\bArray\s*\.\s*from\s*\(|\bfunction\s*\*?\s*\w+\s*\(|\b(?:const|let|var)\s+\w+\s*=\s*(?:function\b|(?:\([^()]*\)|\w+)\s*=>)/g;
 
 /**
  * Shapes and labels, so a redraw that drops parts to pass the check is not
