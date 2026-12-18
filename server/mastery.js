@@ -587,8 +587,8 @@ export function forgetSeed(nodeId, kind) {
     const col = SEED_COLUMNS[kind];
     if (!col) throw new Error(`Unknown seeded-prior kind "${kind}"`);
     const cleared = db.prepare(
-        // The time column keeps the withdrawal's time, as applySeededPrior.
-        `UPDATE node_mastery SET ${col.prior} = NULL, ${col.sources} = NULL, ${col.at} = CURRENT_TIMESTAMP WHERE node_id = ? AND ${col.prior} IS NOT NULL`
+        // The time column keeps the withdrawal's time, to the millisecond, as applySeededPrior.
+        `UPDATE node_mastery SET ${col.prior} = NULL, ${col.sources} = NULL, ${col.at} = ${NOW_ISO} WHERE node_id = ? AND ${col.prior} IS NOT NULL`
     ).run(nodeId).changes > 0;
     if (!cleared) return false;
     const left = db.prepare('SELECT transferred_prior, placement_prior FROM node_mastery WHERE node_id = ?').get(nodeId);
