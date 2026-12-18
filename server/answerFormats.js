@@ -369,7 +369,7 @@ export function statedTolerance(raw) {
  * client and this file must not reach into it.
  */
 export const VISUAL_FENCES = new Set([
-    'mermaid', 'vega-lite', 'vega', 'plot', 'smiles', 'math', 'latex-math', 'animation', 'p5', 'scene3d', 'widget', 'drill', 'svg',
+    'mermaid', 'vega-lite', 'vega', 'plot', 'smiles', 'math', 'latex-math', 'animation', 'p5', 'scene3d', '3d', 'scene-3d', 'widget', 'drill', 'svg',
 ]);
 /** Fence tags that mark prose or program OUTPUT rather than something to write. */
 const NOT_A_LANGUAGE = new Set([
