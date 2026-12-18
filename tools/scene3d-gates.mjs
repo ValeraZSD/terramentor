@@ -355,6 +355,9 @@ try {
         [`const Front = [0, 0, 1], Side = [1, 0.3, 0]; views({Front, Side});`, 2],
         [`views({Front: [0, 0, 1], Side: [1, 0, 0],})`, 2],
         [`const more = {B: [0, 1, 0.01]}; views({A: [0, 0, 1], ...more});`, null],
+        // A computed key may repeat another; a repeated key is one view.
+        [`const key = 'Front'; views({Front: [0, 0, 1], [key]: [1, 0, 0]});`, null],
+        [`views({Front: [0, 0, 1], 'Front': [1, 0, 0]})`, 1],
     ];
     for (const [text, want] of views) check(`viewCount ${want}: ${text.slice(0, 48)}…`, server.viewCount(text) === want, `got ${server.viewCount(text)}`);
     check('a good scene has no problems to send back', server.sceneProblems(WATER).length === 0 && server.sceneProblems(ORBIT).length === 0,
@@ -379,12 +382,20 @@ try {
     }
     const census = server.sceneCensus(WATER);
     check(`the census counts shapes and labels (${JSON.stringify(census)})`, census.shapes === 5 && census.labels === 3);
-    // A loop of three spheres is one call site: unrolled into one sphere, the
-    // shape count holds but the loop is gone, and the redraw is not kept.
+    // A loop of three spheres is one call site, so its parts cannot be counted
+    // from the text: neither a redraw that unrolls it into one sphere nor one
+    // that shortens its bound (i < 3 to i < 1) is kept.
     const looped = server.sceneCensus(`for (let i = 0; i < 3; i++) sphere({r: 0.3, at: [i, 0, 0]}); label([0, 1, 0], 'Row');`);
-    const unrolled = server.sceneCensus(`sphere({r: 0.3}); label([0, 1, 0], 'Row');`);
-    check(`the census sees a loop that builds parts (${JSON.stringify([looped, unrolled])})`,
-        looped.shapes === unrolled.shapes && looped.repeats > unrolled.repeats);
+    const unrolled = server.sceneCensus(`sphere({r: 0.3}); label([0, 1, 0], 'Row'); views({A: [0, 0, 1], B: [1, 0, 0]});`);
+    const shortened = server.sceneCensus(`for (let i = 0; i < 1; i++) sphere({r: 0.3, at: [i, 0, 0]}); label([0, 1, 0], 'Row'); views({A: [0, 0, 1], B: [1, 0, 0]});`);
+    check(`a redraw of a looped scene is not kept, unrolled or shortened (${JSON.stringify([looped, unrolled, shortened])})`,
+        looped.shapes === unrolled.shapes && !server.keepsParts(looped, unrolled) && !server.keepsParts(looped, shortened));
+    const helper = server.sceneCensus(`const atom = (x) => sphere({r: 0.3, at: [x, 0, 0]}); atom(0); atom(1);`);
+    check(`a named helper that builds parts counts as a repeat (${helper.repeats})`, helper.repeats === 1);
+    check(`onFrame's own callback is not a repeat (${server.sceneCensus(ORBIT).repeats})`, server.sceneCensus(ORBIT).repeats === 0);
+    const more = server.sceneCensus(WATER + `\nsphere({r: 0.2, at: [0, 2, 0]});`);
+    check('a redraw of a scene drawn call by call that keeps its parts is kept', server.keepsParts(census, more) && server.keepsParts(census, census));
+    check('one that drops a label is not', !server.keepsParts(census, { ...census, labels: census.labels - 1 }));
     const twin = client.sceneTwin(WATER);
     check(`the text twin has the title, the named parts and the caption (${JSON.stringify(twin)})`,
         twin.title === 'A water molecule' && twin.lines?.[0] === 'Oxygen, Hydrogen' && /104\.5°/.test(twin.lines?.[1] ?? ''));

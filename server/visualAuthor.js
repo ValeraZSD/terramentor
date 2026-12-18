@@ -13,7 +13,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
 import { drawingCensus, layoutError, layoutProblems, wordingError, wordingProblems } from './svgLayout.js';
-import { isSceneCode, sceneCensus, sceneError, sceneProblems } from './scene3dCheck.js';
+import { isSceneCode, keepsParts, sceneCensus, sceneError, sceneProblems } from './scene3dCheck.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 import { expandDetailsTags } from '../src/utils/details.ts';
 import { expandTimelineTags } from '../src/utils/timeline.ts';
@@ -220,17 +220,17 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         // A scene that runs but leaves the reader worse off (nothing named,
         // one viewpoint, positions that pile up frame on frame) goes back
         // once the same way; the redraw is kept only if it has fewer such
-        // faults and keeps its shapes and labels (server/scene3dCheck.js).
+        // faults and provably keeps its shapes and labels (server/scene3dCheck.js
+        // `keepsParts`). One built with loops or helpers cannot be proved, so
+        // it is not sent back at all.
         const faults = kind === 'scene3d' ? sceneProblems(spec) : [];
-        if (faults.length) {
+        const before = kind === 'scene3d' ? sceneCensus(spec) : null;
+        if (faults.length && before.repeats === 0) {
             drawnBefore += raw.length;
             try {
                 const redrawn = await draw({ readerNote: sceneError(faults), previousSpec: spec, theme });
-                const before = sceneCensus(spec);
                 const after = redrawn === null ? null : sceneCensus(redrawn);
-                if (after && sceneProblems(redrawn).length < faults.length
-                    && after.labels >= before.labels && after.shapes >= Math.ceil(before.shapes * 0.8)
-                    && after.repeats >= before.repeats) {
+                if (after && sceneProblems(redrawn).length < faults.length && keepsParts(before, after)) {
                     save(redrawn);
                     spec = redrawn;
                 }

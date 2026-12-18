@@ -84,14 +84,17 @@ export function viewCount(code) {
     if (args == null) return 0;
     const trimmed = args.trim();
     if (!trimmed.startsWith('{')) return null;
-    let depth = 0, entries = 0, entry = '';
+    // Keys, as the toolkit's Object.keys sees them: a repeated key is one view.
+    // A spread or a computed key ([name]) cannot be read from the text.
+    let depth = 0, key = null, entry = '';
+    const keys = new Set();
     const text = trimmed.replace(/^\{/, '').replace(/\}$/, '');
     const close = () => {
-        const e = entry.trim();
-        entry = '';
-        if (!e) return true;
-        if (e.startsWith('...')) return false;
-        entries++;
+        const k = (key ?? entry).trim();
+        key = null; entry = '';
+        if (!k) return true;
+        if (k.startsWith('...') || k.startsWith('[')) return false;
+        keys.add(k.replace(/^(['"`])([\s\S]*)\1$/, '$2'));
         return true;
     };
     for (let i = 0; i < text.length; i++) {
@@ -100,19 +103,20 @@ export function viewCount(code) {
         if (c === '(' || c === '[' || c === '{') depth++;
         else if (c === ')' || c === ']' || c === '}') depth--;
         else if (c === ',' && depth === 0) { if (!close()) return null; continue; }
+        else if (c === ':' && depth === 0 && key === null) { key = entry; continue; }
         entry += c;
     }
-    return close() ? entries : null;
+    return close() ? keys.size : null;
 }
 
-// A loop or helper that builds parts: a call site inside it may make many.
-const REPEATS = /\bfor\s*\(|\bwhile\s*\(|\.(forEach|map|flatMap)\(|\bArray\.from\(|\bfunction\b|=>/g;
+// What can make one shape call build many parts: a loop, or a named helper
+// (`function cell(`, `const cell = (…) =>`). onFrame's own callback is not one.
+const REPEATS = /\bfor\s*\(|\bwhile\s*\(|\.(forEach|map|flatMap)\(|\bArray\.from\(|\bfunction\s+\w+\s*\(|\b(?:const|let|var)\s+\w+\s*=\s*(?:function\b|(?:\([^()]*\)|\w+)\s*=>)/g;
 
 /**
  * Shapes and labels, so a redraw that drops parts to pass the check is not
  * kept. Shapes are counted by call site, so `repeats` counts what can make a
- * call site build many (loops, helpers): a redraw that unrolls a loop of
- * three spheres into one sphere keeps the call count but loses the loop.
+ * call site build many (loops, helpers); see keepsParts.
  */
 export function sceneCensus(code) {
     const text = withoutComments(String(code || ''));
@@ -121,6 +125,17 @@ export function sceneCensus(code) {
         labels: (text.match(/\blabel\(/g) ?? []).length,
         repeats: (text.match(REPEATS) ?? []).length,
     };
+}
+
+/**
+ * Whether a redraw provably keeps the first drawing's parts. Only call sites
+ * can be counted from the text, so a first drawing built with loops or
+ * helpers is kept as drawn: a redraw could shorten a loop (`i < 3` to
+ * `i < 1`) and still show the same counts.
+ */
+export function keepsParts(before, after) {
+    return !!after && before.repeats === 0
+        && after.labels >= before.labels && after.shapes >= Math.ceil(before.shapes * 0.8);
 }
 
 /** What is wrong with a drawn scene that the reader would see, as sentences for the drawer. */
