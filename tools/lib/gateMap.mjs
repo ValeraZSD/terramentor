@@ -177,7 +177,6 @@ function resolveString(tree, s, from, sweep) {
         const base = posix.basename(p);
         const hit = (tree.byBase.get(base) ?? []).filter((f) => f === p || f.endsWith(`/${p}`));
         if (hit.length && hit.length <= MAX_BASENAME_HITS) return { files: hit, kind: 'names' };
-        if (!p.includes('/')) return null;
     }
     if (!inKnownFolder(tree, p)) return null;
     // A path to nothing that would be in a known folder: a file the suite names that a diff may delete,
@@ -186,8 +185,11 @@ function resolveString(tree, s, from, sweep) {
     return sweep ? folderSweep() : null;
 }
 
-/** A path that would sit in a top folder the tree has: src/gone, not gone or nowhere/x. */
-const inKnownFolder = (tree, p) => p.includes('/') && tree.dirs.has(p.split('/')[0]);
+/**
+ * A path that would sit at the top of the tree or in a top folder it has: gone or src/gone,
+ * not nowhere/x. A top-level name a diff deletes is in the tree no longer.
+ */
+const inKnownFolder = (tree, p) => !p.includes('/') || tree.dirs.has(p.split('/')[0]);
 
 /**
  * Calls that list a folder. A folder counts as read whole only when its path

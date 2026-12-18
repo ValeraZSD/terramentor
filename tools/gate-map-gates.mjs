@@ -141,6 +141,28 @@ function picks(r, base, head, suites, opts) {
     check('an octal-escaped name decodes to its UTF-8 text', octal === 'b/café\t', JSON.stringify(octal));
 }
 
+// 5. A deletion at the top of the tree.
+{
+    const r = repo('toplevel');
+    const files = {
+        'CHANGELOG.md': '# changes\n',
+        'extras/only.md': '# only\n',
+        'src/x.ts': 'export const x = 1;\n',
+        'tools/names-gates.mjs': "import { readFileSync } from 'node:fs';\nimport { join } from 'node:path';\nconsole.log(readFileSync(join(process.cwd(), 'CHANGELOG.md'), 'utf8'));\n",
+        'tools/lists-gates.mjs': "import { readdirSync } from 'node:fs';\nimport { join } from 'node:path';\nconsole.log(readdirSync(join(process.cwd(), 'extras')));\n",
+        'tools/other-gates.mjs': "console.log('NOTES.md');\n",
+    };
+    const base = r.commit(files);
+    const { 'CHANGELOG.md': _log, 'extras/only.md': _only, ...rest } = files;
+    const head = r.commit(rest, base);
+    const suites = ['names', 'lists', 'other'].map((key) => ({ key, script: `tools/${key}-gates.mjs` }));
+    const { picked, uncovered } = picks(r, base, head, suites);
+    check('a deleted top-level file picks the suite that names it', picked.has('names'), JSON.stringify([...picked.keys()]));
+    check('a deleted top-level folder picks the suite that lists it', picked.has('lists'), JSON.stringify([...picked.keys()]));
+    check('a suite naming another top-level file is not picked', !picked.has('other'), JSON.stringify([...picked.keys()]));
+    check('both deleted files are covered', uncovered.length === 0, JSON.stringify(uncovered));
+}
+
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (details.length) console.log(`\n${details.join('\n\n')}`);
