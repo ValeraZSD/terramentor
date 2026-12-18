@@ -545,6 +545,72 @@ ok('[[photo:1]] is stored as the photo\'s id, on a line of its own', !!hall.uuid
 ok('a number not offered is dropped', !stored.includes('[[photo:5]]') && !/\[\[photo:\d+\]\]/.test(stored));
 ok('an image the model wrote is dropped', !stored.includes('evil.example') && !/!\[[^\]]*\]\(/.test(stored));
 ok('the prose around them is kept', stored.includes('double-eaved hip roof') && stored.includes('Compare that with a temple hall'));
+// A photo a part already shows is not offered to the topic's other parts:
+// every part was given the whole list and the same two photos came back in
+// each part of a three-part lesson.
+const { lessonPhotoBlock } = await import(`${B}ai.js`);
+const allHall = hallsTopic ? photos?.lessonPhotos(hallsTopic.id) : null;
+const part2 = hallsTopic && photos?.photosForPart ? photos.photosForPart(hallsTopic.id, allHall, 2) : null;
+ok('part 2 is offered only the photo part 1 did not show', part2?.offer?.length === 1 && part2.offer[0].uuid === hallRows[1]?.uuid && part2.shown === 1,
+    JSON.stringify(part2 && { offer: part2.offer.map(p => p.uuid), shown: part2.shown }));
+const again1 = hallsTopic && photos?.photosForPart ? photos.photosForPart(hallsTopic.id, allHall, 1) : null;
+ok('part 1 written again is offered both: its own old marker does not count', again1?.offer?.length === 2 && again1.shown === 0,
+    JSON.stringify(again1 && { offer: again1.offer.length, shown: again1.shown }));
+if (hallsTopic && photos?.photosForPart && hallRows[1]?.uuid) {
+    // Part 2's row in the stream alone (seq 3; its saved record removed), so
+    // only the seq = part * 2 - 1 reading can tell which part it is.
+    const row = db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta) VALUES (?, 'lesson', 3, ?, '{}')`)
+        .run(hallsTopic.id, `Now the temple.\n\n[[photo:${hallRows[1].uuid}]]`).lastInsertRowid;
+    db.prepare('DELETE FROM lessons WHERE node_id = ? AND part_index = 2').run(hallsTopic.id);
+    const own2 = photos.photosForPart(hallsTopic.id, allHall, 2);
+    const p3 = photos.photosForPart(hallsTopic.id, allHall, 3);
+    db.prepare('UPDATE feed_items SET result = ? WHERE id = ?').run(JSON.stringify({ reported: true }), row);
+    const p3Reported = photos.photosForPart(hallsTopic.id, allHall, 3);
+    db.prepare('DELETE FROM feed_items WHERE id = ?').run(row);
+    db.prepare('DELETE FROM lessons WHERE node_id = ? AND part_index = 2').run(hallsTopic.id);
+    ok('the stream row at seq 3 is part 2: part 2 written again keeps its photo', own2.offer.length === 1 && own2.offer[0].uuid === hallRows[1].uuid,
+        JSON.stringify(own2.offer.map(p => p.uuid)));
+    ok('...and part 3 is offered neither, told both were shown', p3.offer.length === 0 && p3.shown === 2, JSON.stringify({ offer: p3.offer.length, shown: p3.shown }));
+    ok('a photo placed only by a part reported wrong is offered again', p3Reported.offer.length === 1 && p3Reported.offer[0].uuid === hallRows[1].uuid,
+        JSON.stringify(p3Reported.offer.map(p => p.uuid)));
+}
+if (hallsTopic && hallRows[1]?.uuid) {
+    // Part 2 written by the generator itself, so the path from the choice to
+    // the prompt and back to the stored id is covered, not photosForPart alone.
+    // The plan gains a second part for this write only; everything it adds is
+    // taken out again so the card checks below see the one-part lesson.
+    // Part 1's question is marked skipped so part 2 is the next thing written.
+    const plan = db.prepare(`SELECT id, content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan'`).get(hallsTopic.id);
+    const twoParts = JSON.parse(plan.content);
+    twoParts.parts.push({ title: 'A temple hall beside it', focus: 'Lower, plainer, a smaller platform.' });
+    const planMeta = JSON.parse(plan.meta || '{}');
+    db.prepare('UPDATE feed_items SET content = ?, meta = ? WHERE id = ?').run(JSON.stringify(twoParts), JSON.stringify({ ...planMeta, skippedQ: [1] }), plan.id);
+    const before = new Set(db.prepare('SELECT id FROM feed_items WHERE node_id = ?').all(hallsTopic.id).map(r => r.id));
+    calls = [];
+    const ac = new AbortController();
+    const steps = [];
+    try {
+        await generateForNode(hallsTopic.id, { signal: ac.signal, onStep: (l) => { steps.push(l); if (l !== 'lesson 2') ac.abort(); } });
+    } catch { /* the abort, by design */ }
+    const w2 = calls.find(c => c.kind === 'lesson')?.system || '';
+    const row2 = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 3`).get(hallsTopic.id);
+    for (const r of db.prepare('SELECT id FROM feed_items WHERE node_id = ?').all(hallsTopic.id)) if (!before.has(r.id)) db.prepare('DELETE FROM feed_items WHERE id = ?').run(r.id);
+    db.prepare('DELETE FROM lessons WHERE node_id = ? AND part_index = 2').run(hallsTopic.id);
+    db.prepare('UPDATE feed_items SET content = ?, meta = ? WHERE id = ?').run(plan.content, plan.meta, plan.id);
+    ok('the generator writes part 2 next', steps[0] === 'lesson 2', steps.join(', '));
+    ok('...offering only the photo part 1 did not place, as [[photo:1]]', w2.includes('[[photo:1]] Daibutsuden') && !w2.includes('[[photo:2]]') && !w2.includes('Hall of Supreme Harmony Forbidden'),
+        w2.slice(w2.indexOf('PHOTOS:'), w2.indexOf('PHOTOS:') + 700));
+    ok('...and telling it one more was already shown', /One more photo was already shown/.test(w2), w2.slice(w2.indexOf('PHOTOS:'), w2.indexOf('PHOTOS:') + 500));
+    const stored2 = row2?.content || '';
+    ok('part 2 stores [[photo:1]] as that remaining photo\'s id, never part 1\'s', new RegExp(`^\\[\\[photo:${hallRows[1].uuid}\\]\\]$`, 'm').test(stored2) && !stored2.includes(hall.uuid),
+        stored2.slice(0, 400));
+}
+ok('a topic not learned by sight stays null',photos?.photosForPart?.(hallsTopic?.id ?? -1, null, 2)?.offer === null);
+const allShown = lessonPhotoBlock([], { shown: 2 });
+ok('when every photo is already shown, the writer places none and is not told the topic has no pictures',
+    allShown.includes('earlier') && !allShown.includes('NO PICTURES') && !allShown.includes('[[photo:1]]'), allShown);
+const partShown = lessonPhotoBlock([{ subject: 'Bulguksa' }], { shown: 1 });
+ok('...and with some left, it hears that the others were already shown', partShown.includes('[[photo:1]] Bulguksa') && /already/.test(partShown), partShown);
 const feed = hallsTopic ? await (await fetch(`${base}/api/feed?nodeId=${hallsTopic.id}`)).json().catch(() => ({})) : {};
 const card = (feed.items || []).find(c => c.kind === 'lesson' && c.nodeId === hallsTopic?.id);
 ok('the lesson card carries the photo it places, with its credit', card?.photos?.length === 1 && card.photos[0].uuid === hall.uuid

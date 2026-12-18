@@ -986,6 +986,25 @@ export function placedPhotoIds(text) {
 }
 
 /**
+ * The photos a lesson part may place: the topic's photos (`lessonPhotos`)
+ * less the ones another part of the topic already shows, as
+ * `{ offer, shown }` (`shown`: how many were left out). Offered the whole
+ * list, each part of a three-part lesson placed the same two photos. The
+ * part's own earlier version does not count, so a part written again keeps
+ * its photos; a part reported wrong is shown nowhere and does not count
+ * either. `offer` is null for a topic not learned by sight.
+ */
+export function photosForPart(nodeId, photos, partIndex) {
+    if (!Array.isArray(photos)) return { offer: null, shown: 0 };
+    const elsewhere = new Set(stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq <> ?
+            AND CASE WHEN json_valid(result) THEN COALESCE(json_extract(result, '$.reported'), 0) ELSE 0 END = 0
+        UNION ALL SELECT content FROM lessons WHERE node_id = ? AND part_index <> ? AND superseded_at IS NULL AND reported = 0`)
+        .all(nodeId, partIndex * 2 - 1, nodeId, partIndex).flatMap(r => placedPhotoIds(r.content)));
+    const offer = photos.filter(p => !elsewhere.has(p.uuid));
+    return { offer, shown: photos.length - offer.length };
+}
+
+/**
  * A lesson card's photos: the ones its text places (`photos`, drawn where
  * their markers stand) and, on one part of the topic, the ones no part
  * places (`photoStrip`, drawn after the text): on the first part while no

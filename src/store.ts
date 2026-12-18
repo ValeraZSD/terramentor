@@ -15,7 +15,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
-import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, unseenAfterMerge } from './utils/feedPlacement';
+import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, streamWait, unseenAfterMerge } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
@@ -746,7 +746,7 @@ function mergeFeedPage(
         // closed, AI off): the topics that waited under it go ahead too.
         const unhidden = stream ? unseenAfterMerge([], state.feedCards, state.feedCards, state.feedLessonWrites, writes) : new Set<string>();
         return {
-            feedCards: unhidden.size ? deliverAhead(state.feedCards, unhidden, readFeedFront()) : state.feedCards,
+            feedCards: unhidden.size ? deliverAhead(state.feedCards, unhidden, readFeedFront(), streamWait(state.feedCards, state.feedLessonWrites).hidden) : state.feedCards,
             feedReplacedKeys: state.feedReplacedKeys,
         };
     }
@@ -756,7 +756,8 @@ function mergeFeedPage(
     const { slots, replace } = pullSlots(saved.cards, state.feedLessonWrite, state.feedLessonWrites, state.feedReplacedKeys);
     const placed = placeCheckpoints(saved.cards, saved.rest, slots, replace);
     const cards = !stream ? placed
-        : deliverAhead(placed, unseenAfterMerge(fresh, saved.cards, placed, state.feedLessonWrites, writes), frontIn(saved.cards, placed, readFeedFront()));
+        : deliverAhead(placed, unseenAfterMerge(fresh, saved.cards, placed, state.feedLessonWrites, writes), frontIn(saved.cards, placed, readFeedFront()),
+            streamWait(saved.cards, state.feedLessonWrites).hidden);
     return { feedCards: cards, feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(saved.cards, placed)] };
 }
 /**

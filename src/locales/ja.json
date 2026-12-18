@@ -1695,6 +1695,7 @@
   "Go to the question": "質問へ",
   "Goal": "目標",
   "Good": "良い",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "先生がライブの間、Google があなたの Gemini キーに課金します。Google の料金（{{month}}）で 1 時間あたり約 {{low}}〜{{high}} 米ドルです。",
   "Got it": "了解",
   "Got it, continue": "了解、続ける",
   "GPT models, with your own OpenAI API key.": "GPT モデルを、ご自身の OpenAI API キーで。",

@@ -1893,6 +1893,7 @@
   "Go to the question": "Soruya git",
   "Goal": "Hedef",
   "Good": "İyi",
+  "Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).": "Öğretmen canlıyken Google, Gemini anahtarınızdan ücret alır: Google'ın fiyatlarıyla ({{month}}) saatte yaklaşık {{low}}-{{high}} USD.",
   "Got it": "Anladım",
   "Got it, continue": "Anladım, devam et",
   "GPT models, with your own OpenAI API key.": "GPT modelleri, kendi OpenAI API anahtarınızla.",
