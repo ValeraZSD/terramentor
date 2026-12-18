@@ -162,8 +162,10 @@ export function useLiveTeacher() {
     const held = useRef(false);
     /** Counts the presses of Pause, so the answer to an earlier one does not let go of a later one. */
     const pausePresses = useRef(0);
-    /** The Pause presses (by number) whose request is still on its way. */
-    const pausesOut = useRef(new Set<number>());
+    /** This page's mark, so a press of an earlier page (a reload) is never taken for one of its own. */
+    const pageMark = useRef(Math.random().toString(36).slice(2, 10));
+    /** The mark sent with the newest Pause press, which the paused state it makes carries back. */
+    const newestPause = (): string | null => pausePresses.current > 0 ? `${pageMark.current}.${pausePresses.current}` : null;
     /** The session's epoch (its pause count) as last heard: media is tagged with it when captured. */
     const epoch = useRef(0);
     /** The pictures sent so far: the server refuses one that arrives after a newer one. */
@@ -372,10 +374,10 @@ export function useLiveTeacher() {
     /** Asks the server to pause the session, again while it has not answered and `wanted` still
      *  holds: the page sending nothing does not close the engine's connection, the pause does.
      *  Whether the server heard it. */
-    const askPause = useCallback(async (id: string, wanted: () => boolean): Promise<boolean> => {
+    const askPause = useCallback(async (id: string, wanted: () => boolean, press?: string): Promise<boolean> => {
         for (let tries = 1; ; tries++) {
             try {
-                const s = await api.liveControl(id, 'pause');
+                const s = await api.liveControl(id, 'pause', press ? { press } : {});
                 answered(s, id);
                 return true;
             } catch (err) {
@@ -397,7 +399,7 @@ export function useLiveTeacher() {
                 if (s.state === 'live') {
                     // Live there while this page holds it (Pause pressed, or no window shared): a pause
                     // the server never heard is said again, or the engine's connection stays open.
-                    if (held.current || !media.current) void api.liveControl(id, 'pause').catch(() => { });
+                    if (held.current || !media.current) void api.liveControl(id, 'pause', held.current ? { press: newestPause() ?? undefined } : {}).catch(() => { });
                     const flows = !!media.current && !held.current;
                     // Resumed on the strip or by the pause key: the microphone's half-gathered batch is from while it was paused.
                     if (flows && !flowing.current) {
@@ -410,9 +412,9 @@ export function useLiveTeacher() {
                 } else if (s.state === 'paused') {
                     flowing.current = false;
                     // A window session the server holds paused: a Pause pressed here is heard, before its
-                    // answer comes, so a resume on the strip that follows is not paused again. Not while
-                    // an older press is on its way: this state may be its, and the newest press still holds.
-                    if (s.mode === 'window' && pausedStateReleases(pausesOut.current, pausePresses.current)) held.current = false;
+                    // answer comes, so a resume on the strip that follows is not paused again. Only a state
+                    // that press made: an older press's, the strip's or the server's leaves the newest holding.
+                    if (s.mode === 'window' && pausedStateReleases(s.pausedBy, newestPause())) held.current = false;
                     // The server paused it (a quiet window, nothing heard): speech already queued stops too.
                     silence();
                     if (phaseRef.current !== 'share-stopped') show('paused');
@@ -861,9 +863,7 @@ export function useLiveTeacher() {
         flowing.current = false;
         silence();
         show('paused');
-        pausesOut.current.add(press);
-        let heard = false;
-        try { heard = await askPause(id, () => held.current); } finally { pausesOut.current.delete(press); }
+        const heard = await askPause(id, () => held.current, newestPause() ?? undefined);
         // A window session's strip and pause key resume it too: once the server holds the pause,
         // what it says next is what the page shows. (The paused state, when it comes first, already
         // let go; the answer to an earlier press does not let go of a later one.)

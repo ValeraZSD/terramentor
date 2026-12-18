@@ -27,6 +27,8 @@ export interface LiveState {
     window: LiveWindowWatched | null;
     /** The microphone reaches nobody (the page sends nothing meanwhile). */
     muted: boolean;
+    /** The page's mark for the Pause press that paused it; null when the strip, the key or the server did. */
+    pausedBy?: string | null;
     /** A password field has the focus in the watched window: no pictures go. */
     held: boolean;
 }

@@ -102,6 +102,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** @type {'connecting' | 'live' | 'paused' | 'ended'} */
     let state = 'connecting';
     let why = '';
+    /** The page's mark for the Pause press that paused it (null: the strip, the key, the server): the page
+     *  lets go of its own hold on a paused state only when that state is its newest press's. @type {string | null} */
+    let pausedBy = null;
     /** @type {Set<PageWriter>} */
     const pages = new Set();
     let pageGoneSince = now();
@@ -161,7 +164,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     let seq = 0;
     const snapshot = () => ({
         id, seq: ++seq, state, why, epoch, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes],
-        mode, window: windowNow ? { ...windowNow } : null, muted, held,
+        mode, window: windowNow ? { ...windowNow } : null, muted, held, pausedBy,
     });
     /** Whether media the page captured in epoch `e` may still be taken (none named: the current one). */
     const inEpoch = (/** @type {number | undefined} */ e) => e === undefined || e === epoch;
@@ -291,8 +294,10 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     }
 
     /** Close the engine link (nothing is billed while paused); resume reconnects. */
-    function pause(reason = 'learner') {
+    /** @param {string} [reason] @param {string | null} [by] the page's mark for the press, if it sent one */
+    function pause(reason = 'learner', by = null) {
         if (state !== 'live') return;
+        pausedBy = by;
         stopFrameTimer();
         // Paused before the engine is told, so the link it takes down is not reported as a reconnect.
         state = 'paused';
@@ -416,6 +421,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             engine.resume();
             state = 'live';
             why = '';
+            pausedBy = null;
             lastActivity = lastHeard = now();
             // The page sends the window whole on its next beat, so the teacher sees it as it is now;
             // nothing from before the pause goes ahead of it, and no gap from then holds it back.

@@ -963,6 +963,15 @@ try {
     ok('a picture of the new epoch is taken and sent', r.status === 204 && routeEngine.frames.length === framesBefore + 1, r.status);
     r = await call('POST', `/api/live/sessions/${id}/help`, { level: 'ask' });
     ok('the help level changes', r.status === 200 && routeEngine.reconfigs.at(-1)?.proactiveVideo === false);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.4' });
+    ok('a Pause sent with the press\'s mark is paused by that mark', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.4', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, {});
+    ok('a resume clears it', r.json?.state === 'live' && r.json?.pausedBy === null, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: '<b>x</b>' });
+    ok('a mark that is not letters, digits, dots or dashes is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, {});
+    ok('nor is one from a pause without one', r.json?.pausedBy === null, r.text);
+    await call('POST', `/api/live/sessions/${id}/resume`, {});
     r = await call('POST', `/api/live/sessions/nope/audio`, Buffer.alloc(10), 'application/octet-stream');
     ok('another session id is not found', r.status === 404);
     r = await call('POST', `/api/live/sessions/${id}/end`, {});
@@ -1141,11 +1150,11 @@ section('9. the page: what it shares and sends');
     const out = join(scratch, 'liveCapture.mjs');
     await esbuild.build({ entryPoints: [join(ROOT, 'src/utils/liveCapture.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'silent' });
     const { shareProblem, frameChanged, toPcm16, toThumb, noPicturesSent, pictureToSend, pictureSent, RETURN_BEATS, takesOver, pausedStateReleases } = await import(pathToFileURL(out).href);
-    // Pause presses numbered in order; `out` holds those whose request is still on its way.
-    ok('a paused state lets go of the hold of the one Pause on its way (a Resume on the strip after it is not paused again)', pausedStateReleases(new Set([1]), 1));
-    ok('and of a hold with no Pause on its way (the strip or the server paused it)', pausedStateReleases(new Set(), 2));
-    ok('not while an older Pause is on its way beside the newest (its state may be the older one\'s)', !pausedStateReleases(new Set([1, 2]), 2));
-    ok('nor once the newest Pause failed every try while an older one is still on its way', !pausedStateReleases(new Set([1]), 2));
+    // A paused state carries the mark of the Pause press that made it (`pausedBy`); `a.2` is the newest here.
+    ok('a paused state made by the newest Pause press lets go of its hold (a Resume on the strip after it is not paused again)', pausedStateReleases('a.2', 'a.2'));
+    ok('one an older press made does not, whether the newest is on its way, failed every try, or was lost after the server took the older', !pausedStateReleases('a.1', 'a.2'));
+    ok('nor one the strip, the key or the server made', !pausedStateReleases(null, 'a.2') && !pausedStateReleases(undefined, 'a.2'));
+    ok('nor one an earlier page made, with no press here', !pausedStateReleases('b.1', null) && !pausedStateReleases(null, null));
     ok('the first state the page hears is taken', takesOver(null, { id: 'a', seq: 4 }));
     ok('a newer state of the same session is taken', takesOver({ id: 'a', seq: 4 }, { id: 'a', seq: 5 }));
     ok('one made before the state taken last is not (a late answer cannot undo a pause)', !takesOver({ id: 'a', seq: 5 }, { id: 'a', seq: 4 }));

@@ -122,12 +122,11 @@ export function takesOver(last: { id: string; seq: number } | null, next: { id: 
 
 /**
  * Whether a paused state from the server lets go of the page's Pause hold in a
- * window session. `out` holds the Pause presses whose request is still on its
- * way, `latest` the newest press. With an older press still out the state may
- * be that press's, and the newest one (on its way, or not heard at all) still
- * holds: a late Resume made before it would otherwise let the microphone flow.
+ * window session: only when it is the newest press's own (`pausedBy`, the mark
+ * the page sent with it). A state an older press made, or the strip, the key or
+ * the server, leaves the newest press holding (on its way, or never heard): a
+ * late Resume made before it would otherwise let the microphone flow.
  */
-export function pausedStateReleases(out: Iterable<number>, latest: number): boolean {
-    for (const press of out) if (press !== latest) return false;
-    return true;
+export function pausedStateReleases(pausedBy: string | null | undefined, newest: string | null): boolean {
+    return newest !== null && pausedBy === newest;
 }

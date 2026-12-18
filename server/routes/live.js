@@ -523,7 +523,9 @@ app.post('/api/live/sessions/:id/help', theSession, (req, res) => {
 
 app.post('/api/live/sessions/:id/pause', theSession, (req, res) => {
     const session = /** @type {any} */ (req).liveSession;
-    session.pause('learner');
+    // The page's mark for the press (letters, digits, dot, dash), echoed in the paused state it makes.
+    const press = req.body?.press;
+    session.pause('learner', typeof press === 'string' && /^[\w.-]{1,64}$/.test(press) ? press : null);
     res.json(session.state());
 });
 

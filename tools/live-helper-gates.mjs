@@ -382,6 +382,7 @@ section('3. the session in window mode');
 
     s.press('pause', 'key');
     ok('the pause key pauses, and says it was the key', s.state().state === 'paused' && s.state().why === 'key' && f.paused === 1);
+    ok('a pause there carries no press of the page', s.state().pausedBy === null);
     ok('the window is told at once', w.states.at(-1)?.state === 'paused');
     const e1 = s.state().epoch;
     s.press('resume', 'strip');
