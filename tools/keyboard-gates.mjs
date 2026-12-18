@@ -610,6 +610,50 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
             await React.act(async () => r.unmount()); host.remove();
         }
     }
+
+    // The same, and the address typed in the new Settings is refused: the field
+    // gets back what the server holds once the writes before it settled (C),
+    // not the A this Settings read while they were still out.
+    {
+        const m = await start();
+        if (m.field) {
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await type(m.field, 'http://c.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            m.field.blur();
+            await settle();
+            await m.done();
+            const prev = globalThis.__webApi;
+            globalThis.__webApi = (name, args) => (name === 'setSetting' && args[1] === 'http://bad.example'
+                ? prev(name, args).then(() => { throw new Error('refused'); })
+                : prev(name, args));
+            const host = doc.createElement('div'); doc.body.append(host);
+            const r = createRoot(host);
+            await React.act(async () => r.render(React.createElement(WebAnswersSection,
+                { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+            const again = doc.querySelector('input[placeholder="http://localhost:8080"]');
+            check('Settings opened again while saves are out shows the address on its way, not the one it read',
+                again.value === 'http://c.example', again.value);
+            await React.act(async () => { again.focus(); });
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            again.blur();
+            await settle();
+            check('...leaving it unchanged sends nothing', m.puts.length === 1, JSON.stringify(m.puts));
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await React.act(async () => { again.focus(); });
+            await type(again, 'http://bad.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            again.blur();
+            await settle();
+            m.answer('saved');
+            await settle();
+            check('...and a refused address there puts back the one the server holds',
+                again.value === 'http://c.example' && m.puts.join() === 'http://b.example,http://c.example,http://bad.example',
+                JSON.stringify({ value: again.value, puts: m.puts }));
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await React.act(async () => r.unmount()); host.remove();
+        }
+    }
 }
 
 section('a letter shortcut is the same letter on any keyboard layout');

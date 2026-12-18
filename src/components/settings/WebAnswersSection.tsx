@@ -25,8 +25,24 @@ const SEARCH_PROVIDERS: { id: SearchProvider; label: string }[] = [
 // not in the component: Settings opened again is a new instance, and a write
 // still waiting from the last one must stay ahead of what is typed now.
 let searxngWrites: Promise<unknown> = Promise.resolve();
+let searxngOut = 0;
+let searxngLast = 0;
+// What the server holds, as far as the writes that settled say: a refused
+// address puts this back. Shared for the same reason as the queue, so a
+// Settings opened while writes are out never rolls back to what it read then.
+let searxngSaved = '';
+// What the server will hold once the writes still out are saved: leaving the
+// field on this address sends nothing.
+let searxngAhead = '';
 function writeSearxng(value: string) {
-    const write = searxngWrites.then(() => api.setSetting('searxng_url', value));
+    const address = value.trim();
+    const n = ++searxngLast;
+    searxngOut++;
+    searxngAhead = address;
+    const write = searxngWrites.then(() => api.setSetting('searxng_url', value)).then(
+        (result) => { searxngSaved = address; return result; },
+        (error) => { if (n === searxngLast) searxngAhead = searxngSaved; throw error; },
+    ).finally(() => { searxngOut--; });
     searxngWrites = write.catch(() => { });
     return write;
 }
@@ -55,8 +71,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     const [webSearch, setWebSearch] = useState(false);
     const searxngInputRef = useRef<HTMLInputElement>(null);
     const searxngSkipBlurRef = useRef(false);
-    // What the server holds, put back in the field when it refuses a new one.
-    const savedSearxngRef = useRef('');
 
     // This section's half of the one settings read (see settingsSnapshot.ts).
     useEffect(() => {
@@ -77,8 +91,11 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                 return next;
             });
         }).catch(() => { });
-        savedSearxngRef.current = settings.searxng_url || '';
-        if (settings.searxng_url) setSearxngUrl(settings.searxng_url);
+        // Read while writes from an earlier visit are still out, the address
+        // is already old: show the one on its way instead.
+        if (searxngOut === 0) searxngSaved = searxngAhead = (settings.searxng_url || '').trim();
+        const shown = searxngOut === 0 ? settings.searxng_url : searxngAhead;
+        if (shown) setSearxngUrl(shown);
         setWebSearch(settings.ai_web_search === 'on');
     }, [snapshot]);
 
@@ -137,17 +154,16 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     // A refused save puts the saved address back, unless the field has moved on
     // since (typed again, or "Use the default" pressed while the save was out).
     const putBackSearxng = (sent: string) =>
-        setSearxngUrl((current) => (current === sent ? savedSearxngRef.current : current));
+        setSearxngUrl((current) => (current === sent ? searxngSaved : current));
 
     const handleSearxngSave = async () => {
         if (searxngSkipBlurRef.current) return;
         // Leaving the field without changing it saves nothing and says nothing.
-        if (searxngUrl.trim() === savedSearxngRef.current.trim()) return;
+        if (searxngUrl.trim() === searxngAhead) return;
         searxngSkipBlurRef.current = true;
         const sent = searxngUrl;
         try {
             await writeSearxng(sent);
-            savedSearxngRef.current = sent.trim();
             addToast('success', tr("SearXNG URL saved"));
         } catch (e) {
             console.error('Autosave searxng_url failed:', e);
@@ -187,7 +203,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         setSearxngUrl(SEARXNG_DEFAULT_URL);
         try {
             await writeSearxng(SEARXNG_DEFAULT_URL);
-            savedSearxngRef.current = SEARXNG_DEFAULT_URL;
             addToast('success', tr("SearXNG URL set to default"));
         } catch (e) {
             console.error('Failed to set default searxng_url:', e);
