@@ -225,15 +225,19 @@ if (!CHILD) {
     // The live socket's TLS server uses a certificate made here; the child trusts it as an
     // extra CA (read only at start), so certificate checks stay on.
     const tlsDir = mkdtempSync(join(tmpdir(), 'tm-live-tls-'));
-    const made = selfSignedCert('live.pin.test');
-    writeFileSync(join(tlsDir, 'cert.pem'), made.cert);
-    writeFileSync(join(tlsDir, 'key.pem'), made.key);
-    const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child'], {
-        encoding: 'utf8',
-        env: { ...process.env, ALLOW_PRIVATE_FETCH: '1', NODE_EXTRA_CA_CERTS: join(tlsDir, 'cert.pem'), LIVE_TLS_DIR: tlsDir },
-        timeout: 30_000,
-    });
-    rmSync(tlsDir, { recursive: true, force: true });
+    let run;
+    try {
+        const made = selfSignedCert('live.pin.test');
+        writeFileSync(join(tlsDir, 'cert.pem'), made.cert);
+        writeFileSync(join(tlsDir, 'key.pem'), made.key);
+        run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child'], {
+            encoding: 'utf8',
+            env: { ...process.env, ALLOW_PRIVATE_FETCH: '1', NODE_EXTRA_CA_CERTS: join(tlsDir, 'cert.pem'), LIVE_TLS_DIR: tlsDir },
+            timeout: 30_000,
+        });
+    } finally {
+        rmSync(tlsDir, { recursive: true, force: true });
+    }
     let landed = null;
     try { landed = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
     check('the pinned-connection probe ran', !!landed, (run.stderr || run.stdout || '').slice(0, 300));
