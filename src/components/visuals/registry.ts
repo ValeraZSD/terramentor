@@ -168,7 +168,8 @@ const RENDERERS: Record<string, () => Promise<VisualRenderer>> = {
     animation: () => import('./renderAnimation').then(m => m.default),
     p5: () => import('./renderP5').then(m => m.default),
     // A three.js scene the reader turns, built against the toolkit in scene3dKit.ts.
-    scene3d: () => import('./renderScene3d').then(m => m.default),
+    // three.js loads with it: a failed load is the app's fault, never a repair.
+    scene3d: () => import('./renderScene3d').then(async m => { await m.loadThree(); return m.default; }),
     // Interactive widgets: the fence holds a functional SPEC; a queued
     // server-side LLM pass compiles it to sandboxed HTML (see renderWidget).
     widget: () => import('./renderWidget').then(m => m.default),

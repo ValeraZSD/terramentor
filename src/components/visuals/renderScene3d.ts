@@ -5,9 +5,6 @@ import { showInSandbox } from './sandboxFrame';
 import { listenWhileShown } from './frameListen';
 import { SCENE3D_KIT_JS } from './scene3dKit';
 import { mixColors, parseColor, type VisualPalette } from './palette';
-// three.js as one classic script (tools/lib/threeClassic.mjs): bundled by Vite,
-// local-first, never a CDN fetch, and never an address the frame would load.
-import threeSource from 'virtual:three-classic';
 import i18n from '../../i18n';
 import { reportFrameActivity } from '../../utils/frameActivity';
 import { motionReduced } from '../../utils/accessibility';
@@ -28,6 +25,25 @@ const sceneCsp = () =>
 
 const PROBE_TIMEOUT_MS = 8000;
 const MAX_HEIGHT = 680;
+
+// three.js as one classic script (tools/lib/threeClassic.mjs): bundled by
+// Vite, local-first, never a CDN fetch, and never an address the frame would
+// load. registry.ts loads it with this module, so a chunk that never arrived
+// is the app's fault (no repair), not the drawing's. The import() stays inside
+// a try block: the gates bundle components with esbuild and without the Vite
+// plugin, and esbuild leaves an unresolvable import() inside a try for run
+// time, where a static import failed every suite that bundles a visual.
+let threeSource = '';
+export async function loadThree(): Promise<void> {
+    if (threeSource) return;
+    let mod: { default: string };
+    try {
+        mod = await import('virtual:three-classic');
+    } catch (err) {
+        throw err instanceof Error ? err : new Error(String(err));
+    }
+    threeSource = mod.default;
+}
 
 /**
  * The named colours a scene may use. Passed as they are: the toolkit lifts
@@ -297,6 +313,7 @@ const renderScene3d: VisualRenderer = async (el: HTMLElement, code: string, ctx:
     const leaving = leavesTheFrame(scene);
     if (leaving) throw new Error(`the scene contains ${leaving}.`);
     if (webgl2Missing()) throw new Error('NOWEBGL: this device or browser cannot draw 3D here (WebGL 2 is unavailable).');
+    await loadThree();
 
     const token = Math.random().toString(36).slice(2);
     const rootPx = hostRootPx();
