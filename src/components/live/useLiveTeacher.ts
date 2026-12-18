@@ -162,6 +162,8 @@ export function useLiveTeacher() {
     const held = useRef(false);
     /** Counts the presses of Pause, so the answer to an earlier one does not let go of a later one. */
     const pausePresses = useRef(0);
+    /** Pause presses whose request is still on its way. */
+    const pausesOut = useRef(0);
     /** The session's epoch (its pause count) as last heard: media is tagged with it when captured. */
     const epoch = useRef(0);
     /** The pictures sent so far: the server refuses one that arrives after a newer one. */
@@ -408,8 +410,9 @@ export function useLiveTeacher() {
                 } else if (s.state === 'paused') {
                     flowing.current = false;
                     // A window session the server holds paused: a Pause pressed here is heard, before its
-                    // answer comes, so a resume on the strip that follows is not paused again.
-                    if (s.mode === 'window') held.current = false;
+                    // answer comes, so a resume on the strip that follows is not paused again. Not while
+                    // an older press is on its way too: this state may be its, and a later press still holds.
+                    if (s.mode === 'window' && pausesOut.current <= 1) held.current = false;
                     // The server paused it (a quiet window, nothing heard): speech already queued stops too.
                     silence();
                     if (phaseRef.current !== 'share-stopped') show('paused');
@@ -858,7 +861,9 @@ export function useLiveTeacher() {
         flowing.current = false;
         silence();
         show('paused');
-        const heard = await askPause(id, () => held.current);
+        pausesOut.current++;
+        let heard = false;
+        try { heard = await askPause(id, () => held.current); } finally { pausesOut.current--; }
         // A window session's strip and pause key resume it too: once the server holds the pause,
         // what it says next is what the page shows. (The paused state, when it comes first, already
         // let go; the answer to an earlier press does not let go of a later one.)
