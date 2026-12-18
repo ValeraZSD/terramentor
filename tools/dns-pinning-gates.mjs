@@ -30,6 +30,10 @@ import dns from 'node:dns';
 import dnsPromises from 'node:dns/promises';
 import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CHILD = process.argv.includes('--child');
@@ -38,6 +42,51 @@ const check = (name, cond, detail = '') => {
     if (cond) { pass++; console.log(`  ok    ${name}`); }
     else { fail++; console.log(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
 };
+
+/**
+ * A self-signed P-256 certificate for one DNS name, valid for a day, built here so the
+ * suite needs no openssl binary: DER pieces by hand, signed with node:crypto.
+ */
+function selfSignedCert(dnsName) {
+    const der = (tag, ...parts) => {
+        const body = Buffer.concat(parts);
+        const n = body.length;
+        const len = n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : [0x82, n >> 8, n & 0xff];
+        return Buffer.concat([Buffer.from([tag, ...len]), body]);
+    };
+    const seq = (...p) => der(0x30, ...p);
+    const oid = (dotted) => {
+        const [a, b, ...rest] = dotted.split('.').map(Number);
+        const bytes = [40 * a + b];
+        for (const v of rest) {
+            const chunk = [v & 0x7f];
+            for (let x = v >> 7; x; x >>= 7) chunk.unshift(0x80 | (x & 0x7f));
+            bytes.push(...chunk);
+        }
+        return der(0x06, Buffer.from(bytes));
+    };
+    const utc = (d) => der(0x17, Buffer.from(`${d.toISOString().slice(2, 19).replace(/[-:T]/g, '')}Z`));
+    const name = seq(der(0x31, seq(oid('2.5.4.3'), der(0x0c, Buffer.from(dnsName)))));
+    const ecdsaSha256 = seq(oid('1.2.840.10045.4.3.2'));
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const now = Date.now();
+    const extensions = der(0xa3, seq(
+        seq(oid('2.5.29.19'), der(0x01, Buffer.from([0xff])), der(0x04, seq(der(0x01, Buffer.from([0xff]))))),
+        seq(oid('2.5.29.17'), der(0x04, seq(der(0x82, Buffer.from(dnsName))))),
+    ));
+    const tbs = seq(
+        der(0xa0, der(0x02, Buffer.from([2]))),
+        der(0x02, Buffer.concat([Buffer.from([1]), randomBytes(8)])),
+        ecdsaSha256, name, seq(utc(new Date(now - 3_600_000)), utc(new Date(now + 86_400_000))), name,
+        publicKey.export({ type: 'spki', format: 'der' }), extensions,
+    );
+    const cert = seq(tbs, ecdsaSha256, der(0x03, Buffer.from([0]), sign('sha256', tbs, privateKey)));
+    const b64 = cert.toString('base64').replace(/.{64}/g, '$&\n').replace(/\n?$/, '\n');
+    return {
+        cert: `-----BEGIN CERTIFICATE-----\n${b64}-----END CERTIFICATE-----\n`,
+        key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    };
+}
 
 const listen = (host, handler) => new Promise((resolve, reject) => {
     const server = createServer(handler);
@@ -173,11 +222,22 @@ if (!CHILD) {
     }
 
     // --- the pin reaches what it was pinned to ------------------------------
-    const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child'], {
-        encoding: 'utf8',
-        env: { ...process.env, ALLOW_PRIVATE_FETCH: '1' },
-        timeout: 30_000,
-    });
+    // The live socket's TLS server uses a certificate made here; the child trusts it as an
+    // extra CA (read only at start), so certificate checks stay on.
+    const tlsDir = mkdtempSync(join(tmpdir(), 'tm-live-tls-'));
+    let run;
+    try {
+        const made = selfSignedCert('live.pin.test');
+        writeFileSync(join(tlsDir, 'cert.pem'), made.cert);
+        writeFileSync(join(tlsDir, 'key.pem'), made.key);
+        run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child'], {
+            encoding: 'utf8',
+            env: { ...process.env, ALLOW_PRIVATE_FETCH: '1', NODE_EXTRA_CA_CERTS: join(tlsDir, 'cert.pem'), LIVE_TLS_DIR: tlsDir },
+            timeout: 30_000,
+        });
+    } finally {
+        rmSync(tlsDir, { recursive: true, force: true });
+    }
     let landed = null;
     try { landed = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
     check('the pinned-connection probe ran', !!landed, (run.stderr || run.stdout || '').slice(0, 300));
@@ -186,6 +246,9 @@ if (!CHILD) {
         && landed?.hosts?.[1] === `second.pin.test:${landed?.port}`, JSON.stringify(landed?.hosts));
     check('the redirect hop was resolved again, by the vetted path', landed?.vetted?.join(',') === 'first.pin.test,second.pin.test', JSON.stringify(landed?.vetted));
     check('…and neither hop asked the OS resolver at connect time', Array.isArray(landed?.osLookups) && landed.osLookups.length === 0, JSON.stringify(landed?.osLookups));
+    check('the live socket opens through the pinned connection to a server that offers HTTP/2 first',
+        landed?.ws?.outcome === 'open', JSON.stringify(landed?.ws));
+    check('…over HTTP/1.1, the only protocol a WebSocket upgrade speaks', landed?.ws?.protocols?.join(',') === 'http/1.1', JSON.stringify(landed?.ws));
 
     console.log(`\n${pass} passed, ${fail} failed`);
     // Exit rather than drain: the aborted attempts at the TEST-NET addresses
@@ -212,13 +275,53 @@ if (!CHILD) {
         vet: (host) => { vetted.push(host); return [{ address: '127.0.0.1', family: 4 }]; },
         socket: () => null,
     });
-    const { safeFetch } = await import('../server/netSafety.js');
+    const { safeFetch, safeWebSocket } = await import('../server/netSafety.js');
     let body = null, error = null;
     try {
         const res = await safeFetch(`http://first.pin.test:${port}/start`, { signal: AbortSignal.timeout(5000) });
         body = await res.text();
     } catch (e) { error = e?.cause?.message || e?.message || String(e); }
+    const fetchVetted = [...vetted];
+    const ws = await liveSocketProbe(safeWebSocket);
     restoreResolvers();
     server.closeAllConnections(); server.close();
-    console.log(JSON.stringify({ body, error, hosts, vetted, osLookups, port }));
+    console.log(JSON.stringify({ body, error, hosts, vetted: fetchVetted, osLookups, port, ws }));
+}
+
+/**
+ * The live socket through the pinned connection, to a TLS server that offers
+ * HTTP/2 first, as Google's does. A WebSocket upgrade is an HTTP/1.1 request:
+ * a connection that settled on h2 drops it (close 1006). The certificate comes
+ * from the parent (`LIVE_TLS_DIR`), trusted through `NODE_EXTRA_CA_CERTS`.
+ * @param {(url: string, init?: { headers?: Record<string, string> }) => Promise<any>} safeWebSocket
+ */
+async function liveSocketProbe(safeWebSocket) {
+    const { createServer: createTlsServer } = await import('node:https');
+    const { createHash } = await import('node:crypto');
+    const dir = process.env.LIVE_TLS_DIR;
+    if (!dir || !existsSync(join(dir, 'cert.pem'))) return { error: 'no test certificate from the parent' };
+    {
+        const protocols = [];
+        const tls = createTlsServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')), ALPNProtocols: ['h2', 'http/1.1'] });
+        tls.on('secureConnection', (s) => protocols.push(s.alpnProtocol || 'none'));
+        // An upgraded socket is outside `closeAllConnections`: kept here to be cut at the end.
+        const upgraded = [];
+        tls.on('upgrade', (req, sock) => {
+            upgraded.push(sock);
+            sock.on('error', () => { /* the client cutting it is expected */ });
+            const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+            sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+        });
+        await new Promise(r => tls.listen(0, '127.0.0.1', r));
+        const outcome = await new Promise((resolve) => {
+            safeWebSocket(`wss://live.pin.test:${tls.address().port}/ws`, { headers: { 'x-goog-api-key': 'k' } }).then((sock) => {
+                const t = setTimeout(() => resolve('timeout'), 5000);
+                sock.addEventListener('open', () => { clearTimeout(t); resolve('open'); sock.close(1000); });
+                sock.addEventListener('close', (e) => { clearTimeout(t); resolve(`closed ${e.code}`); });
+            }, (e) => resolve(`refused: ${e?.message || e}`));
+        });
+        for (const s of upgraded) s.destroy();
+        tls.closeAllConnections(); tls.close();
+        return { outcome, protocols };
+    }
 }
