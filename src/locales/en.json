@@ -4233,6 +4233,7 @@
   "the translation could not be checked ({{reason}})": "the translation could not be checked ({{reason}})",
   "The update arrived damaged": "The update arrived damaged",
   "The update did not download": "The update did not download",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.",
   "The update to {{version}} could not be installed. Nothing was changed.": "The update to {{version}} could not be installed. Nothing was changed.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.",
   "The update was undone. The course is as it was before.": "The update was undone. The course is as it was before.",

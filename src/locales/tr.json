@@ -4233,6 +4233,7 @@
   "the translation could not be checked ({{reason}})": "çeviri kontrol edilemedi ({{reason}})",
   "The update arrived damaged": "Güncelleme bozuk geldi",
   "The update did not download": "Güncelleme indirilmedi",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "Disk dolu olduğu için {{version}} güncellemesi kurulamadı. Hiçbir şey değişmedi. Biraz yer açın, ardından \"Güncellemek için yeniden başlat\" düğmesine yeniden basın.",
   "The update to {{version}} could not be installed. Nothing was changed.": "{{version}} güncellemesi kurulamadı. Hiçbir şey değişmedi.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "{{version}} güncellemesi başlamadı, bu yüzden Terramentor {{current}} sürümüne geri döndü. Kitaplığınızda hiçbir şey kaybolmadı.",
   "The update was undone. The course is as it was before.": "Güncelleme geri alındı. Kurs önceki hâlinde.",

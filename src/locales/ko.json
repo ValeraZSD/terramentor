@@ -3981,6 +3981,7 @@
   "the translation could not be checked ({{reason}})": "번역을 확인하지 못했어요 ({{reason}})",
   "The update arrived damaged": "업데이트가 손상된 채 도착했어요",
   "The update did not download": "업데이트를 다운로드하지 못했어요",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "디스크가 가득 차서 {{version}}(으)로의 업데이트를 설치하지 못했어요. 아무것도 변경되지 않았어요. 공간을 조금 비운 뒤 '재시작해서 업데이트'를 다시 눌러 주세요.",
   "The update to {{version}} could not be installed. Nothing was changed.": "{{version}}(으)로의 업데이트를 설치하지 못했어요. 아무것도 변경되지 않았어요.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "{{version}} 업데이트가 시작되지 않아서 Terramentor가 {{current}}(으)로 돌아갔어요. 라이브러리의 내용은 잃지 않았어요.",
   "The update was undone. The course is as it was before.": "업데이트가 취소되었어요. 코스는 이전 상태 그대로예요.",

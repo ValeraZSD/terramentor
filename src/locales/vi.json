@@ -3981,6 +3981,7 @@
   "the translation could not be checked ({{reason}})": "không thể kiểm tra bản dịch ({{reason}})",
   "The update arrived damaged": "Bản cập nhật tải về bị hỏng",
   "The update did not download": "Không tải được bản cập nhật",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "Không thể cài đặt bản cập nhật lên {{version}} vì ổ đĩa đã đầy. Không có gì thay đổi. Hãy giải phóng một ít dung lượng rồi nhấn lại \"Khởi động lại để cập nhật\".",
   "The update to {{version}} could not be installed. Nothing was changed.": "Không thể cài đặt bản cập nhật lên {{version}}. Không có gì thay đổi.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "Bản cập nhật lên {{version}} không khởi động được nên Terramentor đã quay về {{current}}. Thư viện của bạn không bị mất gì.",
   "The update was undone. The course is as it was before.": "Bản cập nhật đã được hoàn tác. Khóa học trở về như trước.",
