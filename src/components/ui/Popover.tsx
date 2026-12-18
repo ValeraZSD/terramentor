@@ -42,6 +42,9 @@ export interface Placement {
     side: 'below' | 'above';
     /** Set when the room is narrower than the menu: the width it must fit. */
     maxWidth?: number;
+    /** Set when the menu hangs from neither edge of its button: it spans the
+     *  room from margin to margin, at this width. */
+    width?: number;
     /** Set when no room is as tall as the menu: the height it scrolls inside. */
     maxHeight?: number;
 }
@@ -62,7 +65,10 @@ const MARGIN = 8;
  *   - horizontally it lines up with the button's START edge (the reading
  *     direction's edge, where the eye already is); if that runs past the right
  *     edge it lines up with the button's END edge instead; and if neither fits
- *     it is clamped inside. Never off it.
+ *     it spans the room from margin to margin. Clamped inside at its own width,
+ *     it lined up with nothing: on a phone the "Updated" menu from an icon
+ *     in the middle of the top bar stopped 40px short of the right edge,
+ *     neither under its button nor across the screen. Never off it.
  *   - vertically it opens BELOW the button, and above it only when below does
  *     not fit and above does. When neither holds it (a keyboard took half the
  *     screen), it takes the roomier side and scrolls inside it; when even that
@@ -84,10 +90,11 @@ export function placePopover(
     // In right to left the button's start edge is its right one.
     const start = rtl ? anchor.right - width : anchor.left;
     const end = rtl ? anchor.left : anchor.right - width;
+    const fill = !fitsX(start) && !fitsX(end);
     let left = align === 'start'
         ? (fitsX(start) ? start : fitsX(end) ? end : start)
         : (fitsX(end) ? end : fitsX(start) ? start : end);
-    left = Math.max(minX, Math.min(left, maxX - width));
+    left = fill ? minX : Math.max(minX, Math.min(left, maxX - width));
 
     // The room on each side, counted only inside the bounds: a button under
     // the status bar or the keyboard has none on that side.
@@ -113,6 +120,7 @@ export function placePopover(
     return {
         left, top, side,
         ...(size.width > roomX ? { maxWidth: roomX } : {}),
+        ...(fill ? { width: roomX } : {}),
         ...(height < size.height ? { maxHeight: height } : {}),
     };
 }
@@ -303,9 +311,10 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, onClose }
         // The surface's own width, not the cap the last placement put on it: a
         // capped box measured as capped would lose its cap on the next scroll,
         // grow back past the edge and be capped again, on every scroll event.
-        const { maxWidth, minWidth } = el.style;
+        const { maxWidth, minWidth, width: spanned } = el.style;
         el.style.maxWidth = 'none';
         el.style.minWidth = '';
+        el.style.width = '';
         const width = el.offsetWidth;
         // Its height at the width it will HAVE: capped, its text wraps and it
         // grows taller than it measured uncapped.
@@ -314,6 +323,7 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, onClose }
         const height = el.scrollHeight + borders;
         el.style.maxWidth = maxWidth;
         el.style.minWidth = minWidth;
+        el.style.width = spanned;
         setPlace(placePopover(r, { width, height }, bounds, { align, gap, rtl: isRtl(anchorRef.current) }));
     }, [anchorRef, surfaceRef, align, gap]);
 
@@ -471,10 +481,12 @@ export function MenuPopover({ open, onClose, anchorRef, label, align = 'start', 
                         left: place?.left ?? 0,
                         top: place?.top ?? 0,
                         maxWidth: place?.maxWidth,
+                        // Hanging from neither edge of its button, it spans the room.
+                        width: place?.width,
                         // A capped menu drops its 13rem floor: in CSS a
                         // min-width beats a max-width, and the box would run
                         // past the edge it was placed against.
-                        minWidth: place?.maxWidth != null ? 0 : undefined,
+                        minWidth: place?.maxWidth != null || place?.width != null ? 0 : undefined,
                         maxHeight: place?.maxHeight,
                         visibility: place ? 'visible' : 'hidden',
                     }}
@@ -552,6 +564,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
                         left: place?.left ?? 0,
                         top: place?.top ?? 0,
                         maxWidth: place?.maxWidth,
+                        width: place?.width,
                         maxHeight: place?.maxHeight,
                         // Not `visibility`: hidden refuses focus, and the
                         // dialog takes it as it mounts, before it is placed.
