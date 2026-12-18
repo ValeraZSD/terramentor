@@ -51,7 +51,8 @@ const {
 const { parseObjectResponse } = await import(B + 'agentic.js');
 const { normalizeFeedQuestion } = await import(B + 'feed.js');
 const { finalizeQuiz } = await import(B + 'studyMaterial.js');
-const { questionDefects } = await import(B + 'feedQuality.js');
+const { questionDefects, SPEC_FENCE_RE } = await import(B + 'feedQuality.js');
+const { specFencesForReading } = await import(B + 'specFences.js');
 const { GUESS_BY_QUESTION_TYPE } = await import(B + 'mastery.js');
 
 let pass = 0, fail = 0;
@@ -489,6 +490,14 @@ check('a visual fence is not code', codeLanguageIn('```mermaid\ngraph TD; A-->B\
 check('a text fence is not code, but the language after it is',
     codeLanguageIn('```text\noutput\n```\n\n```js\nlet x = 1;\n```') === 'js');
 check('an untagged fence names no language', codeLanguageIn('```\nfoo\n```') === null);
+// Every spelling the reader draws as a 3D scene is a visual everywhere a lesson is read.
+for (const lang of ['scene3d', '3d', 'scene-3d']) {
+    const lesson = `Some prose.\n\n\`\`\`${lang}\nconst a = 2 * 3;\nconst b = a + 4;\nsphere({r: 1});\n\`\`\`\n\nMore prose.`;
+    check(`a ${lang} fence is not a language to answer in`, codeLanguageIn(lesson) === null, codeLanguageIn(lesson));
+    check(`a ${lang} fence is taken out before the audit reads the prose`, !lesson.replace(SPEC_FENCE_RE, '').includes('const a'));
+    check(`a ${lang} fence reads back as a figure`, !specFencesForReading(lesson).includes('const a'), specFencesForReading(lesson));
+}
+check('a three.js fence stays code', codeLanguageIn('```threejs\nconst r = new THREE.WebGLRenderer();\n```') === 'threejs');
 check('three numbered steps read as a procedure', countsProcedure('1. Melt\n2. Whisk\n3. Cook\n'));
 check('two do not', !countsProcedure('1. Melt\n2. Whisk\n'));
 

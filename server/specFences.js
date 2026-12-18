@@ -10,7 +10,7 @@
 import { parseDrillBody } from './drillCheck.js';
 
 /** The languages the renderer draws. A drill's are DRILL_LANGS. */
-const VISUAL_LANGS = ['mermaid', 'vega-lite', 'vega', 'plot', 'animation', 'p5', 'widget', 'smiles', 'svg'];
+const VISUAL_LANGS = ['mermaid', 'vega-lite', 'vega', 'plot', 'animation', 'p5', 'scene3d', '3d', 'scene-3d', 'widget', 'smiles', 'svg'];
 /** The drill fence and its aliases (`DRILL_FENCE_LANGS` in src/components/drills/parseDrill.ts). */
 export const DRILL_LANGS = new Set(['drill', 'practice', 'quiz-drill', 'flashdrill']);
 
