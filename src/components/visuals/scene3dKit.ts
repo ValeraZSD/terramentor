@@ -697,7 +697,10 @@ export const SCENE3D_KIT_JS = String.raw`
             hintBoxes = [];
             ['s3-turn', 's3-playmotion'].forEach(function (id) {
                 var e = document.getElementById(id);
-                if (e && e.offsetWidth) hintBoxes.push({ l: e.offsetLeft - 4, t: e.offsetTop - 4, r: e.offsetLeft + e.offsetWidth + 4, b: e.offsetTop + e.offsetHeight + 4 });
+                if (!e || !e.offsetWidth) return;
+                // Where it stands on the stage, the labels' own origin.
+                var r = e.getBoundingClientRect(), s = stageEl.getBoundingClientRect();
+                hintBoxes.push({ l: r.left - s.left - 4, t: r.top - s.top - 4, r: r.right - s.left + 4, b: r.bottom - s.top + 4 });
             });
         }
         function overlap(bx, by, w, h, l, r, t, b) {
