@@ -3971,6 +3971,7 @@
   "the translation could not be checked ({{reason}})": "翻訳を確認できませんでした（{{reason}}）",
   "The update arrived damaged": "アップデートが破損した状態で届きました",
   "The update did not download": "アップデートをダウンロードできませんでした",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "ディスクがいっぱいのため、{{version}} へのアップデートをインストールできませんでした。何も変更されていません。空き容量を作ってから、もう一度「再起動してアップデート」を押してください。",
   "The update to {{version}} could not be installed. Nothing was changed.": "{{version}} へのアップデートをインストールできませんでした。何も変更されていません。",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "{{version}} へのアップデートが起動しなかったため、Terramentor は {{current}} に戻りました。ライブラリのデータは何も失われていません。",
   "The update was undone. The course is as it was before.": "アップデートを取り消しました。コースは更新前の状態です。",

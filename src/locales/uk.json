@@ -4727,6 +4727,7 @@
   "the translation could not be checked ({{reason}})": "переклад не вдалося перевірити ({{reason}})",
   "The update arrived damaged": "Оновлення надійшло пошкодженим",
   "The update did not download": "Оновлення не завантажилося",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "Не вдалося встановити оновлення до {{version}}: диск заповнений. Нічого не змінено. Звільніть місце й знову натисніть «Перезапустити й оновити».",
   "The update to {{version}} could not be installed. Nothing was changed.": "Не вдалося встановити оновлення до {{version}}. Нічого не змінено.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "Оновлення до {{version}} не запустилося, тому Terramentor повернувся до {{current}}. У вашій бібліотеці нічого не втрачено.",
   "The update was undone. The course is as it was before.": "Оновлення скасовано. Курс такий, яким був до нього.",
