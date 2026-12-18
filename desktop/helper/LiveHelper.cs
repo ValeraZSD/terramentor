@@ -1734,15 +1734,21 @@ namespace Terramentor.LiveHelper {
             return by == OwnPid;
         }
 
-        /** Whether an element found at a point is the watched window's or one of its pop-ups': by its own
-         *  window when it has one; one drawn without a window of its own (most of a modern program's
-         *  controls) by what shows at that point now. */
-        static bool InWatched(AutomationElement e, Ask a, System.Windows.Point p) {
-            int own;
-            try { own = e.Current.NativeWindowHandle; } catch (Exception) { return false; }
-            if (own == 0) return ShowsAt(a, p);
-            IntPtr root = Native.GetAncestor(new IntPtr(own), 2); // GA_ROOT
-            return root == a.Target || a.Popups.Contains(root);
+        /** Whether an element found at a point is the watched window's or one of its pop-ups': by the
+         *  window it is in, its own or, for one drawn without one (most of a modern program's controls),
+         *  that of its nearest ancestor with one. None found: not taken. */
+        static bool InWatched(AutomationElement e, Ask a) {
+            var walker = TreeWalker.RawViewWalker;
+            for (int up = 0; e != null && up < 64; up++) {
+                int own;
+                try { own = e.Current.NativeWindowHandle; } catch (Exception) { return false; }
+                if (own != 0) {
+                    IntPtr root = Native.GetAncestor(new IntPtr(own), 2); // GA_ROOT
+                    return root == a.Target || a.Popups.Contains(root);
+                }
+                try { e = walker.GetParent(e); } catch (Exception) { return false; }
+            }
+            return false;
         }
 
         static Found Find(Ask a) {
@@ -1753,7 +1759,7 @@ namespace Terramentor.LiveHelper {
             AutomationElement at = null;
             if (ShowsAt(a, centre)) try { at = AutomationElement.FromPoint(centre); } catch (Exception) { }
             // Checked again once found: another window of the program may have come in front between the two.
-            if (at != null && !InWatched(at, a, centre)) at = null;
+            if (at != null && !InWatched(at, a)) at = null;
             var walker = TreeWalker.ControlViewWalker;
             for (int up = 0; at != null && up < 4; up++) {
                 System.Windows.Rect r;
