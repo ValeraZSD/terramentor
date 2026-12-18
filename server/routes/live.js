@@ -219,6 +219,12 @@ async function useHelper() {
  * @type {Map<HelperLink, number>}
  */
 const unwatching = new Map();
+/**
+ * Helpers let go because they answered neither a watch's stop nor the list after it. One stays
+ * `alive()` until its process has exited, so a watch that waited for that list asks this, never `alive()`.
+ * @type {WeakSet<HelperLink>}
+ */
+const givenUp = new WeakSet();
 /** Settles once every such list asked so far has been answered, or given up on. */
 let unwatched = Promise.resolve();
 
@@ -229,7 +235,7 @@ function unwatch(link) {
     unwatching.set(link, (unwatching.get(link) ?? 0) + 1);
     // (A helper that answers that the list failed has still taken the line, and the stop before it.)
     const done = link.request('windows', {}, WATCH_WAIT_MS)
-        .catch((/** @type {any} */ err) => { if (err?.kind === 'timeout') link.stop(); })
+        .catch((/** @type {any} */ err) => { if (err?.kind === 'timeout') { givenUp.add(link); link.stop(); } })
         .finally(() => {
             const left = (unwatching.get(link) ?? 1) - 1;
             if (left > 0) unwatching.set(link, left); else unwatching.delete(link);
@@ -249,7 +255,8 @@ async function untilUnwatched() {
  * @param {HelperLink | null} link @param {LiveSession | null} session
  */
 function unwatchLate(link, session) {
-    if (startingWindow || (current && current !== session)) return;
+    // (A session started since through the browser has no watch of its own: the late one is stopped.)
+    if (startingWindow || (current && current !== session && current.state().mode === 'window')) return;
     unwatch(link);
 }
 
@@ -328,7 +335,13 @@ app.get('/api/live/windows', onThisComputer, async (_req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!helperAvailable()) return noHelper(res);
     try {
-        const link = await useHelper();
+        let link = await useHelper();
+        // Let go while it still exits: with no window session on it, a new helper lists. A window
+        // session keeps it, as its exit ends that session.
+        if (givenUp.has(link) && !(current && current.state().mode === 'window')) {
+            if (helperLink === link) helperLink = null;
+            link = await useHelper();
+        }
         const r = await link.request('windows', {}, WINDOWS_WAIT_MS);
         res.json({ windows: Array.isArray(r.list) ? r.list : [], key: link.key ?? null });
     } catch (err) {
@@ -375,6 +388,12 @@ app.post('/api/live/sessions', async (req, res) => {
         try {
             link = await useHelper();
             await untilUnwatched();
+            // Let go while this waited (its stop went unanswered): a new helper watches. No session has
+            // the old one, since a start goes on only with none running.
+            if (givenUp.has(link)) {
+                if (helperLink === link) helperLink = null;
+                link = await useHelper();
+            }
             watching = await link.request('watch', { id: windowId, epoch: 0, labels, look }, WATCH_WAIT_MS);
         } catch (err) {
             // A watch answered after its wait would leave the helper watching for no session.
@@ -541,6 +560,8 @@ app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req
     try {
         link = await useHelper();
         await untilUnwatched();
+        // Let go while this waited: the session draws through that helper, and its exit ends the session.
+        if (givenUp.has(link)) return refuse(res, 502, 'helper', couldNot);
         watching = await link.request('watch', { id: windowId, epoch: session.state().epoch, ...stripLook }, WATCH_WAIT_MS);
     } catch (err) {
         // A watch answered after its wait would leave the helper watching a window the session does not know.

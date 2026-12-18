@@ -389,6 +389,10 @@ section('3. the session in window mode');
 
     s.windowGone();
     ok('a window closed pauses the session, and says why', s.state().state === 'paused' && s.state().why === 'window-gone' && s.state().window === null);
+    // A Resume sent before the page heard of the close, or the pause key: no window, no resume.
+    s.resume();
+    s.press('resume', 'key');
+    ok('a Resume with no window watched leaves it paused for another', s.state().state === 'paused' && s.state().why === 'window-gone' && s.state().window === null, JSON.stringify(s.state()));
     s.useWindow({ app: 'Paint', title: 'Untitled - Paint' });
     ok('another window picked resumes it on that window', s.state().state === 'live' && s.state().window?.app === 'Paint');
 
@@ -833,8 +837,32 @@ try {
     await call('POST', '/api/live/sessions', start);
     await until(() => helper.stopped > stopsAt, 2000);
     ok('a helper that answers neither a watch nor the check after its stop is let go', helper.stopped > stopsAt, helper.stopped);
-    helper.watchFails = false;
-    helper.listFails = false;
+    // The next start brings a new one.
+    helper = fakeLink();
+    // A start that waited for that check while the helper was let go gets a new helper: the one let go
+    // still says it is alive while it exits, and its watch would go nowhere.
+    const stuck = helper;
+    let checkGoes = () => { };
+    stuck.watchFails = true;
+    stuck.listHold = new Promise(go => { checkGoes = go; });
+    stuck.listFails = true;
+    const failedFirst = await call('POST', '/api/live/sessions', start);
+    const waited = call('POST', '/api/live/sessions', start);
+    await wait(150);
+    helper = fakeLink();
+    checkGoes();
+    r = await waited;
+    ok('a start that waited while the helper was let go is watched by a new one', failedFirst.status === 502 && r.status === 200 && stuck.stopped > 0 && helper.asked.some(a => a.t === 'watch'), `${failedFirst.status} ${r.text}`);
+    await call('POST', `/api/live/sessions/${r.json?.id}/end`, {});
+    // The window list asked while a helper let go still exits (no session on it) comes from a new one.
+    const stuckAgain = helper;
+    stuckAgain.watchFails = true;
+    stuckAgain.listFails = true;
+    const failedAgain = await call('POST', '/api/live/sessions', start);
+    await until(() => stuckAgain.stopped > 0, 2000);
+    helper = fakeLink();
+    r = await call('GET', '/api/live/windows');
+    ok('a window list asked while a helper let go still exits comes from a new one', failedAgain.status === 502 && stuckAgain.stopped > 0 && r.status === 200 && helper.asked.some(a => a.t === 'windows'), `${failedAgain.status} ${r.status} ${r.text}`);
 
     // A session that ends while the helper looks for another window: the helper stops again.
     r = await call('POST', '/api/live/sessions', start);
@@ -851,6 +879,23 @@ try {
     helper.hold = null;
     r = await picking;
     ok('a session ended while another window was being found leaves the helper stopped', r.status === 404 && unwatches() > stopsBefore, `${r.status} ${unwatches()} ${stopsBefore}`);
+    // The same, with a session through the browser started meanwhile: it watches nothing, so the late watch stops.
+    r = await call('POST', '/api/live/sessions', start);
+    const id8 = r.json?.id;
+    helper.events({ t: 'target', state: 'gone' });
+    const watchesAt = helper.asked.filter(a => a.t === 'watch').length;
+    let lateGoes;
+    helper.hold = new Promise(go => { lateGoes = go; });
+    const latePick = call('POST', `/api/live/sessions/${id8}/window`, { window: '123' });
+    await until(() => helper.asked.filter(a => a.t === 'watch').length > watchesAt, 2000);
+    await call('POST', `/api/live/sessions/${id8}/end`, {});
+    const browserSession = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    stopsBefore = unwatches();
+    lateGoes();
+    helper.hold = null;
+    r = await latePick;
+    ok('and also when a session through the browser started meanwhile', browserSession.json?.mode === 'page' && r.status === 404 && unwatches() > stopsBefore, `${browserSession.text} ${r.status} ${unwatches()} ${stopsBefore}`);
+    await call('POST', `/api/live/sessions/${browserSession.json?.id}/end`, {});
 
     // The window closes just as the helper starts watching it: the session starts paused for another.
     helper.goneOnWatch = true;
@@ -1104,6 +1149,19 @@ async function realHelper(exe, fixtureExe) {
             ok(`a ring looked up while the window is ${how === 'hide' ? 'hidden' : 'minimised'}, heard of once it is back, is not drawn`, r?.shown === false && /hidden/.test(r.why ?? ''), JSON.stringify(r));
             await fixtureSays('unstalled', 3000);
         }
+        // A short mark whose lookup takes longer than its time (the program stalls) still shows for all of
+        // it, counted from when it is drawn, and then goes.
+        fixOut.length = 0;
+        fixture('stall 1400');
+        await fixtureSays('stalled', 3000);
+        const shortRing = link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm8', seconds: 1, why: 'Export' }, n: events.filter(e => e.t === 'frame').at(-1)?.n ?? 1 }, 3000).catch(e => e);
+        r = await shortRing;
+        await wait(500);
+        const markIds = () => { try { return JSON.parse(readFileSync(join(snaps, 'geometry.json'), 'utf8')).marks?.map(m => m.id) ?? []; } catch { return null; } };
+        const shortAfter = markIds();
+        const shortGone = await until(() => { const ids = markIds(); return ids && !ids.includes('m8') ? ids : null; }, 3000);
+        ok('a one-second mark whose lookup took longer shows for its second from when it is drawn, then goes', r?.shown === true && !!shortAfter?.includes('m8') && !!shortGone, `${JSON.stringify(r)} ${JSON.stringify(shortAfter)}`);
+        await fixtureSays('unstalled', 3000);
 
         fixture('focus password');
         const held = await until(() => events.find(e => e.t === 'held' && e.on === true), 3000);

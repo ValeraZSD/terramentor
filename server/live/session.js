@@ -410,6 +410,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 return;
             }
             if (state !== 'paused') return;
+            // The watched window was closed: it stays paused until another is picked (`useWindow`), also
+            // for a Resume sent before the page heard of the close.
+            if (mode === 'window' && !windowNow) { sayState(); return; }
             engine.resume();
             state = 'live';
             why = '';
