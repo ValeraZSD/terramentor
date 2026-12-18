@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, RotateCcw, WifiOff, X } from 'lucide-react';
+import { AlertTriangle, ExternalLink, RotateCcw, WifiOff, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Button, IconButton } from './ui/Button';
+import { Button, ButtonLink, IconButton } from './ui/Button';
+import { addCreditUrl, OUT_OF_CREDIT, plainCause, providerWords, type FailureFacts } from '../utils/failureCause';
 
 /**
  * A chat turn that failed, said where the learner is looking.
@@ -35,10 +36,20 @@ import { Button, IconButton } from './ui/Button';
  * `action` takes the retry's place when sending again cannot work yet: with no
  * model connected the way on is to connect one, not to send the same question
  * into the same refusal.
+ *
+ * `failure`: the task's failure record, when the turn failed at the model's
+ * endpoint. A cause the app knows (no credit left, a refused key, a rate
+ * limit) is said in plain words (`plainCause`), and the provider's raw reply
+ * stays in the task dock's record, built for bug reports. The card once
+ * printed "Chat request to https://openrouter.ai/api/v1 failed (402):" and
+ * the JSON body for an empty OpenRouter balance. A cause it does not know
+ * still shows what the provider said, in full, under one plain line.
  */
-export default function ChatTurnError({ message, onRetry, onDismiss, retryDisabled = false, unreached = false, action }: {
+export default function ChatTurnError({ message, failure, onRetry, onDismiss, retryDisabled = false, unreached = false, action }: {
     /** Why it failed, as the server or the transport put it. */
     message: string;
+    /** The failure record, when the server sent one (`AITaskFailure`). */
+    failure?: FailureFacts | null;
     onRetry: () => void;
     onDismiss: () => void;
     /** True while another turn is in flight — retrying now would be refused anyway. */
@@ -49,6 +60,19 @@ export default function ChatTurnError({ message, onRetry, onDismiss, retryDisabl
     action?: ReactNode;
 }) {
     const { t } = useTranslation();
+    const cause = failure ? plainCause(failure, { rawShown: false }) : null;
+    // An endpoint's answer the app has no words for: one line that says
+    // whose answer it is, then the answer itself.
+    const unknown = !cause && failure?.httpStatus != null;
+    const heading = cause ? t(cause.messageKey, cause.params ?? {})
+        : unknown ? t("The AI provider answered with an error ({{status}}).", { status: failure.httpStatus })
+            : message;
+    const creditUrl = cause?.messageKey === OUT_OF_CREDIT ? addCreditUrl(failure) : null;
+    const retry = (
+        <Button size="sm" onClick={onRetry} disabled={retryDisabled} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}>
+            {t("Try again")}
+        </Button>
+    );
     return (
         <div
             role={unreached ? 'status' : 'alert'}
@@ -61,12 +85,16 @@ export default function ChatTurnError({ message, onRetry, onDismiss, retryDisabl
                 ? <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                 : <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" aria-hidden="true" />}
             <div className="flex-1 min-w-0 space-y-1.5">
-                <p className="font-medium text-slate-900 dark:text-white break-words">{message}</p>
-                {action ?? (
-                    <Button size="sm" onClick={onRetry} disabled={retryDisabled} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}>
-                        {t("Try again")}
-                    </Button>
-                )}
+                <p className="font-medium text-slate-900 dark:text-white break-words">{heading}</p>
+                {unknown && <p data-provider-words className="text-slate-700 dark:text-slate-300 break-words whitespace-pre-wrap">{providerWords(failure)}</p>}
+                {action ?? (creditUrl ? (
+                    <div className="flex flex-wrap gap-2">
+                        <ButtonLink size="sm" href={creditUrl} target="_blank" rel="noopener noreferrer" icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}>
+                            {t("Add credits")}
+                        </ButtonLink>
+                        {retry}
+                    </div>
+                ) : retry)}
             </div>
             <IconButton size="sm" onClick={onDismiss} label={t("Dismiss")} tooltip={false} icon={<X className="w-4 h-4" />} className="-m-1.5" />
         </div>

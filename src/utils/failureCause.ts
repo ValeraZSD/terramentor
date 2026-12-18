@@ -17,6 +17,49 @@ const TOO_LONG = /context[_ -]?(length|size|window)|maximum context|prompt (is )
 const SPEND_LIMIT = /openrouter_(key_limit|guardrail_budget|workspace_budget)|(project|organization)_spend_limit_exceeded|specified workspace api usage limits/i;
 const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
+/** The account at the provider has no credit left: OpenRouter's 402
+ *  ("Insufficient credits", `openrouter_credits`), OpenAI's 429
+ *  `insufficient_quota`, Anthropic's 400 "credit balance is too low", and the
+ *  labs' shapes server/ai.js NO_BALANCE_RE knows (Z.ai, Qwen). Like a
+ *  spent limit, each comes with its own status, so it is read from the words;
+ *  and like one, sending it again changes nothing until the learner pays.
+ *  Not OpenAI's wording "exceeded your current quota": Gemini's free-tier
+ *  rate limit says it too, and that one lifts in a minute; OpenAI's own
+ *  empty account carries `insufficient_quota` beside it. */
+const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
+/** The sentence for it: a card shows "Add credits" only under this one. */
+export const OUT_OF_CREDIT = k("Your account at the AI provider is out of credit. Add credit there, then try again.");
+const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
+
+/** Where the learner adds credit, for the providers whose page is known: the
+ *  one OpenRouter's own 402 names. Read from the endpoint's host, never from a
+ *  link in the reply's body, which any endpoint could fill. */
+export function addCreditUrl(f: FailureFacts | null | undefined): string | null {
+    if (!f || !outOfCredit(f)) return null;
+    let host = '';
+    try { host = new URL(f.endpoint || '').hostname; } catch { return null; }
+    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai') ? 'https://openrouter.ai/settings/credits' : null;
+}
+
+/** What the provider itself said, without the request line and the JSON
+ *  around it: the `error.message` of its body when it sent one, else the
+ *  failure's own message. For a failure `plainCause` does not recognise. */
+export function providerWords(f: FailureFacts): string {
+    const fromBody = (body: string | null | undefined): string | null => {
+        if (!body) return null;
+        try {
+            const json = JSON.parse(body);
+            const said = json?.error?.message ?? json?.message ?? (typeof json?.error === 'string' ? json.error : null);
+            return typeof said === 'string' && said.trim() ? said.trim() : null;
+        } catch { return null; }
+    };
+    const message = f.message || '';
+    // The message carries the body after "failed (NNN): " when the record
+    // kept none of its own.
+    const tail = /failed \(\d{3}\):\s*([\s\S]+)$/.exec(message)?.[1];
+    return fromBody(f.responseBody) ?? fromBody(tail) ?? message;
+}
+
 /** Would the same request, sent again unchanged, likely get through? Yes for a
  *  passing fault (a rate limit, a server error, a timeout, a model that looped
  *  or answered empty or out of shape); no for one that only a settings change
@@ -31,7 +74,7 @@ export function retryMayHelp(f: FailureFacts | null): boolean {
     const msg = (f.message || '').toLowerCase();
     if (f.looped || f.emptyReply || f.stalled || f.interrupted) return true;
     if (TOO_LONG.test(msg)) return false;
-    if (spentLimit(f)) return false;
+    if (spentLimit(f) || outOfCredit(f)) return false;
     if (f.httpStatus != null) return f.httpStatus === 408 || f.httpStatus === 425 || f.httpStatus === 429 || f.httpStatus >= 500;
     if (/econnrefused|failed to fetch|fetch failed|networkerror|no model selected/i.test(msg)) return false;
     return /abort|timeout|timed out|did not answer in time|json|parse|unexpected token/i.test(msg);
@@ -67,6 +110,9 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     // and each of those would otherwise be named as something else.
     if (spentLimit(f)) {
         return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
+    }
+    if (outOfCredit(f)) {
+        return { messageKey: OUT_OF_CREDIT };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles in its reasoning — the same few lines over and over — and was stopped. Local models do this most on long lists of instructions; a shorter question, or a different model in Settings → AI & Models, usually avoids it.') };
