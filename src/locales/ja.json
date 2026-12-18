@@ -364,6 +364,7 @@
   "1 note will not become a card:": "1ノートはカードになりません:",
   "3 of 8 topics": "8 トピック中 3",
   "3D model": "3Dモデル",
+  "3D model (three.js)": "3Dモデル(three.js)",
   "3D model. Drag sideways to turn it, or use the arrow keys.": "3Dモデル。横にドラッグするか、矢印キーで回転できます。",
   "3D models": "3Dモデル",
   "A .studyvault keeps media and files too; a .json file keeps only the structure.": ".studyvault にはメディアやファイルも入り、.json ファイルには構造だけが入ります。",

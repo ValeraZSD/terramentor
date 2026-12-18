@@ -115,10 +115,19 @@ export const SCENE3D_KIT_JS = String.raw`
     scene.add(camera);
 
     var made = [];
+    // A coordinate left out is 0; one given that is not a number (a NaN from
+    // a division) is reported, not quietly put at 0 where the probe would
+    // take the misplaced part for a right one.
+    function coord(p, i, name) {
+        if (p[i] == null) return 0;
+        var n = +p[i];
+        if (!isFinite(n)) { report((name || 'a point') + ' has a coordinate that is not a number (NaN): check divisions and variables used before they are set.'); return 0; }
+        return n;
+    }
     function finish(obj, o) {
         o = o || {};
-        if (o.at) obj.position.set(+o.at[0] || 0, +o.at[1] || 0, +o.at[2] || 0);
-        if (o.rot) obj.rotation.set(T.MathUtils.degToRad(+o.rot[0] || 0), T.MathUtils.degToRad(+o.rot[1] || 0), T.MathUtils.degToRad(+o.rot[2] || 0));
+        if (o.at) obj.position.set(coord(o.at, 0, 'at'), coord(o.at, 1, 'at'), coord(o.at, 2, 'at'));
+        if (o.rot) obj.rotation.set(T.MathUtils.degToRad(coord(o.rot, 0, 'rot')), T.MathUtils.degToRad(coord(o.rot, 1, 'rot')), T.MathUtils.degToRad(coord(o.rot, 2, 'rot')));
         scene.add(obj);
         made.push(obj);
         return obj;
@@ -140,7 +149,7 @@ export const SCENE3D_KIT_JS = String.raw`
         if (p && p.isVector3) return p.clone();
         if (p && p.isObject3D) { var w = new T.Vector3(); p.getWorldPosition(w); return w; }
         if (!p || p.length < 2) { report((name || 'a point') + ' must be [x, y, z].'); return new T.Vector3(); }
-        return new T.Vector3(+p[0] || 0, +p[1] || 0, +p[2] || 0);
+        return new T.Vector3(coord(p, 0, name), coord(p, 1, name), coord(p, 2, name));
     }
     var api = {};
     api.THREE = T;
@@ -392,7 +401,9 @@ export const SCENE3D_KIT_JS = String.raw`
     }
     function useKey() {
         var on = !!keyEl && narrow && !CFG.thumb && labels.length >= 3
-            && labels.some(function (l) { return l.text.length >= LONG_NAME; }) && labels.every(function (l, i) {
+            // A name that breaks into two lines (wordsFor), not merely a long one:
+            // a long single word stays on its part.
+            && labels.some(function (l) { return wordsFor(l.text) !== l.text; }) && labels.every(function (l, i) {
             return !!l.hue && labels.every(function (m, j) { return j <= i || (!!m.hue && apart(l.hue, m.hue)); });
         });
         var now = on ? labels.map(function (l) { return l.hue + l.text; }).join('|') : '';
@@ -409,7 +420,11 @@ export const SCENE3D_KIT_JS = String.raw`
             keyEl.hidden = !on;
             labelsEl.hidden = on;
         }
-        if (on) labels.forEach(function (l, i) { keyEl.children[i].style.opacity = l.shown ? '' : '0.45'; });
+        // A name whose part is hidden (fade(part, 0)) is dimmed as one not shown.
+        if (on) labels.forEach(function (l, i) {
+            var seen = l.shown && l.fade > 0.01 && !(l.target && l.target.isObject3D && !visibleUp(l.target));
+            keyEl.children[i].style.opacity = seen ? '' : '0.45';
+        });
         return on;
     }
     function anchorOf(l) {
@@ -541,7 +556,8 @@ export const SCENE3D_KIT_JS = String.raw`
         var to = poseOf(v);
         if (instant || CFG.reduce) {
             cam.yaw = to.yaw; cam.pitch = to.pitch; cam.dist = to.dist; cam.target.copy(to.target);
-            tween = null; place(); return;
+            // An idle scene (still, or less motion asked for) draws only when woken.
+            tween = null; place(); wake(); return;
         }
         var dy = to.yaw - cam.yaw;
         while (dy > Math.PI) dy -= Math.PI * 2;
@@ -978,7 +994,11 @@ export const SCENE3D_KIT_JS = String.raw`
         canvas.style.width = w + 'px';
         canvas.style.height = h + 'px';
         camera.aspect = w / h;
-        if (current >= 0 && viewList[current]) { var to = poseOf(viewList[current]); cam.dist = to.dist; cam.target.copy(to.target); }
+        // A view mid-tween would end at its pose for the old size: land it now, refitted.
+        if (current >= 0 && viewList[current]) {
+            if (tween) goTo(current, true);
+            else { var to = poseOf(viewList[current]); cam.dist = to.dist; cam.target.copy(to.target); }
+        }
         place();
         dirty = true;
     }
@@ -1157,7 +1177,9 @@ export const SCENE3D_KIT_JS = String.raw`
             var again = sample(times[0]);
             for (var g = 0; g < Math.min(first.length, again.length); g++) {
                 if (!finite(first[g]) || !finite(again[g])) continue;
-                if (first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6) {
+                var ds = first[g].s, as = again[g].s;
+                if (first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6
+                    || Math.abs(ds.x - as.x) + Math.abs(ds.y - as.y) + Math.abs(ds.z - as.z) > 1e-4) {
                     report('the scene is somewhere else each time the same moment is drawn: inside onFrame set every position and angle from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
                     break;
                 }
@@ -1288,7 +1310,11 @@ export const SCENE3D_KIT_JS = String.raw`
             }
             labels.forEach(function (l) { if (l.beside) fit.room = Math.max(fit.room, l.el.offsetWidth + 8); });
             if (!viewList.length) viewList = [{ name: WORDS.overview || 'Overview', from: [1, 0.6, 1], look: null, zoom: 1 }];
-            if (CFG.validate) checks(times);
+            // The motion check also looks between those moments: a part
+            // swinging once a second is back where it began at every whole
+            // second, and would read as still. Framing and the held picture
+            // keep the even moments.
+            if (CFG.validate) checks(times.concat(loopLen ? [loopLen * 0.07, loopLen * 0.53] : frames.length ? [0.35, 2.2] : []));
             // Held, it shows its fullest moment; played, it starts at its
             // start, so a scene that builds itself up is seen building.
             // (The hidden probe judges the fullest moment: a build-up is empty at 0.)

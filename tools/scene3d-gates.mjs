@@ -351,6 +351,10 @@ try {
         [`const V = {'A': [0, 0, 1], 'B': [0, 1, 0.01]}; views(V);`, null],
         // A comment's apostrophe or bracket is a word too, not a quote or code.
         [`views({\n  // the Moon's side\n  'Side': [1, 0, 0], /* top (close) */ 'Top': [0, 1, 0.01]\n})`, 2],
+        // Shorthand entries are viewpoints too; a spread cannot be counted.
+        [`const Front = [0, 0, 1], Side = [1, 0.3, 0]; views({Front, Side});`, 2],
+        [`views({Front: [0, 0, 1], Side: [1, 0, 0],})`, 2],
+        [`const more = {B: [0, 1, 0.01]}; views({A: [0, 0, 1], ...more});`, null],
     ];
     for (const [text, want] of views) check(`viewCount ${want}: ${text.slice(0, 48)}…`, server.viewCount(text) === want, `got ${server.viewCount(text)}`);
     check('a good scene has no problems to send back', server.sceneProblems(WATER).length === 0 && server.sceneProblems(ORBIT).length === 0,
@@ -375,9 +379,23 @@ try {
     }
     const census = server.sceneCensus(WATER);
     check(`the census counts shapes and labels (${JSON.stringify(census)})`, census.shapes === 5 && census.labels === 3);
+    // A loop of three spheres is one call site: unrolled into one sphere, the
+    // shape count holds but the loop is gone, and the redraw is not kept.
+    const looped = server.sceneCensus(`for (let i = 0; i < 3; i++) sphere({r: 0.3, at: [i, 0, 0]}); label([0, 1, 0], 'Row');`);
+    const unrolled = server.sceneCensus(`sphere({r: 0.3}); label([0, 1, 0], 'Row');`);
+    check(`the census sees a loop that builds parts (${JSON.stringify([looped, unrolled])})`,
+        looped.shapes === unrolled.shapes && looped.repeats > unrolled.repeats);
     const twin = client.sceneTwin(WATER);
     check(`the text twin has the title, the named parts and the caption (${JSON.stringify(twin)})`,
         twin.title === 'A water molecule' && twin.lines?.[0] === 'Oxygen, Hydrogen' && /104\.5°/.test(twin.lines?.[1] ?? ''));
+    const pointed = client.sceneTwin(`title('Earth'); const e = sphere({r: 1}); label([0, 1.2, 0], 'North pole'); label(e, 'Earth'); caption(t < 3 ? 'The closed box' : 'Opened: what is inside');`);
+    check(`the twin keeps names on points and both sides of a conditional caption (${JSON.stringify(pointed)})`,
+        pointed.lines?.[0] === 'North pole, Earth' && pointed.lines?.includes('The closed box') && pointed.lines?.includes('Opened: what is inside'));
+    const open = `title('Blank'); sphere({r:1}); label(${' '.repeat(4096)});`;
+    const t0 = performance.now();
+    client.sceneTwin(open);
+    const took = performance.now() - t0;
+    check(`an unfinished label() with 4,096 spaces is read in linear time (${took.toFixed(1)} ms)`, took < 50);
 
     section('three.js as one classic script');
     const three = await buildThreeClassic();

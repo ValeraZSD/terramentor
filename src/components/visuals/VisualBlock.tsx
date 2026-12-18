@@ -1208,7 +1208,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const sourceIsBrief = isVisualBrief(kind, code) || (kind === 'widget' && !!drawnSpec);
     const drawnLabel = kind === 'p5' ? tr("Sketch (p5.js)")
         : kind === 'widget' ? tr("Built widget (HTML)")
-            : tr("Drawing (SVG)");
+            : kind === 'scene3d' ? tr("3D model (three.js)")
+                : tr("Drawing (SVG)");
 
     const label = tr(VISUAL_KIND_LABELS[kind] ?? kind);
     // `?.`: the suites' stand-in `useTranslation` returns `t` alone.

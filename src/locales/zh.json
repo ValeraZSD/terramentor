@@ -364,6 +364,7 @@
   "1 note will not become a card:": "1 条笔记不会变为卡片：",
   "3 of 8 topics": "8 个主题中的 3 个",
   "3D model": "3D 模型",
+  "3D model (three.js)": "3D 模型（three.js）",
   "3D model. Drag sideways to turn it, or use the arrow keys.": "3D 模型。左右拖动可旋转，也可使用方向键。",
   "3D models": "3D 模型",
   "A .studyvault keeps media and files too; a .json file keeps only the structure.": ".studyvault 也包含媒体和文件；.json 文件只包含结构。",
