@@ -145,6 +145,8 @@ export function useLiveTeacher() {
     const [windowList, setWindowList] = useState<LiveWindowList>({ state: 'idle', windows: [], error: '', key: null });
     /** The window picked in the list, by its handle. */
     const [chosen, setChosen] = useState<string | null>(null);
+    /** The window list said there is no helper on this computer after all, and the page fell back to the browser. */
+    const [helperFellBack, setHelperFellBack] = useState(false);
     /** A window session is starting or running here: the stage has no copy of the window. */
     const [onWindow, setOnWindow] = useState(false);
     /** The microphone is muted, as the page holds it (see `muteWanted`). */
@@ -158,6 +160,8 @@ export function useLiveTeacher() {
     const flowing = useRef(false);
     /** The learner pressed Pause and has not resumed: nothing flows, whatever the server says. */
     const held = useRef(false);
+    /** Counts the presses of Pause, so the answer to an earlier one does not let go of a later one. */
+    const pausePresses = useRef(0);
     /** The session's epoch (its pause count) as last heard: media is tagged with it when captured. */
     const epoch = useRef(0);
     /** The pictures sent so far: the server refuses one that arrives after a newer one. */
@@ -196,22 +200,29 @@ export function useLiveTeacher() {
     const muteWanted = useRef<boolean | null>(null);
     /** Counts the presses of Mute and Unmute, so a request that failed undoes only the latest press. */
     const mutePresses = useRef(0);
+    /** The latest press whose request was answered or failed: until then a press is on its way. */
+    const muteAnswered = useRef(0);
 
     /** The session state taken last, so one made before it that lands after it is not taken. */
-    const lastState = useRef<{ id: string; seq: number } | null>(null);
+    const lastState = useRef<{ id: string; seq: number; muted: boolean } | null>(null);
     /** A state from the server: what the page shows, the clock's base, the epoch media is tagged with.
      *  False when it is older than the one taken last: the caller then acts on nothing in it. */
     const takeState = useCallback((s: LiveState): boolean => {
         if (!takesOver(lastState.current, s)) return false;
-        lastState.current = { id: s.id, seq: s.seq };
+        lastState.current = { id: s.id, seq: s.seq, muted: !!s.muted };
         setSession(s);
         setReadAt(Date.now());
+        // A new epoch (a pause and a resume, also ones on the strip this page did not hear while its
+        // events were down): the microphone's half-gathered batch is from before it.
+        const newEpoch = s.epoch !== epoch.current;
         epoch.current = s.epoch;
         if (s.mode === 'window') setOnWindow(true);
-        if (muteWanted.current !== null && !!s.muted === muteWanted.current) muteWanted.current = null;
+        // A state that matches the press held here confirms it only once no press is on its way: one
+        // made before the presses can match by chance (Unmute, then Mute, and a muted state from before).
+        if (muteWanted.current !== null && mutePresses.current === muteAnswered.current && !!s.muted === muteWanted.current) muteWanted.current = null;
         const off = muteWanted.current ?? !!s.muted;
         // Unmuted (here or on the strip): the microphone's half-gathered batch is from while it was off.
-        if (mutedRef.current && !off) {
+        if ((mutedRef.current && !off) || newEpoch) {
             micGen.current++;
             media.current?.micNode.port.postMessage({ gen: micGen.current });
         }
@@ -396,6 +407,9 @@ export function useLiveTeacher() {
                     if (phaseRef.current !== 'share-stopped') show(held.current ? 'paused' : 'live');
                 } else if (s.state === 'paused') {
                     flowing.current = false;
+                    // A window session the server holds paused: a Pause pressed here is heard, before its
+                    // answer comes, so a resume on the strip that follows is not paused again.
+                    if (s.mode === 'window') held.current = false;
                     // The server paused it (a quiet window, nothing heard): speech already queued stops too.
                     silence();
                     if (phaseRef.current !== 'share-stopped') show('paused');
@@ -455,17 +469,20 @@ export function useLiveTeacher() {
         })();
     }, [lost, onEvent]);
 
-    const refresh = useCallback(async () => {
+    /** `still`: when given, what is heard back is acted on only while it holds (a check made from the
+     *  ready page is dropped once a start has begun). */
+    const refresh = useCallback(async (still?: () => boolean) => {
         const from = visit.current;
+        const stale = () => visit.current !== from || (still !== undefined && !still());
         try {
             const s = await api.liveStatus();
-            if (visit.current !== from) return;
+            if (stale()) return;
             setStatus(s);
             const running = s.session && s.session.state !== 'ended' ? s.session : null;
             const ours = running && tabSession.get() === running.id && await claim(running.id);
             // The page closed while the lock was asked for: its cleanup let the lock go, and nothing
             // is followed or paused from a page that is not there.
-            if (visit.current !== from) return;
+            if (stale()) return;
             const mine = ours ? running : null;
             setLevel(mine?.helpLevel ?? s.defaultHelpLevel);
             if (mine) {
@@ -489,7 +506,7 @@ export function useLiveTeacher() {
                 else show('ready');
             }
         } catch {
-            if (visit.current === from) show('unreached');
+            if (!stale()) show('unreached');
         }
     }, [askPause, claim, follow, releaseLock, show, takeState]);
 
@@ -520,7 +537,10 @@ export function useLiveTeacher() {
             // No helper on this computer after all (it could not be built): the page asks again and
             // offers sharing through the browser instead.
             const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
-            if (reason === 'no-helper' && phaseRef.current === 'ready') { void refreshRef.current(); return; }
+            if (reason === 'no-helper' && phaseRef.current === 'ready') { setHelperFellBack(true); void refreshRef.current(); return; }
+            // The list gives way to the failure, and the pick with it: Start would otherwise watch a
+            // window the learner can no longer see picked.
+            setChosen(null);
             setWindowList(prev => ({ ...prev, state: 'failed', error: err instanceof Error ? err.message : '' }));
         }
     }, []);
@@ -538,6 +558,16 @@ export function useLiveTeacher() {
         window.addEventListener('focus', back);
         return () => window.removeEventListener('focus', back);
     }, [loadWindows, picking]);
+
+    // No helper after all, so the page offered the browser: the server tries the helper again after a
+    // minute, so the page asks again each time this window comes back to the front while it waits to start.
+    const recheckHelper = helperFellBack && phase === 'ready' && status?.helper === false;
+    useEffect(() => {
+        if (!recheckHelper) return;
+        const back = () => { void refreshRef.current(() => phaseRef.current === 'ready'); };
+        window.addEventListener('focus', back);
+        return () => window.removeEventListener('focus', back);
+    }, [recheckHelper]);
 
     /** The microphone alone (a window session: the helper pictures the window). Null (with the problem shown) when refused. */
     const captureMic = useCallback(async (ctx: AudioContext): Promise<Omit<Media, 'worker' | 'micNode' | 'sends'> | null> => {
@@ -823,14 +853,16 @@ export function useLiveTeacher() {
         if (!id) return;
         // Held from the press on: nothing is sent or played until Resume, even if the server did
         // not hear the pause (it pauses a quiet session on its own after 10 minutes).
+        const press = ++pausePresses.current;
         held.current = true;
         flowing.current = false;
         silence();
         show('paused');
         const heard = await askPause(id, () => held.current);
         // A window session's strip and pause key resume it too: once the server holds the pause,
-        // what it says next is what the page shows.
-        if (heard && sessionRef.current?.mode === 'window') held.current = false;
+        // what it says next is what the page shows. (The paused state, when it comes first, already
+        // let go; the answer to an earlier press does not let go of a later one.)
+        if (heard && sessionRef.current?.mode === 'window' && press === pausePresses.current) held.current = false;
     }, [askPause, show, silence]);
 
     const resume = useCallback(async () => {
@@ -898,13 +930,32 @@ export function useLiveTeacher() {
         mutedRef.current = on;
         setMuted(on);
         try {
-            answered(await api.liveMute(id, on), id);
+            const s = await api.liveMute(id, on);
+            // The answer to an earlier press says nothing of a later one still on its way (Unmute,
+            // then Mute): only the latest press's answer is taken.
+            if (press !== mutePresses.current) return;
+            muteAnswered.current = press;
+            muteWanted.current = null;
+            answered(s, id);
+            // An answer older than a state already taken (Mute here, then Unmute on the strip) is not
+            // taken: the press is settled all the same, so the page goes by that state.
+            const last = lastState.current;
+            if (idRef.current === id && last?.id === id && last.seq > s.seq && last.muted !== mutedRef.current) {
+                if (!last.muted) {
+                    micGen.current++;
+                    media.current?.micNode.port.postMessage({ gen: micGen.current });
+                }
+                mutedRef.current = last.muted;
+                setMuted(last.muted);
+            }
         } catch (err) {
             if (isGone(err)) { lost(id); return; }
-            // A mute the server did not hear stays on here: the page sends nothing while it holds it.
-            // An unmute it did not hear is undone, as the server still drops the microphone, unless
-            // another press came since (Mute and Unmute again, both still on their way).
-            if (!on && idRef.current === id && press === mutePresses.current) {
+            // Only the latest press is settled by its failure: an earlier one's says nothing of it.
+            if (idRef.current !== id || press !== mutePresses.current) return;
+            muteAnswered.current = press;
+            // A mute the server did not hear stays on here (`muteWanted` still holds it): the page sends
+            // nothing while it does. An unmute it did not hear is undone, as the server still drops the microphone.
+            if (!on) {
                 muteWanted.current = null;
                 const off = !!sessionRef.current?.muted;
                 mutedRef.current = off;
