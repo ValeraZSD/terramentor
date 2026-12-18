@@ -183,10 +183,13 @@ export function readToolCall(name, rawArgs) {
 
 /** A short account of a drawn mark, for the engine's answer: the model sees
  *  frames without the marks, so it is told what landed and where. */
-export function describeMark(/** @type {Mark & { id: string }} */ m) {
+export function describeMark(/** @type {Mark & { id: string }} */ m, /** @type {{ on?: 'copy' | 'window', element?: { role: string, name: string } | null }} */ { on = 'copy', element = null } = {}) {
     const where = m.box ? `${m.box.left},${m.box.top} to ${m.box.right},${m.box.bottom}`
         : m.from && m.to ? `from ${m.from.x},${m.from.y} to ${m.to.x},${m.to.y}`
             : m.at ? `at ${m.at.x},${m.at.y}` : '';
     const verb = { point: 'pointed', ring: 'ringed', arrow: 'drew an arrow', label: 'labelled' }[m.kind];
-    return `${verb} ${where} on the learner's copy of the window, as ${m.id}, for ${m.seconds} s`;
+    const surface = on === 'window' ? "on the learner's window" : "on the learner's copy of the window";
+    // The control the helper found under the mark (window mode): the model checks it hit what it meant.
+    const control = element ? `, on the ${element.role} "${element.name}"` : '';
+    return `${verb} ${where} ${surface}${control}, as ${m.id}, for ${m.seconds} s`;
 }
