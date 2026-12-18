@@ -22,8 +22,13 @@ const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message |
  *  `insufficient_quota`, Anthropic's 400 "credit balance is too low", and the
  *  labs' shapes server/ai.js NO_BALANCE_RE knows (Z.ai, Qwen). Like a
  *  spent limit, each comes with its own status, so it is read from the words;
- *  and like one, sending it again changes nothing until the learner pays. */
-const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|credit balance is too low|exceeded_current_quota|exceeded your current quota|no resource package|package has expired|arrearage/i;
+ *  and like one, sending it again changes nothing until the learner pays.
+ *  Not OpenAI's wording "exceeded your current quota": Gemini's free-tier
+ *  rate limit says it too, and that one lifts in a minute; OpenAI's own
+ *  empty account carries `insufficient_quota` beside it. */
+const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
+/** The sentence for it: a card shows "Add credits" only under this one. */
+export const OUT_OF_CREDIT = k("Your account at the AI provider is out of credit. Add credit there, then try again.");
 const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
 /** Where the learner adds credit, for the providers whose page is known: the
@@ -107,7 +112,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
     }
     if (outOfCredit(f)) {
-        return { messageKey: k("Your account at the AI provider is out of credit. Add credit there, then try again.") };
+        return { messageKey: OUT_OF_CREDIT };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles in its reasoning — the same few lines over and over — and was stopped. Local models do this most on long lists of instructions; a shorter question, or a different model in Settings → AI & Models, usually avoids it.') };

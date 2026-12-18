@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, ExternalLink, RotateCcw, WifiOff, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, ButtonLink, IconButton } from './ui/Button';
-import { addCreditUrl, plainCause, providerWords, type FailureFacts } from '../utils/failureCause';
+import { addCreditUrl, OUT_OF_CREDIT, plainCause, providerWords, type FailureFacts } from '../utils/failureCause';
 
 /**
  * A chat turn that failed, said where the learner is looking.
@@ -67,7 +67,7 @@ export default function ChatTurnError({ message, failure, onRetry, onDismiss, re
     const heading = cause ? t(cause.messageKey, cause.params ?? {})
         : unknown ? t("The AI provider answered with an error ({{status}}).", { status: failure.httpStatus })
             : message;
-    const creditUrl = addCreditUrl(failure);
+    const creditUrl = cause?.messageKey === OUT_OF_CREDIT ? addCreditUrl(failure) : null;
     const retry = (
         <Button size="sm" onClick={onRetry} disabled={retryDisabled} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}>
             {t("Try again")}

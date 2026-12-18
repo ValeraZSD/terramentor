@@ -237,6 +237,8 @@ try {
         check('OpenRouter out of credit links its own credits page', addCreditUrl(atOR(402, OR_CREDITS)) === 'https://openrouter.ai/settings/credits', addCreditUrl(atOR(402, OR_CREDITS)));
         check('…another endpoint gets no link, whatever its body names', addCreditUrl(inUse(402, OR_CREDITS)) === null);
         check('…nor does OpenRouter refusing for another reason', addCreditUrl(atOR(429, '{"error":{"message":"Rate limit exceeded"}}')) === null);
+        const GEMINI_RATE = '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. Please retry in 31s.","status":"RESOURCE_EXHAUSTED"}}';
+        check('Gemini\'s free-tier rate limit is not read as an empty account', !/out of credit/.test(plainCause(inUse(429, GEMINI_RATE))?.messageKey ?? '') && retryMayHelp(inUse(429, GEMINI_RATE)), plainCause(inUse(429, GEMINI_RATE))?.messageKey);
         check('a spent limit is still a limit, not no credit', /spending limit/.test(plainCause(inUse(403, OR_KEY_LIMIT))?.messageKey ?? ''));
         // A refusal the app has no words for keeps what the provider said,
         // without the request line and the JSON around it.

@@ -246,10 +246,12 @@ if (typeof place === 'function') {
     // stopped short of the right edge, lined up with nothing; it spans the room.
     a = { left: 236, top: 40, right: 276, bottom: 80 };
     s = { width: 334, height: 150 };
-    p = placeIn(a, s, portrait, { align: 'end' });
+    p = placeIn(a, s, portrait, { align: 'end', span: true });
     check('a menu that fits under neither edge of its button spans the phone from margin to margin',
         p.left === M && p.width === 393 - 2 * M && !outside(p, s, portrait), JSON.stringify(p));
-    p = placeIn({ left: 236, top: 40, right: 276, bottom: 80 }, { width: 208, height: 150 }, portrait, { align: 'end' });
+    p = placeIn(a, s, portrait, { align: 'end' });
+    check('…while a caller that keeps its own width (Select, the update card) is clamped as before', p.width === undefined && p.maxWidth === undefined && p.left === M, JSON.stringify(p));
+    p = placeIn({ left: 236, top: 40, right: 276, bottom: 80 }, { width: 208, height: 150 }, portrait, { align: 'end', span: true });
     check('…while a menu that fits under its button keeps its own width there', p.width === undefined && p.left === 276 - 208, JSON.stringify(p));
     // Nothing changes on a desktop: the cases keyboard-gates pinned on the old function.
     const desk = { left: 0, top: 0, right: 1440, bottom: 900 };

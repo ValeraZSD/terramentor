@@ -65,7 +65,8 @@ const MARGIN = 8;
  *   - horizontally it lines up with the button's START edge (the reading
  *     direction's edge, where the eye already is); if that runs past the right
  *     edge it lines up with the button's END edge instead; and if neither fits
- *     it spans the room from margin to margin. Clamped inside at its own width,
+ *     it spans the room from margin to margin (`span`), else it is clamped
+ *     inside. Clamped inside at its own width,
  *     it lined up with nothing: on a phone the "Updated" menu from an icon
  *     in the middle of the top bar stopped 40px short of the right edge,
  *     neither under its button nor across the screen. Never off it.
@@ -78,7 +79,7 @@ export function placePopover(
     anchor: Box,
     size: { width: number; height: number },
     bounds: Box,
-    { align = 'start', gap = 4, margin = MARGIN, rtl = false }: { align?: 'start' | 'end'; gap?: number; margin?: number; rtl?: boolean } = {},
+    { align = 'start', gap = 4, margin = MARGIN, rtl = false, span = false }: { align?: 'start' | 'end'; gap?: number; margin?: number; rtl?: boolean; span?: boolean } = {},
 ): Placement {
     const minX = bounds.left + margin, maxX = bounds.right - margin;
     const minY = bounds.top + margin, maxY = bounds.bottom - margin;
@@ -90,7 +91,9 @@ export function placePopover(
     // In right to left the button's start edge is its right one.
     const start = rtl ? anchor.right - width : anchor.left;
     const end = rtl ? anchor.left : anchor.right - width;
-    const fill = !fitsX(start) && !fitsX(end);
+    // Only for a caller that applies `width` (MenuPopover, PanelPopover): a
+    // list or card that keeps its own width would just move to the left edge.
+    const fill = span && !fitsX(start) && !fitsX(end);
     let left = align === 'start'
         ? (fitsX(start) ? start : fitsX(end) ? end : start)
         : (fitsX(end) ? end : fitsX(start) ? start : end);
@@ -324,7 +327,7 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, onClose }
         el.style.maxWidth = maxWidth;
         el.style.minWidth = minWidth;
         el.style.width = spanned;
-        setPlace(placePopover(r, { width, height }, bounds, { align, gap, rtl: isRtl(anchorRef.current) }));
+        setPlace(placePopover(r, { width, height }, bounds, { align, gap, rtl: isRtl(anchorRef.current), span: true }));
     }, [anchorRef, surfaceRef, align, gap]);
 
     // Measured before paint, so the surface never flashes at 0,0; it is
