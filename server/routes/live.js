@@ -531,7 +531,9 @@ app.post('/api/live/sessions/:id/pause', theSession, (req, res) => {
 
 app.post('/api/live/sessions/:id/resume', theSession, (req, res) => {
     const session = /** @type {any} */ (req).liveSession;
-    session.resume();
+    // The page's mark for its newest Pause press when Resume was pressed: a Resume older than the pause is refused.
+    const after = req.body?.after;
+    session.resume(typeof after === 'string' && /^[\w.-]{1,64}$/.test(after) ? after : undefined);
     res.json(session.state());
 });
 

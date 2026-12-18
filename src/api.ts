@@ -1046,7 +1046,7 @@ export const api = {
     liveWindow: (id: string, window: string) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/window`, { method: 'POST', body: JSON.stringify({ window }), timeout: 15000 }),
     liveMute: (id: string, on: boolean) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/mute`, { method: 'POST', body: JSON.stringify({ on }) }),
     liveHelp: (id: string, level: LiveHelpLevel) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/help`, { method: 'POST', body: JSON.stringify({ level }) }),
-    liveControl: (id: string, action: 'pause' | 'resume' | 'end', body: { press?: string } = {}) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) }),
+    liveControl: (id: string, action: 'pause' | 'resume' | 'end', body: { press?: string; after?: string } = {}) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) }),
     /** Microphone audio (16 kHz 16-bit) or one JPEG frame, as raw bytes. A lost one is not sent again: the next is newer.
      *  `epoch` is the session's epoch it was captured in and `n` a picture's number (both checked by the server:
      *  409 `stale` for media from before a pause or a picture overtaken by a newer one). */

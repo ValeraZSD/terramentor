@@ -965,8 +965,18 @@ try {
     ok('the help level changes', r.status === 200 && routeEngine.reconfigs.at(-1)?.proactiveVideo === false);
     r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.4' });
     ok('a Pause sent with the press\'s mark is paused by that mark', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.4', r.text);
+    // Requests of one page that arrive out of order: Pause 5 lands on the pause 4 made, then late ones.
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.5' });
+    ok('a newer Pause of the page landing on its older one\'s pause takes it over, so its answer names it', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.5', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.3' });
+    ok('an older one landing late does not', r.json?.pausedBy === 'k3x9.5', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'k3x9.4' });
+    ok('a Resume pressed before the Pause that holds it, landing after, is refused', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.5', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'k3x9.5' });
+    ok('one pressed after it resumes, and clears the mark', r.json?.state === 'live' && r.json?.pausedBy === null, r.text);
+    await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.6' });
     r = await call('POST', `/api/live/sessions/${id}/resume`, {});
-    ok('a resume clears it', r.json?.state === 'live' && r.json?.pausedBy === null, r.text);
+    ok('a Resume with no mark (as the strip and the key send) resumes', r.json?.state === 'live', r.text);
     r = await call('POST', `/api/live/sessions/${id}/pause`, { press: '<b>x</b>' });
     ok('a mark that is not letters, digits, dots or dashes is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
     r = await call('POST', `/api/live/sessions/${id}/pause`, {});

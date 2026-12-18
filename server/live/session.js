@@ -105,6 +105,12 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** The page's mark for the Pause press that paused it (null: the strip, the key, the server): the page
      *  lets go of its own hold on a paused state only when that state is its newest press's. @type {string | null} */
     let pausedBy = null;
+    /** Whether mark `a` (`<page>.<press number>`) was made after `b`: another page's, or none, counts as before. */
+    const madeAfter = (/** @type {string} */ a, /** @type {string | null} */ b) => {
+        if (!b) return true;
+        const [ap, an] = a.split('.'), [bp, bn] = b.split('.');
+        return ap !== bp || Number(an) > Number(bn);
+    };
     /** @type {Set<PageWriter>} */
     const pages = new Set();
     let pageGoneSince = now();
@@ -296,6 +302,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** Close the engine link (nothing is billed while paused); resume reconnects. */
     /** @param {string} [reason] @param {string | null} [by] the page's mark for the press, if it sent one */
     function pause(reason = 'learner', by = null) {
+        // A newer press of the page while already paused: the pause is now that press's, so the page lets
+        // go of its hold on it, and a Resume pressed before it is refused (`resume`).
+        if (state === 'paused' && by && madeAfter(by, pausedBy)) { pausedBy = by; sayState(); return; }
         if (state !== 'live') return;
         pausedBy = by;
         stopFrameTimer();
@@ -401,7 +410,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             sayState();
         },
         pause,
-        resume() {
+        /** @param {string} [after] the page's mark for its newest Pause press when Resume was pressed */
+        resume(after) {
             // The count starts again at every resume, a resume while live included: a reloaded page
             // counts from 1, and if the pause it sent on loading was never heard, the session is
             // still live here and the old count would refuse every picture. (Pictures sent while
@@ -415,6 +425,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 return;
             }
             if (state !== 'paused') return;
+            // Pressed before the Pause that holds it, and arrived after: that Pause stands.
+            if (after && pausedBy && madeAfter(pausedBy, after) && pausedBy.split('.')[0] === after.split('.')[0]) { sayState(); return; }
             // The watched window was closed: it stays paused until another is picked (`useWindow`), also
             // for a Resume sent before the page heard of the close.
             if (mode === 'window' && !windowNow) { sayState(); return; }

@@ -374,18 +374,18 @@ export function useLiveTeacher() {
     /** Asks the server to pause the session, again while it has not answered and `wanted` still
      *  holds: the page sending nothing does not close the engine's connection, the pause does.
      *  Whether the server heard it. */
-    const askPause = useCallback(async (id: string, wanted: () => boolean, press?: string): Promise<boolean> => {
+    const askPause = useCallback(async (id: string, wanted: () => boolean, press?: string): Promise<LiveState | null> => {
         for (let tries = 1; ; tries++) {
             try {
                 const s = await api.liveControl(id, 'pause', press ? { press } : {});
                 answered(s, id);
-                return true;
+                return s;
             } catch (err) {
-                if (isGone(err)) { lost(id); return false; }
+                if (isGone(err)) { lost(id); return null; }
             }
-            if (tries >= PAUSE_TRIES) return false;
+            if (tries >= PAUSE_TRIES) return null;
             await new Promise(r => setTimeout(r, PAUSE_RETRY_MS));
-            if (idRef.current !== id || !wanted()) return false;
+            if (idRef.current !== id || !wanted()) return null;
         }
     }, [answered, lost]);
 
@@ -811,7 +811,7 @@ export function useLiveTeacher() {
                 return;
             }
             if (resuming) {
-                const s = await api.liveControl(id, 'resume');
+                const s = await api.liveControl(id, 'resume', { after: newestPause() ?? `${pageMark.current}.0` });
                 if (cancelled()) throw stopped;
                 // An answer older than an event already taken (the server paused it since): the
                 // event has set the page, and the answer moves nothing.
@@ -863,11 +863,11 @@ export function useLiveTeacher() {
         flowing.current = false;
         silence();
         show('paused');
-        const heard = await askPause(id, () => held.current, newestPause() ?? undefined);
-        // A window session's strip and pause key resume it too: once the server holds the pause,
-        // what it says next is what the page shows. (The paused state, when it comes first, already
-        // let go; the answer to an earlier press does not let go of a later one.)
-        if (heard && sessionRef.current?.mode === 'window' && press === pausePresses.current) held.current = false;
+        const s = await askPause(id, () => held.current, newestPause() ?? undefined);
+        // A window session's strip and pause key resume it too: once the server holds the pause for the
+        // newest press, what it says next is what the page shows. (The paused state, when it comes first,
+        // already let go.) An answer the server gave for an older press's pause leaves this one holding.
+        if (s && s.mode === 'window' && press === pausePresses.current && pausedStateReleases(s.pausedBy, newestPause())) held.current = false;
     }, [askPause, show, silence]);
 
     const resume = useCallback(async () => {
@@ -880,7 +880,7 @@ export function useLiveTeacher() {
         micGen.current++;
         m?.micNode.port.postMessage({ gen: micGen.current });
         try {
-            const s = await api.liveControl(id, 'resume');
+            const s = await api.liveControl(id, 'resume', { after: newestPause() ?? `${pageMark.current}.0` });
             // Applied only if nothing changed meanwhile: sharing stopped, Pause pressed again or the
             // session ended each leave the page as they put it.
             if (idRef.current !== id || media.current !== m || held.current) return;
