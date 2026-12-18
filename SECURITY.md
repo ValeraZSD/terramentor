@@ -1208,8 +1208,11 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   this app.
 - **Models.** The course's model names the examples and picks among the search results by
   number. When the vision job's model is known to see images, it also looks at each photo
-  before it is kept (at most 24 a run). These calls go to your configured endpoints, like the
-  rest of course creation.
+  before it is kept (at most 24 a run). In a lesson of several parts, before a part is written
+  while photos have no part yet and more than one part could take them, the course's model is
+  sent the topic's title, the parts' titles and focuses and what each of those photos shows
+  (words only, no image), and answers which part shows each.
+  These calls go to your configured endpoints, like the rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
 
 ## The screen teacher
