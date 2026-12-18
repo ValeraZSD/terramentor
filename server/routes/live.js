@@ -441,6 +441,8 @@ app.post('/api/live/sessions', async (req, res) => {
         if (current === session) current = null;
         if (!labsOn()) return labsOff();
         const kind = /** @type {any} */ (err)?.kind;
+        // The page hears only the kind; the log keeps the engine's own words (the engine strips the key from them).
+        console.warn(`[live] the screen teacher could not start (${kind || 'error'}): ${String(/** @type {any} */ (err)?.message || err).slice(0, 300)}`);
         if (kind === 'key') return refuse(res, 502, 'key', k('Gemini refused the key. Check it in Settings, under AI & Models.'));
         if (kind === 'quota') return refuse(res, 502, 'quota', k('The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.'));
         return refuse(res, 502, 'engine', k('The screen teacher could not reach Gemini. Try again in a moment.'));
