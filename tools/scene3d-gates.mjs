@@ -209,6 +209,13 @@ const pts = [];
 for (let i = 0; i <= 24; i++) { const a = Math.PI * i / 24; pts.push([4 * Math.cos(a), 4 * Math.sin(a), 0]); }
 line(pts, {color: 'grey'${dashed ? ', dashed: true' : ''}});
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// A long name on a tall, thin part on a phone: on one line it is wider than
+// the room at either side, and lay across the part (a DNA helix's
+// "sugar-phosphate backbone"); on two lines it fits beside it.
+const LONGNAME = (colour) => `title('A long name on a narrow part');
+const strand = cylinder({r: 0.25, h: 6, at: [0, 0, 0], color: '${colour}'});
+label(strand, 'sugar-phosphate backbone');
+views({'Side': [0, 0, 1]});`;
 // Three views with long names on a phone: each button is as wide as its name
 // needs, not a third of the row with the rest cut to "Three-qu...".
 const LONGVIEWS = `title('Three long view names');
@@ -574,8 +581,9 @@ async function inBrowser(browserPath, threeCode) {
             return {
                 title: document.getElementById('s3-title').hidden ? null : document.getElementById('s3-title').textContent,
                 caption: document.getElementById('s3-caption').textContent,
-                labels: lab.map((l) => l.textContent), overlaps,
-                dimmed: lab.filter((l) => parseFloat(l.style.opacity || '1') < 0.9).map((l) => l.textContent),
+                labels: lab.map((l) => l.textContent.replace(/\\s+/g, ' ')), overlaps,
+                lines: lab.map((l) => Math.round(l.querySelector('span').getBoundingClientRect().height / parseFloat(getComputedStyle(l.querySelector('span')).lineHeight))),
+                dimmed: lab.filter((l) => parseFloat(l.style.opacity || '1') < 0.9).map((l) => l.textContent.replace(/\\s+/g, ' ')),
                 inside: rects.every((r) => r.left >= st.left - 1 && r.right <= st.right + 1 && r.top >= st.top - 1 && r.bottom <= st.bottom + 1),
                 smallest: Math.min(...lab.map((l) => parseFloat(getComputedStyle(l.querySelector('span')).fontSize))),
                 labelInk: lab.length ? getComputedStyle(lab[0].querySelector('span')).color : null,
@@ -754,6 +762,37 @@ async function inBrowser(browserPath, threeCode) {
             check(`...and no other name's words sit on the Earth (${onEarth.join(', ') || 'none'}; ${under.reduce((s, n) => s + n, 0)} px under words)`,
                 (await differIn(blue, red, [{ l: 0, t: 0, r: 9999, b: 9999 }]))[0] > 50 && onEarth.length === 0);
         }
+        // A long name beside a narrow part on a phone breaks into two lines
+        // and stands off the part; on a wide card it keeps one line.
+        await open();
+        r = await draw(LONGNAME('blue'), { width: 300, dark: true, still: true });
+        check(`a long name on a tall, thin part on a 300px card draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const run = await frame();
+            const seen = await read(run);
+            const words = await run(`(() => { const st = document.getElementById('s3-stage').getBoundingClientRect();
+                return [...document.querySelectorAll('.s3-label span')].map((s) => { const r = s.getBoundingClientRect();
+                    return { l: r.left - st.left, r: r.right - st.left, t: r.top - st.top, b: r.bottom - st.top }; }); })()`);
+            const b = await boxes(run);
+            keep('longname-300-dark', await shot(b.frame));
+            await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            const blue = await shot(b.stage);
+            await open();
+            await draw(LONGNAME('red'), { width: 300, dark: true, still: true });
+            const run2 = await frame();
+            await run2(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            const red = await shot((await boxes(run2)).stage);
+            const part = (await differIn(blue, red, [{ l: 0, t: 0, r: 9999, b: 9999 }]))[0];
+            const under = (await differIn(blue, red, words))[0];
+            check(`...on two lines, inside the stage, its words off the part (${seen.lines.join(',')} lines; ${under} of the part's ${part} px under them)`,
+                seen.lines[0] === 2 && seen.inside && part > 200 && under <= 12);
+        }
+        await open();
+        r = await draw(LONGNAME('blue'), { width: 640, dark: true, still: true });
+        if (r === 'ok') {
+            const seen = await read(await frame());
+            check(`...and on one line on a 640px card (${seen.lines.join(',')} lines; ${seen.labels.join(', ')})`, seen.lines[0] === 1 && seen.labels[0] === 'sugar-phosphate backbone');
+        } else check(`a long name on a 640px card draws (${r})`, false);
         // The unlit half of a moon is dark on every page: drawn in the
         // page's ink it turned white on a dark page and read as the lit half.
         await open();

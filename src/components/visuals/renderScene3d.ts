@@ -105,7 +105,7 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         + `#s3-stage canvas:active{cursor:grabbing}`
         + `#s3-labels{position:absolute;inset:0;pointer-events:none}`
         + `.s3-label{position:absolute;left:0;top:0;will-change:transform;transition:opacity .2s}`
-        + `.s3-label span{display:block;white-space:nowrap;font-size:max(12px,.8125rem);line-height:1.3;font-weight:500;`
+        + `.s3-label span{display:block;white-space:pre;font-size:max(12px,.8125rem);line-height:1.3;font-weight:500;`
         + `padding:.125rem .4375rem .125rem 1.0625rem;border-radius:.375rem;background:${pillBg};color:${p.fg}}`
         + `.s3-left span{padding:.125rem 1.0625rem .125rem .4375rem}`
         + `.s3-label i{position:absolute;left:5px;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;box-shadow:0 0 0 2px ${p.bg}}`

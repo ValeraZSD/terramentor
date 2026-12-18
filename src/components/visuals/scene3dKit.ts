@@ -307,6 +307,26 @@ export const SCENE3D_KIT_JS = String.raw`
         captionTimer = setTimeout(function () { captionEl.textContent = captionNow; captionEl.style.opacity = 1; }, 220);
     };
     var labels = [];
+    // On a narrow stage a long name breaks into two lines at the space
+    // nearest its middle: "sugar-phosphate backbone" stood 160 px wide
+    // beside a helix about 80 px wide on a 300 px phone, found no room at
+    // either side and lay across the strands. size() sets narrow.
+    var narrow = false;
+    function wordsFor(s) {
+        if (!narrow || s.length < 16) return s;
+        var cut = -1;
+        for (var i = 0; i < s.length; i++) {
+            if (s.charAt(i) === ' ' && (cut < 0 || Math.abs(i - s.length / 2) < Math.abs(cut - s.length / 2))) cut = i;
+        }
+        return cut < 0 ? s : s.slice(0, cut) + '\n' + s.slice(cut + 1);
+    }
+    function setWords(l) {
+        var shown = wordsFor(l.text);
+        if (shown === l.span.textContent) return false;
+        l.span.textContent = shown;
+        l.w = 0;
+        return true;
+    }
     api.label = function (target, text, o) {
         o = o || {};
         var el = document.createElement('div');
@@ -340,10 +360,11 @@ export const SCENE3D_KIT_JS = String.raw`
             ? !!target.userData.boxed
             : !!target.isMesh && !target.userData.anchor && !!body && body.material.opacity >= 1);
         dot.style.background = tint;
-        var l = { el: el, span: span, dot: dot, lead: lead, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0 };
+        var l = { el: el, span: span, dot: dot, lead: lead, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0, text: span.textContent };
+        setWords(l);
         labels.push(l);
         var handle = {
-            text: function (s) { s = String(s); if (s !== span.textContent) { span.textContent = s; l.w = 0; wordChanges++; } return handle; },
+            text: function (s) { s = String(s); if (s !== l.text) { l.text = s; setWords(l); wordChanges++; } return handle; },
             show: function (on) { l.shown = on !== false; return handle; },
         };
         return handle;
@@ -906,6 +927,7 @@ export const SCENE3D_KIT_JS = String.raw`
         var h = CFG.thumb ? Math.max(80, Math.round(CFG.thumb) - 8)
             : Math.round(shortBy < 1 ? Math.max(Math.min(180, full), full * shortBy) : full);
         squatK = CFG.thumb ? 1 : Math.min(1, h / full);
+        if ((w < 420) !== narrow) { narrow = w < 420; labels.forEach(setWords); dirty = true; }
         if (stageEl.style.height !== h + 'px') stageEl.style.height = h + 'px';
         if (canvas.width === Math.round(w * renderer.getPixelRatio()) && canvas.height === Math.round(h * renderer.getPixelRatio())) return;
         renderer.setSize(w, h, false);
