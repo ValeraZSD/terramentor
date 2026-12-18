@@ -24,6 +24,7 @@ import {
     openRequest, registerOpenFile, openFileUrl, installedBySetup, uninstallVersionUpdate, UNINSTALL_KEY,
     windowReadyCommand,
 } from './lib.js';
+import { startFailure } from './updateCore.js';
 import { libraryId, resolveDataPaths } from '../server/paths.js';
 import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, OWNER_PROOF_TTL_S, newNonce, ownerProof, provesInstance } from '../server/instanceKey.js';
 import { appPlacement } from '../server/appPlacement.js';
@@ -637,13 +638,11 @@ async function startedMidSwap() {
             try {
                 startUpdater(request);
             } catch (e) {
-                // Nothing was moved and the app keeps running; the panel shows this.
+                // Nothing was moved and the app keeps running; the panel shows
+                // this, with the version and the cause (updateCore startFailure).
                 console.error(`Could not start the updater: ${e.message}`);
                 try {
-                    writeFileSync(join(updateDir, 'result.json'), JSON.stringify({
-                        ok: false, step: 'updater', at: new Date().toISOString(),
-                        reason: `The updater could not be started (${e.code || e.message}). Nothing was changed.`,
-                    }));
+                    writeFileSync(join(updateDir, 'result.json'), JSON.stringify(startFailure(request, e)));
                 } catch { /* the log line above stands */ }
                 return;
             }

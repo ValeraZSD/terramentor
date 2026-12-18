@@ -4245,6 +4245,7 @@
   "the translation could not be checked ({{reason}})": "بررسی ترجمه ممکن نبود ({{reason}})",
   "The update arrived damaged": "به‌روزرسانی آسیب‌دیده رسید",
   "The update did not download": "به‌روزرسانی دانلود نشد",
+  "The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.": "به‌روزرسانی به {{version}} نصب نشد، چون دیسک پر است. چیزی تغییر نکرد. کمی فضا آزاد کنید و دوباره «راه‌اندازی مجدد برای به‌روزرسانی» را بزنید.",
   "The update to {{version}} could not be installed. Nothing was changed.": "به‌روزرسانی به {{version}} نصب نشد. چیزی تغییر نکرد.",
   "The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.": "به‌روزرسانی به {{version}} شروع نشد، بنابراین Terramentor به {{current}} برگشت. چیزی از کتابخانه شما از بین نرفت.",
   "The update was undone. The course is as it was before.": "به‌روزرسانی واگردانی شد. دوره همان‌طور است که پیش از آن بود.",

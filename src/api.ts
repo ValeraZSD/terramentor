@@ -1011,7 +1011,7 @@ export const api = {
     // Desktop copies only (server/appUpdate.js): fetch the release the last
     // check found, then hand over to the launcher to install it.
     downloadUpdate: () => request<UpdateStatus>('/updates/download', { method: 'POST' }),
-    restartToUpdate: () => request<{ restarting: boolean; version: string }>('/updates/restart', { method: 'POST' }),
+    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST' }),
     dismissUpdateResult: () => request<UpdateStatus>('/updates/result/dismiss', { method: 'POST' }),
     cancelUpdateDownload: () => request<UpdateStatus>('/updates/cancel', { method: 'POST' }),
 

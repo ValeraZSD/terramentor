@@ -20,7 +20,7 @@ import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
-import { awaitTopicPhotos, placePhotoMarkers } from './topicPhotos.js';
+import { awaitTopicPhotos, photosForPart, placePhotoMarkers } from './topicPhotos.js';
 import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES, withdrawUnseenLessonCards } from './lessonCards.js';
 import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
@@ -1682,7 +1682,8 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // Photos for a topic learned by sight, numbered for the writer to place
         // (topicPhotos.js); waits a little while they are found. null
         // otherwise.
-        const photos = await awaitTopicPhotos(f.nodeId, { signal });
+        // A photo another part already shows is not offered again.
+        const { offer: photos, shown: photosShown } = photosForPart(f.nodeId, await awaitTopicPhotos(f.nodeId, { signal }), missing.i);
 
         // Write, check, rewrite, carrying the reason into each rewrite: an
         // identical prompt at temperature 0.6 mostly reproduces the draft and
@@ -1714,6 +1715,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
                     priorFault: fault,
                     review,
                     photos,
+                    photosShown,
                 },
             );
             const answered = {};
