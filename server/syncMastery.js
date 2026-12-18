@@ -229,11 +229,15 @@ function standingClaimLift(ctx, nodeId, current) {
  * an emptied kind against the edit's time. No seed columns at all: the
  * desktop asks for the master's word. Returns whether anything changed.
  */
-/** When the topic's first answer here was given (-Infinity: none readable, so no head start goes under it). */
-function firstAnswerMs(ctx, nodeId) {
+/**
+ * When the topic's first answer here was given (-Infinity: none readable, so
+ * no head start goes under it). `precise`: its time keeps fractions of a
+ * second; one written by CURRENT_TIMESTAMP keeps the whole second only.
+ */
+function firstAnswer(ctx, nodeId) {
     const first = ctx.prep(`SELECT created_at FROM mastery_evidence WHERE node_id = ? AND evidence_type != 'placement'
         ORDER BY julianday(created_at) LIMIT 1`).pluck().get(nodeId);
-    return readableTime(first) ? timeMs(first) : -Infinity;
+    return readableTime(first) ? { ms: timeMs(first), precise: /:\d\d\.\d/.test(first) } : { ms: -Infinity, precise: true };
 }
 
 export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {}) {
@@ -269,9 +273,12 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
         // applySeededPrior writes no head start onto a measured topic: one
         // placed before every answer here was there first (the copy answered on
         // top of it; answers travel ahead of estimates), and the answers are replayed on it.
-        // By the whole second: an answer's time keeps no more (CURRENT_TIMESTAMP).
-        const sec = (ms) => Math.floor(ms / 1000);
-        if (measured && !(readableTime(seeds[col.at]) && sec(firstAnswerMs(ctx, nodeId)) >= sec(timeMs(seeds[col.at])))) continue;
+        // By the whole second when the answer's time keeps no more (CURRENT_TIMESTAMP).
+        if (measured) {
+            const first = firstAnswer(ctx, nodeId);
+            const unit = first.precise ? 1 : 1000;
+            if (!(readableTime(seeds[col.at]) && Math.floor(first.ms / unit) >= Math.floor(timeMs(seeds[col.at]) / unit))) continue;
+        }
         if (readableTime(rec[col.at]) && readableTime(seeds[col.at]) && timeMs(seeds[col.at]) < timeMs(rec[col.at])) continue;
         // The same head start sent again (its answer lost) changes nothing: a
         // replay would drop the claims taken on top of it since.

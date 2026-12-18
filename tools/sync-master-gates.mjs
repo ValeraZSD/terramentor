@@ -1177,6 +1177,25 @@ for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
     w.close();
 }
 {
+    // Within one second: an answer whose time keeps its milliseconds (.100)
+    // and a head start placed on another copy at .200. The head start came
+    // after the answer, so it stands nowhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(1000 - (w.sim.now % 1000) + 100); answer(d1, X, 1, 1);
+    const iso = S.isoOf(w.sim.now);
+    d1.stamp(() => d1.run('UPDATE mastery_evidence SET created_at = ? WHERE node_id = ?', iso, idOf(d1, 'nodes', X)));
+    w.later(100); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.7));
+    await w.sync(d1); await w.sync(d2);
+    await w.settle();
+    const m = estimateOn(w.master, X);
+    check('a head start placed 100 ms after an answer timed to the millisecond is not written',
+        [iso.slice(-5), m.placement_prior, m.total_attempts, w.same()], ['.100Z', null, 1, [0, 0]]);
+    w.close();
+}
+{
     // Withdrawn on one copy, placed again later on another: the later stands,
     // whatever order they arrive in.
     const w = world();
