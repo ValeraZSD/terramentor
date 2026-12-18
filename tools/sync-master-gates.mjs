@@ -1011,20 +1011,21 @@ const loseAnswer = async (w, d) => {
         [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0.2, [0, 0]]);
     w.close();
 }
-for (const withdrawnFirst of [true, false]) {
+for (const [withdrawnFirst, gap] of [[true, MIN], [false, MIN], [true, 100], [false, 100]]) {
     // No copy has an estimate row for the topic yet: one places a head start;
     // another places and withdraws one later, so its first line for the row
     // carries the withdrawal. The withdrawal keeps its time on the copy and
-    // stands on the master, whichever arrives first.
+    // stands on the master, whichever arrives first; also when all three
+    // fall within one second (100 ms apart).
     const w = world();
     const [d1, d2] = w.ds;
     const { X } = course(d1);
     await w.settle();
-    check(`no estimate row anywhere yet (${withdrawnFirst ? 'withdrawal' : 'head start'} first)`,
+    check(`no estimate row anywhere yet (${withdrawnFirst ? 'withdrawal' : 'head start'} first, ${gap} ms apart)`,
         [w.master, d1, d2].map(c => c.one('SELECT 1 AS x FROM node_mastery WHERE node_id = ?', idOf(c, 'nodes', X)) ?? null), [null, null, null]);
-    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
-    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.3));
-    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    w.later(gap === MIN ? MIN : 1000 - (w.sim.now % 1000) + 100); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    w.later(gap); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.3));
+    w.later(gap); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
     if (withdrawnFirst) { await w.sync(d2); await w.sync(d1); } else { await w.sync(d1); await w.sync(d2); }
     await w.settle();
     check('...a head start placed and withdrawn before its row first syncs: withdrawn everywhere',
