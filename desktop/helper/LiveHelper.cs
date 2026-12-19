@@ -1519,9 +1519,12 @@ namespace Terramentor.LiveHelper {
             if (newest == null) return null;
             using (newest) {
                 var content = newest.ContentSize;
+                // A frame of another size than the pool's was captured across a resize: the pool is made
+                // again at the new size, and this frame, still of the old pixels, is not used. The next one is.
                 if (content.Width != poolSize.Width || content.Height != poolSize.Height) {
                     poolSize = content;
                     pool.Recreate(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, content);
+                    return null;
                 }
                 var op = SoftwareBitmap.CreateCopyFromSurfaceAsync(newest.Surface);
                 var done = new ManualResetEvent(false);
