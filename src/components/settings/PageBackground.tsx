@@ -437,8 +437,8 @@ export function PageBackground() {
 }
 
 /**
- * Your photo's looks: four cards of the photo itself, on one line where four
- * fit, else two by two. Its own component because it appears only once there
+ * Your photo's looks: six cards of the photo itself, two lines of three where
+ * three fit, else three lines of two. Its own component because it appears only once there
  * is a photo, and the width is measured from the moment it is there.
  */
 function PhotoLooks({ chosen, onChoose, picture, rootPx }: {
@@ -449,7 +449,7 @@ function PhotoLooks({ chosen, onChoose, picture, rootPx }: {
 }) {
     const { t: tr } = useTranslation();
     const ref = useRef<HTMLDivElement>(null);
-    const columns = columnsFor(useElementWidth(ref), rootPx) === 4 ? 4 : 2;
+    const columns = columnsFor(useElementWidth(ref), rootPx) >= 3 ? 3 : 2;
     const { itemProps } = useRovingGrid({
         count: PHOTO_LOOKS.length,
         index: PHOTO_LOOKS.indexOf(chosen),
