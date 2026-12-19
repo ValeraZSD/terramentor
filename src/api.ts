@@ -17,7 +17,7 @@ import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOf
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
-import type { LiveEvent, LiveHelpLevel, LiveState, LiveStatus } from './components/live/liveTypes';
+import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
@@ -1036,6 +1036,10 @@ export const api = {
 
     /** The screen teacher (Labs): its switch, whether a Gemini key is saved, the session running. */
     liveStatus: () => request<LiveStatus>('/live'),
+    liveHistory: () => request<LiveHistory>('/live/history'),
+    liveRecord: (id: number) => request<LiveRecord>(`/live/history/${id}/record`),
+    liveRecordPicture: (id: number, n: number) => `${BASE}/live/history/${id}/pictures/${n}`,
+    liveRecordDelete: (id: number) => request<{ deleted: boolean }>(`/live/history/${id}/record`, { method: 'DELETE' }),
     /** Waits for the engine to be ready, so longer than a plain call. */
     liveStart: (helpLevel: LiveHelpLevel) => request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel }), timeout: 45000 }),
     liveHelp: (id: string, level: LiveHelpLevel) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/help`, { method: 'POST', body: JSON.stringify({ level }) }),

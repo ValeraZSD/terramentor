@@ -24,7 +24,7 @@ export type LiveProblem =
     | { kind: 'server'; text: string; reason?: string } | null;
 
 export interface LiveLine { who: 'teacher' | 'learner'; text: string; open: boolean }
-export interface LiveSummary { liveMs: number; notes: string[]; why: string; error: string | null }
+export interface LiveSummary { liveMs: number; notes: string[]; why: string; usd: number; error: string | null }
 
 /** The teacher speaks 24 kHz. */
 const VOICE_RATE = 24000;
@@ -268,7 +268,7 @@ export function useLiveTeacher() {
         void api.liveControl(id, 'end').catch(() => { });
         const s = sessionRef.current;
         const sinceRead = phaseRef.current === 'live' ? Date.now() - readAtRef.current : 0;
-        finish(id, { liveMs: (s?.liveMs ?? 0) + sinceRead, notes: s?.notes ?? [], why: 'page-gone' });
+        finish(id, { liveMs: (s?.liveMs ?? 0) + sinceRead, notes: s?.notes ?? [], why: 'page-gone', usd: s?.usd ?? 0 });
     }, [finish]);
 
     /** Asks the server to pause the session, again while it has not answered and `wanted` still
@@ -322,7 +322,7 @@ export function useLiveTeacher() {
             case 'note': setSession(prev => (prev ? { ...prev, notes: [...prev.notes, e.text] } : prev)); return;
             case 'error': lastError.current = e.kind; return;
             case 'ended':
-                finish(id, { liveMs: e.summary.liveMs, notes: e.summary.notes, why: e.summary.why });
+                finish(id, { liveMs: e.summary.liveMs, notes: e.summary.notes, why: e.summary.why, usd: e.summary.usd ?? 0 });
                 return;
         }
     }, [addMark, closeLines, dropMark, finish, play, say, show, silence, takeState]);
@@ -702,7 +702,7 @@ export function useLiveTeacher() {
         if (!id) return;
         try {
             const s = await api.liveControl(id, 'end');
-            finish(id, { liveMs: s.liveMs, notes: s.notes, why: s.why });
+            finish(id, { liveMs: s.liveMs, notes: s.notes, why: s.why, usd: s.usd ?? 0 });
         } catch { lost(id); }
     }, [finish, lost, stopMedia]);
 

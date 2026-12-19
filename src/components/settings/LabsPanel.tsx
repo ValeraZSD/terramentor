@@ -8,6 +8,7 @@ import Switch from '../ui/Switch';
 import { Button } from '../ui/Button';
 import { SettingRow } from '../ui/SettingRow';
 import { SectionHeader } from './SettingsParts';
+import PastSessions, { usePastSessions } from '../live/PastSessions';
 import { switchSaver } from '../../utils/switchSaver';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
@@ -55,13 +56,27 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     const pressed = useRef(0);
     const hintId = useId();
     const paidId = useId();
+    const past = usePastSessions(active);
+    const [recordOn, setRecordOn] = useState(false);
+    const [recordFailed, setRecordFailed] = useState(false);
+    const saveRecord = useRef(switchSaver()).current;
+    const recordHintId = useId();
 
     // The settings are read once when Settings opens, and the switch takes no press before that
     // read succeeds: a late read cannot move it after a press, and after a failed read it is not
     // offered as a confirmed off.
     useEffect(() => {
-        if (snapshot?.ok) setOn(snapshot.values.labs_screen_teacher === 'on');
+        if (snapshot?.ok) {
+            setOn(snapshot.values.labs_screen_teacher === 'on');
+            setRecordOn(snapshot.values.labs_screen_teacher_record === 'on');
+        }
     }, [snapshot]);
+
+    const writeRecord = async (next: boolean) => {
+        setRecordFailed(false);
+        try { await saveRecord(next, setRecordOn, () => api.setSetting('labs_screen_teacher_record', next ? 'on' : 'off')); }
+        catch { setRecordFailed(true); }
+    };
 
     const write = async (next: boolean) => {
         const mine = ++pressed.current;
@@ -81,7 +96,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     return (
         <section className={active ? 'mb-8' : 'hidden'}>
             <SectionHeader title={t("Labs")} icon={FlaskConical} />
-            <div className="rounded-xl bg-white shadow-sm dark:bg-slate-800">
+            <div className="divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
@@ -94,6 +109,20 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     ) : null}
                 />
                 {failed && <p role="alert" className="px-4 pb-3 text-sm text-red-700 dark:text-red-300">{t("That was not saved. Try again.")}</p>}
+                {on && (
+                    <SettingRow
+                        id={settingTargetId('labs-screen-teacher-record')}
+                        label={t("Keep a record of each session")}
+                        hint={<span id={recordHintId}>{t("Keeps what was said, the marks, and the window as the teacher saw it at each reply, on this computer only. Open or delete each record under Past sessions.")}</span>}
+                        control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
+                    />
+                )}
+                {recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-red-700 dark:text-red-300">{t("That was not saved. Try again.")}</p>}
+                {past.sessions.length > 0 && (
+                    <div className="px-4 py-3">
+                        <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />
+                    </div>
+                )}
             </div>
 
             <Modal

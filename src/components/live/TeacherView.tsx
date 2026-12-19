@@ -8,6 +8,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { hasPageBehind } from '../../utils/appBack';
 import MarksLayer from './MarksLayer';
+import { useUsd } from './PastSessions';
 import { useLiveTeacher, type LiveLine, type LiveProblem } from './useLiveTeacher';
 import type { LiveHelpLevel, LiveMark, LiveState } from './liveTypes';
 
@@ -63,6 +64,7 @@ function StartPanel({ live }: { live: Live }) {
     const navigate = useAppNavigate();
     const levels = useLevels();
     const fmt = useNumberFormat();
+    const usd = useUsd();
     const problem = problemText(live.problem, t);
     // A refusal the learner puts right in Settings gets the way there.
     const reason = live.problem?.kind === 'server' ? live.problem.reason : undefined;
@@ -111,7 +113,10 @@ function StartPanel({ live }: { live: Live }) {
                 {s.error && <p className="font-medium text-red-700 dark:text-red-300">{endedError(s.error, t)}</p>}
                 {s.why === 'page-gone' && <p>{t("It ended because this page lost its connection to Terramentor.")}</p>}
                 {s.why === 'labs-off' && <p>{t("It ended because the screen teacher was turned off in Settings.")}</p>}
-                <p>{s.liveMs < 60000 ? t("Less than a minute with the teacher.") : withWord(t("{{minutes}} min with the teacher.", { minutes: fmt(minutes) }))}</p>
+                <p>
+                    {s.liveMs < 60000 ? t("Less than a minute with the teacher.") : withWord(t("{{minutes}} min with the teacher.", { minutes: fmt(minutes) }))}
+                    {' '}{withWord(t("About {{cost}} on your Gemini key.", { cost: usd(s.usd) }))}
+                </p>
                 {s.notes.length > 0 && (
                     <div>
                         <h2 className="mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">{t("The teacher's notes")}</h2>
@@ -162,7 +167,9 @@ function StartPanel({ live }: { live: Live }) {
                 {actions && <div className="mt-6 flex flex-wrap justify-end gap-2">{actions}</div>}
                 {(live.phase === 'ready' || live.phase === 'starting') && (
                     <p className="mt-6 text-sm text-slate-600 dark:text-slate-400">
-                        {t("While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor stores none of it.")}
+                        {live.status?.record === 'on'
+                            ? t("While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor keeps a record of the session on this computer; turn that off in Settings, under Labs.")
+                            : t("While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor stores none of it.")}
                     </p>
                 )}
             </div>
@@ -301,6 +308,7 @@ function Clock({ session, readAt, running }: { session: LiveState | null; readAt
 
 function StatusLine({ live }: { live: Live }) {
     const { t } = useTranslation();
+    const usd = useUsd();
     const running = live.phase === 'live' && live.linkUp;
     let label: React.ReactNode;
     if (live.phase === 'starting') label = <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Connecting")}</>;
@@ -313,6 +321,12 @@ function StatusLine({ live }: { live: Live }) {
             <span role="status" className="flex items-center gap-2">{label}</span>
             {live.phase !== 'starting' && <span aria-hidden="true" className="text-slate-400">·</span>}
             {live.phase !== 'starting' && <span className="text-slate-600 dark:text-slate-300"><Clock session={live.session} readAt={live.readAt} running={running} /></span>}
+            {live.phase !== 'starting' && <span aria-hidden="true" className="text-slate-400">·</span>}
+            {live.phase !== 'starting' && (
+                <span className="whitespace-nowrap tabular-nums text-slate-600 dark:text-slate-300" title={t("Cost so far on your Gemini key, at Google's prices")}>
+                    {usd(live.session?.usd ?? 0)}
+                </span>
+            )}
         </p>
     );
 }
