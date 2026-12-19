@@ -206,6 +206,9 @@ export function useLiveTeacher() {
     const mutePresses = useRef(0);
     /** The latest press whose request was answered or failed: until then a press is on its way. */
     const muteAnswered = useRef(0);
+    /** A Mute whose request failed: no state can confirm it, since the server never heard it (a muted
+     *  one made before an earlier Unmute can match by chance), so it holds until the next press here. */
+    const muteUnheard = useRef(false);
 
     /** The session state taken last, so one made before it that lands after it is not taken. */
     const lastState = useRef<{ id: string; seq: number; muted: boolean } | null>(null);
@@ -223,7 +226,7 @@ export function useLiveTeacher() {
         if (s.mode === 'window') setOnWindow(true);
         // A state that matches the press held here confirms it only once no press is on its way: one
         // made before the presses can match by chance (Unmute, then Mute, and a muted state from before).
-        if (muteWanted.current !== null && mutePresses.current === muteAnswered.current && !!s.muted === muteWanted.current) muteWanted.current = null;
+        if (muteWanted.current !== null && !muteUnheard.current && mutePresses.current === muteAnswered.current && !!s.muted === muteWanted.current) muteWanted.current = null;
         const off = muteWanted.current ?? !!s.muted;
         // Unmuted (here or on the strip): the microphone's half-gathered batch is from while it was off.
         if ((mutedRef.current && !off) || newEpoch) {
@@ -344,6 +347,7 @@ export function useLiveTeacher() {
         dropMark(null);
         closeLines();
         muteWanted.current = null;
+        muteUnheard.current = false;
         mutedRef.current = false;
         setMuted(false);
         setSummary({ ...s, error: lastError.current });
@@ -811,11 +815,15 @@ export function useLiveTeacher() {
                 return;
             }
             if (resuming) {
-                const s = await api.liveControl(id, 'resume', { after: newestPause() ?? `${pageMark.current}.0` });
+                const s = await api.liveControl(id, 'resume', { after: newestPause() ?? `${pageMark.current}.0`, seen: lastState.current?.seq });
                 if (cancelled()) throw stopped;
                 // An answer older than an event already taken (the server paused it since): the
                 // event has set the page, and the answer moves nothing.
                 if (!takeState(s)) return;
+                // Still paused (the window was closed on the way, or a newer Pause holds it): nothing
+                // flows, and a session without a window waits for another to be picked.
+                if (s.state === 'paused') { show('paused'); return; }
+                if (s.state !== 'live') return;
             }
             flowing.current = true;
             show('live');
@@ -880,7 +888,7 @@ export function useLiveTeacher() {
         micGen.current++;
         m?.micNode.port.postMessage({ gen: micGen.current });
         try {
-            const s = await api.liveControl(id, 'resume', { after: newestPause() ?? `${pageMark.current}.0` });
+            const s = await api.liveControl(id, 'resume', { after: newestPause() ?? `${pageMark.current}.0`, seen: lastState.current?.seq });
             // Applied only if nothing changed meanwhile: sharing stopped, Pause pressed again or the
             // session ended each leave the page as they put it.
             if (idRef.current !== id || media.current !== m || held.current) return;
@@ -931,11 +939,13 @@ export function useLiveTeacher() {
             media.current?.micNode.port.postMessage({ gen: micGen.current });
         }
         const press = ++mutePresses.current;
+        muteUnheard.current = false;
         muteWanted.current = on;
         mutedRef.current = on;
         setMuted(on);
         try {
-            const s = await api.liveMute(id, on);
+            // Marked as Pause is, so an earlier press that reaches the server after this one is refused there.
+            const s = await api.liveMute(id, on, `${pageMark.current}.${press}`);
             // The answer to an earlier press says nothing of a later one still on its way (Unmute,
             // then Mute): only the latest press's answer is taken.
             if (press !== mutePresses.current) return;
@@ -960,7 +970,8 @@ export function useLiveTeacher() {
             muteAnswered.current = press;
             // A mute the server did not hear stays on here (`muteWanted` still holds it): the page sends
             // nothing while it does. An unmute it did not hear is undone, as the server still drops the microphone.
-            if (!on) {
+            if (on) muteUnheard.current = true;
+            else {
                 muteWanted.current = null;
                 const off = !!sessionRef.current?.muted;
                 mutedRef.current = off;
