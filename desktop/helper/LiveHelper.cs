@@ -1787,6 +1787,8 @@ namespace Terramentor.LiveHelper {
                     if (a.Ring ? (named || Overlap(r, want) >= 0.25) : (named || (control && r.Contains(centre)))) return Make(at, r);
                 }
                 try { at = walker.GetParent(at); } catch (Exception) { at = null; }
+                // A provider's logical parent may sit under another window of the program: not this one's.
+                if (at != null && !InWatched(at, a)) at = null;
             }
             // 2. The control by the name the teacher gave, nearest the mark, in the window or its pop-ups.
             var roots = new List<IntPtr> { a.Target };

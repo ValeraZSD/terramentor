@@ -1285,7 +1285,8 @@ desktop app, or on an older Windows, the page shares a window through the browse
   from this computer, and under the desktop launcher only one that carries the owner proof; a
   request relayed by a proxy is refused before the helper hears of it. Another device that may
   use the server learns only that a window session runs: its id, its state (connecting, live,
-  paused or ended), its help level, that it is on a window, a count of its state changes, and
+  paused or ended), its help level, that it is on a window, a count that moves only when one of
+  those changes, and
   its epoch, a count that moves at every pause and at a resume asked for while it is live, so
   a pause between two looks shows. It does not learn which window, what the teacher noted, how long
   it ran, whether the microphone is off, whether a password is being typed, or anything else
@@ -1293,8 +1294,8 @@ desktop app, or on an older Windows, the page shares a window through the browse
   with it.
 - **How it runs.** Started by the server when the window list or a window session is asked for,
   hidden, with only `SystemRoot`, `windir`, `TEMP` and `TMP` from the environment (a provider key
-  in the server's variables never reaches it). It is let go two minutes after the last window
-  session: asked to quit, and killed if it has not within 2 seconds. It exits by itself when its
+  in the server's variables never reaches it). It is let go once two minutes pass with no window
+  session and no window list asked for: asked to quit, and killed if it has not within 2 seconds. It exits by itself when its
   input closes, so it never outlives the server. It makes no network connection of its own: the
   teacher's one connection is still the server's.
 - **What it reads of the screen.** Pictures of the window you picked and of that program's own
