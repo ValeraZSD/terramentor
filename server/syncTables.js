@@ -117,6 +117,8 @@ const TABLE_LIST = [
     ['vec_nodes', { class: 'index' }],
 
     ['activity_log', { class: 'device' }],
+    // The screen teacher's past sessions on this computer, with what each cost on its key.
+    ['live_sessions', { class: 'device' }],
     ['auth_devices', { class: 'device' }],
     ['auth_sessions', { class: 'device' }],
     ['staged_documents', { class: 'device' }],

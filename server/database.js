@@ -1483,6 +1483,36 @@ try {
   console.log('activity_log table already exists or error:', e.message);
 }
 
+// One row per ended screen-teacher session (server/live/history.js), listed in
+// Settings under Labs: when, how long, what it cost on the learner's key and
+// what the app counted. Numbers only, as in activity_log: nothing said or shown.
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS live_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      started_at TEXT NOT NULL,
+      ended_at TEXT NOT NULL,
+      live_ms INTEGER NOT NULL DEFAULT 0,
+      help_level TEXT,
+      model TEXT NOT NULL,
+      priced_at TEXT NOT NULL,
+      usd REAL NOT NULL DEFAULT 0,
+      replies INTEGER NOT NULL DEFAULT 0,
+      spoke INTEGER NOT NULL DEFAULT 0,
+      marks INTEGER NOT NULL DEFAULT 0,
+      looks INTEGER NOT NULL DEFAULT 0,
+      notes INTEGER NOT NULL DEFAULT 0,
+      reconnects INTEGER NOT NULL DEFAULT 0,
+      recorded INTEGER NOT NULL DEFAULT 0,
+      tokens TEXT,
+      why TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_live_sessions_started ON live_sessions(started_at DESC);
+  `);
+} catch (e) {
+  console.error('live_sessions table:', e.message);
+}
+
 // Global stable identity (UUID) beside the integer PK. Integer PKs stay the
 // internal join key, device-local; `uuid` is the portable identity for anything
 // crossing a device or import boundary, where autoincrement ids would collide.

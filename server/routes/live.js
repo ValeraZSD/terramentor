@@ -14,10 +14,19 @@
 //   POST /api/live/sessions/:id/help      { level }
 //   POST /api/live/sessions/:id/pause | resume | end
 //
-// Nothing of a session is written to disk: the transcript and the teacher's
-// notes live in memory, and the server drops them when it ends (the page keeps
-// its summary until it starts another or is left). The activity log, when on,
-// gets one line per session (minutes, counts and why it ended; no content).
+//   GET  /api/live/history                past sessions, newest first (numbers only)
+//   GET  /api/live/history/:id/record     a kept record: { version, entries }
+//   GET  /api/live/history/:id/pictures/:n   one of its pictures (JPEG)
+//   DELETE /api/live/history/:id/record   deletes the record; the row stays
+//
+// An ended session leaves one row of numbers in `live_sessions`
+// (server/live/history.js: when, minutes, cost at list prices, counts), and
+// the activity log, when on, one line. What was said and shown is written to
+// disk only when the learner turned on "Keep a record of each session"
+// (`labs_screen_teacher_record`, read at the start; server/live/record.js);
+// otherwise the transcript and the teacher's notes live in memory and the
+// server drops them when it ends (the page keeps its summary until it starts
+// another or is left).
 
 import express from 'express';
 import { routeTable } from './routeTable.js';
@@ -29,6 +38,9 @@ import { logActivity } from '../activityLog.js';
 import { MAX_FRAME_EDGE, cropFrame, jpegSize } from '../live/crop.js';
 import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { createLiveSession } from '../live/session.js';
+import { forgetRecord, hasRecord, listLiveSessions, recordLiveSession } from '../live/history.js';
+import { createRecorder, readPicture, readRecord } from '../live/record.js';
+import { LIVE_PRICE } from '../live/price.js';
 import { DEFAULT_HELP_LEVEL, HELP_LEVELS, isHelpLevel } from '../live/instructions.js';
 
 const app = routeTable('live');
@@ -56,6 +68,7 @@ let current = null;
 let ticker = null;
 
 const labsOn = () => getSetting('labs_screen_teacher', 'off') === 'on';
+const recordOn = () => getSetting('labs_screen_teacher_record', 'off') === 'on';
 const geminiKey = () => savedKeyOf('gemini', GEMINI_KEY_ORIGIN);
 
 /** The session's checks; the Labs switch turned off ends it. */
@@ -73,11 +86,41 @@ app.get('/api/live', (_req, res) => {
     const ready = Boolean(geminiKey());
     res.json({
         labs: labsOn() ? 'on' : 'off',
+        record: recordOn() ? 'on' : 'off',
         engine: { kind: 'gemini', ready },
         helpLevels: HELP_LEVELS,
         defaultHelpLevel: DEFAULT_HELP_LEVEL,
         session: current ? current.state() : null,
     });
+});
+
+app.get('/api/live/history', (_req, res) => {
+    res.json({ pricedAt: LIVE_PRICE.pricedAt, sessions: listLiveSessions().map(s => ({ ...s, recorded: !!s.recorded })) });
+});
+
+/** The past session named in the path, when a record of it is kept. */
+const withRecord = (/** @type {any} */ req, /** @type {any} */ res, /** @type {any} */ next) => {
+    const id = count(req.params.id);
+    if (!id || !hasRecord(id)) return res.status(404).json(apiError('no record of that session'));
+    req.recordId = id;
+    next();
+};
+
+app.get('/api/live/history/:id/record', withRecord, (req, res) => {
+    const record = readRecord(/** @type {any} */ (req).recordId);
+    if (!record) return res.status(404).json(apiError('no record of that session'));
+    res.json(record);
+});
+
+app.get('/api/live/history/:id/pictures/:n', withRecord, (req, res) => {
+    const jpeg = readPicture(/** @type {any} */ (req).recordId, count(req.params.n));
+    if (!jpeg) return res.status(404).json(apiError('no such picture'));
+    res.set('Cache-Control', 'private, max-age=3600').type('image/jpeg').send(jpeg);
+});
+
+app.delete('/api/live/history/:id/record', withRecord, (req, res) => {
+    forgetRecord(/** @type {any} */ (req).recordId);
+    res.json({ deleted: true });
 });
 
 app.post('/api/live/sessions', async (req, res) => {
@@ -89,16 +132,28 @@ app.post('/api/live/sessions', async (req, res) => {
     if (current) return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.'));
 
     const startedAt = Date.now();
+    // Read once, at the start: the switch decides for the whole session.
+    const recorder = recordOn() ? createRecorder() : null;
     const session = createLiveSession({
         startEngine: engineFor(key),
         helpLevel: level,
         crop: cropFrame,
+        onRecord: recorder ? (e) => recorder.add(e) : undefined,
         onEnd: (summary) => {
             if (current === session) current = null;
             if (!current && ticker) { clearInterval(ticker); ticker = null; }
+            const endedAt = Date.now();
+            const keep = recorder && !recorder.empty ? recorder : null;
+            try {
+                const rowId = recordLiveSession({ startedAt, endedAt, summary, recorded: !!keep });
+                if (keep) {
+                    try { keep.save(rowId); } catch (err) { forgetRecord(rowId); throw err; }
+                }
+            } catch (err) { console.error('[live] the session was not recorded:', /** @type {Error} */ (err)?.message); }
+            const c = /** @type {any} */ (summary.counts) || {};
             logActivity({
-                area: 'live', event: 'session.end', ms: Date.now() - startedAt,
-                detail: `live ${Math.round(Number(summary.liveMs) / 60000)} min, ${summary.help?.marks ?? 0} marks, ${summary.help?.turns ?? 0} turns, ended: ${summary.why}`,
+                area: 'live', event: 'session.end', ms: endedAt - startedAt,
+                detail: `live ${(Number(summary.liveMs) / 60000).toFixed(1)} min, level ${summary.helpLevel}, learner spoke ${c.spoke ?? 0}, ${summary.help?.turns ?? 0} replies, ${summary.help?.marks ?? 0} marks, ${c.looks ?? 0} close-ups, ${c.noted ?? 0} noted, ${c.reconnects ?? 0} reconnects, USD ${Number(summary.usd || 0).toFixed(3)}, ended: ${summary.why}`,
             });
         },
     });

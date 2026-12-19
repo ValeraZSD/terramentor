@@ -850,6 +850,63 @@ for (const [what, act] of [
 }
 
 // ---------------------------------------------------------------------------
+section('6b. the session: what it costs, and what it counts');
+{
+    const { LIVE_PRICE, emptyUsage, addUsage } = await import('../server/live/price.js');
+    // One turn's counts as Gemini 4 Live sent them on 15 Dec 2026 (Z:/tmp/live-measure): the prompt's
+    // details leave 505 of its 2,284 tokens unnamed, and thinking is counted apart.
+    const turn = {
+        promptTokenCount: 2284, responseTokenCount: 122, totalTokenCount: 2738, thoughtsTokenCount: 332,
+        promptTokensDetails: [{ modality: 'TEXT', tokenCount: 1252 }, { modality: 'IMAGE', tokenCount: 527 }],
+        responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 122 }],
+    };
+    const u = emptyUsage();
+    const usd = addUsage(u, turn);
+    // 1252 + 505 text at 0.75, 527 picture at 1, 122 voice at 12, 332 thinking at 4.5, per million.
+    const want = (1757 * 0.75 + 527 * 1 + 122 * 12 + 332 * 4.5) / 1e6;
+    ok('one turn is priced by kind at Google\'s list prices, the unnamed rest of the prompt as text', Math.abs(usd - want) < 1e-12 && Math.abs(u.usd - want) < 1e-12, `${usd} vs ${want}`);
+    ok('the tokens are kept by kind', u.in.TEXT === 1757 && u.in.IMAGE === 527 && u.out.AUDIO === 122 && u.thoughts === 332, JSON.stringify(u));
+    addUsage(u, { promptTokenCount: 1000, responseTokenCount: 10, promptTokensDetails: [{ modality: 'NEWKIND', tokenCount: 1000 }], responseTokensDetails: [{ modality: 'NEWKIND', tokenCount: 10 }] });
+    ok('a kind the table does not know is priced at the dearest of its side', Math.abs(u.usd - want - (1000 * LIVE_PRICE.in.AUDIO + 10 * LIVE_PRICE.out.AUDIO) / 1e6) < 1e-12, u.usd);
+    const before = u.usd;
+    addUsage(u, { promptTokenCount: 'lots', responseTokensDetails: 'none' });
+    addUsage(u, null);
+    ok('counts that are not numbers add nothing', u.usd === before);
+
+    let clock = 0;
+    const f = fakeEngine();
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
+    await s.start();
+    const page = [];
+    s.attach((e) => page.push(e));
+    ok('a session starts at no cost', s.state().usd === 0);
+    f.emit({ type: 'heard', text: 'how do I' });
+    f.emit({ type: 'heard', text: ' cut this clip?' });
+    f.emit({ type: 'audio', data: 'AA' });
+    f.emit({ type: 'turn' });
+    f.emit({ type: 'usage', usage: turn });
+    ok('each turn\'s counts are added to the session\'s cost', Math.abs(s.state().usd - want) < 1e-12, s.state().usd);
+    ok('the page is told the new cost as it comes', page.filter(e => e.type === 'state').at(-1)?.usd === s.state().usd);
+    f.emit({ type: 'heard', text: 'and now?' });
+    f.emit({ type: 'audio', data: 'AA' });
+    f.emit({ type: 'turn' });
+    f.emit({ type: 'usage', usage: turn });
+    ok('the cost is the sum of every turn', Math.abs(s.state().usd - 2 * want) < 1e-12);
+    f.emit({ type: 'tool', id: 'n1', name: 'note', args: { text: 'Mixed up cut and trim' } });
+    s.frame(Buffer.from('f1'));
+    f.emit({ type: 'tool', id: 'l1', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 500, right: 500 } } });
+    await settle();
+    f.emit({ type: 'link', up: false });
+    f.emit({ type: 'link', up: true });
+    clock = 60_000;
+    s.end('learner');
+    const ended = page.find(e => e.type === 'ended')?.summary;
+    ok('the summary says what it cost', Math.abs(ended?.usd - 2 * want) < 1e-12, JSON.stringify(ended));
+    ok('the summary counts the learner\'s turns, close-ups, notes and reconnects', ended?.counts?.spoke === 2 && ended.counts.looks === 1 && ended.counts.noted === 1 && ended.counts.reconnects === 1, JSON.stringify(ended?.counts));
+    ok('the summary keeps the tokens by kind', ended?.usage?.in?.IMAGE === 2 * 527 && ended.usage.out.AUDIO === 244, JSON.stringify(ended?.usage));
+    ok('the summary names the help level it ended on', ended?.helpLevel === 'stuck');
+}
+
 section('7. the routes');
 const { setLiveEngineForTest } = await import('../server/routes/live.js');
 const { addConnection, savedKeyOf } = await import('../server/aiConnections.js');
@@ -965,8 +1022,68 @@ try {
     ok('the help level changes', r.status === 200 && routeEngine.reconfigs.at(-1)?.proactiveVideo === false);
     r = await call('POST', `/api/live/sessions/nope/audio`, Buffer.alloc(10), 'application/octet-stream');
     ok('another session id is not found', r.status === 404);
+    routeEngine.emit({ type: 'heard', text: 'my secret words' });
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'usage', usage: { promptTokenCount: 4000, responseTokenCount: 100, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 4000 }], responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 100 }] } });
+    r = await call('GET', '/api/live/history');
+    ok('no past session is listed while none has ended', r.status === 200 && Array.isArray(r.json?.sessions) && r.json.sessions.length === 0, r.text);
     r = await call('POST', `/api/live/sessions/${id}/end`, {});
     ok('the session ends', r.status === 200 && routeEngine.closed === 1);
+    ok('the end answer says what it cost', Math.abs(r.json?.usd - (4000 * 3 + 100 * 12) / 1e6) < 1e-12, r.text);
+    r = await call('GET', '/api/live/history');
+    const past = r.json?.sessions?.[0];
+    ok('an ended session is listed with its time, cost and counts', r.status === 200 && r.json.sessions.length === 1
+        && /^\d{4}-\d\d-\d\dT/.test(past?.startedAt) && /^\d{4}-\d\d-\d\dT/.test(past?.endedAt) && past.startedAt <= past.endedAt
+        && Math.abs(past.usd - 0.0132) < 1e-9 && past.replies === 1 && past.marks === 1 && past.spoke === 1 && past.helpLevel === 'ask' && past.why === 'learner', r.text);
+    ok('the list says which prices it used', /^\d{4}-\d\d-\d\d$/.test(r.json?.pricedAt || ''), r.text);
+    ok('nothing said or shown is kept with it', !r.text.includes('my secret words') && !r.text.includes('Export'), r.text);
+    const { recordsDir } = await import('../server/live/record.js');
+    const { existsSync, readdirSync } = await import('node:fs');
+    ok('with the record switch off, no record is written', past?.recorded === false && (!existsSync(recordsDir()) || readdirSync(recordsDir()).length === 0));
+    r = await call('GET', `/api/live/history/${past?.id}/record`);
+    ok('and none can be opened', r.status === 404, r.status);
+
+    // The record switch on: what was said, the marks and the picture at each reply are kept.
+    r = await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'on' });
+    ok('the record switch is a setting the page may write', r.status === 200, r.text);
+    ok('the status says a record is kept', (await call('GET', '/api/live')).json?.record === 'on');
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    const rid = r.json?.id;
+    const rctrl = new AbortController();
+    streams.push(rctrl);
+    await fetch(`${base}/api/live/sessions/${rid}/events`, { signal: rctrl.signal });
+    await call('POST', `/api/live/sessions/${rid}/frame?e=0&n=1`, jpegHeader(320, 200), 'image/jpeg');
+    routeEngine.emit({ type: 'heard', text: 'Where is ' });
+    routeEngine.emit({ type: 'heard', text: 'the export button?' });
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'said', text: 'Look at ' });
+    routeEngine.emit({ type: 'said', text: 'the top right.' });
+    routeEngine.emit({ type: 'tool', id: 'r1', name: 'ring', args: { box: { top: 10, left: 800, bottom: 60, right: 990 }, why: 'Export' } });
+    routeEngine.emit({ type: 'turn' });
+    await settle();
+    await call('POST', `/api/live/sessions/${rid}/end`, {});
+    rctrl.abort();
+    r = await call('GET', '/api/live/history');
+    const kept = r.json?.sessions?.[0];
+    ok('a session with the switch on is listed as recorded', kept?.recorded === true && r.json.sessions.length === 2, r.text);
+    r = await call('GET', `/api/live/history/${kept?.id}/record`);
+    const entries = r.json?.entries || [];
+    ok('the record joins the words into lines, each with its speaker and time', entries.some(e => e.kind === 'you' && e.text === 'Where is the export button?' && typeof e.t === 'number')
+        && entries.some(e => e.kind === 'teacher' && e.text === 'Look at the top right.'), r.text);
+    ok('it keeps the marks', entries.some(e => e.kind === 'mark' && e.mark?.why === 'Export' && e.mark.box.left === 800), r.text);
+    const pic = entries.find(e => e.kind === 'picture');
+    ok('it keeps the picture the teacher had as its reply began, before the reply', pic?.n === 1 && entries.indexOf(pic) < entries.findIndex(e => e.kind === 'teacher'), r.text);
+    r = await fetch(`${base}/api/live/history/${kept?.id}/pictures/1`);
+    const picBytes = Buffer.from(await r.arrayBuffer());
+    ok('the picture opens as the JPEG that was sent', r.status === 200 && /image\/jpeg/.test(r.headers.get('content-type') || '') && picBytes.equals(jpegHeader(320, 200)));
+    ok('a picture that is not there is not found', (await call('GET', `/api/live/history/${kept?.id}/pictures/2`)).status === 404);
+    ok('a path that is not a session number is not found', (await call('GET', '/api/live/history/..%2F..%2Fsecrets/record')).status === 404);
+    r = await call('DELETE', `/api/live/history/${kept?.id}/record`);
+    ok('a record can be deleted', r.status === 200 && r.json?.deleted === true && !existsSync(join(recordsDir(), String(kept?.id))), r.status);
+    r = await call('GET', '/api/live/history');
+    ok('the session stays listed, no longer recorded', r.json?.sessions?.[0]?.id === kept?.id && r.json.sessions[0].recorded === false && r.json.sessions[0].usd >= 0, r.text);
+    ok('and its record is gone', (await call('GET', `/api/live/history/${kept?.id}/record`)).status === 404);
+    await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'off' });
     await stream.readFor(300);
     ok('the page hears the end', stream.text.includes('"type":"ended"'));
     r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(10), 'application/octet-stream');
