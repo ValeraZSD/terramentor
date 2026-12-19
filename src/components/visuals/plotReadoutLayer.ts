@@ -45,9 +45,11 @@ export interface ReadoutLayerOptions {
     evaluate: PlotEvaluator;
     palette: VisualPalette;
     keep?: Map<string, unknown>;
+    /** Told each time the dots change, so a hover, tap or arrow key can name them as it names the key points. */
+    onDots?: (dots: ReadoutMarks['dots']) => void;
 }
 
-export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep }: ReadoutLayerOptions): () => void {
+export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots }: ReadoutLayerOptions): () => void {
     const curves = keyCurves(data);
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
@@ -66,7 +68,9 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     over.setAttribute('class', 'vb-readouts');
     over.setAttribute('aria-hidden', 'true');
     over.setAttribute(SCREEN_ONLY_ATTR, '');
-    canvas.appendChild(over);
+    // Under the key points' own layer: the dot a hover or a tap names is
+    // drawn larger there, over this one.
+    canvas.insertBefore(over, canvas.querySelector(':scope > g.vb-keypoints'));
 
     const isLog = (s: unknown) => typeof (s as { base?: unknown }).base === 'function';
     const hatchId = `vb-readout-hatch-${++layers}`;
@@ -202,7 +206,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         },
         subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
         version: () => version,
-        draw: (next) => { marks = next; drawMarks(); },
+        draw: (next) => { marks = next; drawMarks(); onDots?.(next.dots); },
         keep,
     };
 
