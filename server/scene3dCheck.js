@@ -138,6 +138,8 @@ export function viewCount(code) {
 const LOOPS = /\bfor\s*\(|\bwhile\s*\(|\bdo\s*\{|\.\s*(?:forEach|map|flatMap|reduce)\s*\(|\bArray\s*\.\s*from\s*\(/g;
 // The words that open a block with a bracketed head, `if (…) {`, which is not a function.
 const BLOCK_WORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'with']);
+// Words a `(` can follow without it opening a call (`return (`, `typeof (`).
+const NOT_CALLEES = new Set([...BLOCK_WORDS, 'function', 'return', 'typeof', 'void', 'await', 'yield', 'in', 'of', 'case', 'delete', 'instanceof', 'new', 'else', 'do', 'throw', 'async']);
 const WORD_CHAR = /[\w$]/;
 const SPACE = /\s/;
 
@@ -159,26 +161,45 @@ function wordEndingAt(text, j) { let k = j; while (k >= 0 && WORD_CHAR.test(text
  */
 function helperCount(text) {
     let count = 0;
-    const opens = [];
-    // Whether the function whose head starts at `at` is an argument of a call.
+    // The brackets open at this point, each `(` marked when it opens a call's
+    // arguments (`onFrame(`) rather than a group (`: (() => …)`) or a head.
+    const open = [];
+    // Whether the function whose head starts at `at` is an argument of the
+    // call whose bracket encloses it: first, or after a comma.
     const handedToCall = (at) => {
+        const around = open[open.length - 1];
+        if (!around || !around.call) return false;
         let j = backOverSpace(text, at);
         const [word, start] = wordEndingAt(text, j);
         if (word === 'async') j = backOverSpace(text, start);
-        return j >= 0 && (text[j] === '(' || text[j] === ',');
+        return j === around.at || (j > around.at && text[j] === ',');
     };
     for (let i = 0; i < text.length; i++) {
         const c = text[i];
         if (QUOTE.has(c)) { i = stringEnd(text, i); continue; }
-        if (c === '(') { opens.push(i); continue; }
+        if (c === '(') {
+            const j = backOverSpace(text, i);
+            const callee = j >= 0 && (text[j] === ')' || text[j] === ']'
+                || (WORD_CHAR.test(text[j]) && !NOT_CALLEES.has(wordEndingAt(text, j)[0])));
+            open.push({ at: i, ch: c, call: callee });
+            continue;
+        }
+        if (c === '[' || c === '{') { open.push({ at: i, ch: c, call: false }); continue; }
+        // An arrow with one bare parameter: `x => …`.
+        if (c === '=' && text[i + 1] === '>') {
+            const j = backOverSpace(text, i);
+            if (j >= 0 && WORD_CHAR.test(text[j]) && !handedToCall(wordEndingAt(text, j)[1])) count++;
+            continue;
+        }
+        if (c !== ')' && c !== ']' && c !== '}') continue;
+        const top = open.pop();
+        if (!top || top.ch !== { ')': '(', ']': '[', '}': '{' }[c]) { count++; continue; }
         if (c !== ')') continue;
-        const open = opens.pop();
-        if (open === undefined) { count++; continue; }
         let next = i + 1;
         while (next < text.length && SPACE.test(text[next])) next++;
-        if (text.startsWith('=>', next)) { if (!handedToCall(open)) count++; continue; }
+        if (text.startsWith('=>', next)) { if (!handedToCall(top.at)) count++; i = next + 1; continue; }
         if (text[next] !== '{') continue;
-        const j = backOverSpace(text, open);
+        const j = backOverSpace(text, top.at);
         if (j < 0) continue;
         if (WORD_CHAR.test(text[j])) {
             const [word, start] = wordEndingAt(text, j);
@@ -187,9 +208,7 @@ function helperCount(text) {
             count++;
         } else if (QUOTE.has(text[j]) || text[j] === ']' || text[j] === '*') count++;
     }
-    // Arrows with one bare parameter: `x => …`.
-    for (const m of text.matchAll(/(?<![\w$.])[\w$]+\s*=>/g)) if (!handedToCall(m.index)) count++;
-    return count + (opens.length ? 1 : 0);
+    return count + (open.length ? 1 : 0);
 }
 
 /**

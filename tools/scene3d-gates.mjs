@@ -433,6 +433,10 @@ try {
         "const parts = { addSecond: (x = Math.max(0, 1)) => label(H2, 'Hydrogen') };",
         "const addSecond = async x => label(H2, 'Hydrogen');",
         "const parts = { *addSecond() { label(H2, 'Hydrogen'); } };",
+        // A group's bracket is not a call's: the helper inside it is stored, not handed over.
+        "const parts = {\n    addSecond: (() => {\n        label(H2, 'Hydrogen');\n    })\n};",
+        "const addSecond = (x => label(H2, 'Hydrogen'));",
+        "const parts = [0, (function () { label(H2, 'Hydrogen'); })];",
     ];
     for (const helperCode of tucked) {
         const c = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, helperCode));
