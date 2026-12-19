@@ -868,6 +868,11 @@ section('6b. the session: what it costs, and what it counts');
     ok('the tokens are kept by kind', u.in.TEXT === 1757 && u.in.IMAGE === 527 && u.out.AUDIO === 122 && u.thoughts === 332, JSON.stringify(u));
     addUsage(u, { promptTokenCount: 1000, responseTokenCount: 10, promptTokensDetails: [{ modality: 'NEWKIND', tokenCount: 1000 }], responseTokensDetails: [{ modality: 'NEWKIND', tokenCount: 10 }] });
     ok('a kind the table does not know is priced at the dearest of its side', Math.abs(u.usd - want - (1000 * LIVE_PRICE.in.AUDIO + 10 * LIVE_PRICE.out.AUDIO) / 1e6) < 1e-12, u.usd);
+    {
+        const v = emptyUsage();
+        addUsage(v, { promptTokenCount: 100, promptTokensDetails: [{ modality: 'constructor', tokenCount: 100 }] });
+        ok('a kind named like an object\'s own property is priced as an unknown kind, not as NaN', Math.abs(v.usd - 100 * LIVE_PRICE.in.AUDIO / 1e6) < 1e-12 && v.in.UNKNOWN === 100, JSON.stringify(v));
+    }
     const before = u.usd;
     addUsage(u, { promptTokenCount: 'lots', responseTokensDetails: 'none' });
     addUsage(u, null);
@@ -1047,6 +1052,11 @@ try {
     r = await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'on' });
     ok('the record switch is a setting the page may write', r.status === 200, r.text);
     ok('the status says a record is kept', (await call('GET', '/api/live')).json?.record === 'on');
+    // A folder left by an earlier library under the id this session will get.
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    const staleDir = join(recordsDir(), String(Number(past?.id) + 1));
+    mkdirSync(staleDir, { recursive: true });
+    writeFileSync(join(staleDir, '9.jpg'), 'old');
     r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     const rid = r.json?.id;
     const rctrl = new AbortController();
@@ -1059,6 +1069,10 @@ try {
     routeEngine.emit({ type: 'said', text: 'Look at ' });
     routeEngine.emit({ type: 'said', text: 'the top right.' });
     routeEngine.emit({ type: 'tool', id: 'r1', name: 'ring', args: { box: { top: 10, left: 800, bottom: 60, right: 990 }, why: 'Export' } });
+    routeEngine.emit({ type: 'turn' });
+    // A second reply on a window that has not changed.
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'said', text: 'Press it.' });
     routeEngine.emit({ type: 'turn' });
     await settle();
     await call('POST', `/api/live/sessions/${rid}/end`, {});
@@ -1076,14 +1090,30 @@ try {
     r = await fetch(`${base}/api/live/history/${kept?.id}/pictures/1`);
     const picBytes = Buffer.from(await r.arrayBuffer());
     ok('the picture opens as the JPEG that was sent', r.status === 200 && /image\/jpeg/.test(r.headers.get('content-type') || '') && picBytes.equals(jpegHeader(320, 200)));
+    const pics = entries.filter(e => e.kind === 'picture');
+    ok('a reply on an unchanged window points at the picture already kept', pics.length === 2 && pics.every(e => e.n === 1), JSON.stringify(pics));
     ok('a picture that is not there is not found', (await call('GET', `/api/live/history/${kept?.id}/pictures/2`)).status === 404);
+    ok('a record replaces what an earlier library left in its folder', kept?.id === Number(past?.id) + 1 && !existsSync(join(staleDir, '9.jpg')), kept?.id);
+    r = await fetch(`${base}/api/live/history/${kept?.id}/pictures/1`);
+    ok('a picture is not cached, so a deleted record stops showing', /no-store/.test(r.headers.get('cache-control') || ''), r.headers.get('cache-control'));
     ok('a path that is not a session number is not found', (await call('GET', '/api/live/history/..%2F..%2Fsecrets/record')).status === 404);
     r = await call('DELETE', `/api/live/history/${kept?.id}/record`);
     ok('a record can be deleted', r.status === 200 && r.json?.deleted === true && !existsSync(join(recordsDir(), String(kept?.id))), r.status);
     r = await call('GET', '/api/live/history');
     ok('the session stays listed, no longer recorded', r.json?.sessions?.[0]?.id === kept?.id && r.json.sessions[0].recorded === false && r.json.sessions[0].usd >= 0, r.text);
     ok('and its record is gone', (await call('GET', `/api/live/history/${kept?.id}/record`)).status === 404);
+
+    // The switch turned off during a session: no record is written at its end.
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    const offId = r.json?.id;
+    routeEngine.emit({ type: 'heard', text: 'Keep this?' });
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'said', text: 'No.' });
     await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'off' });
+    await call('POST', `/api/live/sessions/${offId}/end`, {});
+    r = await call('GET', '/api/live/history');
+    ok('the record switch turned off during a session keeps no record of it', r.json?.sessions?.[0]?.recorded === false && r.json.sessions.length === 3
+        && !existsSync(join(recordsDir(), String(r.json.sessions[0].id))), r.text);
     await stream.readFor(300);
     ok('the page hears the end', stream.text.includes('"type":"ended"'));
     r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(10), 'application/octet-stream');
@@ -1140,10 +1170,19 @@ try {
     setLiveEngineForTest((key) => (onEvent) => geminiEngine({ key, onEvent, open: (url, init) => new FakeSocket(url, init), retryDelaysMs: [] }));
     const socketOpened = async () => { for (let i = 0; i < 400 && !FakeSocket.all.length; i++) await new Promise(res => setTimeout(res, 5)); return FakeSocket.all[0]; };
     FakeSocket.all = [];
+    const listedBefore = (await call('GET', '/api/live/history')).json?.sessions?.length;
     let pending = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     (await socketOpened()).drop(1007, `API key not valid: ${KEY}`);
     r = await pending;
     ok('a key refused at the start is said as such, without the key', r.status === 502 && r.json?.reason === 'key' && !r.text.includes(KEY), r.text);
+    ok('a session that never went live is not listed as a past session', (await call('GET', '/api/live/history')).json?.sessions?.length === listedBefore, listedBefore);
+    {
+        // Every session the library keeps can be reached from the list, so every record can be opened and deleted.
+        const { recordLiveSession } = await import('../server/live/history.js');
+        const at = new Date('2026-12-01T10:00:00Z').getTime();
+        for (let i = 0; i < 60; i++) recordLiveSession({ startedAt: at + i * 60_000, endedAt: at + i * 60_000 + 30_000, summary: { liveMs: 30_000, help: { turns: 1, marks: 0 } } });
+        ok('the list holds every kept session, not only the newest fifty', (await call('GET', '/api/live/history')).json?.sessions?.length === listedBefore + 60);
+    }
     FakeSocket.all = [];
     pending = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     (await socketOpened()).say({ setupComplete: {} });

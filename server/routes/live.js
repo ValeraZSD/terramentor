@@ -115,7 +115,8 @@ app.get('/api/live/history/:id/record', withRecord, (req, res) => {
 app.get('/api/live/history/:id/pictures/:n', withRecord, (req, res) => {
     const jpeg = readPicture(/** @type {any} */ (req).recordId, count(req.params.n));
     if (!jpeg) return res.status(404).json(apiError('no such picture'));
-    res.set('Cache-Control', 'private, max-age=3600').type('image/jpeg').send(jpeg);
+    // Never cached: a deleted record, or a later session under the same number, must not show an old picture.
+    res.set('Cache-Control', 'no-store').type('image/jpeg').send(jpeg);
 });
 
 app.delete('/api/live/history/:id/record', withRecord, (req, res) => {
@@ -132,7 +133,7 @@ app.post('/api/live/sessions', async (req, res) => {
     if (current) return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.'));
 
     const startedAt = Date.now();
-    // Read once, at the start: the switch decides for the whole session.
+    // On at the start to record at all; read again at the end, so turning it off stops the record.
     const recorder = recordOn() ? createRecorder() : null;
     const session = createLiveSession({
         startEngine: engineFor(key),
@@ -143,11 +144,16 @@ app.post('/api/live/sessions', async (req, res) => {
             if (current === session) current = null;
             if (!current && ticker) { clearInterval(ticker); ticker = null; }
             const endedAt = Date.now();
-            const keep = recorder && !recorder.empty ? recorder : null;
+            // A session that never went live (a refused key, a failed connect) is no past session.
+            const ran = Number(summary.liveMs) > 0 || Number(summary.usd) > 0 || Number(summary.help?.turns) > 0;
+            // The switch turned off during the session keeps no record of it either.
+            const keep = ran && recorder && !recorder.empty && recordOn() ? recorder : null;
             try {
-                const rowId = recordLiveSession({ startedAt, endedAt, summary, recorded: !!keep });
-                if (keep) {
-                    try { keep.save(rowId); } catch (err) { forgetRecord(rowId); throw err; }
+                if (ran) {
+                    const rowId = recordLiveSession({ startedAt, endedAt, summary, recorded: !!keep });
+                    if (keep) {
+                        try { keep.save(rowId); } catch (err) { forgetRecord(rowId); throw err; }
+                    }
                 }
             } catch (err) { console.error('[live] the session was not recorded:', /** @type {Error} */ (err)?.message); }
             const c = /** @type {any} */ (summary.counts) || {};

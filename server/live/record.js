@@ -23,6 +23,8 @@ import { makePrivateDir } from '../privateFiles.js';
 /** A session of ten hours at one reply every ten seconds stays under these. */
 const MAX_ENTRIES = 20_000;
 const MAX_PICTURES = 4_000;
+/** The pictures wait in memory until the end; past this many bytes a reply keeps no new one. */
+const MAX_PICTURE_BYTES = 256 * 1024 * 1024;
 
 export const recordsDir = () => join(dataPaths().dataDir, 'live-records');
 
@@ -39,6 +41,7 @@ export function createRecorder() {
     const entries = [];
     /** @type {Buffer[]} */
     const pictures = [];
+    let bytes = 0;
     return {
         /**
          * One thing that happened. A piece of words carries on the line before it when that line
@@ -46,16 +49,24 @@ export function createRecorder() {
          * @param {RecordEntry & { jpeg?: Buffer }} e
          */
         add(e) {
-            if (e.kind === 'turn') { entries.push({ t: e.t, kind: 'turn' }); return; }
             const last = entries.at(-1);
             if ((e.kind === 'you' || e.kind === 'teacher') && last?.kind === e.kind) {
                 last.text = String(last.text) + String(e.text ?? '');
                 return;
             }
             if (entries.length >= MAX_ENTRIES) return;
+            if (e.kind === 'turn') { entries.push({ t: e.t, kind: 'turn' }); return; }
             if (e.kind === 'picture') {
-                if (!e.jpeg || pictures.length >= MAX_PICTURES) return;
+                if (!e.jpeg) return;
+                // The window did not change since the last reply: point at the picture already kept.
+                const prev = pictures.at(-1);
+                if (prev && (prev === e.jpeg || prev.equals(e.jpeg))) {
+                    entries.push({ t: e.t, kind: 'picture', n: pictures.length });
+                    return;
+                }
+                if (pictures.length >= MAX_PICTURES || bytes + e.jpeg.length > MAX_PICTURE_BYTES) return;
                 pictures.push(e.jpeg);
+                bytes += e.jpeg.length;
                 entries.push({ t: e.t, kind: 'picture', n: pictures.length });
                 return;
             }
@@ -67,6 +78,8 @@ export function createRecorder() {
         save(id) {
             const dir = folderOf(id);
             if (!dir) throw new Error('a record needs the id of its session');
+            // A folder an earlier library left under this number goes first, so no old picture stays in it.
+            fs.rmSync(dir, { recursive: true, force: true });
             makePrivateDir(dir);
             pictures.forEach((jpeg, i) => fs.writeFileSync(join(dir, `${i + 1}.jpg`), jpeg));
             const kept = entries.filter(e => e.kind !== 'turn').map(e => (typeof e.text === 'string' ? { ...e, text: e.text.trim() } : e));

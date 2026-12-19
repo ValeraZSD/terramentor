@@ -73,7 +73,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
             maxWidth="max-w-2xl"
             footer={(
                 <>
-                    <Button variant="neutral" busy={deleting} disabled={!entries} onClick={() => void remove()}>{t("Delete this record")}</Button>
+                    <Button variant="neutral" busy={deleting} disabled={!entries && !failed} onClick={() => void remove()}>{t("Delete this record")}</Button>
                     <Button variant="primary" onClick={onClose}>{t("Close")}</Button>
                 </>
             )}

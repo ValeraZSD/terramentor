@@ -22,7 +22,7 @@ export const LIVE_PRICE = Object.freeze({
     thoughts: 4.5,
 });
 
-/** A kind the table does not know is priced at the dearest of its side, so the figure never reads low. */
+/** A kind the table does not know is priced at the dearest of its side, so a new kind never reads low. */
 const DEAREST_IN = Math.max(...Object.values(LIVE_PRICE.in));
 const DEAREST_OUT = Math.max(...Object.values(LIVE_PRICE.out));
 
@@ -48,8 +48,10 @@ export function addUsage(totals, usage) {
     const add = (/** @type {'in' | 'out'} */ side, /** @type {string} */ kind, /** @type {number} */ n) => {
         if (!n) return;
         const table = /** @type {Record<string, number>} */ (LIVE_PRICE[side]);
-        totals[side][kind] = (totals[side][kind] || 0) + n;
-        usd += n * (table[kind] ?? (side === 'in' ? DEAREST_IN : DEAREST_OUT)) / 1e6;
+        // Google names kinds in capitals; anything else (an inherited name like `constructor`) is an unknown kind.
+        const k = /^[A-Z_]{1,32}$/.test(kind) ? kind : 'UNKNOWN';
+        totals[side][k] = (totals[side][k] || 0) + n;
+        usd += n * (Object.hasOwn(table, k) ? table[k] : side === 'in' ? DEAREST_IN : DEAREST_OUT) / 1e6;
     };
     let named = 0;
     for (const d of details(usage.promptTokensDetails)) {

@@ -245,7 +245,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             case 'usage':
                 addUsage(usage, e.usage);
                 onUsage?.(e.usage);
-                // The page's meter moves once a turn; a count that arrives after the end is still added to the summary's.
+                // The page's meter moves once a turn (one usage per turn, measured 15 Dec 2026). The summary is
+                // built at the end, so a reply cut off by the end or a pause may be missing from it.
                 if (state !== 'ended') sayState();
                 return;
             case 'closed':
