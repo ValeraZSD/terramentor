@@ -18,7 +18,7 @@
 
 import { parse } from '@babel/parser';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { childrenOf } from './tsxAst.mjs';
 
@@ -433,9 +433,14 @@ export function diffOf(root, base, head = null) {
         for (const path of untracked) {
             let text = '';
             try {
-                const buf = readFileSync(posix.join(root, path));
-                // Text only, for the content rules: a picture or an archive adds no line.
-                if (buf.length <= 2 << 20 && !buf.includes(0)) text = buf.toString('utf8');
+                // Text only, for the content rules: a picture, an archive, a large export or a
+                // pipe adds no line, and is sized before it is read so it costs no memory.
+                const file = posix.join(root, path);
+                const st = statSync(file);
+                if (st.isFile() && st.size <= 2 << 20) {
+                    const buf = readFileSync(file);
+                    if (!buf.includes(0)) text = buf.toString('utf8');
+                }
             } catch { /* unreadable: still a change */ }
             changes.set(path, { path, oldPath: null, status: 'A', added: text ? text.split('\n') : [] });
         }
