@@ -429,6 +429,10 @@ try {
         "const parts = {}; parts.addSecond = () => label(H2, 'Hydrogen');",
         "const parts = {\n    'addSecond'() {\n        label(H2, 'Hydrogen');\n    }\n};",
         "const key = 'addSecond'; const parts = { [key]() { label(H2, 'Hydrogen'); } };",
+        "const parts = {\n    'addSecond'(x = Number(0)) {\n        label(H2, 'Hydrogen');\n    }\n};",
+        "const parts = { addSecond: (x = Math.max(0, 1)) => label(H2, 'Hydrogen') };",
+        "const addSecond = async x => label(H2, 'Hydrogen');",
+        "const parts = { *addSecond() { label(H2, 'Hydrogen'); } };",
     ];
     for (const helperCode of tucked) {
         const c = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, helperCode));
@@ -437,6 +441,9 @@ try {
     // Blocks that are not helpers do not count: an if, a switch, a catch.
     const blocks = server.sceneCensus("if (a) { sphere({r: 1}); } else if (b) { box({size: 1}); } switch (k) { case 1: break; } try { cone({r: 1}); } catch (e) { }");
     check(`if, switch and catch blocks are not helpers (${blocks.repeats})`, blocks.repeats === 0);
+    // A function handed straight to onFrame is its callback, however written.
+    const callbacks = server.sceneCensus("const a = sphere({r: 1}); onFrame(function (t) { a.position.x = Math.sin(t); }); onFrame(t => { a.position.y = Math.cos(t); }); onFrame(async (t) => { a.position.z = Math.max(0, t); });");
+    check(`onFrame's callback is not a helper, written as a function, a bare arrow or an async arrow (${callbacks.repeats})`, callbacks.repeats === 0);
     const twin = client.sceneTwin(WATER);
     check(`the text twin has the title, the named parts and the caption (${JSON.stringify(twin)})`,
         twin.title === 'A water molecule' && twin.lines?.[0] === 'Oxygen, Hydrogen' && /104\.5°/.test(twin.lines?.[1] ?? ''));

@@ -133,21 +133,64 @@ export function viewCount(code) {
     return close() ? keys.size : null;
 }
 
-// What can make one shape call build many parts, or none: a loop, or a named
-// helper (`function cell(`, `const cell = (…) =>`, `parts.cell = () =>`, an
-// object's `cell: () =>` or method `cell() {`). onFrame's own callback is not
-// one. Space is allowed wherever JavaScript allows it (`.forEach (`, `Array . from(`).
-const REPEATS = new RegExp([
-    String.raw`\bfor\s*\(`, String.raw`\bwhile\s*\(`, String.raw`\bdo\s*\{`,
-    String.raw`\.\s*(?:forEach|map|flatMap|reduce)\s*\(`, String.raw`\bArray\s*\.\s*from\s*\(`,
-    String.raw`\bfunction\s*\*?\s*[\w$]+\s*\(`,
-    // A function stored under a name: declared, assigned, or an object's property.
-    String.raw`[\w$'"\]]\s*(?::|(?<![=!<>])=(?![=>]))\s*(?:async\s+)?(?:function\b|(?:\([^()]*\)|[\w$]+)\s*=>)`,
-    // A method: `name(…) {` where no keyword opens a block that way (a
-    // `function name(…) {` is counted once, above), or one with a quoted or
-    // computed name (`'name'(…) {`, `[key](…) {`).
-    String.raw`(?:(?<![\w$])(?<!\bfunction\s*\*?\s*)(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+|'[^'\n]*'|"[^"\n]*"|\])\s*\([^()]*\)\s*\{`,
-].join('|'), 'g');
+// A loop: what runs one shape call many times. Space is allowed wherever
+// JavaScript allows it (`.forEach (`, `Array . from(`).
+const LOOPS = /\bfor\s*\(|\bwhile\s*\(|\bdo\s*\{|\.\s*(?:forEach|map|flatMap|reduce)\s*\(|\bArray\s*\.\s*from\s*\(/g;
+// The words that open a block with a bracketed head, `if (…) {`, which is not a function.
+const BLOCK_WORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'with']);
+const WORD_CHAR = /[\w$]/;
+const SPACE = /\s/;
+
+/** The index of the last character before `i` that is not a space, or -1. */
+function backOverSpace(text, i) { let j = i - 1; while (j >= 0 && SPACE.test(text[j])) j--; return j; }
+/** The word that ends at `j`, and the index it starts at. */
+function wordEndingAt(text, j) { let k = j; while (k >= 0 && WORD_CHAR.test(text[k])) k--; return [text.slice(k + 1, j + 1), k + 1]; }
+
+/**
+ * How many functions the scene defines other than one handed straight to a
+ * call: `function name(…) {`, a method (`name(…) {`, `'name'(…) {`,
+ * `[key](…) {`), an arrow or function stored under a name (`const f = (…) =>`,
+ * `parts.f = x =>`, `f: function (…) {`). Any of them may build its parts many
+ * times or never. One handed straight to a call (`onFrame((t) => {`) is not
+ * counted: the loops that take one are counted in LOOPS. Brackets are matched
+ * as JavaScript matches them, past strings, so a head with calls inside it
+ * (`(x = Number(0)) {`) is read whole; brackets that do not pair up (a regular
+ * expression with one in it) count as one helper, as the parts cannot be counted.
+ */
+function helperCount(text) {
+    let count = 0;
+    const opens = [];
+    // Whether the function whose head starts at `at` is an argument of a call.
+    const handedToCall = (at) => {
+        let j = backOverSpace(text, at);
+        const [word, start] = wordEndingAt(text, j);
+        if (word === 'async') j = backOverSpace(text, start);
+        return j >= 0 && (text[j] === '(' || text[j] === ',');
+    };
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (QUOTE.has(c)) { i = stringEnd(text, i); continue; }
+        if (c === '(') { opens.push(i); continue; }
+        if (c !== ')') continue;
+        const open = opens.pop();
+        if (open === undefined) { count++; continue; }
+        let next = i + 1;
+        while (next < text.length && SPACE.test(text[next])) next++;
+        if (text.startsWith('=>', next)) { if (!handedToCall(open)) count++; continue; }
+        if (text[next] !== '{') continue;
+        const j = backOverSpace(text, open);
+        if (j < 0) continue;
+        if (WORD_CHAR.test(text[j])) {
+            const [word, start] = wordEndingAt(text, j);
+            if (BLOCK_WORDS.has(word)) continue;
+            if (word === 'function') { if (!handedToCall(start)) count++; continue; }
+            count++;
+        } else if (QUOTE.has(text[j]) || text[j] === ']' || text[j] === '*') count++;
+    }
+    // Arrows with one bare parameter: `x => …`.
+    for (const m of text.matchAll(/(?<![\w$.])[\w$]+\s*=>/g)) if (!handedToCall(m.index)) count++;
+    return count + (opens.length ? 1 : 0);
+}
 
 /**
  * Shapes and labels, so a redraw that drops parts to pass the check is not
@@ -159,7 +202,7 @@ export function sceneCensus(code) {
     return {
         shapes: (text.match(SHAPE_CALL) ?? []).length,
         labels: (text.match(/\blabel\s*\(/g) ?? []).length,
-        repeats: (text.match(REPEATS) ?? []).length,
+        repeats: (text.match(LOOPS) ?? []).length + helperCount(text),
     };
 }
 
