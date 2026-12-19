@@ -68,9 +68,9 @@ export interface KeyPointLayerOptions {
 }
 
 /** A dot the Values panel put on a curve (PlotReadoutPanel), named as its row is ("y at x = 5"). */
-export interface ValuePoint { x: number; y: number; name: string; color: string }
+export interface ValuePoint { x: number; y: number; name: string; color: string; ask: string }
 /** A key point, or a Values dot reached for as one. */
-type Spot = KeyPoint & { value?: { name: string; color: string } };
+type Spot = KeyPoint & { value?: { name: string; color: string; ask: string } };
 
 export interface KeyPointLayer {
     detach(): void;
@@ -142,6 +142,9 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     let curves: Curve[] = [];
     let windowKey = '';
     let shown: { p: Spot; X: number; Y: number }[] = [];
+    // What a hover or a tap can reach: the points drawn, and every Values dot,
+    // which the panel draws however crowded the key points around it are.
+    let hittable: typeof shown = [];
     // Every point in the window, crowded or not: what the keys step through.
     // The one stepped to is always drawn, so none is out of a keyboard's reach.
     let reachable: typeof shown = [];
@@ -237,6 +240,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         }
         reachable = inWindow;
         shown = inWindow.filter(s => kept.includes(s));
+        hittable = inWindow.filter(s => kept.includes(s) || s.p.value);
         if (active && !shown.some(s => s.p === active)) active = null;
 
         layer.replaceChildren();
@@ -391,7 +395,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         // A pinned dot stays drawn where a crowd thins the others out, so a
         // press there must reach it to let it go (`pins`). A hover names only
         // the points drawn.
-        for (const { p, X, Y } of pins ? [...shown, ...pinSpots] : shown) {
+        for (const { p, X, Y } of pins ? [...hittable, ...pinSpots] : hittable) {
             const d = Math.hypot(ctm.a * X + ctm.c * Y + ctm.e - clientX, ctm.b * X + ctm.d * Y + ctm.f - clientY);
             if (d <= bestD) { best = p; bestD = d; }
         }
@@ -554,11 +558,12 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         // The panel clears its dots as it unmounts, after this layer has
         // gone: its pins stay kept for the redraw that replaces it.
         if (detached) return;
-        values = next.map(v => ({ x: v.x, y: v.y, kinds: [], curves: [], value: { name: v.name, color: v.color } }));
+        values = next.map(v => ({ x: v.x, y: v.y, kinds: [], curves: [], value: { name: v.name, color: v.color, ask: v.ask } }));
         // A Values dot reached for or pinned stays so while its answer stands
         // (renamed if the window reads it to other decimals); one the panel
-        // no longer asks for lets go.
-        const match = (q: Spot) => values.find(v => samePoint(v, q)) ?? null;
+        // no longer asks for lets go, even where another question's dot now
+        // stands on its spot ("x at y = 3" on 2x + 1 once x moves off 1).
+        const match = (q: Spot) => values.find(v => v.value!.ask === q.value!.ask && samePoint(v, q)) ?? null;
         if (active?.value) active = match(active);
         // A pin whose answer reads the same keeps its object, and so its
         // label: the panel draws again on every pan, and nothing changed.

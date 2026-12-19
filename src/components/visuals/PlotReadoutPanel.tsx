@@ -34,8 +34,9 @@ export interface ReadoutMarks {
     /** The typed x and y, drawn as guides across the plot. */
     x: number | null;
     y: number | null;
-    /** `name`: what the dot answers, as its row says it ("y at x = 5"); a hover or tap on the graph shows it. */
-    dots: { x: number; y: number; color: string; name: string }[];
+    /** `name`: what the dot answers, as its row says it ("y at x = 5"); a hover or tap on the graph shows it.
+     *  `ask`: the question itself (curve, which box, the value typed), the same however the name is rounded. */
+    dots: { x: number; y: number; color: string; name: string; ask: string }[];
     /** `datum`: a tangent that lies on its own curve (a line) is not drawn over it. */
     tangents: { datum: Record<string, unknown>; x: number; y: number; slope: number; color: string }[];
     areas: { datum: Record<string, unknown>; a: number; b: number; color: string }[];
@@ -313,13 +314,13 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         const marks: ReadoutMarks = { x: askX ? x as number : null, y: askY ? y as number : null, dots: [], tangents: [], areas: [] };
         curves.forEach((c, i) => {
             const r = rows[i];
-            if (r.y !== null) marks.dots.push({ x: x as number, y: r.y, color: c.color, name: xDotName });
+            if (r.y !== null) marks.dots.push({ x: x as number, y: r.y, color: c.color, name: xDotName, ask: `${i}:y@x=${x}` });
             if (r.y !== null && r.slope !== null) marks.tangents.push({ datum: c.datum, x: x as number, y: r.y, slope: r.slope, color: c.color });
             // A stretch on the level is marked at its two ends, never at the
             // edge of the window it was looked for in, which only cuts it.
             const [l, h] = r.lookedIn, edge = 1e-9 * Math.abs(h - l);
             const ends = (r.hits?.stretches ?? []).flat().filter(e => Math.abs(e - l) > edge && Math.abs(e - h) > edge);
-            for (const hx of [...r.hits?.xs ?? [], ...ends]) marks.dots.push({ x: hx, y: y as number, color: c.color, name: yDotName });
+            for (const hx of [...r.hits?.xs ?? [], ...ends]) marks.dots.push({ x: hx, y: y as number, color: c.color, name: yDotName, ask: `${i}:x@y=${y}` });
             if (r.area !== null) marks.areas.push({ datum: c.datum, a: from as number, b: to as number, color: c.color });
         });
         controller.draw(marks);

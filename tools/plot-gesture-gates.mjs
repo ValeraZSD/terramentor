@@ -382,9 +382,27 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await sleep(100);
             const pinnedDot = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
             check(`...a click pins it (${JSON.stringify(pinnedDot)})`, pinnedDot.length === 1 && pinnedDot[0] === 'y at x = 1(1, 3)');
+            // y = 3 puts "x at y = 3" on the same spot; once x moves on, that
+            // dot is still there, and the pin, made for x, goes all the same.
+            await type('y', '3');
             await type('x', '2');
             const movedOn = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
-            check(`...and another x lets the pin go with the dot it named (${JSON.stringify(movedOn)})`, movedOn.length === 0);
+            check(`...and another x lets the pin go with the dot it named, though x at y = 3 stands on its spot (${JSON.stringify(movedOn)})`, movedOn.length === 0);
+            await type('y', '5');
+            // A Values dot a few pixels off a key point is drawn while the
+            // crowd thins the key points: the mouse on it names it, never the
+            // y-intercept beside it.
+            await type('x', '0.05');
+            const nearIntercept = await page.evaluate(`(() => {
+                const r = [...document.querySelectorAll('#g g.vb-readouts circle')].map(c => c.getBoundingClientRect()).map(b => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 }));
+                const atX = r.filter(p => r.some(q => q !== p && Math.abs(q.x - p.x) < 0.5));
+                return atX.sort((a, b) => a.y - b.y)[0];
+            })()`);
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nearIntercept.x, y: nearIntercept.y }); await sleep(100);
+            const hoveredNear = await page.evaluate(label);
+            check(`the mouse on the dot at x = 0.05, beside the line's y-intercept, names the dot (${JSON.stringify(hoveredNear)})`,
+                hoveredNear.length === 1 && hoveredNear[0].startsWith('y at x = 0.05'));
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await sleep(100);
             await type('x', '1');
             // The arrow keys reach them too, left to right with the key points,
             // one stop per spot: read off the live region a full round.
