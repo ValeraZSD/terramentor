@@ -386,6 +386,23 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const movedOn = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
             check(`...and another x lets the pin go with the dot it named (${JSON.stringify(movedOn)})`, movedOn.length === 0);
             await type('x', '1');
+            // The arrow keys reach them too, left to right with the key points,
+            // one stop per spot: read off the live region a full round.
+            await page.evaluate(`document.getElementById('g').focus()`);
+            const heard = [];
+            for (let i = 0; i < 24; i++) {
+                for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+                await sleep(40);
+                const said = await page.evaluate(`[...document.querySelectorAll('.sr-only[aria-live]')].map(l => l.textContent).find(t => /\\)$/.test(t)) ?? ''`);
+                if (heard.length && said === heard[0]) break;
+                heard.push(said);
+            }
+            const xsHeard = heard.map(s => Number(s.slice(s.lastIndexOf('(') + 1).split(',')[0].replace('−', '-')));
+            const spots = heard.map(s => s.slice(s.lastIndexOf('(')));
+            check(`...the arrow keys step to them, left to right, one stop per spot (${heard.join('; ')})`,
+                heard.some(s => s.startsWith('y at x = 1 ')) && heard.some(s => s.startsWith('x at y = 5 '))
+                && xsHeard.every((v, i) => i === 0 || v >= xsHeard[i - 1]) && new Set(spots).size === spots.length);
+            await page.evaluate(`document.activeElement.blur()`);
             const tick = (name) => q(`[...k.querySelectorAll('label')].find(l => l.textContent.trim() === '${name}').querySelector('input').click();`).then(() => sleep(150));
             await tick('Slope');
             check(`the slope draws a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,

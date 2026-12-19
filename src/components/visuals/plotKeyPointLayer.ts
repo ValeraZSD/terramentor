@@ -214,9 +214,18 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         const xd = xs.domain(), yd = ys.domain();
         const [x0, x1] = [Math.min(xd[0], xd[1]), Math.max(xd[0], xd[1])];
         const [y0, y1] = [Math.min(yd[0], yd[1]), Math.max(yd[0], yd[1])];
-        const inWindow = [...points, ...values].filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
+        const onScreen = (list: Spot[]) => list.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
             .map(p => ({ p, X: xs(p.x), Y: ys(p.y) }))
             .filter(s => Number.isFinite(s.X) && Number.isFinite(s.Y));
+        // A Values dot on a key point, or on another Values dot ("y at x = 1"
+        // and "x at y = 3" on 2x + 1), is that point already: one stop for
+        // the keys, under the key point's name.
+        const keyed = onScreen(points), valued: typeof keyed = [];
+        for (const s of onScreen(values)) {
+            if (![...keyed, ...valued].some(o => Math.hypot(o.X - s.X, o.Y - s.Y) < 1)) valued.push(s);
+        }
+        // Left to right, as the keys step through them.
+        const inWindow = [...keyed, ...valued].sort((a, b) => a.p.x - b.p.x || a.p.y - b.p.y);
         // Zoomed out, a crossing, a vertex and two intercepts can land within a
         // few pixels of each other. Draw the most telling one of each cluster
         // (the one reached for first, then KIND_ORDER); zooming in parts them.
@@ -551,7 +560,14 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         // no longer asks for lets go.
         const match = (q: Spot) => values.find(v => samePoint(v, q)) ?? null;
         if (active?.value) active = match(active);
-        const kept = pinned.map(q => (q.value ? match(q) : q));
+        // A pin whose answer reads the same keeps its object, and so its
+        // label: the panel draws again on every pan, and nothing changed.
+        const same = (a: Spot, b: Spot) => a.value?.name === b.value?.name && a.value?.color === b.value?.color;
+        const kept = pinned.map(q => {
+            if (!q.value) return q;
+            const v = match(q);
+            return v && same(v, q) ? q : v;
+        });
         for (const [p, l] of pinLabels) if (!kept.includes(p)) { l.box.remove(); pinLabels.delete(p); }
         pinned = kept.filter((q): q is Spot => q !== null);
         keep?.set(PINS_KEEP, pinned);
