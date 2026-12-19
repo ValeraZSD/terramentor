@@ -13,7 +13,10 @@ import type { TextTwin } from './textTwin';
 // Earth)"), so CODE_SHAPE is what tells the two apart. Mirrored on the server
 // (server/scene3dCheck.js `isSceneCode`).
 const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\s*\(/g;
-const CODE_SHAPE = /\b(const|let|var)\s+\w+\s*=|\);\s*$/m;
+// A declaration, or a line that is one call statement (`label(b, 'Ball');`,
+// or the `});` that closes one). Prose ends a line with `);` too ("a plane (the
+// cut face);") but does not open that line with the call.
+const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^\s*(?:[\w$.]+\s*\(.*|[}\])]+)\);\s*$/m;
 
 /** Drawn toolkit code (two or more of its calls, written as code), not a brief. */
 export function isSceneCode(code: string): boolean {
@@ -33,12 +36,22 @@ function stringEnd(code: string, i: number): number {
     return code.length;
 }
 
-/** The `}` that closes a `${` whose body starts at `i`: strings (backticks too) and braces inside it nest. */
+/** The last character of the comment that opens at `i` (a line comment stops before its newline), or -1 when none opens there. */
+function commentEnd(code: string, i: number): number {
+    if (code[i] !== '/') return -1;
+    if (code[i + 1] === '/') { const n = code.indexOf('\n', i); return n < 0 ? code.length - 1 : n - 1; }
+    if (code[i + 1] === '*') { const n = code.indexOf('*/', i + 2); return n < 0 ? code.length - 1 : n + 1; }
+    return -1;
+}
+
+/** The `}` that closes a `${` whose body starts at `i`: strings (backticks too) and braces inside it nest; comments in it are skipped. */
 function exprEnd(code: string, i: number): number {
     let depth = 0;
     for (let j = i; j < code.length; j++) {
         const c = code[j];
-        if (QUOTES.has(c)) j = stringEnd(code, j);
+        const comment = commentEnd(code, j);
+        if (comment >= 0) j = comment;
+        else if (QUOTES.has(c)) j = stringEnd(code, j);
         else if (c === '{') depth++;
         else if (c === '}') { if (depth === 0) return j; depth--; }
     }
@@ -49,8 +62,8 @@ function exprEnd(code: string, i: number): number {
 function withoutComments(code: string): string {
     let out = '';
     for (let i = 0; i < code.length; i++) {
-        if (code[i] === '/' && code[i + 1] === '/') { const n = code.indexOf('\n', i); out += ' '; i = (n < 0 ? code.length : n) - 1; continue; }
-        if (code[i] === '/' && code[i + 1] === '*') { const n = code.indexOf('*/', i + 2); out += ' '; i = n < 0 ? code.length : n + 1; continue; }
+        const end = commentEnd(code, i);
+        if (end >= 0) { out += ' '; i = end; continue; }
         if (QUOTES.has(code[i])) { const j = stringEnd(code, i); out += code.slice(i, j + 1); i = j; continue; }
         out += code[i];
     }
@@ -97,11 +110,40 @@ function stringsIn(arg: string): string[] {
     return out;
 }
 
+// The one-letter escapes, as character codes: \n, \t and the rest.
+const LETTER_ESCAPES: Record<string, number> = { n: 10, t: 9, r: 13, b: 8, f: 12, v: 11 };
+
+/** `len` hex digits from `from` as a number, or -1 when they are not all there. */
+function hexAt(raw: string, from: number, len: number): number {
+    const digits = raw.slice(from, from + len);
+    return len > 0 && digits.length === len && /^[0-9a-fA-F]+$/.test(digits) ? parseInt(digits, 16) : -1;
+}
+
+/**
+ * The escape whose backslash is at `i`, read as JavaScript reads it: what it
+ * stands for, and the index of its last character. A line continuation stands
+ * for nothing; an escaped quote or any other character for that character.
+ */
+function escapeAt(raw: string, i: number): [string, number] {
+    const c = raw[i + 1] ?? '';
+    if (c in LETTER_ESCAPES) return [String.fromCharCode(LETTER_ESCAPES[c]), i + 1];
+    if (c === '0' && !/[0-9]/.test(raw[i + 2] ?? '')) return [String.fromCharCode(0), i + 1];
+    if (c === 'x') { const n = hexAt(raw, i + 2, 2); if (n >= 0) return [String.fromCharCode(n), i + 3]; }
+    if (c === 'u' && raw[i + 2] === '{') {
+        const close = raw.indexOf('}', i + 3);
+        const n = close < 0 ? -1 : hexAt(raw, i + 3, close - i - 3);
+        if (n >= 0 && n <= 0x10ffff) return [String.fromCodePoint(n), close];
+    } else if (c === 'u') { const n = hexAt(raw, i + 2, 4); if (n >= 0) return [String.fromCharCode(n), i + 5]; }
+    if (c === '\r' && raw[i + 2] === '\n') return ['', i + 2];
+    if (c === '\r' || c === '\n') return ['', i + 1];
+    return [c, i + 1];
+}
+
 /** A string's words as shown: escapes read, each `${…}` (however nested) one `…`. */
 function words(raw: string): string {
     let out = '';
     for (let i = 0; i < raw.length; i++) {
-        if (raw[i] === '\\') { out += raw[i + 1] ?? ''; i++; }
+        if (raw[i] === '\\') { const [ch, end] = escapeAt(raw, i); out += ch; i = end; }
         else if (raw[i] === '$' && raw[i + 1] === '{') { out += '…'; i = exprEnd(raw, i + 2); }
         else out += raw[i];
     }

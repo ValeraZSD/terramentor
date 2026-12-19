@@ -16,7 +16,10 @@
 // Earth)"), so CODE_SHAPE is what tells the two apart. Mirrors
 // src/components/visuals/scene3dSpec.ts; tools/scene3d-gates.mjs holds them equal.
 const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\s*\(/g;
-const CODE_SHAPE = /\b(const|let|var)\s+\w+\s*=|\);\s*$/m;
+// A declaration, or a line that is one call statement (`label(b, 'Ball');`,
+// or the `});` that closes one). Prose ends a line with `);` too ("a plane (the
+// cut face);") but does not open that line with the call.
+const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^\s*(?:[\w$.]+\s*\(.*|[}\])]+)\);\s*$/m;
 const SHAPE_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane)\s*\(/g;
 const callOf = (name) => new RegExp(`\\b${name}\\s*\\(`);
 
@@ -38,12 +41,14 @@ function stringEnd(text, i) {
     return text.length;
 }
 
-/** The `}` that closes a `${` whose body starts at `i`: strings (backticks too) and braces inside it nest. */
+/** The `}` that closes a `${` whose body starts at `i`: strings (backticks too) and braces inside it nest; comments in it are skipped. */
 function exprEnd(text, i) {
     let depth = 0;
     for (let j = i; j < text.length; j++) {
         const c = text[j];
-        if (QUOTE.has(c)) j = stringEnd(text, j);
+        const comment = commentEnd(text, j);
+        if (comment >= 0) j = comment;
+        else if (QUOTE.has(c)) j = stringEnd(text, j);
         else if (c === '{') depth++;
         else if (c === '}') { if (depth === 0) return j; depth--; }
     }
@@ -128,10 +133,20 @@ export function viewCount(code) {
     return close() ? keys.size : null;
 }
 
-// What can make one shape call build many parts: a loop, or a named helper
-// (`function cell(`, `const cell = (…) =>`). onFrame's own callback is not one.
-// Space is allowed wherever JavaScript allows it (`.forEach (`, `Array . from(`).
-const REPEATS = /\bfor\s*\(|\bwhile\s*\(|\bdo\s*\{|\.\s*(forEach|map|flatMap|reduce)\s*\(|\bArray\s*\.\s*from\s*\(|\bfunction\s*\*?\s*\w+\s*\(|\b(?:const|let|var)\s+\w+\s*=\s*(?:function\b|(?:\([^()]*\)|\w+)\s*=>)/g;
+// What can make one shape call build many parts, or none: a loop, or a named
+// helper (`function cell(`, `const cell = (…) =>`, `parts.cell = () =>`, an
+// object's `cell: () =>` or method `cell() {`). onFrame's own callback is not
+// one. Space is allowed wherever JavaScript allows it (`.forEach (`, `Array . from(`).
+const REPEATS = new RegExp([
+    String.raw`\bfor\s*\(`, String.raw`\bwhile\s*\(`, String.raw`\bdo\s*\{`,
+    String.raw`\.\s*(?:forEach|map|flatMap|reduce)\s*\(`, String.raw`\bArray\s*\.\s*from\s*\(`,
+    String.raw`\bfunction\s*\*?\s*[\w$]+\s*\(`,
+    // A function stored under a name: declared, assigned, or an object's property.
+    String.raw`[\w$'"\]]\s*(?::|(?<![=!<>])=(?![=>]))\s*(?:async\s+)?(?:function\b|(?:\([^()]*\)|[\w$]+)\s*=>)`,
+    // A method: `name(…) {` where no keyword opens a block that way (a
+    // `function name(…) {` is counted once, above).
+    String.raw`(?<![\w$])(?<!\bfunction\s*\*?\s*)(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+\s*\([^()]*\)\s*\{`,
+].join('|'), 'g');
 
 /**
  * Shapes and labels, so a redraw that drops parts to pass the check is not

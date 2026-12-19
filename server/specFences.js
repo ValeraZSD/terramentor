@@ -25,11 +25,12 @@ export const DRILL_CHARS = 1500;
 export const DRILL_SIDE_CHARS = 120;
 
 const LANGS = [...VISUAL_LANGS, ...DRILL_LANGS].join('|');
-// The tag in any case, as the reader takes it (`SCENE-3D`).
+// The tag in any case and to its end, as the reader takes it (`SCENE-3D`; Markdown.tsx
+// reads `[\w-]+`, so `scene3d-example` is ordinary code).
 // A fence runs to the next line that opens with three backticks. `unclosed`
 // also takes a fence the text ends inside (a part cut mid-block).
-const CLOSED = new RegExp(`^\`\`\`(${LANGS})\\b([\\s\\S]*?)^\`\`\``, 'gim');
-const OPEN_AT_END = new RegExp(`^\`\`\`(${LANGS})\\b([\\s\\S]*?)(?:^\`\`\`|$(?![\\s\\S]))`, 'gim');
+const CLOSED = new RegExp(`^\`\`\`(${LANGS})(?![\\w-])([\\s\\S]*?)^\`\`\``, 'gim');
+const OPEN_AT_END = new RegExp(`^\`\`\`(${LANGS})(?![\\w-])([\\s\\S]*?)(?:^\`\`\`|$(?![\\s\\S]))`, 'gim');
 
 // One line, and never a fence opener: a pair is model-written text placed
 // inside a prompt that other fences may follow.

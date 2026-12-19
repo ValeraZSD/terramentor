@@ -1188,9 +1188,10 @@ export const SCENE3D_KIT_JS = String.raw`
             for (var g = 0; g < Math.min(first.length, again.length); g++) {
                 if (!finite(first[g]) || !finite(again[g])) continue;
                 var ds = first[g].s, as = again[g].s;
-                if (first[g].v !== again[g].v || first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6
+                if (first[g].v !== again[g].v || Math.abs(first[g].o - again[g].o) > 1e-3 || Math.abs(first[g].c - again[g].c) > 1e-3
+                    || first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6
                     || Math.abs(ds.x - as.x) + Math.abs(ds.y - as.y) + Math.abs(ds.z - as.z) > 1e-4) {
-                    report('the scene is somewhere else each time the same moment is drawn, or shows other parts: inside onFrame set every position, angle and visibility from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
+                    report('the scene is somewhere else each time the same moment is drawn, or shows other parts: inside onFrame set every position, angle, visibility, fade and colour from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
                     break;
                 }
             }

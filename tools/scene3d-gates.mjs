@@ -316,6 +316,8 @@ const BROKEN = {
     'a NaN height later on': [`title('Late NaN'); const s = sphere({r: 1}); label(s, 'Ball'); loop(10); onFrame((t) => { s.position.x = Math.sin(t); s.position.y = Math.sqrt(3 - t); });`, /stops being a number \(NaN\)/],
     'a turn added each frame': [`title('Spin'); const s = box({size: [2, 1, 1]}); label(s, 'Bar'); onFrame((t) => { s.rotateY(0.3); s.position.x = Math.sin(t); });`, /somewhere else each time/],
     // Visibility flipped each frame shows other parts at the same moment.
+    // So does a fade or a colour that alternates each frame: it flickers.
+    'a part faded and back each frame': [`title('Flicker'); const a = sphere({r: 1}); const b = sphere({r: 0.5, at: [2, 0, 0]}); label(a, 'A'); label(b, 'B'); views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]}); loop(5); let dim = false; onFrame((t) => { dim = !dim; fade(b, dim ? 0.3 : 0.8); });`, /somewhere else each time/],
     'a part shown and hidden each frame': [`title('Blink'); const a = sphere({r: 1}); const b = sphere({r: 0.5, at: [2, 0, 0]}); label(a, 'A'); label(b, 'B'); views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]}); loop(5); onFrame((t) => { b.visible = !b.visible; });`, /somewhere else each time/],
     'the whole model spinning by itself': [`title('Spinning crystal'); const parts = []; for (let x = -1; x <= 1; x += 2) for (let y = -1; y <= 1; y += 2) for (let z = -1; z <= 1; z += 2) parts.push(sphere({r: 0.3, at: [x, y, z], color: x * y * z > 0 ? 'green' : 'purple'})); const c = group(...parts); label(parts[0], 'Ion'); loop(8); onFrame((t) => { c.rotation.y = deg(90 * progress(t, 0, 6)); }); views({'Corner': [1, 0.8, 1], 'Above': [0, 1, 0.01]});`, /whole model turns by itself/],
     // Still guide lines beside it do not hide the spin: only shapes count.
@@ -339,6 +341,8 @@ try {
         ['two calls written as prose, no statement', 'Use sphere( and label( for the parts', false],
         ['two calls as code', 'const s = sphere({r: 1});\nlabel(s, "Ball");', true],
         ['calls with a space before the bracket', "const ball = sphere ({r: 1}); label (ball, 'Ball');", true],
+        ['a brief whose line ends in a bracket and a semicolon', 'Draw: a sphere (the solid) and a plane (the cut face);\nNotice: the circular cross-section.\nViews: front, above.', false],
+        ['calls one to a line, no declaration', "title('Ball');\nsphere ({r: 1});\nviews({\n  Front: [0, 0, 1],\n});", true],
     ];
     for (const [name, text, want] of texts) {
         const c = client.isSceneCode(text), s = server.isSceneCode(text);
@@ -417,6 +421,20 @@ try {
     // A redraw that moves a labelled part into a helper it never calls keeps its call-site counts.
     const hidden = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "function addSecond() { label(H2, 'Hydrogen'); }"));
     check(`a redraw with a helper or loop of its own is not kept (${JSON.stringify(hidden)})`, hidden.repeats === 1 && !server.keepsParts(census, hidden));
+    // ...nor one that hides it in an object: a method, a property or an assignment.
+    const tucked = [
+        "const parts = {\n    addSecond() {\n        label(H2, 'Hydrogen');\n    }\n};",
+        "const parts = { addSecond: () => { label(H2, 'Hydrogen'); } };",
+        "const parts = { 'addSecond': function () { label(H2, 'Hydrogen'); } };",
+        "const parts = {}; parts.addSecond = () => label(H2, 'Hydrogen');",
+    ];
+    for (const helperCode of tucked) {
+        const c = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, helperCode));
+        check(`a redraw that tucks a part into an object's helper is not kept (${c.repeats}): ${helperCode.replace(/\s+/g, ' ').slice(0, 44)}…`, c.repeats >= 1 && !server.keepsParts(census, c));
+    }
+    // Blocks that are not helpers do not count: an if, a switch, a catch.
+    const blocks = server.sceneCensus("if (a) { sphere({r: 1}); } else if (b) { box({size: 1}); } switch (k) { case 1: break; } try { cone({r: 1}); } catch (e) { }");
+    check(`if, switch and catch blocks are not helpers (${blocks.repeats})`, blocks.repeats === 0);
     const twin = client.sceneTwin(WATER);
     check(`the text twin has the title, the named parts and the caption (${JSON.stringify(twin)})`,
         twin.title === 'A water molecule' && twin.lines?.[0] === 'Oxygen, Hydrogen' && /104\.5°/.test(twin.lines?.[1] ?? ''));
@@ -430,7 +448,20 @@ try {
         JSON.stringify(commented.lines) === JSON.stringify(['Earth', 'Before', 'After', 'Later']));
     const spacedTwin = client.sceneTwin("title ('Ball'); const b = sphere ({r: 1}); label (b, 'Ball');");
     check(`calls with a space before the bracket are read (${JSON.stringify(spacedTwin)})`, spacedTwin.title === 'Ball' && spacedTwin.lines?.[0] === 'Ball');
-    // No clock: a reader that is not linear would take minutes on this, and the suite's time limit fails it.
+    // A comment inside a template's ${…} is skipped: its apostrophe opens no string.
+    const tplComment = client.sceneTwin("title('Crust'); const p = sphere({r: 1}); label(p, `Layer ${1 /* Earth's crust */}`); label([0, 1, 0], 'Top');");
+    check(`a comment inside \${…} opens no string (${JSON.stringify(tplComment)})`, tplComment.lines?.[0] === 'Layer …, Top');
+    const tplFrame = ORBIT.replace('onFrame((t) => {', "onFrame((t) => {\n    caption(`At ${t.toFixed(1) /* Earth's time */} s`);\n    earth.position.x += 0.1;");
+    check('a comment inside ${…} in onFrame still lets += be seen', server.sceneProblems(tplFrame).some(p => /\+= or -=/.test(p)), JSON.stringify(server.sceneProblems(tplFrame)));
+    // Escapes are read as JavaScript reads them: a unicode escape is its letter.
+    const bs = '\\';
+    const escaped = client.sceneTwin(`title('Angles'); const p = sphere({r: 1}); label(p, '${bs}u03b1 and ${bs}u{3b2}'); label([0, 1, 0], 'x${bs}x3d1'); caption('Earth${bs}'s turn, one ${bs}${'\n'}line');`);
+    check(`escapes read as JavaScript reads them (${JSON.stringify(escaped)})`,
+        escaped.lines?.[0] === `${String.fromCharCode(0x3b1)} and ${String.fromCharCode(0x3b2)}, x=1` && escaped.lines?.[1] === "Earth's turn, one line");
+    // No clock: the suite's time limit is the bound. run-gates.mjs gives a
+    // browser suite 900 s; the reader before a399405 took 15 s on 4,096 spaces
+    // and over 120 s on 16,384, so on 200,000 it would not finish inside it.
+    // This reader takes about 10 ms.
     const open = `title('Blank'); sphere({r:1}); label(${' '.repeat(200_000)});`;
     check('an unfinished label() with 200,000 spaces is read', client.sceneTwin(open).title === 'Blank');
 
@@ -440,9 +471,13 @@ try {
     const { specFencesForReading } = await mod('server/specFences.js');
     const read = specFencesForReading(upper);
     check(`an upper-case 3D fence reads back as its placeholder (${JSON.stringify(read)})`, read.includes('[visual]') && !/const x/.test(read));
+    // The reader reads the whole tag (Markdown.tsx `[\w-]+`): `scene3d-example` is code it shows.
+    const example = upper.replace('SCENE-3D', 'SCENE3D-example');
+    check('a fence tagged scene3d-example stays code read back', /const x/.test(specFencesForReading(example)));
     const fenceSrc = /^export const SPEC_FENCE_RE = \/(.*)\/([a-z]*);$/m.exec(readFileSync(join(ROOT, 'server/feedQuality.js'), 'utf8'));
     const specFence = fenceSrc && new RegExp(fenceSrc[1], fenceSrc[2]);
     check('the prose audit strips an upper-case 3D fence', !!specFence && !/const x/.test(upper.replace(specFence, '')));
+    check('...and keeps a fence tagged scene3d-example', !!specFence && /const x/.test(example.replace(specFence, '')));
 
     section('three.js as one classic script');
     const three = await buildThreeClassic();
