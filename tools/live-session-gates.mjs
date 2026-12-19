@@ -977,6 +977,32 @@ try {
     await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.6' });
     r = await call('POST', `/api/live/sessions/${id}/resume`, {});
     ok('a Resume with no mark (as the strip and the key send) resumes', r.json?.state === 'live', r.text);
+    // Pause 7, then Resume pressed after it: the Resume lands first, the Pause last.
+    await call('POST', `/api/live/sessions/${id}/resume`, { after: 'k3x9.7' });
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.7' });
+    ok('a Pause landing after the Resume pressed after it leaves the session live', r.json?.state === 'live', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.8' });
+    ok('a newer Pause of that page still pauses', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.8', r.text);
+    // The page reloads; its last Resume, held up on the way, lands after the new page's Pause.
+    const oldPageSeen = r.json?.seq;
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'n7q2.1' });
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'k3x9.8', seen: oldPageSeen });
+    ok('a Resume from a page reloaded since, landing after the new page\'s Pause, is refused', r.json?.state === 'paused' && r.json?.pausedBy === 'n7q2.1', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'n7q2.1', seen: r.json?.seq });
+    ok('the new page\'s own Resume resumes', r.json?.state === 'live', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'n7q2.2' });
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.0', seen: r.json?.seq });
+    ok('a page loaded after a pause it did not make, and that saw it, resumes it', r.json?.state === 'live', r.text);
+    // Unmute (press 1) held up on the way; Mute (press 2) lands first.
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'p5w1.2' });
+    ok('a Mute sent with its press\'s mark mutes', r.json?.muted === true, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'p5w1.1' });
+    ok('an Unmute pressed before it, landing after, is refused', r.json?.muted === true, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'p5w1.3' });
+    ok('an Unmute pressed after it unmutes', r.json?.muted === false, r.text);
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
+    ok('mutes with no mark (as the strip sends) still go through', r.json?.muted === false, r.text);
     r = await call('POST', `/api/live/sessions/${id}/pause`, { press: '<b>x</b>' });
     ok('a mark that is not letters, digits, dots or dashes is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
     r = await call('POST', `/api/live/sessions/${id}/pause`, {});

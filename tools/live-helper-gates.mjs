@@ -532,6 +532,8 @@ function fakeLink() {
                 // `listHold`: a list that waits (a helper still busy); `listFails`: one never answered;
                 // `listErrs`: one the helper answers that it failed at.
                 if (l.listHold) await l.listHold;
+                // `listGone`: the helper exits before it answers, as the real link rejects every question then.
+                if (l.listGone) { l.alive = false; throw Object.assign(new Error('the helper exited'), { kind: 'gone' }); }
                 if (l.listFails) throw Object.assign(new Error('the helper did not answer in time'), { kind: 'timeout' });
                 if (l.listErrs) throw Object.assign(new Error('the screen teacher helper failed: windows failed'), { kind: 'failed' });
                 return { t: 'windows', list: l.windows };
@@ -631,6 +633,16 @@ try {
     ok('and only the fields named for it', JSON.stringify(Object.keys(seenAway ?? {}).sort()) === JSON.stringify(toldAway),
         JSON.stringify(Object.keys(seenAway ?? {}).sort()));
     helper.events({ t: 'held', on: false });
+    // What happens in the window numbers new states here (the hold let go, each look at it); another
+    // device's number moves only with what it is told, so it cannot count them.
+    await call('GET', '/api/live');
+    await call('GET', '/api/live');
+    r = await call('GET', '/api/live', undefined, away);
+    ok('another device\'s state number does not move with what it is not told', r.json?.session?.seq === seenAway?.seq, `${seenAway?.seq} → ${r.json?.session?.seq}`);
+    await call('POST', `/api/live/sessions/${id}/help`, { level: seenHere?.helpLevel === 'coach' ? 'ask' : 'coach' });
+    r = await call('GET', '/api/live', undefined, away);
+    ok('…and moves when what it is told changes', r.json?.session?.seq > seenAway?.seq, `${seenAway?.seq} → ${r.json?.session?.seq}`);
+    await call('POST', `/api/live/sessions/${id}/help`, { level: seenHere?.helpLevel });
     const fromAway = [];
     for (const [path, body, type] of [['resume', {}], ['pause', {}], ['mute', { on: true }], ['help', { level: 'coach' }], ['audio?e=0', Buffer.alloc(320), 'application/octet-stream'], ['window', { window: '123' }]]) {
         const a = await call('POST', `/api/live/sessions/${id}/${path}`, body, { ...away, ...(type ? { type } : {}) });
@@ -864,6 +876,22 @@ try {
     helper = fakeLink();
     r = await call('GET', '/api/live/windows');
     ok('a window list asked while a helper let go still exits comes from a new one', failedAgain.status === 502 && stuckAgain.stopped > 0 && r.status === 200 && helper.asked.some(a => a.t === 'windows'), `${failedAgain.status} ${r.status} ${r.text}`);
+
+    // A start that waited for that check while the helper exited gets a new helper too: a check answered
+    // by the helper going away is not one given up on, and a watch sent to it would go nowhere.
+    const exiting = helper;
+    let exitGoes = () => { };
+    exiting.watchFails = true;
+    exiting.listHold = new Promise(go => { exitGoes = go; });
+    exiting.listGone = true;
+    const failedOnce = await call('POST', '/api/live/sessions', start);
+    const waitedOnExit = call('POST', '/api/live/sessions', start);
+    await wait(150);
+    helper = fakeLink();
+    exitGoes();
+    r = await waitedOnExit;
+    ok('a start that waited while the helper exited is watched by a new one', failedOnce.status === 502 && r.status === 200 && helper.asked.some(a => a.t === 'watch'), `${failedOnce.status} ${r.text}`);
+    await call('POST', `/api/live/sessions/${r.json?.id}/end`, {});
 
     // A session that ends while the helper looks for another window: the helper stops again.
     r = await call('POST', '/api/live/sessions', start);

@@ -299,10 +299,20 @@ const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(
  */
 const seenBy = (req, s) => (s.mode === 'window' && !isLocalRequest(req)
     ? {
-        id: s.id, seq: s.seq, state: s.state, epoch: s.epoch, helpLevel: s.helpLevel, mode: s.mode,
+        id: s.id, seq: publicSeq(s), state: s.state, epoch: s.epoch, helpLevel: s.helpLevel, mode: s.mode,
         why: '', liveMs: 0, link: false, help: { marks: 0, turns: 0 }, notes: [], window: null, muted: false, held: false,
     }
     : s);
+
+/** The state's number as another device is told it: it moves only when what that device is told moves,
+ *  so how often the helper sends pictures (each one numbers a new state) is not told through it. */
+let shownElsewhere = { key: '', seq: 0 };
+/** @param {ReturnType<LiveSession['state']>} s */
+function publicSeq(s) {
+    const key = JSON.stringify([s.id, s.state, s.epoch, s.helpLevel]);
+    if (key !== shownElsewhere.key) shownElsewhere = { key, seq: shownElsewhere.seq + 1 };
+    return shownElsewhere.seq;
+}
 
 /** A window start waiting for the helper; another start meanwhile is refused, as with one running. */
 let startingWindow = false;
@@ -388,9 +398,9 @@ app.post('/api/live/sessions', async (req, res) => {
         try {
             link = await useHelper();
             await untilUnwatched();
-            // Let go while this waited (its stop went unanswered): a new helper watches. No session has
-            // the old one, since a start goes on only with none running.
-            if (givenUp.has(link)) {
+            // Let go while this waited (its stop went unanswered), or it exited meanwhile: a new helper
+            // watches. No session has the old one, since a start goes on only with none running.
+            if (givenUp.has(link) || !link.alive() || helperLink !== link) {
                 if (helperLink === link) helperLink = null;
                 link = await useHelper();
             }
@@ -535,7 +545,9 @@ app.post('/api/live/sessions/:id/resume', theSession, (req, res) => {
     const session = /** @type {any} */ (req).liveSession;
     // The page's mark for its newest Pause press when Resume was pressed: a Resume older than the pause is refused.
     const after = req.body?.after;
-    session.resume(typeof after === 'string' && /^[\w.-]{1,64}$/.test(after) ? after : undefined);
+    // The newest state the page had taken: a Resume from another page than the Pause's must have seen it.
+    const seen = req.body?.seen;
+    session.resume(typeof after === 'string' && /^[\w.-]{1,64}$/.test(after) ? after : undefined, Number.isSafeInteger(seen) ? seen : undefined);
     res.json(session.state());
 });
 
@@ -543,7 +555,9 @@ app.post('/api/live/sessions/:id/mute', theSession, (req, res) => {
     const session = /** @type {any} */ (req).liveSession;
     const on = req.body?.on;
     if (typeof on !== 'boolean') return res.status(400).json({ ...apiError('expected on: true or false'), reason: 'bad-mute' });
-    session.mute(on);
+    // The page's mark for the press, as for Pause: an earlier press that arrives later is refused.
+    const press = req.body?.press;
+    session.mute(on, typeof press === 'string' && /^[\w.-]{1,64}$/.test(press) ? press : undefined);
     res.json(session.state());
 });
 

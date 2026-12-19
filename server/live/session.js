@@ -111,6 +111,13 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         const [ap, an] = a.split('.'), [bp, bn] = b.split('.');
         return ap !== bp || Number(an) > Number(bn);
     };
+    const samePage = (/** @type {string} */ a, /** @type {string} */ b) => a.split('.')[0] === b.split('.')[0];
+    /** The newest Pause mark a Resume of the page was pressed after: that Pause, arriving late, is not applied again. */
+    let resumedAfter = /** @type {string | null} */ (null);
+    /** The state number of the pause that holds it now: a Resume from another page must have seen it. */
+    let pausedSeq = 0;
+    /** The page's mark for its newest Mute or Unmute press: an older one that arrives later is refused. */
+    let muteMark = /** @type {string | null} */ (null);
     /** @type {Set<PageWriter>} */
     const pages = new Set();
     let pageGoneSince = now();
@@ -302,9 +309,12 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** Close the engine link (nothing is billed while paused); resume reconnects. */
     /** @param {string} [reason] @param {string | null} [by] the page's mark for the press, if it sent one */
     function pause(reason = 'learner', by = null) {
+        // A Pause the page's Resume was already pressed after (Pause, then Resume, and the Pause arrives
+        // last): the Resume was the learner's last word.
+        if (by && resumedAfter && samePage(by, resumedAfter) && !madeAfter(by, resumedAfter)) { sayState(); return; }
         // A newer press of the page while already paused: the pause is now that press's, so the page lets
         // go of its hold on it, and a Resume pressed before it is refused (`resume`).
-        if (state === 'paused' && by && madeAfter(by, pausedBy)) { pausedBy = by; sayState(); return; }
+        if (state === 'paused' && by && madeAfter(by, pausedBy)) { pausedBy = by; sayState(); pausedSeq = seq; return; }
         if (state !== 'live') return;
         pausedBy = by;
         stopFrameTimer();
@@ -321,6 +331,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         speaking = false;
         captionTurnOver = true;
         sayState();
+        pausedSeq = seq;
     }
 
     /** @param {string} reason */
@@ -410,8 +421,11 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             sayState();
         },
         pause,
-        /** @param {string} [after] the page's mark for its newest Pause press when Resume was pressed */
-        resume(after) {
+        /**
+         * @param {string} [after] the page's mark for its newest Pause press when Resume was pressed
+         * @param {number} [seen] the number of the newest state the page had taken when Resume was pressed
+         */
+        resume(after, seen) {
             // The count starts again at every resume, a resume while live included: a reloaded page
             // counts from 1, and if the pause it sent on loading was never heard, the session is
             // still live here and the old count would refuse every picture. (Pictures sent while
@@ -420,13 +434,18 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             // rather than taken after the new count's first.
             lastFrameN = 0;
             if (state === 'live') {
+                // Its Pause may still be on its way: when it lands, it is not applied (`pause`).
+                if (after) resumedAfter = after;
                 epoch++;
                 sayState();
                 return;
             }
             if (state !== 'paused') return;
             // Pressed before the Pause that holds it, and arrived after: that Pause stands.
-            if (after && pausedBy && madeAfter(pausedBy, after) && pausedBy.split('.')[0] === after.split('.')[0]) { sayState(); return; }
+            if (after && pausedBy && madeAfter(pausedBy, after) && samePage(pausedBy, after)) { sayState(); return; }
+            // A mark cannot order presses across pages (a page reloaded since, its Resume held up on the
+            // way): a Resume from another page than the Pause's must have seen that pause.
+            if (after && pausedBy && !samePage(pausedBy, after) && typeof seen === 'number' && seen < pausedSeq) { sayState(); return; }
             // The watched window was closed: it stays paused until another is picked (`useWindow`), also
             // for a Resume sent before the page heard of the close.
             if (mode === 'window' && !windowNow) { sayState(); return; }
@@ -434,6 +453,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             state = 'live';
             why = '';
             pausedBy = null;
+            if (after) resumedAfter = after;
             lastActivity = lastHeard = now();
             // The page sends the window whole on its next beat, so the teacher sees it as it is now;
             // nothing from before the pause goes ahead of it, and no gap from then holds it back.
@@ -441,9 +461,17 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             sayState();
         },
         end,
-        /** The microphone muted or not, from the page or the strip. @param {boolean} on */
-        mute(on) {
-            if (state === 'ended' || muted === !!on) return;
+        /**
+         * The microphone muted or not, from the page or the strip.
+         * @param {boolean} on @param {string} [press] the page's mark for the press, if it sent one
+         */
+        mute(on, press) {
+            if (state === 'ended') return;
+            // An earlier press of the page that arrives after a later one (Unmute, then Mute, and the
+            // Unmute held up on the way) would undo it: the later press stands.
+            if (press && muteMark && samePage(press, muteMark) && !madeAfter(press, muteMark)) return;
+            if (press) muteMark = press;
+            if (muted === !!on) return;
             muted = !!on;
             // Audio taken just before, still waiting for a link being renewed, goes no further either.
             if (muted) engine?.dropAudio?.();
