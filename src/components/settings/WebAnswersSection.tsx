@@ -27,12 +27,14 @@ const SEARCH_PROVIDERS: { id: SearchProvider; label: string }[] = [
 let searxngWrites: Promise<unknown> = Promise.resolve();
 let searxngOut = 0;
 let searxngLast = 0;
-// What the server holds, as far as the writes that settled say: a refused
-// address puts this back. Shared for the same reason as the queue, so a
-// Settings opened while writes are out never rolls back to what it read then.
+let searxngSavedCount = 0;
+// What the server holds, as far as the writes that settled say. Shared for the
+// same reason as the queue, so a Settings opened while writes are out never
+// trusts what it read then over a write that settled since.
 let searxngSaved = '';
 // What the server will hold once the writes still out are saved: leaving the
-// field on this address sends nothing.
+// field on this address sends nothing, and a refused address puts this back
+// (the saved one, or a newer address still on its way).
 let searxngAhead = '';
 // Every open Settings, told when an address is refused: one opened while that
 // write was out shows the address too, though it did not send it.
@@ -43,7 +45,7 @@ function writeSearxng(value: string) {
     searxngOut++;
     searxngAhead = address;
     const write = searxngWrites.then(() => api.setSetting('searxng_url', value)).then(
-        (result) => { searxngSaved = address; return result; },
+        (result) => { searxngSaved = address; searxngSavedCount++; return result; },
         (error) => {
             if (n === searxngLast) searxngAhead = searxngSaved;
             for (const putBack of searxngRefused) putBack(address);
@@ -79,14 +81,21 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     const searxngInputRef = useRef<HTMLInputElement>(null);
     const searxngSkipBlurRef = useRef(false);
     // The settings read tells what the server holds only if no address write
-    // was out when this Settings opened and none has gone out since.
-    const searxngWritesAtOpen = useRef(searxngOut === 0 ? searxngLast : -1);
+    // was out when this Settings opened and none has been saved since: one
+    // refused or still out has not changed what the server holds.
+    const searxngSavedAtOpen = useRef(searxngOut === 0 ? searxngSavedCount : -1);
+    // Whether the learner came back to the field while its save was out.
+    // Ctrl+S's own refocus comes in the same task as the leaving, so it is
+    // told apart by `searxngLeavingRef`, set for that task only.
+    const searxngReturnedRef = useRef(false);
+    const searxngLeavingRef = useRef(false);
 
-    // A refused address puts the saved one back, unless the field has moved on
-    // since (typed again, or "Use the default" pressed while the save was out).
+    // A refused address puts back the saved one, or a newer one still on its
+    // way, unless the field has moved on since (typed again, or "Use the
+    // default" pressed while the save was out).
     useEffect(() => {
         const putBack = (sent: string) =>
-            setSearxngUrl((current) => (current.trim() === sent ? searxngSaved : current));
+            setSearxngUrl((current) => (current.trim() === sent ? searxngAhead : current));
         searxngRefused.add(putBack);
         return () => { searxngRefused.delete(putBack); };
     }, []);
@@ -110,12 +119,17 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                 return next;
             });
         }).catch(() => { });
+        // A trusted read fills the field unless the learner has typed in it
+        // (a field showing the old saved address, or nothing, is not typed in).
         // Else the read may be older than a write (one from an earlier visit
-        // still out, or one sent while the read was): show the address on its
+        // still out, or one saved while the read was): show the address on its
         // way, unless the field has one already.
-        if (searxngWritesAtOpen.current === searxngLast) {
-            searxngSaved = searxngAhead = (settings.searxng_url || '').trim();
-            if (settings.searxng_url) setSearxngUrl(settings.searxng_url);
+        if (searxngSavedAtOpen.current === searxngSavedCount) {
+            const before = searxngSaved;
+            const read = settings.searxng_url || '';
+            searxngSaved = read.trim();
+            if (searxngOut === 0) searxngAhead = searxngSaved;
+            setSearxngUrl((current) => (!current || current.trim() === before ? read : current));
         } else {
             setSearxngUrl((current) => current || searxngAhead);
         }
@@ -179,6 +193,9 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         // Leaving the field without changing it saves nothing and says nothing.
         if (searxngUrl.trim() === searxngAhead) return;
         searxngSkipBlurRef.current = true;
+        searxngReturnedRef.current = false;
+        searxngLeavingRef.current = true;
+        setTimeout(() => { searxngLeavingRef.current = false; }, 0);
         const sent = searxngUrl;
         try {
             await writeSearxng(sent);
@@ -187,10 +204,11 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             console.error('Autosave searxng_url failed:', e);
             addToast('error', tr("Failed to save SearXNG URL"), e instanceof Error ? e.message : undefined);
         }
-        // Typed on since (Ctrl+S gives the field back while the save is out):
-        // the field stays as it is, and leaving it saves the newer address.
+        // Typed on since (Ctrl+S gives the field back while the save is out),
+        // or came back to the field: it stays as it is, and leaving it saves
+        // a newer address.
         const field = searxngInputRef.current;
-        if (!field || field.value !== sent) return;
+        if (!field || field.value !== sent || searxngReturnedRef.current) return;
         // Else leave the field, and that blur saves nothing: Ctrl+S's refocus
         // cleared the flag, and a refused save's blur sent it a second time.
         searxngSkipBlurRef.current = true;
@@ -320,7 +338,10 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                     searxngSkipBlurRef.current = false;
                                                     setSearxngUrl(e.target.value);
                                                 }}
-                                                onFocus={() => { searxngSkipBlurRef.current = false; }}
+                                                onFocus={() => {
+                                                    searxngSkipBlurRef.current = false;
+                                                    if (!searxngLeavingRef.current) searxngReturnedRef.current = true;
+                                                }}
                                                 onBlur={handleSearxngSave}
                                                 onKeyDown={e => {
                                                     if (e.key === 'Enter') {

@@ -706,6 +706,97 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
             field.value === 'http://e.example' && puts.join() === 'http://e.example', JSON.stringify({ value: field.value, puts }));
         await React.act(async () => r.unmount()); host.remove();
     }
+
+    // One Settings on its own, the API answering by `reply(address)`: a
+    // promise, or undefined for "saved now".
+    const open = async (snapshot, reply = () => undefined) => {
+        const puts = [];
+        globalThis.__webApi = (name, args) => {
+            if (name !== 'setSetting') return Promise.resolve({});
+            puts.push(args[1]);
+            return reply(args[1], puts.length) ?? Promise.resolve({ success: true });
+        };
+        const host = doc.createElement('div'); doc.body.append(host);
+        const r = createRoot(host);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await React.act(async () => r.render(React.createElement(WebAnswersSection, { active: true, snapshot })));
+        const field = host.querySelector('input[placeholder="http://localhost:8080"]');
+        const byDefault = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Use the default');
+        const rerender = (s) => React.act(async () => r.render(React.createElement(WebAnswersSection, { active: true, snapshot: s })));
+        const close = async () => { globalThis.IS_REACT_ACT_ENVIRONMENT = true; await React.act(async () => r.unmount()); host.remove(); };
+        return { field, byDefault, puts, rerender, close };
+    };
+    const snapA = { ok: true, values: { searxng_url: 'http://a.example' } };
+
+    // A draft typed before the settings read comes back stays, and is saved.
+    {
+        const s = await open(null);
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://f.example');
+        await s.rerender(snapA);
+        check('an address typed before the settings read comes back stays in the field', s.field.value === 'http://f.example', s.field.value);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        check('...and leaving the field saves it', s.puts.join() === 'http://f.example', JSON.stringify(s.puts));
+        await s.close();
+    }
+
+    // The first address sent is refused before the settings read comes back:
+    // the read still fills the field with what the server holds.
+    {
+        const s = await open(null, () => Promise.reject(new Error('refused')));
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://bad.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        // H, not A: what an earlier test left as saved must not pass for the read.
+        await s.rerender({ ok: true, values: { searxng_url: 'http://h.example' } });
+        check('a refused address before the settings read: the read still shows the saved one', s.field.value === 'http://h.example', s.field.value);
+        await s.close();
+    }
+
+    // "Use the default" sent, Settings opened again, "Use the default" sent
+    // there too; the first is refused, the second saved. The newer one stays.
+    {
+        let refuse;
+        const first = await open(snapA, (_, n) => (n === 1 ? new Promise((_y, no) => { refuse = () => no(new Error('refused')); }) : undefined));
+        await React.act(async () => { first.byDefault.click(); });
+        const puts = first.puts;
+        await first.close();
+        const prev = globalThis.__webApi;
+        const second = await open(snapA);
+        globalThis.__webApi = prev;
+        await React.act(async () => { second.byDefault.click(); });
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        refuse();
+        await settle();
+        check('an older refusal does not undo a newer "Use the default" in Settings opened again',
+            second.field.value === 'http://localhost:8080' && puts.join() === 'http://localhost:8080,http://localhost:8080',
+            JSON.stringify({ value: second.field.value, puts }));
+        await second.close();
+    }
+
+    // Left the field, came back to it while the save was out: the save
+    // coming back does not take the field away.
+    {
+        let answer;
+        const s = await open(snapA, () => new Promise((yes) => { answer = () => yes({ success: true }); }));
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://g.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        s.field.focus();
+        await settle();
+        answer();
+        await settle();
+        check('back in the field while its save was out: the save coming back leaves the focus there',
+            doc.activeElement === s.field && s.puts.join() === 'http://g.example', JSON.stringify({ focus: doc.activeElement?.tagName, puts: s.puts }));
+        await s.close();
+    }
 }
 
 section('a letter shortcut is the same letter on any keyboard layout');
