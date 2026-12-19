@@ -1317,6 +1317,12 @@ namespace Terramentor.LiveHelper {
         Bitmap lastMain;
         /** The window's frame when `lastMain` was taken: a picture of another size is never pasted into it. */
         Native.RECT lastMainExt;
+        /** The pixels' size of the last frame taken, and the window frame's size it was taken at. */
+        int pairPxW, pairPxH, pairExtW, pairExtH;
+        /** Until when a frame of the old pixels' size, after the window changed size, is taken for one
+         *  captured before the change; past it, the two sizes are paired again (a window whose capture
+         *  never changes size with its frame still sends). */
+        DateTime staleUntil = DateTime.MaxValue;
         /** The window was minimised or hidden at the last look: shown again, it is sent whole. */
         bool wasHidden;
         IDirect3DDevice device;
@@ -1464,7 +1470,23 @@ namespace Terramentor.LiveHelper {
             int epoch = Epoch;
             var ext = Native.Ext(target);
             var fresh = Grab();
-            if (fresh != null) { if (lastMain != null) lastMain.Dispose(); lastMain = fresh; lastMainExt = ext; }
+            if (fresh != null) {
+                // The same pixels' size as before while the frame has changed size: a frame queued before
+                // the resize, of the old pixels. Not taken; the capture sends the new size next.
+                bool samePx = fresh.Width == pairPxW && fresh.Height == pairPxH;
+                bool resized = pairExtW != 0 && (ext.W != pairExtW || ext.H != pairExtH);
+                if (samePx && resized) {
+                    if (staleUntil == DateTime.MaxValue) staleUntil = DateTime.UtcNow.AddMilliseconds(2000);
+                    if (DateTime.UtcNow < staleUntil) { fresh.Dispose(); fresh = null; }
+                }
+            }
+            if (fresh != null) {
+                if (lastMain != null) lastMain.Dispose();
+                lastMain = fresh;
+                lastMainExt = ext;
+                pairPxW = fresh.Width; pairPxH = fresh.Height; pairExtW = ext.W; pairExtH = ext.H;
+                staleUntil = DateTime.MaxValue;
+            }
             if (lastMain == null) return;
             // Resized since the last picture and no new one yet: the old pixels would go out at the new
             // size, padded with black, and marks placed by it. The next capture comes at the new size.
