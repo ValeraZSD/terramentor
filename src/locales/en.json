@@ -4785,7 +4785,7 @@
   "Which topics": "Which topics",
   "While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor stores none of it.": "While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor stores none of it.",
   "While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.": "While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.",
-  "While you type a password in that window, the teacher sees nothing of it.": "While you type a password in that window, the teacher sees nothing of it.",
+  "While you type in a password field of that window, the teacher sees nothing, and the strip says “Hidden while you type a password”. If it does not, press Pause before you type anything private.": "While you type in a password field of that window, the teacher sees nothing, and the strip says “Hidden while you type a password”. If it does not, press Pause before you type anything private.",
   "White is no tint at all.": "White is no tint at all.",
   "Whole paper": "Whole paper",
   "Why the {{kindLabel}} \"{{label}}\" failed": "Why the {{kindLabel}} \"{{label}}\" failed",

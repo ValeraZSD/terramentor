@@ -5046,7 +5046,7 @@
   "Which topics": "Quels sujets",
   "While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor stores none of it.": "Pendant son fonctionnement, cette fenêtre et votre microphone sont transmis en direct à Google via votre clé Gemini. Terramentor n'en conserve rien.",
   "While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.": "Tant que le tuteur est actif, il voit l'unique fenêtre ou l'unique onglet que vous partagez et entend votre microphone. Les deux sont transmis en direct à Google via votre clé Gemini, et Google peut les conserver brièvement selon ses conditions. Terramentor n'en conserve rien.",
-  "While you type a password in that window, the teacher sees nothing of it.": "Pendant que vous saisissez un mot de passe dans cette fenêtre, le tuteur n'en voit rien.",
+  "While you type in a password field of that window, the teacher sees nothing, and the strip says “Hidden while you type a password”. If it does not, press Pause before you type anything private.": "Pendant que vous tapez dans un champ de mot de passe de cette fenêtre, le tuteur ne voit rien, et la barre affiche « Masqué pendant que vous saisissez un mot de passe ». Sinon, appuyez sur Pause avant de taper quoi que ce soit de privé.",
   "White is no tint at all.": "Le blanc, c'est aucune teinte.",
   "Whole paper": "Épreuve entière",
   "Why the {{kindLabel}} \"{{label}}\" failed": "Pourquoi le/la {{kindLabel}} \"{{label}}\" a échoué",

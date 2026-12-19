@@ -4785,7 +4785,7 @@
   "Which topics": "Hangi konular",
   "While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor stores none of it.": "Çalışırken bu pencere ve mikrofonunuz Gemini anahtarınız üzerinden Google'a canlı aktarılır. Terramentor bunların hiçbirini saklamaz.",
   "While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.": "Öğretmen açıkken paylaştığınız tek pencereyi ya da tarayıcı sekmesini görür ve mikrofonunuzu duyar. İkisi de Gemini anahtarınız üzerinden Google'a canlı aktarılır; Google bunları koşulları uyarınca kısa süre saklayabilir. Terramentor bunların hiçbirini saklamaz.",
-  "While you type a password in that window, the teacher sees nothing of it.": "O pencerede parola yazarken öğretmen hiçbir şey görmez.",
+  "While you type in a password field of that window, the teacher sees nothing, and the strip says “Hidden while you type a password”. If it does not, press Pause before you type anything private.": "O pencerede bir parola alanına yazarken öğretmen hiçbir şey görmez ve şeritte “Parola yazarken gizlenir” yazar. Yazmıyorsa, özel bir şey yazmadan önce Duraklat’a basın.",
   "White is no tint at all.": "Beyaz, hiç ton olmaması demektir.",
   "Whole paper": "Tüm sınav kâğıdı",
   "Why the {{kindLabel}} \"{{label}}\" failed": "Neden başarısız oldu ({{kindLabel}}): \"{{label}}\"",

@@ -204,7 +204,7 @@ function StartPanel({ live }: { live: Live }) {
                 {(live.phase === 'ready' || live.phase === 'starting') && (
                     <div className="mt-6 space-y-2 text-sm text-slate-600 dark:text-slate-400">
                         <p>{t("While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor stores none of it.")}</p>
-                        {desktop && <p>{t("While you type a password in that window, the teacher sees nothing of it.")}</p>}
+                        {desktop && <p>{t("While you type in a password field of that window, the teacher sees nothing, and the strip says “Hidden while you type a password”. If it does not, press Pause before you type anything private.")}</p>}
                     </div>
                 )}
             </div>
