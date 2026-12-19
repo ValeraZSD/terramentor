@@ -300,8 +300,14 @@ export const SCENE3D_KIT_JS = String.raw`
     var started = false, wordChanges = 0;
     var captionEl = document.getElementById('s3-caption');
     api.title = function (text) { titleEl.textContent = String(text || ''); titleEl.hidden = !text || !!CFG.thumb; };
-    var captionNow = null, captionTimer = 0;
+    var captionNow = null, captionTimer = 0, captionShownAt = -1e9;
     captionEl.hidden = true;
+    function showCaption() {
+        captionTimer = 0;
+        captionEl.textContent = captionNow;
+        captionEl.style.opacity = 1;
+        captionShownAt = performance.now();
+    }
     api.caption = function (text) {
         text = String(text == null ? '' : text);
         captionEl.hidden = !!CFG.thumb;
@@ -309,11 +315,15 @@ export const SCENE3D_KIT_JS = String.raw`
         var first = captionNow === null;
         captionNow = text;
         wordChanges++;
-        clearTimeout(captionTimer);
-        if (first || CFG.reduce || !started) { captionEl.textContent = text; captionEl.style.opacity = 1; return; }
+        // A fade already under way shows the newest words when it ends.
+        if (captionTimer) return;
+        // A caption that changes again within a moment (a number counting
+        // up every 100 ms) is swapped in place: fading each change would
+        // keep it hidden for as long as it counts.
+        if (first || CFG.reduce || !started || performance.now() - captionShownAt < 600) { showCaption(); return; }
         // The old words leave before the new ones come.
         captionEl.style.opacity = 0;
-        captionTimer = setTimeout(function () { captionEl.textContent = captionNow; captionEl.style.opacity = 1; }, 220);
+        captionTimer = setTimeout(showCaption, 220);
     };
     var labels = [];
     // On a narrow stage a long name breaks into two lines at the space
@@ -1178,9 +1188,9 @@ export const SCENE3D_KIT_JS = String.raw`
             for (var g = 0; g < Math.min(first.length, again.length); g++) {
                 if (!finite(first[g]) || !finite(again[g])) continue;
                 var ds = first[g].s, as = again[g].s;
-                if (first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6
+                if (first[g].v !== again[g].v || first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6
                     || Math.abs(ds.x - as.x) + Math.abs(ds.y - as.y) + Math.abs(ds.z - as.z) > 1e-4) {
-                    report('the scene is somewhere else each time the same moment is drawn: inside onFrame set every position and angle from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
+                    report('the scene is somewhere else each time the same moment is drawn, or shows other parts: inside onFrame set every position, angle and visibility from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
                     break;
                 }
             }

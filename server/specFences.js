@@ -25,10 +25,11 @@ export const DRILL_CHARS = 1500;
 export const DRILL_SIDE_CHARS = 120;
 
 const LANGS = [...VISUAL_LANGS, ...DRILL_LANGS].join('|');
+// The tag in any case, as the reader takes it (`SCENE-3D`).
 // A fence runs to the next line that opens with three backticks. `unclosed`
 // also takes a fence the text ends inside (a part cut mid-block).
-const CLOSED = new RegExp(`^\`\`\`(${LANGS})\\b([\\s\\S]*?)^\`\`\``, 'gm');
-const OPEN_AT_END = new RegExp(`^\`\`\`(${LANGS})\\b([\\s\\S]*?)(?:^\`\`\`|$(?![\\s\\S]))`, 'gm');
+const CLOSED = new RegExp(`^\`\`\`(${LANGS})\\b([\\s\\S]*?)^\`\`\``, 'gim');
+const OPEN_AT_END = new RegExp(`^\`\`\`(${LANGS})\\b([\\s\\S]*?)(?:^\`\`\`|$(?![\\s\\S]))`, 'gim');
 
 // One line, and never a fence opener: a pair is model-written text placed
 // inside a prompt that other fences may follow.
@@ -66,7 +67,7 @@ export function drillAsPairs(body) {
  */
 export function specFencesForReading(markdown, { label = '[visual]', unclosed = false } = {}) {
     return String(markdown ?? '').replace(unclosed ? OPEN_AT_END : CLOSED, (_, lang, rest) => {
-        if (!DRILL_LANGS.has(lang)) return label;
+        if (!DRILL_LANGS.has(lang.toLowerCase())) return label;
         const nl = rest.indexOf('\n');
         return drillAsPairs(nl === -1 ? '' : rest.slice(nl + 1)) ?? label;
     });

@@ -612,13 +612,14 @@ export function questionWeaknesses(question) {
  * SPEC_FENCE_RE: visual spec fences, stripped before `hasComputation` looks: a
  * chart's numbers are the renderer's business, and `vetLessonVisuals` checks
  * picture against prose. Fences in a real language are kept, since in a
- * programming topic the code is the taught material.
+ * programming topic the code is the taught material. The tag in any case, as the
+ * reader takes it (`SCENE-3D`, registry.ts lower-cases it).
  *
  * `hasComputation` decides whether the audit is also told to recompute numbers. It
  * needs two independent signals, so a stray date or constant does not bring the
  * arithmetic rule in.
  */
-export const SPEC_FENCE_RE = /^```(?:mermaid|vega-lite|vega|plot|animation|p5|scene3d|3d|scene-3d|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
+export const SPEC_FENCE_RE = /^```(?:mermaid|vega-lite|vega|plot|animation|p5|scene3d|3d|scene-3d|widget|drill|smiles|svg)\b[\s\S]*?^```/gim;
 
 /** A `<Timeline>` / `<TimelineEvent …>` tag, opening or closing (see src/utils/timeline.ts). */
 const TIMELINE_TAG_RE = /<\/?timeline(?:-?event)?(\s[^<>]*)?>/gi;

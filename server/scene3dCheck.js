@@ -11,26 +11,41 @@
  * animation (server/visualAuthor.js).
  */
 
-// The toolkit's calls a drawing is made of, with no space before the bracket
-// (a brief's prose says "a blue sphere (the Earth)"). Mirrors
+// The toolkit's calls a drawing is made of. JavaScript allows space before the
+// bracket (`sphere ({r: 1})`), and so does a brief's prose ("a blue sphere (the
+// Earth)"), so CODE_SHAPE is what tells the two apart. Mirrors
 // src/components/visuals/scene3dSpec.ts; tools/scene3d-gates.mjs holds them equal.
-const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\(/g;
+const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\s*\(/g;
 const CODE_SHAPE = /\b(const|let|var)\s+\w+\s*=|\);\s*$/m;
-const SHAPE_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane)\(/g;
+const SHAPE_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane)\s*\(/g;
+const callOf = (name) => new RegExp(`\\b${name}\\s*\\(`);
 
 /** Drawn toolkit code (two or more of its calls, written as code), not a brief. */
 export function isSceneCode(code) {
     const text = String(code || '');
-    const calls = new Set((text.match(KIT_CALL) ?? []).map(c => c.slice(0, -1)));
+    const calls = new Set((text.match(KIT_CALL) ?? []).map(c => c.replace(/\s*\($/, '')));
     return calls.size >= 2 && CODE_SHAPE.test(text);
 }
 
-/** Where the string opened by the quote at `i` ends (its closing quote), past escaped quotes. */
+/** Where the string opened by the quote at `i` ends (its closing quote), past escaped quotes and a template's `${…}`. */
 function stringEnd(text, i) {
     const q = text[i];
     for (let j = i + 1; j < text.length; j++) {
         if (text[j] === '\\') j++;
         else if (text[j] === q) return j;
+        else if (q === '`' && text[j] === '$' && text[j + 1] === '{') j = exprEnd(text, j + 2);
+    }
+    return text.length;
+}
+
+/** The `}` that closes a `${` whose body starts at `i`: strings (backticks too) and braces inside it nest. */
+function exprEnd(text, i) {
+    let depth = 0;
+    for (let j = i; j < text.length; j++) {
+        const c = text[j];
+        if (QUOTE.has(c)) j = stringEnd(text, j);
+        else if (c === '{') depth++;
+        else if (c === '}') { if (depth === 0) return j; depth--; }
     }
     return text.length;
 }
@@ -58,7 +73,7 @@ function withoutComments(text) {
 
 /** The text between the brackets of the first `name(` call, or null. Brackets inside strings do not count. */
 function callArgs(code, name) {
-    const at = new RegExp(`\\b${name}\\(`).exec(code);
+    const at = callOf(name).exec(code);
     if (!at) return null;
     let depth = 0;
     for (let i = at.index + at[0].length - 1; i < code.length; i++) {
@@ -94,7 +109,11 @@ export function viewCount(code) {
         key = null; entry = '';
         if (!k) return true;
         if (k.startsWith('...') || k.startsWith('[')) return false;
-        keys.add(k.replace(/^(['"`])([\s\S]*)\1$/, '$2'));
+        // A key as the toolkit sees it: an escaped quote or backslash is that
+        // character; any other escape (a unicode escape that spells Front) is not decoded
+        // here, so the count is unknown.
+        if (/\\[^'"`\\]/.test(k)) return false;
+        keys.add(k.replace(/^(['"`])([\s\S]*)\1$/, '$2').replace(/\\(.)/g, '$1'));
         return true;
     };
     for (let i = 0; i < text.length; i++) {
@@ -123,19 +142,20 @@ export function sceneCensus(code) {
     const text = withoutComments(String(code || ''));
     return {
         shapes: (text.match(SHAPE_CALL) ?? []).length,
-        labels: (text.match(/\blabel\(/g) ?? []).length,
+        labels: (text.match(/\blabel\s*\(/g) ?? []).length,
         repeats: (text.match(REPEATS) ?? []).length,
     };
 }
 
 /**
  * Whether a redraw provably keeps the first drawing's parts. Only call sites
- * can be counted from the text, so a first drawing built with loops or
- * helpers is kept as drawn: a redraw could shorten a loop (`i < 3` to
- * `i < 1`) and still show the same counts.
+ * can be counted from the text, so a drawing built with loops or helpers, on
+ * either side, is kept as first drawn: a redraw could shorten a loop (`i < 3`
+ * to `i < 1`), or move a labelled part into a helper it never calls, and still
+ * show the same counts.
  */
 export function keepsParts(before, after) {
-    return !!after && before.repeats === 0
+    return !!after && before.repeats === 0 && after.repeats === 0
         && after.labels >= before.labels && after.shapes >= Math.ceil(before.shapes * 0.8);
 }
 
@@ -144,8 +164,8 @@ export function sceneProblems(code) {
     // Commented-out code is not part of the scene.
     const text = withoutComments(String(code || ''));
     const out = [];
-    if (!/\blabel\(/.test(text)) out.push('Nothing in the scene is named. Give every part the brief names a label(part, \'its name\').');
-    if (!/\btitle\(/.test(text)) out.push('The scene has no title(). Name what it shows in a few words.');
+    if (!callOf('label').test(text)) out.push('Nothing in the scene is named. Give every part the brief names a label(part, \'its name\').');
+    if (!callOf('title').test(text)) out.push('The scene has no title(). Name what it shows in a few words.');
     const views = viewCount(text);
     if (views !== null && views < 2) out.push(`The scene offers ${views === 0 ? 'no views() at all' : 'one viewpoint'}. Give views() two to four named viewpoints that each show something the others do not (from above, from the side, along an axis).`);
     // Only inside onFrame: building a part with `.position.x += 0.5` once is fine.

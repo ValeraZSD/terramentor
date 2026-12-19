@@ -27,7 +27,7 @@
  *     graphics card. Without Edge or Chrome the half is SKIPPED locally and
  *     fails in CI.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -315,6 +315,8 @@ const BROKEN = {
     'a clock that moves nothing': [`title('Still'); const s = sphere({r: 1}); label(s, 'Ball'); onFrame((t) => { s.position.x = 0.0005 * Math.sin(t); });`, /nothing visibly changes/],
     'a NaN height later on': [`title('Late NaN'); const s = sphere({r: 1}); label(s, 'Ball'); loop(10); onFrame((t) => { s.position.x = Math.sin(t); s.position.y = Math.sqrt(3 - t); });`, /stops being a number \(NaN\)/],
     'a turn added each frame': [`title('Spin'); const s = box({size: [2, 1, 1]}); label(s, 'Bar'); onFrame((t) => { s.rotateY(0.3); s.position.x = Math.sin(t); });`, /somewhere else each time/],
+    // Visibility flipped each frame shows other parts at the same moment.
+    'a part shown and hidden each frame': [`title('Blink'); const a = sphere({r: 1}); const b = sphere({r: 0.5, at: [2, 0, 0]}); label(a, 'A'); label(b, 'B'); views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]}); loop(5); onFrame((t) => { b.visible = !b.visible; });`, /somewhere else each time/],
     'the whole model spinning by itself': [`title('Spinning crystal'); const parts = []; for (let x = -1; x <= 1; x += 2) for (let y = -1; y <= 1; y += 2) for (let z = -1; z <= 1; z += 2) parts.push(sphere({r: 0.3, at: [x, y, z], color: x * y * z > 0 ? 'green' : 'purple'})); const c = group(...parts); label(parts[0], 'Ion'); loop(8); onFrame((t) => { c.rotation.y = deg(90 * progress(t, 0, 6)); }); views({'Corner': [1, 0.8, 1], 'Above': [0, 1, 0.01]});`, /whole model turns by itself/],
     // Still guide lines beside it do not hide the spin: only shapes count.
     'the whole model spinning beside still axes': [`title('Spinning crystal'); const parts = []; for (let x = -1; x <= 1; x += 2) for (let y = -1; y <= 1; y += 2) for (let z = -1; z <= 1; z += 2) parts.push(sphere({r: 0.3, at: [x, y, z], color: x * y * z > 0 ? 'green' : 'purple'})); const c = group(...parts); for (const d of [[2, 0, 0], [0, 2, 0], [0, 0, 2], [2, 2, 0]]) line([[-d[0], -d[1], -d[2]], d], {color: 'grey'}); label(parts[0], 'Ion'); loop(8); onFrame((t) => { c.rotation.y = deg(90 * progress(t, 0, 6)); }); views({'Corner': [1, 0.8, 1], 'Above': [0, 1, 0.01]});`, /whole model turns by itself/],
@@ -336,6 +338,7 @@ try {
         ['one toolkit call is not yet a scene', 'const s = sphere({r: 1});', false],
         ['two calls written as prose, no statement', 'Use sphere( and label( for the parts', false],
         ['two calls as code', 'const s = sphere({r: 1});\nlabel(s, "Ball");', true],
+        ['calls with a space before the bracket', "const ball = sphere ({r: 1}); label (ball, 'Ball');", true],
     ];
     for (const [name, text, want] of texts) {
         const c = client.isSceneCode(text), s = server.isSceneCode(text);
@@ -358,6 +361,8 @@ try {
         // A computed key may repeat another; a repeated key is one view.
         [`const key = 'Front'; views({Front: [0, 0, 1], [key]: [1, 0, 0]});`, null],
         [`views({Front: [0, 0, 1], 'Front': [1, 0, 0]})`, 1],
+        // An escaped key may spell one already counted (a unicode escape that spells Front): not counted.
+        [`views({ Front: [0, 0, 1], 'Fr\\u006fnt': [1, 0, 0] })`, null],
     ];
     for (const [text, want] of views) check(`viewCount ${want}: ${text.slice(0, 48)}…`, server.viewCount(text) === want, `got ${server.viewCount(text)}`);
     check('a good scene has no problems to send back', server.sceneProblems(WATER).length === 0 && server.sceneProblems(ORBIT).length === 0,
@@ -409,17 +414,35 @@ try {
     const more = server.sceneCensus(WATER + `\nsphere({r: 0.2, at: [0, 2, 0]});`);
     check('a redraw of a scene drawn call by call that keeps its parts is kept', server.keepsParts(census, more) && server.keepsParts(census, census));
     check('one that drops a label is not', !server.keepsParts(census, { ...census, labels: census.labels - 1 }));
+    // A redraw that moves a labelled part into a helper it never calls keeps its call-site counts.
+    const hidden = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "function addSecond() { label(H2, 'Hydrogen'); }"));
+    check(`a redraw with a helper or loop of its own is not kept (${JSON.stringify(hidden)})`, hidden.repeats === 1 && !server.keepsParts(census, hidden));
     const twin = client.sceneTwin(WATER);
     check(`the text twin has the title, the named parts and the caption (${JSON.stringify(twin)})`,
         twin.title === 'A water molecule' && twin.lines?.[0] === 'Oxygen, Hydrogen' && /104\.5°/.test(twin.lines?.[1] ?? ''));
     const pointed = client.sceneTwin(`title('Earth'); const e = sphere({r: 1}); label([0, 1.2, 0], 'North pole'); label(e, 'Earth'); caption(t < 3 ? 'The closed box' : 'Opened: what is inside');`);
     check(`the twin keeps names on points and both sides of a conditional caption (${JSON.stringify(pointed)})`,
         pointed.lines?.[0] === 'North pole, Earth' && pointed.lines?.includes('The closed box') && pointed.lines?.includes('Opened: what is inside'));
-    const open = `title('Blank'); sphere({r:1}); label(${' '.repeat(4096)});`;
-    const t0 = performance.now();
-    client.sceneTwin(open);
-    const took = performance.now() - t0;
-    check(`an unfinished label() with 4,096 spaces is read in linear time (${took.toFixed(1)} ms)`, took < 50);
+    const nested = client.sceneTwin("title(`Shells`); const p = sphere({r: 1}); label(p, `Shell ${n ? `n=${n}` : 'unknown'}`); caption(`Level ${k}`);");
+    check(`a template inside a template's \${…} is one … (${JSON.stringify(nested)})`, nested.lines?.[0] === 'Shell …' && nested.lines?.[1] === 'Level …');
+    const commented = client.sceneTwin("title('Stages'); const e = sphere({r: 1}); label(e, 'Earth'); caption(t < 3 /* Earth's stage */ ? 'Before' : 'After'); // the Moon's turn\ncaption('Later');");
+    check(`a comment's apostrophe opens no string (${JSON.stringify(commented)})`,
+        JSON.stringify(commented.lines) === JSON.stringify(['Earth', 'Before', 'After', 'Later']));
+    const spacedTwin = client.sceneTwin("title ('Ball'); const b = sphere ({r: 1}); label (b, 'Ball');");
+    check(`calls with a space before the bracket are read (${JSON.stringify(spacedTwin)})`, spacedTwin.title === 'Ball' && spacedTwin.lines?.[0] === 'Ball');
+    // No clock: a reader that is not linear would take minutes on this, and the suite's time limit fails it.
+    const open = `title('Blank'); sphere({r:1}); label(${' '.repeat(200_000)});`;
+    check('an unfinished label() with 200,000 spaces is read', client.sceneTwin(open).title === 'Blank');
+
+    // The reader takes a fence tag in any case (registry.ts lower-cases it),
+    // so the prose audit and a model reading the lesson back must too.
+    const upper = 'Some prose.\n\n```SCENE-3D\nconst x = 2; const y = 3;\nsphere({r: x});\n```\n\nMore prose.';
+    const { specFencesForReading } = await mod('server/specFences.js');
+    const read = specFencesForReading(upper);
+    check(`an upper-case 3D fence reads back as its placeholder (${JSON.stringify(read)})`, read.includes('[visual]') && !/const x/.test(read));
+    const fenceSrc = /^export const SPEC_FENCE_RE = \/(.*)\/([a-z]*);$/m.exec(readFileSync(join(ROOT, 'server/feedQuality.js'), 'utf8'));
+    const specFence = fenceSrc && new RegExp(fenceSrc[1], fenceSrc[2]);
+    check('the prose audit strips an upper-case 3D fence', !!specFence && !/const x/.test(upper.replace(specFence, '')));
 
     section('three.js as one classic script');
     const three = await buildThreeClassic();
