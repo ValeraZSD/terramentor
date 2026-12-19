@@ -3,14 +3,15 @@
 // General → Appearance → Background → Your photo).
 //
 // The photo is uploaded, kept re-encoded (no byte of the file it came from),
-// and drawn by the server in a look: unchanged, soft, tinted or lines, the last
-// two in the page's own colours. This suite holds each part to what it claims,
+// and drawn by the server in a look: unchanged, soft, tinted, lines, waves or
+// dots, the last four in the page's own colours. This suite holds each part to what it claims,
 // with its own oracle where one exists:
 //
 //   1. THE LOOKS (server/pagePhotoLooks.js). The blur keeps a picture's mass (a
-//      flat picture stays flat, a point spreads to a total of one); the lines
-//      draw ink only on an edge, never more than their share of the picture,
-//      and wipe a speck too small to be a line; the tint's ink runs from none
+//      flat picture stays flat, a point spreads to a total of one); lines, waves
+//      and dots print the tone in marks, the right way round in each mode, a
+//      grey as marks and not a flat grey, a card's marks still marks once
+//      shrunk; the tint's ink runs from none
 //      to all, the right way round in each mode; the painted page is opaque, the
 //      page colour where there is no ink and the ink where there is all of it,
 //      a gradient's corners in their corners.
@@ -75,17 +76,17 @@ const ok = (label, cond, extra = '') => {
     else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${String(extra).slice(0, 500)}` : ''}`); }
 };
 
-const { blur, linesAlpha, quantile, tintAlpha, paintInk, softPixels, PHOTO_LOOKS: SERVER_LOOKS, INK_LOOKS: SERVER_INK_LOOKS } =
+const { blur, linesAlpha, wavesAlpha, dotsAlpha, quantile, tintAlpha, paintInk, softPixels, PHOTO_LOOKS: SERVER_LOOKS, INK_LOOKS: SERVER_INK_LOOKS } =
     await import(pathToFileURL(join(root, 'server/pagePhotoLooks.js')).href);
 const { stillPhotoHeader } = await import(pathToFileURL(join(root, 'server/imageHeader.js')).href);
 const {
-    renderRequest, renderFile, storePhoto, removePhoto, prunePhotos, RENDER_WIDTHS, RENDER_KEEP, PRUNE_GRACE_MS, LOOK_MAX_WIDTH, LOOKS_VERSION,
+    renderRequest, renderFile, drawLook, storePhoto, removePhoto, prunePhotos, RENDER_WIDTHS, RENDER_KEEP, PRUNE_GRACE_MS, LOOK_MAX_WIDTH, LOOKS_VERSION,
 } = await import(pathToFileURL(join(root, 'server/pagePhoto.js')).href);
 const { SETTINGS, settingScope } = await import(pathToFileURL(join(root, 'server/settingsSchema.js')).href);
 const { createCanvas, loadImage } = await import('@napi-rs/canvas');
 
 // ---- 1. the looks ----------------------------------------------------------------
-console.log('\n1. the looks: mass kept, ink only on edges, opaque paint');
+console.log('\n1. the looks: mass kept, tone printed in marks, opaque paint');
 {
     const w = 61, h = 47;
     const flat = new Float32Array(w * h).fill(0.6);
@@ -115,31 +116,64 @@ console.log('\n1. the looks: mass kept, ink only on edges, opaque paint');
     const offQ = q.filter(([share, v]) => Math.abs(values.filter((x) => x < v).length / values.length - share) > 0.002);
     ok('quantile · the value under which that share of the values lie', offQ.length === 0, offQ.map(([s, v]) => `${s}: ${v}`).join('; '));
 
-    // A picture with one hard edge (dark left, light right), and a plain one.
-    const W = 200, H = 120;
-    const edge = Float32Array.from({ length: W * H }, (_, i) => ((i % W) < W / 2 ? 0.15 : 0.85));
-    const lines = linesAlpha(edge, W, H);
-    const inked = [];
-    for (let i = 0; i < lines.length; i++) if (lines[i] > 0.02) inked.push(i % W);
-    ok('lines · a hard edge is drawn', inked.length > 0, 'no ink at all');
-    ok('lines · ink only beside the edge, on its dark side', inked.length > 0 && inked.every((x) => x >= W / 2 - 8 && x < W / 2 + 2),
-        `ink at x ${Math.min(...inked)} to ${Math.max(...inked)}, edge at ${W / 2}`);
-    ok('lines · a plain picture draws no ink', linesAlpha(new Float32Array(W * H).fill(0.5), W, H).every((v) => v === 0), 'ink on a plain picture');
-    // Noise everywhere: the threshold rises until at most maxInk of it is ink.
-    let seed = 7;
-    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-    const noise = Float32Array.from({ length: W * H }, () => rand());
-    const busy = linesAlpha(noise, W, H, { minSpeck: 0 });
-    const share = busy.filter((v) => v > 0.02).length / busy.length;
-    ok('lines · a busy picture is at most an eighth ink', share <= 0.125, `${(share * 100).toFixed(1)}% ink`);
-    // One small dark dot on a plain picture: a speck, wiped; a long line kept.
-    const dot = new Float32Array(W * H).fill(0.8);
-    for (let y = 58; y < 61; y++) for (let x = 98; x < 101; x++) dot[y * W + x] = 0.1;
-    for (let x = 20; x < 180; x++) { dot[20 * W + x] = 0.1; dot[21 * W + x] = 0.1; }
-    const kept = linesAlpha(dot, W, H, { minSpeck: 0.002 });
-    const near = (x0, x1, y0, y1) => { let s = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) s += kept[y * W + x]; return s; };
-    ok('lines · a speck too small to be a line is wiped, a long line kept', near(90, 110, 50, 70) === 0 && near(20, 180, 15, 27) > 10,
-        `speck ink ${near(90, 110, 50, 70).toFixed(2)}, line ink ${near(20, 180, 15, 27).toFixed(2)}`);
+    // Lines, waves and dots print the photo's TONE in marks (an engraving, a
+    // halftone), so each is held to that: light and dark the right way round in
+    // each mode, a middle grey printed as marks (full ink and none, not a flat
+    // grey), the ink growing with the tone, and a plain photo a plain grey.
+    const MARKS = { lines: linesAlpha, waves: wavesAlpha, dots: dotsAlpha };
+    const W = 210, H = 140;
+    // Lightness rising left to right, 0 to 1.
+    const ramp2 = Float32Array.from({ length: W * H }, (_, i) => (i % W) / (W - 1));
+    const bandInk = (alpha) => Array.from({ length: 7 }, (_, b) => {
+        let s = 0, n = 0;
+        for (let y = 0; y < H; y++) for (let x = b * 30; x < b * 30 + 30; x++) { s += alpha[y * W + x]; n++; }
+        return s / n;
+    });
+    for (const [name, draw] of Object.entries(MARKS)) {
+        const darkBands = bandInk(draw(ramp2, W, H, true));
+        const lightBands = bandInk(draw(ramp2, W, H, false));
+        const rises = darkBands.every((v, b) => b === 0 || v > darkBands[b - 1]);
+        const falls = lightBands.every((v, b) => b === 0 || v < lightBands[b - 1]);
+        ok(`${name} · ink follows the tone: the light parts on a dark page, the dark parts on a light one`,
+            rises && falls && darkBands[6] - darkBands[0] > 0.6 && lightBands[0] - lightBands[6] > 0.6,
+            `dark ${darkBands.map((v) => v.toFixed(2)).join(' ')}, light ${lightBands.map((v) => v.toFixed(2)).join(' ')}`);
+        const plain = draw(new Float32Array(W * H).fill(0.5), W, H, true);
+        const mean = plain.reduce((s, v) => s + v, 0) / plain.length;
+        const full = plain.filter((v) => v > 0.95).length / plain.length;
+        const none = plain.filter((v) => v < 0.05).length / plain.length;
+        ok(`${name} · a plain grey photo prints as a grey in marks: about half ink, some full and some none`,
+            mean > 0.3 && mean < 0.7 && full > 0.1 && none > 0.1,
+            `mean ${mean.toFixed(2)}, full ${(full * 100).toFixed(0)}%, none ${(none * 100).toFixed(0)}%`);
+        // Half black, half white: away from the edge, no tone prints at most a
+        // faint hairline and a full tone nearly solid ink (the texture left at
+        // both ends is the look's, see `engraved` and `dotsAlpha`).
+        const halves = draw(Float32Array.from({ length: W * H }, (_, i) => (i % W < W / 2 ? 0 : 1)), W, H, true);
+        let noneSum = 0, fullSum = 0, side = 0;
+        for (let y = 0; y < H; y++) for (let x = 10; x < W / 2 - 25; x++) {
+            noneSum += halves[y * W + x];
+            fullSum += halves[y * W + (W - 1 - x)];
+            side++;
+        }
+        ok(`${name} · no tone prints at most a hairline, and a full tone nearly solid ink`, noneSum / side < 0.1 && fullSum / side > 0.9,
+            `none ${(noneSum / side).toFixed(2)}, full ${(fullSum / side).toFixed(2)}`);
+    }
+    {
+        const bent = wavesAlpha(ramp2, W, H, true), level = wavesAlpha(ramp2, W, H, true, { bend: 0 });
+        const moved = bent.reduce((s, v, i) => s + Math.abs(v - level[i]), 0) / bent.length;
+        ok('waves · the lines bend with the tone', moved > 0.15, `differs from level lines by ${moved.toFixed(2)}`);
+    }
+    // A card's drawing is shrunk four times: its marks, drawn four times as
+    // large, still print as marks once shrunk, where the page's would be grey.
+    {
+        const big = linesAlpha(new Float32Array(W * H).fill(0.5), W, H, true, { period: 20 });
+        const shrunk = Array.from({ length: (W / 4) * (H / 4) }, (_, j) => {
+            const x0 = (j % (W / 4)) * 4, y0 = Math.floor(j / (W / 4)) * 4;
+            let s = 0; for (let y = y0; y < y0 + 4; y++) for (let x = x0; x < x0 + 4; x++) s += big[y * W + x];
+            return s / 16;
+        });
+        const spread = Math.max(...shrunk) - Math.min(...shrunk);
+        ok('lines · marks drawn larger for a card still print as marks once shrunk', spread > 0.6, `shrunk spread ${spread.toFixed(2)}`);
+    }
 
     const ramp = Float32Array.from({ length: 101 }, (_, i) => i / 100);
     const light = tintAlpha(ramp, 101, 1, false, 0);
@@ -343,6 +377,10 @@ if (client) {
     ok('looks · the client and the server name the same looks, and the same ink looks',
         PHOTO_LOOKS.join() === SERVER_LOOKS.join() && INK_LOOKS.join() === SERVER_INK_LOOKS.join(),
         `client ${PHOTO_LOOKS.join()} / ${INK_LOOKS.join()}, server ${SERVER_LOOKS.join()} / ${SERVER_INK_LOOKS.join()}`);
+    const schemaLooks = (read('server/settingsSchema.js').match(/const PHOTO_LOOK_IDS = \[([^\]]*)\]/)?.[1] ?? '')
+        .split(',').map((s) => s.trim().replace(/^'|'$/g, '')).filter(Boolean);
+    ok('looks · the settings writer accepts exactly the server\'s looks', schemaLooks.join() === SERVER_LOOKS.join(),
+        `settingsSchema ${schemaLooks.join()}, server ${SERVER_LOOKS.join()}`);
     ok('looks · the client names the server\'s drawing version, so a look drawn anew is fetched anew',
         client.PHOTO_LOOKS_VERSION === LOOKS_VERSION, `client ${client.PHOTO_LOOKS_VERSION}, server ${LOOKS_VERSION}`);
     ok('looks · every look has a name', PHOTO_LOOKS.every((look) => typeof PHOTO_LOOK_NAMES[look] === 'string' && PHOTO_LOOK_NAMES[look]), 'a look without a name');
@@ -562,6 +600,35 @@ try {
     };
     const cardInk = cardBytes.lines?.length ? await inkShare(cardBytes.lines) : 0;
     ok('render · the lines card draws the lines, not a blank page', cardInk > 0.005, `${(cardInk * 100).toFixed(2)}% of the card inked`);
+    // A grey ramp drawn as each marked look's card: in its middle grey the
+    // card still shows marks, pixels of page and pixels of ink, where marks
+    // spaced for the page would shrink into a flat grey.
+    {
+        const ramp = createCanvas(1280, 640);
+        const rctx = ramp.getContext('2d');
+        const grad = rctx.createLinearGradient(0, 0, 1280, 0);
+        grad.addColorStop(0, '#000000');
+        grad.addColorStop(1, '#ffffff');
+        rctx.fillStyle = grad;
+        rctx.fillRect(0, 0, 1280, 640);
+        const rampImg = await loadImage(await ramp.encode('png'));
+        const flat = [];
+        for (const look of ['lines', 'waves', 'dots']) {
+            const img = await loadImage(await drawLook(rampImg, { look, width: 320, dark: false, inks: ['#336699'], page: '#f1f5f9' }));
+            const c = createCanvas(img.width, img.height);
+            const ctx = c.getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            const px = ctx.getImageData(0, 0, img.width, img.height).data;
+            let page = 0, ink = 0, n = 0;
+            for (let y = 0; y < img.height; y++) for (let x = Math.round(img.width * 0.35); x < img.width * 0.65; x++, n++) {
+                const i = (y * img.width + x) * 4;
+                if (Math.abs(px[i] - 0xf1) + Math.abs(px[i + 1] - 0xf5) + Math.abs(px[i + 2] - 0xf9) < 60) page++;
+                if (Math.abs(px[i] - 0x33) + Math.abs(px[i + 1] - 0x66) + Math.abs(px[i + 2] - 0x99) < 90) ink++;
+            }
+            if (img.width !== 320 || page / n < 0.1 || ink / n < 0.1) flat.push(`${look} ${img.width} wide, page ${(page / n * 100).toFixed(0)}%, ink ${(ink / n * 100).toFixed(0)}%`);
+        }
+        ok('render · a card of lines, waves or dots still shows its marks', flat.length === 0, flat.join('; '));
+    }
     const noPage = await fetch(`${base}/api/page-photo/${id}/lines?w=320&dark=0&ink=336699`);
     ok('render · an ink look without its page is refused', noPage.status === 400, `${noPage.status}`);
     // A photo a pixel tall or wide is still a photo: kept, and every look drawn.

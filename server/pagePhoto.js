@@ -21,7 +21,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { dataPaths } from './paths.js';
 import { makePrivateDir, PRIVATE_FILE_MODE } from './privateFiles.js';
 import { stillPhotoHeader } from './imageHeader.js';
-import { INK_LOOKS, PHOTO_LOOKS, lightness, linesAlpha, paintInk, softPixels, tintAlpha } from './pagePhotoLooks.js';
+import { INK_LOOKS, PHOTO_LOOKS, dotsAlpha, lightness, linesAlpha, paintInk, softPixels, tintAlpha, wavesAlpha } from './pagePhotoLooks.js';
 
 /** The long side of the photo as kept, in pixels: sharp on a 1440p screen at 1.5x. */
 export const PHOTO_EDGE = 2560;
@@ -44,7 +44,7 @@ export const PRUNE_GRACE_MS = 10 * 60 * 1000;
 /** Bumped when a look's drawing changes, so no render of the old one is
  *  served. The client puts it in each address (pagePattern.ts
  *  `PHOTO_LOOKS_VERSION`), so no browser keeps showing the old one either. */
-export const LOOKS_VERSION = 1;
+export const LOOKS_VERSION = 2;
 
 export const PHOTO_ID_RE = /^[a-f0-9]{64}$/;
 const INK_RE = /^[0-9a-f]{6}(?:-[0-9a-f]{6}){3}$|^[0-9a-f]{6}$/;
@@ -215,7 +215,7 @@ export function renderRequest({ id, look, w, dark, ink, page }) {
  * no detail to show; the ink looks, faint behind their veil, gain little from more pixels and cost
  * a lot, and are worked out on the server's one thread.
  */
-export const LOOK_MAX_WIDTH = Object.freeze({ original: 2560, soft: 1280, tinted: 1280, lines: 1280 });
+export const LOOK_MAX_WIDTH = Object.freeze({ original: 2560, soft: 1280, tinted: 1280, lines: 1280, waves: 1280, dots: 1280 });
 
 const renderName = (r) => `${r.id}-${r.look}-${r.width}${r.inks.length ? `-${r.dark ? 'd' : 'l'}-${r.page.slice(1)}-${r.inks.map(i => i.slice(1)).join('')}` : ''}-v${LOOKS_VERSION}.webp`;
 
@@ -282,11 +282,18 @@ function drawn(img, w, h) {
 const SOFT_EDGE = 96;
 /** The soft look's blur, in pixels of that small copy. */
 const SOFT_SIGMA = 2.5;
-/** The lines' and the tint's scale, in pixels of a drawing INK_EDGE long. */
-const LINE_SIGMA = 1.4;
+/** The tint's blur, in pixels of a drawing INK_EDGE long. */
 const TINT_SIGMA = 0.8;
+/** How much larger the lines and dots are drawn for a width under INK_EDGE:
+ *  a card's drawing is made at the page's size and shrunk, and marks spaced
+ *  for the page would shrink under two pixels apart and print a flat grey. */
+const markScale = (width) => (width < INK_EDGE ? INK_EDGE / width : 1);
 /** The long side the ink looks are found at, whatever the width asked. */
 const INK_EDGE = 1280;
+/** The lines' and the waves' spacing, and the dots' grid, in pixels of a
+ *  drawing INK_EDGE long (shown about 1.5x on a 1920-wide screen). */
+const LINE_PERIOD = 5;
+const DOT_CELL = 7;
 
 /**
  * One look of a photo as WebP bytes.
@@ -310,17 +317,18 @@ export async function drawLook(img, { look, width, dark, inks, page }) {
         // Drawn up with smoothing, which is itself the last of the blur.
         return drawn(sc, w, h).encode('webp', 80);
     }
-    // Found at the page's size and drawn down for a card, so the card shows
-    // the page's lines (found at a card's size, a stroke is under a pixel
-    // wide and no line is left). A smaller photo is drawn up to that size
-    // first, so its lines have the same weight.
+    // Found at the page's size and drawn down for a card, so a card's tone is
+    // read from the same detail as the page's (its marks are drawn larger,
+    // `markScale`). A smaller photo is drawn up to that size first.
     const up = INK_EDGE / Math.max(img.width, img.height);
     const work = { w: Math.max(1, Math.round(img.width * up)), h: Math.max(1, Math.round(img.height * up)) };
     const c = drawn(img, work.w, work.h);
     const ctx = c.getContext('2d');
     const lum = lightness(ctx.getImageData(0, 0, work.w, work.h).data);
-    const alpha = look === 'lines'
-        ? linesAlpha(lum, work.w, work.h, { sigma: LINE_SIGMA })
+    const scale = markScale(width);
+    const alpha = look === 'lines' ? linesAlpha(lum, work.w, work.h, dark, { period: LINE_PERIOD * scale })
+        : look === 'waves' ? wavesAlpha(lum, work.w, work.h, dark, { period: LINE_PERIOD * scale })
+        : look === 'dots' ? dotsAlpha(lum, work.w, work.h, dark, { cell: DOT_CELL * scale })
         : tintAlpha(lum, work.w, work.h, dark, TINT_SIGMA);
     const out = ctx.createImageData(work.w, work.h);
     paintInk(alpha, work.w, work.h, inks, page, out.data);

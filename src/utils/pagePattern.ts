@@ -1128,13 +1128,14 @@ export function patternTileCss(tileRem: number, rootPx: number, dpr: number): st
 // over the whole photo (`--page-photo-hide`, index.css), so moving the slider
 // never asks the server for anything.
 
-export const PHOTO_LOOKS = ['original', 'soft', 'tinted', 'lines'] as const;
+export const PHOTO_LOOKS = ['original', 'soft', 'tinted', 'lines', 'waves', 'dots'] as const;
 export type PhotoLook = typeof PHOTO_LOOKS[number];
 /** The looks drawn in an ink, which the Colour switch picks. */
-export const INK_LOOKS: readonly PhotoLook[] = ['tinted', 'lines'];
+export const INK_LOOKS: readonly PhotoLook[] = ['tinted', 'lines', 'waves', 'dots'];
 export const PHOTO_LOOK_NAMES: Record<PhotoLook, string> = {
     // Not the Original key: in Japanese and Chinese it reads as the original text.
     original: k('Unchanged'), soft: k('Soft'), tinted: k('Tinted'), lines: k('Lines'),
+    waves: k('Waves'), dots: k('Dots'),
 };
 
 /** The photo the setting names (`page_pattern_photo`): the id the upload
@@ -1187,7 +1188,7 @@ function photoInks(mode: ThemeMode, tint: string, colour: PatternColour): string
 
 /** The server's LOOKS_VERSION (server/pagePhoto.js): a look drawn anew gets
  *  a new address, which no browser has kept. */
-export const PHOTO_LOOKS_VERSION = 1;
+export const PHOTO_LOOKS_VERSION = 2;
 
 /** The address of the photo drawn in its look, for a mode, a tint, a colour
  *  and a width; null with no photo. The address names everything drawn into
