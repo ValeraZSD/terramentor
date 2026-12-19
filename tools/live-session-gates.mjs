@@ -1016,6 +1016,21 @@ try {
     await call('POST', `/api/live/sessions/${id}/mute`, { on: true });
     r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
     ok('mutes with no mark (as the strip sends) still go through', r.json?.muted === false, r.text);
+    // Two Resumes after Pause 1, one held up; then Pause 2 and Resume 2, the Resume landing first; then
+    // the held-up Resume 1, then Pause 2. The Resume after 2 stands: the record never goes back to 1.
+    await call('POST', `/api/live/sessions/${id}/pause`, { press: 'q8a.1' });
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'q8a.1', seen: r.json?.seq + 100 });
+    await call('POST', `/api/live/sessions/${id}/resume`, { after: 'q8a.2', seen: r.json?.seq });
+    await call('POST', `/api/live/sessions/${id}/resume`, { after: 'q8a.1', seen: r.json?.seq });
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'q8a.2' });
+    ok('a Pause landing after its Resume stays undone, even after an older Resume landed in between', r.json?.state === 'live', r.text);
+    // Page A's Unmute 1 held up, its Mute 2 heard; then page B (reloaded) presses Unmute 1 and Mute 2.
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'a4a.2' });
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'b4b.1' });
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'b4b.2' });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'a4a.1' });
+    ok('a page\'s late Unmute is refused even after another page pressed since', r.json?.muted === true, r.text);
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
     r = await call('POST', `/api/live/sessions/${id}/pause`, { press: '<b>x</b>' });
     ok('a mark that is not letters, digits, dots or dashes is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
     r = await call('POST', `/api/live/sessions/${id}/pause`, {});

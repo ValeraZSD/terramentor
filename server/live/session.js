@@ -112,12 +112,23 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         return ap !== bp || Number(an) > Number(bn);
     };
     const samePage = (/** @type {string} */ a, /** @type {string} */ b) => a.split('.')[0] === b.split('.')[0];
-    /** The newest Pause mark a Resume of the page was pressed after: that Pause, arriving late, is not applied again. */
-    let resumedAfter = /** @type {string | null} */ (null);
+    /** Per page, the highest press number among marks of one kind: it only ever rises, so a request
+     *  held up on the way cannot lower it. */
+    const highest = () => {
+        const by = /** @type {Map<string, number>} */ (new Map());
+        return {
+            /** Whether `mark` is at or below the highest of its page. @param {string} mark */
+            covers: (mark) => { const [p, n] = mark.split('.'); return by.has(p) && Number(n) <= /** @type {number} */ (by.get(p)); },
+            /** @param {string} mark */
+            note: (mark) => { const [p, n] = mark.split('.'); by.set(p, Math.max(by.get(p) ?? -1, Number(n))); },
+        };
+    };
+    /** The Pause marks a Resume of each page was pressed after: such a Pause, arriving late, is not applied again. */
+    const resumedAfter = highest();
     /** The state number of the pause that holds it now: a Resume from another page must have seen it. */
     let pausedSeq = 0;
-    /** The page's mark for its newest Mute or Unmute press: an older one that arrives later is refused. */
-    let muteMark = /** @type {string | null} */ (null);
+    /** Each page's newest Mute or Unmute press: an older one of that page that arrives later is refused. */
+    const muteMarks = highest();
     /** @type {Set<PageWriter>} */
     const pages = new Set();
     let pageGoneSince = now();
@@ -311,7 +322,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     function pause(reason = 'learner', by = null) {
         // A Pause the page's Resume was already pressed after (Pause, then Resume, and the Pause arrives
         // last): the Resume was the learner's last word.
-        if (by && resumedAfter && samePage(by, resumedAfter) && !madeAfter(by, resumedAfter)) { sayState(); return; }
+        if (by && resumedAfter.covers(by)) { sayState(); return; }
         // A newer press of the page while already paused: the pause is now that press's, so the page lets
         // go of its hold on it, and a Resume pressed before it is refused (`resume`).
         if (state === 'paused' && by && madeAfter(by, pausedBy)) { pausedBy = by; sayState(); pausedSeq = seq; return; }
@@ -435,7 +446,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             lastFrameN = 0;
             if (state === 'live') {
                 // Its Pause may still be on its way: when it lands, it is not applied (`pause`).
-                if (after) resumedAfter = after;
+                if (after) resumedAfter.note(after);
                 epoch++;
                 sayState();
                 return;
@@ -454,7 +465,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             state = 'live';
             why = '';
             pausedBy = null;
-            if (after) resumedAfter = after;
+            if (after) resumedAfter.note(after);
             lastActivity = lastHeard = now();
             // The page sends the window whole on its next beat, so the teacher sees it as it is now;
             // nothing from before the pause goes ahead of it, and no gap from then holds it back.
@@ -470,8 +481,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             if (state === 'ended') return;
             // An earlier press of the page that arrives after a later one (Unmute, then Mute, and the
             // Unmute held up on the way) would undo it: the later press stands.
-            if (press && muteMark && samePage(press, muteMark) && !madeAfter(press, muteMark)) return;
-            if (press) muteMark = press;
+            if (press && muteMarks.covers(press)) return;
+            if (press) muteMarks.note(press);
             if (muted === !!on) return;
             muted = !!on;
             // Audio taken just before, still waiting for a link being renewed, goes no further either.
