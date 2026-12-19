@@ -1176,23 +1176,29 @@ for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
     check('...a head start for a topic measured elsewhere meanwhile is not written', [m.placement_prior, m.total_attempts, w.same()], [null, 1, [0, 0]]);
     w.close();
 }
-{
+for (const coarseToo of [false, true]) {
     // Within one second: an answer whose time keeps its milliseconds (.100)
     // and a head start placed on another copy at .200. The head start came
-    // after the answer, so it stands nowhere.
+    // after the answer, so it stands nowhere; also when another answer of
+    // that second keeps the whole second only (CURRENT_TIMESTAMP) and sorts first.
     const w = world();
     const [d1, d2] = w.ds;
     const { X } = course(d1);
     await w.settle();
-    w.later(1000 - (w.sim.now % 1000) + 100); answer(d1, X, 1, 1);
+    w.later(1000 - (w.sim.now % 1000) + 100);
+    if (coarseToo) answer(d1, X, 1, 1);
+    answer(d1, X, 1, 1);
     const iso = S.isoOf(w.sim.now);
-    d1.stamp(() => d1.run('UPDATE mastery_evidence SET created_at = ? WHERE node_id = ?', iso, idOf(d1, 'nodes', X)));
+    const coarse = iso.replace('T', ' ').slice(0, 19);
+    const rows = d1.all('SELECT id FROM mastery_evidence WHERE node_id = ? ORDER BY id', idOf(d1, 'nodes', X)).map(r => r.id);
+    d1.stamp(() => rows.forEach((id, i) => d1.run('UPDATE mastery_evidence SET created_at = ? WHERE id = ?',
+        i === rows.length - 1 ? iso : coarse, id)));
     w.later(100); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.7));
     await w.sync(d1); await w.sync(d2);
     await w.settle();
     const m = estimateOn(w.master, X);
-    check('a head start placed 100 ms after an answer timed to the millisecond is not written',
-        [iso.slice(-5), m.placement_prior, m.total_attempts, w.same()], ['.100Z', null, 1, [0, 0]]);
+    check(`a head start placed 100 ms after an answer timed to the millisecond is not written${coarseToo ? ' (a whole-second answer too)' : ''}`,
+        [iso.slice(-5), m.placement_prior, m.total_attempts, w.same()], ['.100Z', null, rows.length, [0, 0]]);
     w.close();
 }
 {

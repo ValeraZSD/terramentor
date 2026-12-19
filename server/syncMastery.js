@@ -230,14 +230,22 @@ function standingClaimLift(ctx, nodeId, current) {
  * desktop asks for the master's word. Returns whether anything changed.
  */
 /**
- * When the topic's first answer here was given (-Infinity: none readable, so
- * no head start goes under it). `precise`: its time keeps fractions of a
- * second; one written by CURRENT_TIMESTAMP keeps the whole second only.
+ * Whether a head start placed at `at` came before every answer here. Each
+ * answer counts at the precision its time keeps: one written by
+ * CURRENT_TIMESTAMP by the whole second, one with fractions to the
+ * millisecond. No answer, or one whose time is unreadable: no.
  */
-function firstAnswer(ctx, nodeId) {
-    const first = ctx.prep(`SELECT created_at FROM mastery_evidence WHERE node_id = ? AND evidence_type != 'placement'
-        ORDER BY julianday(created_at) LIMIT 1`).pluck().get(nodeId);
-    return readableTime(first) ? { ms: timeMs(first), precise: /:\d\d\.\d/.test(first) } : { ms: -Infinity, precise: true };
+function placedBeforeAnswers(ctx, nodeId, at) {
+    if (!readableTime(at)) return false;
+    const atMs = timeMs(at);
+    const firstOf = (fraction) => ctx.prep(`SELECT created_at FROM mastery_evidence WHERE node_id = ?
+        AND evidence_type != 'placement' AND (created_at GLOB '*:[0-9][0-9].[0-9]*') = ?
+        ORDER BY julianday(created_at) LIMIT 1`).pluck().get(nodeId, fraction ? 1 : 0);
+    const precise = firstOf(true), coarse = firstOf(false);
+    if (precise == null && coarse == null) return false;
+    if (precise != null && !(readableTime(precise) && timeMs(precise) >= atMs)) return false;
+    if (coarse != null && !(readableTime(coarse) && Math.floor(timeMs(coarse) / 1000) >= Math.floor(atMs / 1000))) return false;
+    return true;
 }
 
 export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {}) {
@@ -273,12 +281,7 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
         // applySeededPrior writes no head start onto a measured topic: one
         // placed before every answer here was there first (the copy answered on
         // top of it; answers travel ahead of estimates), and the answers are replayed on it.
-        // By the whole second when the answer's time keeps no more (CURRENT_TIMESTAMP).
-        if (measured) {
-            const first = firstAnswer(ctx, nodeId);
-            const unit = first.precise ? 1 : 1000;
-            if (!(readableTime(seeds[col.at]) && Math.floor(first.ms / unit) >= Math.floor(timeMs(seeds[col.at]) / unit))) continue;
-        }
+        if (measured && !placedBeforeAnswers(ctx, nodeId, seeds[col.at])) continue;
         if (readableTime(rec[col.at]) && readableTime(seeds[col.at]) && timeMs(seeds[col.at]) < timeMs(rec[col.at])) continue;
         // The same head start sent again (its answer lost) changes nothing: a
         // replay would drop the claims taken on top of it since.
