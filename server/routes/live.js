@@ -560,7 +560,9 @@ app.post('/api/live/sessions/:id/mute', theSession, (req, res) => {
     if (typeof on !== 'boolean') return res.status(400).json({ ...apiError('expected on: true or false'), reason: 'bad-mute' });
     // The page's mark for the press, as for Pause: an earlier press that arrives later is refused.
     const press = req.body?.press;
-    session.mute(on, pressMark(press));
+    // The newest state the page had taken: an Unmute must have seen a Mute pressed on the strip.
+    const seen = req.body?.seen;
+    session.mute(on, pressMark(press), Number.isSafeInteger(seen) ? seen : undefined);
     res.json(session.state());
 });
 

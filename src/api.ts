@@ -1044,7 +1044,7 @@ export const api = {
         request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel, ...onWindow }), timeout: 45000 }),
     /** Another window for a window session whose window was closed. */
     liveWindow: (id: string, window: string) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/window`, { method: 'POST', body: JSON.stringify({ window }), timeout: 15000 }),
-    liveMute: (id: string, on: boolean, press?: string) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/mute`, { method: 'POST', body: JSON.stringify({ on, press }) }),
+    liveMute: (id: string, on: boolean, press?: string, seen?: number) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/mute`, { method: 'POST', body: JSON.stringify({ on, press, seen }) }),
     liveHelp: (id: string, level: LiveHelpLevel) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/help`, { method: 'POST', body: JSON.stringify({ level }) }),
     liveControl: (id: string, action: 'pause' | 'resume' | 'end', body: { press?: string; after?: string; seen?: number } = {}) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) }),
     /** Microphone audio (16 kHz 16-bit) or one JPEG frame, as raw bytes. A lost one is not sent again: the next is newer.

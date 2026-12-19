@@ -127,8 +127,14 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     const resumedAfter = highest();
     /** The state number of the pause that holds it now: a Resume from another page must have seen it. */
     let pausedSeq = 0;
+    /** The state number of a pause with no mark (the strip, the key, the server) under the one that holds
+     *  it now, kept when a page's Pause takes that pause over: a page's Resume must have seen it all the
+     *  same, or a Pause and Resume of the page held up on the way would undo it. 0: none. */
+    let unmarkedPauseSeq = 0;
     /** Each page's newest Mute or Unmute press: an older one of that page that arrives later is refused. */
     const muteMarks = highest();
+    /** The state number of the newest Mute from the strip: a page's Unmute must have seen it. 0: none. */
+    let unmarkedMuteSeq = 0;
     /** @type {Set<PageWriter>} */
     const pages = new Set();
     let pageGoneSince = now();
@@ -343,6 +349,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         captionTurnOver = true;
         sayState();
         pausedSeq = seq;
+        unmarkedPauseSeq = by ? 0 : seq;
     }
 
     /** @param {string} reason */
@@ -458,6 +465,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             // way), nor against a pause with none (the strip, the key, the idle timer): a Resume must
             // then have seen that pause.
             if (after && (!pausedBy || !samePage(pausedBy, after)) && typeof seen === 'number' && seen < pausedSeq) { sayState(); return; }
+            // Nor one that had not seen a pause with no mark that a page's Pause took over since: that
+            // Pause, held up on the way, says nothing of what the learner did on the strip meanwhile.
+            if (after && typeof seen === 'number' && seen < unmarkedPauseSeq) { sayState(); return; }
             // The watched window was closed: it stays paused until another is picked (`useWindow`), also
             // for a Resume sent before the page heard of the close.
             if (mode === 'window' && !windowNow) { sayState(); return; }
@@ -465,6 +475,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             state = 'live';
             why = '';
             pausedBy = null;
+            unmarkedPauseSeq = 0;
             if (after) resumedAfter.note(after);
             lastActivity = lastHeard = now();
             // The page sends the window whole on its next beat, so the teacher sees it as it is now;
@@ -476,18 +487,23 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         /**
          * The microphone muted or not, from the page or the strip.
          * @param {boolean} on @param {string} [press] the page's mark for the press, if it sent one
+         * @param {number} [seen] the number of the newest state the page had taken when it was pressed
          */
-        mute(on, press) {
+        mute(on, press, seen) {
             if (state === 'ended') return;
             // An earlier press of the page that arrives after a later one (Unmute, then Mute, and the
             // Unmute held up on the way) would undo it: the later press stands.
             if (press && muteMarks.covers(press)) return;
+            // A page's Unmute pressed before a Mute on the strip, and arriving after it, would undo it too:
+            // it must have seen that Mute. (A late Mute only leaves the microphone off.)
+            if (press && !on && typeof seen === 'number' && seen < unmarkedMuteSeq) return;
             if (press) muteMarks.note(press);
             if (muted === !!on) return;
             muted = !!on;
             // Audio taken just before, still waiting for a link being renewed, goes no further either.
             if (muted) engine?.dropAudio?.();
             sayState();
+            if (!press && muted) unmarkedMuteSeq = seq;
         },
         /**
          * A press on the strip beside the window, or the pause key.

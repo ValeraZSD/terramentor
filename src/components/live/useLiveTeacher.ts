@@ -945,7 +945,7 @@ export function useLiveTeacher() {
         setMuted(on);
         try {
             // Marked as Pause is, so an earlier press that reaches the server after this one is refused there.
-            const s = await api.liveMute(id, on, `${pageMark.current}.${press}`);
+            const s = await api.liveMute(id, on, `${pageMark.current}.${press}`, lastState.current?.id === id ? lastState.current.seq : undefined);
             // The answer to an earlier press says nothing of a later one still on its way (Unmute,
             // then Mute): only the latest press's answer is taken.
             if (press !== mutePresses.current) return;

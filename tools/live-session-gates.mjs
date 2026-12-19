@@ -1005,7 +1005,17 @@ try {
     ok('a Pause marked with no press number is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
     r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'p5w1.2' });
     ok('and a well-formed Pause after it still takes the pause over', r.json?.pausedBy === 'p5w1.2', r.text);
-    await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.2', seen: r.json?.seq });
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.2', seen: r.json?.seq });
+    // The page's Pause 1 and its Resume after it are both held up on the way; meanwhile the learner pauses
+    // on the strip (no mark). The Pause lands and takes that pause over, then the Resume lands.
+    const beforeStripPause = r.json?.seq;
+    await call('POST', `/api/live/sessions/${id}/pause`, {});
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'r2d.1' });
+    ok('a page\'s late Pause takes over a pause from the strip', r.json?.state === 'paused' && r.json?.pausedBy === 'r2d.1', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'r2d.1', seen: beforeStripPause });
+    ok('its Resume, pressed before the strip\'s Pause and landing after, leaves it paused all the same', r.json?.state === 'paused', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'r2d.1', seen: r.json?.seq });
+    ok('a Resume of the page that had seen the strip\'s Pause resumes', r.json?.state === 'live', r.text);
     // Unmute (press 1) held up on the way; Mute (press 2) lands first.
     r = await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'p5w1.2' });
     ok('a Mute sent with its press\'s mark mutes', r.json?.muted === true, r.text);
@@ -1030,6 +1040,14 @@ try {
     await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'b4b.2' });
     r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'a4a.1' });
     ok('a page\'s late Unmute is refused even after another page pressed since', r.json?.muted === true, r.text);
+    // Muted; the page's Unmute is held up on the way while the learner unmutes and mutes again on the strip.
+    const mutedSeen = r.json?.seq;
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 's6m.1', seen: mutedSeen });
+    ok('a page\'s Unmute pressed before a Mute on the strip, landing after it, is refused', r.json?.muted === true, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 's6m.2', seen: r.json?.seq });
+    ok('one pressed after the page saw that Mute unmutes', r.json?.muted === false, r.text);
     await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
     r = await call('POST', `/api/live/sessions/${id}/pause`, { press: '<b>x</b>' });
     ok('a mark that is not letters, digits, dots or dashes is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
