@@ -444,8 +444,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             // Pressed before the Pause that holds it, and arrived after: that Pause stands.
             if (after && pausedBy && madeAfter(pausedBy, after) && samePage(pausedBy, after)) { sayState(); return; }
             // A mark cannot order presses across pages (a page reloaded since, its Resume held up on the
-            // way): a Resume from another page than the Pause's must have seen that pause.
-            if (after && pausedBy && !samePage(pausedBy, after) && typeof seen === 'number' && seen < pausedSeq) { sayState(); return; }
+            // way), nor against a pause with none (the strip, the key, the idle timer): a Resume must
+            // then have seen that pause.
+            if (after && (!pausedBy || !samePage(pausedBy, after)) && typeof seen === 'number' && seen < pausedSeq) { sayState(); return; }
             // The watched window was closed: it stays paused until another is picked (`useWindow`), also
             // for a Resume sent before the page heard of the close.
             if (mode === 'window' && !windowNow) { sayState(); return; }

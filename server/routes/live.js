@@ -495,6 +495,9 @@ app.get('/api/live/sessions/:id/events', theSession, (req, res) => {
 /** A whole number from the query, or null. @param {unknown} v */
 const count = (v) => { const n = typeof v === 'string' && /^\d{1,15}$/.test(v) ? Number(v) : NaN; return Number.isSafeInteger(n) ? n : null; };
 /** @param {import('express').Response} res */
+/** A page's mark for a press: its page (letters, digits, dash) and the press's number (`p.0`: none yet).
+ *  Anything else is taken as no mark, so a number that is not one never orders presses. */
+const pressMark = (/** @type {unknown} */ v) => (typeof v === 'string' && /^[A-Za-z0-9_-]{1,48}\.\d{1,9}$/.test(v) ? v : undefined);
 const stale = (res) => res.status(409).json({ ...apiError('captured before the session last paused, or overtaken by a newer picture'), reason: 'stale' });
 
 const rawAudio = express.raw({ type: 'application/octet-stream', limit: AUDIO_LIMIT });
@@ -535,9 +538,9 @@ app.post('/api/live/sessions/:id/help', theSession, (req, res) => {
 
 app.post('/api/live/sessions/:id/pause', theSession, (req, res) => {
     const session = /** @type {any} */ (req).liveSession;
-    // The page's mark for the press (letters, digits, dot, dash), echoed in the paused state it makes.
+    // The page's mark for the press (`pressMark`), echoed in the paused state it makes.
     const press = req.body?.press;
-    session.pause('learner', typeof press === 'string' && /^[\w.-]{1,64}$/.test(press) ? press : null);
+    session.pause('learner', pressMark(press) ?? null);
     res.json(session.state());
 });
 
@@ -547,7 +550,7 @@ app.post('/api/live/sessions/:id/resume', theSession, (req, res) => {
     const after = req.body?.after;
     // The newest state the page had taken: a Resume from another page than the Pause's must have seen it.
     const seen = req.body?.seen;
-    session.resume(typeof after === 'string' && /^[\w.-]{1,64}$/.test(after) ? after : undefined, Number.isSafeInteger(seen) ? seen : undefined);
+    session.resume(pressMark(after), Number.isSafeInteger(seen) ? seen : undefined);
     res.json(session.state());
 });
 
@@ -557,7 +560,7 @@ app.post('/api/live/sessions/:id/mute', theSession, (req, res) => {
     if (typeof on !== 'boolean') return res.status(400).json({ ...apiError('expected on: true or false'), reason: 'bad-mute' });
     // The page's mark for the press, as for Pause: an earlier press that arrives later is refused.
     const press = req.body?.press;
-    session.mute(on, typeof press === 'string' && /^[\w.-]{1,64}$/.test(press) ? press : undefined);
+    session.mute(on, pressMark(press));
     res.json(session.state());
 });
 
@@ -582,6 +585,9 @@ app.post('/api/live/sessions/:id/window', onThisComputer, theSession, async (req
         await untilUnwatched();
         // Let go while this waited: the session draws through that helper, and its exit ends the session.
         if (givenUp.has(link)) return refuse(res, 502, 'helper', couldNot);
+        // Ended while this waited: no watch is started for it (the check after the answer covers an
+        // End that comes while the watch is on its way).
+        if (current !== session || session.state().state === 'ended') return res.status(404).json(apiError('no such screen teacher session'));
         watching = await link.request('watch', { id: windowId, epoch: session.state().epoch, ...stripLook }, WATCH_WAIT_MS);
     } catch (err) {
         // A watch answered after its wait would leave the helper watching a window the session does not know.

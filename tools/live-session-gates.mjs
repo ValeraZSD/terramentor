@@ -993,6 +993,19 @@ try {
     r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'n7q2.2' });
     r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.0', seen: r.json?.seq });
     ok('a page loaded after a pause it did not make, and that saw it, resumes it', r.json?.state === 'live', r.text);
+    // A Resume held up on the way while the learner resumed and paused again on the strip (no mark).
+    const beforeStrip = r.json?.seq;
+    await call('POST', `/api/live/sessions/${id}/pause`, {});
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.0', seen: beforeStrip });
+    ok('a page\'s Resume that had not seen a pause from the strip is refused', r.json?.state === 'paused', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.0', seen: r.json?.seq });
+    ok('one that had seen it resumes', r.json?.state === 'live', r.text);
+    // A mark whose press number is not a number orders nothing: it is taken as no mark.
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'p5w1.bad' });
+    ok('a Pause marked with no press number is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'p5w1.2' });
+    ok('and a well-formed Pause after it still takes the pause over', r.json?.pausedBy === 'p5w1.2', r.text);
+    await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.2', seen: r.json?.seq });
     // Unmute (press 1) held up on the way; Mute (press 2) lands first.
     r = await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'p5w1.2' });
     ok('a Mute sent with its press\'s mark mutes', r.json?.muted === true, r.text);

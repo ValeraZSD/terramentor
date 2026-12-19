@@ -234,7 +234,6 @@ section('2. the link to the helper process');
     await settle();
     ok('the helper failing at a question is an error for whoever asked, not an empty answer', failedAt?.kind === 'failed', String(failedAt));
 
-    const before = logs.length;
     // A line the helper would otherwise take whole (its extra field is ignored), only too long.
     const big = JSON.stringify({ t: 'held', on: false, pad: 'x'.repeat(P.MAX_LINE_FROM_HELPER) });
     child.stdout.write(big.slice(0, 1000));
@@ -244,9 +243,11 @@ section('2. the link to the helper process');
     await settle();
     ok('an oversized line is dropped', !events.some(e => e.t === 'held' && e.on === false), JSON.stringify(events.map(e => e.t)));
     ok('and the next line still arrives', events.some(e => e.t === 'held' && e.on === true), JSON.stringify(events.map(e => e.t)));
+    // A fresh baseline: the oversized line above logged a refusal of its own.
+    const beforePress = logs.length;
     child.say('{"t":"press","what":"rm -rf","via":"strip","title":"Secret window"}');
     await settle();
-    const said = logs.slice(before).join('\n');
+    const said = logs.slice(beforePress).join('\n');
     ok('a refused line is logged without what it held', said.length > 0 && !said.includes('Secret window') && !said.includes('rm -rf'), said);
     ok('and does not reach the session', !events.some(e => e.t === 'press'));
     child.say({ t: 'frame', epoch: 0, n: 1, w: 16, h: 9, jpeg: jpegHeader(16, 9).toString('base64') });
@@ -659,7 +660,8 @@ try {
     r = await call('POST', `/api/live/sessions/${id}/frame?e=0&n=1`, jpegHeader(160, 90), { type: 'image/jpeg' });
     ok('a page cannot send pictures into a window session', r.status === 409 && r.json?.reason === 'window-mode' && routeEngine.frames.length === 0, r.text);
     // First, with no picture sent yet, so the one-a-second gap cannot hide a picture taken in.
-    helper.events({ t: 'frame', epoch: 0, n: 1, w: 640, h: 400, jpeg: jpegHeader(6000, 400).toString('base64') });
+    // One pixel wider than it says, well inside the size limit: only the comparison with `w` refuses it.
+    helper.events({ t: 'frame', epoch: 0, n: 1, w: 640, h: 400, jpeg: jpegHeader(641, 400).toString('base64') });
     ok('a picture whose JPEG is larger than it says is dropped', routeEngine.frames.length === 0);
     helper.events({ t: 'frame', epoch: 0, n: 2, w: 640, h: 400, jpeg: jpegHeader(640, 400).toString('base64') });
     ok('the helper\'s picture reaches the teacher', routeEngine.frames.length === 1);
