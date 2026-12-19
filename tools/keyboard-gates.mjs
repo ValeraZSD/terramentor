@@ -654,6 +654,58 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
             await React.act(async () => r.unmount()); host.remove();
         }
     }
+
+    // Settings opened again while B is out shows B; B is then refused. That
+    // Settings did not send B, and still has to show what the server holds.
+    {
+        const m = await start();
+        if (m.field) {
+            await m.done();
+            const host = doc.createElement('div'); doc.body.append(host);
+            const r = createRoot(host);
+            await React.act(async () => r.render(React.createElement(WebAnswersSection,
+                { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+            const again = doc.querySelector('input[placeholder="http://localhost:8080"]');
+            check('Settings opened again while B is out shows B', again.value === 'http://b.example', again.value);
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            m.answer('refused');
+            await settle();
+            check('...and when B is refused, that Settings shows the saved address again', again.value === 'http://a.example', again.value);
+            await React.act(async () => { again.focus(); });
+            again.blur();
+            await settle();
+            check('...and leaving it unchanged sends nothing', m.puts.length === 1, JSON.stringify(m.puts));
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await React.act(async () => r.unmount()); host.remove();
+        }
+    }
+
+    // The settings read is still out when the learner types B and leaves the
+    // field, and B is saved before the read comes back: the read is older than
+    // B and must not put A back in the field.
+    {
+        const puts = [];
+        globalThis.__webApi = (name, args) => {
+            if (name === 'setSetting') { puts.push(args[1]); return Promise.resolve({ success: true }); }
+            return Promise.resolve({});
+        };
+        const host = doc.createElement('div'); doc.body.append(host);
+        const r = createRoot(host);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await React.act(async () => r.render(React.createElement(WebAnswersSection, { active: true, snapshot: null })));
+        const field = doc.querySelector('input[placeholder="http://localhost:8080"]');
+        await React.act(async () => { field.focus(); });
+        await type(field, 'http://e.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await React.act(async () => r.render(React.createElement(WebAnswersSection,
+            { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+        check('a settings read older than a saved address does not put the old one back',
+            field.value === 'http://e.example' && puts.join() === 'http://e.example', JSON.stringify({ value: field.value, puts }));
+        await React.act(async () => r.unmount()); host.remove();
+    }
 }
 
 section('a letter shortcut is the same letter on any keyboard layout');
