@@ -352,7 +352,7 @@ section('plot — the points a graph is read for are computed, not read off the 
     // The dots are hidden by page CSS, which a saved PNG loses (svgFrames.cloneForFile).
     check('the key-point layer is marked screen-only, so an export leaves it out', /layer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
     // A re-render into the same stage must not stack a second label or keep the snapped cursor.
-    const cleanup = layerSrc.slice(layerSrc.lastIndexOf('return () => {'));
+    const cleanup = layerSrc.slice(layerSrc.lastIndexOf('const detach = () => {'));
     check('disposing the layer removes its label, live region and snapped class from the stage',
         /label\.remove\(\)/.test(cleanup) && /live\.remove\(\)/.test(cleanup) && /classList\.remove\('vb-kp-snapped'\)/.test(cleanup));
     // Crowded dots are thinned for the eye; the keys still reach every one.

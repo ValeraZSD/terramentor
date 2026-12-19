@@ -363,6 +363,29 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`y = 5 gives every x each curve reaches it: −3, 3 and 2 (${got})`, got === 'y: −3 | 3; x: −3, 3 | 2');
             got = await heads();
             check(`...named x at y = 5, under y at x = 1, so the letters are not read crossed (${got})`, got === 'y at x = 1 | x at y = 5');
+            // A dot the readouts put on a curve is reached for as a key point
+            // is: the mouse near it names it as its row does, at the value
+            // typed, not the cursor's own readout beside it (4.965 for x = 5),
+            // and a click pins it until the value it answers changes.
+            const lineDot = await page.evaluate(`(() => {
+                const r = [...document.querySelectorAll('#g g.vb-readouts circle')].map(c => c.getBoundingClientRect()).map(b => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 }));
+                const atX = r.filter(p => r.some(q => q !== p && Math.abs(q.x - p.x) < 0.5));
+                const top = atX.sort((a, b) => a.y - b.y)[0];
+                return top ? { x: Math.round(top.x) + 3, y: Math.round(top.y) - 2 } : null;
+            })()`);
+            const label = `[...document.querySelectorAll('.vb-keypoint-label')].filter(l => !l.hidden).map(l => l.textContent)`;
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: lineDot.x, y: lineDot.y }); await sleep(100);
+            const hovered = { named: await page.evaluate(label), snapped: await page.evaluate(`!!document.querySelector('#g .vb-kp-snapped, #g.vb-kp-snapped')`) };
+            check(`the mouse beside the dot on 2x + 1 names it as its row: y at x = 1, (1, 3), and the cursor's own readout steps aside (${JSON.stringify(hovered)})`,
+                hovered.named.length === 1 && hovered.named[0] === 'y at x = 1(1, 3)' && hovered.snapped);
+            for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: lineDot.x, y: lineDot.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await sleep(100);
+            const pinnedDot = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
+            check(`...a click pins it (${JSON.stringify(pinnedDot)})`, pinnedDot.length === 1 && pinnedDot[0] === 'y at x = 1(1, 3)');
+            await type('x', '2');
+            const movedOn = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
+            check(`...and another x lets the pin go with the dot it named (${JSON.stringify(movedOn)})`, movedOn.length === 0);
+            await type('x', '1');
             const tick = (name) => q(`[...k.querySelectorAll('label')].find(l => l.textContent.trim() === '${name}').querySelector('input').click();`).then(() => sleep(150));
             await tick('Slope');
             check(`the slope draws a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,
