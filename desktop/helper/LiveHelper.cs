@@ -2050,11 +2050,11 @@ namespace Terramentor.LiveHelper {
                 for (IntPtr o = GetWindow(h, GW_OWNER); o != IntPtr.Zero; o = GetWindow(o, GW_OWNER)) {
                     if (o == target) { owned = true; break; }
                     // Owned by another window of the program the learner could have picked (another document's
-                    // dialog): that window's, not this one's. An owner nobody sees (a program's hidden main
-                    // window) says nothing either way.
+                    // dialog): that window's, not this one's, also when this one owns that window in turn. An
+                    // owner nobody sees (a program's hidden main window) says nothing either way.
                     if (Candidates.IsCandidate(o, 0)) ownedElsewhere = true;
                 }
-                if (!owned && ownedElsewhere) return true;
+                if (ownedElsewhere) return true;
                 // A window of its own on the taskbar (an owned one with WS_EX_APPWINDOW) is one the learner
                 // could have picked instead: never pictured with this one, whoever owns it.
                 if (owned && Candidates.IsCandidate(h, 0)) return true;

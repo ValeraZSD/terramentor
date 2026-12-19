@@ -1231,18 +1231,21 @@ async function realHelper(exe, fixtureExe) {
 
         // Windows of the same program that are not its pop-ups stay out: the shell's (File Explorer's
         // windows share the taskbar's and the desktop's process), an unowned pop-up of another thread,
-        // and another window the learner could have picked.
+        // another window the learner could have picked, and one the window owns that the learner could
+        // have picked, with a pop-up of that one's.
         fixture('stray on');
         const straysHere = await fixtureSays('stray shell ', 3000);
+        const strayOwned = await fixtureSays('stray owned ', 3000);
         const strayThere = await fixtureSays('stray thread shown', 3000);
         fixture('tick on');
         await wait(600);
         const fromStray = events.filter(e => e.t === 'frame').length;
         await until(() => events.filter(e => e.t === 'frame').length >= fromStray + 3, 4000);
         const strayFrames = events.filter(e => e.t === 'frame').slice(fromStray);
-        ok('the taskbar\'s class, another thread\'s pop-up and another window of the program stay out of the picture',
-            straysHere === 'stray shell 1 pickable 1' && !!strayThere && strayFrames.length >= 3 && strayFrames.every(e => e.w <= w0 + 2),
-            `${straysHere} | ${strayThere} | ${w0}: ${strayFrames.map(e => e.w).join(',')}`);
+        ok('the taskbar\'s class, another thread\'s pop-up, other windows of the program and their pop-ups stay out of the picture',
+            straysHere === 'stray shell 1 pickable 1' && strayOwned === 'stray owned 1 its dialog 1' && !!strayThere
+            && strayFrames.length >= 3 && strayFrames.every(e => e.w <= w0 + 2),
+            `${straysHere} | ${strayOwned} | ${strayThere} | ${w0}: ${strayFrames.map(e => e.w).join(',')}`);
         // Pictures after the first reuse the pixel buffers: still the window as it shows.
         const later = strayFrames.at(-1);
         let colour = 0;

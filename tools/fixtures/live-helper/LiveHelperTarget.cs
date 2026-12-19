@@ -288,10 +288,13 @@ namespace Terramentor.LiveHelperTarget {
         // drawn nowhere) and never activated. Each says when it shows, so a check that they stay out
         // of the picture cannot pass on windows that never appeared.
         IntPtr shellStray;
-        Stray pickable, elsewhere;
+        Stray pickable, elsewhere, ownedPickable;
+        Popup ownedDialog;
         void ShowStrays(bool on) {
             if (!on) {
                 if (shellStray != IntPtr.Zero) { RawWindow.DestroyWindow(shellStray); shellStray = IntPtr.Zero; }
+                if (ownedDialog != null) { ownedDialog.Close(); ownedDialog.Dispose(); ownedDialog = null; }
+                if (ownedPickable != null) { ownedPickable.Close(); ownedPickable.Dispose(); ownedPickable = null; }
                 if (pickable != null) { pickable.Close(); pickable.Dispose(); pickable = null; }
                 var other = elsewhere;
                 elsewhere = null;
@@ -304,6 +307,14 @@ namespace Terramentor.LiveHelperTarget {
             pickable = new Stray("Another window", true, new Rectangle(ext.L - 260, ext.T + 20, 220, 160));
             pickable.Show();
             Say("stray shell " + (RawWindow.IsWindowVisible(shellStray) ? 1 : 0) + " pickable " + (pickable.Visible ? 1 : 0));
+            // A window of its own this one owns (on the taskbar, so the learner could pick it), with a
+            // pop-up of that window's beside this one: both that window's, not this one's.
+            ownedPickable = new Stray("Another document", true, new Rectangle(ext.L - 260, ext.T + 200, 220, 160), true);
+            ownedPickable.Show(this);
+            ownedDialog = new Popup();
+            ownedDialog.Bounds = new Rectangle(ext.R + 20, ext.T + 380, 220, 120);
+            ownedDialog.Show(ownedPickable);
+            Say("stray owned " + (ownedPickable.Visible ? 1 : 0) + " its dialog " + (ownedDialog.Visible ? 1 : 0));
             var at = new Rectangle(ext.R + 20, ext.T + 200, 220, 160);
             var thread = new Thread(() => {
                 var f = new Stray("", false, at);
@@ -363,21 +374,24 @@ namespace Terramentor.LiveHelperTarget {
     /** A window of the program that is not a pop-up of the watched one. `pickable`: one Alt+Tab would list
      *  (made a tool window until shown, so it never gets a taskbar button); otherwise a tool window. */
     sealed class Stray : Form {
-        readonly bool pickable;
+        readonly bool pickable, appWindow;
         bool shown;
-        public Stray(string title, bool pickable, Rectangle at) {
+        /** `appWindow`: WS_EX_APPWINDOW, so one with an owner is still on the taskbar. */
+        public Stray(string title, bool pickable, Rectangle at, bool appWindow = false) {
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.None;
             Text = title;
             Bounds = at;
             this.pickable = pickable;
+            this.appWindow = appWindow;
         }
         protected override CreateParams CreateParams {
             get {
                 var cp = base.CreateParams;
                 cp.Style = unchecked((int)0x80000000);
                 cp.ExStyle |= Layered.WS_EX_LAYERED;
+                if (appWindow) cp.ExStyle |= 0x40000;
                 if (!shown) cp.ExStyle |= 0x80;
                 return cp;
             }
