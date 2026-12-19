@@ -77,7 +77,8 @@ export function loadTree(root, ref = null, gone = []) {
         files = String(git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']))
             .split('\0').filter(Boolean).filter((f) => existsSync(posix.join(root, f)));
         files = [...new Set(files)];
-        read = (f) => { try { return readFileSync(posix.join(root, f), 'utf8'); } catch { return null; } };
+        // A pipe or device is never opened: reading one blocks until a writer appears.
+        read = (f) => { try { const p = posix.join(root, f); return statSync(p).isFile() ? readFileSync(p, 'utf8') : null; } catch { return null; } };
     } else {
         files = String(git(root, ['ls-tree', '-r', '-z', '--name-only', ref])).split('\0').filter(Boolean);
         // One request per line, so a name holding a newline would be two and shift every
