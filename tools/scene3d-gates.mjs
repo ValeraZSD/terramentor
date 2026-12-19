@@ -427,6 +427,8 @@ try {
         "const parts = { addSecond: () => { label(H2, 'Hydrogen'); } };",
         "const parts = { 'addSecond': function () { label(H2, 'Hydrogen'); } };",
         "const parts = {}; parts.addSecond = () => label(H2, 'Hydrogen');",
+        "const parts = {\n    'addSecond'() {\n        label(H2, 'Hydrogen');\n    }\n};",
+        "const key = 'addSecond'; const parts = { [key]() { label(H2, 'Hydrogen'); } };",
     ];
     for (const helperCode of tucked) {
         const c = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, helperCode));
@@ -458,6 +460,9 @@ try {
     const escaped = client.sceneTwin(`title('Angles'); const p = sphere({r: 1}); label(p, '${bs}u03b1 and ${bs}u{3b2}'); label([0, 1, 0], 'x${bs}x3d1'); caption('Earth${bs}'s turn, one ${bs}${'\n'}line');`);
     check(`escapes read as JavaScript reads them (${JSON.stringify(escaped)})`,
         escaped.lines?.[0] === `${String.fromCharCode(0x3b1)} and ${String.fromCharCode(0x3b2)}, x=1` && escaped.lines?.[1] === "Earth's turn, one line");
+    // The line and paragraph separators continue a line too.
+    const separated = client.sceneTwin(`title('Seps'); const p = sphere({r: 1}); label(p, 'one ${bs}${String.fromCharCode(0x2028)}line'); label([0, 1, 0], 'two ${bs}${String.fromCharCode(0x2029)}lines');`);
+    check(`a backslash before U+2028 or U+2029 continues the line (${JSON.stringify(separated)})`, separated.lines?.[0] === 'one line, two lines');
     // No clock: the suite's time limit is the bound. run-gates.mjs gives a
     // browser suite 900 s; the reader before a399405 took 15 s on 4,096 spaces
     // and over 120 s on 16,384, so on 200,000 it would not finish inside it.

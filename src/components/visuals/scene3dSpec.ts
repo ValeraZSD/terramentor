@@ -135,9 +135,12 @@ function escapeAt(raw: string, i: number): [string, number] {
         if (n >= 0 && n <= 0x10ffff) return [String.fromCodePoint(n), close];
     } else if (c === 'u') { const n = hexAt(raw, i + 2, 4); if (n >= 0) return [String.fromCharCode(n), i + 5]; }
     if (c === '\r' && raw[i + 2] === '\n') return ['', i + 2];
-    if (c === '\r' || c === '\n') return ['', i + 1];
+    if (c === '\r' || c === '\n' || LINE_BREAKS.has(c.charCodeAt(0))) return ['', i + 1];
     return [c, i + 1];
 }
+// The line and paragraph separators (U+2028, U+2029): after a backslash they
+// end a line continuation too.
+const LINE_BREAKS = new Set([0x2028, 0x2029]);
 
 /** A string's words as shown: escapes read, each `${…}` (however nested) one `…`. */
 function words(raw: string): string {

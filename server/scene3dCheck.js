@@ -144,8 +144,9 @@ const REPEATS = new RegExp([
     // A function stored under a name: declared, assigned, or an object's property.
     String.raw`[\w$'"\]]\s*(?::|(?<![=!<>])=(?![=>]))\s*(?:async\s+)?(?:function\b|(?:\([^()]*\)|[\w$]+)\s*=>)`,
     // A method: `name(…) {` where no keyword opens a block that way (a
-    // `function name(…) {` is counted once, above).
-    String.raw`(?<![\w$])(?<!\bfunction\s*\*?\s*)(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+\s*\([^()]*\)\s*\{`,
+    // `function name(…) {` is counted once, above), or one with a quoted or
+    // computed name (`'name'(…) {`, `[key](…) {`).
+    String.raw`(?:(?<![\w$])(?<!\bfunction\s*\*?\s*)(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+|'[^'\n]*'|"[^"\n]*"|\])\s*\([^()]*\)\s*\{`,
 ].join('|'), 'g');
 
 /**
