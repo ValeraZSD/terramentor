@@ -1319,9 +1319,9 @@ namespace Terramentor.LiveHelper {
         Native.RECT lastMainExt;
         /** The pixels' size of the last frame taken, and the window frame's size it was taken at. */
         int pairPxW, pairPxH, pairExtW, pairExtH;
-        /** Until when a frame of the old pixels' size, after the window changed size, is taken for one
-         *  captured before the change; past it, the two sizes are paired again (a window whose capture
-         *  never changes size with its frame still sends). */
+        /** Until when a frame that does not fit the window's size now is taken for one captured before a
+         *  resize; past it, the two sizes are paired again (a new DPI moves the border, and a window whose
+         *  capture never follows its frame still sends). */
         DateTime staleUntil = DateTime.MaxValue;
         /** The window was minimised or hidden at the last look: shown again, it is sent whole. */
         bool wasHidden;
@@ -1471,11 +1471,12 @@ namespace Terramentor.LiveHelper {
             var ext = Native.Ext(target);
             var fresh = Grab();
             if (fresh != null) {
-                // The same pixels' size as before while the frame has changed size: a frame queued before
-                // the resize, of the old pixels. Not taken; the capture sends the new size next.
-                bool samePx = fresh.Width == pairPxW && fresh.Height == pairPxH;
-                bool resized = pairExtW != 0 && (ext.W != pairExtW || ext.H != pairExtH);
-                if (samePx && resized) {
+                // A capture's pixels differ from the window's frame by a fixed border (at one DPI). A frame
+                // that does not show the border of the last one taken is of another size than the window
+                // has now: queued before a resize, however many came since. Not taken; one at the size
+                // the window has now comes next.
+                bool fits = pairExtW == 0 || (fresh.Width - ext.W == pairPxW - pairExtW && fresh.Height - ext.H == pairPxH - pairExtH);
+                if (!fits) {
                     if (staleUntil == DateTime.MaxValue) staleUntil = DateTime.UtcNow.AddMilliseconds(2000);
                     if (DateTime.UtcNow < staleUntil) { fresh.Dispose(); fresh = null; }
                 }
