@@ -1315,6 +1315,10 @@ namespace Terramentor.LiveHelper {
         byte[] lastThumb, beforeThumb;
         int back;
         Bitmap lastMain;
+        /** The window's frame when `lastMain` was taken: a picture of another size is never pasted into it. */
+        Native.RECT lastMainExt;
+        /** The window was minimised or hidden at the last look: shown again, it is sent whole. */
+        bool wasHidden;
         IDirect3DDevice device;
         GraphicsCaptureItem item;
         Direct3D11CaptureFramePool pool;
@@ -1369,6 +1373,8 @@ namespace Terramentor.LiveHelper {
         }
         public void FocusMoved(IntPtr to) { focusEvent = to; wake.Set(); }
 
+        bool Hidden() { return Native.IsIconic(target) || !Native.IsWindowVisible(target); }
+
         public FrameGeo GeoFor(int num) {
             lock (geoLock) {
                 for (int i = geos.Count - 1; i >= 0; i--) if (geos[i].N == num) return geos[i];
@@ -1384,10 +1390,15 @@ namespace Terramentor.LiveHelper {
                 if (stop) break;
                 if (!Native.IsWindow(target)) { if (GoneAt != null) GoneAt(); break; }
                 try { CheckHold(); } catch (Exception) { }
+                // Hidden (not only minimised): the learner sees nothing of it, so neither does the teacher.
+                // Shown again, it goes whole, even if nothing in it changed.
+                bool hidden = Hidden();
+                if (hidden) wasHidden = true;
+                else if (wasHidden) { wasHidden = false; whole = true; }
                 bool due = DateTime.UtcNow >= next;
                 if (!due && !(whole && Sending)) continue;
                 if (due) next = DateTime.UtcNow.AddMilliseconds(BeatMs);
-                if (!Sending || held || unsure || Native.IsIconic(target)) continue;
+                if (!Sending || held || unsure || hidden) continue;
                 try { Beat(); } catch (Exception e) { Wire.Log("a picture failed: " + e.GetType().Name); }
             }
         }
@@ -1441,7 +1452,10 @@ namespace Terramentor.LiveHelper {
                 var el = AutomationElement.FocusedElement;
                 if (el == null) return null;
                 int by = el.Current.ProcessId;
-                uiaPassword = (by == (int)pid || by == (int)content) && el.Current.IsPassword;
+                // The focus already moved on to another program: that says nothing of whether this one
+                // left its password field, so a hold it set stays.
+                if (by != (int)pid && by != (int)content) return held && uiaPassword;
+                uiaPassword = el.Current.IsPassword;
                 return uiaPassword;
             } catch (Exception) { return null; }
         }
@@ -1450,8 +1464,11 @@ namespace Terramentor.LiveHelper {
             int epoch = Epoch;
             var ext = Native.Ext(target);
             var fresh = Grab();
-            if (fresh != null) { if (lastMain != null) lastMain.Dispose(); lastMain = fresh; }
+            if (fresh != null) { if (lastMain != null) lastMain.Dispose(); lastMain = fresh; lastMainExt = ext; }
             if (lastMain == null) return;
+            // Resized since the last picture and no new one yet: the old pixels would go out at the new
+            // size, padded with black, and marks placed by it. The next capture comes at the new size.
+            if (lastMainExt.W != ext.W || lastMainExt.H != ext.H) return;
             var popups = Native.PopupsOf(target, pid, tid, ext);
             var rects = Native.PopupRects(popups);
             Native.RECT union = ext;
@@ -1461,7 +1478,8 @@ namespace Terramentor.LiveHelper {
                 using (var g = Graphics.FromImage(canvas)) {
                     g.Clear(Color.Black);
                     g.DrawImageUnscaled(lastMain, ext.L - union.L, ext.T - union.T);
-                    for (int i = 0; i < popups.Count; i++) {
+                    // Listed from the top of the Z-order down: the lowest is drawn first, so the topmost is on top.
+                    for (int i = popups.Count - 1; i >= 0; i--) {
                         using (var pb = Native.PrintWin(popups[i], rects[i])) if (pb != null) g.DrawImageUnscaled(pb, rects[i].L - union.L, rects[i].T - union.T);
                     }
                 }
@@ -1483,7 +1501,7 @@ namespace Terramentor.LiveHelper {
                 // Checked under the lock a pause takes, so a pause cannot slip in between check and send.
                 var msg = J.Obj("t", "frame", "epoch", epoch, "n", num, "w", w, "h", h, "jpeg", Convert.ToBase64String(jpeg));
                 lock (sendGate) {
-                    if (stop || !sending || held || unsure || epoch != Epoch) { whole = true; return; }
+                    if (stop || !sending || held || unsure || epoch != Epoch || Hidden()) { whole = true; return; }
                     wire.Send(msg);
                 }
             }
@@ -1812,7 +1830,13 @@ namespace Terramentor.LiveHelper {
                     try { by = (int)e.GetCachedPropertyValue(AutomationElement.ProcessIdProperty); } catch (Exception) { continue; }
                     if (by != (int)a.Pid && by != (int)a.ContentPid) continue;
                     double o = Overlap(r, want);
-                    if (o > bestO) { bestO = o; try { match = Make(e, r); } catch (Exception) { } }
+                    if (o <= bestO) continue;
+                    // Scored only once it could be read: one that vanished does not shut out a lesser match.
+                    Found made;
+                    try { made = Make(e, r); } catch (Exception) { continue; }
+                    if (made == null) continue;
+                    match = made;
+                    bestO = o;
                 }
             }
             return match;
@@ -2003,6 +2027,9 @@ namespace Terramentor.LiveHelper {
                     if (Candidates.IsCandidate(o, 0)) ownedElsewhere = true;
                 }
                 if (!owned && ownedElsewhere) return true;
+                // A window of its own on the taskbar (an owned one with WS_EX_APPWINDOW) is one the learner
+                // could have picked instead: never pictured with this one, whoever owns it.
+                if (owned && Candidates.IsCandidate(h, 0)) return true;
                 bool popup = (GetWindowLong(h, GWL_STYLE) & unchecked((int)0x80000000)) != 0;
                 bool ownThread = t == tid || (ctid != 0 && t == ctid);
                 bool dialog = cls == "#32770";
