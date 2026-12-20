@@ -298,7 +298,10 @@ const ARCHIVE = {
         page(3, 'Bulguksa ND.jpg', { lic: 'CC BY-ND 4.0', code: 'cc-by-nd-4.0' }),
     ],
 };
-const jpeg = (seed) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`JFIF stub photo ${seed} `.repeat(20))]);
+/** A stand-in JPEG: its start and a frame header (960 x 600) a header reader
+ *  takes, then filler no decoder can draw. */
+const jpeg = (seed) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0xc0, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]),
+    Buffer.from(`JFIF stub photo ${seed} `.repeat(20))]);
 /** A red triangle on nothing, 960 x 823, as the archive renders a sign. */
 const { createCanvas, loadImage } = await import('@napi-rs/canvas');
 const signPng = async () => {
@@ -1550,8 +1553,17 @@ ARCHIVE[MARKS_Q['Coal tit']] = [page(1, 'Marked coal tit.jpg', { w: 1500, h: 100
 const subjectOf = (user) => /^SUBJECT: (.+)$/m.exec(user)?.[1]?.trim() ?? '';
 const birdPlan = (names) => ({ topics: [{ topic: 1, examples: names.map(n => ({ name: n, search: MARKS_Q[n] ?? `Marked ${n}`, shows: `The head and breast of the ${n.toLowerCase()}.`, answer: n })) }] });
 const pickFirst = (n) => JSON.stringify({ picks: Array.from({ length: n }, (_, i) => ({ example: i + 1, candidates: [1] })) });
+// The photo cards there are when the first photo is marked.
+let cardsWhileMarking = null;
+// ...and what the topic's page reads then.
+let viewWhileMarking = null;
+const photoCardCount = (nodeId) => db.prepare('SELECT COUNT(*) AS n FROM flashcards WHERE node_id = ? AND photo_uuid IS NOT NULL').get(nodeId).n;
 markReply = (user) => {
     const s = subjectOf(user);
+    if (cardsWhileMarking == null && birdTopic) {
+        cardsWhileMarking = photoCardCount(birdTopic.id);
+        viewWhileMarking = photos?.topicPhotos?.(birdTopic.id) ?? null;
+    }
     if (s === 'Great tit') {
         return JSON.stringify({ marks: [
             { kind: 'box', left: 100, top: 120, right: 420, bottom: 460, label: 'Black cap' },
@@ -1626,6 +1638,12 @@ const viewOf = (subject) => birdView?.photos?.find(p => p.subject === subject);
 ok('the topic\'s photos carry their marks to the screen, the rejected ones left out', same(viewOf('Great tit')?.marks?.map(m => m.label), ['Black cap', 'Yellow breast'])
     && same(viewOf('Coal tit')?.marks, []), JSON.stringify(birdView?.photos?.map(p => [p.subject, p.marks])));
 const birdLog = db.prepare(`SELECT detail FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get()?.detail || '';
+ok('the photos found are cards before the first one is marked: no lesson waits on the marks',
+    cardsWhileMarking > 0 && birdTopic && cardsWhileMarking === photoCardCount(birdTopic.id), JSON.stringify({ cardsWhileMarking, after: birdTopic && photoCardCount(birdTopic.id) }));
+const viewAfter = birdTopic ? photos?.topicPhotos?.(birdTopic.id) : null;
+ok('while the run marks a topic\'s photos its page is told so, and checks back until the marks are in; after, it is not',
+    viewWhileMarking?.marking === true && viewWhileMarking.photos?.length === 3 && viewAfter?.marking === false,
+    JSON.stringify({ during: viewWhileMarking && { marking: viewWhileMarking.marking, photos: viewWhileMarking.photos?.length }, after: viewAfter?.marking }));
 ok('the run\'s log line counts the marks kept and refused, in numbers only', /\b3 marks kept\b/.test(birdLog) && /\b3 marks refused\b/.test(birdLog), birdLog);
 
 // The copy the second look sees has each mark in its own colour at its place
@@ -1737,7 +1755,7 @@ calls = [];
 await lookAgain(titTopic);
 await settle();
 ok('a run the archive stops marks nothing, even a photo of the course still unmarked',
-    titOf('Willow tit').marks == null && !calls.some(c => c.kind === 'photo_marks' || c.kind === 'photo_mark_check'),
+    archive.busy < 2 && titOf('Willow tit').marks == null && !calls.some(c => c.kind === 'photo_marks' || c.kind === 'photo_mark_check'),
     JSON.stringify({ rows: titState(), kinds: calls.map(c => c.kind), busy: archive.busy }));
 archive.busy = 0;
 
@@ -1755,6 +1773,60 @@ ok('a photo found again loses the marks it had and is marked afresh',
     titOf('Crested tit').status === 'found' && same(marksOf(titOf('Crested tit'))?.map?.(m => m.label), ['Crest and nape'])
     && same(marksOf(titOf('Willow tit'))?.map?.(m => m.label), ['Pale wing panel']),
     JSON.stringify({ rows: titState(), kinds: calls.map(c => [c.kind, subjectOf(c.user)]) }));
+
+// A photo whose marking call keeps failing is sent three times at most while
+// the app runs: it never costs a call in every run.
+ARCHIVE['Marked Bearded tit'] = [page(1, 'Marked bearded tit.jpg', { w: 1200, h: 1000 })];
+markReply = (user) => (subjectOf(user) === 'Bearded tit' ? 'A small brown bird in the reeds.' : birdMark(user));
+const stubborn = await create('Garden birds, one that keeps failing');
+planReply = birdPlan(['Bearded tit']);
+choiceReply = pickFirst(1);
+calls = [];
+if (stubborn.id) { await findCourse(stubborn.id); await settle(); }
+const stubbornLog = db.prepare(`SELECT detail FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get()?.detail || '';
+planReply = { topics: [] };
+for (let i = 0; i < 3 && stubborn.id; i++) { await findCourse(stubborn.id); await settle(); }
+const stubbornTries = calls.filter(c => c.kind === 'photo_marks' && subjectOf(c.user) === 'Bearded tit').length;
+ok('a photo whose marking call keeps failing is sent three times at most while the app runs, each failure counted in the run\'s log',
+    stubbornTries === 3 && /\b1 not marked \(a call failed\)/.test(stubbornLog), JSON.stringify({ stubbornTries, stubbornLog }));
+
+// The looks are shown a photo past SHOWN_EDGE as a copy that fits it; one too
+// large to decode is marked with none from its header, and no model is sent it.
+{
+    const photoMarks = await import(B + 'photoMarks.js').catch(() => null);
+    const vault = await import(B + 'vaultStorage.js').catch(() => null);
+    const big = createCanvas(3200, 2000);
+    const bg = big.getContext('2d');
+    bg.fillStyle = '#6b8e5a'; bg.fillRect(0, 0, 3200, 2000);
+    bg.fillStyle = '#2b2b2b'; bg.fillRect(400, 300, 900, 700);
+    const bigHash = vault?.mediaStorage?.put(big.toBuffer('image/jpeg')).hash;
+    markReply = () => BIB('Cap');
+    checkReply = () => JSON.stringify({ marks: [{ mark: 1, ok: true }] });
+    calls = [];
+    const bigRow = { id: -1, hash: bigHash, subject: 'Great tit', shows: 'The cap.', width: 3200, height: 2000 };
+    const bigResult = photoMarks?.markPhoto && bigHash ? await photoMarks.markPhoto(bigRow).catch(() => null) : null;
+    const shown = [];
+    for (const c of calls.filter(c => c.picture)) {
+        const img = await loadImage(Buffer.from(c.picture, 'base64')).catch(() => null);
+        shown.push([c.kind, img?.width, img?.height]);
+    }
+    ok('both looks are shown a photo larger than the app sends as a copy 1600 px on its long side, its marks still in fractions',
+        same(shown, [['photo_marks', 1600, 1000], ['photo_mark_check', 1600, 1000]])
+        && same(bigResult?.marks, [{ kind: 'box', at: [0.2, 0.2, 0.5, 0.5], label: 'Cap' }]), JSON.stringify({ shown, bigResult }));
+    // A PNG header that claims 30000 x 30000 pixels, with nothing behind it.
+    const huge = Buffer.alloc(64);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(huge, 0);
+    huge.writeUInt32BE(13, 8);
+    huge.write('IHDR', 12, 'latin1');
+    huge.writeUInt32BE(30000, 16);
+    huge.writeUInt32BE(30000, 20);
+    const hugeHash = vault?.mediaStorage?.put(huge).hash;
+    calls = [];
+    const hugeResult = photoMarks?.markPhoto && hugeHash ? await photoMarks.markPhoto({ ...bigRow, id: -2, hash: hugeHash, width: 30000, height: 30000 }).catch(() => null) : null;
+    const hugeDrawn = photoMarks?.drawMarked ? await photoMarks.drawMarked(huge, bigResult?.marks || []).then(() => 'drawn', (e) => e.message) : null;
+    ok('...while one too large to decode is marked with none from its header, no model sent it, and never drawn',
+        same(hugeResult?.marks, []) && calls.length === 0 && /larger than the app decodes/.test(hugeDrawn || ''), JSON.stringify({ hugeResult, calls: calls.length, hugeDrawn }));
+}
 markReply = birdMark;
 checkReply = birdCheck;
 planReply = null;
@@ -1791,6 +1863,24 @@ choiceReply = undefined;
     const joined = markLabel(`Kop${zwnj}je`);
     ok('a label loses a direction override or a zero-width space, and keeps a joiner a script spells with',
         flipped === 'Black cap' && joined === `Kop${zwnj}je`, JSON.stringify({ flipped, joined: joined && [...joined].map(c => c.charCodeAt(0)) }));
+    const linked = ['javascript:alert(1)', 'Wing bar mailto:a@b.example', 'Cap bit.ly/abc', 'Nape, see evil.example/x.jpg', 'Bib me@evil.example', 'Ratio 3:1 stripes', 'T.rex skull']
+        .map(markLabel);
+    ok('a label loses a link in any form (a scheme, a host with a path, an e-mail address) and keeps a ratio or a dotted name',
+        same(linked, [null, 'Wing bar', 'Cap', 'Nape, see', 'Bib', 'Ratio 3:1 stripes', 'T.rex skull']), JSON.stringify(linked));
+    const [nel, pu1] = [0x85, 0x91].map(c => String.fromCharCode(c));
+    const c1 = markLabel(`Black${nel}cap${pu1}`);
+    ok('...and a control character from the second range too', c1 === 'Black cap', JSON.stringify(c1 && [...c1].map(c => c.charCodeAt(0))));
+    // A course file may carry any label: a long run of brackets once took a
+    // pattern seconds, with the server waiting on it.
+    const slowStart = performance.now();
+    const brackets = markLabel(`${'<'.repeat(20000)}Cap`);
+    const slowMs = performance.now() - slowStart;
+    ok('a label far longer than a part\'s name is refused before any pattern reads it', brackets === null && slowMs < 50, `${brackets} in ${slowMs.toFixed(1)} ms`);
+    const storedOf = shapes?.storedMarks ?? (() => null);
+    const wideArrow = cleanMarks({ marks: [{ kind: 'arrow', x: 100, y: 500, label: 'Beak' }] }, { width: 2500, height: 100 });
+    ok('an arrow placed on a photo far wider than tall is kept when stored, and one of no length is not',
+        wideArrow?.length === 1 && same(storedOf(wideArrow), wideArrow) && same(storedOf([{ kind: 'arrow', at: [0.3, 0.3, 0.3, 0.3], label: 'Nowhere' }]), []),
+        JSON.stringify({ wideArrow, stored: storedOf(wideArrow) }));
 }
 
 // Not a model that cannot see, nor one nothing is known about.
@@ -1815,11 +1905,16 @@ choiceReply = undefined;
 const birdExport = birds.id ? await (await fetch(`${base}/api/export/${birds.id}`)).json().catch(() => ({})) : {};
 const exGreat = (birdExport.nodes || []).flatMap(n => n.photos || []).find(p => p.subject === 'Great tit');
 ok('the course file carries each photo\'s marks', same(exGreat?.marks, great), JSON.stringify(exGreat));
+const exCoal = (birdExport.nodes || []).flatMap(n => n.photos || []).find(p => p.subject === 'Coal tit');
+ok('...and a photo marked with none as an empty list, so no model is asked about it again', same(exCoal?.marks, []), JSON.stringify(exCoal));
 const birdBundle = birds.id ? await fetch(`${base}/api/export/${birds.id}/bundle`) : null;
 const birdZip = birdBundle?.ok ? await JSZip.loadAsync(Buffer.from(await birdBundle.arrayBuffer())) : null;
 const birdManifest = birdZip ? JSON.parse(await birdZip.file('manifest.json').async('string')) : null;
 const mGreat = birdManifest ? birdManifest.nodes.flatMap(n => n.photos || []).find(p => p.subject === 'Great tit') : null;
+// A model's name past 200 characters, as long as a name may be (256): kept whole.
+const LONG_MODEL = `vendor/${'m'.repeat(213)}`;
 if (mGreat) {
+    mGreat.marked_by = LONG_MODEL;
     mGreat.marks = [...(mGreat.marks || []),
         { kind: 'star', at: [0.1, 0.1, 0.2, 0.2], label: 'A star' },
         { kind: 'box', at: [0.5, 0.5, 1.4, 0.9], label: 'Past the edge' },
@@ -1841,7 +1936,14 @@ try {
 } catch { /* a library with no marks column */ }
 ok('a bundle imported again has the marks back, and a mark of a shape the app does not draw, past the photo\'s edge or with an overlong label is not taken in',
     same(marksOf(birdsBack), great), JSON.stringify({ birdImport: typeof birdImport === 'string' ? birdImport.slice(0, 200) : !!birdImport, back: birdsBack }));
-ok('...and the imported marks name the model the file says placed them', /stub-model/.test(birdsBack?.marked_by || ''), birdsBack?.marked_by);
+const placedBy = (() => { try { return JSON.parse(birdsBack?.marked_by || 'null')?.placed?.model; } catch { return null; } })();
+ok('...and the imported marks name the model the file says placed them, its whole name', placedBy === LONG_MODEL, birdsBack?.marked_by);
+let coalBack = null;
+try {
+    coalBack = db.prepare(`SELECT p.marks FROM node_photos p JOIN nodes n ON n.id = p.node_id
+        WHERE p.subject = 'Coal tit' AND n.project_id = ?`).get(birdImport?.id ?? -1);
+} catch { /* a library with no marks column */ }
+ok('...and the photo marked with none comes back marked with none, not left to mark', coalBack?.marks === '[]', JSON.stringify(coalBack));
 markReply = null;
 checkReply = null;
 
@@ -1914,41 +2016,77 @@ try {
 ok('the marks layer exists (src/components/PhotoMarks.tsx)', typeof marksLayer?.default === 'function');
 if (typeof marksLayer?.default === 'function') {
     const { JSDOM } = require('jsdom');
-    const dom = new JSDOM('<!doctype html><html><body><div id="ltr" dir="ltr"></div><div id="rtl" dir="rtl"></div></body></html>', { pretendToBeVisual: true });
+    const dom = new JSDOM('<!doctype html><html><body><div id="ltr" dir="ltr"></div><div id="rtl" dir="rtl"></div><div id="grow" dir="ltr"></div><div id="strip" dir="ltr"></div></body></html>', { pretendToBeVisual: true });
     const saved = { window: globalThis.window, document: globalThis.document };
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    dom.window.ResizeObserver = globalThis.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
-    // jsdom lays nothing out: the layer is 320 x 200, a label 7 px a letter.
+    // Observers are kept, so a check can tell them a size changed.
+    const observers = [];
+    dom.window.ResizeObserver = globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb; this.els = []; observers.push(this); } observe(el) { this.els.push(el); } unobserve() { } disconnect() { this.gone = true; } };
+    // jsdom lays nothing out: the layer is 320 x 200 (a strip 320 x 16), a label `letter` px a letter.
+    let letter = 7;
     Object.defineProperty(dom.window.HTMLElement.prototype, 'clientWidth', { get() { return this.hasAttribute('data-photo-marks') ? 320 : 0; } });
-    Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', { get() { return this.hasAttribute('data-photo-marks') ? 200 : 0; } });
-    Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetWidth', { get() { return this.hasAttribute('data-mark-label') ? 7 * this.textContent.length + 12 : 0; } });
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', { get() { return this.hasAttribute('data-photo-marks') ? (this.parentElement?.id === 'strip' ? 16 : 200) : 0; } });
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetWidth', { get() { return this.hasAttribute('data-mark-label') ? letter * this.textContent.length + 12 : 0; } });
     Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', { get() { return this.hasAttribute('data-mark-label') ? 20 : 0; } });
     const React = require('react');
     const { createRoot } = require('react-dom/client');
     const drawn = {};
-    for (const side of ['ltr', 'rtl']) {
-        const host = dom.window.document.getElementById(side);
-        const root = createRoot(host);
-        await React.act(async () => { root.render(React.createElement(marksLayer.default, { marks: EDGE_MARKS.slice(0, 3) })); });
-        const layer = host.querySelector('[data-photo-marks]');
-        drawn[side] = {
-            dir: layer?.getAttribute('dir'),
-            hidden: layer?.getAttribute('aria-hidden'),
-            shapes: host.querySelectorAll('[data-mark-shape]').length,
-            labels: [...host.querySelectorAll('[data-mark-label]')].map(l => [l.textContent, l.style.left, l.style.top, l.style.right, l.getAttribute('dir')]),
-            svg: host.querySelector('svg')?.outerHTML ?? '',
-        };
-        await React.act(async () => { root.unmount(); });
+    try {
+        for (const side of ['ltr', 'rtl']) {
+            const host = dom.window.document.getElementById(side);
+            const root = createRoot(host);
+            await React.act(async () => { root.render(React.createElement(marksLayer.default, { marks: EDGE_MARKS.slice(0, 3) })); });
+            const layer = host.querySelector('[data-photo-marks]');
+            drawn[side] = {
+                dir: layer?.getAttribute('dir'),
+                hidden: layer?.getAttribute('aria-hidden'),
+                shapes: host.querySelectorAll('[data-mark-shape]').length,
+                labels: [...host.querySelectorAll('[data-mark-label]')].map(l => [l.textContent, l.style.left, l.style.top, l.style.right, l.getAttribute('dir')]),
+                svg: host.querySelector('svg')?.outerHTML ?? '',
+            };
+            await React.act(async () => { root.unmount(); });
+        }
+        // Larger text set while the photo is open: the labels grow, the layer does not.
+        {
+            const host = dom.window.document.getElementById('grow');
+            const root = createRoot(host);
+            const right = [EDGE_MARKS[2]];
+            await React.act(async () => { root.render(React.createElement(marksLayer.default, { marks: right })); });
+            const before = host.querySelector('[data-mark-label]')?.style.left;
+            letter = 14;
+            // Only an observer that watches a label hears of it.
+            await React.act(async () => { observers.filter(o => !o.gone && o.els.some(el => el.hasAttribute('data-mark-label'))).forEach(o => o.cb([])); });
+            const label = host.querySelector('[data-mark-label]');
+            drawn.grown = { before, after: label?.style.left, width: label?.offsetWidth };
+            letter = 7;
+            await React.act(async () => { root.unmount(); });
+        }
+        // A photo far wider than tall: a label taller than it is not shown.
+        {
+            const host = dom.window.document.getElementById('strip');
+            const root = createRoot(host);
+            await React.act(async () => { root.render(React.createElement(marksLayer.default, { marks: EDGE_MARKS.slice(0, 1) })); });
+            drawn.strip = [...host.querySelectorAll('[data-mark-label]')].map(l => l.style.visibility);
+            await React.act(async () => { root.unmount(); });
+        }
+    } finally {
+        // Put back, and the bundle gone, even when a render throws.
+        globalThis.window = saved.window;
+        globalThis.document = saved.document;
+        try { if (marksDir) rmSync(marksDir, { recursive: true, force: true }); } catch { }
     }
     ok('one shape and one label for each mark, the layer hidden from a screen reader (the photo\'s text names the marks)', drawn.ltr.shapes === 3
         && drawn.ltr.labels.length === 3 && drawn.ltr.hidden === 'true', JSON.stringify(drawn.ltr));
     ok('in right to left the layer stays left to right: every shape and label where it is left to right, each label reading its own way',
         drawn.rtl.dir === 'ltr' && drawn.rtl.svg === drawn.ltr.svg && same(drawn.rtl.labels, drawn.ltr.labels)
         && drawn.rtl.labels.every(l => l[1] && !l[3] && l[4] === 'auto'), JSON.stringify(drawn));
-    globalThis.window = saved.window;
-    globalThis.document = saved.document;
+    const grownLeft = parseFloat(drawn.grown?.after ?? 'NaN');
+    ok('a label that grows while the photo is open (larger text) is placed again, still inside the photo',
+        drawn.grown?.before !== drawn.grown?.after && grownLeft >= 0 && grownLeft + drawn.grown.width <= 320, JSON.stringify(drawn.grown));
+    ok('...and on a photo far wider than tall, a label taller than the photo is left out rather than cut in half',
+        same(drawn.strip, ['hidden']) && drawn.ltr.labels.length === 3, JSON.stringify(drawn.strip));
 }
 try { if (marksDir) rmSync(marksDir, { recursive: true, force: true }); } catch { }
 
