@@ -384,6 +384,14 @@ const DECLARATION = {
         node_id: ref('nodes'), hour: hour(), activity: oneOf(list('studyTime.js#STUDY_ACTIVITIES')),
         active_ms: int(0, HOUR_MS), device: uuidValue(),
     },
+    // The master's fold, sent down (server/syncMastery.js); a desktop sends only
+    // the head start. A head start names the topics it came from.
+    node_mastery: {
+        node_id: ref('nodes'), mastery_score: real(0, 1), total_attempts: int(0, INT_MAX), correct_attempts: int(0, INT_MAX),
+        last_updated: time(), created_at: time(),
+        transferred_prior: real(0, 1), transfer_sources: json(TEXT, [site.id('$[].node_id', 'nodes')], Array.isArray), transfer_at: time(),
+        placement_prior: real(0, 1), placement_sources: json(TEXT, [site.id('$[].via_node_id', 'nodes')], Array.isArray), placement_at: time(),
+    },
     settings: { value: text(LONG) },
 };
 
@@ -456,7 +464,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'e7a8d50d10efabf38e376cb475fb78b344994fb5cb41a9f2a41b327a0225049f',
+    1: '2dd427492565d3d724ac4cb78e3172617d9f58b9954638d90a7cb27d41a8d5e6',
 });
 
 /**
@@ -1168,6 +1176,17 @@ const TABLE_RULES = {
         const under = ctx.prep(`WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes /* with deleted */ n JOIN up ON n.id = up.id WHERE n.parent_id IS NOT NULL)
             SELECT 1 FROM up WHERE id = ?`).pluck().get(row.parent_id, row.id);
         return under ? { column: 'parent_id', detail: 'a topic under itself' } : null;
+    },
+    // An answer counts whole questions, as mastery.js applyAttempt records them:
+    // the master folds it into counters every copy holds as whole numbers.
+    mastery_evidence(ctx, row) {
+        if (row.score == null || row.total == null) return null;
+        return Number.isInteger(row.score) && row.score <= row.total ? null : { column: 'score', detail: 'whole questions, at most the total' };
+    },
+    // One row per topic, named by the topic (syncTables.js `sameAs`).
+    node_mastery(ctx, row) {
+        const topic = ctx.prep('SELECT uuid FROM nodes /* with deleted */ WHERE id = ?').pluck().get(row.node_id);
+        return topic === row.uuid ? null : { column: 'node_id', detail: 'a topic\'s estimate is named by its topic' };
     },
 };
 

@@ -628,7 +628,7 @@ function reportFeedRow(undo, target) {
 const cardDrillRef = (card) => `drill:${card.node_id}:cards:c${card.id}`;
 
 function voidCardEvidence(undo, card) {
-    const ratings = stmt(`SELECT id, rating FROM review_log WHERE card_id = ? AND source = 'app' ORDER BY id`).all(card.id);
+    const ratings = stmt(`SELECT id, uuid, rating FROM review_log WHERE card_id = ? AND source = 'app' ORDER BY id`).all(card.id);
     undo.reviewsThrough = ratings.at(-1)?.id ?? 0;
     // An earlier report on this card, settled by an edit, already took the
     // ratings up to its `reviewsThrough` out of these rows (the evidence keeps
@@ -638,9 +638,11 @@ function voidCardEvidence(undo, card) {
     const rows = stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard' ORDER BY id`).all(card.node_id);
     for (const r of rows) {
         const meta = safeParse(r.metadata, null);
+        // An observation names its reviews by uuid (cardEvidence.js); one from before uuids by its row span.
+        const named = Array.isArray(meta?.reviews) ? new Set(meta.reviews) : null;
         const from = Number(meta?.from), through = Number(meta?.through);
-        if (!Number.isInteger(from) || !Number.isInteger(through)) continue;
-        const inside = ratings.filter(x => x.id > taken && x.id >= from && x.id <= through);
+        if (!named && (!Number.isInteger(from) || !Number.isInteger(through))) continue;
+        const inside = ratings.filter(x => x.id > taken && (named ? named.has(x.uuid) : x.id >= from && x.id <= through));
         if (inside.length) shrinkEvidence(undo, r, { ds: inside.filter(x => cardAnswerIsCorrect(x.rating)).length, dt: inside.length });
     }
     const drills = stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'drill' ORDER BY id`).all(card.node_id)
