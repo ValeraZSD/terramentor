@@ -72,18 +72,65 @@ function boundsOk([x0, y0, x1, y1]) {
 
 /** How much of the smaller of two crossing outlines the other may cover before one goes. */
 const CROSS_SHARE = 0.1;
-const areaOf = ([x0, y0, x1, y1]) => (x1 - x0) * (y1 - y0);
-const holds = (a, b) => a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
+/** Points taken around an oval's outline, and across a mark on each side,
+ *  where an oval leaves no formula for what lies inside it. */
+const RIM_POINTS = 64;
+const GRID = 32;
+/** A box or oval mark's own area: an oval fills π/4 of its bounds. */
+const areaOf = ({ kind, at: [x0, y0, x1, y1] }) => (x1 - x0) * (y1 - y0) * (kind === 'circle' ? Math.PI / 4 : 1);
+/** How far past an outline a point may fall and still be on it: an oval's
+ *  outline points are computed, and land a rounding step off its bounds. */
+const SLACK = 1e-9;
+/** True when a point lies inside a box or oval mark, its outline included. */
+function covers({ kind, at: [x0, y0, x1, y1] }, x, y) {
+    if (kind !== 'circle') return x >= x0 - SLACK && x <= x1 + SLACK && y >= y0 - SLACK && y <= y1 + SLACK;
+    const rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+    const u = (x - x0 - rx) / rx, v = (y - y0 - ry) / ry;
+    return u * u + v * v <= 1 + SLACK;
+}
+/** Points on a mark's outline: a box's corners, or points around an oval. */
+function outline({ kind, at: [x0, y0, x1, y1] }) {
+    if (kind !== 'circle') return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    const rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+    return Array.from({ length: RIM_POINTS }, (_, i) => {
+        const t = (2 * Math.PI * i) / RIM_POINTS;
+        return [x0 + rx + rx * Math.cos(t), y0 + ry + ry * Math.sin(t)];
+    });
+}
+/** One mark wholly inside another. Both shapes are convex, so its outline
+ *  inside the other is all of it inside. */
+const holds = (outer, inner) => outline(inner).every(([x, y]) => covers(outer, x, y));
+/** How much of `inner`'s area `outer` covers, from 0 to 1. */
+function coveredShare(outer, inner) {
+    if (outer.kind !== 'circle' && inner.kind !== 'circle') {
+        const w = Math.min(outer.at[2], inner.at[2]) - Math.max(outer.at[0], inner.at[0]);
+        const h = Math.min(outer.at[3], inner.at[3]) - Math.max(outer.at[1], inner.at[1]);
+        return w > 0 && h > 0 ? (w * h) / areaOf(inner) : 0;
+    }
+    // An oval in the pair: counted over a grid of points across `inner`.
+    const [x0, y0, x1, y1] = inner.at;
+    let own = 0, both = 0;
+    for (let i = 0; i < GRID; i++) {
+        for (let j = 0; j < GRID; j++) {
+            const x = x0 + ((i + 0.5) / GRID) * (x1 - x0), y = y0 + ((j + 0.5) / GRID) * (y1 - y0);
+            if (!covers(inner, x, y)) continue;
+            own++;
+            if (covers(outer, x, y)) both++;
+        }
+    }
+    return own ? both / own : 0;
+}
 /**
  * Two outlines that cut through each other: each runs its lines across the
  * part the other marks. One inside the other (a head and its eye) does not
- * cross, and nor do two that only touch at their edges.
+ * cross, and nor do two that only touch at their edges. An oval is its own
+ * shape here, not its bounds: a box whose corner pokes out past an oval's
+ * line crosses it, as one poking out past a box's would.
  */
 function crosses(a, b) {
     if (holds(a, b) || holds(b, a)) return false;
-    const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
-    const h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
-    return w > 0 && h > 0 && w * h > CROSS_SHARE * Math.min(areaOf(a), areaOf(b));
+    const [small, large] = areaOf(a) <= areaOf(b) ? [a, b] : [b, a];
+    return coveredShare(large, small) > CROSS_SHARE;
 }
 
 /**
@@ -167,8 +214,9 @@ export function cleanMarks(reply, { width = null, height = null, subject = null 
         } else {
             if (!boundsOk(f)) continue;
             at = f;
-            const crossed = out.filter(k => k.kind !== 'arrow' && crosses(k.at, at));
-            if (crossed.some(k => areaOf(k.at) <= areaOf(at))) continue;
+            const mark = { kind: m.kind, at };
+            const crossed = out.filter(k => k.kind !== 'arrow' && crosses(k, mark));
+            if (crossed.some(k => areaOf(k) <= areaOf(mark))) continue;
             for (const k of crossed) {
                 out.splice(out.indexOf(k), 1);
                 names.delete(nameKey(k.label));
