@@ -163,8 +163,9 @@ app.delete('/api/ai/conversations/:id', (req, res) => {
     if (!removed) return res.status(404).json(keyed('Conversation not found'));
     // Its files and the photos its answers showed go with it, and their bytes
     // unless a library document holds them.
-    deleteConversationAttachments(id);
-    deleteConversationPhotos(id);
+    // Each on its own: one that throws never keeps the other's files.
+    try { deleteConversationAttachments(id); } catch (e) { console.error('[chat] could not free the conversation\'s files:', e.message); }
+    try { deleteConversationPhotos(id); } catch (e) { console.error('[chat] could not free the conversation\'s photos:', e.message); }
     res.json({ success: true });
 });
 

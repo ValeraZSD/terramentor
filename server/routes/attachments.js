@@ -10,7 +10,7 @@ import {
     ATTACH_BODY_CAP, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, attachmentSummary, chatModelSees, discardAttachment, getAttachment,
     stageAttachment,
 } from '../chatAttachments.js';
-import { chatPhotoRow } from '../chatPhotos.js';
+import { PHOTO_TYPES, chatPhotoRow } from '../chatPhotos.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
@@ -102,7 +102,7 @@ app.get('/api/ai/attachments/:id/file', (req, res) => {
 
 // A photo the assistant placed in an answer (server/chatPhotos.js), by its id.
 // Always a JPEG, PNG or WebP (typed by its bytes when kept), under the same
-// sandbox as an attachment. The bytes under an id never change.
+// sandbox as an attachment.
 app.get('/api/ai/photos/:uuid', (req, res) => {
     const row = chatPhotoRow(req.params.uuid);
     if (!row) return res.status(404).json(keyed('Photo not found'));
@@ -113,10 +113,13 @@ app.get('/api/ai/photos/:uuid', (req, res) => {
         return res.status(404).json(keyed('The file is missing from storage'));
     }
     if (!fs.existsSync(filePath)) return res.status(404).json(keyed('The file is missing from storage'));
-    res.setHeader('Content-Type', row.mime);
+    // The row's type is served only when it is one the app keeps: a row that
+    // arrived another way never picks what the browser makes of the bytes.
+    res.setHeader('Content-Type', PHOTO_TYPES.has(row.mime) ? row.mime : 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+    // A day, as an attachment: a deleted conversation's photo leaves the cache too.
+    res.setHeader('Cache-Control', 'private, max-age=86400');
     fs.createReadStream(filePath).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
 });
 

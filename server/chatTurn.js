@@ -147,9 +147,9 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     const { text, sources } = formatSourceContext(items);
     // A lookup that came back with NOTHING must reach the answer, or the answer
     // states the thing from memory while the line beneath says the web was
-    // searched for it. The old-chats lookup is left out: its own empty result
-    // says what to do.
-    const empty = calls.filter(c => !c.failed && c.tool !== 'find_in_chats'
+    // searched for it. The old-chats and photo lookups are left out: their own
+    // empty results say what to do.
+    const empty = calls.filter(c => !c.failed && c.tool !== 'find_in_chats' && c.tool !== 'find_photos'
         && (!c.summary || /^(no results|nothing)$/.test(c.summary)));
     const broke = calls.filter(c => c.failed);
     const gap = (empty.length

@@ -37,11 +37,13 @@ export const PHOTOS_PER_LOOKUP = 4;
 export const PHOTOS_PER_ANSWER = 4;
 /** Photo lookups one turn may run: each is up to five requests to the archive. */
 export const PHOTO_LOOKUPS_PER_TURN = 2;
-/** The longest search the archive is sent. */
-const QUERY_MAX = 160;
+/** The longest search the archive is sent: no longer than the answer's lookup row shows (aiTools.js), so the row is the whole query. */
+const QUERY_MAX = 120;
 /** A photo past this is not attached for the model to look at. */
 const SEEN_MAX_BYTES = 4 * 1024 * 1024;
-const MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+/** The only types a chat photo is kept and served as. */
+export const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MIMES = PHOTO_TYPES;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The words the archive is sent: no address, no search syntax a model leaned on. */
@@ -50,6 +52,12 @@ function searchWords(raw) {
         .replace(/\b(?:https?|ftp|data|file):\S*/gi, ' ')
         .replace(/\bwww\.\S+/gi, ' ')
         .replace(/["*|<>[\]{}]/g, ' ')
+        // The archive's search operators (intitle:, insource:, a leading
+        // minus, a fuzzy ~) are left to no model: only the words are sent.
+        // "Ford: Model T" keeps its word; "intitle:Ford" loses the operator.
+        .replace(/(^|\s)[a-z]+:(?=\S)/gi, '$1')
+        .replace(/(^|\s)[-~]+/g, '$1')
+        .replace(/~/g, ' ')
         .replace(/\s+/g, ' ').trim()
         .slice(0, QUERY_MAX);
 }
@@ -177,23 +185,37 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 return { context: `This turn has already run its ${PHOTO_LOOKUPS_PER_TURN} photo lookups. Use the photos already listed, or say plainly that you found none.`, count: 0, summary: 'not run' };
             }
             lookups++;
-            const listed = (e) => list.some(x => (e.keptUuid && x.keptUuid === e.keptUuid) || (e.sourceUrl && x.sourceUrl === e.sourceUrl));
-            const found = [];
+            // Found photos are numbered only when the result that names them is
+            // returned: a lookup that throws leaves none placeable the model was
+            // never shown. Two lookups run side by side, so `listed` is asked
+            // again at numbering time.
+            const same = (a, b) => (a.keptUuid && b.keptUuid === a.keptUuid) || (a.sourceUrl && b.sourceUrl === a.sourceUrl);
+            const staged = [];
+            const listed = (e) => list.some(x => same(e, x)) || staged.some(x => same(e, x));
             for (const e of keptPhotosMatching(query)) {
-                if (found.length >= PHOTOS_PER_LOOKUP || listed(e)) continue;
+                if (staged.length >= PHOTOS_PER_LOOKUP || listed(e)) continue;
                 const buf = keptBytes(e.hash);
                 if (!buf) continue;
                 const type = sniffMediaType(buf);
                 if (!type || !MIMES.has(type.mime)) continue;
-                found.push(add({ ...e, buf, mime: type.mime }));
+                staged.push({ ...e, buf, mime: type.mime });
             }
-            if (web && found.length < PHOTOS_PER_LOOKUP) {
+            let archiveDown = false;
+            if (web && staged.length < PHOTOS_PER_LOOKUP) {
                 const stats = { requests: 0, waited: 0 };
-                const candidates = await searchCommons(query, { signal, stats });
+                let candidates = [];
+                try {
+                    candidates = await searchCommons(query, { signal, stats });
+                } catch (err) {
+                    if (err?.name === 'AbortError' || signal?.aborted) throw err;
+                    // With nothing from the library either, the lookup failed.
+                    if (!staged.length) throw err;
+                    archiveDown = true;
+                }
                 // At most PHOTOS_PER_LOOKUP downloads, a failed one included (SECURITY.md).
                 let tries = 0;
                 for (const c of candidates) {
-                    if (found.length >= PHOTOS_PER_LOOKUP || tries >= PHOTOS_PER_LOOKUP) break;
+                    if (staged.length >= PHOTOS_PER_LOOKUP || tries >= PHOTOS_PER_LOOKUP) break;
                     if (listed({ sourceUrl: c.source })) continue;
                     tries++;
                     let got;
@@ -204,7 +226,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                         if (err?.name === 'ArchiveBusy') break;
                         continue;
                     }
-                    found.push(add({
+                    staged.push({
                         kind: 'found',
                         title: fileName(c.title).slice(0, 160),
                         alt: (c.description || fileName(c.title)).slice(0, 300),
@@ -213,10 +235,13 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                         width: c.width, height: c.height,
                         author: c.author, licence: c.licence.name, licenceUrl: c.licence.url, sourceUrl: c.source,
                         buf: got.buf, mime: got.type.mime,
-                    }));
+                    });
                 }
             }
-            const head = web ? '' : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
+            const found = staged.filter(e => !list.some(x => same(e, x))).map(add);
+            const head = web
+                ? (archiveDown ? 'Wikimedia Commons could not be reached, so only the photos the learner\'s courses keep are listed.\n' : '')
+                : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
             if (!found.length) {
                 return {
                     context: `${head}No photo was found for “${query}”. Say so plainly${web ? '' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
@@ -245,6 +270,8 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
 const NUMBERED = /\[\[\s*photo\s*:\s*(\d{1,3})\s*\]\]/gi;
 /** An id-shaped marker the model wrote itself (copied from an earlier answer): only the server places those. */
 const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\]\]/gi;
+/** The start of a marker the answer stopped inside, at its very end. */
+const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36})?\s*\]?\s*$/i;
 const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
 
 /**
@@ -257,8 +284,9 @@ const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
  * place, server/aiTools.js `storedActions`).
  */
 export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
-    const src = String(text ?? '');
-    if (!/\[\[\s*photo\s*:/i.test(src)) return { text: src, placed: [], mapOffset: (o) => o };
+    // A stopped answer can end inside a marker ("[[photo:1"): that half goes.
+    const src = String(text ?? '').replace(CUT_OFF, '');
+    if (!/\[\[\s*photo\s*:/i.test(src)) return { text: src, placed: [], mapOffset: (o) => Math.min(o, src.length) };
     const placed = [];
     const used = new Set();
     // Decided once, in order, for every numbered marker: its id or nothing.
@@ -303,12 +331,18 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
         const { hash } = vaultStorage.put(buf);
         kept.push({ ...p, hash, mime: type.mime });
     }
-    db.transaction(() => {
-        for (const p of kept) {
-            insert.run(p.uuid, conversationId, messageId, p.hash, p.mime, p.width || null, p.height || null,
-                p.title || '', p.alt || p.title || '', p.author || null, p.licence || null, p.licenceUrl || null, p.sourceUrl || null, now);
-        }
-    })();
+    try {
+        db.transaction(() => {
+            for (const p of kept) {
+                insert.run(p.uuid, conversationId, messageId, p.hash, p.mime, p.width || null, p.height || null,
+                    p.title || '', p.alt || p.title || '', p.author || null, p.licence || null, p.licenceUrl || null, p.sourceUrl || null, now);
+            }
+        })();
+    } catch (err) {
+        // No row names the bytes just stored: free them (one another row holds stays).
+        freeVaultBlobs(kept.map(p => p.hash));
+        throw err;
+    }
     return kept.map(p => photoView({
         uuid: p.uuid, width: p.width, height: p.height, title: p.title, alt: p.alt, author: p.author,
         licence: p.licence, licence_url: p.licenceUrl, source_url: p.sourceUrl,

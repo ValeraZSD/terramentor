@@ -1226,16 +1226,20 @@ The assistant can show a real photo in an answer when the look of something is t
 - **Where it connects, and how.** The same hosts, licence filter, request pacing and size limits
   as "Photos for topics learned by sight": the same code (`searchCommons` and `downloadPhoto` in
   `server/topicPhotos.js`), through `server/netSafety.js`. At most 2 lookups an answer, each one
-  search and at most 4 photo downloads.
+  search and at most 4 photo downloads; a request the archive answers with "wait" is sent once
+  more after the wait, never a third time.
 - **What it sends.** The few search words the chat model wrote for that lookup (it is told to
-  name the thing, not to pass on your question), with any address taken out first; the same
-  User-Agent; and your IP, as a browser would.
+  name the thing, not to pass on your question), with any address and any of the archive's
+  search operators taken out first, at most 120 characters, all shown in the answer's lookup
+  row; the same User-Agent; and your IP, as a browser would.
 - **What is kept.** Only the photos the answer shows: each is copied into the library's file
   store with its author, licence and source page (`chat_photos`) and served by the app itself
   (`/api/ai/photos/<id>`, under the same sandbox as a chat attachment), so the answer shows it
   offline and after the course it came from is gone. Photos found and not shown are dropped
   with the turn. Deleting the conversation deletes its photos and, unless something else holds
-  the same file, the file. The app never fetches or shows an address a model wrote: a photo is
+  the same file, the file; so does removing for good, from Recently deleted, the course or
+  topic a conversation belongs to. A shown photo stays in the browser's cache for at most a
+  day, as an attachment does. The app never fetches or shows an address a model wrote: a photo is
   placed by its number in the lookup's list.
 - **Models.** A chat model that sees images is sent the photos a lookup found, the way a chat
   attachment is, to choose among them; a model that does not is told their names and

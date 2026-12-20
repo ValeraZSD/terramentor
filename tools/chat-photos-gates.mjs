@@ -36,6 +36,11 @@
 //   8. a deleted conversation takes its photos and their bytes with it;
 //   9. the client: Copy and Read aloud drop the markers, a number still
 //      arriving never shows, and a photo is drawn with its credit linked;
+//  8b. an archive that breaks keeps the library's photos and lists nothing
+//      the model was not shown; two lookups never list one photo twice; no
+//      search operator reaches the archive; a marker cut off by Stop goes;
+//      the route serves only an image type, cached for a day; a course
+//      removed for good takes its chats' photos at once;
 //  10. SECURITY.md names the assistant's photo lookup and its switch.
 //
 // Red on origin/main: there is no `find_photos`, no `server/chatPhotos.js`,
@@ -377,6 +382,53 @@ ok('and their bytes, which nothing else holds', goneHashes.length === 2 && freed
     JSON.stringify({ photos: goneHashes.length, freed: freed.length, stillOnDisk: freed.filter(onDisk).length }));
 ok('bytes another conversation\'s photo holds stay', shared.every(onDisk), JSON.stringify({ shared: shared.length }));
 ok('the photo is no longer served', (await fetch(`${base}/api/ai/photos/${road?.uuid}`)).status === 404);
+
+// ---- 8b. failures and leftovers --------------------------------------------------
+section('8b. failures and leftovers');
+setSetting.run('ai_web_search', 'on');
+const noSight = { canSee: () => false };
+// The archive breaks after the library found a photo: the library's photo is
+// still listed (and the model told why), and only what the result names is
+// placeable.
+topicPhotos.setPhotoFetchForTest(async () => { throw new Error('offline'); });
+let turn = chatPhotos.createPhotoTurn(noSight);
+let res = await turn.tool.run('great tit').catch(e => ({ threw: e.message }));
+ok('an archive that cannot be reached keeps the library\'s photos, and says so',
+    res.count >= 1 && /could not be reached/.test(res.context) && turn.list.length === res.count && turn.list.every(e => res.context.includes(`Photo ${e.n}:`)),
+    JSON.stringify({ count: res.count, threw: res.threw, listed: turn.list.length }));
+turn = chatPhotos.createPhotoTurn(noSight);
+res = await turn.tool.run('Dutch give way sign').then(() => ({}), e => ({ threw: e.message }));
+ok('with nothing from the library either, the lookup fails and lists nothing', !!res.threw && turn.list.length === 0, JSON.stringify(res));
+topicPhotos.setPhotoFetchForTest(fakeArchive);
+// Two lookups side by side never list one photo twice.
+turn = chatPhotos.createPhotoTurn(noSight);
+await Promise.all([turn.tool.run('Dutch give way sign'), turn.tool.run('Dutch give way sign')]);
+const sources = turn.list.map(e => e.sourceUrl);
+ok('two lookups at once never list one photo twice', sources.length > 0 && new Set(sources).size === sources.length, JSON.stringify(sources));
+// The archive is sent words, never its search operators.
+archive.requests.length = 0;
+await chatPhotos.createPhotoTurn(noSight).tool.run('intitle:Haaientanden -NC ~Utrecht').catch(() => null);
+const sent = archive.requests.map(q => q.url.searchParams.get('gsrsearch')).filter(Boolean);
+ok('no search operator reaches the archive', sent.length === 1 && !/intitle:|(^|\s)-|~/.test(sent[0]) && /Haaientanden NC Utrecht/.test(sent[0]), JSON.stringify(sent));
+setSetting.run('ai_web_search', 'off');
+// An answer stopped inside a marker keeps none of it.
+ok('a marker the answer stopped inside is dropped', ['Here it is.\n\n[[photo:1', 'Here it is. [[pho', 'Here it is.\n[[photo:00000000-0000-4'].every(t => chatPhotos.placeChatPhotos(t, []).text.trimEnd() === 'Here it is.'));
+ok('a whole marker is not taken for a cut-off one', chatPhotos.placeChatPhotos('See:\n\n[[photo:1]]', [{ title: 'x' }], { uuid: () => '00000000-0000-4000-8000-000000000009' }).text.includes('[[photo:00000000-0000-4000-8000-000000000009]]'));
+// The route serves only an image type, whatever the row says.
+const left = db.prepare('SELECT p.uuid, p.mime, p.message_id FROM chat_photos p JOIN chat_messages m ON m.id = p.message_id LIMIT 1').get();
+db.prepare('UPDATE chat_photos SET mime = ? WHERE uuid = ?').run('text/html', left.uuid);
+const served = await fetch(`${base}/api/ai/photos/${left.uuid}`);
+await served.arrayBuffer();
+db.prepare('UPDATE chat_photos SET mime = ? WHERE uuid = ?').run(left.mime, left.uuid);
+ok('a row naming another type is served as plain bytes', served.status === 200 && served.headers.get('content-type') === 'application/octet-stream', served.headers.get('content-type'));
+ok('and cached for a day, like an attachment', /max-age=86400/.test(served.headers.get('cache-control') || '') && !/immutable/.test(served.headers.get('cache-control') || ''), served.headers.get('cache-control'));
+// A course removed for good takes its chats (ON DELETE CASCADE) and, at once, their photos.
+const gone = Number(db.prepare("INSERT INTO projects (name) VALUES ('Road signs')").run().lastInsertRowid);
+db.prepare('UPDATE chat_messages SET project_id = ? WHERE id = ?').run(gone, left.message_id);
+const binned = await fetch(`${base}/api/projects/${gone}`, { method: 'DELETE' });
+const removed = await fetch(`${base}/api/deleted/projects/${gone}`, { method: 'DELETE' });
+ok('a course removed for good takes its chats\' photos at once', binned.status === 200 && removed.status === 200 && !db.prepare('SELECT 1 FROM chat_photos WHERE uuid = ?').get(left.uuid),
+    JSON.stringify({ binned: binned.status, removed: removed.status }));
 
 server.close();
 stub.close();
