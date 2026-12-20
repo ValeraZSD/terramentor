@@ -209,6 +209,56 @@ the same way for the protocol that will carry them. One case is left to the
 transport: a push whose answer was lost, sent again from a computer whose clock
 is ahead, is judged at the second arrival's time, so an edit another computer
 made between the two arrivals can give way to it.
+A card's schedule is judged by its rating instead: only the scheduler's own
+bounds are checked (never the card's history, which an honest copy that rated
+offline would fail); when two copies rated one card apart, the schedule with the
+later `last_reviewed` stands and both review rows stay; a change that is no
+rating (a reset, an edit of the schedule) stands by its time; an undo puts an
+older schedule back, so an undo arriving after another copy's rating removes its
+own review row and leaves that schedule alone. (One case is left: an undo that
+arrives late, against another copy's rating with an earlier `last_reviewed`,
+leaves the undone rating's schedule standing.) `review_count` and `lapses` add up:
+each copy remembers them as it last took the card from the master
+(`sync_counts`) and its schedule line says how far each moved since (`add`); the
+master remembers each copy's last schedule line per card, by the time the copy
+sent it (which a fast clock does not move) and how far it had moved
+(`sync_counted`), so a line sent twice counts once and a later line from the
+same take counts only what moved since the earlier one (a line whose answer was
+lost). A schedule that gave way to a rating is not kept in
+`sync_kept`: its rating is in the history. After a restored master the compare
+takes each card whole, so two ratings made apart just then count once. Card
+evidence names the reviews it covered by uuid (`cardEvidence.js`), and a claim
+marks the topic's newest evidence by its time (`claims.js`), since a row number
+says when a row reached this library, not when it was made; an answer taken out
+passes its claims' mark to the topic's answer before it by time (a trigger,
+`mastery_evidence_mark_ad`), so the mark names the same row on every copy.
+A topic's estimate (`node_mastery`, sync class `estimate`, named by its topic's
+uuid) is the master's: answers (`mastery_evidence`) and claims
+(`mastery_claims`) travel as rows, and the master folds each arriving one once,
+in arrival order, with the app's own arithmetic (`server/syncMastery.js` over
+`masteryFold.js`; no database import): a new answer is folded, a changed or
+removed one replays its topic from its seed by answer time, a claim takes the
+step `claims.js` takes from the estimate there and its row records that step
+(later claims and head starts read it; a line sent again keeps it). An answer
+counts whole questions, at most its total. Two copies apart can each flush card
+ratings both hold into an observation: the first to arrive counts them, a later
+one loses the reviews another observation of its topic names from its own
+numbers (right as their ratings there say; ratings the master never got take
+their share of what was right, rounded up; a card report lowers the numbers
+without touching the list) and goes when nothing is left, and its copy takes the
+master's row; every write of an observation is trimmed so, so a line sent again
+lands on the same row. A claim marked on an answer removed there is marked on
+its topic's newest answer at or before the claim. (Left open: reviews counted
+by an observation later taken out are not given back to one trimmed of them.)
+The estimate row follows
+its topic's uuid when the topic is renamed (a trigger per `sameAs` table,
+`<table>_uuid_au`). A copy sends only a head start, one line per kind
+(`transfer`, `placement`); per kind the later by its own time stands, a
+withdrawal against the edit's time, and none is written onto a topic measured
+elsewhere. Any other change of a copy's estimate goes up as an empty line that
+asks for the master's row; a score or counters sent are refused. A copy shows
+its own estimate while it holds answers or claims the master has not folded
+(the master's row waits in its inbox), then the master's.
 `server/syncDevice.js` runs one desktop round (`syncRound`): hello, then its
 lines in batches the master can write in order (tables parents first, topics by
 depth, gravestones last), then the answers (an accepted line is cleared, a lost

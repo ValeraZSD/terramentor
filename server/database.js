@@ -9,7 +9,7 @@ import { migrateToConversations } from './chatConversations.js';
 import {
   ACTIVE_KEY, ACTIVE_KEY_ORIGIN, COMPACT_PENDING, credentialsHeldInLibrary, getSecret, moveSecretsOutOfLibrary, scrubLibraryCopy, secretsFile, setSecret,
 } from './secrets.js';
-import { CONTENT_TABLES, FIRST_UUID_TABLES, LOCAL_DEVICE, UUID_SQL, UUID_TABLES, deriveMissingUuids } from './syncTables.js';
+import { CONTENT_TABLES, FIRST_UUID_TABLES, LOCAL_DEVICE, SYNC_TABLES, UUID_SQL, UUID_TABLES, deriveMissingUuids } from './syncTables.js';
 import { liftChangeTriggers, restoreChangeTriggers, syncIsOn } from './syncChanges.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { bootMark } from './bootTimes.js';
@@ -2394,8 +2394,8 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
-// `evidence_mark`: the newest mastery_evidence id on the topic when the claim
-// arrived. A wrong claim lowers a topic once per mark (server/claims.js).
+// `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
+// when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
 
 // Answers that are NOT evidence (server/lessonPrompts.js), each in a table of
@@ -2730,6 +2730,26 @@ try {
     for (const table of UUID_TABLES) {
       if (FIRST_UUID_TABLES.includes(table)) continue;
       addColumnIfMissing(table, 'uuid', 'TEXT');
+      const same = SYNC_TABLES[table].sameAs;
+      if (same) {
+        // Named by the row it belongs to (syncTables.js `sameAs`), new rows and old,
+        // and renamed with it (a deleted topic gives its uuid back to a file: softDelete.js releaseUuid).
+        const [col, parent] = same;
+        const name = (row) => `(SELECT p.uuid FROM ${parent} p /* with deleted */ WHERE p.id = ${row}.${col})`;
+        db.exec(`
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_${table}_uuid ON ${table}(uuid);
+          CREATE TRIGGER IF NOT EXISTS ${table}_uuid_ai AFTER INSERT ON ${table}
+          WHEN NEW.uuid IS NULL BEGIN
+            UPDATE ${table} SET uuid = ${name('NEW')} WHERE rowid = NEW.rowid;
+          END;
+          CREATE TRIGGER IF NOT EXISTS ${table}_uuid_au AFTER UPDATE OF uuid ON ${parent}
+          WHEN NEW.uuid IS NOT OLD.uuid BEGIN
+            UPDATE ${table} SET uuid = NEW.uuid WHERE ${col} = NEW.id;
+          END;
+        `);
+        named += db.prepare(`UPDATE ${table} SET uuid = ${name(table)} WHERE uuid IS NULL`).run().changes;
+        continue;
+      }
       db.exec(`
         CREATE UNIQUE INDEX IF NOT EXISTS idx_${table}_uuid ON ${table}(uuid);
         CREATE TRIGGER IF NOT EXISTS ${table}_uuid_ai AFTER INSERT ON ${table}
@@ -2744,6 +2764,24 @@ try {
 } catch (e) {
   console.error('[Migration] portable uuids (non-fatal):', e.message);
 }
+
+// An answer taken out (an item report, a topic's answers rebuilt) passes its
+// claims' mark to the topic's answer before it by time, the same one on every
+// copy (ties by uuid; none left: 0, before every answer). A mark left pointing
+// at a row number that is gone would name whichever row sits below it here,
+// which differs between copies that got their rows in another order.
+db.exec(`
+    CREATE TRIGGER IF NOT EXISTS mastery_evidence_mark_ad AFTER DELETE ON mastery_evidence
+    WHEN EXISTS (SELECT 1 FROM mastery_claims WHERE evidence_mark = OLD.id AND node_id = OLD.node_id)
+    BEGIN
+        UPDATE mastery_claims SET evidence_mark = COALESCE((
+            SELECT e.id FROM mastery_evidence e
+            WHERE e.node_id = OLD.node_id AND (julianday(e.created_at) < julianday(OLD.created_at)
+                OR (julianday(e.created_at) = julianday(OLD.created_at) AND e.uuid < OLD.uuid))
+            ORDER BY julianday(e.created_at) DESC, e.uuid DESC LIMIT 1), 0)
+        WHERE evidence_mark = OLD.id AND node_id = OLD.node_id;
+    END;
+`);
 
 // Soft delete (server/softDelete.js). A deleted course, topic, card, question
 // bank or link stays in its table with `deleted_at` set, so its history keeps
