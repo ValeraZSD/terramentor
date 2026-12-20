@@ -1883,6 +1883,17 @@ const threeSizes = three.map(m => ({ w: 7 * m.label.length + 12, h: 20 }));
 const threePlaces = layout?.layoutMarkLabels ? layout.layoutMarkLabels(three, { w: 760, h: 475 }, threeSizes) : [];
 ok('...and labels with room for each do not sit on each other', threePlaces.length === 3
     && threePlaces.every((p, i) => threePlaces.every((q, j) => i === j || !overlaps(p, threeSizes[i], q, threeSizes[j]))), JSON.stringify(threePlaces));
+{
+    // A breast box low on the bird: its label goes below, never up over the head;
+    // a cap box high on it: above. A label wider than its box runs toward the
+    // photo's nearer edge, not across the middle.
+    const frame = { w: 600, h: 400 }, size = { w: 200, h: 26 };
+    const place = (at) => layout?.layoutMarkLabels ? layout.layoutMarkLabels([{ kind: 'box', at, label: 'Part' }], frame, [size])[0] : null;
+    const low = place([0.55, 0.5, 0.65, 0.72]), high = place([0.25, 0.2, 0.35, 0.4]);
+    ok('a box\'s label takes the side away from the photo\'s middle when both have room: below a low part, above a high one, running outwards',
+        !!low && !!high && low.y >= 0.72 * frame.h && high.y + size.h <= 0.2 * frame.h
+        && low.x === 0.55 * frame.w && high.x + size.w === 0.35 * frame.w, JSON.stringify({ low, high }));
+}
 // The layer itself, drawn in a page written right to left: the photo is not
 // mirrored, so every shape and label sits where it does left to right.
 let marksLayer = null;

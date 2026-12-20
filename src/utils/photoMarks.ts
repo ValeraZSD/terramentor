@@ -55,7 +55,7 @@ function covered(label: Rect, s: Shape): number {
 }
 
 /** The places worth trying for one label, best first, before keeping it inside the photo. */
-function candidates(s: Shape, size: Size): Point[] {
+function candidates(s: Shape, size: Size, frame: Size): Point[] {
     const g = LABEL_GAP_PX;
     if (s.kind === 'line') {
         // Beyond the tail, on the side away from the tip, so the label reads as
@@ -73,14 +73,20 @@ function candidates(s: Shape, size: Size): Point[] {
         return [...first, ...rest];
     }
     const { x, y, w, h } = s.r;
+    // The side facing away from the photo's middle first: what lies beyond a
+    // part, toward the edge, is more often background than more of the subject
+    // (a breast box's label above it would sit on the head), as an arrow's
+    // tail is placed (server/photoMarkShapes.js arrowTail).
+    const lower = y + h / 2 > frame.h / 2;
+    const righter = x + w / 2 >= frame.w / 2;
+    const rows = lower ? [y + h + g, y - g - size.h] : [y - g - size.h, y + h + g];
+    // From the end nearer the middle, so a label wider than its box runs outwards.
+    const ends = righter ? [x, x + w - size.w] : [x + w - size.w, x];
+    const sides = righter ? [x + w + g, x - g - size.w] : [x - g - size.w, x + w + g];
     return [
-        { x, y: y - g - size.h },                     // above, from its left end
-        { x: x + w - size.w, y: y - g - size.h },     // above, to its right end
-        { x, y: y + h + g },                          // below
-        { x: x + w - size.w, y: y + h + g },
-        { x: x + w + g, y },                          // beside, at its top
-        { x: x - g - size.w, y },
-        { x: x + g, y: y + g },                       // inside, at its top
+        ...rows.flatMap(ry => ends.map(ex => ({ x: ex, y: ry }))), // above or below
+        ...sides.map(sx => ({ x: sx, y })),                         // beside, at its top
+        { x: x + g, y: y + g },                                     // inside, at its top
         { x: x + w - g - size.w, y: y + h - g - size.h },
     ];
 }
@@ -110,7 +116,7 @@ export function layoutMarkLabels(marks: PhotoMark[], frame: Size, sizes: Size[])
         const size = sizes[i] ?? { w: 0, h: 0 };
         let p = keepInside({ x: 0, y: 0 }, size, frame);
         let least = Infinity;
-        const tries = candidates(shapes[i], size);
+        const tries = candidates(shapes[i], size, frame);
         for (let rank = 0; rank < tries.length; rank++) {
             const want = tries[rank];
             const at = keepInside(want, size, frame);
