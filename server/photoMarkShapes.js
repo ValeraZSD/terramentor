@@ -17,6 +17,9 @@ export const MARK_KINDS = Object.freeze(['box', 'circle', 'arrow']);
 export const MAX_MARKS = 3;
 /** A label is a part's name in a few words; anything longer covers the photo. */
 export const LABEL_MAX = 48;
+/** ...and a label sent longer than this is no part's name even before it is
+ *  cleaned: the patterns below never run on more. */
+const RAW_LABEL_MAX = 300;
 /** A box narrower or shorter than this part of the photo marks nothing a learner can find. */
 const MIN_SIDE = 0.02;
 /** ...and one over more than this much of it marks the whole photo, not a part. */
@@ -35,19 +38,24 @@ const clamp01 = (n) => Math.min(1, Math.max(0, n));
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
 
 /**
- * A mark's words as the photo shows them: plain text on one line, no address,
- * no markup; null when nothing is left or it is too long to be a part's name.
+ * A mark's words as the photo shows them: plain text on one line, no link,
+ * no control character, no markup; null when nothing is left or it is too
+ * long to be a part's name.
  * A tag (`<` with `>`) is no part's name either: the label goes, not just the
  * brackets, which would leave the tag's words standing.
  */
 export function markLabel(raw) {
-    if (typeof raw !== 'string') return null;
+    if (typeof raw !== 'string' || raw.length > RAW_LABEL_MAX) return null;
     if (/<[^>]*>/.test(raw)) return null;
     const text = raw
-        .replace(/\b(?:https?|ftp|data|file):\S*/gi, ' ')
+        // A link in any form: a scheme (http:, javascript:, mailto:), www., a
+        // host with a path after it, an e-mail address.
+        .replace(/\b[a-z][a-z0-9+.-]*:(?=\S)\S*/gi, ' ')
         .replace(/\bwww\.\S+/gi, ' ')
+        .replace(/\S*[\w-]\.[a-z]{2,}\/\S*/gi, ' ')
+        .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, ' ')
         .replace(/\p{Cf}/gu, (ch) => (JOINERS.has(ch) ? ch : ''))
-        .replace(/[\u0000-\u001f\u007f<>[\]{}`*_#|\\]/g, ' ')
+        .replace(/[\u0000-\u001f\u007f-\u009f<>[\]{}`*_#|\\]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
     if (!text || text.length > LABEL_MAX) return null;
@@ -193,9 +201,18 @@ export function storedMarks(raw) {
         if (!Array.isArray(m.at) || m.at.length !== 4 || !m.at.every(n => finite(n) && n >= 0 && n <= 1)) continue;
         const at = m.at.map(round);
         if (m.kind !== 'arrow' && !boundsOk(at)) continue;
-        if (m.kind === 'arrow' && Math.hypot(at[2] - at[0], at[3] - at[1]) < 0.01) continue;
+        // An arrow of no length points nowhere. A short one is right on a photo far
+        // wider than tall: `arrowTail` measures its length in pixels.
+        if (m.kind === 'arrow' && at[0] === at[2] && at[1] === at[3]) continue;
         names.add(nameKey(label));
         out.push({ kind: m.kind, at, label });
     }
     return out;
 }
+
+/** What a stored list is held to, for the sync wire's digest (server/syncWire.js):
+ *  two builds that hold marks to different rules speak different declarations. */
+export const STORED_MARK_RULES = Object.freeze({
+    kinds: MARK_KINDS, max: MAX_MARKS, labelMax: LABEL_MAX, minSide: MIN_SIDE, maxArea: MAX_AREA,
+    read: storedMarks, label: markLabel, bounds: boundsOk, name: nameKey,
+});

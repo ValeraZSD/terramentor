@@ -28,7 +28,7 @@ import { createHash } from 'node:crypto';
 import { LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
 import { SETTINGS, settingScope, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { deviceId, quietly } from './syncChanges.js';
-import { storedMarks } from './photoMarkShapes.js';
+import { STORED_MARK_RULES, storedMarks } from './photoMarkShapes.js';
 
 /** The wire's own version, apart from the app's. A changed declaration is a new number. */
 export const WIRE_PROTOCOL = 1;
@@ -154,8 +154,10 @@ const FEED_KEYS = [
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isWeekdays = (v) => Array.isArray(v) && v.length <= 7 && v.every(d => Number.isInteger(d) && d >= 0 && d <= 7);
 const anyJson = null;
-/** A photo's marks as the app draws them (photoMarkShapes.js), every one of them. */
+/** A photo's marks as the app draws them (photoMarkShapes.js), every one of them.
+ *  It carries the rules it holds them to, so the digest reads them (`specText`). */
 const isMarkList = (v) => Array.isArray(v) && storedMarks(v)?.length === v.length;
+isMarkList.madeWith = STORED_MARK_RULES;
 
 // ---- the declaration ------------------------------------------------------------
 
@@ -454,7 +456,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'e19a479b3bb704e228949711e5324fffc7bf7bd635fc7b60d665f23f400fa0a7',
+    1: 'e7a8d50d10efabf38e376cb475fb78b344994fb5cb41a9f2a41b327a0225049f',
 });
 
 /**
