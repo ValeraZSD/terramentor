@@ -1082,8 +1082,9 @@ you set it up and under every message box while it is on.
   earlier version keeps what it had, which is off unless you turned it on, so an update
   switches nothing on (`server/database.js` writes `off` for such a library the first time it
   opens it, and `tools/ai-tools-gates.mjs` boots both kinds). The welcome screen says it under
-  the model step, and the Settings switch says what is sent. Off, no code path here opens a
-  socket.
+  the model step, and the Settings switch says what is sent, including that photos for answers
+  are looked up on Wikimedia Commons under it ("Photos in the assistant's answers"). Off, no
+  code path here opens a socket.
 - **Who decides, once it is on.** The model does, for each question: it is asked whether
   answering needs anything looked up, and most of the time the answer is no. The switch is
   the permission; the model chooses the occasion. Each chat says under its message box
