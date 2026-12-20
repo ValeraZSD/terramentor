@@ -59,7 +59,20 @@
 //      what it shows, placed once before part 1 is written (part 1 does not
 //      take them all; a photo found later goes to a part still to write; an
 //      unusable answer spreads them in order); a part written again keeps
-//      its photos, and a part's card shows none a later part waits for.
+//      its photos, and a part's card shows none a later part waits for;
+//  27. a model that sees (the catalogue lists it as taking images) marks each
+//      photo with at most three boxes, ovals or arrows, each named, written in
+//      thousandths and kept in fractions; a second look is shown the photo with
+//      the marks drawn on it, and a mark it rejects or gives no verdict on is
+//      never kept, nor one named after the whole subject; an answer that
+//      cannot be read leaves the photo for the next run, which marks it
+//      without searching again; a run the archive stops marks nothing; a
+//      photo found again is marked afresh; the prompt names no subject and
+//      asks for the course's language; a model that reads text only, or one
+//      nothing is known about, is never asked; a course file carries the
+//      marks and an imported one is held to the same shape;
+//  28. the marks layer keeps every label inside the photo at phone and wide
+//      sizes, and draws the same in a page written right to left.
 // Along the way: a model the catalogue only LISTS as seeing images is never
 // sent a photo by an unattended run; a busy run's task reads failed; a kept
 // or imported photo's file carries the course's words as its description.
@@ -69,12 +82,13 @@
 // the gate reads SECURITY.md and src/ beside it);
 // that code is expected to FAIL.
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -100,7 +114,9 @@ const TOPICS = [
     { title: 'Korean temple roofs', description: 'The roof lines of Korean Buddhist temples.' },
     { title: 'Why roofs curve: the history', description: 'Where the curved roof came from and how it spread.' },
 ];
-const kindOf = (system) => system.includes('You decide what shape a new course takes') ? 'shape'
+const kindOf = (system) => system.includes('You mark a photo for a lesson') ? 'photo_marks'
+    : system.includes('You check marks drawn on a photo') ? 'photo_mark_check'
+    : system.includes('You decide what shape a new course takes') ? 'shape'
     : /SHORT COURSE/.test(system) ? 'short'
         : system.includes('learned BY SIGHT') ? 'photo_plan'
             : system.includes('You pick photos for a lesson') ? 'photo_choice'
@@ -137,6 +153,10 @@ let planReply = null;
 let onPlan = null;
 /** Section 20's chooser answer; null makes the chooser fail. */
 let choiceReply;
+/** Section 27: the marks a model places on a photo, and the second look's
+ *  verdicts on them, each a function of the call's words; null answers none. */
+let markReply = null;
+let checkReply = null;
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -147,6 +167,15 @@ const stub = createServer((req, res) => {
         }
         // The catalogue says the model takes images ('listed'), as OpenRouter's
         // does: enough for a photo the learner sends, not for an unattended run.
+        // Section 27: "stub-blind" reads text only, "stub-nocat" has no entry.
+        if (/\/models\/stub-blind\/endpoints$/.test(req.url)) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ data: { architecture: { input_modalities: ['text'] } } }));
+        }
+        if (/\/models\/stub-nocat\/endpoints$/.test(req.url)) {
+            res.writeHead(404, { 'content-type': 'application/json' });
+            return res.end('{"error":"no such model"}');
+        }
         if (/\/models\/.+\/endpoints$/.test(req.url)) {
             res.writeHead(200, { 'content-type': 'application/json' });
             return res.end(JSON.stringify({ data: { architecture: { input_modalities: ['text', 'image'] } } }));
@@ -154,11 +183,16 @@ const stub = createServer((req, res) => {
         const body = JSON.parse(raw || '{}');
         const msgs = body.messages || [];
         const system = msgs.find(m => m.role === 'system')?.content || '';
-        const user = msgs.filter(m => m.role === 'user').map(m => m.content).join('\n');
-        const kind = kindOf(system);
-        calls.push({ kind, system, user, image: JSON.stringify(msgs).includes('image_url') });
+        // A picture call carries its words beside the picture, in the user's message.
+        const textOf = (c) => (Array.isArray(c) ? c.filter(p => p?.type === 'text').map(p => p.text).join('\n') : String(c ?? ''));
+        const user = msgs.filter(m => m.role === 'user').map(m => textOf(m.content)).join('\n');
+        const kind = kindOf(system || user);
+        const picture = JSON.stringify(msgs).match(/data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)/)?.[1] ?? null;
+        calls.push({ kind, system, user, image: JSON.stringify(msgs).includes('image_url'), picture });
         let content = null;
-        if (kind === 'shape') content = '{"shape": "short"}';
+        if (kind === 'photo_marks') content = markReply ? markReply(user) : '{"marks": []}';
+        else if (kind === 'photo_mark_check') content = checkReply ? checkReply(user) : '{"marks": []}';
+        else if (kind === 'shape') content = '{"shape": "short"}';
         else if (kind === 'short') {
             content = JSON.stringify({
                 name: 'Telling East Asian buildings apart',
@@ -274,6 +308,17 @@ const signPng = async () => {
     g.beginPath(); g.moveTo(480, 20); g.lineTo(940, 800); g.lineTo(20, 800); g.closePath(); g.fill();
     return c.toBuffer('image/png');
 };
+/** A real photo-sized JPEG, its colours from its name, so two differ. */
+const realJpeg = async (seed) => {
+    const c = createCanvas(960, 600);
+    const g = c.getContext('2d');
+    const hue = [...String(seed)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 7);
+    g.fillStyle = `hsl(${hue}, 45%, 55%)`;
+    g.fillRect(0, 0, 960, 600);
+    g.fillStyle = `hsl(${(hue + 120) % 360}, 60%, 35%)`;
+    g.fillRect(120, 90, 420, 330);
+    return c.toBuffer('image/jpeg');
+};
 /** A drawing as the archive answers for it: an SVG whose thumbnail is its PNG
  *  rendering at the standard width (the nominal size says little: 350 x 300). */
 const drawingPage = (index, title, o = {}) => {
@@ -333,6 +378,8 @@ async function fakeArchive(url, init = {}) {
             return new Response(await signPng(), { status: 200, headers: { 'content-type': 'image/png' } });
         }
         if (u.hostname === 'upload.wikimedia.org' || u.hostname === 'thumb.wikimedia.org') {
+            // Section 27 draws marks on its photos, so those are real pictures.
+            if (/\/960px-Marked_/.test(u.pathname)) return new Response(await realJpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
             return new Response(jpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
         }
         archive.foreign.push(url);
@@ -465,8 +512,13 @@ ok('a "find_photos" task ran and finished', t?.status === 'done', JSON.stringify
 const [hallsTopic, roofsTopic, historyTopic] = topicsOf(made.id);
 ok('the model was asked once which topics are learned by sight', calls.filter(c => c.kind === 'photo_plan').length === 1, JSON.stringify(calls.map(c => c.kind)));
 ok('...and once to pick, for the one topic with candidates left', calls.filter(c => c.kind === 'photo_choice').length === 1);
-ok('no photo is sent to a model the catalogue only lists as seeing images (an unattended run)', calls.length > 0 && !calls.some(c => c.image),
-    JSON.stringify(calls.filter(c => c.image).map(c => c.kind)));
+// The look that confirms a photo waits for a model known to see ('yes'): a
+// photo it cannot look at is kept unchecked. Marks take the catalogue's word
+// ('listed'), or no cloud model would ever mark a photo; each mark still has
+// to pass a second look at the marked picture before a learner sees it (27).
+ok('no photo is sent for its look to a model the catalogue only lists as seeing images (an unattended run)', calls.length > 0
+    && !calls.some(c => c.image && !String(c.kind).startsWith('photo_mark')), JSON.stringify(calls.filter(c => c.image).map(c => c.kind)));
+ok('...while marking takes the catalogue\'s word', calls.some(c => c.kind === 'photo_marks' && c.image), JSON.stringify(calls.map(c => c.kind)));
 const choice = calls.find(c => c.kind === 'photo_choice');
 ok('the picker sees only the candidates that passed the filter', !!choice && choice.user.includes('Hall of Supreme Harmony 2019') && !/Taihedian (NC|no author|elsewhere|GFDL|small)/.test(choice.user), choice?.user);
 ok('...a drawing among them marked as one, so a plan is not taken for the hall', !!choice && /Taihedian plan \(drawing\)/.test(choice.user), choice?.user);
@@ -1488,6 +1540,392 @@ ok('a part reported with no rewrite asked for gets no new photo, and its photo s
 partsReply = null;
 lessonReply = null;
 backOffLessonsForTest(0);
+
+// ---- 27. marks on photos ---------------------------------------------------------
+section('27. marks on photos: placed by a model that sees, shown only where a second look agrees');
+const MARKS_Q = { 'Great tit': 'Marked great tit', 'Blue tit': 'Marked blue tit', 'Coal tit': 'Marked coal tit' };
+ARCHIVE[MARKS_Q['Great tit']] = [page(1, 'Marked great tit.jpg', { w: 1600, h: 1000 })];
+ARCHIVE[MARKS_Q['Blue tit']] = [page(1, 'Marked blue tit.jpg', { w: 1000, h: 1000 })];
+ARCHIVE[MARKS_Q['Coal tit']] = [page(1, 'Marked coal tit.jpg', { w: 1500, h: 1000 })];
+const subjectOf = (user) => /^SUBJECT: (.+)$/m.exec(user)?.[1]?.trim() ?? '';
+const birdPlan = (names) => ({ topics: [{ topic: 1, examples: names.map(n => ({ name: n, search: MARKS_Q[n] ?? `Marked ${n}`, shows: `The head and breast of the ${n.toLowerCase()}.`, answer: n })) }] });
+const pickFirst = (n) => JSON.stringify({ picks: Array.from({ length: n }, (_, i) => ({ example: i + 1, candidates: [1] })) });
+markReply = (user) => {
+    const s = subjectOf(user);
+    if (s === 'Great tit') {
+        return JSON.stringify({ marks: [
+            { kind: 'box', left: 100, top: 120, right: 420, bottom: 460, label: 'Black cap' },
+            { kind: 'arrow', x: 640, y: 520, label: 'Yellow  breast' },
+            { kind: 'circle', left: 700, top: 100, right: 820, bottom: 260, label: 'White cheek' },
+            { kind: 'star', left: 10, top: 10, right: 500, bottom: 500, label: 'A star' },
+            { kind: 'box', left: 600, top: 600, right: 500, bottom: 700, label: 'Backwards' },
+            { kind: 'box', left: 0, top: 0, right: 1000, bottom: 1000, label: 'The whole photo' },
+            { kind: 'box', left: 200, top: 200, right: 300, bottom: 300, label: 'https://evil.example/x.jpg' },
+            { kind: 'box', left: 500, top: 700, right: 600, bottom: 800, label: 'Wing bar' },
+        ] });
+    }
+    // Fractions instead of thousandths: read as fractions.
+    if (s === 'Blue tit') return JSON.stringify({ marks: [{ kind: 'box', left: 0.2, top: 0.25, right: 0.5, bottom: 0.6, label: 'Blue cap' }] });
+    if (s === 'Coal tit') return '```json\n{"marks": [{"kind": "box", "left": 300, "top": 300, "right": 600, "bottom": 600, "label": "White nape"}, {"kind": "circle", "left": 620, "top": 200, "right": 760, "bottom": 380, "label": "Black cap"}]}\n```';
+    return '{"marks": []}';
+};
+checkReply = (user) => {
+    const s = subjectOf(user);
+    if (s === 'Great tit') return JSON.stringify({ marks: [{ mark: 1, ok: true }, { mark: 2, ok: true }, { mark: 3, ok: false }] });
+    if (s === 'Blue tit') return JSON.stringify({ marks: [{ mark: 1, ok: true }] });
+    // A no on the second mark and nothing on the first: neither is shown.
+    return JSON.stringify({ marks: [{ mark: 2, ok: false }] });
+};
+setSetting.run('creation_find_photos', 'false');
+const birds = await create('Garden birds by sight');
+const [birdTopic] = topicsOf(birds.id);
+planReply = birdPlan(['Great tit', 'Blue tit', 'Coal tit']);
+choiceReply = pickFirst(3);
+calls = [];
+if (birds.id) { await findCourse(birds.id); await settle(); }
+const birdRows = birdTopic ? photoRows(birdTopic.id) : [];
+const rowOf = (subject) => birdRows.find(r => r.subject === subject) || {};
+const marksOf = (r) => { try { return JSON.parse(r?.marks ?? 'null'); } catch { return 'unreadable'; } };
+const placeCalls = calls.filter(c => c.kind === 'photo_marks');
+const checkCalls = calls.filter(c => c.kind === 'photo_mark_check');
+ok('the three photos are found', birdRows.length === 3 && birdRows.every(r => r.status === 'found'), JSON.stringify(birdRows.map(r => [r.subject, r.status])));
+ok('a model that sees is asked to mark each photo, once, with the photo', placeCalls.length === 3 && placeCalls.every(c => c.image)
+    && same(placeCalls.map(c => subjectOf(c.user)).sort(), ['Blue tit', 'Coal tit', 'Great tit']), JSON.stringify(placeCalls.map(c => [subjectOf(c.user), c.image])));
+const instructions = placeCalls.map(c => c.user.split(/^SUBJECT:/m)[0]);
+ok('...in words that name no subject: the instructions are the same for every photo, the subject and what to look at come after',
+    instructions.length === 3 && instructions.every(t => t === instructions[0]) && !/tit\b|bird/i.test(instructions[0])
+    && placeCalls.every(c => /^LOOK AT: The head and breast/m.test(c.user)), instructions[0]?.slice(0, 300));
+ok('...and the labels are asked for in the course\'s language', placeCalls.every(c => c.user.includes('Language of this course: English')), placeCalls[0]?.user.slice(-400));
+const great = marksOf(rowOf('Great tit'));
+const ARROW_TIP = [0.64, 0.52];
+const arrow = Array.isArray(great) ? great.find(m => m.kind === 'arrow') : null;
+ok('marks are kept in fractions of the photo, from the thousandths the model writes', Array.isArray(great)
+    && same(great.find(m => m.kind === 'box'), { kind: 'box', at: [0.1, 0.12, 0.42, 0.46], label: 'Black cap' }), JSON.stringify(great));
+ok('...an arrow keeps the point the model gave as its tip, and its tail inside the photo', !!arrow && arrow.label === 'Yellow breast'
+    && arrow.at[2] === ARROW_TIP[0] && arrow.at[3] === ARROW_TIP[1]
+    && arrow.at.every(n => n >= 0 && n <= 1) && Math.hypot(arrow.at[0] - arrow.at[2], arrow.at[1] - arrow.at[3]) > 0.05, JSON.stringify(arrow));
+ok('...a shape the app does not draw, a box drawn backwards, one over the whole photo and a label that is an address are dropped, and at most three are offered',
+    checkCalls.some(c => subjectOf(c.user) === 'Great tit') && (() => {
+        const u = checkCalls.find(c => subjectOf(c.user) === 'Great tit').user;
+        return /Black cap/.test(u) && /Yellow breast/.test(u) && /White cheek/.test(u)
+            && !/A star|Backwards|The whole photo|evil\.example|Wing bar/.test(u);
+    })(), checkCalls.find(c => subjectOf(c.user) === 'Great tit')?.user);
+ok('a model\'s fractions are read as fractions', same(marksOf(rowOf('Blue tit')), [{ kind: 'box', at: [0.2, 0.25, 0.5, 0.6], label: 'Blue cap' }]), rowOf('Blue tit').marks);
+const storedFiles = new Set(birdRows.map(r => r.hash));
+const pictureHash = (b64) => (b64 ? createHash('sha256').update(Buffer.from(b64, 'base64')).digest('hex') : null);
+ok('the second look is shown the photo WITH the marks drawn on it, not the photo as kept', checkCalls.length === 3 && checkCalls.every(c => c.image && c.picture)
+    && checkCalls.every(c => !storedFiles.has(pictureHash(c.picture))), JSON.stringify(checkCalls.map(c => [subjectOf(c.user), !!c.picture])));
+ok('...and is told what each numbered mark should point at', checkCalls.every(c => /^1\. .+$/m.test(c.user)), checkCalls[0]?.user);
+ok('a mark the second look rejects is not kept', Array.isArray(great) && great.length === 2 && !great.some(m => m.label === 'White cheek'), JSON.stringify(great));
+ok('...nor one it gave no verdict on', same(marksOf(rowOf('Coal tit')), []), rowOf('Coal tit').marks);
+const markedBy = (() => { try { return JSON.parse(rowOf('Great tit').marked_by || 'null'); } catch { return null; } })();
+ok('the marks name the model that placed them and the one that checked them', markedBy?.placed?.model === 'stub-model'
+    && markedBy?.checked?.model === 'stub-model', rowOf('Great tit').marked_by);
+const birdView = birdTopic ? await (await fetch(`${base}/api/nodes/${birdTopic.id}/photos`)).json().catch(() => null) : null;
+const viewOf = (subject) => birdView?.photos?.find(p => p.subject === subject);
+ok('the topic\'s photos carry their marks to the screen, the rejected ones left out', same(viewOf('Great tit')?.marks?.map(m => m.label), ['Black cap', 'Yellow breast'])
+    && same(viewOf('Coal tit')?.marks, []), JSON.stringify(birdView?.photos?.map(p => [p.subject, p.marks])));
+const birdLog = db.prepare(`SELECT detail FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get()?.detail || '';
+ok('the run\'s log line counts the marks kept and refused, in numbers only', /\b3 marks kept\b/.test(birdLog) && /\b3 marks refused\b/.test(birdLog), birdLog);
+
+// The copy the second look sees has each mark in its own colour at its place
+// (the first mark orange, the second blue), and the arrow's head at its tip.
+const greatCheck = checkCalls.find(c => subjectOf(c.user) === 'Great tit');
+const drawn = greatCheck?.picture ? await loadImage(Buffer.from(greatCheck.picture, 'base64')).catch(() => null) : null;
+const colourAt = (() => {
+    if (!drawn) return () => [0, 0, 0];
+    const c = createCanvas(drawn.width, drawn.height);
+    const g = c.getContext('2d');
+    g.drawImage(drawn, 0, 0);
+    const d = g.getImageData(0, 0, drawn.width, drawn.height).data;
+    // The mean of a 3 x 3 patch, against the JPEG's blur.
+    return (x, y) => {
+        const sum = [0, 0, 0];
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const i = ((Math.round(y) + dy) * drawn.width + Math.round(x) + dx) * 4;
+            for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+        }
+        return sum.map(v => v / 9);
+    };
+})();
+const W = drawn?.width ?? 0, H = drawn?.height ?? 0;
+const boxEdge = colourAt(0.1 * W, 0.29 * H);
+ok('the drawn copy has the first mark in orange on its left edge, at the photo\'s scale', !!drawn && boxEdge[0] > 200 && boxEdge[1] > 50 && boxEdge[1] < 170 && boxEdge[2] < 90,
+    JSON.stringify({ size: [W, H], boxEdge }));
+const [ax0, ay0, ax1, ay1] = arrow ? [arrow.at[0] * W, arrow.at[1] * H, arrow.at[2] * W, arrow.at[3] * H] : [0, 0, 0, 0];
+const alen = Math.hypot(ax1 - ax0, ay1 - ay0) || 1;
+const [ux, uy] = [(ax1 - ax0) / alen, (ay1 - ay0) / alen];
+// Inside the head, 15 px back from the tip and 3.5 px to either side: past
+// the line's own width, so only a head drawn at the tip is blue there.
+const headSides = [1, -1].map(s => colourAt(ax1 - ux * 15 - uy * 3.5 * s, ay1 - uy * 15 + ux * 3.5 * s));
+ok('...and the arrow in blue, its head at the tip the model gave', !!drawn && headSides.every(c => c[2] > 170 && c[0] < 110),
+    JSON.stringify({ tip: [ax1, ay1], tail: [ax0, ay0], headSides }));
+ok('...an arrow as long across as down: a fifth of the photo\'s shorter side, in pixels', !!drawn && Math.abs(alen - 0.2 * Math.min(W, H)) < 3,
+    JSON.stringify({ alen, short: Math.min(W, H) }));
+
+// An answer that cannot be read is a failed call, never "nothing to mark":
+// the photo stays unmarked, and the next run marks it, with any other photo
+// of the course still unmarked, without searching for photos again.
+ARCHIVE['Marked Marsh tit'] = [page(1, 'Marked marsh tit.jpg', { w: 1200, h: 1000 })];
+ARCHIVE['Marked Willow tit'] = [page(1, 'Marked willow tit.jpg', { w: 1200, h: 1000 })];
+ARCHIVE['Marked Crested tit'] = [page(1, 'Marked crested tit.jpg', { w: 1200, h: 1000 })];
+ARCHIVE['Marked Long-tailed tit'] = [page(1, 'Marked long-tailed tit.jpg', { w: 1200, h: 1000 })];
+const BOX = (label) => ({ kind: 'box', left: 200, top: 200, right: 500, bottom: 500, label });
+const BIB = (label) => JSON.stringify({ marks: [BOX(label)] });
+const birdMark = markReply, birdCheck = checkReply;
+let unreadable = true;
+let crestLabel = 'Crest';
+markReply = (user) => {
+    const s = subjectOf(user);
+    if (s === 'Marsh tit') return unreadable ? 'A small brown bird on a branch.' : BIB('Black bib');
+    if (s === 'Willow tit') return BIB('Pale wing panel');
+    // The list on its own, without the object around it: first a box named
+    // after the whole bird (small enough to pass the size rule), then the
+    // part. Only the part is a mark, so the check's "1" is it.
+    if (s === 'Crested tit') return `Here: ${JSON.stringify([{ kind: 'box', left: 200, top: 200, right: 700, bottom: 700, label: 'Crested  Tit' }, BOX(crestLabel)])}`;
+    if (s === 'Long-tailed tit') return BIB('Long tail');
+    return birdMark(user);
+};
+checkReply = (user) => {
+    const s = subjectOf(user);
+    if (s === 'Willow tit' && unreadable) return 'Looks right to me.';
+    // The marks echoed back without their numbers: no verdict on any of them.
+    if (s === 'Long-tailed tit' && unreadable) return JSON.stringify({ marks: [{ kind: 'box', label: 'Long tail' }] });
+    if (['Marsh tit', 'Willow tit', 'Crested tit', 'Long-tailed tit'].includes(s)) return JSON.stringify({ marks: [{ mark: 1, ok: true }] });
+    return birdCheck(user);
+};
+const tits = await create('Garden birds, answers not read');
+const [titTopic] = topicsOf(tits.id);
+planReply = birdPlan(['Marsh tit', 'Willow tit', 'Crested tit', 'Long-tailed tit']);
+choiceReply = pickFirst(4);
+calls = [];
+if (tits.id) { await findCourse(tits.id); await settle(); }
+const titOf = (s) => (titTopic ? photoRows(titTopic.id) : []).find(r => r.subject === s) || {};
+const titState = () => JSON.stringify((titTopic ? photoRows(titTopic.id) : []).map(r => [r.subject, r.status, r.marks]));
+ok('a placing answer that cannot be read leaves the photo unmarked, not marked with nothing', titOf('Marsh tit').status === 'found'
+    && titOf('Marsh tit').marks == null && calls.some(c => c.kind === 'photo_marks' && subjectOf(c.user) === 'Marsh tit'), titState());
+ok('...and so does a check answer that cannot be read', titOf('Willow tit').status === 'found' && titOf('Willow tit').marks == null
+    && calls.some(c => c.kind === 'photo_mark_check' && subjectOf(c.user) === 'Willow tit'), titState());
+ok('...or one that echoes the marks back without their numbers', titOf('Long-tailed tit').status === 'found' && titOf('Long-tailed tit').marks == null
+    && calls.some(c => c.kind === 'photo_mark_check' && subjectOf(c.user) === 'Long-tailed tit'), titState());
+ok('...while a photo whose answers read is marked, never with a mark named after the whole subject',
+    same(marksOf(titOf('Crested tit'))?.map?.(m => m.label), ['Crest']), titState());
+ok('...even when that answer is the bare list of marks', titOf('Crested tit').marks != null, titState());
+unreadable = false;
+planReply = { topics: [] };
+calls = [];
+archive.requests = [];
+if (tits.id) { await findCourse(tits.id); await settle(); }
+ok('pressing Find photos again marks the photos left unmarked, without searching the archive again',
+    same(marksOf(titOf('Marsh tit')), [{ kind: 'box', at: [0.2, 0.2, 0.5, 0.5], label: 'Black bib' }])
+    && same(marksOf(titOf('Willow tit'))?.map?.(m => m.label), ['Pale wing panel'])
+    && same(marksOf(titOf('Long-tailed tit'))?.map?.(m => m.label), ['Long tail'])
+    && archive.requests.length === 0 && !calls.some(c => c.kind === 'photo_choice'),
+    JSON.stringify({ rows: titState(), requests: archive.requests.length, kinds: calls.map(c => c.kind) }));
+ok('...and the photos marked the first time are not sent again', calls.some(c => c.kind === 'photo_marks')
+    && !calls.some(c => c.kind === 'photo_marks' && subjectOf(c.user) === 'Crested tit'),
+    JSON.stringify(calls.map(c => [c.kind, subjectOf(c.user)])));
+
+// A run the archive stops marks nothing, not even a photo it kept earlier.
+const resetTit = (s) => { if (titTopic && hasTable) db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL WHERE node_id = ? AND subject = ?`).run(titTopic.id, s); };
+// Code without marks has no such column: the checks below then fail, not crash.
+const hasMarkCol = hasTable && !!db.prepare(`SELECT 1 FROM pragma_table_info('node_photos') WHERE name = 'marks'`).get();
+if (titTopic && hasMarkCol) db.prepare(`UPDATE node_photos SET marks = NULL, marked_by = NULL WHERE node_id = ? AND subject = 'Willow tit'`).run(titTopic.id);
+resetTit('Marsh tit');
+archive.busy = 2;
+calls = [];
+await lookAgain(titTopic);
+await settle();
+ok('a run the archive stops marks nothing, even a photo of the course still unmarked',
+    titOf('Willow tit').marks == null && !calls.some(c => c.kind === 'photo_marks' || c.kind === 'photo_mark_check'),
+    JSON.stringify({ rows: titState(), kinds: calls.map(c => c.kind), busy: archive.busy }));
+archive.busy = 0;
+
+// A photo found again is marked again: its old marks were for the old file.
+if (titTopic && hasMarkCol) {
+    db.prepare(`UPDATE node_photos SET marks = ? WHERE node_id = ? AND subject = 'Crested tit'`)
+        .run(JSON.stringify([{ kind: 'box', at: [0.1, 0.1, 0.3, 0.3], label: 'Old crest' }]), titTopic.id);
+}
+resetTit('Crested tit');
+crestLabel = 'Crest and nape';
+calls = [];
+await lookAgain(titTopic);
+await settle();
+ok('a photo found again loses the marks it had and is marked afresh',
+    titOf('Crested tit').status === 'found' && same(marksOf(titOf('Crested tit'))?.map?.(m => m.label), ['Crest and nape'])
+    && same(marksOf(titOf('Willow tit'))?.map?.(m => m.label), ['Pale wing panel']),
+    JSON.stringify({ rows: titState(), kinds: calls.map(c => [c.kind, subjectOf(c.user)]) }));
+markReply = birdMark;
+checkReply = birdCheck;
+planReply = null;
+choiceReply = undefined;
+{
+    // From the server copy under test; code without marks has no such module.
+    const shapes = await import(B + 'photoMarkShapes.js').catch(() => null);
+    const cleanMarks = shapes?.cleanMarks ?? (() => null);
+    const markLabel = shapes?.markLabel ?? (() => null);
+    const gaps = cleanMarks({ marks: [
+        { kind: 'arrow', x: null, y: 500, label: 'Beak' },
+        { kind: 'box', left: '', top: ' ', right: 300, bottom: 300, label: 'Wing' },
+        { kind: 'circle', left: false, top: 100, right: 300, bottom: 300, label: 'Tail' },
+    ] });
+    const numerals = cleanMarks({ marks: [{ kind: 'box', left: '100', top: ' 120 ', right: 420, bottom: 460, label: 'Cap' }] });
+    ok('a coordinate left empty, null or true/false is missing, never the photo\'s edge; a numeral in a string still counts',
+        same(gaps, []) && same(numerals, [{ kind: 'box', at: [0.1, 0.12, 0.42, 0.46], label: 'Cap' }]), JSON.stringify({ gaps, numerals }));
+    const [rlo, zwsp, zwnj] = [0x202e, 0x200b, 0x200c].map(c => String.fromCharCode(c));
+    const flipped = markLabel(`Black${rlo} cap${zwsp}`);
+    const joined = markLabel(`Kop${zwnj}je`);
+    ok('a label loses a direction override or a zero-width space, and keeps a joiner a script spells with',
+        flipped === 'Black cap' && joined === `Kop${zwnj}je`, JSON.stringify({ flipped, joined: joined && [...joined].map(c => c.charCodeAt(0)) }));
+}
+
+// Not a model that cannot see, nor one nothing is known about.
+for (const [model, what] of [['stub-blind', 'a model whose catalogue says it reads text only'], ['stub-nocat', 'a model the endpoint publishes nothing about']]) {
+    process.env.AI_MODEL = model;
+    const course = await create(`Garden birds, ${model}`);
+    const [topic] = topicsOf(course.id);
+    planReply = birdPlan(['Great tit']);
+    choiceReply = pickFirst(1);
+    calls = [];
+    if (course.id) { await findCourse(course.id); await settle(); }
+    const rows = topic ? photoRows(topic.id) : [];
+    ok(`${what} is never asked to mark a photo, and the photo stays unmarked`, rows.length === 1 && rows[0].status === 'found'
+        && rows[0].marks == null && !calls.some(c => c.kind === 'photo_marks' || c.kind === 'photo_mark_check'),
+    JSON.stringify({ rows: rows.map(r => [r.status, r.marks]), kinds: calls.map(c => c.kind) }));
+}
+process.env.AI_MODEL = 'stub-model';
+planReply = null;
+choiceReply = undefined;
+
+// A course file carries the marks; an imported mark is held to the same shape.
+const birdExport = birds.id ? await (await fetch(`${base}/api/export/${birds.id}`)).json().catch(() => ({})) : {};
+const exGreat = (birdExport.nodes || []).flatMap(n => n.photos || []).find(p => p.subject === 'Great tit');
+ok('the course file carries each photo\'s marks', same(exGreat?.marks, great), JSON.stringify(exGreat));
+const birdBundle = birds.id ? await fetch(`${base}/api/export/${birds.id}/bundle`) : null;
+const birdZip = birdBundle?.ok ? await JSZip.loadAsync(Buffer.from(await birdBundle.arrayBuffer())) : null;
+const birdManifest = birdZip ? JSON.parse(await birdZip.file('manifest.json').async('string')) : null;
+const mGreat = birdManifest ? birdManifest.nodes.flatMap(n => n.photos || []).find(p => p.subject === 'Great tit') : null;
+if (mGreat) {
+    mGreat.marks = [...(mGreat.marks || []),
+        { kind: 'star', at: [0.1, 0.1, 0.2, 0.2], label: 'A star' },
+        { kind: 'box', at: [0.5, 0.5, 1.4, 0.9], label: 'Past the edge' },
+        { kind: 'box', at: [0.5, 0.5, 0.6, 0.6], label: 'x'.repeat(300) },
+        { kind: 'circle', at: [0.5, 0.5, 0.6, 0.6], label: '<img src=x onerror=alert(1)>' }];
+    birdZip.file('manifest.json', JSON.stringify(birdManifest));
+}
+let birdImport = null;
+if (birdZip) {
+    const form = new FormData();
+    form.append('bundle', new Blob([await birdZip.generateAsync({ type: 'nodebuffer' })]), 'birds.studyvault');
+    const r = await fetch(`${base}/api/import/bundle`, { method: 'POST', body: form });
+    birdImport = r.ok ? await r.json() : await r.text();
+}
+let birdsBack = null;
+try {
+    birdsBack = db.prepare(`SELECT p.marks, p.marked_by FROM node_photos p JOIN nodes n ON n.id = p.node_id
+        WHERE p.subject = 'Great tit' AND n.project_id = ?`).get(birdImport?.id ?? -1);
+} catch { /* a library with no marks column */ }
+ok('a bundle imported again has the marks back, and a mark of a shape the app does not draw, past the photo\'s edge or with an overlong label is not taken in',
+    same(marksOf(birdsBack), great), JSON.stringify({ birdImport: typeof birdImport === 'string' ? birdImport.slice(0, 200) : !!birdImport, back: birdsBack }));
+ok('...and the imported marks name the model the file says placed them', /stub-model/.test(birdsBack?.marked_by || ''), birdsBack?.marked_by);
+markReply = null;
+checkReply = null;
+
+// ---- 28. the marks layer on screen -----------------------------------------------
+section('28. the marks layer: every label inside the photo, the same in right to left');
+let layout = null;
+try {
+    const esbuild = require('esbuild');
+    const out = join(scratch, 'photoMarks.mjs');
+    await esbuild.build({ entryPoints: [join(srcRoot, 'utils/photoMarks.ts')], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
+    layout = await import(pathToFileURL(out).href);
+} catch { layout = null; }
+ok('the layer\'s label placement exists (src/utils/photoMarks.ts layoutMarkLabels)', typeof layout?.layoutMarkLabels === 'function');
+const inside = (p, s, f) => p.x >= 0 && p.y >= 0 && p.x + s.w <= f.w + 0.001 && p.y + s.h <= f.h + 0.001;
+const overlaps = (a, sa, b, sb) => a.x < b.x + sb.w && b.x < a.x + sa.w && a.y < b.y + sb.h && b.y < a.y + sa.h;
+// Marks in every corner and on every edge, labels long and short, on a phone's
+// photo (320 x 200) and a wide one (760 x 475).
+const EDGE_MARKS = [
+    { kind: 'box', at: [0, 0, 0.2, 0.15], label: 'Top left' },
+    { kind: 'box', at: [0.8, 0.85, 1, 1], label: 'Bottom right corner, a longer label' },
+    { kind: 'circle', at: [0.85, 0, 1, 0.12], label: 'Top right' },
+    { kind: 'arrow', at: [0.02, 0.98, 0.25, 0.7], label: 'Tail in the bottom left corner' },
+    { kind: 'arrow', at: [0.99, 0.5, 0.75, 0.5], label: 'Tail on the right edge' },
+    { kind: 'box', at: [0.3, 0.3, 0.7, 0.7], label: 'Middle' },
+];
+let worst = null;
+for (const frame of [{ w: 320, h: 200 }, { w: 760, h: 475 }]) {
+    for (let n = 1; n <= EDGE_MARKS.length; n++) {
+        const marks = EDGE_MARKS.slice(0, n);
+        const sizes = marks.map(m => ({ w: Math.min(frame.w - 8, 7 * m.label.length + 12), h: 7 * m.label.length + 12 > frame.w - 8 ? 36 : 20 }));
+        const places = layout?.layoutMarkLabels ? layout.layoutMarkLabels(marks, frame, sizes) : [];
+        const bad = places.length !== marks.length || places.some((p, i) => !inside(p, sizes[i], frame));
+        if (bad && !worst) worst = { frame, n, places };
+    }
+}
+ok('a label is never cut at the photo\'s edge, at phone or wide size, wherever its mark sits', !!layout?.layoutMarkLabels && !worst, JSON.stringify(worst));
+const three = EDGE_MARKS.slice(0, 3);
+const threeSizes = three.map(m => ({ w: 7 * m.label.length + 12, h: 20 }));
+const threePlaces = layout?.layoutMarkLabels ? layout.layoutMarkLabels(three, { w: 760, h: 475 }, threeSizes) : [];
+ok('...and labels with room for each do not sit on each other', threePlaces.length === 3
+    && threePlaces.every((p, i) => threePlaces.every((q, j) => i === j || !overlaps(p, threeSizes[i], q, threeSizes[j]))), JSON.stringify(threePlaces));
+// The layer itself, drawn in a page written right to left: the photo is not
+// mirrored, so every shape and label sits where it does left to right.
+let marksLayer = null;
+let marksDir = null;
+try {
+    const esbuild = require('esbuild');
+    // Beside the repo's node_modules, so the bundle finds React when required.
+    const cache = fileURLToPath(new URL('../node_modules/.cache', import.meta.url));
+    mkdirSync(cache, { recursive: true });
+    marksDir = mkdtempSync(join(cache, 'topic-photos-gates-'));
+    const out = join(marksDir, 'PhotoMarks.cjs');
+    await esbuild.build({
+        entryPoints: [join(srcRoot, 'components/PhotoMarks.tsx')], bundle: true, format: 'cjs', platform: 'node', outfile: out,
+        jsx: 'automatic', external: ['react', 'react-dom', 'react/jsx-runtime'], nodePaths: [fileURLToPath(new URL('../node_modules', import.meta.url))], logLevel: 'silent',
+    });
+    marksLayer = require(out);
+} catch { marksLayer = null; }
+ok('the marks layer exists (src/components/PhotoMarks.tsx)', typeof marksLayer?.default === 'function');
+if (typeof marksLayer?.default === 'function') {
+    const { JSDOM } = require('jsdom');
+    const dom = new JSDOM('<!doctype html><html><body><div id="ltr" dir="ltr"></div><div id="rtl" dir="rtl"></div></body></html>', { pretendToBeVisual: true });
+    const saved = { window: globalThis.window, document: globalThis.document };
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    dom.window.ResizeObserver = globalThis.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    // jsdom lays nothing out: the layer is 320 x 200, a label 7 px a letter.
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'clientWidth', { get() { return this.hasAttribute('data-photo-marks') ? 320 : 0; } });
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', { get() { return this.hasAttribute('data-photo-marks') ? 200 : 0; } });
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetWidth', { get() { return this.hasAttribute('data-mark-label') ? 7 * this.textContent.length + 12 : 0; } });
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', { get() { return this.hasAttribute('data-mark-label') ? 20 : 0; } });
+    const React = require('react');
+    const { createRoot } = require('react-dom/client');
+    const drawn = {};
+    for (const side of ['ltr', 'rtl']) {
+        const host = dom.window.document.getElementById(side);
+        const root = createRoot(host);
+        await React.act(async () => { root.render(React.createElement(marksLayer.default, { marks: EDGE_MARKS.slice(0, 3) })); });
+        const layer = host.querySelector('[data-photo-marks]');
+        drawn[side] = {
+            dir: layer?.getAttribute('dir'),
+            hidden: layer?.getAttribute('aria-hidden'),
+            shapes: host.querySelectorAll('[data-mark-shape]').length,
+            labels: [...host.querySelectorAll('[data-mark-label]')].map(l => [l.textContent, l.style.left, l.style.top, l.style.right, l.getAttribute('dir')]),
+            svg: host.querySelector('svg')?.outerHTML ?? '',
+        };
+        await React.act(async () => { root.unmount(); });
+    }
+    ok('one shape and one label for each mark, the layer hidden from a screen reader (the photo\'s text names the marks)', drawn.ltr.shapes === 3
+        && drawn.ltr.labels.length === 3 && drawn.ltr.hidden === 'true', JSON.stringify(drawn.ltr));
+    ok('in right to left the layer stays left to right: every shape and label where it is left to right, each label reading its own way',
+        drawn.rtl.dir === 'ltr' && drawn.rtl.svg === drawn.ltr.svg && same(drawn.rtl.labels, drawn.ltr.labels)
+        && drawn.rtl.labels.every(l => l[1] && !l[3] && l[4] === 'auto'), JSON.stringify(drawn));
+    globalThis.window = saved.window;
+    globalThis.document = saved.document;
+}
+try { if (marksDir) rmSync(marksDir, { recursive: true, force: true }); } catch { }
 
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));
