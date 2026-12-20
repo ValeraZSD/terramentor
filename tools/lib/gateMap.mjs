@@ -315,9 +315,10 @@ export function buildMap(tree, suites) {
     const strings = new Map(); // file -> resolved targets, cached across suites
     const targetsOf = (f) => {
         if (strings.has(f)) return strings.get(f);
-        const text = tree.read(f);
+        // Only code is parsed, so only code is read: a harness folder's fixtures and exports are never opened.
+        const text = CODE.test(f) ? tree.read(f) : null;
         let found = [];
-        if (text != null && CODE.test(f)) {
+        if (text != null) {
             const raw = isTestCode(f) ? stringsOfTestFile(text, f) : importsOfAppFile(text).map((s) => ({ s, sweep: false }));
             // A hub (server/app.js mounting every route) is a source of its suites, but its
             // imports are not: a suite that boots the app tests what it calls, and a route
