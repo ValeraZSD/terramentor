@@ -301,12 +301,17 @@ if (opts.changed) {
     const { loadTree, buildMap, diffOf, selectSuites, unplaced } = await import('./lib/gateMap.mjs');
     const keyOf = (t) => (t.harness ? basename(dirname(t.script)) : basename(t.script).replace(/-gates\.mjs$/, ''));
     const relScript = (t) => relative(repoRoot, t.script).replace(/\\/g, '/');
-    const hasRef = (ref) => spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: repoRoot, windowsHide: true }).status === 0;
-    const base = opts.base ?? (hasRef('origin/main') ? 'origin/main' : 'main');
-    if (!hasRef(base)) usageError(`--base ${base} is not a commit here (git fetch first?)`);
-    if (opts.head && !hasRef(opts.head)) usageError(`--head ${opts.head} is not a commit here (git fetch first?)`);
-    const { mergeBase, changes } = diffOf(repoRoot, base, opts.head);
-    const tree = loadTree(repoRoot, opts.head, changes.flatMap((c) => [c.path, c.oldPath]).filter(Boolean));
+    const commitOf = (ref) => {
+        const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: repoRoot, encoding: 'utf8', windowsHide: true });
+        return r.status === 0 ? r.stdout.trim() : null;
+    };
+    const base = opts.base ?? (commitOf('origin/main') ? 'origin/main' : 'main');
+    if (!commitOf(base)) usageError(`--base ${base} is not a commit here (git fetch first?)`);
+    // Pinned once: a branch that moves mid-preview must not give the diff one commit and the tree another.
+    const head = opts.head ? commitOf(opts.head) : null;
+    if (opts.head && !head) usageError(`--head ${opts.head} is not a commit here (git fetch first?)`);
+    const { mergeBase, changes } = diffOf(repoRoot, base, head);
+    const tree = loadTree(repoRoot, head, changes.flatMap((c) => [c.path, c.oldPath]).filter(Boolean));
     // --head: the suites of that commit, by the same rules as `targets` (quick, harnesses).
     const pool = opts.head
         ? tree.files.filter((f) => /^tools\/[^/]+-gates\.mjs$/.test(f) && f !== `tools/${self}` && !(quick && BROWSER_SUITES.includes(basename(f))))
