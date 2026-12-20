@@ -36,6 +36,17 @@ const server = createServer((req, res) => {
     hits.set(model, (hits.get(model) || 0) + 1);
     const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     const arch = (inputs) => ({ data: { id: model, architecture: { input_modalities: inputs }, endpoints: [] } });
+    // Ollama's own word on a model; one model's answer never comes.
+    if (req.url === '/api/show') {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+            const asked = JSON.parse(raw || '{}').model;
+            if (asked === 'stall') return;
+            json(200, { capabilities: asked === 'llava-stub' ? ['completion', 'vision'] : ['completion'] });
+        });
+        return;
+    }
     if (model === 'vendor/seeing') return json(200, arch(['text', 'image']));
     if (model === 'vendor/blind') return json(200, arch(['text']));
     if (model === 'vendor/mute') return json(200, { data: { id: model, endpoints: [] } });
@@ -88,6 +99,21 @@ try {
     const before = [...hits.values()].reduce((a, b) => a + b, 0);
     check('a model id that walks the URL → maybe', await ai.visionAvailability('../../keys') === 'maybe');
     check('...and fetches nothing', [...hits.values()].reduce((a, b) => a + b, 0) === before);
+
+    console.log('\n--- an Ollama probe ends with the run that asks ---');
+    const ollama = { enabled: true, provider: 'ollama', ollamaUrl: `http://127.0.0.1:${PORT}`, model: 'llava-stub' };
+    check('an Ollama model that says it sees → yes', await ai.visionAvailability('llava-stub', ollama) === 'yes');
+    const stop = new AbortController();
+    const t0 = Date.now();
+    setTimeout(() => stop.abort(), 100);
+    // Raced against 5 s of its own, so a probe that ignores the stop fails here instead of hanging the suite.
+    const stalled = await Promise.race([ai.visionAvailability('stall', { ...ollama, model: 'stall' }, { signal: stop.signal }),
+        new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
+    const waited = Date.now() - t0;
+    check('a probe whose answer never comes ends when the run asking is stopped, as a no', stalled === 'no' && waited < 3000, `${stalled} after ${waited} ms`);
+    const stopped = await ai.transcribeImageToText(Buffer.from('not a photo'), { seenOnly: 'listed', signal: AbortSignal.abort() })
+        .then(() => 'answered', (e) => e?.name);
+    check('...and a picture call from a stopped run asks no model what it sees', stopped === 'AbortError', String(stopped));
 
     console.log('\n--- who may act on "listed" ---');
     useModel('vendor/seeing');

@@ -1157,15 +1157,20 @@ export function catalogueVisionVerdict(body) {
 // different Ollama instance) is picked up without a server restart.
 const VISION_CACHE_TTL_MS = 10 * 60 * 1000;
 const visionSupportCache = new Map(); // model (or `base|model`) → { result, at }
+/** How long a probe waits for its answer: one that never comes must not hold
+ *  a run, which a learner may be stopping, or the runs queued behind it. */
+const VISION_PROBE_MS = 8000;
 // `unknown`: what an Ollama probe that failed answers; 'no' for the callers
 // about to send a picture, 'maybe' for a screen that only describes the model.
-export async function visionAvailability(model = getAISettings().model, settings = getAISettings(), { unknown = 'no' } = {}) {
+// `signal`: the caller's run; stopping it ends the probe at once.
+export async function visionAvailability(model = getAISettings().model, settings = getAISettings(), { unknown = 'no', signal = null } = {}) {
     if (!settings.enabled || !model || nothingConnected(settings)) return 'no';
-    if (settings.provider !== 'ollama') return catalogueVision(settings, model);
+    if (settings.provider !== 'ollama') return catalogueVision(settings, model, signal);
     const cached = visionSupportCache.get(`${settings.ollamaUrl}|${model}`);
     if (cached && Date.now() - cached.at < VISION_CACHE_TTL_MS) return cached.result;
     try {
-        const info = await createOllamaClient(settings).show({ model });
+        const probe = AbortSignal.any([AbortSignal.timeout(VISION_PROBE_MS), ...(signal ? [signal] : [])]);
+        const info = await createOllamaClient(settings, probe).show({ model });
         const caps = Array.isArray(info?.capabilities) ? info.capabilities : [];
         const result = caps.includes('vision') ? 'yes' : 'no';
         visionSupportCache.set(`${settings.ollamaUrl}|${model}`, { result, at: Date.now() });
@@ -1206,7 +1211,7 @@ export function knownVision(model, settings, { stale = false } = {}) {
 // outbound host. A route the endpoint does not publish is an ANSWER and is
 // cached ('maybe'); a failed request is not, for the reason the Ollama branch
 // gives above.
-async function catalogueVision(settings, model) {
+async function catalogueVision(settings, model, signal = null) {
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     const key = `${base}|${model}`;
     const cached = visionSupportCache.get(key);
@@ -1214,7 +1219,10 @@ async function catalogueVision(settings, model) {
     const path = modelEndpointPath(model);
     if (path === null) return 'maybe';
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), VISION_PROBE_MS);
+    const stop = () => controller.abort();
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) controller.abort();
     try {
         const res = await wireFetch(settings)(`${base}/models/${path}/endpoints`, {
             headers: settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {},
@@ -1229,6 +1237,7 @@ async function catalogueVision(settings, model) {
         return cached?.result ?? 'maybe';
     } finally {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
     }
 }
 
@@ -1262,7 +1271,7 @@ export async function transcribeImageToText(png, options = {}) {
     const { chainFor } = await aiJobs();
     let chain = chainFor('vision', { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
-    if (seenOnly) chain = await seeingOnly(chain, seenOnly === 'listed' ? ['yes', 'listed'] : ['yes']);
+    if (seenOnly) chain = await seeingOnly(chain, seenOnly === 'listed' ? ['yes', 'listed'] : ['yes'], signal);
     const last = chain[chain.length - 1];
     return withFallback('vision', chain, signal, answered, async (settings) => {
         const text = await transcribeOnce(settings, png, options);
@@ -1339,12 +1348,15 @@ function tellUsage(onUsage, usage, settings) {
  *  `accept`: the verdicts that count as seeing; the photo marks pass, which
  *  runs only in a photo run the learner started, also takes 'listed'
  *  (server/photoMarks.js), never 'maybe'. */
-async function seeingOnly(chain, accept = ['yes']) {
+async function seeingOnly(chain, accept = ['yes'], signal = null) {
     const places = [];
     for (let i = 0; i < chain.length; i++) {
+        // A stopped run asks no further model what it sees.
+        signal?.throwIfAborted();
         const s = chain[i];
-        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s).catch(() => 'no'))) places.push(i);
+        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s, { signal }).catch(() => 'no'))) places.push(i);
     }
+    signal?.throwIfAborted();
     if (!places.length) throw new Error('No model in the vision list is known to see pictures');
     const seeing = places.map(i => chain[i]);
     for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.length]]) {
