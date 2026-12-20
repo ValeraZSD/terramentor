@@ -119,3 +119,14 @@ export function fromPcm16Base64(data: string): Float32Array<ArrayBuffer> {
 export function takesOver(last: { id: string; seq: number } | null, next: { id: string; seq: number }): boolean {
     return !last || last.id !== next.id || next.seq >= last.seq;
 }
+
+/**
+ * Whether a paused state from the server lets go of the page's Pause hold in a
+ * window session: only when it is the newest press's own (`pausedBy`, the mark
+ * the page sent with it). A state an older press made, or the strip, the key or
+ * the server, leaves the newest press holding (on its way, or never heard): a
+ * late Resume made before it would otherwise let the microphone flow.
+ */
+export function pausedStateReleases(pausedBy: string | null | undefined, newest: string | null): boolean {
+    return newest !== null && pausedBy === newest;
+}
