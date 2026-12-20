@@ -1262,7 +1262,7 @@ export async function transcribeImageToText(png, options = {}) {
     const { chainFor } = await aiJobs();
     let chain = chainFor('vision', { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
-    if (seenOnly) chain = await seeingOnly(chain);
+    if (seenOnly) chain = await seeingOnly(chain, seenOnly === 'listed' ? ['yes', 'listed'] : ['yes']);
     const last = chain[chain.length - 1];
     return withFallback('vision', chain, signal, answered, async (settings) => {
         const text = await transcribeOnce(settings, png, options);
@@ -1335,12 +1335,15 @@ function tellUsage(onUsage, usage, settings) {
 /** The vision list narrowed to the models known to see ('yes'), for work
  *  nobody is watching: a model further down that the catalogue only lists, or
  *  that nothing is known about, is skipped instead of being sent the picture
- *  when the first one fails. Keeps the list's stamp and each model's place. */
-async function seeingOnly(chain) {
+ *  when the first one fails. Keeps the list's stamp and each model's place.
+ *  `accept`: the verdicts that count as seeing; the photo marks pass, which
+ *  runs only in a photo run the learner started, also takes 'listed'
+ *  (server/photoMarks.js), never 'maybe'. */
+async function seeingOnly(chain, accept = ['yes']) {
     const places = [];
     for (let i = 0; i < chain.length; i++) {
         const s = chain[i];
-        if (s.enabled && s.model && await visionAvailability(s.model, s).catch(() => 'no') === 'yes') places.push(i);
+        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s).catch(() => 'no'))) places.push(i);
     }
     if (!places.length) throw new Error('No model in the vision list is known to see pictures');
     const seeing = places.map(i => chain[i]);
@@ -5503,6 +5506,32 @@ List ONLY the topics learned by sight; {"topics": []} when none is.`,
 TOPICS:
 ${topics.map((t, i) => `${i + 1}. ${String(t.title || '').replace(/\s+/g, ' ').trim().slice(0, 200)}${t.description ? ` — ${String(t.description).replace(/\s+/g, ' ').trim().slice(0, 300)}` : ''}`).join('\n')}`,
     }),
+    // Marks on a lesson photo (server/photoMarks.js): a model that sees the
+    // photo points at the parts its "look at" line names. One picture call:
+    // the words go beside the photo. Nothing here names a subject; the
+    // subject and what to look at come last, after the instructions.
+    photo_marks: (subject, shows, lang = null) => `You mark a photo for a lesson, so the learner sees on the photo itself the parts the lesson tells them to look at.
+Mark the 1 to 3 parts named in LOOK AT (with no LOOK AT, the parts that tell the SUBJECT apart from things like it), each with one mark:
+- "box": a rectangle fitted closely around a part with clear edges;
+- "circle": an oval fitted closely around a small or rounded part;
+- "arrow": for a thin or tiny part (a line, a tip, a spot, a mark on a surface): give only the point on the part that the arrow touches; the app draws the arrow to it.
+Positions are in thousandths of the photo: x from its left edge (0) to its right edge (1000), y from its top edge (0) to its bottom edge (1000).
+Each "label" names its part in one to four words, as the learner should read it on the photo: never a sentence, never the SUBJECT's own name. Two marks never point at the same part.
+Mark only what you can see clearly in this photo: leave out a part that is hidden, cut off or too small to see, and give no marks at all when the photo does not show the SUBJECT.${lang ? `\n${languageLine(lang)}` : ''}
+CRITICAL: Output ONLY a JSON object: {"marks": [{"kind": "box", "left": 120, "top": 80, "right": 460, "bottom": 300, "label": "..."}, {"kind": "arrow", "x": 610, "y": 420, "label": "..."}]}
+
+SUBJECT: ${String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 160)}${String(shows || '').trim() ? `\nLOOK AT: ${String(shows).replace(/\s+/g, ' ').trim().slice(0, 300)}` : ''}`,
+    // The second look at those marks, drawn on the photo, each numbered in its
+    // own colour (server/photoMarks.js drawMarked). A mark with no plain true
+    // is not kept.
+    photo_mark_check: (subject, marks) => `You check marks drawn on a photo for a lesson, before a learner sees them. Each mark is drawn in its own colour with its number on a disc beside it: a box or an oval drawn around a part, or an arrow whose point touches a part. MARKS says what each one should point at.
+For each mark, look at what is inside its box or oval, or right under its arrow's point, and decide whether it is the part its words name on this SUBJECT.
+"ok" is true only when the mark is on that part, so a learner reading its words looks at the right place. It is false when the mark sits on something else, on empty background or beside the part, cuts most of the part off, or covers so much more than the part that a learner could not tell which part is meant.
+CRITICAL: Output ONLY a JSON object with one entry for every mark: {"marks": [{"mark": 1, "ok": true}, {"mark": 2, "ok": false}]}
+
+SUBJECT: ${String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 160)}
+MARKS:
+${marks.map((m, i) => `${i + 1}. ${m.colour} ${m.shape}: ${String(m.label || '').replace(/\s+/g, ' ').trim().slice(0, 80)}`).join('\n')}`,
     // Pick, for each example, the archive's candidate that is a clear photo of
     // exactly that thing. Candidates are numbered; the answer names numbers
     // only, and anything else in it is ignored (server/topicPhotos.js).

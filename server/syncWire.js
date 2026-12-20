@@ -28,6 +28,7 @@ import { createHash } from 'node:crypto';
 import { LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
 import { SETTINGS, settingScope, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { deviceId, quietly } from './syncChanges.js';
+import { storedMarks } from './photoMarkShapes.js';
 
 /** The wire's own version, apart from the app's. A changed declaration is a new number. */
 export const WIRE_PROTOCOL = 1;
@@ -153,6 +154,8 @@ const FEED_KEYS = [
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isWeekdays = (v) => Array.isArray(v) && v.length <= 7 && v.every(d => Number.isInteger(d) && d >= 0 && d <= 7);
 const anyJson = null;
+/** A photo's marks as the app draws them (photoMarkShapes.js), every one of them. */
+const isMarkList = (v) => Array.isArray(v) && storedMarks(v)?.length === v.length;
 
 // ---- the declaration ------------------------------------------------------------
 
@@ -269,7 +272,7 @@ const DECLARATION = {
         status: oneOf(['pending', 'found', 'none']), hash: hash(), width: int(0, 1e6), height: int(0, 1e6),
         file_title: text(SHORT), author: text(SHORT), licence: text(SHORT), licence_url: text(8_192), source_url: text(8_192),
         checked_by: text(SHORT), generated_by: json(SHORT, [], isPlainObject), created_at: time(), card_made_at: time(),
-        answer: text(SHORT),
+        answer: text(SHORT), marks: json(SHORT, [], isMarkList), marked_by: json(SHORT, [], isPlainObject),
     },
     instruments: {
         instrument_uuid: uuidValue(), version: text(128), project_id: ref('projects'), node_id: ref('nodes'),
@@ -451,7 +454,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: '1e2435e165f13cc47339a434468a9d6f2541528c091029f4d2fd4f7fbb10e3ae',
+    1: 'e19a479b3bb704e228949711e5324fffc7bf7bd635fc7b60d665f23f400fa0a7',
 });
 
 /**

@@ -48,6 +48,8 @@ import { getSetting } from './settingsStore.js';
 import { getProjectLanguage } from './language.js';
 import { WORK_LEAF } from './today.js';
 import { syncPhotoCards } from './photoCards.js';
+import { MAX_MARKED, MAX_MARKED_BESIDE, markPhoto, markVisionReady } from './photoMarks.js';
+import { storedMarks } from './photoMarkShapes.js';
 import { statementCache } from './statements.js';
 import { parseJsonText } from './jsonRepair.js';
 import { rewriteAskedFor } from './itemReports.js';
@@ -459,10 +461,12 @@ export async function choosePhotos(topicTitle, examples, { signal, answered } = 
     return picks;
 }
 
-/** True only when the vision job's model is known to see images ('yes').
- *  'listed' is for work the learner starts (ai.js): this run is unattended, so
- *  a catalogue entry alone never sends photos to a billed model. A model that
- *  only might see would also invent what it was shown. */
+/** True only when the vision job's model is known to see images ('yes'), for
+ *  the look at each photo before it is kept: up to two looks per example, so a
+ *  catalogue entry alone ('listed') never sends this many photos to a billed
+ *  model. The marks pass after the search takes 'listed' as well, on at most
+ *  MAX_MARKED photos (server/photoMarks.js). A model that only might see would
+ *  also invent what it was shown. */
 async function visionReady() {
     try {
         const head = firstChoice('vision');
@@ -511,7 +515,7 @@ function keepPhoto(projectId, row, candidate, buf, type, checkedBy) {
     stmt(`INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size)
         VALUES (?, ?, ?, ?, 'image', ?)`).run(projectId, hash, fileNameFor(candidate, type.ext), type.mime, size);
     stmt(`UPDATE node_photos SET status = 'found', hash = ?, width = ?, height = ?, file_title = ?,
-            author = ?, licence = ?, licence_url = ?, source_url = ?, checked_by = ?
+            author = ?, licence = ?, licence_url = ?, source_url = ?, checked_by = ?, marks = NULL, marked_by = NULL
         WHERE id = ?`).run(hash, candidate.width, candidate.height, candidate.title, candidate.author,
         candidate.licence.name, candidate.licence.url, candidate.source, checkedBy, row.id);
     // The file carries the course's words for it (the same text the screen
@@ -650,9 +654,12 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
     const project = stmt('SELECT id, name, description FROM live_projects projects WHERE id = ?').get(projectId);
     const run = {
         signal: controller.signal,
-        stats: { requests: 0, waited: 0, failed: 0, found: 0, none: 0, looked: 0, refusedByLook: 0 },
+        stats: { requests: 0, waited: 0, failed: 0, found: 0, none: 0, looked: 0, refusedByLook: 0, marked: 0, marksKept: 0, marksRefused: 0 },
         vision: false,
     };
+    // Whether the photos kept are marked after the search (server/photoMarks.js):
+    // the search then takes the first 80% of the task's bar.
+    let marking = false;
     const state = running.get(projectId);
     let topics = 0;
     let outcome = 'done';
@@ -664,6 +671,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
         if (run.signal.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
         if (!project) return { outcome, reason, topics, ...run.stats };
         run.vision = await visionReady();
+        marking = await markVisionReady();
         let nodes;
         if (nodeIds) {
             // startPhotos already marked these topics pending.
@@ -748,9 +756,38 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
                 state?.nodes.delete(n.id);
             }
             done++;
-            const pct = Math.round((done / nodes.length) * 100);
+            const pct = Math.round((done / nodes.length) * (marking ? 80 : 100));
             handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found` });
             await new Promise(r => setImmediate(r));
+        }
+        // The photos this run kept are marked once every topic is searched, so
+        // no lesson waits on it; one already marked keeps its marks. Then up to
+        // MAX_MARKED_BESIDE other photos of the course not marked yet (kept
+        // before marks existed, or a call failed last time), so no photo is
+        // left out for good and a search for one topic stays short.
+        // A run the archive paused marks nothing: the next run does it.
+        if (marking && outcome === 'done' && !run.signal.aborted) {
+            const lang = getProjectLanguage(projectId);
+            const first = new Map(nodes.map((n, i) => [n.id, i]));
+            const waiting = stmt(`SELECT p.* FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
+                WHERE n.project_id = ? AND p.status = 'found' AND p.hash IS NOT NULL AND p.marks IS NULL
+                ORDER BY p.node_id, p.position, p.id`).all(projectId);
+            const own = waiting.filter(r => first.has(r.node_id)).map((r, i) => [r, i])
+                .sort((a, b) => first.get(a[0].node_id) - first.get(b[0].node_id) || a[1] - b[1]).map(([r]) => r);
+            const beside = waiting.filter(r => !first.has(r.node_id)).slice(0, MAX_MARKED_BESIDE);
+            const todo = [...own, ...beside].slice(0, MAX_MARKED);
+            const save = stmt('UPDATE node_photos SET marks = ?, marked_by = ? WHERE id = ? AND hash = ? AND marks IS NULL');
+            for (let i = 0; i < todo.length && !run.signal.aborted; i++) {
+                const pct = 80 + Math.round((i / todo.length) * 20);
+                handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found · marking ${i + 1} of ${todo.length}` });
+                const result = await markPhoto(todo[i], { lang, signal: run.signal });
+                // A failed call leaves the photo unmarked, for a later run.
+                if (!result) continue;
+                save.run(JSON.stringify(result.marks), JSON.stringify(result.by), todo[i].id, todo[i].hash);
+                run.stats.marked++;
+                run.stats.marksKept += result.marks.length;
+                run.stats.marksRefused += result.refused;
+            }
         }
         if (run.signal.aborted) outcome = 'cancelled';
         // Every topic failed (the chooser threw each time): the task says
@@ -783,7 +820,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
     const s = run.stats;
     logActivity({
         area: 'project', event: `photos.${outcome}`, level: outcome === 'done' || outcome === 'cancelled' ? 'info' : 'warn',
-        detail: `${topics} topics · ${s.found} found · ${s.none} none · ${s.requests} requests${s.failed ? ` · ${s.failed} topics failed` : ''}${s.waited ? ` · ${s.waited} waits` : ''}${s.looked ? ` · ${s.looked} looked at` : ''}${facts ? ` · ${facts}` : ''}`,
+        detail: `${topics} topics · ${s.found} found · ${s.none} none · ${s.requests} requests${s.failed ? ` · ${s.failed} topics failed` : ''}${s.waited ? ` · ${s.waited} waits` : ''}${s.looked ? ` · ${s.looked} looked at` : ''}${s.marked ? ` · ${s.marked} marked · ${s.marksKept} marks kept · ${s.marksRefused} marks refused` : ''}${facts ? ` · ${facts}` : ''}`,
         ms: performance.now() - started, projectId,
     });
     return { outcome, reason, topics, ...s };
@@ -911,6 +948,8 @@ export function photoView(r) {
         licenceUrl: r.licence_url,
         sourceUrl: r.source_url,
         checked: !!r.checked_by,
+        // The parts a model marked on it and a second look passed (server/photoMarks.js).
+        marks: storedMarks(r.marks) ?? [],
     };
 }
 
@@ -1133,11 +1172,23 @@ export function lessonPhotoFields(nodeId, content, { partIndex = 1, partCount = 
 const modelOf = (stored) => {
     try { const m = JSON.parse(stored || 'null')?.model; return typeof m === 'string' && m.trim() ? m.trim() : undefined; } catch { return undefined; }
 };
+const markedModelOf = (stored) => {
+    try {
+        const by = JSON.parse(stored || 'null');
+        const m = by?.placed?.model ?? by?.model;
+        return typeof m === 'string' && m.trim() ? m.trim() : undefined;
+    } catch { return undefined; }
+};
 export function exportedPhotos(nodeId, names = null) {
     return rowsOf(nodeId).map((r) => {
         const out = { subject: r.subject, search: r.search || undefined, shows: r.shows || undefined, answer: r.answer || undefined, generated_by: modelOf(r.generated_by) };
         if (r.status === 'found' && r.hash) {
+            const marks = storedMarks(r.marks);
             Object.assign(out, {
+                // The marks travel with the photo they sit on, with the model
+                // that placed them, as an example's words do.
+                marks: marks?.length ? marks : undefined,
+                marked_by: marks?.length ? markedModelOf(r.marked_by) : undefined,
                 file_title: r.file_title || undefined,
                 author: r.author || undefined,
                 licence: r.licence || undefined,

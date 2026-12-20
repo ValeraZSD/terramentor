@@ -1,0 +1,177 @@
+// server/photoMarkShapes.js — the marks on a lesson photo, as the app keeps them.
+//
+// A mark points at one part of a photo: a box or an oval around the part, or
+// an arrow whose point touches it, each with the part's name. A model that
+// sees the photo writes them in thousandths of its width and height
+// (server/photoMarks.js); the app keeps them in fractions (0 = the left or
+// top edge, 1 = the right or bottom one), so a mark sits on the same part at
+// whatever size the photo is drawn. Stored as JSON in `node_photos.marks`:
+//
+//   [{ "kind": "box" | "circle" | "arrow", "at": [x0, y0, x1, y1], "label": "..." }]
+//
+// A box or circle's `at` is its bounds (an oval fills them); an arrow's is
+// its tail then its tip. The app picks the tail (`arrowTail`), so the model
+// names only the point, which is what it can see. Pure: no database, no model.
+
+export const MARK_KINDS = Object.freeze(['box', 'circle', 'arrow']);
+export const MAX_MARKS = 3;
+/** A label is a part's name in a few words; anything longer covers the photo. */
+export const LABEL_MAX = 48;
+/** A box narrower or shorter than this part of the photo marks nothing a learner can find. */
+const MIN_SIDE = 0.02;
+/** ...and one over more than this much of it marks the whole photo, not a part. */
+const MAX_AREA = 0.6;
+/** An arrow's length, as a part of the photo's shorter side, and how far its tail keeps from the edge. */
+const ARROW_LENGTH = 0.2;
+const EDGE = 0.04;
+
+const round = (n) => Math.round(n * 1000) / 1000;
+/** The joiners Persian, Hindi and emoji spell with; every other format character
+ *  (a direction override, a zero-width space) is dropped from a label. */
+const JOINERS = new Set([String.fromCharCode(0x200c), String.fromCharCode(0x200d)]);
+/** A name as compared: case, spacing and punctuation aside. */
+const nameKey = (s) => String(s).normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const clamp01 = (n) => Math.min(1, Math.max(0, n));
+const finite = (n) => typeof n === 'number' && Number.isFinite(n);
+
+/**
+ * A mark's words as the photo shows them: plain text on one line, no address,
+ * no markup; null when nothing is left or it is too long to be a part's name.
+ * A tag (`<` with `>`) is no part's name either: the label goes, not just the
+ * brackets, which would leave the tag's words standing.
+ */
+export function markLabel(raw) {
+    if (typeof raw !== 'string') return null;
+    if (/<[^>]*>/.test(raw)) return null;
+    const text = raw
+        .replace(/\b(?:https?|ftp|data|file):\S*/gi, ' ')
+        .replace(/\bwww\.\S+/gi, ' ')
+        .replace(/\p{Cf}/gu, (ch) => (JOINERS.has(ch) ? ch : ''))
+        .replace(/[\u0000-\u001f\u007f<>[\]{}`*_#|\\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!text || text.length > LABEL_MAX) return null;
+    // Punctuation alone names nothing.
+    if (!/[\p{L}\p{N}]/u.test(text)) return null;
+    return text;
+}
+
+/** A box or oval's bounds, kept only when it marks a part a learner can find. */
+function boundsOk([x0, y0, x1, y1]) {
+    if (!(x1 - x0 >= MIN_SIDE && y1 - y0 >= MIN_SIDE)) return false;
+    return (x1 - x0) * (y1 - y0) <= MAX_AREA;
+}
+
+/**
+ * Where an arrow pointing at `tip` starts, in fractions. It comes from the
+ * side of the part away from the photo's middle, where the background usually
+ * is, as long as the photo's shorter side's ARROW_LENGTH fits; near an edge it
+ * turns along a diagonal, then inwards. `aspect` is width over height, so the
+ * arrow is as long across as down.
+ */
+export function arrowTail(tip, aspect = 1) {
+    const a = finite(aspect) && aspect > 0 ? aspect : 1;
+    // Units of the shorter side: the photo is sx wide and sy tall.
+    const sx = a >= 1 ? a : 1;
+    const sy = a >= 1 ? 1 : 1 / a;
+    const [tx, ty] = [tip[0] * sx, tip[1] * sy];
+    const dx = tx - sx / 2, dy = ty - sy / 2;
+    const len = Math.hypot(dx, dy);
+    const d = Math.SQRT1_2;
+    const out = len > 0.05 ? [dx / len, dy / len] : null;
+    const dirs = [
+        ...(out ? [out] : []),
+        [-d, -d], [d, -d], [-d, d], [d, d],
+        ...(out ? [[-out[0], -out[1]]] : []),
+    ];
+    // How far along a direction the tail may go and stay EDGE inside the photo.
+    const room = ([ux, uy]) => {
+        let t = ARROW_LENGTH;
+        const lo = [EDGE * sx, EDGE * sy], hi = [(1 - EDGE) * sx, (1 - EDGE) * sy];
+        for (const [p, u, l, h] of [[tx, ux, lo[0], hi[0]], [ty, uy, lo[1], hi[1]]]) {
+            if (u > 1e-9) t = Math.min(t, (h - p) / u);
+            else if (u < -1e-9) t = Math.min(t, (l - p) / u);
+        }
+        return Math.max(0, t);
+    };
+    let best = dirs[0], bestRoom = -1;
+    for (const u of dirs) {
+        const r = room(u);
+        if (r >= ARROW_LENGTH - 1e-9) { best = u; bestRoom = r; break; }
+        if (r > bestRoom) { best = u; bestRoom = r; }
+    }
+    return [round(clamp01((tx + best[0] * bestRoom) / sx)), round(clamp01((ty + best[1] * bestRoom) / sy))];
+}
+
+/**
+ * The marks a model's answer places, in fractions, at most MAX_MARKS of them,
+ * in its order. `reply` is the parsed answer (`{ marks: [...] }`); each mark
+ * is `{ kind, left, top, right, bottom, label }` for a box or circle and
+ * `{ kind: "arrow", x, y, label }` for an arrow, in thousandths. An answer
+ * whose numbers are all 1 or less wrote fractions and is read so. A mark of
+ * another shape, outside the photo, too small, over most of it, or with no
+ * usable name is dropped; a second mark with the same name too.
+ * `width`/`height`: the photo's, for the arrow's tail. A mark named after
+ * `subject`, the photo's whole subject, points at no part of it and goes too.
+ */
+export function cleanMarks(reply, { width = null, height = null, subject = null } = {}) {
+    const list = Array.isArray(reply?.marks) ? reply.marks : Array.isArray(reply) ? reply : [];
+    // A number, or a numeral in a string; an empty, null or true/false
+    // coordinate is missing (Number() would read it as 0, an edge).
+    const num = (n) => (typeof n === 'number' ? n : typeof n === 'string' && n.trim() !== '' ? Number(n) : NaN);
+    const numbersOf = (m) => (m?.kind === 'arrow' ? [m.x, m.y] : [m?.left, m?.top, m?.right, m?.bottom]).map(num);
+    const all = list.flatMap(numbersOf).filter(Number.isFinite);
+    const scale = all.length && all.every(n => Math.abs(n) <= 1) ? 1 : 1000;
+    const aspect = width > 0 && height > 0 ? width / height : 1;
+    const out = [];
+    const names = new Set(typeof subject === 'string' && nameKey(subject) ? [nameKey(subject)] : []);
+    for (const m of list) {
+        if (out.length >= MAX_MARKS) break;
+        if (!m || typeof m !== 'object' || !MARK_KINDS.includes(m.kind)) continue;
+        const label = markLabel(m.label);
+        if (!label || names.has(nameKey(label))) continue;
+        const nums = numbersOf(m);
+        if (!nums.every(Number.isFinite)) continue;
+        // A point a little past the edge is the edge; one far off it is not on the photo.
+        if (nums.some(n => n / scale < -0.02 || n / scale > 1.02)) continue;
+        const f = nums.map(n => round(clamp01(n / scale)));
+        let at;
+        if (m.kind === 'arrow') {
+            at = [...arrowTail(f, aspect), f[0], f[1]];
+        } else {
+            if (!boundsOk(f)) continue;
+            at = f;
+        }
+        names.add(nameKey(label));
+        out.push({ kind: m.kind, at, label });
+    }
+    return out;
+}
+
+/**
+ * Marks as stored or as a course file carries them, held to the shape the app
+ * draws: a list of `{ kind, at, label }` in fractions. Anything else in it is
+ * dropped; null when `raw` is not a list (none were placed).
+ */
+export function storedMarks(raw) {
+    let list = raw;
+    if (typeof raw === 'string') {
+        try { list = JSON.parse(raw); } catch { return null; }
+    }
+    if (!Array.isArray(list)) return null;
+    const out = [];
+    const names = new Set();
+    for (const m of list) {
+        if (out.length >= MAX_MARKS) break;
+        if (!m || typeof m !== 'object' || !MARK_KINDS.includes(m.kind)) continue;
+        const label = markLabel(m.label);
+        if (!label || names.has(nameKey(label))) continue;
+        if (!Array.isArray(m.at) || m.at.length !== 4 || !m.at.every(n => finite(n) && n >= 0 && n <= 1)) continue;
+        const at = m.at.map(round);
+        if (m.kind !== 'arrow' && !boundsOk(at)) continue;
+        if (m.kind === 'arrow' && Math.hypot(at[2] - at[0], at[3] - at[1]) < 0.01) continue;
+        names.add(nameKey(label));
+        out.push({ kind: m.kind, at, label });
+    }
+    return out;
+}

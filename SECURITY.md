@@ -1207,7 +1207,13 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   this app.
 - **Models.** The course's model names the examples and picks among the search results by
   number. When the vision job's model is known to see images, it also looks at each photo
-  before it is kept (at most 24 a run). In a lesson of several parts, before a part is written
+  before it is kept (at most 24 a run). Marks on the photos (boxes, ovals, arrows naming the
+  parts to look at) are placed only when the vision job's model is one its server says sees
+  images (Ollama's own word, or an OpenAI-compatible catalogue such as OpenRouter's listing
+  image input): after the search, each photo not marked yet (at most 48 a run) is sent to that
+  model with what the photo shows, then sent again as a copy with the marks drawn on it, so a
+  second look keeps only the marks it confirms. Only the marks' shapes, positions and short
+  names are stored. In a lesson of several parts, before a part is written
   while photos have no part yet and more than one part could take them, the course's model is
   sent the topic's title, the parts' titles and focuses and what each of those photos shows
   (words only, no image), and answers which part shows each.

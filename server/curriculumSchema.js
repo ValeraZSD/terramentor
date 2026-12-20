@@ -26,6 +26,7 @@ import { cleanRegionLabel } from './curriculumLabel.js';
 import { userSearchWords } from './projectFields.js';
 import { KeyedError } from './clientError.js';
 import { normalizeSpeechMarks, MAX_MARK_TEXT } from './speechMarks.js';
+import { storedMarks } from './photoMarkShapes.js';
 
 export const VALID_NODE_STATUSES = ['not_started', 'in_progress', 'completed', 'skipped'];
 
@@ -722,6 +723,13 @@ function normalizeImportPhotos(photos, at, warnings) {
             if (FREE_PHOTO_LICENCE.test(licence) && !NOT_FREE.test(licence.replace(/-/g, ' ')) && credit.source_url && attributed) {
                 photo.media = media;
                 photo.credit = credit;
+                // The marks on it, held to the shapes the app draws; the
+                // file's word on which model placed them is kept as a claim.
+                const marks = storedMarks(p.marks);
+                if (marks?.length) {
+                    photo.marks = marks;
+                    photo.marked_by = line(p.marked_by, 200) || null;
+                }
             } else dropped++;
         }
         out.push(photo);
