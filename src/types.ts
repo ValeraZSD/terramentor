@@ -1,4 +1,5 @@
 import type { CardMediaRef } from './components/CardMedia';
+import type { PhotoMark } from './utils/photoMarks';
 
 /** Anki's four card states, which is the vocabulary a deck's owner already
  *  thinks in — and, unlike "0% complete", each is true of a specific card. */
@@ -1110,6 +1111,10 @@ export interface TopicPhoto {
     sourceUrl: string | null;
     /** A model that sees images confirmed it shows the example. */
     checked: boolean;
+    /** The parts a model marked on it, each passed by a second look
+     *  (server/photoMarks.js). A lesson's photos carry them; practice never
+     *  does, where a label could give the answer away. */
+    marks?: PhotoMark[];
 }
 
 /** `GET /api/nodes/:id/photos`. `state` null = the topic is not learned by sight. */
