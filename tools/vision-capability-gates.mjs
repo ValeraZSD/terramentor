@@ -30,6 +30,9 @@ for (const k of ['AI_PROVIDER', 'AI_BASE_URL', 'AI_MODEL', 'AI_API_KEY', 'OPENAI
 
 const hits = new Map(); // model → requests seen
 let busyLeft = 1;
+/** Told the model of each Ollama `show` once the stub has the request in hand,
+ *  so a check can stop its run after the request left, by order, not a timer. */
+let onShow = null;
 const server = createServer((req, res) => {
     const m = /^\/v1\/models\/(.+)\/endpoints$/.exec(req.url);
     const model = m ? decodeURIComponent(m[1]) : req.url;
@@ -42,6 +45,7 @@ const server = createServer((req, res) => {
         req.on('data', (c) => { raw += c; });
         req.on('end', () => {
             const asked = JSON.parse(raw || '{}').model;
+            onShow?.(asked);
             if (asked === 'stall') return;
             json(200, { capabilities: asked === 'llava-stub' ? ['completion', 'vision'] : ['completion'] });
         });
@@ -104,13 +108,25 @@ try {
     const ollama = { enabled: true, provider: 'ollama', ollamaUrl: `http://127.0.0.1:${PORT}`, model: 'llava-stub' };
     check('an Ollama model that says it sees → yes', await ai.visionAvailability('llava-stub', ollama) === 'yes');
     const stop = new AbortController();
-    const t0 = Date.now();
-    setTimeout(() => stop.abort(), 100);
+    let stallAsked = false;
+    onShow = (asked) => { if (asked === 'stall') { stallAsked = true; stop.abort(); } };
     // Raced against 5 s of its own, so a probe that ignores the stop fails here instead of hanging the suite.
     const stalled = await Promise.race([ai.visionAvailability('stall', { ...ollama, model: 'stall' }, { signal: stop.signal }),
         new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
-    const waited = Date.now() - t0;
-    check('a probe whose answer never comes ends when the run asking is stopped, as a no', stalled === 'no' && waited < 3000, `${stalled} after ${waited} ms`);
+    onShow = null;
+    check('a probe whose answer never comes ends when the run asking is stopped, as a no', stallAsked && stalled === 'no', `${stalled}, asked: ${stallAsked}`);
+    // A picture call on Ollama first asks whether its model thinks; that answer
+    // never comes, and the run asking is stopped meanwhile.
+    for (const [k, v] of [['ai_provider', 'ollama'], ['ai_ollama_url', `http://127.0.0.1:${PORT}`], ['ai_model', 'stall']]) setting.run(k, v);
+    const halt = new AbortController();
+    let thinkAsked = false;
+    onShow = (asked) => { if (asked === 'stall') { thinkAsked = true; halt.abort(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); } };
+    const halted = await Promise.race([
+        ai.transcribeImageToText(Buffer.from('a page'), { signal: halt.signal }).then(() => 'answered', (e) => e?.name || 'failed'),
+        new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
+    onShow = null;
+    setting.run('ai_provider', 'openai');
+    check('...and a picture call stopped while its model is asked whether it thinks ends then, as stopped', thinkAsked && halted === 'AbortError', `${halted}, asked: ${thinkAsked}`);
     const stopped = await ai.transcribeImageToText(Buffer.from('not a photo'), { seenOnly: 'listed', signal: AbortSignal.abort() })
         .then(() => 'answered', (e) => e?.name);
     check('...and a picture call from a stopped run asks no model what it sees', stopped === 'AbortError', String(stopped));

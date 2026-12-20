@@ -383,8 +383,10 @@ async function fakeArchive(url, init = {}) {
             return new Response(await signPng(), { status: 200, headers: { 'content-type': 'image/png' } });
         }
         if (u.hostname === 'upload.wikimedia.org' || u.hostname === 'thumb.wikimedia.org') {
-            // Section 27 draws marks on its photos, so those are real pictures.
-            if (/\/960px-Marked_/.test(u.pathname)) return new Response(await realJpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
+            // The marks pass decodes a photo before any model is sent it, so the
+            // photos it marks are real pictures: section 27's, and the hall the
+            // course of section 2 keeps.
+            if (/\/960px-(Marked_|Hall_of_Supreme_Harmony_2019)/.test(u.pathname)) return new Response(await realJpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
             return new Response(jpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
         }
         archive.foreign.push(url);
@@ -1828,6 +1830,15 @@ ok('a photo whose marking call keeps failing is sent three times at most while t
     const hugeDrawn = photoMarks?.drawMarked ? await photoMarks.drawMarked(huge, bigResult?.marks || []).then(() => 'drawn', (e) => e.message) : null;
     ok('...while one too large to decode is marked with none from its header, no model sent it, and never drawn',
         same(hugeResult?.marks, []) && calls.length === 0 && /larger than the app decodes/.test(hugeDrawn || ''), JSON.stringify({ hugeResult, calls: calls.length, hugeDrawn }));
+    // A PNG header that promises 800 x 600 pixels, with nothing a decoder can draw behind it.
+    const hollow = Buffer.from(huge);
+    hollow.writeUInt32BE(800, 16);
+    hollow.writeUInt32BE(600, 20);
+    const hollowHash = vault?.mediaStorage?.put(hollow).hash;
+    calls = [];
+    const hollowResult = photoMarks?.markPhoto && hollowHash ? await photoMarks.markPhoto({ ...bigRow, id: -3, hash: hollowHash, width: 800, height: 600 }).catch(() => null) : null;
+    ok('...and one whose header promises a picture its bytes do not hold is marked with none, no model sent it',
+        same(hollowResult?.marks, []) && calls.length === 0, JSON.stringify({ hollowResult, calls: calls.map(c => c.kind) }));
 }
 markReply = birdMark;
 checkReply = birdCheck;
@@ -1860,6 +1871,24 @@ choiceReply = undefined;
     ok('...while a part inside another, or one that only grazes it, keeps both outlines',
         same(nested, ['Head', 'Eye']) && same(labels(cleanMarks({ marks: [breast, foot] })), ['Breast', 'Foot']),
     JSON.stringify({ nested }));
+    // An oval is its own shape, not its bounds: a box or oval poking out past
+    // its line crosses it, though it sits inside the oval's bounds.
+    const body = { kind: 'circle', left: 100, top: 100, right: 700, bottom: 700, label: 'Body' };
+    const cases = {
+        boxPokes: [{ kind: 'box', left: 150, top: 150, right: 350, bottom: 350, label: 'Wing' }, ['Wing']],
+        boxInside: [{ kind: 'box', left: 300, top: 300, right: 500, bottom: 500, label: 'Wing' }, ['Body', 'Wing']],
+        ovalPokes: [{ kind: 'circle', left: 50, top: 350, right: 150, bottom: 450, label: 'Eye' }, ['Eye']],
+        ovalInside: [{ kind: 'circle', left: 120, top: 350, right: 220, bottom: 450, label: 'Eye' }, ['Body', 'Eye']],
+    };
+    const ovals = Object.fromEntries(Object.entries(cases).map(([k, [m]]) => [k, labels(cleanMarks({ marks: [body, m] }))]));
+    ok('a box or an oval poking out past an oval\'s line crosses it, so the oval goes; one wholly inside it keeps both',
+        Object.entries(cases).every(([k, [, want]]) => same(ovals[k], want)), JSON.stringify(ovals));
+    // An oval in a box on the very same bounds touches the box's lines and
+    // crosses none. On these bounds one of its outline points is computed a
+    // rounding step past the box's edge.
+    const frame = { kind: 'box', left: 19, top: 493, right: 148, bottom: 704, label: 'Frame' };
+    const framed = labels(cleanMarks({ marks: [frame, { ...frame, kind: 'circle', label: 'Inner' }] }));
+    ok('...and an oval in a box on the same bounds keeps both', same(framed, ['Frame', 'Inner']), JSON.stringify(framed));
     const [rlo, zwsp, zwnj] = [0x202e, 0x200b, 0x200c].map(c => String.fromCharCode(c));
     const flipped = markLabel(`Black${rlo} cap${zwsp}`);
     const joined = markLabel(`Kop${zwnj}je`);
@@ -1873,11 +1902,10 @@ choiceReply = undefined;
     const c1 = markLabel(`Black${nel}cap${pu1}`);
     ok('...and a control character from the second range too', c1 === 'Black cap', JSON.stringify(c1 && [...c1].map(c => c.charCodeAt(0))));
     // A course file may carry any label: a long run of brackets once took a
-    // pattern seconds, with the server waiting on it.
-    const slowStart = performance.now();
+    // pattern seconds, with the server waiting on it. Only the length bound
+    // refuses this one: past the patterns it would be cleaned to "Cap".
     const brackets = markLabel(`${'<'.repeat(20000)}Cap`);
-    const slowMs = performance.now() - slowStart;
-    ok('a label far longer than a part\'s name is refused before any pattern reads it', brackets === null && slowMs < 50, `${brackets} in ${slowMs.toFixed(1)} ms`);
+    ok('a label far longer than a part\'s name is refused before any pattern reads it', brackets === null, String(brackets));
     const storedOf = shapes?.storedMarks ?? (() => null);
     const wideArrow = cleanMarks({ marks: [{ kind: 'arrow', x: 100, y: 500, label: 'Beak' }] }, { width: 2500, height: 100 });
     ok('an arrow placed on a photo far wider than tall is kept when stored, and one of no length is not',
@@ -1976,6 +2004,45 @@ ok('a topic found while a later topic is still searched keeps its page checking 
     && earlyAfter?.marking === false && Array.isArray(earlyAfter?.photos?.[0]?.marks),
     JSON.stringify({ during: earlyView && { state: earlyView.state, photos: earlyView.photos?.length, marking: earlyView.marking },
         after: earlyAfter && { marking: earlyAfter.marking, marks: earlyAfter.photos?.[0]?.marks } }));
+
+// ...and from the moment a run is started: while it waits behind another run,
+// or asks whether its model sees, it may still mark a photo a page shows. Read
+// before the run has taken a step, so whether it marks is not known yet.
+if (earlyFirst && hasMarkCol) db.prepare('UPDATE node_photos SET marks = NULL, marked_by = NULL WHERE node_id = ?').run(earlyFirst.id);
+planReply = { topics: [] };
+const queuedRun = early.id ? photos?.startPhotos?.(early.id) : null;
+const queuedView = earlyFirst ? photos?.topicPhotos?.(earlyFirst.id) : null;
+await queuedRun?.done;
+const queuedAfter = earlyFirst ? photos?.topicPhotos?.(earlyFirst.id) : null;
+const queuedRow = earlyFirst ? photoRows(earlyFirst.id)[0] : null;
+ok('...a topic page showing a photo with no marks checks back from the moment a run is started, and stops once it is marked',
+    queuedRun?.started === true && queuedView?.marking === true && queuedAfter?.marking === false && queuedRow?.marks != null,
+    JSON.stringify({ started: queuedRun?.started, during: queuedView?.marking, after: queuedAfter?.marking, marks: queuedRow?.marks }));
+
+// A topic moved to Recently deleted during the marks pass: its photos are not
+// sent to the model, nor written to.
+ARCHIVE['Marked Dunnock'] = [page(1, 'Marked dunnock.jpg', { w: 1200, h: 900 })];
+ARCHIVE['Marked Nuthatch'] = [page(1, 'Marked nuthatch.jpg', { w: 1200, h: 900 })];
+const trashed = await create('Garden birds, one topic deleted while marked');
+const [liveTopic, trashedTopic] = topicsOf(trashed.id);
+planReply = { topics: [
+    { topic: 1, examples: [{ name: 'Dunnock', search: 'Marked Dunnock', shows: 'The grey head of the dunnock.', answer: 'Dunnock' }] },
+    { topic: 2, examples: [{ name: 'Nuthatch', search: 'Marked Nuthatch', shows: 'The black eye stripe of the nuthatch.', answer: 'Nuthatch' }] },
+] };
+choiceReply = pickFirst(1);
+markReply = (user) => {
+    // The first photo is being marked: the other topic goes now.
+    if (subjectOf(user) === 'Dunnock' && trashedTopic) db.prepare('UPDATE nodes SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), trashedTopic.id);
+    return birdMark(user);
+};
+calls = [];
+if (trashed.id && trashedTopic) { await findCourse(trashed.id); await settle(); }
+const trashedRow = trashedTopic ? photoRows(trashedTopic.id)[0] : null;
+const keptRow = liveTopic ? photoRows(liveTopic.id)[0] : null;
+const markedSubjects = calls.filter(c => c.kind === 'photo_marks').map(c => subjectOf(c.user));
+ok('a topic moved to Recently deleted while the marks pass runs has its photo neither sent to the model nor marked',
+    trashedRow?.status === 'found' && trashedRow.marks == null && keptRow?.marks != null && same(markedSubjects, ['Dunnock']),
+    JSON.stringify({ markedSubjects, trashed: trashedRow && [trashedRow.status, trashedRow.marks], kept: keptRow?.marks }));
 planReply = null;
 choiceReply = undefined;
 markReply = null;
