@@ -680,10 +680,11 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
         if (!project) return { outcome, reason, topics, ...run.stats };
         run.vision = await visionReady();
         marking = await markVisionReady();
-        // From here until the marks pass is over, a topic page showing photos
-        // with no marks yet checks back: a topic searched early is found well
-        // before the pass starts, once every topic is searched.
-        if (state && marking) state.marking = true;
+        // Until the marks pass is over, a topic page showing photos with no
+        // marks yet checks back: a topic searched early is found well before
+        // the pass starts, once every topic is searched. The run said it might
+        // mark from the moment it was started (startPhotos); now it knows.
+        if (state) state.marking = marking;
         let nodes;
         if (nodeIds) {
             // startPhotos already marked these topics pending.
@@ -791,10 +792,16 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             const todo = [...own, ...beside].slice(0, MAX_MARKED);
             // The photos found become cards now: no lesson waits on the marks.
             if (todo.length) { try { syncPhotoCards(projectId); } catch { /* made again below */ } }
-            const save = stmt('UPDATE node_photos SET marks = ?, marked_by = ? WHERE id = ? AND hash = ? AND marks IS NULL');
+            // A photo is marked only while its topic is live: one whose topic went
+            // to Recently deleted during the pass is not sent, nor written to.
+            const owed = `FROM node_photos p WHERE p.id = ? AND p.hash = ? AND p.marks IS NULL
+                AND p.node_id IN (SELECT id FROM live_nodes nodes)`;
+            const stillOwed = stmt(`SELECT 1 ${owed}`);
+            const save = stmt(`UPDATE node_photos SET marks = ?, marked_by = ? WHERE id IN (SELECT p.id ${owed})`);
             for (let i = 0; i < todo.length && !run.signal.aborted; i++) {
                 const pct = 80 + Math.round((i / todo.length) * 20);
                 handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found · marking ${i + 1} of ${todo.length}` });
+                if (!stillOwed.get(todo[i].id, todo[i].hash)) continue;
                 const result = await markPhoto(todo[i], { lang, signal: run.signal });
                 // A failed call leaves the photo unmarked, for a later run.
                 if (!result) {
@@ -803,7 +810,8 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
                     continue;
                 }
                 markFailures.delete(todo[i].id);
-                save.run(JSON.stringify(result.marks), JSON.stringify(result.by), todo[i].id, todo[i].hash);
+                // Its topic deleted while it was marked: nothing is written, nor counted.
+                if (!save.run(JSON.stringify(result.marks), JSON.stringify(result.by), todo[i].id, todo[i].hash).changes) continue;
                 run.stats.marked++;
                 run.stats.marksKept += result.marks.length;
                 run.stats.marksRefused += result.refused;
@@ -869,7 +877,10 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
         return { started: true, queued: true };
     }
     const controller = new AbortController();
-    const state = { controller, nodes: new Set(nodeIds || []), planned: !!nodeIds, done: null };
+    // `marking` from the start: while the run waits behind another, or asks
+    // whether its model sees, it may still mark a photo already shown, so a
+    // topic page showing one keeps checking back (runPhotos settles it).
+    const state = { controller, nodes: new Set(nodeIds || []), planned: !!nodeIds, done: null, marking: true };
     // Registered first: if that throws, nothing is left marked as running, and
     // the course creation that called this still finishes.
     let handle;
@@ -978,9 +989,8 @@ export function photoView(r) {
 /** A topic's photos for a screen: `{ state, photos, planning, marking }`.
  *  `planning`: the course's run has not yet decided which topics are learned
  *  by sight, so a topic with no examples may still get some. `marking`: the
- *  run will mark or is marking photos, and some of this topic's have no
- *  marks yet. Either
- *  way the screen checks back. */
+ *  run may mark, will mark or is marking photos, and some of this topic's
+ *  have no marks yet. Either way the screen checks back. */
 export function topicPhotos(nodeId) {
     const rows = rowsOf(nodeId);
     const row = stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
