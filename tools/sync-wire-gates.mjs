@@ -150,6 +150,7 @@ const FIXED = {
     exam_paper_parts: () => ({ points: 2 }),
     answer_attempts: () => ({ attempt_id: randomUUID().replace(/-/g, '') }),
     answer_log: () => ({ attempt_id: randomUUID().replace(/-/g, '') }),
+    mastery_evidence: () => ({ score: 3, total: 4 }),
     settings: () => ({}),
 };
 /** Insert a row of `table` with every declared column filled; returns its rowid. */
@@ -185,8 +186,8 @@ function fillLibrary(conn, base) {
         const over = hasId(conn, t) ? { id: first(t, i + 1) } : {};
         ids[t] = [makeRow(conn, t, over)];
         if (t === 'nodes') ids[t].push(makeRow(conn, t, { parent_id: ids[t][0] }), makeRow(conn, t, { parent_id: ids[t][0] }));
-        // One row where a pair of pointers is the row's key.
-        else if (!['topic_comparisons', 'sitting_reviews', 'mock_part_scores'].includes(t)) ids[t].push(makeRow(conn, t));
+        // One row where a pair of pointers is the row's key, or its one pointer (a topic's estimate).
+        else if (!['topic_comparisons', 'sitting_reviews', 'mock_part_scores', 'node_mastery'].includes(t)) ids[t].push(makeRow(conn, t));
         if (t === 'nodes') {
             const fcols = Object.keys(fvals);
             const row = { ...fvals, node_id: ids.nodes[0] };
@@ -552,7 +553,7 @@ const fresh = boot(join(scratch, 'fresh.db'), join(scratch, 'vault-fresh'));
 console.log('--- the declaration: every column of a carried table, and nothing else ---');
 check('the carried tables and the later ones are the travelling tables',
     [...W.WIRE_TABLES, ...Object.keys(W.LATER_TABLES)].sort(), [...TRAVELLING_TABLES].sort());
-check('...37 travel, 31 in this protocol', [TRAVELLING_TABLES.length, W.WIRE_TABLES.length], [37, 31]);
+check('...38 travel, 32 in this protocol', [TRAVELLING_TABLES.length, W.WIRE_TABLES.length], [38, 32]);
 check('no model set-up table is carried', W.WIRE_TABLES.filter(t => SYNC_TABLES[t].class === 'config'), []);
 check('every column of every carried table is declared (its id and its name aside)',
     W.WIRE_TABLES.flatMap(t => columnsOf(fresh, t).map(c => c.name)
