@@ -1,25 +1,14 @@
-import db from './database.js';
+import db, { NOW_ISO } from './database.js';
 import { GUESS_BY_FORMAT } from './answerFormats.js';
 import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading.js';
 import { statementCache } from './statements.js';
+import {
+    BKT_FIT_BOUNDS, BKT_PARAMS, MIN_ASSESSMENT_QUESTIONS, PRACTICE_CEILING, bktBatch, bktStep, fittedRates, foldObservation, guessOf,
+    practiceCeiling, ratesOf, replayEvidence,
+} from './masteryFold.js';
 
-export const BKT_PARAMS = {
-    // The prior for a topic's FIRST ASSESSMENT only. Single feed answers update
-    // from the stored score, so an unprobed topic still begins at 0.0 (a 0.3
-    // start would read 65% after one lucky guess and trip the decay logic). An
-    // assessment of MIN_GATE_QUESTIONS or more on a never-measured topic starts
-    // from this nominal prior instead: from the 0.01 floor the batch likelihood
-    // would under-read a clearly passed assessment.
-    p_L0: 0.3,      // BKT prior for a first assessment (see updateMasteryFromAttempt)
-    p_T: 0.1,       // Transition probability (learning rate per attempt)
-    p_G: 0.2,       // Guess probability (correct answer without knowing)
-    p_S: 0.1,       // Slip probability (incorrect answer despite knowing)
-    p_K_MIN: 0.01,  // Floor for knowledge probability
-    p_K_MAX: 0.99,  // Ceiling for knowledge probability
-};
-
-/** Ranges a fitted rate may take — what server/bktOptimizer.js searches over. */
-export const BKT_FIT_BOUNDS = { p_T: [0.02, 0.5], p_S: [0.02, 0.3] };
+// The arithmetic lives in masteryFold.js, which a sync master can run on the library it serves.
+export { BKT_PARAMS, BKT_FIT_BOUNDS };
 
 // The learner's own rates, when the optimiser has produced an accepted pair
 // (`bkt_params` setting). Read through a short cache because every BKT update
@@ -31,21 +20,15 @@ export function getLearnerBktParams() {
     if (Date.now() - learnerRates.at < LEARNER_RATES_TTL_MS) return learnerRates.rates;
     let rates = null;
     try {
-        const raw = db.prepare('SELECT value FROM settings WHERE key = ?').get('bkt_params')?.value;
-        const p = raw ? JSON.parse(raw) : null;
-        const inRange = (v, [lo, hi]) => typeof v === 'number' && v >= lo && v <= hi;
-        if (p && inRange(p.p_T, BKT_FIT_BOUNDS.p_T) && inRange(p.p_S, BKT_FIT_BOUNDS.p_S)) rates = { p_T: p.p_T, p_S: p.p_S };
+        rates = fittedRates(db.prepare('SELECT value FROM settings WHERE key = ?').get('bkt_params')?.value);
     } catch { rates = null; }
     learnerRates = { at: Date.now(), rates };
     return rates;
 }
 export function reloadLearnerBktParams() { learnerRates = { at: 0, rates: null }; }
-function activeRates({ p_T, p_S } = {}) {
-    const fitted = getLearnerBktParams();
-    return {
-        p_T: typeof p_T === 'number' ? p_T : (fitted?.p_T ?? BKT_PARAMS.p_T),
-        p_S: typeof p_S === 'number' ? p_S : (fitted?.p_S ?? BKT_PARAMS.p_S),
-    };
+/** The rates a step runs with now: each one given, else the learner's fitted one, else the default. */
+export function activeRates(given = {}) {
+    return ratesOf(getLearnerBktParams(), given);
 }
 
 /**
@@ -60,9 +43,7 @@ export { GUESS_BY_FORMAT as GUESS_BY_QUESTION_TYPE };
  * The guess floor an evidence row was written with: its own `guess` where the
  * odds were known, else its format's.
  */
-export const guessOfEvidence = (meta) => (typeof meta?.guess === 'number' && meta.guess > 0 && meta.guess < 1
-    ? meta.guess
-    : GUESS_BY_FORMAT[meta?.questionType] ?? undefined);
+export const guessOfEvidence = (meta) => guessOf(meta, GUESS_BY_FORMAT);
 
 /**
  * @param {number} p_K_prior - Prior probability of knowing
@@ -71,28 +52,7 @@ export const guessOfEvidence = (meta) => (typeof meta?.guess === 'number' && met
  * @returns {{ p_K_posterior, p_L_updated }}
  */
 export function bktUpdate(p_K_prior, correct, { p_G: p_G_override, p_T: p_T_override, p_S: p_S_override } = {}) {
-    const { p_S, p_T } = activeRates({ p_T: p_T_override, p_S: p_S_override });
-    const p_G = typeof p_G_override === 'number' && p_G_override > 0 && p_G_override < 1
-        ? p_G_override
-        : BKT_PARAMS.p_G;
-
-    const p_obs_given_know = correct ? (1 - p_S) : p_S;
-    const p_obs_given_not_know = correct ? p_G : (1 - p_G);
-
-    const p_know_and_obs = p_K_prior * p_obs_given_know;
-    const p_not_know_and_obs = (1 - p_K_prior) * p_obs_given_not_know;
-
-    const p_obs = p_know_and_obs + p_not_know_and_obs;
-
-    if (p_obs === 0) return { p_K_posterior: p_K_prior, p_L_updated: p_K_prior };
-
-    const p_K_given_obs = p_know_and_obs / p_obs;
-
-    const p_L_updated = p_K_given_obs + (1 - p_K_given_obs) * p_T;
-
-    const p_K_posterior = Math.max(BKT_PARAMS.p_K_MIN, Math.min(BKT_PARAMS.p_K_MAX, p_L_updated));
-
-    return { p_K_posterior, p_L_updated: p_K_posterior };
+    return bktStep(p_K_prior, correct, { p_G: p_G_override, ...activeRates({ p_T: p_T_override, p_S: p_S_override }) });
 }
 
 /**
@@ -106,21 +66,7 @@ export function bktUpdate(p_K_prior, correct, { p_G: p_G_override, p_T: p_T_over
  * Log-space so 20 questions cannot underflow.
  */
 export function bktBatchUpdate(p_K_prior, score, total, { p_G: p_G_override, p_T: p_T_override, p_S: p_S_override } = {}) {
-    const { p_K_MIN, p_K_MAX } = BKT_PARAMS;
-    const { p_S, p_T } = activeRates({ p_T: p_T_override, p_S: p_S_override });
-    const p_G = typeof p_G_override === 'number' && p_G_override > 0 && p_G_override < 1
-        ? p_G_override
-        : BKT_PARAMS.p_G;
-    const prior = Math.max(p_K_MIN, Math.min(p_K_MAX, Number(p_K_prior) || 0));
-    const wrong = total - score;
-    const logKnow = score * Math.log(1 - p_S) + wrong * Math.log(p_S);
-    const logNot = score * Math.log(p_G) + wrong * Math.log(1 - p_G);
-    const m = Math.max(logKnow, logNot);
-    const a = prior * Math.exp(logKnow - m);
-    const b = (1 - prior) * Math.exp(logNot - m);
-    const posterior = a / (a + b);
-    const learned = posterior + (1 - posterior) * p_T;
-    return Math.max(p_K_MIN, Math.min(p_K_MAX, learned));
+    return bktBatch(p_K_prior, score, total, { p_G: p_G_override, ...activeRates({ p_T: p_T_override, p_S: p_S_override }) });
 }
 
 // Statements are prepared once, on first use, never at import (the reason
@@ -253,32 +199,13 @@ const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadat
     `).run(nodeId, evidenceType, score, total, metadata ? JSON.stringify(metadata) : null).lastInsertRowid);
 
     // With a known item format, its guess floor replaces the global default: a
-    // correct true/false is weaker evidence than a correct calculation.
-    const p_G = guessOfEvidence(metadata);
-    let currentP;
-    if (total >= MIN_GATE_QUESTIONS) {
-        // An ASSESSMENT: one sitting, one observation, one transition
-        // (bktBatchUpdate). A never-measured topic starts from the nominal
-        // prior; one with evidence starts from its score; a seeded prior counts
-        // when above the nominal one and is lifted to it when below, so
-        // borrowed evidence helps and never handicaps.
-        const cold = (record.total_attempts || 0) === 0;
-        const prior = cold
-            ? Math.max(record.mastery_score || 0, BKT_PARAMS.p_L0)
-            : record.mastery_score;
-        currentP = bktBatchUpdate(prior, score, total, { p_G });
-    } else {
-        // Single feed answers, and anything shorter than an assessment, update
-        // per question from the stored score.
-        currentP = record.mastery_score;
-        for (let i = 0; i < total; i++) {
-            const correct = i < score;
-            currentP = bktUpdate(currentP, correct, { p_G }).p_K_posterior;
-        }
-    }
-
-    const newTotalAttempts = record.total_attempts + total;
-    const newCorrectAttempts = record.correct_attempts + score;
+    // correct true/false is weaker evidence than a correct calculation. An
+    // ASSESSMENT is one sitting, one observation, one transition; a seeded
+    // prior counts when above the nominal one (masteryFold.js).
+    const folded = foldObservation(record, score, total, { p_G: guessOfEvidence(metadata), ...activeRates() });
+    const currentP = folded.mastery_score;
+    const newTotalAttempts = folded.total_attempts;
+    const newCorrectAttempts = folded.correct_attempts;
 
     db.prepare(`
         UPDATE node_mastery
@@ -303,20 +230,11 @@ const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadat
  * Minimum questions an assessment must have to count as "strong" raw-score evidence.
  * Guards against a 1-question quiz trivially clearing the gate.
  */
-export const MIN_GATE_QUESTIONS = 4;
+export const MIN_GATE_QUESTIONS = MIN_ASSESSMENT_QUESTIONS;
 
-/**
- * How far card ratings and drills alone can carry the number a learner SEES
- * (`shown_score`): the same ceiling a placement answer or a transferred topic
- * gets, below any pass line. Four right cards are evidence and read as one;
- * the gate still counts only proving answers (`gate_score`).
- */
-export const PRACTICE_CEILING = 0.6;
-
-/** The shown number's ceiling under `threshold`: never at or over the line. */
-export function practiceCeiling(threshold) {
-    return Math.max(0, Math.min(PRACTICE_CEILING, threshold - 0.01));
-}
+// How far card ratings and drills alone can carry the number a learner sees
+// (masteryFold.js PRACTICE_CEILING, practiceCeiling).
+export { PRACTICE_CEILING, practiceCeiling };
 
 /**
  * Does a node meet the mastery threshold for completion? Eligible when it has evidence
@@ -450,9 +368,15 @@ export function applySeededPrior(nodeId, kind, prior, sources = []) {
     }
 
     const value = prior > 0 ? prior : null;
+    // A withdrawal keeps its time in the time column (readers ignore it while
+    // the seed is empty): synced, it tells a withdrawn head start from one
+    // never placed (server/syncMastery.js takeSeeds). An empty kind left empty keeps its column.
+    // To the millisecond, as a change line's time: a withdrawal synced from another
+    // copy carries that, and a head start placed later in the same second is later.
+    const stamped = value != null || record[col.prior] != null;
     db.prepare(`
         UPDATE node_mastery
-        SET ${col.prior} = ?, ${col.sources} = ?, ${col.at} = ${value == null ? 'NULL' : 'CURRENT_TIMESTAMP'}
+        SET ${col.prior} = ?, ${col.sources} = ?, ${col.at} = ${stamped ? NOW_ISO : col.at}
         WHERE node_id = ?
     `).run(value, value == null ? null : JSON.stringify(sources), nodeId);
 
@@ -562,64 +486,57 @@ export function estimateProven(nodeId, threshold) {
 }
 
 /**
- * The estimate a node's own evidence earns, replayed in order from `start` with the arithmetic of
- * `updateMasteryFromAttempt` (cold start judged on the replayed rows alone). Placement rows are
- * skipped: they never ran BKT.
+ * The estimate a node's own evidence earns, replayed in the order it was answered (its time, then
+ * its row) from `start` with the arithmetic of `updateMasteryFromAttempt` (cold start judged on the
+ * replayed rows alone; masteryFold.js replayEvidence). Placement rows are skipped: they never ran
+ * BKT. Not by row number: a row that arrived from another copy of the library has a later number
+ * than answers given here after it.
  *
  * `provingOnly` is the estimate the gate reads: practice is skipped, and each wrong agent claim
  * that lowered the estimate (server/claims.js, at most one per evidence mark) is stepped in again
  * after the rows it followed, so a later card cannot wash it out. The plain replay drops claims, as
  * claims.js intends. A claim is stepped from the replayed estimate at its place, so its step may
  * differ from the stored one; the gate takes the lower. A claim with no mark is stepped last (fails
- * closed). `claims: false` replays the proving rows alone (what `practice_lifted` asks).
+ * closed); a mark whose row is gone places it by row number. `claims: false` replays the proving
+ * rows alone (what `practice_lifted` asks).
  */
 function replayOwnEvidence(nodeId, start, { provingOnly = false, claims: withClaims = provingOnly, trace = null } = {}) {
     const rows = stmt(`
-        SELECT id, score, total, metadata FROM mastery_evidence
+        SELECT id, score, total, metadata, julianday(created_at) AS jd FROM mastery_evidence
         WHERE node_id = ? AND ${provingOnly ? PROVING_EVIDENCE_SQL : "evidence_type != 'placement'"}
-        ORDER BY id
+        ORDER BY julianday(created_at), id
     `).all(nodeId);
     const claims = [];
     if (withClaims) {
         const seen = new Set();
+        const marked = stmt('SELECT julianday(created_at) AS jd FROM mastery_evidence WHERE id = ?');
+        const before = (r, m, at) => (at ? (r.jd < at.jd || (r.jd === at.jd && r.id <= m)) : r.id <= m);
         for (const c of stmt(`
             SELECT evidence_mark, question_type FROM mastery_claims
             WHERE node_id = ? AND correct = 0 AND mastery_after < mastery_before
             ORDER BY id
         `).all(nodeId)) {
             const mark = c.evidence_mark ?? Infinity;
-            if (!seen.has(mark)) { seen.add(mark); claims.push({ mark, p_G: GUESS_BY_FORMAT[c.question_type] }); }
+            if (seen.has(mark)) continue;
+            seen.add(mark);
+            // After the last row answered no later than the one the claim followed.
+            let after = Infinity;
+            if (mark !== Infinity) {
+                const at = marked.get(mark);
+                after = -1;
+                rows.forEach((r, i) => { if (before(r, mark, at)) after = i; });
+            }
+            claims.push({ after, p_G: GUESS_BY_FORMAT[c.question_type] });
         }
-        claims.sort((a, b) => a.mark - b.mark);
     }
-    let p = start;
-    let attempts = 0;
-    // The claim's own step (claims.js): one wrong answer, floored at a seed
-    // the estimate still stands on.
-    const lowerUpTo = (id) => {
-        while (claims.length && (id === Infinity || claims[0].mark < id)) {
-            const { p_G } = claims.shift();
-            const floor = start > 0 && p >= start ? start : 0;
-            p = Math.max(floor, Math.min(p, bktUpdate(p, false, { p_G }).p_K_posterior));
-        }
-    };
-    for (const r of rows) {
-        lowerUpTo(r.id);
+    const steps = rows.map(r => {
         let meta = null;
         try { meta = r.metadata ? JSON.parse(r.metadata) : null; } catch { /* no format recorded */ }
-        const p_G = guessOfEvidence(meta);
-        const before = p;
-        if (r.total >= MIN_GATE_QUESTIONS) {
-            const prior = attempts === 0 ? Math.max(p || 0, BKT_PARAMS.p_L0) : p;
-            p = bktBatchUpdate(prior, r.score, r.total, { p_G });
-        } else {
-            for (let i = 0; i < r.total; i++) p = bktUpdate(p, i < r.score, { p_G }).p_K_posterior;
-        }
-        attempts += r.total;
-        trace?.set(r.id, { before, after: p });
-    }
-    lowerUpTo(Infinity);
-    return p;
+        return { score: r.score, total: r.total, p_G: guessOfEvidence(meta) };
+    });
+    return replayEvidence(steps, start, activeRates(), {
+        claims, trace: trace ? (i, b, a) => trace.set(rows[i].id, { before: b, after: a }) : null,
+    });
 }
 
 /**
@@ -670,7 +587,8 @@ export function forgetSeed(nodeId, kind) {
     const col = SEED_COLUMNS[kind];
     if (!col) throw new Error(`Unknown seeded-prior kind "${kind}"`);
     const cleared = db.prepare(
-        `UPDATE node_mastery SET ${col.prior} = NULL, ${col.sources} = NULL, ${col.at} = NULL WHERE node_id = ? AND ${col.prior} IS NOT NULL`
+        // The time column keeps the withdrawal's time, to the millisecond, as applySeededPrior.
+        `UPDATE node_mastery SET ${col.prior} = NULL, ${col.sources} = NULL, ${col.at} = ${NOW_ISO} WHERE node_id = ? AND ${col.prior} IS NOT NULL`
     ).run(nodeId).changes > 0;
     if (!cleared) return false;
     const left = db.prepare('SELECT transferred_prior, placement_prior FROM node_mastery WHERE node_id = ?').get(nodeId);
