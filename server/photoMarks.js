@@ -53,14 +53,25 @@ function decodable(buf) {
     return width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
 }
 
+/** The photo decoded, or null when its bytes hold no picture: a header can
+ *  promise one (a PNG's size, a JPEG's frame) with nothing a decoder can draw
+ *  behind it. A canvas library that cannot load at all throws instead, which
+ *  is a failed call (the photo is tried again), not a photo with no picture. */
+async function decoded(buf) {
+    const { loadImage } = await import('@napi-rs/canvas');
+    try {
+        const img = await loadImage(buf);
+        return img.width > 0 && img.height > 0 ? img : null;
+    } catch { return null; }
+}
+
 /** The photo as both looks are shown it: itself when it fits SHOWN_EDGE, else
- *  a JPEG copy that does, on white (a see-through corner would turn black). */
-async function shownCopy(buf, mime) {
-    const { width, height } = imageSize(buf);
-    const scale = Math.min(1, SHOWN_EDGE / Math.max(width, height));
+ *  a JPEG copy that does, on white (a see-through corner would turn black).
+ *  `img` is the photo already decoded. */
+async function shownCopy(buf, mime, img) {
+    const scale = Math.min(1, SHOWN_EDGE / Math.max(img.width, img.height));
     if (scale === 1) return { buf, mime };
-    const { createCanvas, loadImage } = await import('@napi-rs/canvas');
-    const img = await loadImage(buf);
+    const { createCanvas } = await import('@napi-rs/canvas');
     const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
     const canvas = createCanvas(w, h);
     const g = canvas.getContext('2d');
@@ -192,17 +203,21 @@ async function checkMarks(marked, row, marks, signal) {
  * Mark one stored photo: place, draw, check. Resolves `{ marks, refused, by }`
  * with the marks kept (possibly none) and how many the second look turned
  * down, or null when a call failed (the photo stays unmarked, for a later run).
- * A file that is no photo the looks are sent, or too large to decode, is
- * marked with none at once, with no call: no later run could do better.
+ * A file that is no photo the looks are sent, too large to decode, or whose
+ * bytes no decoder can draw, is marked with none at once, with no call: no
+ * later run could do better.
  * `lang` is the course's language object (server/language.js).
  */
 export async function markPhoto(row, { lang = null, signal } = {}) {
     let file;
     try { file = mediaStorage.readBuffer(row.hash); } catch { return null; }
+    const none = { marks: [], refused: 0, by: { placed: null, checked: null } };
     const type = sniffMediaType(file);
-    if (!type || !SHOWN_MIMES.has(type.mime) || !decodable(file)) return { marks: [], refused: 0, by: { placed: null, checked: null } };
+    if (!type || !SHOWN_MIMES.has(type.mime) || !decodable(file)) return none;
     try {
-        const { buf, mime } = await shownCopy(file, type.mime);
+        const img = await decoded(file);
+        if (!img) return none;
+        const { buf, mime } = await shownCopy(file, type.mime, img);
         const placed = await placeMarks(buf, mime, row, lang, signal);
         if (!placed.marks.length) return { marks: [], refused: 0, by: { placed: parse(placed.by), checked: null } };
         const marked = await drawMarked(buf, placed.marks);
