@@ -330,6 +330,10 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             if (ready && sendNow(msg)) return;
             heldFrame = msg;
         },
+        /** The microphone muted: audio waiting for the link to come back is never sent. */
+        dropAudio() { heldAudio = []; heldAudioBytes = 0; },
+        /** Pictures held back: the one waiting for the link to come back is never sent. */
+        dropFrame() { heldFrame = null; },
         /**
          * @param {string} id @param {string} name @param {Record<string, unknown>} response
          * @param {'INTERRUPT' | 'WHEN_IDLE' | 'SILENT'} [scheduling]

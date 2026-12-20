@@ -289,6 +289,23 @@ battery sleep anyway a few minutes after their usual sleep time; plugged in, the
 stay awake until the course is built. On Linux the app asks the desktop not to
 idle, and some desktops' own sleep timers do not ask before they suspend.
 
+### The screen teacher (Windows)
+
+The screen teacher (Settings → AI & Models → Labs) watches one program you pick
+from a list and marks that program's window itself, with a strip of controls
+beside it. Ctrl+Alt+Shift+P pauses it from any program when the strip names that
+key; when it does not, another program holds the key, and Pause on the strip does
+the same. The app asks Windows to leave its marks and the strip out of other
+screen recordings and screen shares, which Windows may refuse; the teacher's own
+pictures show the program alone either way. While a password field in that
+program has the focus, the teacher sees nothing of it and the strip says
+"Hidden while you type a password". That relies on the program telling Windows
+the field holds a password, so if the strip does not say it, pause before you
+type anything private. It needs Windows 10
+version 2004 or later; on an older Windows, and on macOS and Linux, it watches a
+window you share through the browser and marks a copy of it in the app. What it
+reads and sends: [SECURITY.md](../SECURITY.md), "The screen teacher".
+
 ### Something is wrong
 
 The log is `logs/app.log` in the data folder. On Windows, `Terramentor.cmd`
@@ -307,7 +324,9 @@ What is in the folder:
 runtime/node(.exe)   the Node binary the build ran on, copied; the only runtime
 dist/                the built app
 server/              the API, minus the database, vault and certificates
-desktop/             the launcher (launcher.js + lib.js)
+desktop/             the launcher (launcher.js + lib.js); on Windows also
+                     helper/, the screen teacher's helper, compiled from
+                     desktop/helper/LiveHelper.cs, with its source beside it
 node_modules/        the server's production dependencies only, from package-lock
 build.json           version, commit, build time; the app's identity
 Terramentor.exe      Windows: a windowless launcher with a tray icon, compiled

@@ -17,7 +17,7 @@ import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOf
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
-import type { LiveEvent, LiveHelpLevel, LiveState, LiveStatus } from './components/live/liveTypes';
+import type { LiveEvent, LiveHelpLevel, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
@@ -1038,10 +1038,17 @@ export const api = {
 
     /** The screen teacher (Labs): its switch, whether a Gemini key is saved, the session running. */
     liveStatus: () => request<LiveStatus>('/live'),
-    /** Waits for the engine to be ready, so longer than a plain call. */
-    liveStart: (helpLevel: LiveHelpLevel) => request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel }), timeout: 45000 }),
+    /** The windows the desktop helper could watch, and its pause key (the desktop app on Windows only). */
+    liveWindows: () => request<{ windows: LiveWindow[]; key: string | null }>('/live/windows', { timeout: 15000 }),
+    /** Waits for the engine to be ready, so longer than a plain call. On `window` the desktop helper
+     *  watches that window, with the strip beside it in the page's words (`labels`) and look. */
+    liveStart: (helpLevel: LiveHelpLevel, onWindow?: { window: string; labels: Record<string, string>; look: { theme: 'light' | 'dark'; accent: string; dir: 'ltr' | 'rtl' } }) =>
+        request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel, ...onWindow }), timeout: 45000 }),
+    /** Another window for a window session whose window was closed. */
+    liveWindow: (id: string, window: string) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/window`, { method: 'POST', body: JSON.stringify({ window }), timeout: 15000 }),
+    liveMute: (id: string, on: boolean, press?: string, seen?: number) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/mute`, { method: 'POST', body: JSON.stringify({ on, press, seen }) }),
     liveHelp: (id: string, level: LiveHelpLevel) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/help`, { method: 'POST', body: JSON.stringify({ level }) }),
-    liveControl: (id: string, action: 'pause' | 'resume' | 'end') => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}' }),
+    liveControl: (id: string, action: 'pause' | 'resume' | 'end', body: { press?: string; after?: string; seen?: number } = {}) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) }),
     /** Microphone audio (16 kHz 16-bit) or one JPEG frame, as raw bytes. A lost one is not sent again: the next is newer.
      *  `epoch` is the session's epoch it was captured in and `n` a picture's number (both checked by the server:
      *  409 `stale` for media from before a pause or a picture overtaken by a newer one). */
