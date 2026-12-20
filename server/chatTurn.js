@@ -29,7 +29,7 @@ import {
     getAttachment, historyAttachmentNote, hotPictureMessages, openAttachmentTool, pictureFor, rememberPicturesRefused,
     releaseAttachments, rowsByMessage, turnAttachmentsBlock, warmChatVision,
 } from './chatAttachments.js';
-import { createPhotoTurn, keepChatPhotos, photosAsWords, photosGuide, placeChatPhotos } from './chatPhotos.js';
+import { createPhotoTurn, dropUnkeptMarkers, keepChatPhotos, photosAsWords, photosGuide, placeChatPhotos } from './chatPhotos.js';
 
 /** A request an endpoint refused BECAUSE it carried a picture. */
 function isPictureRefusal(err) {
@@ -531,11 +531,20 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 aiProvenance({ job: 'conversation' }),
                 before ? JSON.stringify(before) : null);
         const messageId = Number(info.lastInsertRowid);
-        // A photo that cannot be kept is left out; the answer is stored anyway.
+        // A photo that cannot be kept is left out, its marker with it; the
+        // answer is stored anyway.
         try {
             finalPhotos = keepChatPhotos(photos.placed, { conversationId, messageId });
         } catch (e) {
             console.error('[chat photos] could not keep the answer\'s photos:', e.message);
+        }
+        if (finalPhotos.length < photos.placed.length) {
+            try {
+                const fixed = dropUnkeptMarkers(messageId, finalPhotos.map(p => p.uuid));
+                if (fixed !== null) finalContent = fixed;
+            } catch (e) {
+                console.error('[chat photos] could not tidy the answer:', e.message);
+            }
         }
         touch();
         return messageId;

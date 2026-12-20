@@ -2237,9 +2237,10 @@ db.exec(`
 // Photos the assistant placed in an answer (server/chatPhotos.js): the bytes in
 // the blob store, the credit here, so the answer keeps its photo when the course
 // that held it goes. `uuid` is the photo's id in the answer's text and its
-// address (`GET /api/ai/photos/:uuid`). No FK on the message, like
-// chat_attachments: the conversation's own delete takes them. `created_at` is
-// ISO, by JS.
+// address (`GET /api/ai/photos/:uuid`). No FK on the message: a cascade would
+// remove a row before its `file_hash` is freed, so every path that removes chat
+// messages frees their photos itself (`deleteConversationPhotos`, or
+// `sweepChatPhotos` after a purge and at start). `created_at` is ISO, by JS.
 db.exec(`
   CREATE TABLE IF NOT EXISTS chat_photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

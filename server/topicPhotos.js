@@ -273,6 +273,24 @@ class ArchiveBusy extends Error {
     constructor(msg) { super(msg); this.name = 'ArchiveBusy'; }
 }
 
+/**
+ * A queued request's wait ends with its signal: a Stop never waits out the
+ * other jobs' requests ahead of it (a course finding photos for a dozen topics).
+ * The queued task still checks the signal when its turn comes and does nothing.
+ */
+function untilAborted(signal, pending) {
+    if (!signal) return pending;
+    return new Promise((resolve, reject) => {
+        const stop = () => reject(signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+        if (signal.aborted) { pending.catch(() => { }); return stop(); }
+        signal.addEventListener('abort', stop, { once: true });
+        pending.then(
+            (v) => { signal.removeEventListener('abort', stop); resolve(v); },
+            (e) => { signal.removeEventListener('abort', stop); reject(e); },
+        );
+    });
+}
+
 const onArchive = (next) => next.protocol === 'https:' && !next.username && !next.password
     && (next.host === API_HOST || FILE_HOSTS.has(next.host));
 
@@ -283,7 +301,7 @@ const onArchive = (next) => next.protocol === 'https:' && !next.username && !nex
  */
 async function archiveRequest(url, { signal, read, stats }) {
     for (let attempt = 0; attempt < 2; attempt++) {
-        const out = await queue(async () => {
+        const out = await untilAborted(signal, queue(async () => {
             if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
             stats.requests++;
             const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
@@ -317,7 +335,7 @@ async function archiveRequest(url, { signal, read, stats }) {
             const buf = Buffer.from(await boundedResponse(res, { bodyBytes: PHOTO_BYTES }).arrayBuffer());
             if (buf.length > PHOTO_BYTES) throw new Error('the photo is larger than the app keeps');
             return { buf };
-        });
+        }));
         if (!out.busy) return out;
         stats.waited++;
         if (attempt === 1) throw new ArchiveBusy(`the photo archive asked to slow down (${out.status})`);

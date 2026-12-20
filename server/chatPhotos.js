@@ -43,7 +43,6 @@ const QUERY_MAX = 120;
 const SEEN_MAX_BYTES = 4 * 1024 * 1024;
 /** The only types a chat photo is kept and served as. */
 export const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const MIMES = PHOTO_TYPES;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The words the archive is sent: no address, no search syntax a model leaned on. */
@@ -51,13 +50,12 @@ function searchWords(raw) {
     return String(raw ?? '')
         .replace(/\b(?:https?|ftp|data|file):\S*/gi, ' ')
         .replace(/\bwww\.\S+/gi, ' ')
-        .replace(/["*|<>[\]{}]/g, ' ')
-        // The archive's search operators (intitle:, insource:, a leading
-        // minus, a fuzzy ~) are left to no model: only the words are sent.
+        .replace(/["*|<>[\]{}()~]/g, ' ')
+        // The archive's search operators (intitle:, insource:, prefix:File:,
+        // a leading minus) are left to no model: only the words are sent.
         // "Ford: Model T" keeps its word; "intitle:Ford" loses the operator.
-        .replace(/(^|\s)[a-z]+:(?=\S)/gi, '$1')
-        .replace(/(^|\s)[-~]+/g, '$1')
-        .replace(/~/g, ' ')
+        .replace(/(?:(?<=^|[^\p{L}\p{N}])[a-z]+:(?=\S))+/giu, '')
+        .replace(/(^|\s)-+/g, '$1')
         .replace(/\s+/g, ' ').trim()
         .slice(0, QUERY_MAX);
 }
@@ -105,14 +103,26 @@ export function libraryKeepsPhotos() {
  * of the words its subject, answer, search or what it shows hold, kept when
  * at least half of them are there. Best first.
  */
+/** Scripts written without spaces between words (Chinese, Japanese, Thai): a query word there is a phrase. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+
 export function keptPhotosMatching(query, limit = PHOTOS_PER_LOOKUP) {
-    const words = [...new Set(String(query).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2))].slice(0, 8);
+    const split = (s) => String(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const words = [...new Set(split(query).filter(w => w.length > 2 || UNSPACED.test(w)))].slice(0, 8);
     if (!words.length) return [];
-    const need = Math.max(1, Math.ceil(words.length / 2));
+    // Two words must both match ("red fox" is not any red thing); more, half.
+    const need = words.length <= 2 ? words.length : Math.ceil(words.length / 2);
     return db.prepare(KEPT_SQL).all()
         .map(r => {
-            const hay = `${r.subject} ${r.answer || ''} ${r.search || ''} ${r.shows || ''}`.toLowerCase();
-            return { r, score: words.filter(w => hay.includes(w)).length };
+            const text = `${r.subject} ${r.answer || ''} ${r.search || ''} ${r.shows || ''}`;
+            const tokens = split(text);
+            const lower = text.toLowerCase();
+            // A word matches a whole word, or one a short ending away either
+            // way ("tit" and "tits" find each other, never "title"; "colored"
+            // is never "red"); a script written without spaces matches inside.
+            const near = (a, b) => a.startsWith(b) && a.length - b.length <= (b.length >= 5 ? 2 : 1);
+            const has = (w) => (UNSPACED.test(w) ? lower.includes(w) : tokens.some(t => t === w || near(t, w) || near(w, t)));
+            return { r, score: words.filter(has).length };
         })
         .filter(x => x.score >= need)
         .sort((a, b) => b.score - a.score)
@@ -197,7 +207,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 const buf = keptBytes(e.hash);
                 if (!buf) continue;
                 const type = sniffMediaType(buf);
-                if (!type || !MIMES.has(type.mime)) continue;
+                if (!type || !PHOTO_TYPES.has(type.mime)) continue;
                 staged.push({ ...e, buf, mime: type.mime });
             }
             let archiveDown = false;
@@ -213,19 +223,20 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                     archiveDown = true;
                 }
                 // At most PHOTOS_PER_LOOKUP downloads, a failed one included (SECURITY.md).
-                let tries = 0;
+                let tries = 0, got = 0;
                 for (const c of candidates) {
                     if (staged.length >= PHOTOS_PER_LOOKUP || tries >= PHOTOS_PER_LOOKUP) break;
                     if (listed({ sourceUrl: c.source })) continue;
                     tries++;
-                    let got;
+                    let photo;
                     try {
-                        got = await downloadPhoto(c, { signal, stats });
+                        photo = await downloadPhoto(c, { signal, stats });
                     } catch (err) {
                         if (err?.name === 'AbortError' || signal?.aborted) throw err;
-                        if (err?.name === 'ArchiveBusy') break;
+                        if (err?.name === 'ArchiveBusy') { archiveDown = true; break; }
                         continue;
                     }
+                    got++;
                     staged.push({
                         kind: 'found',
                         title: fileName(c.title).slice(0, 160),
@@ -234,13 +245,19 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                         drawing: c.drawing,
                         width: c.width, height: c.height,
                         author: c.author, licence: c.licence.name, licenceUrl: c.licence.url, sourceUrl: c.source,
-                        buf: got.buf, mime: got.type.mime,
+                        buf: photo.buf, mime: photo.type.mime,
                     });
                 }
+                // Every download failing is the archive not answering, not "no such photo".
+                if (tries > 0 && !got) archiveDown = true;
             }
+            // Nothing at all, and the archive did not answer: the lookup failed
+            // (the row says so, the model is told it could not check), never
+            // "no photo exists".
+            if (archiveDown && !staged.length) throw new Error('Wikimedia Commons did not hand over its photos just now');
             const found = staged.filter(e => !list.some(x => same(e, x))).map(add);
             const head = web
-                ? (archiveDown ? 'Wikimedia Commons could not be reached, so only the photos the learner\'s courses keep are listed.\n' : '')
+                ? (archiveDown ? 'Wikimedia Commons did not answer in full just now, so these are the photos that could be listed.\n' : '')
                 : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
             if (!found.length) {
                 return {
@@ -323,15 +340,15 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const now = new Date().toISOString();
     const kept = [];
-    for (const p of placed) {
-        const buf = p.buf ?? keptBytes(p.hash);
-        if (!buf) continue;
-        const type = sniffMediaType(buf);
-        if (!type || !MIMES.has(type.mime)) continue;
-        const { hash } = vaultStorage.put(buf);
-        kept.push({ ...p, hash, mime: type.mime });
-    }
     try {
+        for (const p of placed) {
+            const buf = p.buf ?? keptBytes(p.hash);
+            if (!buf) continue;
+            const type = sniffMediaType(buf);
+            if (!type || !PHOTO_TYPES.has(type.mime)) continue;
+            const { hash } = vaultStorage.put(buf);
+            kept.push({ ...p, hash, mime: type.mime });
+        }
         db.transaction(() => {
             for (const p of kept) {
                 insert.run(p.uuid, conversationId, messageId, p.hash, p.mime, p.width || null, p.height || null,
@@ -347,6 +364,21 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
         uuid: p.uuid, width: p.width, height: p.height, title: p.title, alt: p.alt, author: p.author,
         licence: p.licence, licence_url: p.licenceUrl, source_url: p.sourceUrl,
     }));
+}
+
+/**
+ * Take out of a stored answer every photo marker but the kept ones' (`keep`,
+ * their ids): a photo that could not be kept leaves no blank line saying
+ * "the photo above". Returns the new text, or null when nothing changed.
+ */
+export function dropUnkeptMarkers(messageId, keep = []) {
+    const row = db.prepare('SELECT content FROM chat_messages WHERE id = ?').get(messageId);
+    if (!row?.content || !row.content.includes('[[photo:')) return null;
+    const ids = new Set(keep);
+    const text = tidy(row.content.replace(/^[ \t]*\[\[photo:([0-9a-f-]{36})\]\][ \t]*$/gm, (m, id) => (ids.has(id) ? m : ''))).trim();
+    if (text === row.content) return null;
+    db.prepare('UPDATE chat_messages SET content = ? WHERE id = ?').run(text, messageId);
+    return text;
 }
 
 /** A kept chat photo as the screen draws it: the app's own address and the credit. */
@@ -392,7 +424,9 @@ export function photosAsWords(content, titles) {
     if (!text.includes('[[photo:')) return text;
     return tidy(text.replace(/^[ \t]*\[\[photo:([0-9a-f-]{36})\]\][ \t]*$/gm, (_, id) => {
         const t = titles?.get(id);
-        return t ? `(A photo was shown here: ${t}.)` : '';
+        // The name is an archive file's or a course's, written by someone
+        // else: quoted and labelled, never read as the assistant's own words.
+        return t ? `(A photo was shown here; its file is named “${String(t).replace(/[“”"]/g, '\'').slice(0, 160)}”.)` : '';
     }));
 }
 
