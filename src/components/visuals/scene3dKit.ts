@@ -1313,7 +1313,16 @@ export const SCENE3D_KIT_JS = String.raw`
             // where it began at every whole second, so the even moments alone
             // would read it as still and frame it only where it starts.
             var between = loopLen ? [loopLen * 0.07, loopLen * 0.53] : frames.length ? [0.35, 2.2] : [];
-            var box = bounds(times.concat(between));
+            // The frame is fitted round a finer sweep still: a swing's peak
+            // falls between any few moments (sin peaks at a quarter second),
+            // and a part framed only where it was sampled runs off the stage
+            // there. A moment every 1/12 s leaves a once-a-second swing at
+            // most 3.4% short of its peak (cos 15 degrees), which the fit's 4% spare
+            // covers; at most 96 moments, over the loop or the 8 s read.
+            var sweep = [], span = loopLen || (frames.length ? 8 : 0), k;
+            var count = Math.min(96, Math.ceil(span * 12));
+            for (k = 0; k < count; k++) sweep.push(span * k / count);
+            var box = bounds(times.concat(between, sweep));
             if (box) {
                 var sph = box.getBoundingSphere(new T.Sphere());
                 fit.center.copy(sph.center);

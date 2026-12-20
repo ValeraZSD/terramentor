@@ -382,6 +382,8 @@ try {
         ['one viewpoint', WATER.replace(/views\(.*\);/, `views({'Front': [0, 0, 1]});`), /one viewpoint/],
         ['a position added to each frame', ORBIT.replace('earth.position.set(3 * Math.cos(a), 0, -3 * Math.sin(a));', 'earth.position.x += 0.01;'), /\+= or -=/],
         ['a position added to each frame after a comment', ORBIT.replace('earth.position.set(3 * Math.cos(a), 0, -3 * Math.sin(a));', "// the Earth's step\nearth.position.x += 0.01;"), /\+= or -=/],
+        // Every onFrame callback runs each frame, not only the first.
+        ['a position added to each frame in a second onFrame', ORBIT + '\nonFrame((t) => { sun.rotation.y += 0.01; });', /\+= or -=/],
         ['a camera of its own', WATER + '\nconst cam = new THREE.PerspectiveCamera(50, 1, 0.1, 100);', /own renderer, camera/],
         ['a loop of its own', WATER + '\nrequestAnimationFrame(() => {});', /own renderer, camera, controls or animation loop/],
     ];
@@ -422,11 +424,19 @@ try {
     // A part built in a function handed to a call other than onFrame may never be built.
     const pushed = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "builders.push(() => { label(H2, 'Hydrogen'); });"));
     check(`a part handed to push() rather than onFrame is a helper (${pushed.repeats})`, pushed.repeats >= 1 && !server.keepsParts(census, pushed));
-    // A brief with thousands of blank lines is told from code at once (the line prefix stays on its line).
-    const blanks = 'Use sphere( and label(' + '\n'.repeat(16000) + 'Views: side.';
-    const t0 = performance.now();
-    const blankVerdicts = [server.isSceneCode(blanks), client.isSceneCode(blanks)];
-    check(`a brief padded with blank lines is classified fast (${(performance.now() - t0).toFixed(1)} ms)`, performance.now() - t0 < 50 && blankVerdicts.every(v => v === false));
+    // ...nor one handed to a member's onFrame (`builders.onFrame(`), which need not run it.
+    const member = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "builders.onFrame(() => { label(H2, 'Hydrogen'); });"));
+    check(`a part handed to a member's onFrame is a helper (${member.repeats})`, member.repeats >= 1 && !server.keepsParts(census, member));
+    // A call written inside a string builds nothing: a caption cannot stand in for a dropped shape.
+    const worded = server.sceneCensus(WATER.replace(/const H2 = [^;]*;/, "const H2 = null; caption('box (the lid) and sphere (the ball)');"));
+    check(`shapes named in a caption are not counted (${worded.shapes} of ${census.shapes})`, worded.shapes === census.shapes - 1 && !server.keepsParts(census, worded));
+    // A brief with blank lines is told from code at once (the line prefix stays
+    // on its line). No clock: the suite's time limit is the bound. A prefix of
+    // `^\s*` runs on over every blank line after each line start, so it takes
+    // time in the square of the lines: 16,000 took 0.3 s, so 2,000,000
+    // would take over an hour, far past run-gates.mjs's 900 s. This one takes about 10 ms.
+    const blanks = 'Use sphere( and label(' + '\n'.repeat(2_000_000) + 'Views: side.';
+    check('a brief padded with 2,000,000 blank lines is a brief', [server.isSceneCode(blanks), client.isSceneCode(blanks)].every(v => v === false));
     // A redraw that moves a labelled part into a helper it never calls keeps its call-site counts.
     const hidden = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "function addSecond() { label(H2, 'Hydrogen'); }"));
     check(`a redraw with a helper or loop of its own is not kept (${JSON.stringify(hidden)})`, hidden.repeats === 1 && !server.keepsParts(census, hidden));
@@ -1113,6 +1123,14 @@ async function inBrowser(browserPath, threeCode) {
         const swinging = await inkOf(`title('Bob'); const s = sphere({r: 0.5}); label(s, 'Bob'); loop(5); onFrame((t) => { s.position.x = 2 * Math.sin(2 * Math.PI * t); });`);
         check(`a part swinging once a second is framed round its swing (${pct(swinging ?? 0)} of the stage, ${pct(standing ?? 0)} standing)`,
             standing !== null && swinging !== null && swinging < standing * 0.6);
+        // ...round its peaks too, which fall between the sampled moments (a
+        // quarter second in): framed only where it was sampled (x = ±1.62 of
+        // 2) it is drawn as large as in a stage 15% narrower than its swing,
+        // and runs off the stage at its peak. Held at its start it should be
+        // the size of one of two balls standing at the swing's two ends.
+        const ends = await inkOf(`title('Bob'); const a = sphere({r: 0.5, at: [2, 0, 0]}); const b = sphere({r: 0.5, at: [-2, 0, 0]}); label(a, 'Bob'); label(b, 'Bob');`);
+        check(`a swing is framed round its peaks (${pct(swinging ?? 0)} of the stage, ${pct((ends ?? 0) / 2)} for one ball at its ends)`,
+            ends !== null && swinging !== null && swinging < ends / 2 * 1.2);
 
         // ---- the settings gallery's thumbnail ----
         section('a thumbnail in the settings gallery, 144px tall');

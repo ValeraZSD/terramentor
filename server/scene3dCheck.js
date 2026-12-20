@@ -77,10 +77,20 @@ function withoutComments(text) {
     return out;
 }
 
-/** The text between the brackets of the first `name(` call, or null. Brackets inside strings do not count. */
-function callArgs(code, name) {
-    const at = callOf(name).exec(code);
-    if (!at) return null;
+/** The text with what is inside its strings blanked, quotes kept: a caption's "box (the lid)" is words, not a shape. */
+function withoutStrings(text) {
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+        if (!QUOTE.has(text[i])) { out += text[i]; continue; }
+        const j = stringEnd(text, i);
+        out += text[i] + ' '.repeat(Math.max(0, Math.min(j, text.length) - i - 1)) + (j < text.length ? text[j] : '');
+        i = j;
+    }
+    return out;
+}
+
+/** The text between the brackets of the call whose `name(` match is `at`, or null. Brackets inside strings do not count. */
+function argsOf(code, at) {
     let depth = 0;
     for (let i = at.index + at[0].length - 1; i < code.length; i++) {
         const c = code[i];
@@ -92,6 +102,17 @@ function callArgs(code, name) {
         }
     }
     return null;
+}
+
+/** The text between the brackets of the first `name(` call, or null. */
+function callArgs(code, name) {
+    const at = callOf(name).exec(code);
+    return at ? argsOf(code, at) : null;
+}
+
+/** The text between the brackets of every `name(` call, one after another. */
+function everyCallArgs(code, name) {
+    return [...code.matchAll(new RegExp(callOf(name).source, 'g'))].map(at => argsOf(code, at) ?? '').join('\n');
 }
 
 /**
@@ -154,8 +175,9 @@ function wordEndingAt(text, j) { let k = j; while (k >= 0 && WORD_CHAR.test(text
  * call: `function name(…) {`, a method (`name(…) {`, `'name'(…) {`,
  * `[key](…) {`), an arrow or function stored under a name (`const f = (…) =>`,
  * `parts.f = x =>`, `f: function (…) {`). Any of them may build its parts many
- * times or never. Only onFrame's own callback (`onFrame((t) => {`) is not
- * counted; one handed to any other call counts, as it may never run. Brackets are matched
+ * times or never. Only the toolkit onFrame's own callback (`onFrame((t) => {`)
+ * is not counted; one handed to any other call, a member's `x.onFrame(` too,
+ * counts, as it may never run. Brackets are matched
  * as JavaScript matches them, past strings, so a head with calls inside it
  * (`(x = Number(0)) {`) is read whole; brackets that do not pair up (a regular
  * expression with one in it) count as one helper, as the parts cannot be counted.
@@ -183,7 +205,13 @@ function helperCount(text) {
             const j = backOverSpace(text, i);
             const callee = j >= 0 && (text[j] === ')' || text[j] === ']'
                 || (WORD_CHAR.test(text[j]) && !NOT_CALLEES.has(wordEndingAt(text, j)[0])));
-            open.push({ at: i, ch: c, callee: callee && WORD_CHAR.test(text[j]) ? wordEndingAt(text, j)[0] : callee ? '?' : null });
+            // A member's call (`builders.onFrame(`) is named with its dot: only the toolkit's own onFrame runs its callback.
+            let name = callee ? '?' : null;
+            if (callee && WORD_CHAR.test(text[j])) {
+                const [word, start] = wordEndingAt(text, j);
+                name = text[backOverSpace(text, start)] === '.' ? '.' + word : word;
+            }
+            open.push({ at: i, ch: c, callee: name });
             continue;
         }
         if (c === '[' || c === '{') { open.push({ at: i, ch: c, callee: null }); continue; }
@@ -220,9 +248,11 @@ function helperCount(text) {
  */
 export function sceneCensus(code) {
     const text = withoutComments(String(code || ''));
+    // Calls written inside a string (a caption's "box (the lid)") build nothing.
+    const bare = withoutStrings(text);
     return {
-        shapes: (text.match(SHAPE_CALL) ?? []).length,
-        labels: (text.match(/\blabel\s*\(/g) ?? []).length,
+        shapes: (bare.match(SHAPE_CALL) ?? []).length,
+        labels: (bare.match(/\blabel\s*\(/g) ?? []).length,
         repeats: (text.match(LOOPS) ?? []).length + helperCount(text),
     };
 }
@@ -249,7 +279,8 @@ export function sceneProblems(code) {
     const views = viewCount(text);
     if (views !== null && views < 2) out.push(`The scene offers ${views === 0 ? 'no views() at all' : 'one viewpoint'}. Give views() two to four named viewpoints that each show something the others do not (from above, from the side, along an axis).`);
     // Only inside onFrame: building a part with `.position.x += 0.5` once is fine.
-    const perFrame = callArgs(text, 'onFrame') ?? '';
+    // Every onFrame callback runs each frame, so each one is read.
+    const perFrame = everyCallArgs(text, 'onFrame');
     if (/\.(position|rotation|scale)\.[xyz]\s*[+-]=|\.(position|rotation)\.[xyz]\s*\+\+/.test(perFrame)) {
         out.push('Inside onFrame a position or angle is added to each frame (+= or -=). Set it from t alone (x = 2 * Math.cos(t)), so the scene is in the same place at the same moment however it is sampled.');
     }
