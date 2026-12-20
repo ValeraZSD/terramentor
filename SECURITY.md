@@ -1317,7 +1317,11 @@ desktop app, or on an older Windows, the page shares a window through the browse
 - **Passwords.** While the control with the focus in that program is a password field, and for
   1.5 seconds after, it sends no picture; the strip and the page say so. It looks again just
   before each picture goes. For a Store app the program is the app's own process, not the frame
-  Windows draws round it.
+  Windows draws round it. It relies on the program saying the field holds a password: a
+  Windows password box always does; a field only UI Automation calls one (browsers, many newer
+  programs) is asked about while the program is in front, and a hold it set stays while the
+  program is behind another window. Behind another window such a field cannot be asked about,
+  so a watch that starts there sees it as a password field only once the program is in front.
 - **What it draws.** Two windows of its own: the marks, laid over the program, which clicks go
   through, and a strip beside it with the status, the teacher's words and Pause, Mute and End.
   Neither takes the focus, and both are left out of every screen capture (Windows'
