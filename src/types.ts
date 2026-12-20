@@ -1123,6 +1123,8 @@ export interface TopicPhotos {
     photos: TopicPhoto[];
     /** The course's run is still deciding which topics are learned by sight. */
     planning?: boolean;
+    /** The course's run is marking photos, some of this topic's among them. */
+    marking?: boolean;
 }
 
 /** `GET /api/projects/:id/photo-practice`: offered when the photos show two or more kinds. */
