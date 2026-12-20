@@ -36,7 +36,7 @@ export const MAX_PULL_BYTES = 2 * 1_048_576;
 export const CLOCK_WARN_MS = 5 * 60_000;
 
 /** Refusals that are about the request, not the row: the line stays and goes again later. */
-export const HELD_REASONS = Object.freeze(['update_needed', 'over_plan']);
+export const HELD_REASONS = Object.freeze(['update_needed', 'over_plan', 'library_full']);
 
 /** The groups a line of `table` may name. */
 export function groupsOf(table) {

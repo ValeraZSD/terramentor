@@ -63,7 +63,7 @@ export const FILE_HOLDERS = Object.freeze([
 ].filter(h => WIRE_TABLES.includes(h.table)));
 
 /** Refusals that are about the master's room, not the file: asked again next round. */
-export const HELD_FILE_REASONS = Object.freeze(['over_plan']);
+export const HELD_FILE_REASONS = Object.freeze(['over_plan', 'library_full']);
 /** Refusals that keep a file on this computer until a recheck: the bytes will not change. */
 const LOCAL_REASONS = ['too_large', 'wrong_type', 'damaged'];
 

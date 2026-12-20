@@ -66,6 +66,21 @@ const COUNTED_SQL = `
     PRIMARY KEY (device, row_key)
   ) WITHOUT ROWID;
 `;
+// The answer to each push a device named with a request id, for a day: the same
+// request sent again (its answer was lost on the way) gets the same answer and
+// is not judged again, so a row edited here between the two arrivals keeps
+// that edit.
+const REQUESTS_SQL = `
+  CREATE TABLE IF NOT EXISTS sync_requests (
+    device TEXT NOT NULL,
+    request TEXT NOT NULL,
+    at TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    PRIMARY KEY (device, request)
+  ) WITHOUT ROWID;
+`;
+/** How long a push's answer is kept for its request id. */
+export const REQUEST_KEPT_MS = 24 * 3_600_000;
 const MASTER_SQL = `
   CREATE TABLE IF NOT EXISTS sync_log (
     seq INTEGER PRIMARY KEY,
@@ -86,7 +101,7 @@ const MASTER_SQL = `
     PRIMARY KEY (tbl, row_key)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS sync_heads_seq_idx ON sync_heads(seq);
-` + COUNTED_SQL;
+` + COUNTED_SQL + REQUESTS_SQL;
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
 const tableOrder = (t) => WIRE_TABLES.indexOf(t);
@@ -285,10 +300,16 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
     if (req.lines.length > 1 && req.lines.reduce((n, l) => n + (JSON.stringify(l) ?? '').length, 0) > MAX_PUSH_BYTES) {
         return { refused: 'bad_value', detail: `a push of several lines carries at most ${MAX_PUSH_BYTES} bytes` };
     }
-    // A master made before the table: made here.
-    db.exec(COUNTED_SQL);
+    if (req.request != null && !isUuid(req.request)) return { refused: 'bad_value', detail: 'a request id is a lowercase uuid' };
+    // A master made before the tables: made here.
+    db.exec(COUNTED_SQL + REQUESTS_SQL);
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
+        if (req.request != null) {
+            const seen = ctx.prep('SELECT answer FROM sync_requests WHERE device = ? AND request = ?').pluck().get(req.device, req.request);
+            if (seen != null) return JSON.parse(seen);
+            ctx.prep('DELETE FROM sync_requests WHERE at < ?').run(isoOf(now - REQUEST_KEPT_MS));
+        }
         numberOwnChanges(ctx, now);
         const answers = new Array(req.lines.length);
         let pending = req.lines.map((_, i) => i);
@@ -306,8 +327,47 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
             pending = again;
         }
         fault?.('judged');
-        return { answers, head: headPair(ctx) };
+        const answer = { answers, head: headPair(ctx) };
+        if (req.request != null) {
+            ctx.prep('INSERT INTO sync_requests (device, request, at, answer) VALUES (?, ?, ?, ?)')
+                .run(req.device, req.request, isoOf(now), JSON.stringify(answer));
+        }
+        return answer;
     })();
+}
+
+/**
+ * Number the site's own edits made since the last request, if any wait: a
+ * master that runs for hours between requests keeps its numbers (and the
+ * news file, syncNews.js) current. Returns how many it numbered.
+ */
+export function numberPending(db, { now = Date.now() } = {}) {
+    if (!isMaster(db)) return 0;
+    const waiting = db.prepare(`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).pluck().get();
+    if (!waiting) return 0;
+    db.transaction(() => numberOwnChanges(wireContext(db, { now }), now))();
+    return waiting;
+}
+
+/**
+ * Start again as a new master with nothing in it: "keep this computer's
+ * library" at a first connection where both sides held one. The library is
+ * emptied by the caller first (syncLibrary.js `emptyLibrary`, after its
+ * backup); here the log, the heads and the device's numbers go, and the
+ * master takes a new name, so every computer still connected sees another
+ * master in its next hello and is asked again which library to keep.
+ * Returns the new master id.
+ */
+export function restartMaster(db, { now = Date.now() } = {}) {
+    if (!isMaster(db)) throw new Error('this library is not a sync master');
+    db.transaction(() => {
+        for (const t of ['sync_log', 'sync_heads', 'sync_counted', 'sync_requests']) db.exec(`DROP TABLE IF EXISTS ${t}`);
+        db.prepare(`DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
+        db.prepare('DELETE FROM sync_rows').run();
+        db.prepare("DELETE FROM sync_meta WHERE name = 'role'").run();
+        db.prepare("UPDATE sync_meta SET value = ? WHERE name = 'device'").run(randomUUID());
+    })();
+    return enableMaster(db, { now });
 }
 
 // ---- one line ------------------------------------------------------------------------

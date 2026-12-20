@@ -487,7 +487,7 @@ function applyInbox(ctx, now, fault) {
  * @param {import('better-sqlite3').Database} db
  * @param {{ hello: Function, push: Function, pull: Function }} master
  */
-export async function syncRound(db, master, { now = Date.now(), fault = null, pageRows = null } = {}) {
+export async function syncRound(db, master, { now = Date.now(), fault = null, pageRows = null, askOnNewMaster = false } = {}) {
     if (!syncIsOn(db)) throw new Error('sync is off for this library');
     ensureRoundTables(db);
     const device = deviceId(db);
@@ -495,6 +495,13 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
     const hello = await master.hello({ ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], clock: now, known: knownPair(db) });
     if (!hello || hello.refused) return { paused: hello ?? { refused: 'no answer' } };
     const previous = metaOf(db, 'master');
+    // Another master at the same address: the account's library was replaced
+    // from another computer (syncMaster.js `restartMaster`). The desktop's
+    // driver asks the person again which library to keep (syncLibrary.js)
+    // instead of sending this one's whole library into it.
+    if (askOnNewMaster && previous && previous !== hello.master) {
+        return { paused: { refused: 'master_changed', master: hello.master } };
+    }
     if (hello.restored || (previous && previous !== hello.master)) startOver(db, now);
     setMeta(db, 'master', hello.master);
     setKnown(db, hello.head);
