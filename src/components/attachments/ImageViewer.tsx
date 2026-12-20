@@ -11,11 +11,15 @@ import { useTapGuard } from '../../hooks/useTapGuard';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { motionReduced } from '../../utils/accessibility';
 import { inlineArrow, isRtl } from '../../utils/direction';
-import { IconButton, IconLink } from '../ui/Button';
+import { Button, IconButton, IconLink } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
 import type { PhotoMark } from '../../utils/photoMarks';
 import MarkedImage, { type ImageBox } from './MarkedImage';
 import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } from './albumSwipe';
+
+/** The marks switch while they show: the marks' own yellow (PhotoMarks' core). The
+ *  `!` holds it over the outline's own colours, as `ComeBackToggle` does its amber. */
+const MARKS_ON = '!border-yellow-400 !bg-yellow-400/15 !text-yellow-200';
 
 /**
  * The pictures of one message, as large as the screen allows (never past their
@@ -348,14 +352,19 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                                 {current.name}
                             </h2>
                         </div>
+                        {/* A switch with its word: a bare tag icon told
+                            nobody what it did. Pressed, it takes the marks'
+                            own yellow, so it reads as the thing it shows. */}
                         {!!current.marks?.length && (
-                            <IconButton
-                                variant={marksShown ? 'subtle' : 'quiet'}
+                            <Button
                                 aria-pressed={marksShown}
-                                label={t("Show marks on the photo")}
-                                icon={<Tag className="w-5 h-5" aria-hidden="true" />}
+                                title={t("Show marks on the photo")}
+                                className={marksShown ? MARKS_ON : undefined}
+                                icon={<Tag className="w-4 h-4" aria-hidden="true" />}
                                 onClick={() => setMarksShown(v => !v)}
-                            />
+                            >
+                                {t("Marks")}
+                            </Button>
                         )}
                         {current.download && (
                             <IconLink
