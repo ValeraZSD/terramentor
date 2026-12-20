@@ -16,10 +16,15 @@ function at(ms: number): string {
 function readable(e: unknown): e is LiveRecordEntry {
     if (!e || typeof e !== 'object') return false;
     const x = e as Record<string, unknown>;
+    if (typeof x.t !== 'number' || !Number.isFinite(x.t)) return false;
+    const words = (v: unknown) => v === undefined || v === null || typeof v === 'string';
     switch (x.kind) {
         case 'you': case 'teacher': case 'note': return typeof x.text === 'string';
         case 'picture': return Number.isInteger(x.n);
-        case 'mark': return !!x.mark && typeof x.mark === 'object';
+        case 'mark': {
+            const m = x.mark as Record<string, unknown> | null;
+            return !!m && typeof m === 'object' && words(m.why) && words(m.text) && typeof m.kind === 'string';
+        }
         case 'clear': case 'look': case 'state': return true;
         default: return false;
     }
