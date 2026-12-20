@@ -388,7 +388,7 @@ const DECLARATION = {
  * edits, "this is wrong" reports and their undo snapshots).
  */
 export const LATER_TABLES = Object.freeze({
-    chat_conversations: 'chats', chat_messages: 'chats', chat_attachments: 'chats',
+    chat_conversations: 'chats', chat_messages: 'chats', chat_attachments: 'chats', chat_photos: 'chats',
     assistant_edits: 'assistant edits', item_reports: 'reports',
 });
 

@@ -29,6 +29,7 @@ import {
     getAttachment, historyAttachmentNote, hotPictureMessages, openAttachmentTool, pictureFor, rememberPicturesRefused,
     releaseAttachments, rowsByMessage, turnAttachmentsBlock, warmChatVision,
 } from './chatAttachments.js';
+import { createPhotoTurn, keepChatPhotos, photosAsWords, photosGuide, placeChatPhotos } from './chatPhotos.js';
 
 /** A request an endpoint refused BECAUSE it carried a picture. */
 function isPictureRefusal(err) {
@@ -366,11 +367,16 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const askedAgain = (message.trim() !== '' && pending.length === 0
         && lastRow?.role === 'user' && lastRow.content === message) ? lastRow.id : null;
     const keptFiles = askedAgain ? rowsByMessage([askedAgain]).get(askedAgain) || [] : [];
+    // A photo an earlier answer showed (server/chatPhotos.js) reads as words
+    // naming it: the model knows what it showed and never sees an id to copy.
+    const photoTitles = new Map(db.prepare('SELECT uuid, title FROM chat_photos WHERE conversation_id = ?')
+        .all(conversationId).map(r => [r.uuid, r.title]));
     const historyRows = db.prepare(`
         SELECT id, role, content, created_at FROM chat_messages
         WHERE conversation_id = ? AND id IS NOT ?
         ORDER BY created_at DESC, id DESC LIMIT 10
-    `).all(conversationId, askedAgain).reverse();
+    `).all(conversationId, askedAgain).reverse()
+        .map(r => (r.role === 'assistant' ? { ...r, content: photosAsWords(r.content, photoTitles) } : r));
     const filesOf = rowsByMessage(historyRows.map(r => r.id));
     const ownPictures = [...pending, ...keptFiles].filter(r => pictureFor(r) !== null).length;
     const hot = sees ? hotPictureMessages(historyRows.map(r => r.id), filesOf, PICTURES_PER_REQUEST - ownPictures) : new Set();
@@ -392,6 +398,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const searchText = message.trim() || pending.map(r => r.name).join(' ');
     let ragContext = '';
     let ragImages = [];
+    // Photos this answer may show (server/chatPhotos.js): the open topic's
+    // kept ones, and what find_photos finds. The model is shown what a lookup
+    // found while it may be sent pictures at all this turn.
+    const photoTurn = createPhotoTurn({ nodeId: page.nodeId ?? null, signal, canSee: async () => sees && await chatModelSees() });
     ({ text: ragContext, sources: ragSources, calls: toolCalls = [], tools: ragTools, items: ragItems, context: ragLooked, images: ragImages = [] } = await buildSourceContext(
         page.nodeId ?? null, page.projectId ?? null, searchText, {
             pageContext: page.text || '', history, emit, signal, native: tryNativeTools,
@@ -399,6 +409,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             extraTools: [
                 findInChatsTool({ conversationId, zone }),
                 ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
+                ...(photoTurn.tool ? [photoTurn.tool] : []),
             ],
         }));
     // The snapshot names the projects it leaves out, and the tool that reads
@@ -424,6 +435,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // paper, say). Known from a verdict already reached: the turn never waits
     // on a probe for it (warmChatVision asks after the reply).
     if (chatModelKnownToSee()) system = `${system}\n\n${ATTACH_HINT}`;
+    // What photos are for and how one is placed, and the open topic's own; the
+    // lookup is named only when this turn's tools hold it.
+    const photoGuide = photosGuide({ kept: photoTurn.kept, tool: ragTools.some(t => t.name === 'find_photos'), web: photoTurn.web });
+    if (photoGuide) system = `${system}\n\n${photoGuide}`;
     // The volatile tail — the clock and what is running right now — goes after
     // everything a provider can cache, and is rebuilt for every turn. The turn
     // being answered is itself a running task, so it is left out of the list.
@@ -482,6 +497,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // Handed back on the terminal frame with the stored content: a client that
     // swaps in the resolved answer needs positions measured in it too.
     let finalActions = null;
+    // The photos the stored answer placed, as the screen draws them.
+    let finalPhotos = [];
     const saveAssistant = () => {
         if (!fullResponse.trim() && !thinkingText.trim()) {
             // A question asked again is left as it was found, its files with
@@ -492,10 +509,17 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             db.prepare('DELETE FROM chat_messages WHERE id = ?').run(userMessageId);
             return null;
         }
-        finalContent = stripSendStamp(resolveCitations(fullResponse, ragSources).text);
+        // Photos first: each `[[photo:N]]` becomes its photo's id on a line of
+        // its own (server/chatPhotos.js), and the lookup rows' places move with
+        // the text before the citations are resolved out of it.
+        const photos = placeChatPhotos(fullResponse, photoTurn.list);
+        finalContent = stripSendStamp(resolveCitations(photos.text, ragSources).text);
         const keptReasoning = thinkingText ? thinkingText.slice(0, REASONING_SAVE_CAP) : null;
+        const callsInPlaced = photos.placed.length || photos.text !== fullResponse
+            ? toolCalls.map(c => (c?.at && Number.isFinite(c.at.content) ? { ...c, at: { ...c.at, content: photos.mapOffset(c.at.content) } } : c))
+            : toolCalls;
         finalActions = toolCalls.length
-            ? storedActions(toolCalls, { raw: fullResponse, stored: finalContent, reasoning: keptReasoning || '' })
+            ? storedActions(callsInPlaced, { raw: photos.text, stored: finalContent, reasoning: keptReasoning || '' })
             : null;
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
@@ -506,8 +530,15 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 finalActions ? JSON.stringify(finalActions) : null,
                 aiProvenance({ job: 'conversation' }),
                 before ? JSON.stringify(before) : null);
+        const messageId = Number(info.lastInsertRowid);
+        // A photo that cannot be kept is left out; the answer is stored anyway.
+        try {
+            finalPhotos = keepChatPhotos(photos.placed, { conversationId, messageId });
+        } catch (e) {
+            console.error('[chat photos] could not keep the answer\'s photos:', e.message);
+        }
         touch();
-        return Number(info.lastInsertRowid);
+        return messageId;
     };
 
     // One pass over a model stream, through the lookup-tail guard: a reply
@@ -714,7 +745,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             // Explicit Stop/cancel: keep the partial answer + reasoning in the
             // conversation so it can be continued (server-side context intact).
             const assistantMessageId = saveAssistant();
-            return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions };
+            return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, photos: finalPhotos };
         }
         // Same on an outright failure: whatever arrived before it broke is kept,
         // and a turn that arrived at nothing takes its question with it.
@@ -723,14 +754,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     }
     if (signal.aborted) {
         const assistantMessageId = saveAssistant();
-        return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions };
+        return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, photos: finalPhotos };
     }
     const assistantMessageId = saveAssistant();
     // After the reply, never before it: whether the model sees, for the next turn's photo hint.
     warmChatVision();
     // `actions` beside `content`: both are the STORED turn, measured in the
     // same text (see finalActions).
-    return { assistantMessageId, content: finalContent || null, actions: finalActions };
+    return { assistantMessageId, content: finalContent || null, actions: finalActions, photos: finalPhotos };
 }
 
 export { buildSourceContext, collectRunningWork, runChatTurn, runLateLookups, withActions };

@@ -132,7 +132,7 @@ different cases, covered with the other limits under "What is NOT protected".
   - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
-    "Photos for topics learned by sight".
+    "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
@@ -1214,6 +1214,33 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   These calls go to your configured endpoints, like the rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
 
+## Photos in the assistant's answers
+
+The assistant can show a real photo in an answer when the look of something is the point
+(`server/chatPhotos.js`), with its credit under it.
+
+- **Under the web search switch.** Its lookup, `find_photos`, first searches the photos your
+  courses already keep, which opens no connection. Only while "Let answers use the web" is on
+  does it also search Wikimedia Commons. With the switch off, no connection is made for photos
+  in a chat; a topic that keeps photos can still have them shown, from the library.
+- **Where it connects, and how.** The same hosts, licence filter, request pacing and size limits
+  as "Photos for topics learned by sight": the same code (`searchCommons` and `downloadPhoto` in
+  `server/topicPhotos.js`), through `server/netSafety.js`. At most 2 lookups an answer, each one
+  search and at most 4 photo downloads.
+- **What it sends.** The few search words the chat model wrote for that lookup (it is told to
+  name the thing, not to pass on your question), with any address taken out first; the same
+  User-Agent; and your IP, as a browser would.
+- **What is kept.** Only the photos the answer shows: each is copied into the library's file
+  store with its author, licence and source page (`chat_photos`) and served by the app itself
+  (`/api/ai/photos/<id>`, under the same sandbox as a chat attachment), so the answer shows it
+  offline and after the course it came from is gone. Photos found and not shown are dropped
+  with the turn. Deleting the conversation deletes its photos and, unless something else holds
+  the same file, the file. The app never fetches or shows an address a model wrote: a photo is
+  placed by its number in the lookup's list.
+- **Models.** A chat model that sees images is sent the photos a lookup found, the way a chat
+  attachment is, to choose among them; a model that does not is told their names and
+  descriptions only. Both go to your configured endpoint, like the rest of the conversation.
+
 ## The screen teacher
 
 A Labs feature: a teacher that watches one window or tab you share, listens to you, talks back
@@ -1429,6 +1456,8 @@ about ten minutes:
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
+   hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks
    something up reaches the same search hosts, and the page or two it opens from their results,
    for that answer only; every query it sent is listed in the answer. Pressing **Save link** on

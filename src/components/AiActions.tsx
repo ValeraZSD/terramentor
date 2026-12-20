@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX, Images } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -35,6 +35,7 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     read_document: FileText,
     read_topic: BookOpen,
     find_in_chats: MessagesSquare,
+    find_photos: Images,
     // Not `History`: that clock is the drawer header's chat-list button.
     past_mistakes: ListX,
     calculate_exact: Calculator,
@@ -70,6 +71,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 const verb = a.tool === 'search_web' ? tr("Searched the web")
                     : a.tool === 'find_in_library' ? tr("Looked through your library")
                     : a.tool === 'find_in_chats' ? tr("Looked through your old chats")
+                    : a.tool === 'find_photos' ? tr("Looked for photos of")
                         // A label, not a verb: "Read the state of" before a
                         // quoted name has an English word order.
                         : a.tool === 'project_state' ? tr("Project state")
@@ -96,6 +98,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         : oneThing ? partText
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
                                 : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
+                                : a.tool === 'find_photos' ? tr("{{photos}} photos", { count: a.count, photos: num(a.count) })
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
                 // The mark sits INSIDE the text, after its last word: a mark
                 // beside a wrapped text box lands at the panel's far edge,
@@ -159,6 +162,8 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("looked through your library {{count}} times", { count });
             case 'find_in_chats':
                 return tr("looked through your old chats {{count}} times", { count });
+            case 'find_photos':
+                return tr("looked for photos {{count}} times", { count });
             case 'past_mistakes':
                 return tr("looked through your past answers {{count}} times", { count });
             case 'calculate_exact':

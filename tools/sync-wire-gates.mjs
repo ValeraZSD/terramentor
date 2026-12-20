@@ -552,7 +552,7 @@ const fresh = boot(join(scratch, 'fresh.db'), join(scratch, 'vault-fresh'));
 console.log('--- the declaration: every column of a carried table, and nothing else ---');
 check('the carried tables and the later ones are the travelling tables',
     [...W.WIRE_TABLES, ...Object.keys(W.LATER_TABLES)].sort(), [...TRAVELLING_TABLES].sort());
-check('...36 travel, 31 in this protocol', [TRAVELLING_TABLES.length, W.WIRE_TABLES.length], [36, 31]);
+check('...37 travel, 31 in this protocol', [TRAVELLING_TABLES.length, W.WIRE_TABLES.length], [37, 31]);
 check('no model set-up table is carried', W.WIRE_TABLES.filter(t => SYNC_TABLES[t].class === 'config'), []);
 check('every column of every carried table is declared (its id and its name aside)',
     W.WIRE_TABLES.flatMap(t => columnsOf(fresh, t).map(c => c.name)

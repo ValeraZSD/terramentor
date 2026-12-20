@@ -2234,6 +2234,35 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_chat_attachments_hash ON chat_attachments(file_hash);
 `);
 
+// Photos the assistant placed in an answer (server/chatPhotos.js): the bytes in
+// the blob store, the credit here, so the answer keeps its photo when the course
+// that held it goes. `uuid` is the photo's id in the answer's text and its
+// address (`GET /api/ai/photos/:uuid`). No FK on the message, like
+// chat_attachments: the conversation's own delete takes them. `created_at` is
+// ISO, by JS.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS chat_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT,
+    conversation_id INTEGER,
+    message_id INTEGER,
+    file_hash TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    title TEXT NOT NULL DEFAULT '',
+    alt TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    licence TEXT,
+    licence_url TEXT,
+    source_url TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_message ON chat_photos(message_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_conversation ON chat_photos(conversation_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_hash ON chat_photos(file_hash);
+`);
+
 // "This is wrong" (server/itemReports.js): a learner's report on an item that
 // tests them. `item_key` is the item's ref (`q:<uuid>`, `fi:<id>`, `card:<id>`,
 // `probe:<id>:<i>`, `drill:<node>:<drill>:<item>`); `item` is the item as it

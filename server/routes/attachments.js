@@ -1,5 +1,6 @@
 // /api/ai/attachments: files attached to the assistant chat
 // (server/chatAttachments.js) — upload, status, remove, and the original.
+// /api/ai/photos: the photos the assistant placed in its answers.
 import fs from 'node:fs';
 import multer from 'multer';
 import vaultStorage from '../vaultStorage.js';
@@ -9,6 +10,7 @@ import {
     ATTACH_BODY_CAP, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, attachmentSummary, chatModelSees, discardAttachment, getAttachment,
     stageAttachment,
 } from '../chatAttachments.js';
+import { chatPhotoRow } from '../chatPhotos.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
@@ -95,6 +97,26 @@ app.get('/api/ai/attachments/:id/file', (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, max-age=86400');
+    fs.createReadStream(filePath).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
+});
+
+// A photo the assistant placed in an answer (server/chatPhotos.js), by its id.
+// Always a JPEG, PNG or WebP (typed by its bytes when kept), under the same
+// sandbox as an attachment. The bytes under an id never change.
+app.get('/api/ai/photos/:uuid', (req, res) => {
+    const row = chatPhotoRow(req.params.uuid);
+    if (!row) return res.status(404).json(keyed('Photo not found'));
+    let filePath;
+    try {
+        filePath = vaultStorage.pathFor(row.file_hash);
+    } catch {
+        return res.status(404).json(keyed('The file is missing from storage'));
+    }
+    if (!fs.existsSync(filePath)) return res.status(404).json(keyed('The file is missing from storage'));
+    res.setHeader('Content-Type', row.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
     fs.createReadStream(filePath).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
 });
 

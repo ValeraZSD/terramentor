@@ -666,7 +666,28 @@ export interface ChatMessage {
     actions?: AiAction[] | null;
     /** Files sent with a question (user turns only), in the order attached. */
     attachments?: ChatAttachment[];
+    /** Photos an answer placed (assistant turns only), drawn at their `[[photo:<uuid>]]`. */
+    photos?: ChatPhoto[];
     created_at: string;
+}
+
+/**
+ * A photo the assistant placed in an answer, as the server describes it
+ * (server/chatPhotos.js `photoView`): the app's own address and the credit.
+ */
+export interface ChatPhoto {
+    uuid: string;
+    /** Always `/api/ai/photos/<uuid>`. */
+    src: string;
+    /** The photo's name: its archive file's, or the example a course keeps it for. */
+    title: string;
+    alt: string;
+    width: number | null;
+    height: number | null;
+    author: string | null;
+    licence: string | null;
+    licenceUrl: string | null;
+    sourceUrl: string | null;
 }
 
 /**

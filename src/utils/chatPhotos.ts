@@ -1,0 +1,28 @@
+/**
+ * Photos in the assistant's answers (server/chatPhotos.js).
+ *
+ * The model places a photo by its number, `[[photo:N]]`; the server turns each
+ * one it accepts into the photo's id on a line of its own when the answer is
+ * stored (the lessons' `[[photo:<uuid>]]`, src/utils/photoMarkers.ts), and
+ * hands the photos over with the message. So a NUMBER is never drawn: while
+ * the answer arrives it is taken out, half-written ones included, and the
+ * photo appears when the stored answer replaces the streamed one.
+ */
+
+/** A number the model wrote, not yet a stored photo. */
+const NUMBERED = /[ \t]*\[\[\s*photo\s*:\s*\d{1,3}\s*\]\][ \t]*/gi;
+/** The start of one still arriving at the very end: `[[`, `[[pho`, `[[photo:1`. */
+const ARRIVING = /\[\[(?:\s*p(?:h(?:o(?:t(?:o(?:\s*:\s*\d{0,3}\s*\]?)?)?)?)?)?)?$/i;
+
+/** The text with every numbered photo marker taken out (and, `streaming`, a half-written one at its end). */
+export function withoutPhotoDrafts(text: string, streaming = false): string {
+    if (typeof text !== 'string' || !text.includes('[[')) return text;
+    let out = text.replace(NUMBERED, '');
+    if (streaming) out = out.replace(ARRIVING, '');
+    return out === text ? text : out.replace(/\n{3,}/g, '\n\n');
+}
+
+const SRC = /^\/api\/ai\/photos\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Is this the app's own address for a kept chat photo? Nothing else is drawn. */
+export const isChatPhotoSrc = (src: unknown): src is string => typeof src === 'string' && SRC.test(src);

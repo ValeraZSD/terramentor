@@ -362,7 +362,7 @@ async function onWhite(buf) {
     return canvas.toBuffer('image/png');
 }
 
-async function downloadPhoto(candidate, { signal, stats }) {
+export async function downloadPhoto(candidate, { signal, stats }) {
     let { buf } = await archiveRequest(candidate.thumb, { signal, read: 'bytes', stats });
     let type = sniffMediaType(buf);
     if (!type || !PHOTO_MIMES.has(type.mime)) throw new Error('the archive sent something that is not a photo');

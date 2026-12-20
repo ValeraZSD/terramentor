@@ -24,8 +24,11 @@ const HASH = /^[a-f0-9]{64}$/;
 /** "Photo: Ann Lee · CC BY-SA 4.0 · Wikimedia Commons" ("Drawing:" for a drawing), each part a link where it has one. */
 export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licenceUrl' | 'sourceUrl'>;
 
-/** The credit, for the viewer's footer: on its black, whatever the theme. */
-function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
+/**
+ * The credit. `viewer`: for the viewer's footer, on its black whatever the
+ * theme; `page`: a quiet line under a photo on the page (an assistant answer).
+ */
+export function PhotoCredit({ photo, tone = 'viewer' }: { photo: PhotoCreditFields; tone?: 'viewer' | 'page' }) {
     const { t } = useTranslation();
     const source = safeHref(photo.sourceUrl);
     const licence = safeHref(photo.licenceUrl);
@@ -34,14 +37,16 @@ function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     const drawing = /\.svg$/i.test(photo.sourceUrl || '');
     // No key is stopped here: Escape and Tab on a link belong to the viewer.
     const link = (href: string | undefined, label: string) => href
-        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link className="inline-block rounded-sm text-white underline decoration-white/50 underline-offset-2 outline-none can-hover:hover:decoration-white focus-visible:ring-2 focus-visible:ring-accent">{label}</a>
+        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link className={cx('inline-block rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-accent', tone === 'viewer'
+            ? 'text-white decoration-white/50 can-hover:hover:decoration-white'
+            : 'decoration-slate-400 dark:decoration-slate-500 can-hover:hover:decoration-current')}>{label}</a>
         : <span>{label}</span>;
     const parts: ReactNode[] = [];
     if (photo.author) parts.push(<span key="a">{photo.author}</span>);
     if (photo.licence) parts.push(<span key="l">{link(licence, photo.licence)}</span>);
     parts.push(<span key="s">{link(source, 'Wikimedia Commons')}</span>);
     return (
-        <p>
+        <p className={tone === 'page' ? 'text-xs leading-5 text-slate-600 dark:text-slate-300' : undefined}>
             {drawing ? t("Drawing:") : t("Photo:")}{' '}
             {parts.map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}
         </p>

@@ -1,0 +1,383 @@
+// Photos in the assistant's answers.
+//
+// The assistant could only link to a picture, and a road sign, a part of a
+// machine, a species or a building is learned by looking at it. A turn now has
+// a numbered list of photos it may show:
+//
+//   - the photos the open topic already keeps (server/topicPhotos.js), listed
+//     in the prompt: no lookup and no network;
+//   - what `find_photos` finds: the photos any course of the library keeps
+//     (matched by their words, no network), and, only while web search is on
+//     (`ai_web_search`, read by `webSearchEnabled`), freely licensed photos
+//     from Wikimedia Commons through the course photos' own licence filter,
+//     download and credit (`searchCommons`, `downloadPhoto`). The model's
+//     search words go to the archive, which is why the web switch governs it.
+//
+// A model that sees is shown what a lookup found, attached after the tool
+// result the way `open_attachment` reopens a picture. The answer places a
+// photo by NUMBER (`[[photo:N]]`, the lessons' convention); no address a model
+// wrote is fetched or shown. When the answer is stored, each placed photo is
+// copied into the library's blob store with its credit (`chat_photos`) and its
+// marker becomes the photo's id on a line of its own; the screen draws it
+// there, served by `GET /api/ai/photos/:uuid`. Photos the answer did not place
+// are dropped with the turn: nothing found is kept unless shown.
+
+import { randomUUID } from 'node:crypto';
+import db from './database.js';
+import vaultStorage, { mediaStorage } from './vaultStorage.js';
+import { freeVaultBlobs } from './vaultBlobs.js';
+import { downloadPhoto, plainText, searchCommons } from './topicPhotos.js';
+import { webSearchEnabled } from './webContext.js';
+import { chatModelSees } from './chatAttachments.js';
+import { sniffMediaType } from './ankiMedia.js';
+
+/** Photos one lookup offers (and downloads from the archive at most). */
+export const PHOTOS_PER_LOOKUP = 4;
+/** Photos one answer may place. */
+export const PHOTOS_PER_ANSWER = 4;
+/** Photo lookups one turn may run: each is up to five requests to the archive. */
+export const PHOTO_LOOKUPS_PER_TURN = 2;
+/** The longest search the archive is sent. */
+const QUERY_MAX = 160;
+/** A photo past this is not attached for the model to look at. */
+const SEEN_MAX_BYTES = 4 * 1024 * 1024;
+const MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The words the archive is sent: no address, no search syntax a model leaned on. */
+function searchWords(raw) {
+    return String(raw ?? '')
+        .replace(/\b(?:https?|ftp|data|file):\S*/gi, ' ')
+        .replace(/\bwww\.\S+/gi, ' ')
+        .replace(/["*|<>[\]{}]/g, ' ')
+        .replace(/\s+/g, ' ').trim()
+        .slice(0, QUERY_MAX);
+}
+
+/** An archive file's name as a reader says it: "Nederlands verkeersbord B6". */
+const fileName = (title) => String(title || '').replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' ').trim();
+
+/** "Ann Lee, CC BY-SA 4.0" — the credit as the model is told it. */
+const creditWords = (p) => [p.author, p.licence].filter(Boolean).join(', ');
+
+/** A photo a course keeps, as an entry of the turn's list. */
+function keptEntry(r) {
+    return {
+        kind: 'kept',
+        title: plainText(r.subject, 160),
+        alt: plainText(r.shows ? `${r.subject}. ${r.shows}` : r.subject, 300),
+        shows: plainText(r.shows, 300),
+        course: r.course ? plainText(r.course, 120) : '',
+        topic: r.topic ? plainText(r.topic, 120) : '',
+        hash: r.hash,
+        width: r.width, height: r.height,
+        author: r.author, licence: r.licence, licenceUrl: r.licence_url, sourceUrl: r.source_url,
+        keptUuid: r.uuid,
+    };
+}
+
+const KEPT_SQL = `SELECT ph.uuid, ph.subject, ph.shows, ph.answer, ph.search, ph.hash, ph.width, ph.height,
+        ph.author, ph.licence, ph.licence_url, ph.source_url, n.title AS topic, p.name AS course
+    FROM node_photos ph JOIN live_nodes n ON n.id = ph.node_id JOIN live_projects p ON p.id = n.project_id
+    WHERE ph.status = 'found' AND ph.hash IS NOT NULL`;
+
+/** The open topic's kept photos, in their order. */
+export function topicKeptPhotos(nodeId) {
+    if (!Number.isInteger(Number(nodeId))) return [];
+    return db.prepare(`${KEPT_SQL} AND ph.node_id = ? ORDER BY ph.position, ph.id`).all(Number(nodeId)).map(keptEntry);
+}
+
+/** Does any live course keep a photo? Only then can the library half find one. */
+export function libraryKeepsPhotos() {
+    return !!db.prepare(`SELECT 1 FROM (${KEPT_SQL}) LIMIT 1`).get();
+}
+
+/**
+ * The library's kept photos a search's words name: each row scored by how many
+ * of the words its subject, answer, search or what it shows hold, kept when
+ * at least half of them are there. Best first.
+ */
+export function keptPhotosMatching(query, limit = PHOTOS_PER_LOOKUP) {
+    const words = [...new Set(String(query).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2))].slice(0, 8);
+    if (!words.length) return [];
+    const need = Math.max(1, Math.ceil(words.length / 2));
+    return db.prepare(KEPT_SQL).all()
+        .map(r => {
+            const hay = `${r.subject} ${r.answer || ''} ${r.search || ''} ${r.shows || ''}`.toLowerCase();
+            return { r, score: words.filter(w => hay.includes(w)).length };
+        })
+        .filter(x => x.score >= need)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map(x => keptEntry(x.r));
+}
+
+/** A kept photo's bytes, or null when its file is gone. */
+const keptBytes = (hash) => { try { return mediaStorage.readBuffer(hash); } catch { return null; } };
+
+/** One entry as the model reads it: a name, what it is, where it is from. No address. */
+function entryLine(e) {
+    if (e.kind === 'kept') {
+        const where = e.course ? `kept in the course “${e.course}”${e.topic ? `, topic “${e.topic}”` : ''}` : 'kept in the library';
+        return `Photo ${e.n}: ${e.title}${e.shows ? ` — ${e.shows}` : ''} | ${where} | ${creditWords(e)}`;
+    }
+    const bits = [`Photo ${e.n}: ${e.title}${e.drawing ? ' (drawing)' : ''}`];
+    if (e.description) bits.push(e.description);
+    bits.push(`Wikimedia Commons, ${creditWords(e)}`);
+    return bits.join(' | ');
+}
+
+export const PLACE_RULE = 'Place a photo with its number on a line of its own: [[photo:N]]. The app shows it there with its credit (author, licence, source); never write an image address or a markdown image.';
+
+/**
+ * What a turn's prompt says about photos: what they are for and how one is
+ * placed, and the open topic's kept photos by number. Empty when the turn has
+ * neither the lookup nor a kept photo.
+ */
+export function photosGuide({ kept = [], tool = false, web = false } = {}) {
+    if (!kept.length && !tool) return '';
+    const lines = ['PHOTOS. A real photo helps when the look of something is the point: what a sign, a part, a tool, a species, a building, a work of art, a person or a place looks like.'];
+    if (kept.length) {
+        lines.push(`The topic open on screen keeps ${kept.length === 1 ? 'this photo' : 'these photos'} (numbered for this answer; shown with no network):`);
+        for (const e of kept) lines.push(entryLine(e));
+    }
+    if (tool) {
+        lines.push(web
+            ? 'find_photos finds more: the photos the learner\'s courses keep, then freely licensed photos from Wikimedia Commons. Use it when a photo would help and none above shows the thing.'
+            : 'find_photos finds the photos the learner\'s courses keep. Web search is off, so no archive on the internet is searched.');
+    }
+    lines.push(`${PLACE_RULE} Only a number from this turn's list, only a photo that shows what the learner asked about, at most ${PHOTOS_PER_ANSWER} in one answer. Never describe the details of a photo you were not shown as if you had seen them; when no photo shows the thing, say so.`);
+    return lines.join('\n');
+}
+
+/**
+ * A turn's photos: the open topic's kept ones first, then what each lookup
+ * found, numbered from 1 in that order. `tool` is the turn's `find_photos`,
+ * or null where it could find nothing (no web search and no kept photo).
+ * `canSee()`: may the chat model be shown pictures now.
+ */
+export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatModelSees() } = {}) {
+    const list = [];
+    const add = (e) => { e.n = list.length + 1; list.push(e); return e; };
+    const kept = topicKeptPhotos(nodeId).map(add);
+    const web = webSearchEnabled();
+    let lookups = 0;
+    const tool = (web || libraryKeepsPhotos()) ? {
+        name: 'find_photos',
+        param: 'query',
+        arg: 'what the photo should show, in a few words, as you would search a picture archive: the thing\'s own name, and its kind or country where that tells it apart',
+        why: web
+            ? 'real photos of a thing whose look matters (a sign, a part, a tool, a species, a building, a work of art, a person, a place): first the photos the learner\'s courses keep, then freely licensed photos from Wikimedia Commons, numbered so you can place one in the answer'
+            : 'real photos of a thing whose look matters (a sign, a part, a tool, a species, a building, a work of art, a person, a place) among the photos the learner\'s courses keep in their library, numbered so you can place one in the answer',
+        note: (q) => `Finding photos of “${q}”`,
+        async run(raw) {
+            const query = searchWords(raw);
+            if (!query) return { context: 'That photo lookup named nothing to search for.', count: 0, summary: 'nothing' };
+            if (lookups >= PHOTO_LOOKUPS_PER_TURN) {
+                return { context: `This turn has already run its ${PHOTO_LOOKUPS_PER_TURN} photo lookups. Use the photos already listed, or say plainly that you found none.`, count: 0, summary: 'not run' };
+            }
+            lookups++;
+            const listed = (e) => list.some(x => (e.keptUuid && x.keptUuid === e.keptUuid) || (e.sourceUrl && x.sourceUrl === e.sourceUrl));
+            const found = [];
+            for (const e of keptPhotosMatching(query)) {
+                if (found.length >= PHOTOS_PER_LOOKUP || listed(e)) continue;
+                const buf = keptBytes(e.hash);
+                if (!buf) continue;
+                const type = sniffMediaType(buf);
+                if (!type || !MIMES.has(type.mime)) continue;
+                found.push(add({ ...e, buf, mime: type.mime }));
+            }
+            if (web && found.length < PHOTOS_PER_LOOKUP) {
+                const stats = { requests: 0, waited: 0 };
+                const candidates = await searchCommons(query, { signal, stats });
+                // At most PHOTOS_PER_LOOKUP downloads, a failed one included (SECURITY.md).
+                let tries = 0;
+                for (const c of candidates) {
+                    if (found.length >= PHOTOS_PER_LOOKUP || tries >= PHOTOS_PER_LOOKUP) break;
+                    if (listed({ sourceUrl: c.source })) continue;
+                    tries++;
+                    let got;
+                    try {
+                        got = await downloadPhoto(c, { signal, stats });
+                    } catch (err) {
+                        if (err?.name === 'AbortError' || signal?.aborted) throw err;
+                        if (err?.name === 'ArchiveBusy') break;
+                        continue;
+                    }
+                    found.push(add({
+                        kind: 'found',
+                        title: fileName(c.title).slice(0, 160),
+                        alt: (c.description || fileName(c.title)).slice(0, 300),
+                        description: c.description,
+                        drawing: c.drawing,
+                        width: c.width, height: c.height,
+                        author: c.author, licence: c.licence.name, licenceUrl: c.licence.url, sourceUrl: c.source,
+                        buf: got.buf, mime: got.type.mime,
+                    }));
+                }
+            }
+            const head = web ? '' : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
+            if (!found.length) {
+                return {
+                    context: `${head}No photo was found for “${query}”. Say so plainly${web ? '' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
+                    count: 0, summary: 'no results', label: query,
+                };
+            }
+            const sees = await canSee();
+            const pictures = sees
+                ? found.filter(e => e.buf.length <= SEEN_MAX_BYTES).map(e => ({ mime: e.mime, base64: e.buf.toString('base64'), label: `Photo ${e.n}` }))
+                : [];
+            const how = pictures.length
+                ? `They are attached just below, in this order, for you to look at. Look at each before you place one, and place one only if it really shows what the learner asked about.`
+                : 'You cannot see these photos: choose only by their names and descriptions, place one only when its name plainly is the thing asked about, and never describe what it shows beyond those words.';
+            return {
+                context: `${head}Photos for “${query}”, numbered for this answer:\n${found.map(entryLine).join('\n')}\n${how} ${PLACE_RULE}`,
+                images: pictures,
+                count: found.length,
+                summary: `${found.length} photo${found.length === 1 ? '' : 's'}`,
+                label: query,
+            };
+        },
+    } : null;
+    return { list, kept, tool, web };
+}
+
+const NUMBERED = /\[\[\s*photo\s*:\s*(\d{1,3})\s*\]\]/gi;
+/** An id-shaped marker the model wrote itself (copied from an earlier answer): only the server places those. */
+const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\]\]/gi;
+const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+
+/**
+ * Turn an answer's `[[photo:N]]` into the photo's new id on a line of its
+ * own, for the turn's `list` (numbered from 1). A number not on the list, a
+ * second use of one, one past PHOTOS_PER_ANSWER and an id-shaped marker the
+ * model wrote are dropped. Returns `{ text, placed, mapOffset }`: `placed`,
+ * the list's entries with their new `uuid`, in order; `mapOffset(o)`, where
+ * offset `o` of the given text falls in the returned one (a lookup row's
+ * place, server/aiTools.js `storedActions`).
+ */
+export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
+    const src = String(text ?? '');
+    if (!/\[\[\s*photo\s*:/i.test(src)) return { text: src, placed: [], mapOffset: (o) => o };
+    const placed = [];
+    const used = new Set();
+    // Decided once, in order, for every numbered marker: its id or nothing.
+    const ids = [];
+    for (const m of src.replace(COPIED, '').matchAll(NUMBERED)) {
+        const e = list[Number(m[1]) - 1];
+        if (!e || used.has(e) || placed.length >= PHOTOS_PER_ANSWER) { ids.push(null); continue; }
+        used.add(e);
+        const id = uuid();
+        placed.push({ ...e, uuid: id });
+        ids.push(id);
+    }
+    const rewrite = (s) => {
+        let i = 0;
+        return tidy(s.replace(COPIED, '').replace(NUMBERED, () => {
+            const id = ids[i++];
+            return id ? `\n\n[[photo:${id}]]\n\n` : '';
+        })).trimStart();
+    };
+    const out = rewrite(src).trimEnd();
+    return { text: out, placed, mapOffset: (o) => Math.min(rewrite(src.slice(0, Math.max(0, o))).length, out.length) };
+}
+
+/**
+ * Keep the photos an answer placed: each one's bytes in the library's blob
+ * store (a kept photo's copied from the media store, so the answer keeps it
+ * when its course goes) and its credit in `chat_photos`. Returns what the
+ * screen is handed (`photoView`).
+ */
+export function keepChatPhotos(placed, { conversationId, messageId }) {
+    if (!placed?.length) return [];
+    const insert = db.prepare(`INSERT INTO chat_photos (uuid, conversation_id, message_id, file_hash, mime, width, height,
+            title, alt, author, licence, licence_url, source_url, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const now = new Date().toISOString();
+    const kept = [];
+    for (const p of placed) {
+        const buf = p.buf ?? keptBytes(p.hash);
+        if (!buf) continue;
+        const type = sniffMediaType(buf);
+        if (!type || !MIMES.has(type.mime)) continue;
+        const { hash } = vaultStorage.put(buf);
+        kept.push({ ...p, hash, mime: type.mime });
+    }
+    db.transaction(() => {
+        for (const p of kept) {
+            insert.run(p.uuid, conversationId, messageId, p.hash, p.mime, p.width || null, p.height || null,
+                p.title || '', p.alt || p.title || '', p.author || null, p.licence || null, p.licenceUrl || null, p.sourceUrl || null, now);
+        }
+    })();
+    return kept.map(p => photoView({
+        uuid: p.uuid, width: p.width, height: p.height, title: p.title, alt: p.alt, author: p.author,
+        licence: p.licence, licence_url: p.licenceUrl, source_url: p.sourceUrl,
+    }));
+}
+
+/** A kept chat photo as the screen draws it: the app's own address and the credit. */
+export function photoView(r) {
+    return {
+        uuid: r.uuid,
+        src: `/api/ai/photos/${r.uuid}`,
+        title: r.title || '',
+        alt: r.alt || r.title || '',
+        width: r.width || null,
+        height: r.height || null,
+        author: r.author || null,
+        licence: r.licence || null,
+        licenceUrl: r.licence_url || null,
+        sourceUrl: r.source_url || null,
+    };
+}
+
+/** A conversation's photos, by the message that placed them. */
+export function chatPhotosByMessage(conversationId) {
+    const out = new Map();
+    for (const r of db.prepare('SELECT * FROM chat_photos WHERE conversation_id = ? ORDER BY id').all(conversationId)) {
+        if (!out.has(r.message_id)) out.set(r.message_id, []);
+        out.get(r.message_id).push(photoView(r));
+    }
+    return out;
+}
+
+/** One photo to serve: its row, by id. */
+export function chatPhotoRow(uuid) {
+    const id = String(uuid ?? '');
+    if (!UUID_RE.test(id)) return null;
+    return db.prepare(`SELECT ph.* FROM chat_photos ph JOIN chat_messages m ON m.id = ph.message_id WHERE ph.uuid = ?`).get(id) || null;
+}
+
+/**
+ * A stored answer as a later turn's history reads it: each photo's line
+ * becomes words naming it, so the model knows what it showed and never sees
+ * (or copies) an id.
+ */
+export function photosAsWords(content, titles) {
+    const text = String(content ?? '');
+    if (!text.includes('[[photo:')) return text;
+    return tidy(text.replace(/^[ \t]*\[\[photo:([0-9a-f-]{36})\]\][ \t]*$/gm, (_, id) => {
+        const t = titles?.get(id);
+        return t ? `(A photo was shown here: ${t}.)` : '';
+    }));
+}
+
+/** Every photo a conversation keeps goes with it. Call after its messages are deleted. */
+export function deleteConversationPhotos(conversationId) {
+    const rows = db.prepare('SELECT file_hash FROM chat_photos WHERE conversation_id = ?').all(conversationId);
+    if (!rows.length) return 0;
+    db.prepare('DELETE FROM chat_photos WHERE conversation_id = ?').run(conversationId);
+    freeVaultBlobs(rows.map(r => r.file_hash));
+    return rows.length;
+}
+
+/** Photos whose message is gone (a conversation removed by something other than its own route). */
+export function sweepChatPhotos() {
+    const rows = db.prepare(`SELECT id, file_hash FROM chat_photos
+        WHERE NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = chat_photos.message_id)`).all();
+    if (!rows.length) return 0;
+    const del = db.prepare('DELETE FROM chat_photos WHERE id = ?');
+    db.transaction(() => rows.forEach(r => del.run(r.id)))();
+    freeVaultBlobs(rows.map(r => r.file_hash));
+    return rows.length;
+}
