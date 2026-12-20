@@ -1,0 +1,401 @@
+// Sync over HTTP, both ends (docs: the plan's section 16).
+//
+// The master end, /api/sync/*: any copy of this app can be the library other
+// computers sync with (a self-hosted server, or the site's library process
+// behind its front desk). These routes sit before the password check and let
+// in, each for itself:
+//   - a connected computer, by the key it got when it connected (devices.js
+//     `computerForKey`), for its own device id only;
+//   - the app's own API key, or a request the deployment's `authenticate`
+//     hook signs in (the site's front desk checks the computer's key itself
+//     and forwards the request signed);
+// and refuse everything else with 401 `not_connected`. A phone that is
+// connected to this app is not a computer: it reads the app, it does not
+// replace the library.
+//
+// Connecting a computer (RFC 8252 with PKCE): the computer opens this app's
+// /connect page in the person's browser; signed in there, the person presses
+// Connect, and the page (POST /api/sync/connect/offer, behind the password)
+// sends the browser back to the computer's own return address with a
+// one-time code. The computer claims the code with its verifier
+// (POST /api/sync/connect/claim) and gets its key.
+//
+// The desktop end, /api/sync-client/*: the Sync screen's routes, behind the
+// password; pressing one acts on the computer (app.js `onTheComputer`). The
+// browser's return (GET /api/sync-client/return) comes before the password:
+// it holds no session, and it only finishes a hand-over this app started
+// (its state must match).
+
+import { spawn } from 'node:child_process';
+import { statSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import express from 'express';
+import { routeTable } from './routeTable.js';
+import { wrap } from './request.js';
+import db, { DB_PATH } from '../database.js';
+import vaultStorage, { mediaStorage } from '../vaultStorage.js';
+import { getSecret, setSecrets } from '../secrets.js';
+import { extension } from '../extension.js';
+import { extensionAuth, hasPasswordCredential, isAuthEnabled, isLocalRequest, ownerPresent } from '../auth.js';
+import { isDesktop } from '../desktop.js';
+import { addComputer, computerForKey, removeDevice } from '../devices.js';
+import { syncIsOn } from '../syncChanges.js';
+import { enableMaster, isMaster, masterHello, masterPull, masterPush, numberPending, restartMaster } from '../syncMaster.js';
+import { masterFileGet, masterFilePut, masterFiles } from '../syncFiles.js';
+import { NEWS_FILE_NAME, markFor, newsOf, writeNews } from '../syncNews.js';
+import { backupLibrary, backupName, emptyLibrary, librarySummary } from '../syncLibrary.js';
+import { cleanName, createOffers, returnAddressOk } from '../syncConnect.js';
+import { CONNECTION_SECRET, createSyncDriver } from '../syncDriver.js';
+import { isUuid } from '../syncWire.js';
+
+const app = routeTable('sync');
+
+const stores = { vault: vaultStorage, media: mediaStorage };
+const offers = createOffers();
+const NEWS_FILE = join(dirname(DB_PATH), NEWS_FILE_NAME);
+const NEWS_EVERY_MS = 30_000;
+/** A library past this size takes no more rows or files from computers (507). */
+const MAX_LIBRARY_BYTES = (Number(process.env.TERRAMENTOR_SYNC_MAX_LIBRARY_MB) || 1024) * 1_048_576;
+
+// ---- who may use the master routes ---------------------------------------------------
+
+const bearerOf = (req) => {
+    const a = req.headers.authorization || '';
+    return a.startsWith('Bearer ') ? a.slice(7).trim() : null;
+};
+
+/** Is this library itself connected to a master as a computer? Then it is no master. */
+function connectedAsComputer() {
+    try { return !!getSecret(CONNECTION_SECRET) || (syncIsOn(db) && !isMaster(db)); } catch { return true; }
+}
+
+function syncAccess(req, res, next) {
+    const bearer = bearerOf(req);
+    if (bearer) {
+        const computer = computerForKey(bearer);
+        if (computer) { req.syncComputer = computer; return next(); }
+        // The app's API key (a script of the owner's) is a bearer too.
+        if (isAuthEnabled() && hasPasswordCredential(req)) return next();
+        return res.status(401).json({ refused: 'not_connected' });
+    }
+    // The site's front desk forwards a computer's request signed, with no key.
+    if (extensionAuth(req)?.signedIn) return next();
+    if (isAuthEnabled() && hasPasswordCredential(req)) return next();
+    return res.status(401).json({ refused: 'not_connected' });
+}
+
+/** A computer's key speaks for its own device id only. */
+function sameDevice(req, res, device) {
+    if (req.syncComputer && device !== req.syncComputer.device) {
+        res.status(403).json({ refused: 'wrong_device' });
+        return false;
+    }
+    return true;
+}
+
+/**
+ * This library as a master. A library a site signs requests into becomes one
+ * the first time a computer reaches it; a self-hosted one when a computer
+ * claims its first key. A library that is itself connected as a computer
+ * never does.
+ */
+function asMaster(res) {
+    if (isMaster(db)) return true;
+    if (connectedAsComputer()) {
+        res.status(409).json({ refused: 'is_desktop' });
+        return false;
+    }
+    enableMaster(db);
+    newsSoon();
+    return true;
+}
+
+function libraryFull() {
+    let size = 0;
+    for (const f of [DB_PATH, `${DB_PATH}-wal`]) { try { size += statSync(f).size; } catch { /* none */ } }
+    return size > MAX_LIBRARY_BYTES;
+}
+
+/** The site's own count of room for a file (extension.js `syncFileRoom`), else room. */
+const roomFor = (req) => (file) => {
+    if (libraryFull()) return 'library_full';
+    const ask = extension().syncFileRoom;
+    if (typeof ask !== 'function') return null;
+    const answer = ask(file, req);
+    return answer === 'over_plan' || answer === 'library_full' ? answer : null;
+};
+
+const json = express.json({ limit: '3mb' });
+// One line larger than a push may be (a long text): the front desk lets it
+// through alone at a larger size.
+const aloneJson = express.json({ limit: '16mb' });
+const rawPart = express.raw({ type: 'application/octet-stream', limit: '3mb' });
+
+const answer = (res, out) => res.json(out ?? { refused: 'no answer' });
+
+// ---- the news file: "anything new?" without waking the library ----------------------
+
+let newsText = null;
+let newsTimer = null;
+let newsPending = null;
+function writeNewsNow() {
+    try {
+        if (!isMaster(db)) return;
+        numberPending(db);
+        newsText = writeNews(db, NEWS_FILE, newsText);
+    } catch (e) {
+        console.error('[sync] news file:', e.message);
+    }
+}
+function newsSoon() {
+    if (newsPending) return;
+    newsPending = setTimeout(() => { newsPending = null; writeNewsNow(); }, 500);
+    newsPending.unref?.();
+}
+
+// ---- master routes (before the password check) ----------------------------------------
+
+app.post('/api/sync/hello', syncAccess, json, (req, res) => {
+    if (!sameDevice(req, res, req.body?.device) || !asMaster(res)) return;
+    answer(res, masterHello(db, req.body));
+});
+
+app.post('/api/sync/push', syncAccess, (req, res, next) => (req.query.alone === '1' ? aloneJson : json)(req, res, next), (req, res) => {
+    if (!sameDevice(req, res, req.body?.device) || !asMaster(res)) return;
+    if (req.query.alone === '1' && (!Array.isArray(req.body?.lines) || req.body.lines.length !== 1)) {
+        return res.status(400).json({ refused: 'bad_value', detail: 'a push sent alone holds exactly one line' });
+    }
+    if (libraryFull()) return res.status(507).json({ refused: 'library_full' });
+    const out = masterPush(db, req.body);
+    newsSoon();
+    answer(res, out);
+});
+
+app.post('/api/sync/pull', syncAccess, json, (req, res) => {
+    if (!sameDevice(req, res, req.body?.device) || !asMaster(res)) return;
+    answer(res, masterPull(db, req.body));
+});
+
+app.post('/api/sync/files', syncAccess, json, (req, res) => {
+    if (!sameDevice(req, res, req.body?.device) || !asMaster(res)) return;
+    answer(res, masterFiles(db, stores, req.body, { allow: roomFor(req) }));
+});
+
+const num = (v) => (v === undefined || v === '' ? undefined : Number(v));
+const fileAsk = (q) => ({
+    protocol: num(q.protocol), device: q.device, store: q.store, hash: q.hash, size: num(q.size), offset: num(q.offset),
+});
+
+app.put('/api/sync/file', syncAccess, rawPart, (req, res) => {
+    const ask = fileAsk(req.query);
+    if (!sameDevice(req, res, ask.device) || !asMaster(res)) return;
+    if (!Buffer.isBuffer(req.body)) return res.status(400).json({ refused: 'bad_value', detail: 'a part is sent as application/octet-stream' });
+    if (libraryFull()) return res.status(507).json({ refused: 'library_full' });
+    answer(res, masterFilePut(db, stores, ask, req.body, { allow: roomFor(req) }));
+});
+
+app.get('/api/sync/file', syncAccess, (req, res) => {
+    const ask = fileAsk(req.query);
+    if (!sameDevice(req, res, ask.device) || !asMaster(res)) return;
+    const out = masterFileGet(db, stores, ask);
+    if (out && Buffer.isBuffer(out.data)) {
+        res.set({ 'content-type': 'application/octet-stream', 'x-sync-size': String(out.size), 'cache-control': 'no-store' });
+        return res.end(out.data);
+    }
+    answer(res, out);
+});
+
+app.get('/api/sync/summary', syncAccess, (req, res) => {
+    if (!asMaster(res)) return;
+    res.json(librarySummary(db));
+});
+
+// The person chose this computer's library over the account's: the account's
+// is saved whole beside the library (only the newest such copy is kept), then
+// emptied, and the master starts again under a new id, so every other computer
+// connected to it asks its person again before it sends anything.
+app.post('/api/sync/replace', syncAccess, json, (req, res) => {
+    if (!sameDevice(req, res, req.body?.device) || !asMaster(res)) return;
+    const file = backupLibrary(db, join(dirname(DB_PATH), backupName()));
+    emptyLibrary(db);
+    restartMaster(db);
+    newsText = null;
+    writeNewsNow();
+    res.json({ backup: basename(file) });
+});
+
+app.get('/api/sync/news', syncAccess, (req, res) => {
+    res.set('cache-control', 'no-store');
+    res.json({ mark: markFor(newsOf(db), typeof req.query.device === 'string' ? req.query.device : null) });
+});
+
+app.get('/api/sync/account', syncAccess, (req, res) => {
+    // A self-hosted master has no plan: no storage limit to show.
+    res.json({ label: null, storage: null });
+});
+
+app.post('/api/sync/disconnect', syncAccess, (req, res) => {
+    if (req.syncComputer) removeDevice(req.syncComputer.id);
+    res.status(204).end();
+});
+
+app.post('/api/sync/connect/claim', json, (req, res) => {
+    const { code, verifier, device } = req.body ?? {};
+    if (!isUuid(device)) return res.status(400).json({ refused: 'bad_value', detail: 'a device is named by a lowercase uuid' });
+    const offer = offers.take({ code, verifier });
+    if (!offer) return res.status(400).json({ refused: 'bad_code' });
+    if (!asMaster(res)) return;
+    const { key } = addComputer({ name: offer.name, device });
+    newsSoon();
+    res.json({ key, account: { label: null }, master: { name: cleanName(hostname()) } });
+});
+
+// The browser's way back to a computer that is connecting (desktop end).
+app.get('/api/sync-client/return', wrap(async (req, res) => {
+    const q = req.query;
+    const one = (v) => (typeof v === 'string' ? v : null);
+    const result = driver
+        ? await driver.finishConnect({ code: one(q.code), state: one(q.state), error: one(q.error) })
+        : { ok: false, reason: 'unknown' };
+    res.set({
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        'x-not-app-shell': '1',
+    });
+    res.status(result.ok ? 200 : 400).send(returnPage(result));
+}));
+
+export const masterRoutes = app.takeRoutes();
+
+// ---- behind the password ----------------------------------------------------------------
+
+// The self-hosted master's own connect page (src: ConnectPage) asks these.
+app.get('/api/sync/connect/info', (req, res) => {
+    res.json({ available: !connectedAsComputer(), name: cleanName(hostname()) });
+});
+
+app.post('/api/sync/connect/offer', (req, res) => {
+    // Giving a computer a key gives it the whole library: the owner's to do.
+    if (!ownerPresent(req)) return res.status(403).json({ refused: 'owner_only' });
+    const { challenge, state, name } = req.body ?? {};
+    const back = req.body?.return;
+    if (!returnAddressOk(back)) return res.status(400).json({ refused: 'bad_return' });
+    if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(state)) return res.status(400).json({ refused: 'bad_value' });
+    if (connectedAsComputer()) return res.status(409).json({ refused: 'is_desktop' });
+    const code = offers.make({ challenge, name });
+    if (!code) return res.status(400).json({ refused: 'bad_value' });
+    const to = new URL(back);
+    to.searchParams.set('code', code);
+    to.searchParams.set('state', state);
+    res.json({ redirect: to.href });
+});
+
+// The Sync screen.
+const noDriver = (req, res) => res.json({ available: false, onComputer: isLocalRequest(req) });
+const withDriver = (fn) => wrap(async (req, res) => {
+    if (!driver) return noDriver(req, res);
+    res.json(await fn(req));
+});
+
+app.get('/api/sync-client/state', withDriver((req) => ({ ...driver.status(), onComputer: isLocalRequest(req) })));
+app.post('/api/sync-client/connect', withDriver((req) => driver.beginConnect({ address: typeof req.body?.address === 'string' ? req.body.address : null })));
+app.post('/api/sync-client/cancel', withDriver(() => driver.cancelConnect()));
+app.post('/api/sync-client/choose', withDriver((req) => driver.choose(req.body?.keep)));
+app.post('/api/sync-client/now', withDriver(() => driver.syncNow()));
+app.post('/api/sync-client/focus', withDriver(() => { driver.focus(); return { ok: true }; }));
+app.post('/api/sync-client/disconnect', withDriver(() => driver.disconnect()));
+app.get('/api/sync-client/kept', withDriver(() => ({ kept: driver.kept() })));
+app.delete('/api/sync-client/kept/:id', withDriver((req) => ({ ok: driver.forgetKept(req.params.id) })));
+
+export const routes = app.takeRoutes();
+
+// ---- starting -----------------------------------------------------------------------------
+
+let driver = null;
+
+/** Whether this copy may connect to a master: the desktop app, never a library the site serves. */
+export function syncClientAvailable() {
+    if (typeof extension().authenticate === 'function') return false;
+    return isDesktop() || process.env.TERRAMENTOR_SYNC_CLIENT === '1';
+}
+
+/** Open an address in the person's own browser (where they are signed in), not the app's window. */
+export function openInBrowser(url) {
+    if (process.env.TERRAMENTOR_SYNC_NO_BROWSER === '1') return false;
+    // Not `cmd /c start`: cmd splits an address at its `&`.
+    const [cmd, args] = process.platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
+        : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+    return new Promise((resolve) => {
+        try {
+            const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
+            child.once('error', () => resolve(false));
+            child.once('spawn', () => { child.unref(); resolve(true); });
+        } catch { resolve(false); }
+    });
+}
+
+/**
+ * Once the server listens: the news file for a master, and the desktop's sync
+ * for a copy that may connect. `port` is the loopback port the browser comes
+ * back to; none (a socket) means no desktop end.
+ */
+export function startSync({ port = null, proto = 'http' } = {}) {
+    if (!newsTimer) {
+        writeNewsNow();
+        newsTimer = setInterval(writeNewsNow, NEWS_EVERY_MS);
+        newsTimer.unref?.();
+    }
+    if (driver || !port || proto !== 'http' || !syncClientAvailable()) return driver;
+    driver = createSyncDriver({
+        db,
+        stores,
+        appBase: `http://127.0.0.1:${port}`,
+        readSecret: getSecret,
+        writeSecret: (name, value) => setSecrets({ [name]: value || '' }),
+        openBrowser: openInBrowser,
+        backupDir: dirname(DB_PATH),
+        computerName: hostname(),
+        log: (line) => console.log(line),
+    });
+    driver.start();
+    return driver;
+}
+
+/** Stop the rounds before the database closes. */
+export async function stopSync() {
+    if (newsTimer) clearInterval(newsTimer);
+    newsTimer = null;
+    const d = driver;
+    driver = null;
+    await d?.stop();
+}
+
+// ---- the return page ------------------------------------------------------------------------
+
+const RETURN_TEXT = {
+    ok: ['Connected', 'This computer is connected. You can close this tab and go back to Terramentor.'],
+    expired: ['That took too long', 'The connection was not made in time. Go back to Terramentor and press Connect again.'],
+    cancelled: ['Not connected', 'Nothing was connected. Go back to Terramentor to try again.'],
+    offline: ['Not connected', 'This computer could not reach the server to finish. Check the internet connection, then press Connect again in Terramentor.'],
+    refused: ['Not connected', 'The server did not accept this connection. Go back to Terramentor and press Connect again.'],
+    unknown: ['Nothing to finish', 'This computer was not waiting for a connection. Go back to Terramentor and press Connect.'],
+};
+
+function returnPage(result) {
+    const [title, text] = RETURN_TEXT[result.ok ? 'ok' : result.reason] ?? RETURN_TEXT.unknown;
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · Terramentor</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f6f7f5;color:#1d2420}
+main{max-width:28rem;padding:2rem;text-align:center}
+h1{font-size:1.5rem;margin:0 0 .5rem}
+p{margin:0;color:#4a544e}
+.mark{width:3rem;height:3rem;border-radius:50%;margin:0 auto 1rem;display:grid;place-items:center;font-size:1.5rem;background:${result.ok ? '#dcefe2' : '#f3e6d4'};color:${result.ok ? '#1f6b3a' : '#8a5a16'}}
+@media (prefers-color-scheme:dark){body{background:#151917;color:#e8ece9}p{color:#b3bcb6}.mark{background:${result.ok ? '#1f3a29' : '#3d2f1b'};color:${result.ok ? '#9fd8b2' : '#e8c48c'}}}
+</style></head><body><main><div class="mark" aria-hidden="true">${result.ok ? '&#10003;' : '!'}</div><h1>${esc(title)}</h1><p>${esc(text)}</p></main></body></html>`;
+}

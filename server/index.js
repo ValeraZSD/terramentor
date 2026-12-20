@@ -37,6 +37,7 @@ import { currentAppIcon } from './appIconSettings.js';
 import { startUpdatePoll } from './updatePoll.js';
 import { expireResult } from './appUpdate.js';
 import { sweepStaged } from './stagedDocuments.js';
+import { startSync, stopSync } from './routes/sync.js';
 // For the desktop launcher, the one caller that can start the updater.
 export { setUpdateInstaller } from './appUpdate.js';
 
@@ -206,6 +207,8 @@ export const serverReady = listenWithFallback(PORT, PORT_ATTEMPTS).then((port) =
     // setting written by a copy that has since exited left the file behind. Off
     // the desktop this is one environment-variable read and a return.
     void refreshDesktopIcon(currentAppIcon());
+    // The news file of a master, and a desktop's sync rounds (server/routes/sync.js).
+    try { startSync({ port: LISTEN_PATH ? null : port, proto }); } catch (e) { console.error('[sync] could not start:', e.message); }
     return { port, host: HOST, proto, url: `${proto}://127.0.0.1:${port}` };
 });
 serverReady.catch((err) => {
@@ -226,6 +229,7 @@ serverReady.catch((err) => {
  */
 export function shutdownProcess(reason = 'signal') {
     console.log(`[server] Shutting down (${reason})`);
+    void stopSync();
     stopWithin(server, { closeDatabase });
 }
 if (isDesktop() || hooks.stopOnSignals === true) {

@@ -1,0 +1,597 @@
+// tools/sync-desktop-gates.mjs — a desktop puts its library online: the
+// browser hand-over, the first connection, every round after it, and
+// disconnecting (server/syncDriver.js), against a real master over HTTP
+// (server/routes/sync.js on this app, listening on 127.0.0.1).
+//
+// Run:  node tools/sync-desktop-gates.mjs
+//
+// Asserted, each path as a person meets it:
+//   * the hand-over: offline at the click, a bad address, a bad return
+//     address, a wrong state, an expired or cancelled hand-over, a wrong
+//     verifier (which spends the code), the browser closed half-way;
+//   * a new account (both sides empty); this computer's library going up to an
+//     empty account; a second computer joining an account that holds one;
+//   * both sides full: the question with both counts, each answer with its
+//     backup, and the other computers asked again after "keep this computer's";
+//   * offline edits on two computers, then both equal;
+//   * a resent push judged once (request ids); one large line sent alone; a
+//     line refused as too large kept on this computer; a full library holding
+//     every line until there is room; a plan with no room holding files;
+//   * an edit made while a round runs survives it;
+//   * a removed key stops rounds without losing an edit, and connecting again
+//     goes on where it stopped; the app restarted while connected asks nothing;
+//   * disconnect during a round ends it, forgets the key on the master and
+//     keeps the library whole;
+//   * who gets in: a computer's key only for its own device, never a phone's
+//     token, never no key; a library connected as a computer is no master.
+//
+// No model calls, no network beyond the app on 127.0.0.1.
+
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import Database from 'better-sqlite3';
+
+const B = new URL('../server/', import.meta.url).href;
+
+// The app's own modules below read these at import: a scratch library, never a real one.
+const scratch = mkdtempSync(join(tmpdir(), 'sync-desktop-gates-'));
+process.env.DB_PATH = join(scratch, 'master', 'app.db');
+process.env.VAULT_ROOT = join(scratch, 'master', 'vault');
+process.env.DATA_DIR = join(scratch, 'master');
+process.env.SECRETS_PATH = join(scratch, 'master', 'secrets.json');
+mkdirSync(join(scratch, 'master'), { recursive: true });
+// The site's hook for a plan's room, answered by the gate below.
+const extFile = join(scratch, 'ext.mjs');
+writeFileSync(extFile, 'export default { syncFileRoom: (f, req) => (globalThis.__room ? globalThis.__room(f, req) : null) };\n');
+process.env.TERRAMENTOR_EXTENSION = extFile;
+delete process.env.TERRAMENTOR_DESKTOP;
+
+const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
+const { loadExtension } = await import(B + 'extension.js');
+await loadExtension(extFile);
+const { default: masterDb } = await import(B + 'database.js');
+const { createApp } = await import(B + 'app.js');
+const { createSyncDriver, CONNECTION_SECRET, LOCAL_CHANGE_WAIT_MS, NEWS_EVERY_MS } = await import(B + 'syncDriver.js');
+const { masterOrigin } = await import(B + 'syncHttp.js');
+const { syncIsOn, deviceId } = await import(B + 'syncChanges.js');
+const { isMaster, enableMaster } = await import(B + 'syncMaster.js');
+const { librarySummary } = await import(B + 'syncLibrary.js');
+const { addDevice, deviceForToken, listDevices, removeDevice } = await import(B + 'devices.js');
+const { setSecret, deleteSecrets } = await import(B + 'secrets.js');
+const { startSync } = await import(B + 'routes/sync.js');
+const { NEWS_FILE_NAME } = await import(B + 'syncNews.js');
+
+let pass = 0, fail = 0;
+const check = (name, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (ok) pass++; else fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
+};
+
+// ---- the master: this app, listening ---------------------------------------------------
+
+masterDb.prepare("INSERT INTO settings (key, value) VALUES ('ui_language', 'en') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+const server = createServer(createApp());
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const MASTER = `http://127.0.0.1:${server.address().port}`;
+startSync({ port: null });
+
+const template = S.bootTemplate();
+check('an empty library holds nothing to keep', librarySummary(new Database(template)), { courses: 0, topics: 0, cards: 0, reviews: 0, files: 0 });
+
+// ---- desktops: a library, a driver, a network that can fail -----------------------------
+
+let clock = Date.now();
+const desktops = [];
+
+function desktop(name) {
+    const db = new Database(template);
+    db.pragma('foreign_keys = ON');
+    const secrets = new Map();
+    const net = { offline: false, hook: null, requests: [], alone: 0 };
+    const fetchVia = async (u, o = {}) => {
+        const url = String(u);
+        net.requests.push(`${o.method ?? 'GET'} ${new URL(url).pathname}`);
+        if (new URL(url).searchParams.get('alone') === '1') net.alone++;
+        if (net.offline) throw new TypeError('fetch failed');
+        if (net.hook) {
+            const r = await net.hook(url, o);
+            if (r) return r;
+        }
+        return fetch(u, o);
+    };
+    const dir = join(scratch, name);
+    mkdirSync(dir, { recursive: true });
+    const opened = [];
+    const stores = { vault: new S.MemoryStore(), media: new S.MemoryStore() };
+    const make = () => createSyncDriver({
+        db,
+        stores,
+        appBase: 'http://127.0.0.1:47001',
+        readSecret: (k) => secrets.get(k) ?? '',
+        writeSecret: (k, v) => (v ? secrets.set(k, v) : secrets.delete(k)),
+        openBrowser: (url) => { opened.push(url); return true; },
+        fetch: fetchVia,
+        now: () => clock,
+        backupDir: dir,
+        computerName: name,
+    });
+    const d = { name, db, secrets, net, dir, opened, stores, driver: make(), restart() { d.driver = make(); return d; } };
+    d.one = (sql, ...a) => db.prepare(sql).get(...a);
+    d.run = (sql, ...a) => db.prepare(sql).run(...a);
+    d.status = () => d.driver.status();
+    d.idle = () => d.driver._idle();
+    desktops.push(d);
+    return d;
+}
+
+let n = 0;
+/** A course with topics and cards, written as the app would. */
+function course(target, name, topics = 2, cards = 2) {
+    const run = (sql, ...a) => target.prepare(sql).run(...a);
+    const at = new Date(clock).toISOString();
+    const pid = run("INSERT INTO projects (name, created_at, updated_at, status) VALUES (?, ?, ?, 'active')", name, at, at).lastInsertRowid;
+    for (let t = 0; t < topics; t++) {
+        const nid = run('INSERT INTO nodes (project_id, title, notes, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+            pid, `${name} topic ${t + 1}`, `Notes ${++n}`, t, at, at).lastInsertRowid;
+        for (let c = 0; c < cards; c++) {
+            run('INSERT INTO flashcards (node_id, front, back, created_at) VALUES (?, ?, ?, ?)', nid, `${name} front ${t}.${c}`, `back ${++n}`, at);
+        }
+    }
+    return pid;
+}
+
+/** Play the person's browser: the connect page, signed in, presses Connect; then the return. */
+async function browserConnect(d, { address = MASTER, pressConnect = true } = {}) {
+    const begun = await d.driver.beginConnect({ address });
+    if (!begun.url) return { begun };
+    const page = new URL(begun.url);
+    const p = Object.fromEntries(page.searchParams);
+    if (!pressConnect) return { begun, p };
+    const offer = await post('/api/sync/connect/offer', { challenge: p.challenge, state: p.state, name: p.name, return: p.return });
+    const back = new URL(offer.body.redirect);
+    const finished = await d.driver.finishConnect({ code: back.searchParams.get('code'), state: back.searchParams.get('state') });
+    await d.idle();
+    return { begun, p, offer, finished };
+}
+
+async function req(method, path, { body, key, raw } = {}) {
+    const headers = {};
+    if (body !== undefined) headers['content-type'] = raw ? 'application/octet-stream' : 'application/json';
+    if (key) headers.authorization = `Bearer ${key}`;
+    const r = await fetch(MASTER + path, { method, headers, body: body === undefined ? undefined : raw ? body : JSON.stringify(body) });
+    const text = await r.text();
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch { parsed = text; }
+    return { status: r.status, body: parsed, headers: r.headers };
+}
+const post = (path, body, key) => req('POST', path, { body, key });
+const keyOf = (d) => JSON.parse(d.secrets.get(CONNECTION_SECRET) ?? 'null')?.key ?? null;
+
+/** Every travelling row equal between a desktop and the master. */
+function sameAsMaster(d) {
+    const want = S.wireMap(masterDb), got = S.wireMap(d.db);
+    const out = [];
+    for (const [k, v] of want) if (got.get(k) !== v) out.push(`${k}: ${S.columnDiff(v, got.get(k), d.name)}`);
+    for (const k of got.keys()) if (!want.has(k)) out.push(`${k} only on ${d.name}`);
+    return out.slice(0, 5);
+}
+const live = (db, t) => db.prepare(`SELECT COUNT(*) FROM ${t} WHERE deleted_at IS NULL`).pluck().get();
+const masterSummary = () => librarySummary(masterDb);
+
+// ============================================================================
+console.log('--- addresses ---');
+{
+    check('a bare name is an https address', masterOrigin('learn.example.org'), 'https://learn.example.org');
+    check('plain http to another computer is refused', masterOrigin('http://learn.example.org'), null);
+    check('plain http to this computer is a self-hosted master', masterOrigin('http://127.0.0.1:3001/some/page'), 'http://127.0.0.1:3001');
+    check('an address with a user name or password in it is refused', masterOrigin('https://me:pw@learn.example.org'), null);
+    check('nothing is no address', masterOrigin('  '), null);
+}
+
+// ============================================================================
+console.log('--- the hand-over ---');
+{
+    const d = desktop('handover');
+    d.net.offline = true;
+    check('offline at the click: said here, no browser opened', [await d.driver.beginConnect({ address: MASTER }), d.opened.length], [{ refused: 'offline' }, 0]);
+    d.net.offline = false;
+    d.net.hook = (url) => (url.endsWith('/api/sync/news') ? new Response('', { status: 503 }) : null);
+    check('a server that answers "unavailable" at the click: said here', (await d.driver.beginConnect({ address: MASTER })).refused, 'unreachable');
+    d.net.hook = null;
+    check('an address that is no server address is refused', await d.driver.beginConnect({ address: 'http://learn.example.org' }), { refused: 'bad_address' });
+
+    const { begun, p } = await browserConnect(d, { pressConnect: false });
+    check('the browser opens the master\'s connect page once', [d.opened.length, new URL(begun.url).origin + new URL(begun.url).pathname], [1, `${MASTER}/connect`]);
+    check('…with this computer\'s return address, its name and the protocol version', [p.return, p.name, p.v], ['http://127.0.0.1:47001/api/sync-client/return', 'handover', '1']);
+    check('waiting for the browser, with when it runs out', [d.status().phase, d.status().handover.expiresAt - d.status().handover.startedAt], ['waiting', 600_000]);
+
+    // The offer: only a return address on this computer receives a code.
+    const offer = (o) => post('/api/sync/connect/offer', { challenge: p.challenge, state: p.state, name: 'x', return: p.return, ...o });
+    for (const [why, back] of [['another site', 'https://evil.example/api/sync-client/return'], ['another path', 'http://127.0.0.1:47001/api/other'],
+        ['a query of its own', 'http://127.0.0.1:47001/api/sync-client/return?x=1'], ['no port', 'http://127.0.0.1/api/sync-client/return']]) {
+        check(`a return address on ${why} gets no code`, (await offer({ return: back })).body, { refused: 'bad_return' });
+    }
+    check('a state that is no state gets no code', (await offer({ state: 'a b' })).status, 400);
+    check('a challenge that is no challenge gets no code', (await offer({ challenge: 'short' })).status, 400);
+
+    const good = await offer({});
+    const back = new URL(good.body.redirect);
+    check('Connect sends the browser back with a code and the same state', [back.origin + back.pathname, back.searchParams.get('state')], [p.return, p.state]);
+    check('a return with another state is not this hand-over', await d.driver.finishConnect({ code: back.searchParams.get('code'), state: 'x'.repeat(43) }), { ok: false, reason: 'unknown' });
+    check('…and ends nothing: the real return may still come', d.status().phase, 'waiting');
+    const again = await browserConnect(d, { pressConnect: false });
+    const code2 = new URL((await post('/api/sync/connect/offer', { challenge: again.p.challenge, state: again.p.state, name: 'x', return: again.p.return })).body.redirect).searchParams.get('code');
+    const claimWrong = await post('/api/sync/connect/claim', { code: code2, verifier: 'v'.repeat(43), device: '00000000-0000-4000-8000-000000000001', name: 'x' });
+    check('a claim with the wrong verifier is refused', claimWrong.body, { refused: 'bad_code' });
+    check('…and spends the code', (await d.driver.finishConnect({ code: code2, state: again.p.state })).reason, 'refused');
+    check('a refused claim leaves sync off and no key', [syncIsOn(d.db), d.secrets.has(CONNECTION_SECRET)], [false, false]);
+    check('a claim for a device that is no uuid is refused', (await post('/api/sync/connect/claim', { code: 'x', verifier: 'y', device: 'NOT-A-UUID' })).status, 400);
+
+    const late = await browserConnect(d, { pressConnect: false });
+    clock += 11 * 60_000;
+    check('a hand-over finished after ten minutes has expired', (await d.driver.finishConnect({ code: 'c', state: late.p.state })).reason, 'expired');
+    clock -= 11 * 60_000;
+    const cancelled = await browserConnect(d, { pressConnect: false });
+    check('"Cancel" in the browser connects nothing', (await d.driver.finishConnect({ error: 'access_denied', state: cancelled.p.state })).reason, 'cancelled');
+    await browserConnect(d, { pressConnect: false });
+    check('the browser closed half-way: Cancel here ends the wait', d.driver.cancelConnect().phase, 'off');
+
+    const page = await req('GET', '/api/sync-client/return?code=x&state=y');
+    check('the return page on an app that started no hand-over says so, under a strict policy',
+        [page.status, /Nothing to finish/.test(page.body), page.headers.get('content-security-policy')?.startsWith("default-src 'none'"), page.headers.get('referrer-policy')],
+        [400, true, true, 'no-referrer']);
+}
+
+// ============================================================================
+console.log('--- a new account: both sides empty ---');
+const A = desktop('A');
+{
+    const r = await browserConnect(A);
+    check('connected', [r.finished.ok, A.status().phase], [true, 'idle']);
+    check('the master is a master now, this computer a computer', [isMaster(masterDb), syncIsOn(A.db), isMaster(A.db)], [true, true, false]);
+    const conn = JSON.parse(A.secrets.get(CONNECTION_SECRET));
+    check('the key and the address are kept in the credentials file, never the library', [conn.url, conn.key.length >= 40, JSON.stringify(A.db.prepare('SELECT * FROM settings').all()).includes(conn.key)], [MASTER, true, false]);
+    check('the master lists this computer as a sync connection, by its name', listDevices().filter(x => x.via === 'sync').map(x => x.name), ['A']);
+    check('a computer\'s key is no device token', deviceForToken(conn.key), null);
+    check('nothing was asked', A.status().choice, null);
+    await new Promise(r => setTimeout(r, 700));
+    const news = JSON.parse(readFileSync(join(scratch, 'master', NEWS_FILE_NAME), 'utf8'));
+    check('the news file is written beside the library: the master, what waits, each computer', [news.v, news.master === masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get(), typeof news.pending, typeof news.devices], [1, true, 'number', 'object']);
+}
+
+// ============================================================================
+console.log('--- this computer\'s library goes up to an empty account ---');
+{
+    // A second account on its own master is out of reach here: the same
+    // master, emptied, stands for an empty account.
+    course(A.db, 'Biology', 3, 3);
+    clock += LOCAL_CHANGE_WAIT_MS + 1000;
+    A.driver._tick(); // sees the change
+    clock += LOCAL_CHANGE_WAIT_MS + 1000;
+    A.driver._tick(); // 30 seconds later: a round
+    await A.idle();
+    check('a change here goes up 30 seconds after the last edit', [masterSummary().courses, masterSummary().cards], [1, 9]);
+    check('equal', sameAsMaster(A), []);
+}
+
+// ============================================================================
+console.log('--- a second computer joins an account that holds a library ---');
+const Bd = desktop('B');
+{
+    const r = await browserConnect(Bd);
+    check('connected without a question', [r.finished.ok, Bd.status().phase, Bd.status().choice], [true, 'idle', null]);
+    check('the account\'s library came down whole', sameAsMaster(Bd), []);
+    check('the two computers have their own keys', new Set([keyOf(A), keyOf(Bd)]).size, 2);
+}
+
+// ============================================================================
+console.log('--- offline on both, edits on both, then both equal ---');
+{
+    A.net.offline = true;
+    Bd.net.offline = true;
+    A.run("UPDATE nodes SET title = 'Cells (edited on A)' WHERE title = 'Biology topic 1'");
+    course(Bd.db, 'Chemistry', 1, 2);
+    A.driver.syncNow();
+    await A.idle();
+    const st = A.status();
+    check('offline: said, with when it tries again, the edits waiting', [st.phase, st.retryAt - clock, st.waiting.lines > 0], ['offline', 30_000, true]);
+    A.driver.syncNow();
+    await A.idle();
+    check('the wait grows: a minute after the second miss', A.status().retryAt - clock, 60_000);
+    A.net.offline = false;
+    Bd.net.offline = false;
+    clock += 61_000;
+    A.driver._tick();
+    await A.idle();
+    check('back online: the next try goes through', [A.status().phase, A.status().retryAt], ['idle', null]);
+    Bd.driver.focus();
+    await Bd.idle();
+    A.driver.syncNow();
+    await A.idle();
+    check('A equals the master', sameAsMaster(A), []);
+    check('B equals the master', sameAsMaster(Bd), []);
+    check('both edits are everywhere', [A.one("SELECT COUNT(*) AS n FROM nodes WHERE title = 'Cells (edited on A)'").n, A.one("SELECT COUNT(*) AS n FROM projects WHERE name = 'Chemistry'").n,
+        Bd.one("SELECT COUNT(*) AS n FROM nodes WHERE title = 'Cells (edited on A)'").n], [1, 1, 1]);
+    check('nothing is whole-broken', [...S.whole({ name: 'A', db: A.db }), ...S.whole({ name: 'B', db: Bd.db })], []);
+}
+
+// ============================================================================
+console.log('--- "anything new?" ---');
+{
+    Bd.run("UPDATE flashcards SET back = 'changed on B' WHERE front = 'Chemistry front 0.0'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    const before = A.net.requests.length;
+    clock += NEWS_EVERY_MS + 1000;
+    A.driver._tick();
+    await A.idle();
+    const asked = A.net.requests.slice(before);
+    check('a minute on, the computer asks the mark, sees it moved, and runs a round', [asked[0], asked.includes('POST /api/sync/pull')], ['GET /api/sync/news', true]);
+    check('the change arrived', A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, 'changed on B');
+    const quiet = A.net.requests.length;
+    clock += NEWS_EVERY_MS + 1000;
+    A.driver._tick();
+    await A.idle();
+    check('an unchanged mark runs no round', A.net.requests.slice(quiet), ['GET /api/sync/news']);
+}
+
+// ============================================================================
+console.log('--- a resent push is judged once ---');
+{
+    const key = keyOf(A);
+    const device = deviceId(A.db);
+    const { WIRE_PROTOCOL } = await import(B + 'syncWire.js');
+    const line = { t: 'settings', k: 'daily_goal_minutes', g: 'value', b: null, at: new Date(clock).toISOString(), v: { value: '25' } };
+    const body = { protocol: WIRE_PROTOCOL, device, request: '11111111-2222-4333-8444-555555555555', lines: [line] };
+    const logCount = () => masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get();
+    const first = await post('/api/sync/push', body, key);
+    const afterFirst = logCount();
+    const second = await post('/api/sync/push', body, key);
+    check('the same request id gets the same answer', JSON.stringify(second.body), JSON.stringify(first.body));
+    check('…and nothing is judged a second time', logCount(), afterFirst);
+    check('a request id that is no uuid is refused', (await post('/api/sync/push', { ...body, request: 'again' }, key)).body.refused, 'bad_value');
+    check('a push sent alone holds exactly one line', (await req('POST', '/api/sync/push?alone=1', { body: { ...body, request: undefined, lines: [line, line] }, key })).status, 400);
+
+    // The answer lost on the way back: the computer sends it again, same id.
+    let lost = 0;
+    A.net.hook = async (url, o) => {
+        if (!url.includes('/api/sync/push') || lost) return null;
+        lost++;
+        await (await fetch(url, o)).text();
+        throw new TypeError('fetch failed');
+    };
+    A.run("UPDATE projects SET name = 'Biology (renamed)' WHERE name = 'Biology'");
+    const keptBefore = masterDb.prepare('SELECT COUNT(*) FROM sync_kept').pluck().get();
+    A.driver.syncNow();
+    await A.idle();
+    A.net.hook = null;
+    check('an answer lost on the way back: the round still ends well', [lost, A.status().phase], [1, 'idle']);
+    check('…and the master kept no conflict from judging it twice', masterDb.prepare('SELECT COUNT(*) FROM sync_kept').pluck().get(), keptBefore);
+    check('equal', sameAsMaster(A), []);
+}
+
+// ============================================================================
+console.log('--- large lines, a full library, a plan with no room ---');
+{
+    // A document's text may be far larger than a push (syncWire.js DOC).
+    const big = 'x'.repeat(2.2 * 1_048_576);
+    const node = A.one("SELECT id, project_id FROM nodes WHERE title = 'Biology topic 2'");
+    A.run("INSERT INTO documents (node_id, project_id, title, content, file_type, status) VALUES (?, ?, 'Long reading', ?, 'txt', 'ready')", node.id, node.project_id, big);
+    const aloneBefore = A.net.alone;
+    A.driver.syncNow();
+    await A.idle();
+    check('one line over the push cap goes alone and arrives', masterDb.prepare("SELECT length(content) AS n FROM documents WHERE title = 'Long reading'").get()?.n, big.length);
+    check('…sent as ?alone=1', A.net.alone - aloneBefore, 1);
+
+    // The site's front desk refuses it as too large: kept here, shown in the list.
+    A.net.hook = (url) => (url.includes('alone=1') ? new Response(JSON.stringify({ refused: 'too_large', max: 16 }), { status: 413, headers: { 'content-type': 'application/json' } }) : null);
+    A.run("UPDATE documents SET content = ? WHERE title = 'Long reading'", `${big}y`);
+    A.driver.syncNow();
+    await A.idle();
+    A.net.hook = null;
+    const kept = A.driver.kept();
+    check('a line the master refuses as too large is kept on this computer, by its reason', [A.status().phase, kept.some(k => k.reason === 'too_large')], ['idle', true]);
+    check('the kept list names the row', kept.find(k => k.reason === 'too_large')?.title, 'Long reading');
+    const id = kept.find(k => k.reason === 'too_large').id;
+    check('a kept version can be let go', [A.driver.forgetKept(id), A.driver.kept().some(k => k.id === id)], [true, false]);
+
+    // A full library on the master: every line waits, nothing is lost.
+    A.net.hook = (url) => (url.includes('/api/sync/push') ? new Response(JSON.stringify({ refused: 'library_full' }), { status: 507, headers: { 'content-type': 'application/json' } }) : null);
+    A.run("UPDATE flashcards SET back = 'held while full' WHERE front = 'Biology front 0.0'");
+    A.driver.syncNow();
+    await A.idle();
+    check('a full library holds the line here and says so', [A.status().notices, A.status().waiting.lines > 0], [['library_full'], true]);
+    A.net.hook = null;
+    A.driver.syncNow();
+    await A.idle();
+    check('room again: the held line goes, the notice goes', [A.status().notices, masterDb.prepare("SELECT COUNT(*) FROM flashcards WHERE back = 'held while full'").pluck().get()], [[], 1]);
+
+    // A plan with no room for a file: the file waits on this computer.
+    let asked = null;
+    globalThis.__room = (f) => { asked = f; return 'over_plan'; };
+    const pic = Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 300 }, (_, i) => i % 256)]);
+    const { hash, size } = A.stores.media.put(pic);
+    const pid = A.one("SELECT id FROM projects WHERE name = 'Biology (renamed)'").id;
+    A.run("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'cell.jpg', 'image/jpeg', 'image', ?)", pid, hash, size);
+    A.driver.syncNow();
+    await A.idle();
+    const { mediaStorage } = await import(B + 'vaultStorage.js');
+    check('the plan is asked with the file and the computer', [asked?.store, asked?.hash, asked?.size, asked?.device], ['media', hash, size, deviceId(A.db)]);
+    check('no room on the plan: the file stays on this computer, said why', [mediaStorage.exists(hash), A.status().files.localReasons], [false, { over_plan: 1 }]);
+    check('…while its row went up', masterDb.prepare('SELECT COUNT(*) FROM media_files WHERE hash = ?').pluck().get(hash), 1);
+    globalThis.__room = null;
+    A.driver.syncNow();
+    await A.idle();
+    check('room again: the next round takes it', [mediaStorage.exists(hash), A.status().files.local], [true, 0]);
+}
+
+// ============================================================================
+console.log('--- an edit made while a round runs survives it ---');
+{
+    let edited = false;
+    A.net.hook = async (url, o) => {
+        if (url.includes('/api/sync/pull') && !edited) {
+            edited = true;
+            A.run("UPDATE nodes SET title = 'Typed during the round' WHERE title = 'Biology topic 3'");
+        }
+        return null;
+    };
+    A.run("UPDATE flashcards SET back = 'before the round' WHERE front = 'Biology front 1.1'");
+    A.driver.syncNow();
+    await A.idle();
+    A.net.hook = null;
+    check('the edit made during the round is still here', A.one("SELECT COUNT(*) AS n FROM nodes WHERE title = 'Typed during the round'").n, 1);
+    A.driver.syncNow();
+    await A.idle();
+    check('…and goes up with the next round', masterDb.prepare("SELECT COUNT(*) FROM nodes WHERE title = 'Typed during the round'").pluck().get(), 1);
+}
+
+// ============================================================================
+console.log('--- the clock, and a master that needs an update ---');
+{
+    clock += 10 * 60_000;
+    A.driver.syncNow();
+    await A.idle();
+    check('this computer\'s clock ten minutes off: a warning', A.status().clockWarning, true);
+    clock -= 10 * 60_000;
+    A.driver.syncNow();
+    await A.idle();
+    check('…gone once it is right', A.status().clockWarning, false);
+    A.net.hook = (url) => (url.includes('/api/sync/hello')
+        ? new Response(JSON.stringify({ refused: 'update_needed', side: 'sender', detail: 'x' }), { headers: { 'content-type': 'application/json' } }) : null);
+    A.driver.syncNow();
+    await A.idle();
+    check('a master that speaks a newer protocol: paused, this app to update', [A.status().phase, A.status().paused], ['paused', { refused: 'update_needed', side: 'sender' }]);
+    A.net.hook = null;
+    A.driver.syncNow();
+    await A.idle();
+    check('updated: it goes on', A.status().phase, 'idle');
+}
+
+// ============================================================================
+console.log('--- the app restarted while connected ---');
+{
+    const logBefore = masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get();
+    A.restart();
+    check('a new start reads its connection', A.status().phase, 'idle');
+    A.driver.syncNow();
+    await A.idle();
+    check('…and its first round asks nothing and sends nothing again', [A.status().choice, masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get()], [null, logBefore]);
+}
+
+// ============================================================================
+console.log('--- a key removed on the master ---');
+{
+    const row = listDevices().find(x => x.via === 'sync' && x.name === 'B');
+    removeDevice(row.id);
+    Bd.run("UPDATE flashcards SET back = 'edited while removed' WHERE front = 'Chemistry front 0.1'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    check('a removed key: rounds stop and the screen says so', Bd.status().phase, 'removed');
+    clock += 10 * 60_000;
+    Bd.driver._tick();
+    await Bd.idle();
+    check('…and are not retried', Bd.status().phase, 'removed');
+    check('the edit is still waiting here', Bd.status().waiting.lines > 0, true);
+    const r = await browserConnect(Bd);
+    check('connecting again goes on where it stopped: no question', [r.finished.ok, Bd.status().phase, Bd.status().choice], [true, 'idle', null]);
+    check('…and the edit made meanwhile arrived', masterDb.prepare("SELECT COUNT(*) FROM flashcards WHERE back = 'edited while removed'").pluck().get(), 1);
+}
+
+// ============================================================================
+console.log('--- both sides full ---');
+const C = desktop('C');
+{
+    course(C.db, 'History', 2, 1);
+    const r = await browserConnect(C);
+    const st = C.status();
+    check('both hold a library: the question, nothing changed yet', [r.finished.ok, st.phase], [true, 'choose']);
+    check('…with what each side holds', [st.choice.here.courses, st.choice.here.cards, st.choice.there.courses, st.choice.there.cards],
+        [1, 2, masterSummary().courses, masterSummary().cards]);
+    check('…and no round runs meanwhile', [C.driver.syncNow().ok, C.status().phase], [true, 'choose']);
+    check('an answer that is no answer is refused', C.driver.choose('both'), { refused: 'nothing_to_choose' });
+    C.driver.choose('account');
+    await C.idle();
+    const backups = readdirSync(C.dir).filter(f => f.startsWith('before-sync-'));
+    check('"Keep my account\'s": this computer\'s library is saved first', backups.length, 1);
+    const saved = new Database(join(C.dir, backups[0]), { readonly: true });
+    check('…whole: the saved copy holds History', saved.prepare("SELECT COUNT(*) FROM projects WHERE name = 'History'").pluck().get(), 1);
+    saved.close();
+    check('…then the account\'s library is here, and History is not', [sameAsMaster(C), live(C.db, 'projects'), C.one("SELECT COUNT(*) AS n FROM projects WHERE name = 'History'").n],
+        [[], masterSummary().courses, 0]);
+    check('the status names the backup', C.status().backup?.file === join(C.dir, backups[0]), true);
+}
+
+const D = desktop('D');
+{
+    course(D.db, 'Physics', 2, 2);
+    await browserConnect(D);
+    check('the next computer with a library is asked too', D.status().phase, 'choose');
+    const masterBefore = masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get();
+    D.driver.choose('computer');
+    await D.idle();
+    const masterAfter = masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get();
+    const saved = readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-'));
+    check('"Keep this computer\'s": the account\'s library is saved on the master first', saved.length, 1);
+    check('…the master starts again under a new id', masterBefore !== masterAfter, true);
+    check('…and holds this computer\'s library only', [sameAsMaster(D), masterSummary().courses], [[], 1]);
+    A.driver.syncNow();
+    await A.idle();
+    check('every other computer is asked again before it sends anything', [A.status().phase, A.status().choice?.replaced, A.status().choice?.there.courses], ['choose', true, 1]);
+    check('…and sent nothing meanwhile', masterSummary().courses, 1);
+    A.driver.choose('account');
+    await A.idle();
+    check('it took the account\'s library', sameAsMaster(A), []);
+    check('one backup kept on the master, the newest', readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-')).length, 1);
+}
+
+// ============================================================================
+console.log('--- disconnect ---');
+{
+    let release = null;
+    D.net.hook = async (url) => {
+        if (url.includes('/api/sync/pull') && !release) await new Promise(r => { release = r; });
+        return null;
+    };
+    D.run("UPDATE nodes SET title = 'Waves' WHERE title = 'Physics topic 1'");
+    D.driver.syncNow();
+    while (!release) await new Promise(r => setTimeout(r, 5));
+    const keyBefore = keyOf(D);
+    const disconnected = D.driver.disconnect();
+    release();
+    const st = await disconnected;
+    D.net.hook = null;
+    check('disconnect during a round ends it', st.phase, 'off');
+    check('the key is gone here and on the master', [D.secrets.has(CONNECTION_SECRET), (await post('/api/sync/hello', { device: '00000000-0000-4000-8000-000000000000' }, keyBefore)).status], [false, 401]);
+    check('the library stays whole, sync off', [live(D.db, 'projects'), D.one("SELECT COUNT(*) AS n FROM nodes WHERE title = 'Waves'").n, syncIsOn(D.db)], [1, 1, false]);
+    check('the master no longer lists it', listDevices().filter(x => x.via === 'sync').map(x => x.name).includes('D'), false);
+}
+
+// ============================================================================
+console.log('--- who gets in ---');
+{
+    const key = keyOf(A);
+    const other = '00000000-0000-4000-8000-0000000000ff';
+    check('a computer\'s key speaks for its own device only', (await post('/api/sync/pull', { device: other, after: 0 }, key)).status, 403);
+    const phone = addDevice({ name: 'Phone', via: 'qr' });
+    check('a phone\'s token is no computer key', (await post('/api/sync/hello', { device: deviceId(A.db) }, phone.token)).body, { refused: 'not_connected' });
+    check('no key at all: not connected', (await post('/api/sync/hello', { device: deviceId(A.db) })).body, { refused: 'not_connected' });
+    check('…nor for the summary', (await req('GET', '/api/sync/summary')).status, 401);
+    check('a claim needs no key, but a code', (await post('/api/sync/connect/claim', { code: 'nope', verifier: 'x', device: other })).body, { refused: 'bad_code' });
+    setSecret(CONNECTION_SECRET, JSON.stringify({ url: 'https://elsewhere.example', key: 'k'.repeat(43) }));
+    check('a library connected as a computer offers no codes', (await post('/api/sync/connect/offer', { challenge: 'c'.repeat(43), state: 's'.repeat(43), return: 'http://127.0.0.1:1/api/sync-client/return' })).body, { refused: 'is_desktop' });
+    deleteSecrets(CONNECTION_SECRET);
+    const M = desktop('M');
+    enableMaster(M.db);
+    check('a library that is a master does not connect to another', await M.driver.beginConnect({ address: MASTER }), { refused: 'is_master' });
+}
+
+// ============================================================================
+for (const d of desktops) await d.driver.stop();
+server.close();
+console.log(`\n${pass} passed, ${fail} failed`);
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows holds the database open */ }
+process.exit(fail ? 1 : 0);

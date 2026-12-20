@@ -82,6 +82,7 @@ import * as devicesApi from './routes/devices.js';
 import * as agentApi from './routes/agent.js';
 import * as shortCoursesApi from './routes/shortCourses.js';
 import * as liveApi from './routes/live.js';
+import * as syncApi from './routes/sync.js';
 
 const app = routeTable('app');
 
@@ -383,6 +384,14 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // holds no session. It can write one capped, sanitised log line.
     app.use(createBootReportRouter());
 
+    // --- Sync (server/routes/sync.js) -------------------------------------------
+    // PUBLIC as a path, never as access: each master route lets in only a
+    // connected computer's key, the API key or the deployment's own sign-in,
+    // and refuses the rest with 401. A computer holds no session to send. The
+    // browser's return to a connecting computer finishes only a hand-over this
+    // app started.
+    mount(syncApi.masterRoutes);
+
     // Everything below this line requires a valid session/bearer when a password is set.
     app.use('/api', requireAuth);
     // A body the public parser above already read is not read again.
@@ -468,6 +477,9 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // feature on or naming its model does not.
     app.use('/api/embeddings/settings', freshPasswordWhen(req => writes(req) && req.body?.provider !== undefined));
     if (desktop) app.use(desktop.protectedRouter);
+    // Connecting this library to an account, choosing which library to keep,
+    // and disconnecting are the computer's to decide; a phone reads the state.
+    app.use('/api/sync-client', onTheComputer);
 
     mount(projectsApi.listRoutes);
     mount(tasksApi.routes);
@@ -525,6 +537,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(flashcardsApi.dueRoutes);
     mount(agentApi.routes);
     mount(liveApi.routes);
+    mount(syncApi.routes);
     mount(tailMiddleware);
     assertEveryBlockMounted(mounted);
     return app;
