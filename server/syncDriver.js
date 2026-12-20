@@ -1,0 +1,554 @@
+// server/syncDriver.js — a desktop app's sync, from "Sync with my account" in
+// Settings to every round after it.
+//
+// Connecting (syncConnect.js): the browser hand-over, then the first
+// connection (syncLibrary.js, plan 5.6):
+//   - only this computer holds a library: it goes up;
+//   - only the account holds one (or neither does): it comes down;
+//   - both hold one: the person picks which to keep, and the other is saved
+//     whole first. The same question comes back when the account's library is
+//     replaced from another computer (a new master id in hello).
+//
+// Rounds (syncDevice.js, then syncFiles.js), one at a time:
+//   - when the app starts;
+//   - 30 seconds after the last change here (the change list is looked at
+//     every 5 seconds; a burst of edits is one round);
+//   - when the window gets focus;
+//   - when the master's "anything new?" mark moved (asked once a minute).
+// With no answer from the master, rounds wait 30 s, 1, 2, then 5 minutes;
+// focus tries again at once. A removed key (401) is never retried: the screen
+// offers to connect again, and the change list keeps every edit meanwhile, so
+// connecting again to the same master goes on where it stopped.
+//
+// Disconnecting ends any round at its next request (and the request in
+// flight), tells the master to forget this computer's key, and turns the
+// change list off; the library stays whole. Connecting again later is a first
+// connection again.
+//
+// The key and the address live in the credentials file (secrets.js), never in
+// the library. No database import: the app and the gates hand everything in.
+
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { queueWholeLibrary, roundState, syncRound } from './syncDevice.js';
+import { fileRound, fileState } from './syncFiles.js';
+import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
+import { ensureKept, keptVersions } from './syncProtocol.js';
+import { isMaster } from './syncMaster.js';
+import { backupLibrary, backupName, emptyLibrary, forgetMaster, holdsLibrary, librarySummary, waitingLines } from './syncLibrary.js';
+import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
+import { HANDOVER_TTL_MS, RETURN_PATH, cleanName, newHandover, sameSecret } from './syncConnect.js';
+
+export const DEFAULT_MASTER = 'https://learn.terramentor.com';
+export const CONNECTION_SECRET = 'sync_connection';
+export const LOCAL_CHANGE_WAIT_MS = 30_000;
+export const NEWS_EVERY_MS = 60_000;
+export const TICK_MS = 5_000;
+export const BACKOFF_MS = Object.freeze([30_000, 60_000, 120_000, 300_000]);
+const ACCOUNT_EVERY_MS = 5 * 60_000;
+const FOCUS_GAP_MS = 15_000;
+
+const metaOf = (db, name) => (syncIsOn(db) ? db.prepare('SELECT value FROM sync_meta WHERE name = ?').pluck().get(name) ?? null : null);
+
+/** A plain sentence for a failure, never a stack. */
+function failureOf(err) {
+    if (err instanceof SyncHttpError) return { kind: err.kind, status: err.status };
+    return { kind: 'failed', status: null };
+}
+
+/**
+ * @param {{
+ *   db: import('better-sqlite3').Database,
+ *   stores: { vault: object, media: object },
+ *   appBase: string,
+ *   readSecret: (name: string) => string,
+ *   writeSecret: (name: string, value: string) => void,
+ *   openBrowser?: ((url: string) => Promise<boolean> | boolean) | null,
+ *   fetch?: typeof fetch,
+ *   now?: () => number,
+ *   timers?: { setInterval: Function, clearInterval: Function, setTimeout: Function, clearTimeout: Function },
+ *   backupDir: string,
+ *   computerName?: string,
+ *   log?: (line: string) => void,
+ * }} deps
+ */
+export function createSyncDriver(deps) {
+    const {
+        db, stores, appBase, readSecret, writeSecret, openBrowser = null, fetch: fetchImpl = globalThis.fetch,
+        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {},
+    } = deps;
+
+    const s = {
+        connection: null,
+        handover: null,
+        claiming: false,
+        checking: false,
+        choice: null,
+        firstCopy: null,
+        firstTotal: 0,
+        running: null,
+        again: false,
+        stopping: false,
+        abort: null,
+        removed: false,
+        paused: null,
+        offline: null,
+        error: null,
+        failures: 0,
+        retryAt: null,
+        lastAttemptAt: null,
+        lastRound: null,
+        mark: null,
+        lastNewsAt: 0,
+        lastSig: null,
+        changeSeenAt: null,
+        account: null,
+        accountAt: 0,
+        clockWarning: false,
+        notices: new Set(),
+        backup: null,
+        files: null,
+        interval: null,
+        lastConnectError: null,
+    };
+
+    function loadConnection() {
+        try {
+            const raw = readSecret(CONNECTION_SECRET);
+            const c = raw ? JSON.parse(raw) : null;
+            s.connection = c && masterOrigin(c.url) && typeof c.key === 'string' ? c : null;
+        } catch { s.connection = null; }
+    }
+    loadConnection();
+
+    const client = (conn = s.connection) => httpMaster({
+        url: conn.url, key: conn.key, fetch: fetchImpl, stop: () => s.stopping,
+        signal: s.abort?.signal, notice: (n) => s.notices.add(n),
+    });
+
+    const sig = () => {
+        if (!syncIsOn(db)) return null;
+        const r = db.prepare('SELECT COUNT(*) AS n, MAX(changed_at) AS m FROM sync_changes').get();
+        return `${r.n}|${r.m ?? ''}`;
+    };
+
+    // ---- running one thing at a time ------------------------------------------------
+
+    function run(label, job) {
+        if (s.running) { if (label !== 'choose') s.again = true; return s.running; }
+        s.abort = new AbortController();
+        s.lastAttemptAt = now();
+        s.running = (async () => {
+            try {
+                await job();
+                s.failures = 0;
+                s.retryAt = null;
+                s.offline = null;
+                s.error = null;
+            } catch (err) {
+                const f = failureOf(err);
+                if (f.kind === 'stopped') return;
+                if (f.kind === 'not_connected') { s.removed = true; s.offline = null; return; }
+                s.failures++;
+                const wait = Math.max(BACKOFF_MS[Math.min(s.failures, BACKOFF_MS.length) - 1], err?.retryAfterMs ?? 0);
+                s.retryAt = now() + wait;
+                if (f.kind === 'offline' || f.kind === 'later') { s.offline = f.kind; return; }
+                s.offline = null;
+                s.error = f;
+                log(`[sync] ${label} failed: ${err?.message ?? err}`);
+            } finally {
+                s.lastSig = sig();
+                s.changeSeenAt = null;
+                s.running = null;
+                s.abort = null;
+                if (s.again && !s.stopping && !s.choice) {
+                    s.again = false;
+                    timers.setTimeout(() => kick('again'), 0);
+                }
+            }
+        })();
+        return s.running;
+    }
+
+    /** One round now, or after the running one. */
+    function kick(reason = 'now') {
+        if (!s.connection || s.removed || s.stopping || s.choice || s.handover || s.claiming) return null;
+        return run(reason, cycle);
+    }
+
+    async function cycle() {
+        const master = client();
+        // Never connected to a master yet (or forgotten): the first connection.
+        if (!syncIsOn(db) || !metaOf(db, 'master')) return survey(master, { replaced: false });
+        return round(master);
+    }
+
+    async function round(master) {
+        let mark = null;
+        try { mark = (await master.news(deviceId(db)))?.mark ?? null; } catch (err) {
+            if (!(err instanceof SyncHttpError) || err.kind !== 'failed') throw err;
+        }
+        s.notices.delete('library_full');
+        const rows = await syncRound(db, master, { now: now(), askOnNewMaster: true });
+        if (rows.paused) {
+            if (rows.paused.refused === 'master_changed') return survey(master, { replaced: true });
+            s.paused = rows.paused;
+            return;
+        }
+        const files = await fileRound(db, stores, master, { now: now() });
+        s.files = fileState(db, stores);
+        s.paused = files.paused ?? null;
+        s.mark = mark;
+        s.clockWarning = !!rows.clockWarning;
+        s.lastRound = {
+            at: now(), sent: rows.sent, accepted: rows.accepted, merged: rows.merged, refused: rows.refused, held: rows.held,
+            pulled: rows.pulled, applied: rows.applied, waiting: rows.waiting, filesUp: files.sent ?? 0, filesDown: files.fetched ?? 0,
+        };
+        s.firstCopy = null;
+        s.backup = s.backup && now() - s.backup.at < 7 * 86_400_000 ? s.backup : null;
+        if (now() - s.accountAt > ACCOUNT_EVERY_MS) await refreshAccount(master);
+    }
+
+    async function refreshAccount(master) {
+        try {
+            const a = await master.account();
+            s.account = { label: typeof a?.label === 'string' ? a.label : null, storage: storageOf(a?.storage) };
+            s.accountAt = now();
+        } catch (err) {
+            if (err instanceof SyncHttpError && err.kind === 'not_connected') throw err;
+        }
+    }
+
+    const storageOf = (st) => (st && Number.isFinite(st.used) && Number.isFinite(st.limit) && st.limit > 0
+        ? { used: Math.max(0, st.used), limit: st.limit } : null);
+
+    /** The first connection, or the account's library replaced from elsewhere. */
+    async function survey(master, { replaced }) {
+        s.checking = true;
+        let here, there;
+        try {
+            here = librarySummary(db);
+            there = await master.summary();
+        } finally { s.checking = false; }
+        if (!there || typeof there !== 'object') throw new SyncHttpError('failed', 'the master did not say what it holds');
+        if (holdsLibrary(here) && holdsLibrary(there)) {
+            s.choice = { here, there, replaced };
+            return;
+        }
+        if (holdsLibrary(here)) return keepComputer(master, { replace: false });
+        return keepAccount(master, { empty: false });
+    }
+
+    function backupHere() {
+        const file = backupLibrary(db, join(backupDir, backupName(now())));
+        s.backup = { file, at: now() };
+        return file;
+    }
+
+    async function keepComputer(master, { replace }) {
+        if (replace) {
+            backupHere();
+            await master.replace(deviceId(db));
+        }
+        forgetMaster(db);
+        queueWholeLibrary(db, { at: new Date(now()).toISOString() });
+        s.firstCopy = 'up';
+        s.firstTotal = waitingLines(db);
+        await round(master);
+    }
+
+    async function keepAccount(master, { empty }) {
+        if (empty) {
+            backupHere();
+            emptyLibrary(db);
+        }
+        forgetMaster(db);
+        s.firstCopy = 'down';
+        s.firstTotal = 0;
+        await round(master);
+    }
+
+    // ---- what the screen presses --------------------------------------------------
+
+    /**
+     * Start connecting: check the master answers at all, then open the
+     * person's browser at its connect page. Returns the page's address (the
+     * screen offers it again, for a browser that did not open).
+     */
+    async function beginConnect({ address = null } = {}) {
+        if (isMaster(db)) return { refused: 'is_master' };
+        if (s.connection && !s.removed) return { refused: 'connected' };
+        const url = masterOrigin(address || s.connection?.url || DEFAULT_MASTER);
+        if (!url) return { refused: 'bad_address' };
+        s.lastConnectError = null;
+        // Offline at the click: say so here, not in a browser tab.
+        try {
+            const res = await fetchImpl(new URL('/api/sync/news', url), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000) });
+            if ([502, 503, 504].includes(res.status)) return { refused: 'unreachable', status: res.status };
+        } catch {
+            return { refused: 'offline' };
+        }
+        const h = newHandover();
+        const page = new URL('/connect', url);
+        page.searchParams.set('return', appBase + RETURN_PATH);
+        page.searchParams.set('state', h.state);
+        page.searchParams.set('challenge', h.challenge);
+        page.searchParams.set('name', cleanName(computerName));
+        page.searchParams.set('v', '1');
+        s.handover = { ...h, url, page: page.href, startedAt: now() };
+        s.choice = null;
+        let opened = false;
+        try { opened = !!(await openBrowser?.(page.href)); } catch { opened = false; }
+        return { url: page.href, opened };
+    }
+
+    function cancelConnect() {
+        s.handover = null;
+        return status();
+    }
+
+    /**
+     * The browser came back. Returns `{ ok }` or `{ ok: false, reason }` for
+     * the page the browser shows: `unknown` (no hand-over here with that
+     * state), `expired`, `cancelled`, or why the claim failed.
+     */
+    async function finishConnect({ code, state, error }) {
+        const h = s.handover;
+        if (!h || !sameSecret(String(state ?? ''), h.state)) return { ok: false, reason: 'unknown' };
+        s.handover = null;
+        if (now() - h.startedAt > HANDOVER_TTL_MS) return { ok: false, reason: 'expired' };
+        if (error) return { ok: false, reason: 'cancelled' };
+        if (typeof code !== 'string' || !code) return { ok: false, reason: 'unknown' };
+        s.claiming = true;
+        const wasOn = syncIsOn(db);
+        try {
+            const device = enableSync(db);
+            let r;
+            try {
+                r = await httpMaster({ url: h.url, fetch: fetchImpl }).claim({ code, verifier: h.verifier, device, name: cleanName(computerName) });
+            } catch (err) {
+                if (!wasOn) disableSync(db);
+                s.lastConnectError = failureOf(err).kind;
+                return { ok: false, reason: failureOf(err).kind === 'offline' ? 'offline' : 'refused' };
+            }
+            if (typeof r?.key !== 'string' || r.key.length < 32) {
+                if (!wasOn) disableSync(db);
+                return { ok: false, reason: 'refused' };
+            }
+            // Connected before to another master: what this copy knew of that one is forgotten.
+            const sameMaster = s.connection && s.connection.url === h.url;
+            const conn = {
+                url: h.url, key: r.key, label: typeof r.account?.label === 'string' ? r.account.label : null,
+                name: cleanName(computerName), connectedAt: new Date(now()).toISOString(),
+            };
+            writeSecret(CONNECTION_SECRET, JSON.stringify(conn));
+            s.connection = conn;
+            if (!sameMaster && wasOn) forgetMaster(db);
+            s.removed = false;
+            s.paused = null;
+            s.error = null;
+            s.account = conn.label ? { label: conn.label, storage: null } : null;
+            s.accountAt = 0;
+        } finally { s.claiming = false; }
+        kick('connected');
+        return { ok: true, label: s.connection.label };
+    }
+
+    /** "Keep this computer's library" or "Keep my account's library". */
+    function choose(keep) {
+        if (!s.choice || !['computer', 'account'].includes(keep) || s.running) return { refused: 'nothing_to_choose' };
+        s.choice = null;
+        const master = client();
+        run('choose', () => (keep === 'computer' ? keepComputer(master, { replace: true }) : keepAccount(master, { empty: true })));
+        return { ok: true };
+    }
+
+    function syncNow() {
+        if (!s.connection || s.removed) return { refused: 'not_connected' };
+        s.retryAt = null;
+        kick('now');
+        return { ok: true };
+    }
+
+    /** The window got focus: a round, unless one ran a moment ago. */
+    function focus() {
+        if (!s.connection || s.running) return;
+        if (s.lastAttemptAt && now() - s.lastAttemptAt < FOCUS_GAP_MS) return;
+        s.retryAt = null;
+        kick('focus');
+    }
+
+    /** Stop trading: the copy here stays whole. */
+    async function disconnect() {
+        const conn = s.connection;
+        s.stopping = true;
+        s.abort?.abort();
+        try { await s.running; } catch { /* ended */ }
+        try {
+            if (conn && !s.removed) await httpMaster({ url: conn.url, key: conn.key, fetch: fetchImpl, timeoutMs: 8000 }).disconnect();
+        } catch { /* offline: the key stays listed on the master until it is removed there */ }
+        writeSecret(CONNECTION_SECRET, '');
+        if (syncIsOn(db) && !isMaster(db)) disableSync(db);
+        Object.assign(s, {
+            connection: null, handover: null, choice: null, firstCopy: null, removed: false, paused: null, offline: null,
+            error: null, failures: 0, retryAt: null, lastRound: null, mark: null, account: null, accountAt: 0,
+            clockWarning: false, files: null, stopping: false,
+        });
+        s.notices.clear();
+        return status();
+    }
+
+    // ---- the clock ------------------------------------------------------------------
+
+    function tick() {
+        if (!s.connection || s.removed || s.stopping || s.running || s.choice || s.handover) return;
+        const t = now();
+        if (s.retryAt) {
+            if (t >= s.retryAt) { s.retryAt = null; kick('retry'); }
+            return;
+        }
+        const g = sig();
+        if (g !== s.lastSig) { s.lastSig = g; s.changeSeenAt = t; }
+        if (s.changeSeenAt && t - s.changeSeenAt >= LOCAL_CHANGE_WAIT_MS) { s.changeSeenAt = null; kick('change'); return; }
+        if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
+            s.lastNewsAt = t;
+            checkNews();
+        }
+    }
+
+    async function checkNews() {
+        try {
+            const m = await client().news(deviceId(db));
+            if (m?.mark != null && m.mark !== s.mark) kick('news');
+        } catch (err) {
+            const f = failureOf(err);
+            if (f.kind === 'not_connected') s.removed = true;
+            else if (f.kind === 'offline' || f.kind === 'later') {
+                s.offline = f.kind;
+                s.failures++;
+                s.retryAt = now() + BACKOFF_MS[Math.min(s.failures, BACKOFF_MS.length) - 1];
+            }
+        }
+    }
+
+    function start() {
+        if (s.interval) return;
+        s.interval = timers.setInterval(tick, TICK_MS);
+        s.interval?.unref?.();
+        if (s.connection) timers.setTimeout(() => kick('start'), 2000)?.unref?.();
+    }
+
+    async function stop() {
+        if (s.interval) timers.clearInterval(s.interval);
+        s.interval = null;
+        s.stopping = true;
+        s.abort?.abort();
+        try { await s.running; } catch { /* ended */ }
+        s.stopping = false;
+    }
+
+    // ---- what the screen shows ----------------------------------------------------------
+
+    function phase() {
+        if (s.handover) return 'waiting';
+        if (s.claiming || s.checking) return 'checking';
+        if (s.choice) return 'choose';
+        if (!s.connection) return 'off';
+        if (s.removed) return 'removed';
+        if (s.running) return s.firstCopy ? 'copying' : 'syncing';
+        if (s.paused) return 'paused';
+        if (s.offline) return 'offline';
+        if (s.error) return 'error';
+        return 'idle';
+    }
+
+    function status() {
+        const on = syncIsOn(db);
+        const rs = on ? roundState(db) : null;
+        const lines = waitingLines(db);
+        return {
+            available: true,
+            phase: phase(),
+            defaultMaster: DEFAULT_MASTER,
+            isMaster: isMaster(db),
+            connection: s.connection ? {
+                url: s.connection.url, host: new URL(s.connection.url).host, label: s.account?.label ?? s.connection.label ?? null,
+                name: s.connection.name, connectedAt: s.connection.connectedAt,
+            } : null,
+            handover: s.handover ? { page: s.handover.page, host: new URL(s.handover.url).host, startedAt: s.handover.startedAt, expiresAt: s.handover.startedAt + HANDOVER_TTL_MS } : null,
+            connectError: s.lastConnectError,
+            choice: s.choice,
+            firstCopy: s.firstCopy ? {
+                way: s.firstCopy,
+                up: { left: lines, total: Math.max(s.firstTotal, lines) },
+                down: { done: rs?.pulled ?? 0, total: rs?.known?.seq ?? 0 },
+            } : null,
+            lastRound: s.lastRound,
+            lastAttemptAt: s.lastAttemptAt,
+            retryAt: s.retryAt,
+            paused: s.paused ? { refused: s.paused.refused ?? null, side: s.paused.side ?? null } : null,
+            error: s.error,
+            waiting: { lines, inbox: rs?.inbox ?? 0 },
+            kept: rs?.kept ?? 0,
+            files: s.files ? {
+                named: s.files.named, here: s.files.here, waiting: s.files.waiting,
+                local: s.files.local.length, localReasons: countBy(s.files.local.map(f => f.reason)),
+            } : null,
+            clockWarning: s.clockWarning,
+            storage: s.account?.storage ?? null,
+            notices: [...s.notices],
+            backup: s.backup ? { file: s.backup.file, at: s.backup.at } : null,
+        };
+    }
+
+    function kept({ limit = 200 } = {}) {
+        if (!syncIsOn(db)) return [];
+        return keptVersions(db, { limit }).map(k => ({
+            id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
+            title: titleOf(k.tbl, k.data), fields: fieldsOf(k.data),
+        }));
+    }
+
+    function forgetKept(id) {
+        if (!syncIsOn(db)) return false;
+        ensureKept(db);
+        return db.prepare('DELETE FROM sync_kept WHERE id = ?').run(Number(id)).changes > 0;
+    }
+
+    return {
+        start, stop, status, beginConnect, cancelConnect, finishConnect, choose, syncNow, focus, disconnect, kept, forgetKept,
+        /** For the gates: run the clock once, and wait for the running round. */
+        _tick: tick,
+        _idle: async () => {
+            // A round asked for during another starts on the next turn of the loop.
+            for (let quiet = 0; quiet < 2;) {
+                if (s.running) { quiet = 0; try { await s.running; } catch { /* reported in status */ } continue; }
+                await new Promise(r => timers.setTimeout(r, 5));
+                if (!s.running) quiet++;
+            }
+        },
+    };
+}
+
+const countBy = (list) => list.reduce((m, k) => ({ ...m, [k ?? 'unknown']: (m[k ?? 'unknown'] ?? 0) + 1 }), {});
+
+const TITLE_COLUMNS = ['name', 'title', 'front', 'question', 'prompt', 'key', 'label'];
+
+/** A short line naming a kept row: its name, a card's front, a setting's key. */
+function titleOf(table, data) {
+    if (!data || typeof data !== 'object') return null;
+    for (const c of TITLE_COLUMNS) {
+        const v = data[c];
+        if (typeof v === 'string' && v.trim()) return v.replace(/\s+/g, ' ').trim().slice(0, 140);
+    }
+    return null;
+}
+
+/** The kept values a person may want back: text, at most 2,000 characters each. */
+function fieldsOf(data) {
+    if (!data || typeof data !== 'object') return [];
+    return Object.entries(data)
+        .filter(([c, v]) => typeof v === 'string' && v.trim() && !c.endsWith('_at') && c !== 'uuid' && !/^[0-9a-f-]{36}$/.test(v))
+        .slice(0, 12)
+        .map(([c, v]) => ({ column: c, text: v.slice(0, 2000) }));
+}
