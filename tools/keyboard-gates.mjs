@@ -758,6 +758,47 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
         await s.close();
     }
 
+    // An address is saved; Settings opened again before its read comes back
+    // (or with the read failed) shows an empty field. Passing through it
+    // untouched must not send the empty value, which would clear the address.
+    for (const [what, snapshot] of [['still loading', null], ['failed', { ok: false }]]) {
+        const known = await open(snapA);
+        await known.close();
+        const s = await open(snapshot);
+        await React.act(async () => { s.field.focus(); });
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        check(`the settings read ${what}: leaving the untouched field sends nothing`, s.puts.length === 0, JSON.stringify(s.puts));
+        await s.close();
+    }
+
+    // Settings shows A and sends B, which waits for its refusal. Another
+    // window saves C, and Settings opened again here reads it. The refusal
+    // proves only that B did not land: the field shows C, not A.
+    {
+        let refuse;
+        const first = await open(snapA, () => new Promise((_y, no) => { refuse = () => no(new Error('refused')); }));
+        await React.act(async () => { first.field.focus(); });
+        await type(first.field, 'http://b.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        first.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        const puts = first.puts;
+        await first.close();
+        const prev = globalThis.__webApi;
+        const second = await open({ ok: true, values: { searxng_url: 'http://c.example' } });
+        globalThis.__webApi = prev;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        refuse();
+        await settle();
+        check('a refusal puts back the address read while it was out (another window saved it), not the older one',
+            second.field.value === 'http://c.example' && puts.join() === 'http://b.example',
+            JSON.stringify({ value: second.field.value, puts }));
+        await second.close();
+    }
+
     // "Use the default" sent, Settings opened again, "Use the default" sent
     // there too; the first is refused, the second saved. The newer one stays.
     {

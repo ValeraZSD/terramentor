@@ -36,6 +36,11 @@ let searxngSaved = '';
 // field on this address sends nothing, and a refused address puts this back
 // (the saved one, or a newer address still on its way).
 let searxngAhead = '';
+// A settings read that came back while a write was out, and how many writes
+// had been saved then. A refusal proves only that its own write did not land,
+// not that no other window saved since: with no write saved after the read,
+// the read is what the server holds.
+let searxngRead: { address: string; savedCount: number } | null = null;
 // Every open Settings, told when an address is refused: one opened while that
 // write was out shows the address too, though it did not send it.
 const searxngRefused = new Set<(sent: string) => void>();
@@ -47,6 +52,7 @@ function writeSearxng(value: string) {
     const write = searxngWrites.then(() => api.setSetting('searxng_url', value)).then(
         (result) => { searxngSaved = address; searxngSavedCount++; return result; },
         (error) => {
+            if (searxngRead?.savedCount === searxngSavedCount) searxngSaved = searxngRead.address;
             if (n === searxngLast) searxngAhead = searxngSaved;
             for (const putBack of searxngRefused) putBack(address);
             throw error;
@@ -84,11 +90,18 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     // was out when this Settings opened and none has been saved since: one
     // refused or still out has not changed what the server holds.
     const searxngSavedAtOpen = useRef(searxngOut === 0 ? searxngSavedCount : -1);
+    // The writes saved when this Settings opened and asked for the read: one
+    // saved after may have landed after the read, so it outranks it.
+    const searxngCountAtOpen = useRef(searxngSavedCount);
     // Whether the learner came back to the field while its save was out.
     // Ctrl+S's own refocus comes in the same task as the leaving, so it is
     // told apart by `searxngLeavingRef`, set for that task only.
     const searxngReturnedRef = useRef(false);
     const searxngLeavingRef = useRef(false);
+    // Whether the learner has typed in the field. Until then an empty field
+    // may only mean the settings read has not come back (or failed), and
+    // leaving it must not save that empty value over the saved address.
+    const searxngEditedRef = useRef(false);
 
     // A refused address puts back the saved one, or a newer one still on its
     // way, unless the field has moved on since (typed again, or "Use the
@@ -128,9 +141,11 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             const before = searxngSaved;
             const read = settings.searxng_url || '';
             searxngSaved = read.trim();
+            searxngRead = null;
             if (searxngOut === 0) searxngAhead = searxngSaved;
             setSearxngUrl((current) => (!current || current.trim() === before ? read : current));
         } else {
+            if (searxngOut > 0) searxngRead = { address: (settings.searxng_url || '').trim(), savedCount: searxngCountAtOpen.current };
             setSearxngUrl((current) => current || searxngAhead);
         }
         setWebSearch(settings.ai_web_search === 'on');
@@ -191,7 +206,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     const handleSearxngSave = async () => {
         if (searxngSkipBlurRef.current) return;
         // Leaving the field without changing it saves nothing and says nothing.
-        if (searxngUrl.trim() === searxngAhead) return;
+        if (!searxngEditedRef.current || searxngUrl.trim() === searxngAhead) return;
         searxngSkipBlurRef.current = true;
         searxngReturnedRef.current = false;
         searxngLeavingRef.current = true;
@@ -336,6 +351,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                 value={searxngUrl}
                                                 onChange={e => {
                                                     searxngSkipBlurRef.current = false;
+                                                    searxngEditedRef.current = true;
                                                     setSearxngUrl(e.target.value);
                                                 }}
                                                 onFocus={() => {
