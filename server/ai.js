@@ -1487,11 +1487,17 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
             try { ollama.abort(); } catch { /* already settled */ }
         }, { once: true });
         const messages = [{ role: 'user', content: instruction, images: [base64] }];
+        // A stop or the timeout ends the wait at once, the capability probe's
+        // too: its `show` takes no signal, and a run stopped while it asks
+        // would otherwise wait for the server's answer, and the next run behind it.
+        const stopped = new Promise((_, reject) => timeoutController.signal.addEventListener('abort',
+            () => reject(timeoutController.signal.reason), { once: true }));
+        timeoutController.signal.throwIfAborted();
         // Reading a page is copying, not reasoning: a model that thinks by
         // default is asked not to, or it spends the window on reasoning and
         // returns an empty reading. A model without the capability is sent no
         // `think` at all. The room after the prompt covers the whole num_predict.
-        const canThink = await modelSupportsThinking(visionModel, settings);
+        const canThink = await Promise.race([modelSupportsThinking(visionModel, settings), stopped]);
         const numPredict = 8192;
         const response = await Promise.race([
             ollama.chat({
@@ -1504,7 +1510,7 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
                 },
                 messages,
             }),
-            new Promise((_, reject) => timeoutController.signal.addEventListener('abort', () => reject(timeoutController.signal.reason))),
+            stopped,
         ]);
         return response.message?.content?.trim() || '';
     } finally {
