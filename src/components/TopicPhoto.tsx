@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { ImageOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { safeHref } from '../utils/url';
@@ -48,7 +48,12 @@ export function PhotoCredit({ photo, tone = 'viewer' }: { photo: PhotoCreditFiel
     return (
         <p className={tone === 'page' ? 'text-xs leading-5 text-slate-600 dark:text-slate-300' : undefined}>
             {drawing ? t("Drawing:") : t("Photo:")}{' '}
-            {parts.map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}
+            {/* Each dot stays with the item after it, so a wrapped credit never
+                ends a line on a dot. Only the author runs long; it comes first
+                and never carries a dot, so the items held together are short. */}
+            {parts.map((p, i) => i > 0
+                ? <Fragment key={i}>{' '}<span className="whitespace-nowrap">· {p}</span></Fragment>
+                : <span key={i}>{p}</span>)}
         </p>
     );
 }
