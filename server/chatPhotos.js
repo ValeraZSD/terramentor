@@ -107,7 +107,8 @@ export function libraryKeepsPhotos() {
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 
 export function keptPhotosMatching(query, limit = PHOTOS_PER_LOOKUP) {
-    const split = (s) => String(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    // Marks (\p{M}) stay in their word: Thai and Hindi write vowels as marks.
+    const split = (s) => String(s).toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
     const words = [...new Set(split(query).filter(w => w.length > 2 || UNSPACED.test(w)))].slice(0, 8);
     if (!words.length) return [];
     // Two words must both match ("red fox" is not any red thing); more, half.
@@ -180,6 +181,10 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
     const kept = topicKeptPhotos(nodeId).map(add);
     const web = webSearchEnabled();
     let lookups = 0;
+    // Pictures went to the model (a refusal of them is answered without);
+    // the archive asked to slow down (a later lookup this turn does not ask again).
+    let showedPictures = false;
+    let archiveBusy = false;
     const tool = (web || libraryKeepsPhotos()) ? {
         name: 'find_photos',
         param: 'query',
@@ -201,7 +206,13 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             // again at numbering time.
             const same = (a, b) => (a.keptUuid && b.keptUuid === a.keptUuid) || (a.sourceUrl && b.sourceUrl === a.sourceUrl);
             const staged = [];
-            const listed = (e) => list.some(x => same(e, x)) || staged.some(x => same(e, x));
+            // A photo an earlier lookup listed is named again by its number, never "not found".
+            const already = [];
+            const listed = (e) => {
+                const prior = list.find(x => same(e, x));
+                if (prior && !already.includes(prior)) already.push(prior);
+                return !!prior || staged.some(x => same(e, x));
+            };
             for (const e of keptPhotosMatching(query)) {
                 if (staged.length >= PHOTOS_PER_LOOKUP || listed(e)) continue;
                 const buf = keptBytes(e.hash);
@@ -210,16 +221,18 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 if (!type || !PHOTO_TYPES.has(type.mime)) continue;
                 staged.push({ ...e, buf, mime: type.mime });
             }
-            let archiveDown = false;
-            if (web && staged.length < PHOTOS_PER_LOOKUP) {
+            // An archive that asked to slow down earlier this turn is not asked again.
+            let archiveDown = web && archiveBusy;
+            if (web && !archiveBusy && staged.length < PHOTOS_PER_LOOKUP) {
                 const stats = { requests: 0, waited: 0 };
                 let candidates = [];
                 try {
                     candidates = await searchCommons(query, { signal, stats });
                 } catch (err) {
                     if (err?.name === 'AbortError' || signal?.aborted) throw err;
+                    if (err?.name === 'ArchiveBusy') archiveBusy = true;
                     // With nothing from the library either, the lookup failed.
-                    if (!staged.length) throw err;
+                    if (!staged.length && !already.length) throw err;
                     archiveDown = true;
                 }
                 // At most PHOTOS_PER_LOOKUP downloads, a failed one included (SECURITY.md).
@@ -233,7 +246,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                         photo = await downloadPhoto(c, { signal, stats });
                     } catch (err) {
                         if (err?.name === 'AbortError' || signal?.aborted) throw err;
-                        if (err?.name === 'ArchiveBusy') { archiveDown = true; break; }
+                        if (err?.name === 'ArchiveBusy') { archiveDown = true; archiveBusy = true; break; }
                         continue;
                     }
                     got++;
@@ -254,11 +267,23 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             // Nothing at all, and the archive did not answer: the lookup failed
             // (the row says so, the model is told it could not check), never
             // "no photo exists".
-            if (archiveDown && !staged.length) throw new Error('Wikimedia Commons did not hand over its photos just now');
-            const found = staged.filter(e => !list.some(x => same(e, x))).map(add);
+            if (archiveDown && !staged.length && !already.length) throw new Error('Wikimedia Commons did not hand over its photos just now');
+            // Numbered now: a lookup running beside this one may have listed some since.
+            const found = [];
+            for (const e of staged) {
+                const prior = list.find(x => same(e, x));
+                if (!prior) found.push(add(e));
+                else if (!already.includes(prior)) already.push(prior);
+            }
             const head = web
                 ? (archiveDown ? 'Wikimedia Commons did not answer in full just now, so these are the photos that could be listed.\n' : '')
                 : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
+            const named = already.length
+                ? `Already listed for this answer: ${already.map(e => `Photo ${e.n}`).join(', ')}; place one by that number.`
+                : '';
+            if (!found.length && already.length) {
+                return { context: `${head}${named}`, count: already.length, summary: `${already.length} already listed`, label: query };
+            }
             if (!found.length) {
                 return {
                     context: `${head}No photo was found for “${query}”. Say so plainly${web ? '' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
@@ -272,19 +297,27 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             const how = pictures.length
                 ? `They are attached just below, in this order, for you to look at. Look at each before you place one, and place one only if it really shows what the learner asked about.`
                 : 'You cannot see these photos: choose only by their names and descriptions, place one only when its name plainly is the thing asked about, and never describe what it shows beyond those words.';
+            if (pictures.length) showedPictures = true;
             return {
-                context: `${head}Photos for “${query}”, numbered for this answer:\n${found.map(entryLine).join('\n')}\n${how} ${PLACE_RULE}`,
+                context: `${head}Photos for “${query}”, numbered for this answer:\n${found.map(entryLine).join('\n')}\n${how} ${PLACE_RULE}${named ? `\n${named}` : ''}`,
                 images: pictures,
-                count: found.length,
+                count: found.length + already.length,
                 summary: `${found.length} photo${found.length === 1 ? '' : 's'}`,
                 label: query,
             };
         },
     } : null;
-    return { list, kept, tool, web };
+    return {
+        list, kept, tool, web,
+        /** Did a lookup this turn send the model pictures? */
+        get showedPictures() { return showedPictures; },
+        /** Where the turn stands, and back to it: an answer retried without pictures starts its lookups over. */
+        mark: () => ({ listed: list.length, lookups }),
+        rewind(at) { list.length = at.listed; lookups = at.lookups; showedPictures = false; },
+    };
 }
 
-const NUMBERED = /\[\[\s*photo\s*:\s*(\d{1,3})\s*\]\]/gi;
+const NUMBERED = /\[\[\s*photo\s*:\s*(\d+)\s*\]\]/gi;
 /** An id-shaped marker the model wrote itself (copied from an earlier answer): only the server places those. */
 const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\]\]/gi;
 /** The start of a marker the answer stopped inside, at its very end. */
@@ -367,18 +400,18 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
 }
 
 /**
- * Take out of a stored answer every photo marker but the kept ones' (`keep`,
- * their ids): a photo that could not be kept leaves no blank line saying
- * "the photo above". Returns the new text, or null when nothing changed.
+ * The answer placed again with only the photos that were kept (`keptIds`, of
+ * `placed`): the same ids in the same places, and the others' lines gone, so
+ * a photo that could not be kept leaves no blank line saying "the photo
+ * above". Same return as `placeChatPhotos`, its `mapOffset` from the model's
+ * text, so the lookup rows' places are measured in the text that is stored.
  */
-export function dropUnkeptMarkers(messageId, keep = []) {
-    const row = db.prepare('SELECT content FROM chat_messages WHERE id = ?').get(messageId);
-    if (!row?.content || !row.content.includes('[[photo:')) return null;
-    const ids = new Set(keep);
-    const text = tidy(row.content.replace(/^[ \t]*\[\[photo:([0-9a-f-]{36})\]\][ \t]*$/gm, (m, id) => (ids.has(id) ? m : ''))).trim();
-    if (text === row.content) return null;
-    db.prepare('UPDATE chat_messages SET content = ? WHERE id = ?').run(text, messageId);
-    return text;
+export function placeKeptOnly(text, list, placed, keptIds) {
+    const keep = new Set(keptIds);
+    const kept = placed.filter(p => keep.has(p.uuid));
+    const numbers = new Set(kept.map(p => p.n));
+    const ids = kept.map(p => p.uuid);
+    return placeChatPhotos(text, list.map(e => (e && numbers.has(e.n) ? e : null)), { uuid: () => ids.shift() });
 }
 
 /** A kept chat photo as the screen draws it: the app's own address and the credit. */

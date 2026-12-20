@@ -29,7 +29,7 @@ import {
     getAttachment, historyAttachmentNote, hotPictureMessages, openAttachmentTool, pictureFor, rememberPicturesRefused,
     releaseAttachments, rowsByMessage, turnAttachmentsBlock, warmChatVision,
 } from './chatAttachments.js';
-import { createPhotoTurn, dropUnkeptMarkers, keepChatPhotos, photosAsWords, photosGuide, placeChatPhotos } from './chatPhotos.js';
+import { createPhotoTurn, keepChatPhotos, photosAsWords, photosGuide, placeChatPhotos, placeKeptOnly } from './chatPhotos.js';
 
 /** A request an endpoint refused BECAUSE it carried a picture. */
 function isPictureRefusal(err) {
@@ -512,15 +512,17 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         // Photos first: each `[[photo:N]]` becomes its photo's id on a line of
         // its own (server/chatPhotos.js), and the lookup rows' places move with
         // the text before the citations are resolved out of it.
-        const photos = placeChatPhotos(fullResponse, photoTurn.list);
-        finalContent = stripSendStamp(resolveCitations(photos.text, ragSources).text);
         const keptReasoning = thinkingText ? thinkingText.slice(0, REASONING_SAVE_CAP) : null;
-        const callsInPlaced = photos.placed.length || photos.text !== fullResponse
-            ? toolCalls.map(c => (c?.at && Number.isFinite(c.at.content) ? { ...c, at: { ...c.at, content: photos.mapOffset(c.at.content) } } : c))
-            : toolCalls;
-        finalActions = toolCalls.length
-            ? storedActions(callsInPlaced, { raw: photos.text, stored: finalContent, reasoning: keptReasoning || '' })
-            : null;
+        // The stored text and its lookup rows, measured in that same text.
+        const stored = (placedText) => {
+            const content = stripSendStamp(resolveCitations(placedText.text, ragSources).text);
+            const calls = placedText.placed.length || placedText.text !== fullResponse
+                ? toolCalls.map(c => (c?.at && Number.isFinite(c.at.content) ? { ...c, at: { ...c.at, content: placedText.mapOffset(c.at.content) } } : c))
+                : toolCalls;
+            return { content, actions: toolCalls.length ? storedActions(calls, { raw: placedText.text, stored: content, reasoning: keptReasoning || '' }) : null };
+        };
+        const photos = placeChatPhotos(fullResponse, photoTurn.list);
+        ({ content: finalContent, actions: finalActions } = stored(photos));
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
         const before = settingsBefore(finalContent, getSetting);
@@ -540,8 +542,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         }
         if (finalPhotos.length < photos.placed.length) {
             try {
-                const fixed = dropUnkeptMarkers(messageId, finalPhotos.map(p => p.uuid));
-                if (fixed !== null) finalContent = fixed;
+                const again = stored(placeKeptOnly(fullResponse, photoTurn.list, photos.placed, finalPhotos.map(p => p.uuid)));
+                db.prepare('UPDATE chat_messages SET content = ?, actions = ? WHERE id = ?')
+                    .run(again.content, again.actions ? JSON.stringify(again.actions) : null, messageId);
+                ({ content: finalContent, actions: finalActions } = again);
             } catch (e) {
                 console.error('[chat photos] could not tidy the answer:', e.message);
             }
@@ -600,6 +604,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // from here again, or the first attempt's calls read as "already ran" and
     // their results never reach the retry.
     const lookupsBefore = { calls: toolCalls.length, items: ragItems.length, context: ragLooked.length };
+    // The photo list likewise: the retry never saw the numbers the refused
+    // attempt was shown. Its photo lookups run again, without pictures; a
+    // refusal is remembered per endpoint, so this happens once.
+    const photosBefore = photoTurn.mark();
     // ...but what that attempt SPENT stays spent. Rolling the record back
     // forgets the calls, and the cap is counted from the record, so without
     // this a refused attempt would hand the retry a fresh allowance and one
@@ -735,7 +743,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         break;
     } catch (error) {
         if (!retriedWithoutPictures && !signal.aborted && !fullResponse.trim() && !thinkingText.trim()
-            && sees && (images.length || history.some(h => h.images)) && isPictureRefusal(error)) {
+            && sees && (images.length || history.some(h => h.images) || photoTurn.showedPictures) && isPictureRefusal(error)) {
             console.log('[attachments] the endpoint refused a picture; answering again without them');
             rememberPicturesRefused(endpointKey(error.failedOn || aiSettings));
             sees = false;
@@ -747,6 +755,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             toolCalls.length = lookupsBefore.calls;
             ragItems.length = lookupsBefore.items;
             ragLooked.length = lookupsBefore.context;
+            photoTurn.rewind(photosBefore);
             emit({ actions: toolCalls.map(c => ({ ...c })) });
             continue;
         }

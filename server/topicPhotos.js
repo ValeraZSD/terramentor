@@ -301,6 +301,8 @@ const onArchive = (next) => next.protocol === 'https:' && !next.username && !nex
  */
 async function archiveRequest(url, { signal, read, stats }) {
     for (let attempt = 0; attempt < 2; attempt++) {
+        // Stopped already: take no place in the queue, which would hold the next job up.
+        if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
         const out = await untilAborted(signal, queue(async () => {
             if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
             stats.requests++;

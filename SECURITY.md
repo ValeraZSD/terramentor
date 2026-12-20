@@ -1228,7 +1228,8 @@ The assistant can show a real photo in an answer when the look of something is t
   as "Photos for topics learned by sight": the same code (`searchCommons` and `downloadPhoto` in
   `server/topicPhotos.js`), through `server/netSafety.js`. At most 2 lookups an answer, each one
   search and at most 4 photo downloads; a request the archive answers with "wait" is sent once
-  more after the wait, never a third time.
+  more after the wait, never a third time, and once it has said "wait" twice, the answer's other
+  lookup asks it nothing.
 - **What it sends.** The few search words the chat model wrote for that lookup (it is told to
   name the thing, not to pass on your question), with any address and any of the archive's
   search operators taken out first, at most 120 characters, all shown in the answer's lookup

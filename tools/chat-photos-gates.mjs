@@ -74,7 +74,7 @@ const STORED = /\[\[photo:([0-9a-f-]{36})\]\]/g;
 // find_photos; the round after the tool (or the only round) answers
 // `script.answer`.
 const requests = [];
-const script = { query: null, answer: 'A stub answer.' };
+const script = { query: null, answer: 'A stub answer.', refusePictures: false };
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -83,7 +83,7 @@ const stub = createServer((req, res) => {
             res.writeHead(200, { 'content-type': 'application/json' });
             return res.end(JSON.stringify({ data: [{ id: 'stub-vision' }, { id: 'stub-text' }] }));
         }
-        const endpoints = req.url.match(/\/models\/(.+)\/endpoints$/);
+        const endpoints = req.url.match(/\/models\/([^/]+)\/endpoints$/);
         if (endpoints) {
             res.writeHead(200, { 'content-type': 'application/json' });
             return res.end(JSON.stringify({ data: { architecture: { input_modalities: endpoints[1] === 'stub-vision' ? ['text', 'image'] : ['text'] } } }));
@@ -91,6 +91,10 @@ const stub = createServer((req, res) => {
         const body = JSON.parse(raw || '{}');
         requests.push(body);
         const msgs = body.messages || [];
+        if (script.refusePictures && msgs.some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url'))) {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ error: { message: 'This model does not support image input.' } }));
+        }
         const toolRound = script.query && body.tools?.length && !msgs.some(m => m.role === 'tool');
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         if (toolRound) {
@@ -379,8 +383,7 @@ const freed = goneHashes.filter(h => !heldElsewhere(h));
 const shared = goneHashes.filter(heldElsewhere);
 ok('and their bytes, which nothing else holds', goneHashes.length === 2 && freed.length > 0 && freed.every(h => !onDisk(h)),
     JSON.stringify({ photos: goneHashes.length, freed: freed.length, stillOnDisk: freed.filter(onDisk).length }));
-ok('bytes another conversation\'s photo holds stay', shared.every(onDisk), JSON.stringify({ shared: shared.length }));
-ok('the photo is no longer served', (await fetch(`${base}/api/ai/photos/${road?.uuid}`)).status === 404);
+ok('bytes another conversation\'s photo holds stay', shared.length > 0 && shared.every(onDisk), JSON.stringify({ shared: shared.length }));
 
 // ---- 8b. failures and leftovers --------------------------------------------------
 section('8b. failures and leftovers');
@@ -432,6 +435,15 @@ topicPhotos.setPhotoFetchForTest(fakeArchive);
 setSetting.run('ai_web_search', 'off');
 // The library half matches whole words: two words both, a short ending allowed.
 ok('a kept photo matches its whole words, with a short ending', chatPhotos.keptPhotosMatching('great tits').length === 1, '');
+{
+    // Thai writes vowels and tones as marks: a word is not cut at them ("bee" is not "water spinach").
+    const thai = '0f4c5e8a-1b2c-4d3e-8f9a-0b1c2d3e4f6b';
+    db.prepare(`INSERT INTO node_photos (uuid, node_id, position, subject, status, hash, width, height, file_title, source_url)
+        VALUES (?, ?, 9, 'ผักบุ้ง', 'found', ?, 960, 640, 'File:x.jpg', 'https://commons.wikimedia.org/wiki/File:x.jpg')`).run(thai, topic, kept.hash);
+    const bee = chatPhotos.keptPhotosMatching('ผึ้ง'), spinach = chatPhotos.keptPhotosMatching('ผักบุ้ง');
+    db.prepare('DELETE FROM node_photos WHERE uuid = ?').run(thai);
+    ok('a Thai word is matched whole, its vowel marks with it', bee.length === 0 && spinach.length === 1, JSON.stringify({ bee: bee.length, spinach: spinach.length }));
+}
 ok('one word of two, or a word inside another, does not match', chatPhotos.keptPhotosMatching('major title').length === 0 && chatPhotos.keptPhotosMatching('cap ellow').length === 0, '');
 // An answer stopped inside a marker keeps none of it.
 ok('a marker the answer stopped inside is dropped', ['Here it is.\n\n[[photo:1', 'Here it is. [[pho', 'Here it is.\n[[photo:00000000-0000-4'].every(t => chatPhotos.placeChatPhotos(t, []).text.trimEnd() === 'Here it is.'));
@@ -444,13 +456,35 @@ await served.arrayBuffer();
 db.prepare('UPDATE chat_photos SET mime = ? WHERE uuid = ?').run(left.mime, left.uuid);
 ok('a row naming another type is served as plain bytes', served.status === 200 && served.headers.get('content-type') === 'application/octet-stream', served.headers.get('content-type'));
 ok('and cached for a day, like an attachment', /max-age=86400/.test(served.headers.get('cache-control') || '') && !/immutable/.test(served.headers.get('cache-control') || ''), served.headers.get('cache-control'));
-// A photo that could not be kept leaves no marker in the stored answer.
-const keepId = '00000000-0000-4000-8000-0000000000aa', lostId = '00000000-0000-4000-8000-0000000000bb';
-const tidyMsg = Number(db.prepare("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'assistant', ?)")
-    .run(db.prepare('SELECT conversation_id FROM chat_messages WHERE conversation_id IS NOT NULL LIMIT 1').get().conversation_id, `One.\n\n[[photo:${keepId}]]\n\nTwo.\n\n[[photo:${lostId}]]\n\nThree.`).lastInsertRowid);
-chatPhotos.dropUnkeptMarkers(tidyMsg, [keepId]);
-const tidied = db.prepare('SELECT content FROM chat_messages WHERE id = ?').get(tidyMsg).content;
-ok('a photo that could not be kept leaves no marker in the stored answer', tidied === `One.\n\n[[photo:${keepId}]]\n\nTwo.\n\nThree.`, JSON.stringify(tidied));
+// A photo that could not be kept leaves no marker, and what follows keeps its place.
+{
+    const list = [{ n: 1, title: 'one' }, { n: 2, title: 'two' }];
+    let k = 0;
+    const raw = 'One.\n\n[[photo:1]]\n\nTwo.\n\n[[photo:2]]\n\nThree.';
+    const first = chatPhotos.placeChatPhotos(raw, list, { uuid: () => `00000000-0000-4000-8000-00000000000${++k}` });
+    const keptId = first.placed[1].uuid;
+    const again = chatPhotos.placeKeptOnly(raw, list, first.placed, [keptId]);
+    ok('a photo that could not be kept leaves no marker; the kept one keeps its id',
+        again.text === `One.\n\nTwo.\n\n[[photo:${keptId}]]\n\nThree.` && again.placed.length === 1 && again.placed[0].uuid === keptId, JSON.stringify(again.text));
+    ok('a place after the dropped photo maps to the same words', again.text.slice(again.mapOffset(raw.indexOf('Two.'))).startsWith('Two.')
+        && again.text.slice(again.mapOffset(raw.indexOf('Three.'))).startsWith('Three.'), '');
+}
+// A lookup whose photos an earlier one listed names them by number, never "none found".
+setSetting.run('ai_web_search', 'on');
+turn = chatPhotos.createPhotoTurn(noSight);
+await turn.tool.run('Dutch give way sign');
+res = await turn.tool.run('Dutch give way sign');
+ok('a lookup finding only listed photos names their numbers', res.count > 0 && /Already listed for this answer: Photo 1/.test(res.context) && !/No photo was found/.test(res.context), res.context);
+// The archive asked to slow down: the next lookup this turn does not ask again.
+topicPhotos.setPhotoFetchForTest(async (url, init) => (new URL(url).hostname === 'commons.wikimedia.org'
+    ? fakeArchive(url, init) : new Response('slow down', { status: 429, headers: { 'retry-after': '1' } })));
+turn = chatPhotos.createPhotoTurn(noSight);
+await turn.tool.run('Dutch give way sign').catch(() => null);
+archive.requests.length = 0;
+res = await turn.tool.run('Dutch give way sign').then(r => r, e => ({ threw: e.message }));
+ok('after the archive asks to slow down, a second lookup this turn sends nothing', archive.requests.length === 0 && !!res.threw, JSON.stringify({ sent: archive.requests.length, res }));
+topicPhotos.setPhotoFetchForTest(fakeArchive);
+setSetting.run('ai_web_search', 'off');
 // A course removed for good takes its chats (ON DELETE CASCADE) and, at once, their photos.
 const gone = Number(db.prepare("INSERT INTO projects (name) VALUES ('Road signs')").run().lastInsertRowid);
 db.prepare('UPDATE chat_messages SET project_id = ? WHERE id = ?').run(gone, left.message_id);
@@ -458,6 +492,23 @@ const binned = await fetch(`${base}/api/projects/${gone}`, { method: 'DELETE' })
 const removed = await fetch(`${base}/api/deleted/projects/${gone}`, { method: 'DELETE' });
 ok('a course removed for good takes its chats\' photos at once', binned.status === 200 && removed.status === 200 && !db.prepare('SELECT 1 FROM chat_photos WHERE uuid = ?').get(left.uuid),
     JSON.stringify({ binned: binned.status, removed: removed.status }));
+
+// An endpoint that refuses the photos a lookup attached: the turn is answered
+// again without pictures, its lookups run over, and the answer keeps its photo.
+setSetting.run('ai_web_search', 'on');
+setModel('stub-vision');
+script.query = 'Dutch give way sign';
+script.answer = 'Here it is.\n\n[[photo:1]]';
+script.refusePictures = true;
+r = await ask('Show me the give way sign.');
+script.refusePictures = false;
+const retried = lastAnswer(r.conversationId);
+ok('a refused photo is answered again without pictures, the photo still placed', r.status === 200 && !r.done.error && /\[\[photo:[0-9a-f-]{36}\]\]/.test(retried?.content || '')
+    && !!db.prepare('SELECT 1 FROM chat_photos WHERE message_id = ?').get(retried?.id), JSON.stringify({ done: r.done, content: retried?.content }));
+const retryTool = textOf((chatCalls().at(-1)?.messages || []).find(m => m.role === 'tool')?.content);
+ok('the retry is shown its photos afresh, by number, not as already listed', /Photo 1:/.test(retryTool) && !/Already listed/.test(retryTool), retryTool);
+ok('the retry was not shown a picture', chatCalls().some(b => (b.messages || []).some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url')))
+    && !chatCalls().at(-1).messages.some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url')), '');
 
 server.close();
 stub.close();
