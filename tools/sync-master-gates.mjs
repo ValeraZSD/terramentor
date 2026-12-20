@@ -1201,6 +1201,34 @@ for (const coarseToo of [false, true]) {
         [iso.slice(-5), m.placement_prior, m.total_attempts, w.same()], ['.100Z', null, rows.length, [0, 0]]);
     w.close();
 }
+for (const fractions of [['.1236Z'], ['.1236Z', '.1244Z'], ['.1244Z', '.1236Z']]) {
+    // Answer times finer than a millisecond (a synced time keeps what it was
+    // sent with): SQLite's julianday rounds both to .124, a reading truncates
+    // them to 123 and 124 ms. A head start at .124 came after the .1236 answer,
+    // whichever of the two reached the master first.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(1000 - (w.sim.now % 1000) + 124);
+    const second = S.isoOf(w.sim.now).slice(0, 19);
+    d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.7));
+    const placed = S.isoOf(w.sim.now).slice(-5);
+    for (const fraction of fractions) {
+        answer(d1, X, 1, 1);
+        const id = d1.one('SELECT MAX(id) AS id FROM mastery_evidence WHERE node_id = ?', idOf(d1, 'nodes', X)).id;
+        d1.stamp(() => d1.run('UPDATE mastery_evidence SET created_at = ? WHERE id = ?', second + fraction, id));
+        await w.sync(d1);
+    }
+    const stored = w.master.all('SELECT created_at FROM mastery_evidence WHERE node_id = ? ORDER BY rowid', idOf(w.master, 'nodes', X))
+        .map(r => r.created_at.slice(-6));
+    await w.sync(d2);
+    await w.settle();
+    const m = estimateOn(w.master, X);
+    check(`a head start at .124 after answers reaching the master as ${fractions.join(', ')} is not written`,
+        [placed, stored, m.placement_prior, m.total_attempts, w.same()], ['.124Z', fractions, null, fractions.length, [0, 0]]);
+    w.close();
+}
 {
     // Withdrawn on one copy, placed again later on another: the later stands,
     // whatever order they arrive in.

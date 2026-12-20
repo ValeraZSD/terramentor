@@ -233,19 +233,17 @@ function standingClaimLift(ctx, nodeId, current) {
  * Whether a head start placed at `at` came before every answer here. Each
  * answer counts at the precision its time keeps: one written by
  * CURRENT_TIMESTAMP by the whole second, one with fractions to the
- * millisecond. No answer, or one whose time is unreadable: no.
+ * millisecond. No answer, or one whose time is unreadable: no. Read as
+ * timeMs reads them, not by julianday(), which rounds to the millisecond.
  */
 function placedBeforeAnswers(ctx, nodeId, at) {
     if (!readableTime(at)) return false;
     const atMs = timeMs(at);
-    const firstOf = (fraction) => ctx.prep(`SELECT created_at FROM mastery_evidence WHERE node_id = ?
-        AND evidence_type != 'placement' AND (created_at GLOB '*:[0-9][0-9].[0-9]*') = ?
-        ORDER BY julianday(created_at) LIMIT 1`).pluck().get(nodeId, fraction ? 1 : 0);
-    const precise = firstOf(true), coarse = firstOf(false);
-    if (precise == null && coarse == null) return false;
-    if (precise != null && !(readableTime(precise) && timeMs(precise) >= atMs)) return false;
-    if (coarse != null && !(readableTime(coarse) && Math.floor(timeMs(coarse) / 1000) >= Math.floor(atMs / 1000))) return false;
-    return true;
+    const times = ctx.prep(`SELECT created_at FROM mastery_evidence WHERE node_id = ? AND evidence_type != 'placement'`)
+        .pluck().all(nodeId);
+    return times.length > 0 && times.every(t => readableTime(t) && (/:\d\d\.\d/.test(t)
+        ? timeMs(t) >= atMs
+        : Math.floor(timeMs(t) / 1000) >= Math.floor(atMs / 1000)));
 }
 
 export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {}) {
