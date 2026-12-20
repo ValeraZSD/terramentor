@@ -9,7 +9,8 @@ export interface LiveState {
     /** Numbers every state the session makes, so one that arrives after a newer one is not taken. */
     seq: number;
     state: 'connecting' | 'live' | 'paused' | 'ended';
-    /** Why it is paused or ended: `learner`, `idle`, `unheard`, `page-gone`, `labs-off`, `engine`, `engine-error`. */
+    /** Why it is paused or ended: `learner`, `idle`, `unheard`, `page-gone`, `labs-off`, `engine`, `engine-error`;
+     *  in window mode also `key` or `strip` (pressed there), `window-gone` and `helper-gone`. */
     why: string;
     /** Counts the pauses (and resumes while live); audio and pictures name the one they were
      *  captured in, and the server refuses any from before the newest. */
@@ -20,6 +21,16 @@ export interface LiveState {
     link?: boolean;
     help: { marks: number; turns: number };
     notes: string[];
+    /** `window`: the desktop helper watches a window and marks it; `page`: the page shares and shows a copy. */
+    mode: 'window' | 'page';
+    /** The window being watched, and the pause key while the helper holds it; null while one closed waits for another. */
+    window: LiveWindowWatched | null;
+    /** The microphone reaches nobody (the page sends nothing meanwhile). */
+    muted: boolean;
+    /** The page's mark for the Pause press that paused it; null when the strip, the key or the server did. */
+    pausedBy?: string | null;
+    /** A password field has the focus in the watched window: no pictures go. */
+    held: boolean;
     /** What the session has cost on the learner's key so far, in USD at Google's list prices
      *  (server/live/price.js); it moves once a turn. */
     usd: number;
@@ -58,11 +69,18 @@ export interface LiveHistory {
     sessions: LivePastSession[];
 }
 
+export interface LiveWindowWatched { app: string; title: string; key: string | null }
+
+/** A window the desktop helper could watch: its handle, title, program and icon (a base64 PNG). */
+export interface LiveWindow { id: string; title: string; app: string; icon: string | null }
+
 export interface LiveStatus {
     labs: 'on' | 'off';
     /** Whether an ended session leaves a record on this computer. */
     record: 'on' | 'off';
     engine: { kind: 'gemini'; ready: boolean };
+    /** The desktop app on Windows can watch a window itself: the page offers its window list, not the browser's picker. */
+    helper: boolean;
     helpLevels: LiveHelpLevel[];
     defaultHelpLevel: LiveHelpLevel;
     session: LiveState | null;

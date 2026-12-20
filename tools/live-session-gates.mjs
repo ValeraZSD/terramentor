@@ -1040,6 +1040,106 @@ try {
     ok('a picture of the new epoch is taken and sent', r.status === 204 && routeEngine.frames.length === framesBefore + 1, r.status);
     r = await call('POST', `/api/live/sessions/${id}/help`, { level: 'ask' });
     ok('the help level changes', r.status === 200 && routeEngine.reconfigs.at(-1)?.proactiveVideo === false);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.4' });
+    ok('a Pause sent with the press\'s mark is paused by that mark', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.4', r.text);
+    // Requests of one page that arrive out of order: Pause 5 lands on the pause 4 made, then late ones.
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.5' });
+    ok('a newer Pause of the page landing on its older one\'s pause takes it over, so its answer names it', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.5', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.3' });
+    ok('an older one landing late does not', r.json?.pausedBy === 'k3x9.5', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'k3x9.4' });
+    ok('a Resume pressed before the Pause that holds it, landing after, is refused', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.5', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'k3x9.5' });
+    ok('one pressed after it resumes, and clears the mark', r.json?.state === 'live' && r.json?.pausedBy === null, r.text);
+    await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.6' });
+    r = await call('POST', `/api/live/sessions/${id}/resume`, {});
+    ok('a Resume with no mark (as the strip and the key send) resumes', r.json?.state === 'live', r.text);
+    // Pause 7, then Resume pressed after it: the Resume lands first, the Pause last.
+    await call('POST', `/api/live/sessions/${id}/resume`, { after: 'k3x9.7' });
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.7' });
+    ok('a Pause landing after the Resume pressed after it leaves the session live', r.json?.state === 'live', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'k3x9.8' });
+    ok('a newer Pause of that page still pauses', r.json?.state === 'paused' && r.json?.pausedBy === 'k3x9.8', r.text);
+    // The page reloads; its last Resume, held up on the way, lands after the new page's Pause.
+    const oldPageSeen = r.json?.seq;
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'n7q2.1' });
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'k3x9.8', seen: oldPageSeen });
+    ok('a Resume from a page reloaded since, landing after the new page\'s Pause, is refused', r.json?.state === 'paused' && r.json?.pausedBy === 'n7q2.1', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'n7q2.1', seen: r.json?.seq });
+    ok('the new page\'s own Resume resumes', r.json?.state === 'live', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'n7q2.2' });
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.0', seen: r.json?.seq });
+    ok('a page loaded after a pause it did not make, and that saw it, resumes it', r.json?.state === 'live', r.text);
+    // A Resume held up on the way while the learner resumed and paused again on the strip (no mark).
+    const beforeStrip = r.json?.seq;
+    await call('POST', `/api/live/sessions/${id}/pause`, {});
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.0', seen: beforeStrip });
+    ok('a page\'s Resume that had not seen a pause from the strip is refused', r.json?.state === 'paused', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.0', seen: r.json?.seq });
+    ok('one that had seen it resumes', r.json?.state === 'live', r.text);
+    // A mark whose press number is not a number orders nothing: it is taken as no mark.
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'p5w1.bad' });
+    ok('a Pause marked with no press number is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'p5w1.2' });
+    ok('and a well-formed Pause after it still takes the pause over', r.json?.pausedBy === 'p5w1.2', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'p5w1.2', seen: r.json?.seq });
+    // The page's Pause 1 and its Resume after it are both held up on the way; meanwhile the learner pauses
+    // on the strip (no mark). The Pause lands and takes that pause over, then the Resume lands.
+    const beforeStripPause = r.json?.seq;
+    await call('POST', `/api/live/sessions/${id}/pause`, {});
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'r2d.1' });
+    ok('a page\'s late Pause takes over a pause from the strip', r.json?.state === 'paused' && r.json?.pausedBy === 'r2d.1', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'r2d.1', seen: beforeStripPause });
+    ok('its Resume, pressed before the strip\'s Pause and landing after, leaves it paused all the same', r.json?.state === 'paused', r.text);
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'r2d.1', seen: r.json?.seq });
+    ok('a Resume of the page that had seen the strip\'s Pause resumes', r.json?.state === 'live', r.text);
+    // Unmute (press 1) held up on the way; Mute (press 2) lands first.
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'p5w1.2' });
+    ok('a Mute sent with its press\'s mark mutes', r.json?.muted === true, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'p5w1.1' });
+    ok('an Unmute pressed before it, landing after, is refused', r.json?.muted === true, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'p5w1.3' });
+    ok('an Unmute pressed after it unmutes', r.json?.muted === false, r.text);
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
+    ok('mutes with no mark (as the strip sends) still go through', r.json?.muted === false, r.text);
+    // Two Resumes after Pause 1, one held up; then Pause 2 and Resume 2, the Resume landing first; then
+    // the held-up Resume 1, then Pause 2. The Resume after 2 stands: the record never goes back to 1.
+    await call('POST', `/api/live/sessions/${id}/pause`, { press: 'q8a.1' });
+    r = await call('POST', `/api/live/sessions/${id}/resume`, { after: 'q8a.1', seen: r.json?.seq + 100 });
+    await call('POST', `/api/live/sessions/${id}/resume`, { after: 'q8a.2', seen: r.json?.seq });
+    await call('POST', `/api/live/sessions/${id}/resume`, { after: 'q8a.1', seen: r.json?.seq });
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: 'q8a.2' });
+    ok('a Pause landing after its Resume stays undone, even after an older Resume landed in between', r.json?.state === 'live', r.text);
+    // Page A's Unmute 1 held up, its Mute 2 heard; then page B (reloaded) presses Unmute 1 and Mute 2.
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'a4a.2' });
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'b4b.1' });
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 'b4b.2' });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 'a4a.1' });
+    ok('a page\'s late Unmute is refused even after another page pressed since', r.json?.muted === true, r.text);
+    // Muted; the page's Unmute is held up on the way while the learner unmutes and mutes again on the strip.
+    const mutedSeen = r.json?.seq;
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 's6m.1', seen: mutedSeen });
+    ok('a page\'s Unmute pressed before a Mute on the strip, landing after it, is refused', r.json?.muted === true, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 's6m.2', seen: r.json?.seq });
+    ok('one pressed after the page saw that Mute unmutes', r.json?.muted === false, r.text);
+    // Mute 1 of the page held up; Mute on the strip; the page's Unmute 2, which had not seen it, refused;
+    // Unmute on the strip; then Mute 1 lands, older than the refused Unmute 2.
+    const unmutedSeen = r.json?.seq;
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 's6m.4', seen: unmutedSeen });
+    ok('(the Unmute that had not seen the strip\'s Mute is refused)', r.json?.muted === true, r.text);
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 's6m.3', seen: unmutedSeen });
+    ok('a page\'s Mute pressed before its refused Unmute, landing after, is not applied', r.json?.muted === false, r.text);
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
+    r = await call('POST', `/api/live/sessions/${id}/pause`, { press: '<b>x</b>' });
+    ok('a mark that is not letters, digits, dots or dashes is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
+    r = await call('POST', `/api/live/sessions/${id}/pause`, {});
+    ok('nor is one from a pause without one', r.json?.pausedBy === null, r.text);
+    await call('POST', `/api/live/sessions/${id}/resume`, {});
     r = await call('POST', `/api/live/sessions/nope/audio`, Buffer.alloc(10), 'application/octet-stream');
     ok('another session id is not found', r.status === 404);
     routeEngine.emit({ type: 'heard', text: 'my secret words' });
@@ -1323,7 +1423,12 @@ section('9. the page: what it shares and sends');
 {
     const out = join(scratch, 'liveCapture.mjs');
     await esbuild.build({ entryPoints: [join(ROOT, 'src/utils/liveCapture.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'silent' });
-    const { shareProblem, frameChanged, toPcm16, toThumb, noPicturesSent, pictureToSend, pictureSent, RETURN_BEATS, takesOver } = await import(pathToFileURL(out).href);
+    const { shareProblem, frameChanged, toPcm16, toThumb, noPicturesSent, pictureToSend, pictureSent, RETURN_BEATS, takesOver, pausedStateReleases } = await import(pathToFileURL(out).href);
+    // A paused state carries the mark of the Pause press that made it (`pausedBy`); `a.2` is the newest here.
+    ok('a paused state made by the newest Pause press lets go of its hold (a Resume on the strip after it is not paused again)', pausedStateReleases('a.2', 'a.2'));
+    ok('one an older press made does not, whether the newest is on its way, failed every try, or was lost after the server took the older', !pausedStateReleases('a.1', 'a.2'));
+    ok('nor one the strip, the key or the server made', !pausedStateReleases(null, 'a.2') && !pausedStateReleases(undefined, 'a.2'));
+    ok('nor one an earlier page made, with no press here', !pausedStateReleases('b.1', null) && !pausedStateReleases(null, null));
     ok('the first state the page hears is taken', takesOver(null, { id: 'a', seq: 4 }));
     ok('a newer state of the same session is taken', takesOver({ id: 'a', seq: 4 }, { id: 'a', seq: 5 }));
     ok('one made before the state taken last is not (a late answer cannot undo a pause)', !takesOver({ id: 'a', seq: 5 }, { id: 'a', seq: 4 }));
