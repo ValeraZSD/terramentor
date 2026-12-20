@@ -1,0 +1,446 @@
+// tools/chat-photos-gates.mjs — photos in the assistant's answers.
+//
+// Run:  node tools/chat-photos-gates.mjs
+//
+// The assistant could only link to a picture: a road sign, a part of a
+// machine, a species or a building was described in words. Now it has a
+// `find_photos` lookup (server/chatPhotos.js): the photos a course already
+// keeps (no network), and, with web search on, freely licensed photos from
+// Wikimedia Commons through the same licence filter, download and credit the
+// course photos use (server/topicPhotos.js). Results are numbered for the
+// turn; a model that sees is shown them; the answer places one by NUMBER
+// (`[[photo:N]]`) and the server turns that into a photo the conversation
+// keeps, with its credit. This asserts, against the REAL routes on a scratch
+// library, a stub model on loopback and a stub photo archive (nothing billed,
+// nothing leaves the machine), that:
+//
+//   1. placing: a number on the turn's list becomes the photo's id on a line
+//      of its own; a number not offered, a second use, one past the cap and
+//      an id the model copied are dropped; a lookup row after a photo keeps
+//      its place in the stored text;
+//   2. a turn has the lookup only where it can find something: web search on,
+//      or a library that keeps photos; never in a library with neither;
+//   3. with web search on: only the archive's hosts, a named User-Agent, one
+//      request at a time, the standard 960 px width; the licence filter drops
+//      non-commercial, no-author and off-host files; the model is told the
+//      photos by number with no address, and a model that sees is shown them;
+//   4. the photo the answer places is kept with its credit (author, licence
+//      and its deed, the archive's page), its bytes in the library, served by
+//      the app; the stored answer and the conversation carry it, and the
+//      finished turn hands it to the screen at once;
+//   5. with web search off the archive is asked nothing, even when the model
+//      calls the lookup: it searches the library's kept photos and says why;
+//   6. a topic's kept photos are offered on its page with no lookup and no
+//      network, and placed with the course's credit;
+//   7. a model that cannot see is sent no photo, only their descriptions;
+//   8. a deleted conversation takes its photos and their bytes with it;
+//   9. the client: Copy and Read aloud drop the markers, a number still
+//      arriving never shows, and a photo is drawn with its credit linked;
+//  10. SECURITY.md names the assistant's photo lookup and its switch.
+//
+// Red on origin/main: there is no `find_photos`, no `server/chatPhotos.js`,
+// no photo route and no `[[photo:N]]` in a chat answer.
+
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const scratch = mkdtempSync(join(tmpdir(), 'chat-photos-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+let pass = 0, fail = 0;
+const ok = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${String(extra).slice(0, 500)}` : ''}`); }
+};
+const section = (s) => console.log(`\n=== ${s} ===`);
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const STORED = /\[\[photo:([0-9a-f-]{36})\]\]/g;
+
+// ---- the stub model ------------------------------------------------------------
+// `stub-vision` publishes image input; `stub-text` publishes text only (a
+// verdict: no pictures). `script.query` makes the first round call
+// find_photos; the round after the tool (or the only round) answers
+// `script.answer`.
+const requests = [];
+const script = { query: null, answer: 'A stub answer.' };
+const stub = createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+        if (req.url.endsWith('/models')) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ data: [{ id: 'stub-vision' }, { id: 'stub-text' }] }));
+        }
+        const endpoints = req.url.match(/\/models\/(.+)\/endpoints$/);
+        if (endpoints) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ data: { architecture: { input_modalities: endpoints[1] === 'stub-vision' ? ['text', 'image'] : ['text'] } } }));
+        }
+        const body = JSON.parse(raw || '{}');
+        requests.push(body);
+        const msgs = body.messages || [];
+        const toolRound = script.query && body.tools?.length && !msgs.some(m => m.role === 'tool');
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        if (toolRound) {
+            const call = { index: 0, id: 'call_photos', type: 'function', function: { name: 'find_photos', arguments: JSON.stringify({ query: script.query }) } };
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [call] } }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] })}\n\n`);
+        } else {
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: script.answer } }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        }
+        res.write('data: [DONE]\n\n');
+        res.end();
+    });
+});
+await new Promise(r => stub.listen(0, '127.0.0.1', r));
+process.env.AI_PROVIDER = 'openai';
+process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
+process.env.AI_MODEL = 'stub-vision';
+process.env.AI_API_KEY = 'stub-key';
+
+// ---- the stub photo archive ----------------------------------------------------
+const enc = (t) => encodeURIComponent(t.replace(/ /g, '_'));
+const page = (index, title, o = {}) => {
+    const w = o.w ?? 1600, h = o.h ?? 1000;
+    const meta = {
+        LicenseShortName: { value: o.lic ?? 'CC BY-SA 4.0' },
+        License: { value: o.code ?? 'cc-by-sa-4.0' },
+        LicenseUrl: { value: o.licUrl ?? 'https://creativecommons.org/licenses/by-sa/4.0' },
+        Artist: { value: o.artist ?? '<a href="//commons.wikimedia.org/wiki/User:Ann">Ann Lee</a>' },
+        ImageDescription: { value: `Photo of ${title}` },
+        Categories: { value: 'Road signs of the Netherlands' },
+    };
+    const thumbName = o.mime === 'image/svg+xml' ? `960px-${enc(title)}.png` : `960px-${enc(title)}`;
+    return {
+        pageid: index, ns: 6, title: `File:${title}`, index,
+        imageinfo: [{
+            url: `https://upload.wikimedia.org/wikipedia/commons/a/ab/${enc(title)}`,
+            descriptionurl: `https://commons.wikimedia.org/wiki/File:${enc(title)}`,
+            thumburl: o.thumb ?? `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${enc(title)}/${thumbName}?utm_source=commons.wikimedia.org`,
+            thumbwidth: 960, thumbheight: Math.round(960 * h / w), width: w, height: h, mime: o.mime ?? 'image/jpeg', extmetadata: meta,
+        }],
+    };
+};
+const ARCHIVE = {
+    'Dutch give way sign': [
+        page(1, 'Haaientanden NC.jpg', { lic: 'CC BY-NC-SA 2.0', code: 'cc-by-nc-sa-2.0' }),
+        page(2, 'Haaientanden Utrecht.jpg'),
+        page(3, 'Give way no author.jpg', { lic: 'CC BY 2.0', code: 'cc-by-2.0', artist: '' }),
+        page(4, 'Nederlands verkeersbord B6.svg', { mime: 'image/svg+xml', lic: 'Public domain', code: 'pd', artist: '', w: 350, h: 300 }),
+        page(5, 'Give way elsewhere.jpg', { lic: 'CC0', code: 'cc0', thumb: 'https://evil.example/x.jpg' }),
+    ],
+};
+const jpeg = (seed) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`JFIF stub photo ${seed} `.repeat(20))]);
+const { createCanvas } = await import('@napi-rs/canvas');
+const signPng = () => {
+    const c = createCanvas(960, 823);
+    const g = c.getContext('2d');
+    g.fillStyle = '#d00000';
+    g.beginPath(); g.moveTo(480, 20); g.lineTo(940, 800); g.lineTo(20, 800); g.closePath(); g.fill();
+    return c.toBuffer('image/png');
+};
+const archive = { requests: [], inflight: 0, maxInflight: 0 };
+async function fakeArchive(url, init = {}) {
+    const u = new URL(url);
+    archive.inflight++;
+    archive.maxInflight = Math.max(archive.maxInflight, archive.inflight);
+    try {
+        await sleep(3);
+        archive.requests.push({ url: u, ua: init.headers?.['User-Agent'] || '' });
+        if (u.hostname === 'commons.wikimedia.org' && u.pathname === '/w/api.php') {
+            const q = (u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
+            return new Response(JSON.stringify({ batchcomplete: true, query: { pages: ARCHIVE[q] || [] } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (u.hostname === 'upload.wikimedia.org' || u.hostname === 'thumb.wikimedia.org') {
+            if (/\.png$/.test(u.pathname)) return new Response(signPng(), { status: 200, headers: { 'content-type': 'image/png' } });
+            return new Response(jpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
+        }
+        return new Response('not found', { status: 404 });
+    } finally {
+        archive.inflight--;
+    }
+}
+
+// ---- the real app on a scratch library -----------------------------------------
+const { default: db } = await import('../server/database.js');
+if (!/chat-photos-gates-/.test(process.env.DB_PATH)) throw new Error('refusing to run against a library that is not the scratch one');
+const setSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+setSetting.run('ai_enabled', 'true');
+setSetting.run('embedding_enabled', 'false');
+setSetting.run('ui_language', 'en');
+setSetting.run('ai_web_search', 'off');
+const setModel = (m) => { process.env.AI_MODEL = m; setSetting.run('ai_model', m); };
+
+const topicPhotos = await import('../server/topicPhotos.js');
+topicPhotos.setPhotoFetchForTest(fakeArchive);
+const { createApp } = await import('../server/app.js');
+const server = createServer(createApp());
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+/** One assistant turn, read to its end. */
+async function ask(message, { conversationId, context } = {}) {
+    requests.length = 0;
+    const res = await fetch(`${base}/api/ai/assistant/stream`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message, conversationId, context, timeZone: 'UTC' }),
+    });
+    const text = await res.text();
+    const frames = text.split('\n').filter(l => l.startsWith('data: ')).map(l => { try { return JSON.parse(l.slice(6)); } catch { return {}; } });
+    const done = frames.find(f => f.done || f.cancelled) || {};
+    return { status: res.status, frames, done, conversationId: frames.find(f => typeof f.conversationId === 'number')?.conversationId ?? null };
+}
+const chatCalls = () => requests.filter(r => r.stream);
+const toolNames = (body) => (body?.tools || []).map(t => t.function?.name);
+const systemOf = (body) => (body?.messages || []).find(m => m.role === 'system')?.content || '';
+const textOf = (content) => (Array.isArray(content) ? content.filter(p => p.type === 'text').map(p => p.text).join('\n') : String(content ?? ''));
+const picturesIn = (content) => (Array.isArray(content) ? content.filter(p => p.type === 'image_url') : []);
+const lastAnswer = (conversationId) => db.prepare("SELECT * FROM chat_messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1").get(conversationId);
+const messagesOf = async (conversationId) => (await (await fetch(`${base}/api/ai/conversations/${conversationId}/messages`)).json());
+
+// A course with a topic that keeps a photo, as a by-sight course run leaves it.
+const { mediaStorage } = await import('../server/vaultStorage.js');
+const vault = (await import('../server/vaultStorage.js')).default;
+const project = Number(db.prepare("INSERT INTO projects (name) VALUES ('Garden birds')").run().lastInsertRowid);
+const topic = Number(db.prepare("INSERT INTO nodes (project_id, parent_id, title, position, status) VALUES (?, NULL, 'Tits and finches', 0, 'not_started')").run(project).lastInsertRowid);
+const KEPT_BYTES = jpeg('kept great tit');
+const kept = mediaStorage.put(KEPT_BYTES);
+const KEPT_UUID = '0f4c5e8a-1b2c-4d3e-8f9a-0b1c2d3e4f5a';
+const KEPT_SOURCE = 'https://commons.wikimedia.org/wiki/File:Parus_major_garden.jpg';
+
+// ---- 1. placing ----------------------------------------------------------------
+section('1. placing by number');
+let chatPhotos = null;
+try { chatPhotos = await import('../server/chatPhotos.js'); } catch (e) { ok('server/chatPhotos.js loads', false, e.message); }
+if (chatPhotos) {
+    const list = [1, 2, 3, 4, 5].map(n => ({ title: `Photo ${n}` }));
+    let next = 0;
+    const uuid = () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`;
+    const text = 'Look.\n\n[[photo:2]]\n\nAgain [[photo:2]], not offered [[photo:9]], copied [[photo:11111111-2222-4333-8444-555555555555]].\n[[photo:1]] [[photo:3]] [[photo:4]] [[photo:5]]';
+    const out = chatPhotos.placeChatPhotos(text, list, { uuid });
+    const ids = [...out.text.matchAll(STORED)].map(m => m[1]);
+    ok('a number on the list becomes its photo\'s id, on a line of its own', /\n\n\[\[photo:00000000-0000-4000-8000-000000000001\]\]\n\n/.test(out.text) && out.placed[0]?.title === 'Photo 2', out.text);
+    ok(`a second use, a number not offered and an id the model copied are dropped; at most ${chatPhotos.PHOTOS_PER_ANSWER} photos`,
+        ids.length === chatPhotos.PHOTOS_PER_ANSWER && out.placed.length === ids.length && !out.text.includes('11111111-') && !/\[\[photo:\d{1,3}\]\]/.test(out.text),
+        JSON.stringify({ ids, text: out.text }));
+    const raw = 'First part.\n\n[[photo:1]]\n\nSecond part, after a lookup.';
+    const placed = chatPhotos.placeChatPhotos(raw, list, { uuid });
+    const at = raw.indexOf('Second');
+    ok('an offset in the streamed text maps to the same place in the stored one', placed.text.slice(placed.mapOffset(at)).startsWith('Second'), `${placed.mapOffset(at)} in ${JSON.stringify(placed.text)}`);
+    ok('text with no photo marker is left as it was', chatPhotos.placeChatPhotos('Plain [[src:1]] text.', list, { uuid }).text === 'Plain [[src:1]] text.');
+}
+
+// ---- 2. which turns have the lookup --------------------------------------------
+section('2. the lookup only where it can find something');
+setModel('stub-vision');
+let r = await ask('What does a give way sign look like in the Netherlands?');
+ok('no web search and no kept photo: the turn has no find_photos', r.status === 200 && chatCalls().length > 0 && !chatCalls().some(b => toolNames(b).includes('find_photos')),
+    JSON.stringify(chatCalls().map(toolNames)));
+db.prepare('INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, ?, ?, ?)').run(project, kept.hash, 'Parus_major_garden.jpg', 'image/jpeg', 'image', KEPT_BYTES.length);
+db.prepare(`INSERT INTO node_photos (uuid, node_id, position, subject, search, shows, status, hash, width, height, file_title, author, licence, licence_url, source_url, answer)
+    VALUES (?, ?, 0, 'Koolmees', 'Parus major', 'The black cap and the yellow breast.', 'found', ?, 960, 640, 'File:Parus major garden.jpg', 'Bea Smit', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0', ?, 'Great tit')`)
+    .run(KEPT_UUID, topic, kept.hash, KEPT_SOURCE);
+r = await ask('Show me a great tit.');
+const offTools = chatCalls().map(toolNames);
+ok('web search off, a library that keeps photos: the turn has find_photos', offTools.some(t => t.includes('find_photos')), JSON.stringify(offTools));
+const offTool = (chatCalls()[0]?.tools || []).find(t => t.function?.name === 'find_photos');
+ok('…and it says it searches the library only', /library/i.test(offTool?.function?.description || '') && !/wikimedia|commons|web\b/i.test(offTool?.function?.description || ''), offTool?.function?.description);
+setSetting.run('ai_web_search', 'on');
+r = await ask('Hello.');
+const onTool = (chatCalls()[0]?.tools || []).find(t => t.function?.name === 'find_photos');
+ok('web search on: the turn has find_photos, and it names the archive', /Commons/.test(onTool?.function?.description || ''), onTool?.function?.description);
+
+// ---- 3 + 4. a photo from the archive -------------------------------------------
+section('3. the archive, with web search on');
+archive.requests.length = 0;
+script.query = 'Dutch give way sign';
+script.answer = 'This is the Dutch give way sign.\n\n[[photo:2]]\n\nOn the road it is painted as a row of triangles:\n\n[[photo:1]]\n\nNot offered: [[photo:7]].';
+r = await ask('What does a give way sign look like in the Netherlands?');
+const hosts = new Set(archive.requests.map(q => q.url.hostname));
+ok('the archive is asked, on its own hosts only', archive.requests.length >= 2 && [...hosts].every(h => ['commons.wikimedia.org', 'upload.wikimedia.org', 'thumb.wikimedia.org'].includes(h)), [...hosts].join(' '));
+ok('every request names the app', archive.requests.every(q => /^Terramentor\//.test(q.ua)), archive.requests.map(q => q.ua).join(' | '));
+ok('one request at a time', archive.maxInflight === 1, String(archive.maxInflight));
+const search = archive.requests.find(q => q.url.pathname === '/w/api.php');
+ok('the search asks for the standard 960 px thumbnail and searches the model\'s words', search?.url.searchParams.get('iiurlwidth') === '960' && /^Dutch give way sign/.test(search?.url.searchParams.get('gsrsearch') || ''), search?.url.toString());
+ok('no file the licence or host filter drops is fetched', !archive.requests.some(q => /NC|no_author|evil/.test(q.url.toString())), archive.requests.map(q => q.url.pathname).join(' '));
+const second = chatCalls().find(b => (b.messages || []).some(m => m.role === 'tool'));
+const toolMsg = (second?.messages || []).find(m => m.role === 'tool');
+const toolText = textOf(toolMsg?.content);
+ok('the model is told the photos by number', /Photo 1\b/.test(toolText) && /Photo 2\b/.test(toolText) && !/Photo 3\b/.test(toolText), toolText);
+ok('…with their credit and no address', /CC BY-SA 4\.0/.test(toolText) && !/https?:\/\//.test(toolText) && !/wikimedia\.org/.test(toolText), toolText);
+ok('…and how to place one', /\[\[photo:N\]\]|\[\[photo:1\]\]/.test(toolText), toolText);
+const shown = (second?.messages || []).filter(m => m.role === 'user').flatMap(m => picturesIn(m.content));
+ok('a model that sees is shown the two photos after the lookup', shown.length === 2, String(shown.length));
+ok('the drawing is shown as the archive\'s PNG, the photo as its JPEG', shown.some(p => p.image_url.url.startsWith('data:image/png;base64,')) && shown.some(p => p.image_url.url.startsWith('data:image/jpeg;base64,')),
+    shown.map(p => p.image_url.url.slice(0, 30)).join(' '));
+
+section('4. the placed photo is kept, credited and served');
+const conv = r.conversationId;
+const stored = lastAnswer(conv);
+const ids = [...String(stored?.content).matchAll(STORED)].map(m => m[1]);
+ok('the stored answer places two photos by id, on lines of their own', ids.length === 2 && ids.every(id => UUID.test(id)) && /\n\n\[\[photo:[0-9a-f-]{36}\]\]\n\n/.test(stored.content), stored?.content);
+ok('the number not offered is gone', !/\[\[photo:\d+\]\]/.test(stored?.content || ''), stored?.content);
+let rows = [];
+try { rows = db.prepare('SELECT * FROM chat_photos WHERE message_id = ? ORDER BY id').all(stored?.id); } catch (e) { ok('chat_photos exists', false, e.message); }
+const sign = rows.find(x => x.uuid === ids[0]);
+const road = rows.find(x => x.uuid === ids[1]);
+ok('the sign is the drawing, kept with the archive\'s credit', sign?.source_url === 'https://commons.wikimedia.org/wiki/File:Nederlands_verkeersbord_B6.svg' && sign?.licence === 'Public domain' && sign?.mime === 'image/png', JSON.stringify(sign));
+ok('the road photo carries its author, licence and deed', road?.author === 'Ann Lee' && road?.licence === 'CC BY-SA 4.0' && road?.licence_url === 'https://creativecommons.org/licenses/by-sa/4.0'
+    && road?.source_url === 'https://commons.wikimedia.org/wiki/File:Haaientanden_Utrecht.jpg', JSON.stringify(road));
+ok('only the placed photos are kept', rows.length === 2, String(rows.length));
+ok('their bytes are in the library', rows.length > 0 && rows.every(x => { try { return vault.readBuffer(x.file_hash).length > 0; } catch { return false; } }));
+const file = await fetch(`${base}/api/ai/photos/${road?.uuid}`);
+const fileBytes = Buffer.from(await file.arrayBuffer());
+ok('the app serves the photo, typed by what it is, sniffing off', file.status === 200 && file.headers.get('content-type') === 'image/jpeg' && file.headers.get('x-content-type-options') === 'nosniff' && fileBytes[0] === 0xff,
+    `${file.status} ${file.headers.get('content-type')}`);
+const signFile = await fetch(`${base}/api/ai/photos/${sign?.uuid}`);
+const signBytes = Buffer.from(await signFile.arrayBuffer());
+ok('the drawing is served as a PNG laid on white', signFile.status === 200 && signFile.headers.get('content-type') === 'image/png' && signBytes.readUInt32BE(0) === 0x89504e47);
+ok('an unknown photo is not found', (await fetch(`${base}/api/ai/photos/00000000-0000-4000-8000-000000000000`)).status === 404);
+ok('a malformed id is not found', (await fetch(`${base}/api/ai/photos/..%2F..%2Fx`)).status === 404);
+const listed = (await messagesOf(conv)).find(m => m.id === stored?.id);
+ok('the conversation hands each photo to the screen with its credit and address', listed?.photos?.length === 2
+    && listed.photos.every(p => UUID.test(p.uuid) && p.src === `/api/ai/photos/${p.uuid}` && p.sourceUrl && p.licence && p.width > 0 && p.height > 0)
+    && listed.photos.find(p => p.uuid === road?.uuid)?.author === 'Ann Lee', JSON.stringify(listed?.photos));
+ok('the finished turn hands them over too, before any reload', Array.isArray(r.done.photos) && r.done.photos.length === 2 && r.done.photos.every(p => ids.includes(p.uuid)), JSON.stringify(r.done));
+const row = (r.frames.findLast?.(f => Array.isArray(f.actions)) || {}).actions?.find(a => a.tool === 'find_photos');
+ok('the lookup is a row in the conversation, its words and count', row?.arg === 'Dutch give way sign' && row?.count === 2, JSON.stringify(row));
+// A later turn's history: the photo is named, never its id.
+script.query = null;
+script.answer = 'A stub answer.';
+await ask('Thanks!', { conversationId: conv });
+const hist = (chatCalls()[0]?.messages || []).filter(m => m.role === 'assistant').map(m => textOf(m.content)).join('\n');
+ok('a later turn\'s history names the photos it showed, never their ids', /give way sign/.test(hist) && !STORED.test(hist) && !/\[\[photo/.test(hist), hist);
+
+// ---- 5. web search off ----------------------------------------------------------
+section('5. web search off: the library only');
+setSetting.run('ai_web_search', 'off');
+archive.requests.length = 0;
+script.query = 'great tit';
+script.answer = 'Here is one from your course.\n\n[[photo:1]]';
+r = await ask('Show me a great tit.');
+ok('the archive is asked nothing', archive.requests.length === 0, archive.requests.map(q => q.url.toString()).join(' '));
+const offSecond = chatCalls().find(b => (b.messages || []).some(m => m.role === 'tool'));
+const offText = textOf((offSecond?.messages || []).find(m => m.role === 'tool')?.content);
+ok('the kept photo is found in the library, by its answer', /Photo 1\b/.test(offText) && /Koolmees/.test(offText) && /Garden birds/.test(offText), offText);
+ok('the model is told web search is off, so the archive was not searched', /web search is off/i.test(offText), offText);
+const offStored = lastAnswer(r.conversationId);
+const offRow = db.prepare('SELECT * FROM chat_photos WHERE message_id = ?').get(offStored?.id);
+ok('placed, it is kept with the course\'s credit and its own copy of the bytes', offRow?.source_url === KEPT_SOURCE && offRow?.author === 'Bea Smit' && offRow?.licence === 'CC BY 4.0'
+    && vault.readBuffer(offRow.file_hash).equals(KEPT_BYTES), JSON.stringify(offRow));
+
+// ---- 6. a topic's kept photos on its page ---------------------------------------
+section('6. a topic\'s kept photos, offered on its page');
+archive.requests.length = 0;
+script.query = null;
+script.answer = 'This is the bird.\n\n[[photo:1]]';
+r = await ask('What does it look like?', { context: { view: 'project', projectId: project, nodeId: topic } });
+const sys = systemOf(chatCalls()[0]);
+ok('the topic\'s photo is offered by number, with what it shows and no address', /Photo 1\b[^\n]*Koolmees/.test(sys) && /black cap/.test(sys) && !sys.includes(KEPT_SOURCE), sys.slice(sys.indexOf('PHOTOS'), sys.indexOf('PHOTOS') + 600));
+const pageRow = db.prepare('SELECT * FROM chat_photos WHERE message_id = ?').get(lastAnswer(r.conversationId)?.id);
+ok('placed with no lookup and no network', pageRow?.source_url === KEPT_SOURCE && archive.requests.length === 0, JSON.stringify(pageRow));
+
+// ---- 7. a model that cannot see --------------------------------------------------
+section('7. a model that cannot see');
+setSetting.run('ai_web_search', 'on');
+setModel('stub-text');
+script.query = 'Dutch give way sign';
+script.answer = 'Described, not seen.\n\n[[photo:1]]';
+r = await ask('Show me the give way sign.');
+const blind = chatCalls().find(b => (b.messages || []).some(m => m.role === 'tool'));
+const blindPics = (blind?.messages || []).flatMap(m => picturesIn(m.content));
+const blindText = textOf((blind?.messages || []).find(m => m.role === 'tool')?.content);
+ok('it is sent no photo', blind && blindPics.length === 0, String(blindPics.length));
+ok('…and told to pick from the descriptions alone', /Photo 1\b/.test(blindText) && /cannot see|descriptions/i.test(blindText), blindText);
+setModel('stub-vision');
+
+// ---- 8. a deleted conversation ----------------------------------------------------
+section('8. deleting a conversation');
+const goneHashes = db.prepare('SELECT file_hash FROM chat_photos WHERE conversation_id = ?').all(conv).map(x => x.file_hash);
+const del = await fetch(`${base}/api/ai/conversations/${conv}`, { method: 'DELETE' });
+ok('its photo rows go with it', del.status === 200 && db.prepare('SELECT COUNT(*) AS n FROM chat_photos WHERE conversation_id = ?').get(conv).n === 0);
+// The bytes are content-addressed: section 7's conversation placed the same
+// archive photo, so its copy is one file held by both conversations.
+const onDisk = (h) => { try { vault.readBuffer(h); return true; } catch { return false; } };
+const heldElsewhere = (h) => !!db.prepare('SELECT 1 FROM chat_photos WHERE file_hash = ?').get(h);
+const freed = goneHashes.filter(h => !heldElsewhere(h));
+const shared = goneHashes.filter(heldElsewhere);
+ok('and their bytes, which nothing else holds', goneHashes.length === 2 && freed.length > 0 && freed.every(h => !onDisk(h)),
+    JSON.stringify({ photos: goneHashes.length, freed: freed.length, stillOnDisk: freed.filter(onDisk).length }));
+ok('bytes another conversation\'s photo holds stay', shared.every(onDisk), JSON.stringify({ shared: shared.length }));
+ok('the photo is no longer served', (await fetch(`${base}/api/ai/photos/${road?.uuid}`)).status === 404);
+
+server.close();
+stub.close();
+
+// ---- 9. the client ---------------------------------------------------------------
+section('9. the client');
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const cacheRoot = join(repoRoot, 'node_modules', '.cache');
+mkdirSync(cacheRoot, { recursive: true });
+const cacheDir = mkdtempSync(join(cacheRoot, 'chat-photos-gates-'));
+process.once('exit', () => rmSync(cacheDir, { recursive: true, force: true }));
+const stubs = {
+    i18n: "export const useTranslation = () => ({ t: (k, o) => o ? k.replace(/{{(\\w+)}}/g, (_, n) => String(o[n])) : k }); export const Trans = () => null; export const initReactI18next = { type: '3rdParty', init() {} };",
+    store: "export const THEME_IDS=['light','dark'];export const THEME_CHOICES=['light','dark','system'];export const MIN_UI_SCALE=80;export const MAX_UI_SCALE=160;export const useStore = () => ({});",
+};
+const bundle = join(cacheDir, 'client.cjs');
+let client = null;
+try {
+    await esbuild.build({
+        stdin: {
+            contents: "export { readableAnswer } from './src/utils/answerText.ts'; export * from './src/utils/chatPhotos.ts'; export { ChatPhotoFigure } from './src/components/ChatPhoto.tsx';",
+            resolveDir: repoRoot, loader: 'ts',
+        },
+        bundle: true, format: 'cjs', platform: 'node', outfile: bundle, jsx: 'automatic', packages: 'external', logLevel: 'silent',
+        plugins: [{
+            name: 'stubs',
+            setup(b) {
+                b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
+                b.onResolve({ filter: /\/store$/ }, () => ({ path: 'store', namespace: 'stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ contents: stubs[a.path], loader: 'js', resolveDir: repoRoot }));
+            },
+        }],
+    });
+    client = require(bundle);
+} catch (e) {
+    ok('the client half builds', false, e.message);
+}
+if (client) {
+    const storedText = 'The sign.\n\n[[photo:0f4c5e8a-1b2c-4d3e-8f9a-0b1c2d3e4f5a]]\n\nOn the road.';
+    const copied = client.readableAnswer(storedText);
+    ok('Copy and Read aloud drop a stored photo\'s line', copied === 'The sign.\n\nOn the road.', JSON.stringify(copied));
+    ok('a number not yet resolved never shows', client.readableAnswer('The sign.\n\n[[photo:2]]\n\nMore.') === 'The sign.\n\nMore.');
+    ok('nor one still arriving', client.withoutPhotoDrafts('The sign.\n\n[[pho', true) === 'The sign.\n\n' && client.withoutPhotoDrafts('The sign.\n\n[[photo:1', true) === 'The sign.\n\n');
+    ok('a finished stored marker is not a draft', client.withoutPhotoDrafts(storedText, false) === storedText);
+    const { renderToStaticMarkup } = require('react-dom/server');
+    const React = require('react');
+    const photo = { uuid: KEPT_UUID, src: `/api/ai/photos/${KEPT_UUID}`, title: 'Haaientanden Utrecht', width: 960, height: 600,
+        author: 'Ann Lee', licence: 'CC BY-SA 4.0', licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0', sourceUrl: 'https://commons.wikimedia.org/wiki/File:Haaientanden_Utrecht.jpg' };
+    const html = renderToStaticMarkup(React.createElement(client.ChatPhotoFigure, { photo }));
+    ok('the photo is drawn from the app\'s own address, never the archive\'s', html.includes(`src="/api/ai/photos/${KEPT_UUID}"`) && !/src="https?:/.test(html), html.slice(0, 300));
+    ok('its credit stands under it: author, licence linked to its deed, the archive\'s page', html.includes('Ann Lee') && html.includes('href="https://creativecommons.org/licenses/by-sa/4.0"')
+        && html.includes('href="https://commons.wikimedia.org/wiki/File:Haaientanden_Utrecht.jpg"') && html.includes('Wikimedia Commons'), html);
+    const unsafe = renderToStaticMarkup(React.createElement(client.ChatPhotoFigure, { photo: { ...photo, src: 'https://evil.example/x.jpg', sourceUrl: 'javascript:alert(1)' } }));
+    ok('an address that is not the app\'s draws nothing, and an unsafe link is not linked', !unsafe.includes('evil.example') && !unsafe.includes('javascript:'), unsafe);
+}
+
+// ---- 10. SECURITY.md -----------------------------------------------------------------
+section('10. SECURITY.md');
+const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+ok('the outbound list names the assistant\'s photo lookup under the web search switch', /find_photos/.test(security) && /photo[^\n]*assistant|assistant[^\n]*photo/i.test(security), '');
+
+try { db.close(); } catch { /* closed */ }
+rmSync(scratch, { recursive: true, force: true });
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
