@@ -1907,8 +1907,10 @@ choiceReply = undefined;
 // A model's name past 200 characters, as long as a name may be (256): kept
 // whole out and back in.
 const LONG_MODEL = `vendor/${'m'.repeat(213)}`;
-if (birdTopic) db.prepare(`UPDATE node_photos SET marked_by = ? WHERE node_id = ? AND subject = 'Great tit'`)
-    .run(JSON.stringify({ placed: { model: LONG_MODEL }, checked: { model: 'stub-model' } }), birdTopic.id);
+try {
+    if (birdTopic) db.prepare(`UPDATE node_photos SET marked_by = ? WHERE node_id = ? AND subject = 'Great tit'`)
+        .run(JSON.stringify({ placed: { model: LONG_MODEL }, checked: { model: 'stub-model' } }), birdTopic.id);
+} catch { /* a library with no marks column */ }
 const birdExport = birds.id ? await (await fetch(`${base}/api/export/${birds.id}`)).json().catch(() => ({})) : {};
 const exGreat = (birdExport.nodes || []).flatMap(n => n.photos || []).find(p => p.subject === 'Great tit');
 ok('the course file carries each photo\'s marks', same(exGreat?.marks, great), JSON.stringify(exGreat));
