@@ -1067,7 +1067,8 @@ export const SCENE3D_KIT_JS = String.raw`
                 x.matrixWorld.decompose(p, q, s);
                 var ms = Array.isArray(x.material) ? x.material : [x.material];
                 out.push({ p: p, q: q, s: s, v: visibleUp(x), m: !!x.isMesh, o: ms.reduce(function (a, m) { return a + (m ? m.opacity : 1); }, 0),
-                    c: ms.reduce(function (a, m) { return a + (m && m.color ? m.color.r + m.color.g + m.color.b : 0); }, 0) });
+                    // Each channel apart: red (1,0,0) turning blue (0,0,1) has the same sum.
+                    c: ms.reduce(function (a, m) { return m && m.color ? [a[0] + m.color.r, a[1] + m.color.g, a[2] + m.color.b] : a; }, [0, 0, 0]) });
             });
         });
         return out;
@@ -1157,6 +1158,7 @@ export const SCENE3D_KIT_JS = String.raw`
         fit.pts = pts;
         return box;
     }
+    function hueGap(a, b) { return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])); }
     function checks(times) {
         var meshes = 0;
         scene.traverse(function (o) { if (o.isMesh) meshes++; });
@@ -1177,7 +1179,7 @@ export const SCENE3D_KIT_JS = String.raw`
                     var shift = a.p.distanceTo(b.p) / span;
                     var turn = 1 - Math.abs(a.q.dot(b.q));
                     var grow = Math.abs(a.s.x - b.s.x) + Math.abs(a.s.y - b.s.y) + Math.abs(a.s.z - b.s.z);
-                    var shown = a.v !== b.v || Math.abs(a.o - b.o) > 0.2 || Math.abs(a.c - b.c) > 0.15;
+                    var shown = a.v !== b.v || Math.abs(a.o - b.o) > 0.2 || hueGap(a.c, b.c) > 0.15;
                     moved = Math.max(moved, shift, turn * 4, grow, shown ? 1 : 0);
                 }
             }
@@ -1188,7 +1190,7 @@ export const SCENE3D_KIT_JS = String.raw`
             for (var g = 0; g < Math.min(first.length, again.length); g++) {
                 if (!finite(first[g]) || !finite(again[g])) continue;
                 var ds = first[g].s, as = again[g].s;
-                if (first[g].v !== again[g].v || Math.abs(first[g].o - again[g].o) > 1e-3 || Math.abs(first[g].c - again[g].c) > 1e-3
+                if (first[g].v !== again[g].v || Math.abs(first[g].o - again[g].o) > 1e-3 || hueGap(first[g].c, again[g].c) > 1e-3
                     || first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6
                     || Math.abs(ds.x - as.x) + Math.abs(ds.y - as.y) + Math.abs(ds.z - as.z) > 1e-4) {
                     report('the scene is somewhere else each time the same moment is drawn, or shows other parts: inside onFrame set every position, angle, visibility, fade and colour from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
@@ -1307,7 +1309,11 @@ export const SCENE3D_KIT_JS = String.raw`
             var times = loopLen
                 ? [0, loopLen * 0.2, loopLen * 0.4, loopLen * 0.6, loopLen * 0.8]
                 : frames.length ? [0, 1.5, 3, 4.5, 6, 8] : [0];
-            var box = bounds(times);
+            // Moments between those: a part swinging once a second is back
+            // where it began at every whole second, so the even moments alone
+            // would read it as still and frame it only where it starts.
+            var between = loopLen ? [loopLen * 0.07, loopLen * 0.53] : frames.length ? [0.35, 2.2] : [];
+            var box = bounds(times.concat(between));
             if (box) {
                 var sph = box.getBoundingSphere(new T.Sphere());
                 fit.center.copy(sph.center);
@@ -1321,11 +1327,9 @@ export const SCENE3D_KIT_JS = String.raw`
             }
             labels.forEach(function (l) { if (l.beside) fit.room = Math.max(fit.room, l.el.offsetWidth + 8); });
             if (!viewList.length) viewList = [{ name: WORDS.overview || 'Overview', from: [1, 0.6, 1], look: null, zoom: 1 }];
-            // The motion check also looks between those moments: a part
-            // swinging once a second is back where it began at every whole
-            // second, and would read as still. Framing and the held picture
-            // keep the even moments.
-            if (CFG.validate) checks(times.concat(loopLen ? [loopLen * 0.07, loopLen * 0.53] : frames.length ? [0.35, 2.2] : []));
+            // The framing and the motion check see the moments between; the
+            // held picture keeps the even ones.
+            if (CFG.validate) checks(times.concat(between));
             // Held, it shows its fullest moment; played, it starts at its
             // start, so a scene that builds itself up is seen building.
             // (The hidden probe judges the fullest moment: a build-up is empty at 0.)

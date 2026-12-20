@@ -418,6 +418,15 @@ try {
     const more = server.sceneCensus(WATER + `\nsphere({r: 0.2, at: [0, 2, 0]});`);
     check('a redraw of a scene drawn call by call that keeps its parts is kept', server.keepsParts(census, more) && server.keepsParts(census, census));
     check('one that drops a label is not', !server.keepsParts(census, { ...census, labels: census.labels - 1 }));
+    check('nor one that drops a shape, a bond of the molecule', !server.keepsParts(census, { ...census, shapes: census.shapes - 1 }));
+    // A part built in a function handed to a call other than onFrame may never be built.
+    const pushed = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "builders.push(() => { label(H2, 'Hydrogen'); });"));
+    check(`a part handed to push() rather than onFrame is a helper (${pushed.repeats})`, pushed.repeats >= 1 && !server.keepsParts(census, pushed));
+    // A brief with thousands of blank lines is told from code at once (the line prefix stays on its line).
+    const blanks = 'Use sphere( and label(' + '\n'.repeat(16000) + 'Views: side.';
+    const t0 = performance.now();
+    const blankVerdicts = [server.isSceneCode(blanks), client.isSceneCode(blanks)];
+    check(`a brief padded with blank lines is classified fast (${(performance.now() - t0).toFixed(1)} ms)`, performance.now() - t0 < 50 && blankVerdicts.every(v => v === false));
     // A redraw that moves a labelled part into a helper it never calls keeps its call-site counts.
     const hidden = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "function addSecond() { label(H2, 'Hydrogen'); }"));
     check(`a redraw with a helper or loop of its own is not kept (${JSON.stringify(hidden)})`, hidden.repeats === 1 && !server.keepsParts(census, hidden));
@@ -1088,6 +1097,22 @@ async function inBrowser(browserPath, threeCode) {
         check(`gears turning in turn are not the whole model spinning (${String(gears).slice(0, 110)})`, gears === 'ok');
         const named = await draw(`title('Navy'); const s = sphere({r: 1, color: 'navy'}); label(s, 'Ball');`, { width: 720, dark: false });
         check(`a CSS colour name is a colour (${named})`, named === 'ok');
+        // Colour is read channel by channel: red and blue have the same sum.
+        const hue = await draw(`title('Cooling'); const s = sphere({r: 1}); label(s, 'Ball'); loop(6); onFrame((t) => { const k = progress(t, 0, 5); s.material.color.setRGB(1 - k, 0, k); });`, { width: 720, dark: false });
+        check(`a part whose colour alone moves from red to blue is moving (${String(hue).slice(0, 110)})`, hue === 'ok');
+        const swap = await draw(`title('Swap'); const a = sphere({r: 1}); const b = sphere({r: 0.5, at: [2, 0, 0]}); label(a, 'A'); label(b, 'B'); views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]}); loop(5); let red = false; onFrame((t) => { a.position.y = Math.sin(t); red = !red; b.material.color.setRGB(red ? 1 : 0, 0, red ? 0 : 1); });`, { width: 720, dark: false });
+        check(`a part flipped red and blue each frame flickers (${String(swap).slice(0, 110)})`, typeof swap === 'string' && /somewhere else each time/.test(swap));
+        // A part swinging once a second is framed where it swings, not only
+        // where it is at the whole seconds (its start): it is drawn smaller
+        // than the same part standing still.
+        const inkOf = async (code) => {
+            if (await draw(code, { width: 720, dark: false, still: true }) !== 'ok') return null;
+            return (await pixels(await shot((await boxes(await frame())).stage))).inked;
+        };
+        const standing = await inkOf(`title('Bob'); const s = sphere({r: 0.5}); label(s, 'Bob');`);
+        const swinging = await inkOf(`title('Bob'); const s = sphere({r: 0.5}); label(s, 'Bob'); loop(5); onFrame((t) => { s.position.x = 2 * Math.sin(2 * Math.PI * t); });`);
+        check(`a part swinging once a second is framed round its swing (${pct(swinging ?? 0)} of the stage, ${pct(standing ?? 0)} standing)`,
+            standing !== null && swinging !== null && swinging < standing * 0.6);
 
         // ---- the settings gallery's thumbnail ----
         section('a thumbnail in the settings gallery, 144px tall');

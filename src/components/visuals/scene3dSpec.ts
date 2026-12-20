@@ -15,8 +15,9 @@ import type { TextTwin } from './textTwin';
 const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\s*\(/g;
 // A declaration, or a line that is one call statement (`label(b, 'Ball');`,
 // or the `});` that closes one). Prose ends a line with `);` too ("a plane (the
-// cut face);") but does not open that line with the call.
-const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^\s*(?:[\w$.]+\s*\(.*|[}\])]+)\);\s*$/m;
+// cut face);") but does not open that line with the call. Space within the line
+// only: `^\s*` would run on over every blank line after each line start.
+const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^[ \t]*(?:[\w$.]+[ \t]*\(.*|[}\])]+)\);[ \t]*\r?$/m;
 
 /** Drawn toolkit code (two or more of its calls, written as code), not a brief. */
 export function isSceneCode(code: string): boolean {

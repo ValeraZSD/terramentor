@@ -18,8 +18,9 @@
 const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\s*\(/g;
 // A declaration, or a line that is one call statement (`label(b, 'Ball');`,
 // or the `});` that closes one). Prose ends a line with `);` too ("a plane (the
-// cut face);") but does not open that line with the call.
-const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^\s*(?:[\w$.]+\s*\(.*|[}\])]+)\);\s*$/m;
+// cut face);") but does not open that line with the call. Space within the line
+// only: `^\s*` would run on over every blank line after each line start.
+const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^[ \t]*(?:[\w$.]+[ \t]*\(.*|[}\])]+)\);[ \t]*\r?$/m;
 const SHAPE_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane)\s*\(/g;
 const callOf = (name) => new RegExp(`\\b${name}\\s*\\(`);
 
@@ -153,8 +154,8 @@ function wordEndingAt(text, j) { let k = j; while (k >= 0 && WORD_CHAR.test(text
  * call: `function name(…) {`, a method (`name(…) {`, `'name'(…) {`,
  * `[key](…) {`), an arrow or function stored under a name (`const f = (…) =>`,
  * `parts.f = x =>`, `f: function (…) {`). Any of them may build its parts many
- * times or never. One handed straight to a call (`onFrame((t) => {`) is not
- * counted: the loops that take one are counted in LOOPS. Brackets are matched
+ * times or never. Only onFrame's own callback (`onFrame((t) => {`) is not
+ * counted; one handed to any other call counts, as it may never run. Brackets are matched
  * as JavaScript matches them, past strings, so a head with calls inside it
  * (`(x = Number(0)) {`) is read whole; brackets that do not pair up (a regular
  * expression with one in it) count as one helper, as the parts cannot be counted.
@@ -165,10 +166,11 @@ function helperCount(text) {
     // arguments (`onFrame(`) rather than a group (`: (() => …)`) or a head.
     const open = [];
     // Whether the function whose head starts at `at` is an argument of the
-    // call whose bracket encloses it: first, or after a comma.
+    // onFrame call whose bracket encloses it: first, or after a comma. One
+    // handed to any other call (`builders.push(() => {`) may never run.
     const handedToCall = (at) => {
         const around = open[open.length - 1];
-        if (!around || !around.call) return false;
+        if (!around || around.callee !== 'onFrame') return false;
         let j = backOverSpace(text, at);
         const [word, start] = wordEndingAt(text, j);
         if (word === 'async') j = backOverSpace(text, start);
@@ -181,10 +183,10 @@ function helperCount(text) {
             const j = backOverSpace(text, i);
             const callee = j >= 0 && (text[j] === ')' || text[j] === ']'
                 || (WORD_CHAR.test(text[j]) && !NOT_CALLEES.has(wordEndingAt(text, j)[0])));
-            open.push({ at: i, ch: c, call: callee });
+            open.push({ at: i, ch: c, callee: callee && WORD_CHAR.test(text[j]) ? wordEndingAt(text, j)[0] : callee ? '?' : null });
             continue;
         }
-        if (c === '[' || c === '{') { open.push({ at: i, ch: c, call: false }); continue; }
+        if (c === '[' || c === '{') { open.push({ at: i, ch: c, callee: null }); continue; }
         // An arrow with one bare parameter: `x => …`.
         if (c === '=' && text[i + 1] === '>') {
             const j = backOverSpace(text, i);
@@ -234,7 +236,7 @@ export function sceneCensus(code) {
  */
 export function keepsParts(before, after) {
     return !!after && before.repeats === 0 && after.repeats === 0
-        && after.labels >= before.labels && after.shapes >= Math.ceil(before.shapes * 0.8);
+        && after.labels >= before.labels && after.shapes >= before.shapes;
 }
 
 /** What is wrong with a drawn scene that the reader would see, as sentences for the drawer. */
