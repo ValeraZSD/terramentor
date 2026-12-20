@@ -799,6 +799,57 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
         await second.close();
     }
 
+    // Settings opened while B is out; B is refused, and only then does the
+    // read come back with C (another window saved it). Nothing was saved
+    // since this Settings opened, so the read is what the server holds.
+    {
+        const known = await open(snapA);
+        await known.close();
+        let refuse;
+        const first = await open(snapA, () => new Promise((_y, no) => { refuse = () => no(new Error('refused')); }));
+        await React.act(async () => { first.field.focus(); });
+        await type(first.field, 'http://b.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        first.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await first.close();
+        const prev = globalThis.__webApi;
+        const second = await open(null);
+        globalThis.__webApi = prev;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        refuse();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await second.rerender({ ok: true, values: { searxng_url: 'http://c.example' } });
+        check('opened while a save was out, refused before the read: the read fills the field',
+            second.field.value === 'http://c.example', second.field.value);
+        await second.close();
+    }
+
+    // The learner empties the field and leaves it; the read comes back while
+    // that empty address is out. The emptied field is a choice: it stays empty.
+    {
+        const known = await open(snapA);
+        await known.close();
+        let save;
+        const s = await open(null, () => new Promise((yes) => { save = () => yes({ success: true }); }));
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://x.example');
+        await type(s.field, '');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await s.rerender(snapA);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        save();
+        await settle();
+        check('an address emptied on purpose stays empty when the read comes back while it is saved',
+            s.field.value === '' && s.puts.length === 1 && s.puts[0] === '', JSON.stringify({ value: s.field.value, puts: s.puts }));
+        await s.close();
+    }
+
     // "Use the default" sent, Settings opened again, "Use the default" sent
     // there too; the first is refused, the second saved. The newer one stays.
     {

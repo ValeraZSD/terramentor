@@ -136,14 +136,20 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         // (a field showing the old saved address, or nothing, is not typed in).
         // Else the read may be older than a write (one from an earlier visit
         // still out, or one saved while the read was): show the address on its
-        // way, unless the field has one already.
-        if (searxngSavedAtOpen.current === searxngSavedCount) {
+        // way, unless the field has one already. A write out at opening that
+        // was refused before the read came back changed nothing: with none out
+        // now and none saved since opening, the read is trusted too.
+        if (searxngSavedAtOpen.current === searxngSavedCount
+            || (searxngOut === 0 && searxngCountAtOpen.current === searxngSavedCount)) {
             const before = searxngSaved;
             const read = settings.searxng_url || '';
             searxngSaved = read.trim();
             searxngRead = null;
             if (searxngOut === 0) searxngAhead = searxngSaved;
-            setSearxngUrl((current) => (!current || current.trim() === before ? read : current));
+            // An empty field the learner typed in while a write is out is an
+            // address emptied on purpose, on its way: it stays empty.
+            const emptying = searxngEditedRef.current && searxngOut > 0;
+            setSearxngUrl((current) => ((!current && !emptying) || current.trim() === before ? read : current));
         } else {
             if (searxngOut > 0) searxngRead = { address: (settings.searxng_url || '').trim(), savedCount: searxngCountAtOpen.current };
             setSearxngUrl((current) => current || searxngAhead);
