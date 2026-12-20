@@ -62,6 +62,22 @@ function boundsOk([x0, y0, x1, y1]) {
     return (x1 - x0) * (y1 - y0) <= MAX_AREA;
 }
 
+/** How much of the smaller of two crossing outlines the other may cover before one goes. */
+const CROSS_SHARE = 0.1;
+const areaOf = ([x0, y0, x1, y1]) => (x1 - x0) * (y1 - y0);
+const holds = (a, b) => a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
+/**
+ * Two outlines that cut through each other: each runs its lines across the
+ * part the other marks. One inside the other (a head and its eye) does not
+ * cross, and nor do two that only touch at their edges.
+ */
+function crosses(a, b) {
+    if (holds(a, b) || holds(b, a)) return false;
+    const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+    const h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+    return w > 0 && h > 0 && w * h > CROSS_SHARE * Math.min(areaOf(a), areaOf(b));
+}
+
 /**
  * Where an arrow pointing at `tip` starts, in fractions. It comes from the
  * side of the part away from the photo's middle, where the background usually
@@ -113,6 +129,8 @@ export function arrowTail(tip, aspect = 1) {
  * usable name is dropped; a second mark with the same name too.
  * `width`/`height`: the photo's, for the arrow's tail. A mark named after
  * `subject`, the photo's whole subject, points at no part of it and goes too.
+ * Of two outlines that cross, the larger goes: the smaller names the more
+ * exact part, and the larger's lines would run through it.
  */
 export function cleanMarks(reply, { width = null, height = null, subject = null } = {}) {
     const list = Array.isArray(reply?.marks) ? reply.marks : Array.isArray(reply) ? reply : [];
@@ -141,6 +159,12 @@ export function cleanMarks(reply, { width = null, height = null, subject = null 
         } else {
             if (!boundsOk(f)) continue;
             at = f;
+            const crossed = out.filter(k => k.kind !== 'arrow' && crosses(k.at, at));
+            if (crossed.some(k => areaOf(k.at) <= areaOf(at))) continue;
+            for (const k of crossed) {
+                out.splice(out.indexOf(k), 1);
+                names.delete(nameKey(k.label));
+            }
         }
         names.add(nameKey(label));
         out.push({ kind: m.kind, at, label });

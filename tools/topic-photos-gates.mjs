@@ -1772,6 +1772,20 @@ choiceReply = undefined;
     const numerals = cleanMarks({ marks: [{ kind: 'box', left: '100', top: ' 120 ', right: 420, bottom: 460, label: 'Cap' }] });
     ok('a coordinate left empty, null or true/false is missing, never the photo\'s edge; a numeral in a string still counts',
         same(gaps, []) && same(numerals, [{ kind: 'box', at: [0.1, 0.12, 0.42, 0.46], label: 'Cap' }]), JSON.stringify({ gaps, numerals }));
+    // A breast box cut through by a head box: the larger goes, whichever came first.
+    const head = { kind: 'box', left: 300, top: 100, right: 500, bottom: 300, label: 'Head' };
+    const breast = { kind: 'circle', left: 250, top: 250, right: 650, bottom: 650, label: 'Breast' };
+    const eye = { kind: 'circle', left: 380, top: 150, right: 420, bottom: 190, label: 'Eye' };
+    const foot = { kind: 'box', left: 640, top: 640, right: 700, bottom: 700, label: 'Foot' };
+    const labels = (r) => (r || []).map(m => m.label);
+    const breastFirst = labels(cleanMarks({ marks: [breast, head] }));
+    const headFirst = labels(cleanMarks({ marks: [head, breast, foot] }));
+    const nested = labels(cleanMarks({ marks: [head, eye] }));
+    ok('of two outlines that cut through each other the larger is dropped, wherever it stands in the answer',
+        same(breastFirst, ['Head']) && same(headFirst, ['Head', 'Foot']), JSON.stringify({ breastFirst, headFirst }));
+    ok('...while a part inside another, or one that only grazes it, keeps both outlines',
+        same(nested, ['Head', 'Eye']) && same(labels(cleanMarks({ marks: [breast, foot] })), ['Breast', 'Foot']),
+    JSON.stringify({ nested }));
     const [rlo, zwsp, zwnj] = [0x202e, 0x200b, 0x200c].map(c => String.fromCharCode(c));
     const flipped = markLabel(`Black${rlo} cap${zwsp}`);
     const joined = markLabel(`Kop${zwnj}je`);
