@@ -26,7 +26,9 @@
  *   src/                   only what server/ imports from it (the card
  *                          scheduler) and the translations the views read;
  *                          the list is tools/lib/runtimeSources.mjs
- *   desktop/               the launcher
+ *   desktop/               the launcher; on Windows also the screen teacher's
+ *                          helper, compiled here (desktop/helper/, with
+ *                          server/live/helperBuild.js)
  *   node_modules/          production dependencies the server and mcp/ import,
  *                          resolved from package-lock.json (the client's are
  *                          already in dist)
@@ -74,6 +76,7 @@ import { readmeForPlatform, PLATFORM_OF } from './lib/readmeForPlatform.mjs';
 import { codeFiles, runtimeSources, RUNTIME_DATA } from './lib/runtimeSources.mjs';
 import { stripNodeModules } from './lib/packageStrip.mjs';
 import { MAC_APP_IN_BUNDLE } from '../server/appPlacement.js';
+import { compileCSharp, HELPER_SOURCE, HELPER_EXE_NAME } from '../server/live/helperBuild.js';
 
 const toolsDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(toolsDir, '..');
@@ -152,13 +155,22 @@ cpSync(join(repoRoot, 'server'), join(appDir, 'server'), {
 // README (written below for this system, with the version filled in), and a
 // second, raw copy in desktop/ read "Terramentor __VERSION__" inside every
 // 1.0.0 zip.
+// The screen teacher's helper goes only into a Windows package, as the program
+// compiled here, with its source beside it; never a checkout's own build of it.
 cpSync(join(repoRoot, 'desktop'), join(appDir, 'desktop'), {
     recursive: true,
     filter: (src) => {
         const rel = relative(join(repoRoot, 'desktop'), src);
+        if (rel === 'helper' || rel.startsWith(`helper${sep}`)) return platform === 'win32' && !rel.startsWith(join('helper', '.build')) && !rel.endsWith('.exe');
         return !rel.startsWith('wrappers') && rel !== 'README.txt';
     },
 });
+if (platform === 'win32') {
+    const built = compileCSharp(HELPER_SOURCE, join(appDir, 'desktop', 'helper', HELPER_EXE_NAME), { winexe: true });
+    // Not fatal: without it the screen teacher shares a browser tab, as on the other systems.
+    if (built.ok) log(`▸ compiled ${HELPER_EXE_NAME}`);
+    else log(`! could not compile ${HELPER_EXE_NAME}; the screen teacher shares a browser tab only: ${built.log.slice(-400)}`);
+}
 // The MCP server, and the few files from src/ that server/ imports and the
 // translations the MCP views read (tools/lib/runtimeSources.mjs says why).
 cpSync(join(repoRoot, 'mcp'), join(appDir, 'mcp'), { recursive: true });
