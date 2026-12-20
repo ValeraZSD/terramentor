@@ -363,6 +363,64 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`y = 5 gives every x each curve reaches it: −3, 3 and 2 (${got})`, got === 'y: −3 | 3; x: −3, 3 | 2');
             got = await heads();
             check(`...named x at y = 5, under y at x = 1, so the letters are not read crossed (${got})`, got === 'y at x = 1 | x at y = 5');
+            // A dot the readouts put on a curve is reached for as a key point
+            // is: the mouse near it names it as its row does, at the value
+            // typed, not the cursor's own readout beside it (4.965 for x = 5),
+            // and a click pins it until the value it answers changes.
+            const lineDot = await page.evaluate(`(() => {
+                const r = [...document.querySelectorAll('#g g.vb-readouts circle')].map(c => c.getBoundingClientRect()).map(b => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 }));
+                const atX = r.filter(p => r.some(q => q !== p && Math.abs(q.x - p.x) < 0.5));
+                const top = atX.sort((a, b) => a.y - b.y)[0];
+                return top ? { x: Math.round(top.x) + 3, y: Math.round(top.y) - 2 } : null;
+            })()`);
+            const label = `[...document.querySelectorAll('.vb-keypoint-label')].filter(l => !l.hidden).map(l => l.textContent)`;
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: lineDot.x, y: lineDot.y }); await sleep(100);
+            const hovered = { named: await page.evaluate(label), snapped: await page.evaluate(`!!document.querySelector('#g .vb-kp-snapped, #g.vb-kp-snapped')`) };
+            check(`the mouse beside the dot on 2x + 1 names it as its row: y at x = 1, (1, 3), and the cursor's own readout steps aside (${JSON.stringify(hovered)})`,
+                hovered.named.length === 1 && hovered.named[0] === 'y at x = 1(1, 3)' && hovered.snapped);
+            for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: lineDot.x, y: lineDot.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await sleep(100);
+            const pinnedDot = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
+            check(`...a click pins it (${JSON.stringify(pinnedDot)})`, pinnedDot.length === 1 && pinnedDot[0] === 'y at x = 1(1, 3)');
+            // y = 3 puts "x at y = 3" on the same spot; once x moves on, that
+            // dot is still there, and the pin, made for x, goes all the same.
+            await type('y', '3');
+            await type('x', '2');
+            const movedOn = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
+            check(`...and another x lets the pin go with the dot it named, though x at y = 3 stands on its spot (${JSON.stringify(movedOn)})`, movedOn.length === 0);
+            await type('y', '5');
+            // A Values dot a few pixels off a key point is drawn while the
+            // crowd thins the key points: the mouse on it names it, never the
+            // y-intercept beside it.
+            await type('x', '0.05');
+            const nearIntercept = await page.evaluate(`(() => {
+                const r = [...document.querySelectorAll('#g g.vb-readouts circle')].map(c => c.getBoundingClientRect()).map(b => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 }));
+                const atX = r.filter(p => r.some(q => q !== p && Math.abs(q.x - p.x) < 0.5));
+                return atX.sort((a, b) => a.y - b.y)[0];
+            })()`);
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nearIntercept.x, y: nearIntercept.y }); await sleep(100);
+            const hoveredNear = await page.evaluate(label);
+            check(`the mouse on the dot at x = 0.05, beside the line's y-intercept, names the dot (${JSON.stringify(hoveredNear)})`,
+                hoveredNear.length === 1 && hoveredNear[0].startsWith('y at x = 0.05'));
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await sleep(100);
+            await type('x', '1');
+            // The arrow keys reach them too, left to right with the key points,
+            // one stop per spot: read off the live region a full round.
+            await page.evaluate(`document.getElementById('g').focus()`);
+            const heard = [];
+            for (let i = 0; i < 24; i++) {
+                for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+                await sleep(40);
+                const said = await page.evaluate(`[...document.querySelectorAll('.sr-only[aria-live]')].map(l => l.textContent).find(t => /\\)$/.test(t)) ?? ''`);
+                if (heard.length && said === heard[0]) break;
+                heard.push(said);
+            }
+            const xsHeard = heard.map(s => Number(s.slice(s.lastIndexOf('(') + 1).split(',')[0].replace('−', '-')));
+            const spots = heard.map(s => s.slice(s.lastIndexOf('(')));
+            check(`...the arrow keys step to them, left to right, one stop per spot (${heard.join('; ')})`,
+                heard.some(s => s.startsWith('y at x = 1 ')) && heard.some(s => s.startsWith('x at y = 5 '))
+                && xsHeard.every((v, i) => i === 0 || v >= xsHeard[i - 1]) && new Set(spots).size === spots.length);
+            await page.evaluate(`document.activeElement.blur()`);
             const tick = (name) => q(`[...k.querySelectorAll('label')].find(l => l.textContent.trim() === '${name}').querySelector('input').click();`).then(() => sleep(150));
             await tick('Slope');
             check(`the slope draws a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,

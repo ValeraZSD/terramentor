@@ -67,6 +67,17 @@ export interface KeyPointLayerOptions {
     keep?: Map<string, unknown>;
 }
 
+/** A dot the Values panel put on a curve (PlotReadoutPanel), named as its row is ("y at x = 5"). */
+export interface ValuePoint { x: number; y: number; name: string; color: string; ask: string }
+/** A key point, or a Values dot reached for as one. */
+type Spot = KeyPoint & { value?: { name: string; color: string; ask: string } };
+
+export interface KeyPointLayer {
+    detach(): void;
+    /** The Values panel's dots: a hover, a tap and the arrow keys reach them as they reach the key points. */
+    setValuePoints(points: ValuePoint[]): void;
+}
+
 /** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
 export function coordinatesAt(chart: KeyPointChart, x: number, y: number, minDecimals = 0): string {
     const { xScale, yScale } = chart.meta;
@@ -85,10 +96,10 @@ const POINT_MIN_DECIMALS = 2;
 
 const PINS_KEEP = 'plot-pins';
 
-export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, keep }: KeyPointLayerOptions): () => void {
+export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, keep }: KeyPointLayerOptions): KeyPointLayer {
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
-    if (!svg || !canvas) return () => {};
+    if (!svg || !canvas) return { detach: () => {}, setValuePoints: () => {} };
 
     const layer = document.createElementNS(SVG_NS, 'g');
     layer.setAttribute('class', 'vb-keypoints');
@@ -126,41 +137,50 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     stage.append(label, live);
 
     let points: KeyPoint[] = [];
+    // The Values panel's dots: the panel draws them, this layer names them.
+    let values: Spot[] = [];
     let curves: Curve[] = [];
     let windowKey = '';
-    let shown: { p: KeyPoint; X: number; Y: number }[] = [];
+    let shown: { p: Spot; X: number; Y: number }[] = [];
+    // What a hover or a tap can reach: the points drawn, and every Values dot,
+    // which the panel draws however crowded the key points around it are.
+    let hittable: typeof shown = [];
     // Every point in the window, crowded or not: what the keys step through.
     // The one stepped to is always drawn, so none is out of a keyboard's reach.
     let reachable: typeof shown = [];
     /** The pinned points drawn in the window now. */
     let pinSpots: typeof shown = [];
     let visible = false;
-    let active: KeyPoint | null = null;
+    let active: Spot | null = null;
     let settle: ReturnType<typeof setTimeout> | undefined;
     // Kept as found: a pinned point outside the window comes back with it.
-    let pinned: KeyPoint[] = Array.isArray(keep?.get(PINS_KEEP)) ? [...keep!.get(PINS_KEEP) as KeyPoint[]] : [];
-    const pinLabels = new Map<KeyPoint, ReturnType<typeof makeLabel>>();
+    let pinned: Spot[] = Array.isArray(keep?.get(PINS_KEEP)) ? [...keep!.get(PINS_KEEP) as Spot[]] : [];
+    const pinLabels = new Map<Spot, ReturnType<typeof makeLabel>>();
     // Each axis by its own measure: two minima two apart on 10⁹ + (x² − 1)²
     // are two points, however high they stand.
-    const samePoint = (a: KeyPoint, b: KeyPoint) => {
+    const samePoint = (a: Spot, b: Spot) => {
         const xd = chart.meta.xScale.domain(), yd = chart.meta.yScale.domain();
         const near = (d: number[], p: number) => 1e-6 * (Math.abs(d[1] - d[0]) + Math.abs(p));
         return Math.abs(a.x - b.x) <= near(xd, a.x) && Math.abs(a.y - b.y) <= near(yd, a.y);
     };
-    const isPinned = (p: KeyPoint) => pinned.some(q => samePoint(p, q));
+    const isPinned = (p: Spot) => pinned.some(q => samePoint(p, q));
 
-    const colourOf = (p: KeyPoint): string => {
+    const colourOf = (p: Spot): string => {
+        if (p.value) return p.value.color;
         if (p.curves.length > 1) return palette.fg;
         const d = data[p.curves[0]] as Record<string, unknown> | undefined;
         return typeof d?.color === 'string' ? d.color : palette.accent;
     };
     // A vertex that sits on an axis is named for the vertex: its coordinates
     // already say it is on the axis. Only two intercepts at the origin share a name.
-    const nameOf = (p: KeyPoint): string => {
+    const nameOf = (p: Spot): string => {
+        if (p.value) return p.value.name;
         const strong = p.kinds.filter(kind => kind !== 'root' && kind !== 'yIntercept');
         return (strong.length ? strong : p.kinds).map(kind => i18n.t(KIND_NAMES[kind])).join(' · ');
     };
-    const rank = (p: KeyPoint) => KIND_ORDER.indexOf(p.kinds[0]);
+    // A Values dot gives way to a key point on the same spot: "Intersection"
+    // says more than "x at y = 10" there.
+    const rank = (p: Spot) => (p.value ? KIND_ORDER.length : KIND_ORDER.indexOf(p.kinds[0]));
 
     const find = () => {
         const xd = chart.meta.xScale.domain();
@@ -170,7 +190,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         const window = [Math.min(xd[0], xd[1]), Math.max(xd[0], xd[1])] as Domain;
         points = findKeyPoints(data, window, evaluate, { xLog });
         curves = curvesOf(data, window);
-        if (active) {
+        if (active && !active.value) {
             // The same point, found again at the new window's precision: a new
             // object either way, so it is looked up even when it is bit-identical.
             const a = active;
@@ -178,7 +198,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         }
         // A pin follows its point to the new precision; one the window has
         // left is kept as it was, for when the window comes back to it.
-        const next = pinned.map(q => points.find(p => samePoint(p, q)) ?? q);
+        const next = pinned.map(q => (q.value ? q : points.find(p => samePoint(p, q)) ?? q));
         for (const [p, l] of pinLabels) if (!next.includes(p)) { l.box.remove(); pinLabels.delete(p); }
         pinned = next;
     };
@@ -197,9 +217,18 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         const xd = xs.domain(), yd = ys.domain();
         const [x0, x1] = [Math.min(xd[0], xd[1]), Math.max(xd[0], xd[1])];
         const [y0, y1] = [Math.min(yd[0], yd[1]), Math.max(yd[0], yd[1])];
-        const inWindow = points.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
+        const onScreen = (list: Spot[]) => list.filter(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
             .map(p => ({ p, X: xs(p.x), Y: ys(p.y) }))
             .filter(s => Number.isFinite(s.X) && Number.isFinite(s.Y));
+        // A Values dot on a key point, or on another Values dot ("y at x = 1"
+        // and "x at y = 3" on 2x + 1), is that point already: one stop for
+        // the keys, under the key point's name.
+        const keyed = onScreen(points), valued: typeof keyed = [];
+        for (const s of onScreen(values)) {
+            if (![...keyed, ...valued].some(o => Math.hypot(o.X - s.X, o.Y - s.Y) < 1)) valued.push(s);
+        }
+        // Left to right, as the keys step through them.
+        const inWindow = [...keyed, ...valued].sort((a, b) => a.p.x - b.p.x || a.p.y - b.p.y);
         // Zoomed out, a crossing, a vertex and two intercepts can land within a
         // few pixels of each other. Draw the most telling one of each cluster
         // (the one reached for first, then KIND_ORDER); zooming in parts them.
@@ -211,6 +240,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         }
         reachable = inWindow;
         shown = inWindow.filter(s => kept.includes(s));
+        hittable = inWindow.filter(s => kept.includes(s) || s.p.value);
         if (active && !shown.some(s => s.p === active)) active = null;
 
         layer.replaceChildren();
@@ -236,6 +266,9 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
             }
         }
         for (const { p, X, Y } of shown) {
+            // A Values dot is on the graph already (plotReadoutLayer): only
+            // the one reached for is drawn again here, larger, over it.
+            if (p.value && p !== active) continue;
             const colour = colourOf(p);
             if (p === active) layer.appendChild(circle(X, Y, 10, { class: 'vb-keypoint-halo', fill: colour }));
             layer.appendChild(circle(X, Y, p === active ? 5.5 : 4, { class: 'vb-keypoint-dot', fill: colour, stroke: palette.bg }));
@@ -252,7 +285,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     };
 
     type Box = { left: number; top: number; w: number; h: number };
-    const placeLabels = (pinsShown: { p: KeyPoint; X: number; Y: number }[]) => {
+    const placeLabels = (pinsShown: { p: Spot; X: number; Y: number }[]) => {
         const taken: Box[] = [];
         for (const [p, l] of pinLabels) if (!pinsShown.some(s => s.p === p)) l.box.hidden = true;
         // Pinned labels first, in the order pinned; the one reached for now
@@ -268,7 +301,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         placeLabel({ box: label, kind: kindLine, xy: xyLine }, at, taken);
     };
 
-    const placeLabel = (l: ReturnType<typeof makeLabel>, at: { p: KeyPoint; X: number; Y: number }, taken: Box[]): Box | null => {
+    const placeLabel = (l: ReturnType<typeof makeLabel>, at: { p: Spot; X: number; Y: number }, taken: Box[]): Box | null => {
         const label = l.box;
         l.kind.textContent = nameOf(at.p);
         l.xy.textContent = coordinatesAt(chart, at.p.x, at.p.y, POINT_MIN_DECIMALS);
@@ -345,7 +378,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     };
 
     // Pressing a point keeps its name on the graph; pressing it again lets it go.
-    const togglePin = (p: KeyPoint) => {
+    const togglePin = (p: Spot) => {
         const was = isPinned(p);
         pinned = was ? pinned.filter(q => !samePoint(p, q)) : [...pinned, p];
         if (was) for (const [q, l] of pinLabels) if (samePoint(p, q)) { l.box.remove(); pinLabels.delete(q); }
@@ -355,14 +388,14 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         return !was;
     };
 
-    const nearest = (clientX: number, clientY: number, radius: number, pins = false): KeyPoint | null => {
+    const nearest = (clientX: number, clientY: number, radius: number, pins = false): Spot | null => {
         const ctm = canvas.getScreenCTM();
         if (!ctm) return null;
-        let best: KeyPoint | null = null, bestD = radius;
+        let best: Spot | null = null, bestD = radius;
         // A pinned dot stays drawn where a crowd thins the others out, so a
         // press there must reach it to let it go (`pins`). A hover names only
         // the points drawn.
-        for (const { p, X, Y } of pins ? [...shown, ...pinSpots] : shown) {
+        for (const { p, X, Y } of pins ? [...hittable, ...pinSpots] : hittable) {
             const d = Math.hypot(ctm.a * X + ctm.c * Y + ctm.e - clientX, ctm.b * X + ctm.d * Y + ctm.f - clientY);
             if (d <= bestD) { best = p; bestD = d; }
         }
@@ -520,7 +553,34 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
 
     refresh();
 
-    return () => {
+    let detached = false;
+    const setValuePoints = (next: ValuePoint[]) => {
+        // The panel clears its dots as it unmounts, after this layer has
+        // gone: its pins stay kept for the redraw that replaces it.
+        if (detached) return;
+        values = next.map(v => ({ x: v.x, y: v.y, kinds: [], curves: [], value: { name: v.name, color: v.color, ask: v.ask } }));
+        // A Values dot reached for or pinned stays so while its answer stands
+        // (renamed if the window reads it to other decimals); one the panel
+        // no longer asks for lets go, even where another question's dot now
+        // stands on its spot ("x at y = 3" on 2x + 1 once x moves off 1).
+        const match = (q: Spot) => values.find(v => v.value!.ask === q.value!.ask && samePoint(v, q)) ?? null;
+        if (active?.value) active = match(active);
+        // A pin whose answer reads the same keeps its object, and so its
+        // label: the panel draws again on every pan, and nothing changed.
+        const same = (a: Spot, b: Spot) => a.value?.name === b.value?.name && a.value?.color === b.value?.color;
+        const kept = pinned.map(q => {
+            if (!q.value) return q;
+            const v = match(q);
+            return v && same(v, q) ? q : v;
+        });
+        for (const [p, l] of pinLabels) if (!kept.includes(p)) { l.box.remove(); pinLabels.delete(p); }
+        pinned = kept.filter((q): q is Spot => q !== null);
+        keep?.set(PINS_KEEP, pinned);
+        draw();
+    };
+
+    const detach = () => {
+        detached = true;
         clearTimeout(settle);
         cancelAnimationFrame(bindFrame);
         // A re-render may draw into the same stage: leave nothing of this layer on it.
@@ -539,4 +599,5 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         document.removeEventListener('focusout', onFocusOut);
         keyHost?.removeEventListener('keydown', onKey);
     };
+    return { detach, setValuePoints };
 }

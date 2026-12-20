@@ -16,12 +16,15 @@ import { createHash } from 'node:crypto';
  *   counter   per-device amounts whose total is the sum of every device's row
  *   settings  the preferences table; which rows travel is settingScope()'s answer
  *   config    which model or search service a job uses (never the credentials)
+ *   estimate  a topic's estimate: the sync master folds the history it
+ *             receives into it and sends it down; a desktop sends up only
+ *             its head-start columns (server/syncMastery.js)
  *   derived   numbers recomputed from history on every device
  *   cache     work that can be done again (some of it costs model money)
  *   index     rebuilt from content on every device
  *   device    this computer's own state: sessions, logs, failures, drafts
  */
-export const SYNCED_CLASSES = new Set(['content', 'history', 'counter', 'settings', 'config']);
+export const SYNCED_CLASSES = new Set(['content', 'history', 'counter', 'settings', 'estimate', 'config']);
 
 // `derive`: how a row that existed before it had a uuid is named, so that two
 // copies of one library name the same row the same way (see derivedUuid).
@@ -31,8 +34,11 @@ export const SYNCED_CLASSES = new Set(['content', 'history', 'counter', 'setting
 // Order matters: a table comes after every table its parents name, because a
 // parent's uuid must exist before a child's can be derived from it.
 const D = (parents, at, kind = []) => ({ parents, at, kind });
+// `sameAs: [column, table]`: a table with at most one row per row of `table`
+// names each row by that row's uuid, which `column` points at. No other copy
+// can name it otherwise, so it needs no derived name.
 
-/** @type {Array<[string, { class: string, uuid?: boolean, natural?: string, derive?: ReturnType<typeof D>, legacy?: boolean }]>} */
+/** @type {Array<[string, { class: string, uuid?: boolean, natural?: string, derive?: ReturnType<typeof D>, sameAs?: [string, string], legacy?: boolean }]>} */
 const TABLE_LIST = [
     // The first four carry uuids assigned in database.js; their rows are never
     // derived.
@@ -86,6 +92,12 @@ const TABLE_LIST = [
     // A card schedule change that is not a review (server/softDelete.js).
     ['schedule_events', { class: 'history', uuid: true, derive: D([['card_id', 'flashcards']], 'created_at', ['kind']) }],
 
+    // A topic's estimate, one row per topic, named by its topic's uuid (the
+    // insert trigger in database.js copies it), so every copy names one
+    // topic's row the same way however it came to have one. After the
+    // history it is folded from: a push sends its evidence first.
+    ['node_mastery', { class: 'estimate', uuid: true, sameAs: ['node_id', 'nodes'] }],
+
     // ---- counters ----------------------------------------------------------------------
     // Keyed by (topic, hour, activity, device): each device adds to its own row.
     ['study_time', { class: 'counter', uuid: true, derive: D([['node_id', 'nodes']], null, ['hour', 'activity', 'device']) }],
@@ -99,7 +111,6 @@ const TABLE_LIST = [
     // Named by the provider's own id ('wikipedia', or the id in an added manifest).
     ['search_providers', { class: 'config', natural: 'id' }],
 
-    ['node_mastery', { class: 'derived' }],
     ['feed_items', { class: 'cache' }],
     ['visual_builds', { class: 'cache' }],
     ['widget_builds', { class: 'cache' }],
@@ -182,7 +193,7 @@ export const isSyncedTable = (table) => SYNCED_CLASSES.has(SYNC_TABLES[table]?.c
  * own model set-up.
  */
 export const TRAVELLING_TABLES = TABLE_LIST
-    .filter(([, t]) => ['content', 'history', 'counter', 'settings'].includes(t.class))
+    .filter(([, t]) => ['content', 'history', 'counter', 'settings', 'estimate'].includes(t.class))
     .map(([name]) => name);
 
 /**
@@ -208,6 +219,13 @@ export const CHANGE_GROUPS = Object.freeze({
             'stability', 'stability_fast', 'fsrs_difficulty', 'state', 'lapses', 'learning_steps'],
     },
     quizzes: { place: ['node_id'] },
+    // A head start (mastery.js SEED_COLUMNS) is the one part a desktop sends,
+    // a line per kind, so a kind this copy never touched never goes up with it;
+    // the rest is the master's fold (server/syncMastery.js).
+    node_mastery: {
+        transfer: ['transferred_prior', 'transfer_sources', 'transfer_at'],
+        placement: ['placement_prior', 'placement_sources', 'placement_at'],
+    },
     chat_conversations: { edited: ['updated_at'] },
 });
 
