@@ -164,7 +164,7 @@ export const CONTRACT = Object.freeze({
     'photos.plan': row('CREATE', 'topicPhotos.js planPhotos', 16384),
     'photos.choose': row('UTILITY', 'topicPhotos.js choosePhotos', 8192),
     'photos.look': row('UTILITY', 'topicPhotos.js lookAtPhoto', 16384, { vision: true }),
-    'photos.mark': row('UTILITY', 'photoMarks.js placeMarks', 16384, { vision: true }),
+    'photos.mark': row('UTILITY', 'photoMarks.js placeMarks', 16384, { vision: true, pieces: { language: true } }),
     'photos.mark_check': row('UTILITY', 'photoMarks.js checkMarks', 16384, { vision: true }),
 
     'atlas.region_name': row('UTILITY', 'regionNaming.js', 8192, { pieces: { language: true } }),

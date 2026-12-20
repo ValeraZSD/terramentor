@@ -13,15 +13,17 @@
 // must be one its server says takes images ('yes' from Ollama, or 'listed' in
 // an OpenAI-compatible catalogue such as OpenRouter's). Unlike the photo look,
 // which runs on 'yes' alone, the marks pass also takes 'listed': it runs only
-// in a photo run the learner started (creating a course, Find photos), on at
-// most MAX_MARKED photos, two calls each. A model nothing is known about
-// ('maybe') would invent what it was shown, so it is never asked.
+// in a photo run the learner started (creating or continuing a course, Find
+// photos), on at most MAX_MARKED photos, two calls each. A model nothing is
+// known about ('maybe') would invent what it was shown, so it is never asked.
 
 import { AI_PROMPTS, aiProvenance, transcribeImageToText, visionAvailability } from './ai.js';
 import { firstChoice } from './aiJobs.js';
 import { parseCreationJson, parseObjectOrNull } from './agentic.js';
 import { mediaStorage } from './vaultStorage.js';
 import { cleanMarks } from './photoMarkShapes.js';
+import { imageSize } from './imageHeader.js';
+import { sniffMediaType } from './fileKinds.js';
 import { FONT_FAMILY, registerFont } from './instruments/font.js';
 
 /** Photos one run marks, at most; each takes two calls that carry the photo.
@@ -34,6 +36,39 @@ export const MAX_MARKED_BESIDE = 12;
 /** Each mark's colour on the picture the second look is shown, and its word for it. */
 const MARK_COLOURS = [['#ff6d00', 'orange'], ['#00a8ff', 'blue'], ['#ff2bd6', 'pink']];
 const SHAPE_WORD = { box: 'box', circle: 'oval', arrow: 'arrow' };
+/** The long side of the copy both looks are shown, in pixels. A photo kept from
+ *  the archive is smaller already; one a course file carried may be any size.
+ *  The marks are fractions, so they sit on the same parts at any size. */
+export const SHOWN_EDGE = 1600;
+/** A photo larger than this is never decoded: its pixels alone would take
+ *  hundreds of megabytes before anything could shrink them. */
+const MAX_SIDE = 16384;
+const MAX_PIXELS = 50_000_000;
+/** The photo formats both looks are sent; any other file is left unmarked for good. */
+const SHOWN_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+/** True when a picture's header says it is small enough to decode. */
+function decodable(buf) {
+    const { width, height } = imageSize(buf) || {};
+    return width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
+}
+
+/** The photo as both looks are shown it: itself when it fits SHOWN_EDGE, else
+ *  a JPEG copy that does, on white (a see-through corner would turn black). */
+async function shownCopy(buf, mime) {
+    const { width, height } = imageSize(buf);
+    const scale = Math.min(1, SHOWN_EDGE / Math.max(width, height));
+    if (scale === 1) return { buf, mime };
+    const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+    const img = await loadImage(buf);
+    const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+    const canvas = createCanvas(w, h);
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, w, h);
+    g.drawImage(img, 0, 0, w, h);
+    return { buf: canvas.toBuffer('image/jpeg', 88), mime: 'image/jpeg' };
+}
 
 /** True when the vision job's first model is one its server says sees images. */
 export async function markVisionReady() {
@@ -48,16 +83,21 @@ export async function markVisionReady() {
 /**
  * The photo with its marks drawn on, for the second look: each mark in its
  * colour over a white line (it reads on any photo), its number on a disc of
- * the same colour beside it. A JPEG at the photo's own size.
+ * the same colour beside it. A JPEG at the photo's own size, or SHOWN_EDGE
+ * on its long side when it is larger; a photo too large to decode throws.
  */
 export async function drawMarked(buf, marks) {
+    if (!decodable(buf)) throw new Error('the photo is larger than the app decodes');
     const { createCanvas, loadImage } = await import('@napi-rs/canvas');
     await registerFont();
     const img = await loadImage(buf);
-    const w = img.width, h = img.height;
-    if (!(w > 0 && h > 0)) throw new Error('the photo could not be read');
+    if (!(img.width > 0 && img.height > 0)) throw new Error('the photo could not be read');
+    const scale = Math.min(1, SHOWN_EDGE / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
     const canvas = createCanvas(w, h);
     const g = canvas.getContext('2d');
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, w, h);
     g.drawImage(img, 0, 0, w, h);
     const side = Math.min(w, h);
     const line = Math.max(3, Math.round(side * 0.007));
@@ -152,13 +192,17 @@ async function checkMarks(marked, row, marks, signal) {
  * Mark one stored photo: place, draw, check. Resolves `{ marks, refused, by }`
  * with the marks kept (possibly none) and how many the second look turned
  * down, or null when a call failed (the photo stays unmarked, for a later run).
+ * A file that is no photo the looks are sent, or too large to decode, is
+ * marked with none at once, with no call: no later run could do better.
  * `lang` is the course's language object (server/language.js).
  */
 export async function markPhoto(row, { lang = null, signal } = {}) {
-    let buf;
-    try { buf = mediaStorage.readBuffer(row.hash); } catch { return null; }
-    const mime = buf[0] === 0x89 ? 'image/png' : buf[0] === 0x52 ? 'image/webp' : 'image/jpeg';
+    let file;
+    try { file = mediaStorage.readBuffer(row.hash); } catch { return null; }
+    const type = sniffMediaType(file);
+    if (!type || !SHOWN_MIMES.has(type.mime) || !decodable(file)) return { marks: [], refused: 0, by: { placed: null, checked: null } };
     try {
+        const { buf, mime } = await shownCopy(file, type.mime);
         const placed = await placeMarks(buf, mime, row, lang, signal);
         if (!placed.marks.length) return { marks: [], refused: 0, by: { placed: parse(placed.by), checked: null } };
         const marked = await drawMarked(buf, placed.marks);

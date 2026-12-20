@@ -1213,7 +1213,8 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   image input): after the search, each photo not marked yet (at most 48 a run) is sent to that
   model with what the photo shows, then sent again as a copy with the marks drawn on it, so a
   second look keeps only the marks it confirms. Only the marks' shapes, positions and short
-  names are stored. In a lesson of several parts, before a part is written
+  names are stored, with the names of the models that placed and checked them. A photo too
+  large to decode is never sent. In a lesson of several parts, before a part is written
   while photos have no part yet and more than one part could take them, the course's model is
   sent the topic's title, the parts' titles and focuses and what each of those photos shows
   (words only, no image), and answers which part shows each.

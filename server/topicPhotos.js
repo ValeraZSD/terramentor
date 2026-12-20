@@ -461,6 +461,14 @@ export async function choosePhotos(topicTitle, examples, { signal, answered } = 
     return picks;
 }
 
+/** How often a call to mark a photo failed since the app started, by photo id
+ *  (for the file it held then). One that keeps failing goes behind the
+ *  course's other photos, and after MARK_TRIES waits for the next start: it
+ *  never holds the others back nor costs a call in every run. */
+const markFailures = new Map();
+const MARK_TRIES = 3;
+const failuresOf = (r) => { const f = markFailures.get(r.id); return f?.hash === r.hash ? f.n : 0; };
+
 /** True only when the vision job's model is known to see images ('yes'), for
  *  the look at each photo before it is kept: up to two looks per example, so a
  *  catalogue entry alone ('listed') never sends this many photos to a billed
@@ -654,7 +662,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
     const project = stmt('SELECT id, name, description FROM live_projects projects WHERE id = ?').get(projectId);
     const run = {
         signal: controller.signal,
-        stats: { requests: 0, waited: 0, failed: 0, found: 0, none: 0, looked: 0, refusedByLook: 0, marked: 0, marksKept: 0, marksRefused: 0 },
+        stats: { requests: 0, waited: 0, failed: 0, found: 0, none: 0, looked: 0, refusedByLook: 0, marked: 0, marksKept: 0, marksRefused: 0, markFailed: 0 },
         vision: false,
     };
     // Whether the photos kept are marked after the search (server/photoMarks.js):
@@ -772,22 +780,33 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             const waiting = stmt(`SELECT p.* FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
                 WHERE n.project_id = ? AND p.status = 'found' AND p.hash IS NOT NULL AND p.marks IS NULL
                 ORDER BY p.node_id, p.position, p.id`).all(projectId);
-            const own = waiting.filter(r => first.has(r.node_id)).map((r, i) => [r, i])
+            const own = waiting.filter(r => first.has(r.node_id) && failuresOf(r) < MARK_TRIES).map((r, i) => [r, i])
                 .sort((a, b) => first.get(a[0].node_id) - first.get(b[0].node_id) || a[1] - b[1]).map(([r]) => r);
-            const beside = waiting.filter(r => !first.has(r.node_id)).slice(0, MAX_MARKED_BESIDE);
+            const beside = waiting.filter(r => !first.has(r.node_id) && failuresOf(r) < MARK_TRIES)
+                .sort((a, b) => failuresOf(a) - failuresOf(b)).slice(0, MAX_MARKED_BESIDE);
             const todo = [...own, ...beside].slice(0, MAX_MARKED);
+            // The photos found become cards now: no lesson waits on the marks.
+            if (todo.length) { try { syncPhotoCards(projectId); } catch { /* made again below */ } }
             const save = stmt('UPDATE node_photos SET marks = ?, marked_by = ? WHERE id = ? AND hash = ? AND marks IS NULL');
+            // The topic pages showing these photos check back until it is over.
+            if (state && todo.length) state.marking = true;
             for (let i = 0; i < todo.length && !run.signal.aborted; i++) {
                 const pct = 80 + Math.round((i / todo.length) * 20);
                 handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found · marking ${i + 1} of ${todo.length}` });
                 const result = await markPhoto(todo[i], { lang, signal: run.signal });
                 // A failed call leaves the photo unmarked, for a later run.
-                if (!result) continue;
+                if (!result) {
+                    markFailures.set(todo[i].id, { hash: todo[i].hash, n: failuresOf(todo[i]) + 1 });
+                    run.stats.markFailed++;
+                    continue;
+                }
+                markFailures.delete(todo[i].id);
                 save.run(JSON.stringify(result.marks), JSON.stringify(result.by), todo[i].id, todo[i].hash);
                 run.stats.marked++;
                 run.stats.marksKept += result.marks.length;
                 run.stats.marksRefused += result.refused;
             }
+            if (state) state.marking = false;
         }
         if (run.signal.aborted) outcome = 'cancelled';
         // Every topic failed (the chooser threw each time): the task says
@@ -820,7 +839,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
     const s = run.stats;
     logActivity({
         area: 'project', event: `photos.${outcome}`, level: outcome === 'done' || outcome === 'cancelled' ? 'info' : 'warn',
-        detail: `${topics} topics · ${s.found} found · ${s.none} none · ${s.requests} requests${s.failed ? ` · ${s.failed} topics failed` : ''}${s.waited ? ` · ${s.waited} waits` : ''}${s.looked ? ` · ${s.looked} looked at` : ''}${s.marked ? ` · ${s.marked} marked · ${s.marksKept} marks kept · ${s.marksRefused} marks refused` : ''}${facts ? ` · ${facts}` : ''}`,
+        detail: `${topics} topics · ${s.found} found · ${s.none} none · ${s.requests} requests${s.failed ? ` · ${s.failed} topics failed` : ''}${s.waited ? ` · ${s.waited} waits` : ''}${s.looked ? ` · ${s.looked} looked at` : ''}${s.marked ? ` · ${s.marked} marked · ${s.marksKept} marks kept · ${s.marksRefused} marks refused` : ''}${s.markFailed ? ` · ${s.markFailed} not marked (a call failed)` : ''}${facts ? ` · ${facts}` : ''}`,
         ms: performance.now() - started, projectId,
     });
     return { outcome, reason, topics, ...s };
@@ -953,17 +972,21 @@ export function photoView(r) {
     };
 }
 
-/** A topic's photos for a screen: `{ state, photos, planning }`. `planning`:
- *  the course's run has not yet decided which topics are learned by sight, so
- *  a topic with no examples may still get some; the screen checks back. */
+/** A topic's photos for a screen: `{ state, photos, planning, marking }`.
+ *  `planning`: the course's run has not yet decided which topics are learned
+ *  by sight, so a topic with no examples may still get some. `marking`: the
+ *  run is marking photos, and some of this topic's have no marks yet. Either
+ *  way the screen checks back. */
 export function topicPhotos(nodeId) {
     const rows = rowsOf(nodeId);
-    const row = rows.length ? null : stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    const row = stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
     const run = row ? running.get(row.project_id) : null;
+    const shown = rows.filter(r => r.status === 'found' && r.hash);
     return {
         state: photoState(nodeId, rows),
-        photos: rows.filter(r => r.status === 'found' && r.hash).map(photoView),
-        planning: !!run && !run.planned,
+        photos: shown.map(photoView),
+        planning: !rows.length && !!run && !run.planned,
+        marking: !!run?.marking && shown.some(r => r.marks == null),
     };
 }
 
@@ -1186,9 +1209,10 @@ export function exportedPhotos(nodeId, names = null) {
             const marks = storedMarks(r.marks);
             Object.assign(out, {
                 // The marks travel with the photo they sit on, with the model
-                // that placed them, as an example's words do.
-                marks: marks?.length ? marks : undefined,
-                marked_by: marks?.length ? markedModelOf(r.marked_by) : undefined,
+                // that placed them, as an example's words do. An empty list
+                // travels too: the photo was marked with none, not left to mark.
+                marks: marks ?? undefined,
+                marked_by: marks ? markedModelOf(r.marked_by) : undefined,
                 file_title: r.file_title || undefined,
                 author: r.author || undefined,
                 licence: r.licence || undefined,
