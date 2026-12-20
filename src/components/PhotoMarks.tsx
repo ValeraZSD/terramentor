@@ -64,10 +64,12 @@ export default function PhotoMarks({ marks }: { marks: PhotoMark[] }) {
     const layerRef = useRef<HTMLSpanElement>(null);
     const labelRefs = useRef<(HTMLSpanElement | null)[]>([]);
     const [frame, setFrame] = useState<Size | null>(null);
-    // A web font arriving late widens the labels: they are measured again.
-    const [fonts, setFonts] = useState(0);
+    // A web font arriving late, or larger text set while the photo is open,
+    // resizes the labels: they are measured and placed again.
+    const [resized, setResized] = useState(0);
+    const measured = useRef<Size[]>([]);
     const key = keyOf(marks);
-    const [layout, setLayout] = useState<{ frame: Size; key: string; fonts: number; at: Point[] } | null>(null);
+    const [layout, setLayout] = useState<{ frame: Size; key: string; resized: number; at: Point[]; hidden: boolean[] } | null>(null);
 
     useLayoutEffect(() => {
         const el = layerRef.current;
@@ -81,9 +83,19 @@ export default function PhotoMarks({ marks }: { marks: PhotoMark[] }) {
     }, []);
     useEffect(() => {
         let live = true;
-        document.fonts?.ready.then(() => { if (live) setFonts(n => n + 1); }, () => { });
+        document.fonts?.ready.then(() => { if (live) setResized(n => n + 1); }, () => { });
         return () => { live = false; };
     }, []);
+    useLayoutEffect(() => {
+        const els = labelRefs.current.slice(0, marks.length).filter((el): el is HTMLSpanElement => !!el);
+        if (!els.length) return;
+        const ro = new ResizeObserver(() => {
+            if (els.some((el, i) => el.offsetWidth !== measured.current[i]?.w || el.offsetHeight !== measured.current[i]?.h)) setResized(n => n + 1);
+        });
+        els.forEach(el => ro.observe(el));
+        return () => ro.disconnect();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [key]);
     // The labels are measured where they rest (the layer's top left, as wide
     // as their text and the cap), then placed.
     useLayoutEffect(() => {
@@ -92,12 +104,16 @@ export default function PhotoMarks({ marks }: { marks: PhotoMark[] }) {
             const el = labelRefs.current[i];
             return { w: el?.offsetWidth ?? 0, h: el?.offsetHeight ?? 0 };
         });
-        setLayout({ frame, key, fonts, at: layoutMarkLabels(marks, frame, sizes) });
+        measured.current = sizes;
+        // A label taller than the photo (a strip far wider than tall) would be
+        // cut off: it is not shown; the photo's text still names the part.
+        setLayout({ frame, key, resized, at: layoutMarkLabels(marks, frame, sizes), hidden: sizes.map(s => s.h > frame.h) });
         // `key` stands for `marks`: a new array with the same marks lays nothing out again.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [frame, key, fonts]);
+    }, [frame, key, resized]);
 
-    const placed = layout && layout.frame === frame && layout.key === key && layout.fonts === fonts ? layout.at : null;
+    const current = layout && layout.frame === frame && layout.key === key && layout.resized === resized ? layout : null;
+    const placed = current?.at ?? null;
     return (
         <span ref={layerRef} data-photo-marks dir="ltr" aria-hidden="true" className="pointer-events-none absolute inset-0 block select-none">
             {frame && frame.w > 0 && frame.h > 0 && (
@@ -116,7 +132,7 @@ export default function PhotoMarks({ marks }: { marks: PhotoMark[] }) {
                         left: `${Math.round(placed?.[i]?.x ?? 0)}px`,
                         top: `${Math.round(placed?.[i]?.y ?? 0)}px`,
                         maxWidth: 'min(12rem, calc(100% - 8px))',
-                        visibility: placed ? undefined : 'hidden',
+                        visibility: placed && !current?.hidden[i] ? undefined : 'hidden',
                     }}
                 >
                     {asTag(m.label)}
