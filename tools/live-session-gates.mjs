@@ -909,6 +909,21 @@ section('6b. the session: what it costs, and what it counts');
     ok('the summary says what it cost', Math.abs(ended?.usd - 2 * want) < 1e-12, JSON.stringify(ended));
     ok('the summary counts the learner\'s turns, close-ups, notes and reconnects', ended?.counts?.spoke === 2 && ended.counts.looks === 1 && ended.counts.noted === 1 && ended.counts.reconnects === 1, JSON.stringify(ended?.counts));
     ok('the summary keeps the tokens by kind', ended?.usage?.in?.IMAGE === 2 * 527 && ended.usage.out.AUDIO === 244, JSON.stringify(ended?.usage));
+    {
+        // The learner speaks, pauses before the reply, resumes and speaks again: two turns of theirs.
+        const g = fakeEngine();
+        const p = createLiveSession({ startEngine: g.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
+        await p.start();
+        const seen = [];
+        p.attach((e) => seen.push(e));
+        g.emit({ type: 'heard', text: 'wait' });
+        p.pause();
+        p.resume();
+        await settle();
+        g.emit({ type: 'heard', text: 'now this' });
+        p.end('learner');
+        ok('what the learner says after a pause is a turn of its own', seen.find(e => e.type === 'ended')?.summary?.counts?.spoke === 2, JSON.stringify(seen.find(e => e.type === 'ended')?.summary?.counts));
+    }
     ok('the summary names the help level it ended on', ended?.helpLevel === 'stuck');
 }
 
@@ -1057,7 +1072,7 @@ try {
     const staleDir = join(recordsDir(), String(Number(past?.id) + 1));
     mkdirSync(staleDir, { recursive: true });
     writeFileSync(join(staleDir, '9.jpg'), 'old');
-    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck', record: true });
     const rid = r.json?.id;
     const rctrl = new AbortController();
     streams.push(rctrl);
@@ -1103,8 +1118,20 @@ try {
     ok('the session stays listed, no longer recorded', r.json?.sessions?.[0]?.id === kept?.id && r.json.sessions[0].recorded === false && r.json.sessions[0].usd >= 0, r.text);
     ok('and its record is gone', (await call('GET', `/api/live/history/${kept?.id}/record`)).status === 404);
 
-    // The switch turned off during a session: no record is written at its end.
+    // A page loaded before the switch was turned on told the learner nothing is stored: its session keeps no record.
     r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    const untoldId = r.json?.id;
+    routeEngine.emit({ type: 'heard', text: 'Hello?' });
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'said', text: 'Hi.' });
+    routeEngine.emit({ type: 'turn' });
+    await call('POST', `/api/live/sessions/${untoldId}/end`, {});
+    r = await call('GET', '/api/live/history');
+    ok('a start whose page did not say a record is kept keeps none, with the switch on', r.json?.sessions?.[0]?.recorded === false && r.json.sessions.length === 3
+        && !existsSync(join(recordsDir(), String(r.json.sessions[0].id))), r.text);
+
+    // The switch turned off during a session: no record is written at its end.
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck', record: true });
     const offId = r.json?.id;
     routeEngine.emit({ type: 'heard', text: 'Keep this?' });
     routeEngine.emit({ type: 'audio', data: 'AA' });
@@ -1112,7 +1139,7 @@ try {
     await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'off' });
     await call('POST', `/api/live/sessions/${offId}/end`, {});
     r = await call('GET', '/api/live/history');
-    ok('the record switch turned off during a session keeps no record of it', r.json?.sessions?.[0]?.recorded === false && r.json.sessions.length === 3
+    ok('the record switch turned off during a session keeps no record of it', r.json?.sessions?.[0]?.recorded === false && r.json.sessions.length === 4
         && !existsSync(join(recordsDir(), String(r.json.sessions[0].id))), r.text);
     await stream.readFor(300);
     ok('the page hears the end', stream.text.includes('"type":"ended"'));

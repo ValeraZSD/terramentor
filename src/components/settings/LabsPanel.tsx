@@ -60,6 +60,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     const [recordOn, setRecordOn] = useState(false);
     const [recordFailed, setRecordFailed] = useState(false);
     const saveRecord = useRef(switchSaver()).current;
+    const recordWrites = useRef<Promise<unknown>>(Promise.resolve());
+    const recordPressed = useRef(0);
     const recordHintId = useId();
 
     // The settings are read once when Settings opens, and the switch takes no press before that
@@ -72,10 +74,13 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
         }
     }, [snapshot]);
 
+    // The record switch saves like the screen-teacher one: one write at a time, and only the newest press reports.
     const writeRecord = async (next: boolean) => {
+        const mine = ++recordPressed.current;
         setRecordFailed(false);
-        try { await saveRecord(next, setRecordOn, () => api.setSetting('labs_screen_teacher_record', next ? 'on' : 'off')); }
-        catch { setRecordFailed(true); }
+        const put = () => (recordWrites.current = recordWrites.current.catch(() => { }).then(() => api.setSetting('labs_screen_teacher_record', next ? 'on' : 'off')));
+        try { await saveRecord(next, setRecordOn, put); }
+        catch { if (recordPressed.current === mine) setRecordFailed(true); }
     };
 
     const write = async (next: boolean) => {

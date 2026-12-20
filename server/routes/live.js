@@ -133,8 +133,10 @@ app.post('/api/live/sessions', async (req, res) => {
     if (current) return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.'));
 
     const startedAt = Date.now();
-    // On at the start to record at all; read again at the end, so turning it off stops the record.
-    const recorder = recordOn() ? createRecorder() : null;
+    // On at the start to record at all, and only when the page said so before the start (a page
+    // loaded before the switch was turned on promised that nothing is stored); read again at the
+    // end, so turning it off stops the record.
+    const recorder = recordOn() && req.body?.record === true ? createRecorder() : null;
     const session = createLiveSession({
         startEngine: engineFor(key),
         helpLevel: level,

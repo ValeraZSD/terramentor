@@ -90,6 +90,9 @@ interface Media {
 
 export function useLiveTeacher() {
     const [status, setStatus] = useState<LiveStatus | null>(null);
+    /** What the start panel told the learner about keeping a record; the start sends it, and the server keeps one only then. */
+    const toldRecord = useRef(false);
+    toldRecord.current = status?.record === 'on';
     const [phase, setPhase] = useState<LivePhase>('loading');
     const [problem, setProblem] = useState<LiveProblem>(null);
     const [session, setSession] = useState<LiveState | null>(null);
@@ -601,7 +604,7 @@ export function useLiveTeacher() {
             let id = idRef.current;
             if (!resuming || !id) {
                 setLines([]); setSummary(null); lastError.current = null;
-                const s = await api.liveStart(level);
+                const s = await api.liveStart(level, toldRecord.current);
                 opened = id = s.id;
                 if (cancelled()) throw stopped;
                 idRef.current = id;

@@ -44,11 +44,12 @@ export function recordLiveSession({ startedAt, endedAt, summary, recorded = fals
     });
     // The oldest go, and their records with them.
     const old = /** @type {{ id: number }[]} */ (db.prepare('SELECT id FROM live_sessions WHERE id <= ? - ?').all(lastInsertRowid, KEEP));
-    // A folder that will not go (a file held open) never stops the new row from being returned and its record saved.
+    // A folder that will not go (a file held open) never stops the new row from being returned and its
+    // record saved; its row stays, so the next session's trim tries that folder again.
+    const drop = db.prepare('DELETE FROM live_sessions WHERE id = ?');
     for (const { id } of old) {
-        try { deleteRecord(id); } catch (err) { console.error(`[live] the record of session ${id} was not removed:`, /** @type {Error} */ (err)?.message); }
+        try { deleteRecord(id); drop.run(id); } catch (err) { console.error(`[live] the record of session ${id} was not removed:`, /** @type {Error} */ (err)?.message); }
     }
-    if (old.length) db.prepare('DELETE FROM live_sessions WHERE id <= ? - ?').run(lastInsertRowid, KEEP);
     return Number(lastInsertRowid);
 }
 

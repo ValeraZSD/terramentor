@@ -12,6 +12,19 @@ function at(ms: number): string {
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** An entry this dialog can draw; anything else in a damaged record file is skipped. */
+function readable(e: unknown): e is LiveRecordEntry {
+    if (!e || typeof e !== 'object') return false;
+    const x = e as Record<string, unknown>;
+    switch (x.kind) {
+        case 'you': case 'teacher': case 'note': return typeof x.text === 'string';
+        case 'picture': return Number.isInteger(x.n);
+        case 'mark': return !!x.mark && typeof x.mark === 'object';
+        case 'clear': case 'look': case 'state': return true;
+        default: return false;
+    }
+}
+
 /**
  * One kept record of a screen-teacher session (server/live/record.js), read top to bottom: what
  * each side said, the window as the teacher saw it at each reply, its marks and other tools, and
@@ -31,7 +44,12 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
 
     useEffect(() => {
         let gone = false;
-        api.liveRecord(id).then((r) => { if (!gone) setEntries(r.entries); }).catch(() => { if (!gone) setFailed(true); });
+        // A record file that is not a list of entries reads as failed, so it can still be deleted.
+        api.liveRecord(id).then((r) => {
+            if (gone) return;
+            if (Array.isArray(r?.entries)) setEntries(r.entries.filter(readable));
+            else setFailed(true);
+        }).catch(() => { if (!gone) setFailed(true); });
         return () => { gone = true; };
     }, [id]);
 

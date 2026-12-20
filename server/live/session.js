@@ -269,8 +269,10 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // A new epoch: audio and pictures still on their way from before the pause are refused.
         epoch++;
         engine.pause();
-        // A turn cut off by the pause never completes; the next reply is a turn of its own.
+        // A turn cut off by the pause never completes; the next reply, and what the learner says
+        // after the pause, are turns of their own.
         speaking = false;
+        hearing = false;
         record({ kind: 'state', state: 'paused', why: reason });
         sayState();
     }

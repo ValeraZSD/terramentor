@@ -1041,7 +1041,8 @@ export const api = {
     liveRecordPicture: (id: number, n: number) => `${BASE}/live/history/${id}/pictures/${n}`,
     liveRecordDelete: (id: number) => request<{ deleted: boolean }>(`/live/history/${id}/record`, { method: 'DELETE' }),
     /** Waits for the engine to be ready, so longer than a plain call. */
-    liveStart: (helpLevel: LiveHelpLevel) => request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel }), timeout: 45000 }),
+    /** `record`: the page said a record is kept; the server keeps one only when this and the setting agree. */
+    liveStart: (helpLevel: LiveHelpLevel, record: boolean) => request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel, record }), timeout: 45000 }),
     liveHelp: (id: string, level: LiveHelpLevel) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/help`, { method: 'POST', body: JSON.stringify({ level }) }),
     liveControl: (id: string, action: 'pause' | 'resume' | 'end') => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}' }),
     /** Microphone audio (16 kHz 16-bit) or one JPEG frame, as raw bytes. A lost one is not sent again: the next is newer.
