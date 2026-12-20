@@ -652,11 +652,11 @@ function itemUuid(value, where, warnings, seen) {
  * a shared course must not pass a model's work off as its author's. Anything that
  * is not a plain name is ignored with a warning; the item survives.
  */
-function declaredModel(value, where, warnings) {
+function declaredModel(value, where, warnings, field = 'generated_by', did = 'wrote the item') {
     if (value == null || value === '') return null;
     const name = typeof value === 'string' ? value.trim() : '';
     if (!name || name.length > LIMITS.modelName) {
-        warnings.add(`Ignored the generated_by at ${where} — it must be the name of the model that wrote the item.`);
+        warnings.add(`Ignored the ${field} at ${where} — it must be the name of the model that ${did}.`);
         return null;
     }
     return name;
@@ -701,7 +701,7 @@ function normalizeImportPhotos(photos, at, warnings) {
         const subject = words(p.subject, 160);
         if (!subject) continue;
         // The file's claim of which model wrote the example's words, kept as a claim (courseFiles.js).
-        const photo = { subject, search: words(p.search, 160), shows: words(p.shows, 300), answer: words(p.answer, 80) || null, generated_by: line(p.generated_by, 200) || null, media: null, credit: null };
+        const photo = { subject, search: words(p.search, 160), shows: words(p.shows, 300), answer: words(p.answer, 80) || null, generated_by: declaredModel(p.generated_by, `the photo "${subject}" at ${at}`, warnings), media: null, credit: null };
         // The archive member's name as written (a card's media rule): a
         // plain file name, never collapsed or cut, or no photo.
         const named = typeof p.media === 'string' ? p.media.trim() : '';
@@ -725,10 +725,11 @@ function normalizeImportPhotos(photos, at, warnings) {
                 photo.credit = credit;
                 // The marks on it, held to the shapes the app draws; the
                 // file's word on which model placed them is kept as a claim.
+                // An empty list is a photo marked with none: no model is asked again.
                 const marks = storedMarks(p.marks);
-                if (marks?.length) {
+                if (marks) {
                     photo.marks = marks;
-                    photo.marked_by = line(p.marked_by, 200) || null;
+                    photo.marked_by = declaredModel(p.marked_by, `the photo "${subject}" at ${at}`, warnings, 'marked_by', 'placed its marks');
                 }
             } else dropped++;
         }

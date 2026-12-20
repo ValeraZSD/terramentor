@@ -302,8 +302,8 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             insertPhoto.run(newNodeId, idx, p.subject, p.search || '', p.shows || '', p.answer || null, found ? 'found' : 'none',
                 found?.hash ?? null, c.width ?? null, c.height ?? null, c.file_title ?? null, c.author ?? null,
                 c.licence ?? null, c.licence_url ?? null, c.source_url ?? null, declaredBy(p.generated_by),
-                found && p.marks?.length ? JSON.stringify(p.marks) : null,
-                found && p.marks?.length ? JSON.stringify({ placed: p.marked_by ? { model: p.marked_by, via: 'import' } : null, checked: null }) : null);
+                found && p.marks ? JSON.stringify(p.marks) : null,
+                found && p.marks ? JSON.stringify({ placed: p.marked_by ? { model: p.marked_by, via: 'import' } : null, checked: null }) : null);
             if (found) describePhoto.run(photoAlt(p.subject, p.shows), newProjectId, found.hash);
         });
         node.children.forEach((child, idx) => walk(child, newNodeId, idx, path));
