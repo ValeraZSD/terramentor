@@ -276,7 +276,7 @@
   "{{pct}}%": "{{pct}}%",
   "{{pct}}% correct": "{{pct}}% 正确",
   "{{pending}} still to describe — one call to your vision model per picture. You can stop it at any point and what is done stays done.": "还有 {{pending}} 张待描述——每张图片需调用一次视觉模型。可随时停止，已完成的部分会保留。",
-  "{{photos}} photos_other": "{{photos}} 张照片",
+  "{{photos}} found": "找到 {{photos}} 张",
   "{{pointerVerb}} again": "再{{pointerVerb}}一次",
   "{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.": "{{pointerVerb}}一次答案或评分来选择，再按一次即可批改。",
   "{{pointerVerb}} an answer twice to check it.": "{{pointerVerb}}一个答案两次即可批改。",

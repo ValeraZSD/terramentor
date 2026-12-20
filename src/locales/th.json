@@ -276,7 +276,7 @@
   "{{pct}}%": "{{pct}}%",
   "{{pct}}% correct": "ถูก {{pct}}%",
   "{{pending}} still to describe — one call to your vision model per picture. You can stop it at any point and what is done stays done.": "ยังเหลืออีก {{pending}} ภาพที่ต้องอธิบาย — เรียกใช้โมเดลวิชันหนึ่งครั้งต่อภาพ สามารถหยุดเมื่อใดก็ได้และส่วนที่เสร็จแล้วจะถูกเก็บไว้",
-  "{{photos}} photos_other": "{{photos}} รูป",
+  "{{photos}} found": "พบ {{photos}} รายการ",
   "{{pointerVerb}} again": "{{pointerVerb}}อีกครั้ง",
   "{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.": "{{pointerVerb}}คำตอบหรือระดับคะแนนหนึ่งครั้งเพื่อเลือก และอีกครั้งเพื่อตรวจ",
   "{{pointerVerb}} an answer twice to check it.": "{{pointerVerb}}คำตอบสองครั้งเพื่อตรวจ",

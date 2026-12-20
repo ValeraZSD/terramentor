@@ -276,7 +276,7 @@
   "{{pct}}%": "{{pct}}%",
   "{{pct}}% correct": "Đúng {{pct}}%",
   "{{pending}} still to describe — one call to your vision model per picture. You can stop it at any point and what is done stays done.": "Còn {{pending}} hình cần mô tả — mỗi hình gọi mô hình thị giác một lần. Bạn có thể dừng bất cứ lúc nào và phần đã xong sẽ được giữ lại.",
-  "{{photos}} photos_other": "{{photos}} ảnh",
+  "{{photos}} found": "tìm thấy {{photos}}",
   "{{pointerVerb}} again": "{{pointerVerb}} lại",
   "{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.": "{{pointerVerb}} một lần vào câu trả lời hoặc mức đánh giá để chọn, và một lần nữa để chấm.",
   "{{pointerVerb}} an answer twice to check it.": "{{pointerVerb}} hai lần vào một câu trả lời để kiểm tra.",

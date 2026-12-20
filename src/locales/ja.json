@@ -276,7 +276,7 @@
   "{{pct}}%": "{{pct}}%",
   "{{pct}}% correct": "正答率 {{pct}}%",
   "{{pending}} still to describe — one call to your vision model per picture. You can stop it at any point and what is done stays done.": "あと{{pending}}件を説明待ちです。画像ごとにビジョンモデルを1回呼び出します。いつでも停止でき、完了した分はそのまま残ります。",
-  "{{photos}} photos_other": "{{photos}}枚の写真",
+  "{{photos}} found": "{{photos}}件見つかりました",
   "{{pointerVerb}} again": "もう一度{{pointerVerb}}",
   "{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.": "答えや評価を1回{{pointerVerb}}して選び、もう一度押すと採点します。",
   "{{pointerVerb}} an answer twice to check it.": "答えを2回{{pointerVerb}}すると採点されます。",

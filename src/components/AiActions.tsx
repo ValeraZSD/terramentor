@@ -58,6 +58,10 @@ export default function AiActions({ actions, className = '', compact = false }: 
     return (
         <ul className={`space-y-1 ${className}`}>
             {actions.map((a, i) => {
+                // "4 found", not "4 photos": the answer places only the ones
+                // that fit, so "4 photos" over one shown photo reads as three lost.
+                // A plain value, so the key stays one string with no plural forms.
+                const photosFound = (n: number) => tr("{{photos}} found", { photos: num(n) });
                 const Icon = TOOL_ICON[a.tool] ?? Search;
                 const running = a.state === 'running';
                 // A lookup that could not run (an engine that refused, a tool
@@ -98,7 +102,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         : oneThing ? partText
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
                                 : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
-                                : a.tool === 'find_photos' ? tr("{{photos}} photos", { count: a.count, photos: num(a.count) })
+                                : a.tool === 'find_photos' ? photosFound(a.count)
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
                 // The mark sits INSIDE the text, after its last word: a mark
                 // beside a wrapped text box lands at the panel's far edge,

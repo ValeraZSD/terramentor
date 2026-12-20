@@ -276,7 +276,7 @@
   "{{pct}}%": "{{pct}}%",
   "{{pct}}% correct": "정답률 {{pct}}%",
   "{{pending}} still to describe — one call to your vision model per picture. You can stop it at any point and what is done stays done.": "아직 설명을 작성할 이미지가 {{pending}}장 남았어요 — 이미지당 비전 모델을 한 번 호출해요. 언제든 멈출 수 있고 완료된 내용은 그대로 저장돼요.",
-  "{{photos}} photos_other": "사진 {{photos}}장",
+  "{{photos}} found": "{{photos}}개 찾음",
   "{{pointerVerb}} again": "다시 {{pointerVerb}}",
   "{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.": "답변이나 평가를 한 번 {{pointerVerb}}해 선택하고, 한 번 더 누르면 채점돼요.",
   "{{pointerVerb}} an answer twice to check it.": "답변을 두 번 {{pointerVerb}}해 확인해요.",

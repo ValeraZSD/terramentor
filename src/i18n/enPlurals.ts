@@ -266,8 +266,6 @@ const enPlurals: Record<string, string> = {
     "{{n}} topics were written before it stopped, and all of them are saved._other": "{{n}} topics were written before it stopped, and all of them are saved.",
     "{{n}} topics written_one": "{{n}} topic written",
     "{{n}} topics written_other": "{{n}} topics written",
-    "{{photos}} photos_one": "{{photos}} photo",
-    "{{photos}} photos_other": "{{photos}} photos",
     "{{proven}} of {{count}} topics proven_one": "{{proven}} of {{count}} topic proven",
     "{{proven}} of {{count}} topics proven_other": "{{proven}} of {{count}} topics proven",
     "{{read}} of {{count}} parts read_one": "{{read}} of {{count}} part read",
