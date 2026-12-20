@@ -680,6 +680,10 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
         if (!project) return { outcome, reason, topics, ...run.stats };
         run.vision = await visionReady();
         marking = await markVisionReady();
+        // From here until the marks pass is over, a topic page showing photos
+        // with no marks yet checks back: a topic searched early is found well
+        // before the pass starts, once every topic is searched.
+        if (state && marking) state.marking = true;
         let nodes;
         if (nodeIds) {
             // startPhotos already marked these topics pending.
@@ -788,8 +792,6 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             // The photos found become cards now: no lesson waits on the marks.
             if (todo.length) { try { syncPhotoCards(projectId); } catch { /* made again below */ } }
             const save = stmt('UPDATE node_photos SET marks = ?, marked_by = ? WHERE id = ? AND hash = ? AND marks IS NULL');
-            // The topic pages showing these photos check back until it is over.
-            if (state && todo.length) state.marking = true;
             for (let i = 0; i < todo.length && !run.signal.aborted; i++) {
                 const pct = 80 + Math.round((i / todo.length) * 20);
                 handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found · marking ${i + 1} of ${todo.length}` });
@@ -806,8 +808,9 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
                 run.stats.marksKept += result.marks.length;
                 run.stats.marksRefused += result.refused;
             }
-            if (state) state.marking = false;
         }
+        // The pass is over, or skipped (a run stopped or paused marks nothing).
+        if (state) state.marking = false;
         if (run.signal.aborted) outcome = 'cancelled';
         // Every topic failed (the chooser threw each time): the task says
         // failed, not finished. A search where nothing fit is not a failure.
@@ -975,7 +978,8 @@ export function photoView(r) {
 /** A topic's photos for a screen: `{ state, photos, planning, marking }`.
  *  `planning`: the course's run has not yet decided which topics are learned
  *  by sight, so a topic with no examples may still get some. `marking`: the
- *  run is marking photos, and some of this topic's have no marks yet. Either
+ *  run will mark or is marking photos, and some of this topic's have no
+ *  marks yet. Either
  *  way the screen checks back. */
 export function topicPhotos(nodeId) {
     const rows = rowsOf(nodeId);

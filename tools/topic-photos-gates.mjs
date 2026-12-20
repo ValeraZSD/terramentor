@@ -330,7 +330,7 @@ const drawingPage = (index, title, o = {}) => {
     if (o.thumb === undefined) ii.thumburl = `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${enc(title)}/960px-${enc(title)}.png?utm_source=commons.wikimedia.org`;
     return p;
 };
-const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false };
+const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, onSearch: null };
 const OVERSIZE = 32 * 1024 * 1024;
 async function fakeArchive(url, init = {}) {
     const u = new URL(url);
@@ -351,6 +351,8 @@ async function fakeArchive(url, init = {}) {
             // `hold` keeps a search waiting, so a run is still going while the
             // gate asks for more; `later` answers a search asked a second time.
             if (archive.hold) await archive.hold;
+            // `onSearch` looks at the app while it searches (section 27).
+            archive.onSearch?.(q);
             const askedBefore = archive.requests.filter(r => r.url.searchParams.get('gsrsearch')?.startsWith(q)).length > 1;
             const pages = (askedBefore && archive.later[q]) || ARCHIVE[q] || [];
             return new Response(JSON.stringify({ batchcomplete: true, query: { pages } }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -1902,6 +1904,11 @@ planReply = null;
 choiceReply = undefined;
 
 // A course file carries the marks; an imported mark is held to the same shape.
+// A model's name past 200 characters, as long as a name may be (256): kept
+// whole out and back in.
+const LONG_MODEL = `vendor/${'m'.repeat(213)}`;
+if (birdTopic) db.prepare(`UPDATE node_photos SET marked_by = ? WHERE node_id = ? AND subject = 'Great tit'`)
+    .run(JSON.stringify({ placed: { model: LONG_MODEL }, checked: { model: 'stub-model' } }), birdTopic.id);
 const birdExport = birds.id ? await (await fetch(`${base}/api/export/${birds.id}`)).json().catch(() => ({})) : {};
 const exGreat = (birdExport.nodes || []).flatMap(n => n.photos || []).find(p => p.subject === 'Great tit');
 ok('the course file carries each photo\'s marks', same(exGreat?.marks, great), JSON.stringify(exGreat));
@@ -1911,10 +1918,9 @@ const birdBundle = birds.id ? await fetch(`${base}/api/export/${birds.id}/bundle
 const birdZip = birdBundle?.ok ? await JSZip.loadAsync(Buffer.from(await birdBundle.arrayBuffer())) : null;
 const birdManifest = birdZip ? JSON.parse(await birdZip.file('manifest.json').async('string')) : null;
 const mGreat = birdManifest ? birdManifest.nodes.flatMap(n => n.photos || []).find(p => p.subject === 'Great tit') : null;
-// A model's name past 200 characters, as long as a name may be (256): kept whole.
-const LONG_MODEL = `vendor/${'m'.repeat(213)}`;
+ok('the course file names the model that placed the marks, its whole name', exGreat?.marked_by === LONG_MODEL && mGreat?.marked_by === LONG_MODEL,
+    JSON.stringify({ file: exGreat?.marked_by?.length, bundle: mGreat?.marked_by?.length }));
 if (mGreat) {
-    mGreat.marked_by = LONG_MODEL;
     mGreat.marks = [...(mGreat.marks || []),
         { kind: 'star', at: [0.1, 0.1, 0.2, 0.2], label: 'A star' },
         { kind: 'box', at: [0.5, 0.5, 1.4, 0.9], label: 'Past the edge' },
@@ -1944,6 +1950,32 @@ try {
         WHERE p.subject = 'Coal tit' AND n.project_id = ?`).get(birdImport?.id ?? -1);
 } catch { /* a library with no marks column */ }
 ok('...and the photo marked with none comes back marked with none, not left to mark', coalBack?.marks === '[]', JSON.stringify(coalBack));
+
+// A topic searched early in a run is found long before the marks pass, which
+// starts once every topic is searched: its page keeps checking back meanwhile.
+ARCHIVE['Marked robin'] = [page(1, 'Marked robin.jpg', { w: 1200, h: 900 })];
+ARCHIVE['Marked wren'] = [page(1, 'Marked wren.jpg', { w: 1200, h: 900 })];
+const early = await create('Garden birds in two topics');
+const [earlyFirst, earlySecond] = topicsOf(early.id);
+planReply = { topics: [
+    { topic: 1, examples: [{ name: 'Robin', search: 'Marked robin', shows: 'The red breast of the robin.', answer: 'Robin' }] },
+    { topic: 2, examples: [{ name: 'Wren', search: 'Marked wren', shows: 'The raised tail of the wren.', answer: 'Wren' }] },
+] };
+choiceReply = pickFirst(1);
+let earlyView = null;
+archive.onSearch = (q) => {
+    if (q.startsWith('Marked wren') && earlyFirst && !earlyView) earlyView = photos?.topicPhotos?.(earlyFirst.id) ?? null;
+};
+if (early.id && earlySecond) { await findCourse(early.id); await settle(); }
+archive.onSearch = null;
+const earlyAfter = earlyFirst ? photos?.topicPhotos?.(earlyFirst.id) : null;
+ok('a topic found while a later topic is still searched keeps its page checking back for the marks; once they are in, it stops',
+    earlyView?.state === 'found' && earlyView.photos?.length === 1 && earlyView.marking === true
+    && earlyAfter?.marking === false && Array.isArray(earlyAfter?.photos?.[0]?.marks),
+    JSON.stringify({ during: earlyView && { state: earlyView.state, photos: earlyView.photos?.length, marking: earlyView.marking },
+        after: earlyAfter && { marking: earlyAfter.marking, marks: earlyAfter.photos?.[0]?.marks } }));
+planReply = null;
+choiceReply = undefined;
 markReply = null;
 checkReply = null;
 
