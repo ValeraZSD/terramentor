@@ -494,10 +494,12 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             // An earlier press of the page that arrives after a later one (Unmute, then Mute, and the
             // Unmute held up on the way) would undo it: the later press stands.
             if (press && muteMarks.covers(press)) return;
+            // Noted even when refused below: it is still the page's newest press, so an older one landing
+            // after it is not applied either.
+            if (press) muteMarks.note(press);
             // A page's Unmute pressed before a Mute on the strip, and arriving after it, would undo it too:
             // it must have seen that Mute. (A late Mute only leaves the microphone off.)
             if (press && !on && typeof seen === 'number' && seen < unmarkedMuteSeq) return;
-            if (press) muteMarks.note(press);
             if (muted === !!on) return;
             muted = !!on;
             // Audio taken just before, still waiting for a link being renewed, goes no further either.

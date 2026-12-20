@@ -1048,6 +1048,15 @@ try {
     ok('a page\'s Unmute pressed before a Mute on the strip, landing after it, is refused', r.json?.muted === true, r.text);
     r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 's6m.2', seen: r.json?.seq });
     ok('one pressed after the page saw that Mute unmutes', r.json?.muted === false, r.text);
+    // Mute 1 of the page held up; Mute on the strip; the page's Unmute 2, which had not seen it, refused;
+    // Unmute on the strip; then Mute 1 lands, older than the refused Unmute 2.
+    const unmutedSeen = r.json?.seq;
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: true });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: false, press: 's6m.4', seen: unmutedSeen });
+    ok('(the Unmute that had not seen the strip\'s Mute is refused)', r.json?.muted === true, r.text);
+    await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
+    r = await call('POST', `/api/live/sessions/${id}/mute`, { on: true, press: 's6m.3', seen: unmutedSeen });
+    ok('a page\'s Mute pressed before its refused Unmute, landing after, is not applied', r.json?.muted === false, r.text);
     await call('POST', `/api/live/sessions/${id}/mute`, { on: false });
     r = await call('POST', `/api/live/sessions/${id}/pause`, { press: '<b>x</b>' });
     ok('a mark that is not letters, digits, dots or dashes is not echoed', r.json?.state === 'paused' && r.json?.pausedBy === null, r.text);
