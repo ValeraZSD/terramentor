@@ -20,6 +20,13 @@ const RIM = 'rgba(15, 23, 42, 0.8)';
 const CORE_PX = 2.5;
 const RIM_PX = 6;
 
+/** A label as its tag shows it, standing alone: the first letter a capital (a
+ *  model writes "pale throat"). Code, not CSS: the app keeps text-transform off
+ *  (settings-vocabulary-gates); the sentence a screen reader gets keeps it as written. */
+const asTag = (label: string) => {
+    const [first = '', ...rest] = Array.from(label);
+    return first.toLocaleUpperCase() + rest.join('');
+};
 const keyOf = (marks: PhotoMark[]) => marks.map(m => `${m.kind}:${m.at.join(',')}:${m.label}`).join('|');
 
 /** One mark's shape, in px of the photo as drawn: its dark rim, then its yellow core. */
@@ -104,7 +111,7 @@ export default function PhotoMarks({ marks }: { marks: PhotoMark[] }) {
                     ref={el => { labelRefs.current[i] = el; }}
                     data-mark-label
                     dir="auto"
-                    className="absolute block w-max rounded-md bg-slate-900/90 px-1.5 py-0.5 text-xs font-medium leading-snug text-white first-letter:uppercase [overflow-wrap:anywhere]"
+                    className="absolute block w-max rounded-md bg-slate-900/90 px-1.5 py-0.5 text-xs font-medium leading-snug text-white [overflow-wrap:anywhere]"
                     style={{
                         left: `${Math.round(placed?.[i]?.x ?? 0)}px`,
                         top: `${Math.round(placed?.[i]?.y ?? 0)}px`,
@@ -112,7 +119,7 @@ export default function PhotoMarks({ marks }: { marks: PhotoMark[] }) {
                         visibility: placed ? undefined : 'hidden',
                     }}
                 >
-                    {m.label}
+                    {asTag(m.label)}
                 </span>
             ))}
         </span>
