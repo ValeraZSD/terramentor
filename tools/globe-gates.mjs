@@ -981,7 +981,10 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
         check('GlobeMap paints bare ground with terraGround at the palest rung',
             /ground:\s*terraGround\(\s*seaLit,\s*dark \? GLOBE_PALEST\.dark : GLOBE_PALEST\.light\s*\)/.test(globeSrc));
         check('…and lays a region\'s colour over it at its presence alone, no zoom fade',
-            /ctx\.globalAlpha = dim;\s*\r?\n\s*ctx\.fillStyle = regionColor\(/.test(globeSrc));
+            /ctx\.globalAlpha = dim;\s*\r?\n\s*ctx\.fillStyle = landPaint\(/.test(globeSrc)
+            // landPaint keeps regionColor's answer per region for as long as
+            // the colours it reads stay the same; it is that call, once.
+            && /known = regionColor\(region, paint, courseHue, accent, dark, 'globe'\);/.test(globeSrc));
         // Terra's colours are the GLOBE's ladder at every call site; one left
         // on the flat map's would paint land the sea was never measured against.
         const calls = [

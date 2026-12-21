@@ -67,6 +67,22 @@
  *   node tools/run-gates.mjs --list           print what would run, one per line, and run nothing
  *   node tools/run-gates.mjs security dns-pinning   only the named suites (tools/security-gates.mjs and
  *                                             tools/dns-pinning-gates.mjs; a harness by its folder name)
+ *   node tools/run-gates.mjs --changed        the suites this branch's changes touch, then `npm run check`
+ *                                             (--base REF: against REF, default origin/main; --deep: every
+ *                                             suite that reaches a changed file, however far; with --list:
+ *                                             print the picks and run nothing; --list --head REF: the picks
+ *                                             for the commit REF instead of the working tree)
+ *
+ * Changed. `--changed` reads the diff from the merge base with --base to the
+ * working tree (uncommitted and untracked files included) and picks each suite
+ * that reads a changed file: one the suite names, a folder or glob it lists,
+ * or a module those import, up to three imports deep; a file over 120 suites
+ * reach that way, and a browser suite, count only what the suite's own text
+ * names or sweeps, unless --deep (tools/lib/gateMap.mjs builds the map from
+ * the tree on every run, so a new suite is in it at once). Lines
+ * the diff adds pick the repo-wide sweeps that went red only in CI (CONTENT_RULES
+ * there). Each pick is printed with the changed file that chose it; a changed
+ * file no suite reads is printed too. publication-gates always runs.
  *
  * Shards. CI splits the suites over several runners so no one of them waits for
  * the slowest suites in turn. Every suite is in exactly one shard:
@@ -161,6 +177,7 @@ const shardOf = (name, harness, key) => {
 };
 
 const USAGE = 'usage: node tools/run-gates.mjs [--quick] [--jobs N] [--suites-dir DIR] [--timeout-ms N] [--shard SHARD,...] [--list] [SUITE ...]\n'
+    + '       node tools/run-gates.mjs --changed [--base REF] [--deep] [--list [--head REF]]\n'
     + `shards: ${SHARDS.join(', ')}; ${Object.entries(SHARD_GROUPS).map(([g, m]) => `${g} = ${m.join(' + ')}`).join('; ')}`;
 
 function usageError(message) {
@@ -175,7 +192,7 @@ function positiveInt(value, name) {
 }
 
 function parseArgs(argv) {
-    const opts = { quick: false, jobs: null, suitesDir: null, timeoutMs: null, shards: null, list: false, names: [] };
+    const opts = { quick: false, jobs: null, suitesDir: null, timeoutMs: null, shards: null, list: false, names: [], changed: false, base: null, head: null, deep: false };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
@@ -199,10 +216,17 @@ function parseArgs(argv) {
             opts.shards = new Set([...(opts.shards ?? []), ...picked]);
         }
         else if (name === '--list') opts.list = true;
+        else if (name === '--changed') opts.changed = true;
+        else if (name === '--base') opts.base = value();
+        else if (name === '--head') opts.head = value();
+        else if (name === '--deep') opts.deep = true;
         else if (name === '--help' || name === '-h') { process.stdout.write(`${USAGE}\n`); process.exit(0); }
         else if (!arg.startsWith('-')) opts.names.push(arg);
         else usageError(`unknown argument "${arg}"`);
     }
+    if ((opts.base || opts.head || opts.deep) && !opts.changed) usageError('--base, --head and --deep go with --changed');
+    if (opts.head && !opts.list) usageError('--head previews another commit\'s picks: it goes with --list (the suites run from this checkout)');
+    if (opts.changed && (opts.names.length || opts.shards || opts.suitesDir)) usageError('--changed picks the suites itself: no suite names, --shard or --suites-dir');
     return opts;
 }
 
@@ -271,6 +295,57 @@ if (opts.names.length) {
     targets.splice(0, targets.length, ...targets.filter((t) => keys.has(keyOf(t))));
 }
 
+// --changed: the suites the branch's diff touches, each printed with the file that chose it.
+let changedNote = '';
+if (opts.changed) {
+    const { loadTree, buildMap, diffOf, selectSuites, unplaced } = await import('./lib/gateMap.mjs');
+    const keyOf = (t) => (t.harness ? basename(dirname(t.script)) : basename(t.script).replace(/-gates\.mjs$/, ''));
+    const relScript = (t) => relative(repoRoot, t.script).replace(/\\/g, '/');
+    const commitOf = (ref) => {
+        const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: repoRoot, encoding: 'utf8', windowsHide: true });
+        return r.status === 0 ? r.stdout.trim() : null;
+    };
+    const base = opts.base ?? (commitOf('origin/main') ? 'origin/main' : 'main');
+    if (!commitOf(base)) usageError(`--base ${base} is not a commit here (git fetch first?)`);
+    // Pinned once: a branch that moves mid-preview must not give the diff one commit and the tree another.
+    const head = opts.head ? commitOf(opts.head) : null;
+    if (opts.head && !head) usageError(`--head ${opts.head} is not a commit here (git fetch first?)`);
+    const { mergeBase, changes } = diffOf(repoRoot, base, head);
+    const tree = loadTree(repoRoot, head, changes.flatMap((c) => [c.path, c.oldPath]).filter(Boolean));
+    // --head: the suites of that commit, by the same rules as `targets` (quick, harnesses).
+    const pool = opts.head
+        ? tree.files.filter((f) => /^tools\/[^/]+-gates\.mjs$/.test(f) && f !== `tools/${self}` && !(quick && BROWSER_SUITES.includes(basename(f))))
+            .map((f) => ({ script: join(repoRoot, f), label: f, harness: false, browser: BROWSER_SUITES.includes(basename(f)) }))
+            .concat(quick ? [] : HARNESSES.filter((d) => tree.fileSet.has(`tools/${d}/run.mjs`))
+                .map((d) => ({ script: join(repoRoot, 'tools', d, 'run.mjs'), label: `tools/${d}/run.mjs`, harness: true, browser: false })))
+        : targets;
+    const suiteList = pool.map((t) => ({ key: keyOf(t), script: relScript(t), harness: t.harness }));
+    const map = buildMap(tree, suiteList);
+    const slow = new Set(pool.filter((t) => t.browser).map(keyOf));
+    const { picked, uncovered, beyond } = selectSuites(map, changes, new Set(suiteList.map((s) => s.key)), { deep: opts.deep, slow });
+    const byKey = new Map(pool.map((t) => [keyOf(t), t]));
+    const chosen = pool.filter((t) => picked.has(keyOf(t)));
+    let text = `${changes.length} file(s) changed from ${base} (${mergeBase.slice(0, 9)}) to ${opts.head ?? 'the working tree'}; ${chosen.length} of ${pool.length} suites read them${quick ? ' (--quick: harnesses and browser suites left out)' : ''}:\n`;
+    const width = Math.max(0, ...chosen.map((t) => t.label.length));
+    for (const t of chosen) {
+        const p = picked.get(keyOf(t));
+        text += `  ${t.label.padEnd(width)}  ${p.file ? `${p.file}: ` : ''}${p.how}\n`;
+    }
+    const far = [...beyond].filter((k) => byKey.has(k));
+    if (far.length && !opts.deep) {
+        const slowFar = far.filter((k) => slow.has(k));
+        text += `${far.length} more suite(s) reach a changed file only through deeper or widely shared imports${slowFar.length ? ` (browser: ${slowFar.join(', ')})` : ''}; --deep runs them too, CI runs them all.\n`;
+    }
+    if (uncovered.length) {
+        text += `\nNO SUITE READS ${uncovered.length} changed file(s)${quick ? ' (of the suites --quick keeps)' : ''}: nothing here tests them, check them by hand or add a check:\n${uncovered.map((f) => `  ${f}\n`).join('')}`;
+    }
+    const lost = unplaced(map).filter((k) => byKey.has(k) && !picked.has(k));
+    if (lost.length) text += `\nThe map ties ${lost.length} suite(s) to no source file, so no diff picks them: ${lost.join(', ')}\n`;
+    process.stdout.write(`${text}\n`);
+    targets.splice(0, targets.length, ...chosen);
+    changedNote = ` (--changed since ${base})`;
+}
+
 // A shard that selects nothing would pass by running nothing: a renamed suite
 // must not leave its runner green. --quick empties the browser shards on purpose.
 if (opts.shards && !targets.length && !quick) {
@@ -280,7 +355,8 @@ if (opts.shards && !targets.length && !quick) {
 
 // exitWith (below) waits for the pipe: a Windows pipe write is asynchronous, and a long list would be cut.
 if (opts.list) {
-    exitWith(0, targets.map((t) => `${t.label}\n`).join(''));
+    // --changed has printed its picks already, each with its reason.
+    exitWith(0, opts.changed ? '' : targets.map((t) => `${t.label}\n`).join(''));
     await new Promise(() => { /* exitWith ends the process */ });
 }
 
@@ -640,6 +716,49 @@ function finalLine(extra = '') {
         `~${totalAssertions} assertions, ${seconds}s${quick ? ' (--quick: harnesses and browser scans skipped)' : ''}${extra}\n`;
 }
 
+/** `npm run check` while it runs, so a stop takes it too. */
+let checkProc = null;
+const CHECK_TIMEOUT_MS = 600_000;
+
+/** `npm run check` (client and server tsc), as CI's Types step runs it: --changed ends with it. */
+function runCheck() {
+    return new Promise((done) => {
+        const t = Date.now();
+        let output = '';
+        // One command line: npm is npm.cmd on Windows, which only a shell runs.
+        const child = spawn('npm run check', { cwd: repoRoot, env: baseEnv, shell: true, windowsHide: true, detached: !WINDOWS });
+        if (child.pid) {
+            checkProc = { pid: child.pid, tag: `${RUN_ID}/check`, start: t, end: null };
+            started.push(checkProc);
+            if (IDLE) { try { setPriority(child.pid, osConstants.priority.PRIORITY_LOW); } catch { /* it may have ended */ } }
+        }
+        child.stdout.on('data', (d) => { output += d; });
+        child.stderr.on('data', (d) => { output += d; });
+        let ended = false;
+        const timer = setTimeout(() => {
+            if (checkProc) killTree(checkProc);
+            end(false, `      killed after ${CHECK_TIMEOUT_MS / 1000}s\n`);
+        }, CHECK_TIMEOUT_MS);
+        const end = (ok, why = '') => {
+            if (ended || stopping) return;
+            ended = true;
+            clearTimeout(timer);
+            if (checkProc) checkProc.end = Date.now();
+            checkProc = null;
+            if (!ok) failedLabels.push('npm run check');
+            let text = `\n${ok ? 'PASS' : 'FAIL'}  ${'npm run check'.padEnd(34)} ${String(Date.now() - t).padStart(6)}ms\n`;
+            if (!ok) text += `${why}${output.trimEnd()}\n`;
+            done(text);
+        };
+        child.on('error', (err) => end(false, `      could not be run: ${err.message}\n`));
+        child.on('close', (code) => {
+            // Ctrl+C in a Windows console ends it with STATUS_CONTROL_C_EXIT: the run is being stopped.
+            if (WINDOWS && code === 0xC000013A && !stopping) { stop('SIGINT'); return; }
+            end(code === 0);
+        });
+    });
+}
+
 /** Print, then exit once the text has reached the pipe (Windows pipe writes are asynchronous). */
 function exitWith(code, text) {
     setTimeout(() => process.exit(code), 5000);
@@ -659,6 +778,7 @@ function stop(signal) {
     const live = [...running];
     // A suite that already ended may have handed its id on: the sweep below, which checks start times, covers it.
     for (const proc of live) if (!proc.end) killTree(proc, { reapOrphans: false });
+    if (checkProc && !checkProc.end) killTree(checkProc, { reapOrphans: false });
     const leftovers = reap(started);
     const notRun = targets.length - results.length - live.length;
     let text = `\nStopped by ${signal}: ${live.length} running suite(s) killed with everything they started` +
@@ -778,5 +898,6 @@ if (!stopping) {
     }
     tail += removeRunTemp();
     saveTimes();
-    exitWith(failedLabels.length === 0 ? 0 : 1, tail + slowest() + failures() + finalLine());
+    if (opts.changed) tail += await runCheck();
+    exitWith(failedLabels.length === 0 ? 0 : 1, tail + slowest() + failures() + finalLine(changedNote));
 }
