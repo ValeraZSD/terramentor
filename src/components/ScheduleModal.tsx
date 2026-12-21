@@ -196,7 +196,7 @@ export default function ScheduleModal() {
         const s = session.current;
         const confirmed = await showConfirm({
             title: t("Remove schedule"),
-            message: t("Remove this project's dates? Its topics lose their planned days. Your progress is not affected."),
+            message: t("Remove this course's dates? Its topics lose their planned days. Your progress is not affected."),
             confirmLabel: t("Remove schedule"),
             variant: 'warning',
         });

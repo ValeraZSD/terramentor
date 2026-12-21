@@ -114,7 +114,7 @@ export default function VaultProjectView() {
             <div className="max-w-2xl mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
                     <div>
-                        <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">{t("Project Vault")}</h2>
+                        <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">{t("Course Vault")}</h2>
                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                             {t("Upload your own materials — curriculum, notes, textbooks, past exams. They become searchable text the AI uses to ground answers, quizzes and mastery checks. Originals stay on your machine.")}
                         </p>
@@ -123,7 +123,7 @@ export default function VaultProjectView() {
                         <Button
                             onClick={handleExportAnki}
                             busy={exportingAnki}
-                            title={t("Export this project's flashcards as an Anki .apkg deck")}
+                            title={t("Export this course's flashcards as an Anki .apkg deck")}
                             icon={<Layers className="w-4 h-4" aria-hidden="true" />}
                         >
                             {t("Export to Anki")}
@@ -134,7 +134,7 @@ export default function VaultProjectView() {
                             busy={exporting}
                             aria-haspopup="dialog"
                             aria-expanded={showOptions}
-                            title={t("Export project + files as a .studyvault bundle")}
+                            title={t("Export course + files as a .studyvault bundle")}
                             icon={<Upload className="w-4 h-4" aria-hidden="true" />}
                         >
                             {t("Export bundle")}

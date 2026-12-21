@@ -426,7 +426,7 @@ section('a section page opens on its first control, not on prose');
     }
     // Library keeps ONE line, because the two file types really differ.
     const lib = between(read('src/components/settings/LibrarySettings.tsx'), '{tr("Import & Export")}', '<Button');
-    const libText = lib === null ? null : [...lib.matchAll(/tr\("((?:[^"\\]|\\.)*)"\)/g)].map(m => m[1]).filter(s => !['Import & Export', 'Project files', '.studyvault or .json'].includes(s));
+    const libText = lib === null ? null : [...lib.matchAll(/tr\("((?:[^"\\]|\\.)*)"\)/g)].map(m => m[1]).filter(s => !['Import & Export', 'Course files', '.studyvault or .json'].includes(s));
     check('Library & about: one short line (at most 80 characters) before Import',
         libText !== null && libText.join(' ').length <= 80, libText === null ? 'anchors not found' : `${libText.join(' ').length}: ${libText.join(' ')}`);
     // The two privacy folds are kept, beside what they are about.

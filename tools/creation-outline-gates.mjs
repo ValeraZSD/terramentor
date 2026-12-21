@@ -7,7 +7,7 @@
 // topics) is asked of the model up to three times, and an answer that cannot
 // be parsed into at least one item is asked again. When all three fail, that
 // level is empty. With the phase plan empty, the run used to write nothing, send
-// `phase: 'complete'` and show "Project fully created!" over a course with
+// `phase: 'complete'` and show "Course fully created!" over a course with
 // zero topics. A phase or section left empty became a topic of its own, and the
 // run was still reported complete. This asserts, against the REAL routes on
 // a scratch library and a stub model on loopback (nothing billed, nothing

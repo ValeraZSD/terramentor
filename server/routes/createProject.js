@@ -612,7 +612,7 @@ app.post('/api/ai/create-project', (req, res) => {
     // A link read in the dialog is a staged row too (a page or a video):
     // its origin, not "text", names what kind of source it is.
     const src = creationSources(asSourceRows(stagedRows));
-    if (!name && !hasSources(src)) return res.status(400).json(keyed('Project name is required'));
+    if (!name && !hasSources(src)) return res.status(400).json(keyed('Course name is required'));
     const learnerName = String(name || '');
     // What the run is called until the identity step has named it.
     const runName = learnerName.trim() || src.docs[0]?.suggested || learnerName;
@@ -798,8 +798,8 @@ app.post('/api/ai/create-project', (req, res) => {
 
         send({
             phase: 'thinking',
-            message: 'Analyzing project scope...',
-            messageKey: 'Analyzing project scope',
+            message: 'Analyzing course scope...',
+            messageKey: 'Analyzing course scope',
         });
 
         await settleIdentity();
@@ -871,7 +871,7 @@ app.post('/api/ai/create-project', (req, res) => {
         send({
             phase: 'init',
             message: 'Project shell created.',
-            messageKey: 'Creating project…',
+            messageKey: 'Creating course…',
             projectId,
             // The name the identity step settled on: a course from files
             // may have been started with none.
@@ -881,7 +881,7 @@ app.post('/api/ai/create-project', (req, res) => {
         send({
             phase: 'summary',
             message: 'Generating project summary...',
-            messageKey: 'Generating project summary…',
+            messageKey: 'Generating course summary…',
         });
 
         try {
@@ -998,7 +998,7 @@ app.post('/api/ai/create-project', (req, res) => {
         return run.finish({
             phase: 'complete',
             projectId,
-            message: 'Project created successfully!',
+            message: 'Course created successfully!',
             stats: {
                 categories: ctx.counts.categories,
                 elements: ctx.counts.elements,
@@ -1104,7 +1104,7 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
     const projectId = requestedId(req.params.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
     const project = db.prepare('SELECT id, kind, creation_finished FROM live_projects projects WHERE id = ?').get(projectId);
-    if (!project) return res.status(404).json(keyed('Project not found'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
     const running = activeGenerations.has(projectId);
     // A card project has no outline. A one-call course is finished once written,
     // so `creationUnfinished` says no: its topics are not phases waiting for
@@ -1133,8 +1133,8 @@ app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
     const project = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished FROM live_projects projects WHERE id = ?').get(projectId);
-    if (!project) return res.status(404).json(keyed('Project not found'));
-    if (project.kind === 'deck') return res.status(400).json(keyed('A card project has no outline to continue'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
+    if (project.kind === 'deck') return res.status(400).json(keyed('A course made of cards has no outline to continue'));
     // A course with no phases (written in one call, a failed one-call,
     // learner-made topics) is refused unless a run in phases left it unfinished:
     // there is nothing to fill, and the run would plan phases around its topics.
@@ -1342,7 +1342,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         return run.finish({
             phase: 'complete',
             projectId,
-            message: 'Project created successfully!',
+            message: 'Course created successfully!',
             stats: { ...ctx.counts },
         });
     });

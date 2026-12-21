@@ -87,7 +87,7 @@ export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
     quiz: k("Quiz"),
     mastery_check: k("Mastery check"),
     flashcards: k("Flashcards"),
-    create_project: k("New project"),
+    create_project: k("New course"),
     widget: k("Widget"),
     visual: k("Visual"),
     feed: k("Feed lessons"),
@@ -153,7 +153,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
         ? { go: 'node' as const, projectId, nodeId, openKey: k("Open the topic") }
         : null;
     const project = projectId != null
-        ? { go: 'project' as const, projectId, openKey: k("Open the project") }
+        ? { go: 'project' as const, projectId, openKey: k("Open the course") }
         : null;
     switch (origin.surface) {
         case 'assistant':
@@ -168,7 +168,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
         case 'project':
             return project;
         case 'projects':
-            return { go: 'creation', route: '/projects', openKey: k("Open the projects page") };
+            return { go: 'creation', route: '/projects', openKey: k("Open the courses page") };
         case 'settings':
             if (origin.detail === 'learning') return { go: 'route', route: SETTINGS_LEARNING, openKey: k("Open Settings → Learning") };
             if (origin.detail === 'data') return { go: 'route', route: '/settings#library', openKey: k("Open Settings → Library & about") };
@@ -188,7 +188,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
                 case 'name_regions':
                     return { go: 'route', route: '/atlas', openKey: k("Open the atlas") };
                 case 'search_words':
-                    return { go: 'route', route: '/projects', openKey: k("Open the projects page") };
+                    return { go: 'route', route: '/projects', openKey: k("Open the courses page") };
                 // The photos land on the course's topics.
                 case 'find_photos':
                     return project;
@@ -231,11 +231,11 @@ export function originSentence(origin: AITaskOrigin | null | undefined, title?: 
                 default: return named(k("Started from the topic “{{title}}”."), k("Started from a topic's page."));
             }
         case 'project':
-            if (origin.detail === 'bulk') return { key: k("Started from “Generate study material” on the project's page.") };
-            if (origin.detail === 'placement') return { key: k("Started from the placement check on the project's page.") };
-            return { key: k("Started from the project's page.") };
+            if (origin.detail === 'bulk') return { key: k("Started from “Generate study material” on the course's page.") };
+            if (origin.detail === 'placement') return { key: k("Started from the placement check on the course's page.") };
+            return { key: k("Started from the course's page.") };
         case 'projects':
-            return { key: k("Started from the projects page, when you created a project.") };
+            return { key: k("Started from the courses page, when you created a course.") };
         case 'settings':
             if (origin.detail === 'learning') return { key: k("Started from Settings → Learning.") };
             if (origin.detail === 'data') return { key: k("Started from Settings → Library & about.") };
@@ -278,14 +278,14 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
             if (projectId != null && nodeId != null) {
                 return { go: 'node', projectId, nodeId, openKey: k("Open the topic") };
             }
-            if (projectId != null) return { go: 'project', projectId, openKey: k("Open the project") };
+            if (projectId != null) return { go: 'project', projectId, openKey: k("Open the course") };
             return null;
 
         // Project-wide work, read on the project's own dashboard — which is
         // also the screen each of these is started from.
         case 'bulk':
         case 'placement':
-            if (projectId != null) return { go: 'project', projectId, openKey: k("Open the project") };
+            if (projectId != null) return { go: 'project', projectId, openKey: k("Open the course") };
             return null;
 
         // The home feed: `feed` is the pre-generation that fills it.
@@ -298,7 +298,7 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
             return { go: 'assistant', openKey: k("Open the assistant") };
 
         case 'create_project':
-            return { go: 'creation', route: '/projects', openKey: k("Open the projects page") };
+            return { go: 'creation', route: '/projects', openKey: k("Open the courses page") };
 
         // Region naming: the names appear on the map, so the map is the place
         // to see the result, not the setting that switched it on.
@@ -317,11 +317,11 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
         // is drawn on the strip at the top of the projects page.
         case 'search_words':
         case 'short_course':
-            return { go: 'route', route: '/projects', openKey: k("Open the projects page") };
+            return { go: 'route', route: '/projects', openKey: k("Open the courses page") };
 
         // A course's photos are drawn on its topics.
         case 'find_photos':
-            if (projectId != null) return { go: 'project', projectId, openKey: k("Open the project") };
+            if (projectId != null) return { go: 'project', projectId, openKey: k("Open the course") };
             return null;
 
         case 'srs_optimize':

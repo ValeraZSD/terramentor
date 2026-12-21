@@ -286,7 +286,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     // Projects card, and its plan is the verdict in the course's own header.
     const globalTabs = [
         { key: 'today' as const, label: t("Today") },
-        { key: 'projects' as const, label: t("Projects") },
+        { key: 'projects' as const, label: t("Courses") },
         { key: 'atlas' as const, label: t("Atlas") },
     ];
 

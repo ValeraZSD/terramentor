@@ -345,7 +345,7 @@ section('the course header names the verdict, never the plan\'s day count');
 section('a delete of a project already gone still refreshes the list');
 {
     const { w, g, fetched } = page((url) => /\/api\/projects\/7$/.test(url)
-        ? { ok: false, status: 404, body: { error: 'Project not found' } }
+        ? { ok: false, status: 404, body: { error: 'Course not found' } }
         : /\/api\/projects(\?|$)/.test(url) ? { ok: true, status: 200, body: [] } : { ok: true, status: 200, body: {} });
     g.useStore.setState({ projects: [{ id: 7, name: 'Gone already', kind: 'curriculum' }], toasts: [] });
     await g.useStore.getState().deleteProject(7);
@@ -372,7 +372,7 @@ section('undoing an Anki import whose course is already gone closes the importer
 {
     const { w, g, host, fetched } = page((url) => /\/api\/import\/anki\/commit$/.test(url)
         ? { ok: true, status: 200, body: { projectId: 9, name: 'Fixture deck', imported: 1, skipped: 0, skipReasons: {}, decks: 1 } }
-        : /\/api\/projects\/9$/.test(url) ? { ok: false, status: 404, body: { error: 'Project not found' } }
+        : /\/api\/projects\/9$/.test(url) ? { ok: false, status: 404, body: { error: 'Course not found' } }
             : /\/api\/projects(\?|$)/.test(url) ? { ok: true, status: 200, body: [] } : { ok: true, status: 200, body: {} });
     // The upload is XHR (progress events); the rest is fetch.
     g.api.inspectAnkiDeck = async () => ({

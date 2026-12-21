@@ -123,7 +123,7 @@ const check = (label, cond, extra = '') => {
 
 console.log('\n--- a dialog opened from inside a dimmed grid ---');
 let closed = 0;
-const m = globalThis.__mount(host, { isOpen: true, onClose: () => { closed++; }, title: 'Edit Project' });
+const m = globalThis.__mount(host, { isOpen: true, onClose: () => { closed++; }, title: 'Edit Course' });
 {
     const dialog = doc.querySelector('[role="dialog"]');
     const dim = doc.getElementById('dim');
@@ -149,7 +149,7 @@ console.log('\n--- it still behaves like a dialog ---');
     await act(async () => { doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     check('Escape closes it', closed === 1, `onClose called ${closed}×`);
     check('the page is locked while it is open', doc.body.style.overflow === 'hidden', doc.body.style.overflow);
-    m.render({ isOpen: false, onClose: () => { closed++; }, title: 'Edit Project' });
+    m.render({ isOpen: false, onClose: () => { closed++; }, title: 'Edit Course' });
     check('closing leaves no orphan overlay in the body', !doc.querySelector('[role="dialog"]'));
     check('and gives the page its scroll back', doc.body.style.overflow === '', JSON.stringify(doc.body.style.overflow));
     m.unmount();

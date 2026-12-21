@@ -260,7 +260,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                     : 'text-slate-500 dark:text-slate-400'}`}
                 >
                     {deadlineLine}
-                    {!deadlinePassed && <>{deadlineLine && ' '}{t("{{count}} days to the project deadline", { count: card.deadline.daysLeft })}</>}
+                    {!deadlinePassed && <>{deadlineLine && ' '}{t("{{count}} days to the course deadline", { count: card.deadline.daysLeft })}</>}
                 </p>
             )}
 
