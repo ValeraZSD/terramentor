@@ -206,9 +206,12 @@ async function checkMarks(marked, row, marks, signal) {
  * A file that is no photo the looks are sent, too large to decode, or whose
  * bytes no decoder can draw, is marked with none at once, with no call: no
  * later run could do better.
- * `lang` is the course's language object (server/language.js).
+ * `lang` is the course's language object (server/language.js). `live`, when
+ * given, is asked right before each look is sent: once it answers no (the
+ * photo's topic went to Recently deleted meanwhile), no look is sent and the
+ * result is null.
  */
-export async function markPhoto(row, { lang = null, signal } = {}) {
+export async function markPhoto(row, { lang = null, signal, live = null } = {}) {
     let file;
     try { file = mediaStorage.readBuffer(row.hash); } catch { return null; }
     const none = { marks: [], refused: 0, by: { placed: null, checked: null } };
@@ -218,9 +221,11 @@ export async function markPhoto(row, { lang = null, signal } = {}) {
         const img = await decoded(file);
         if (!img) return none;
         const { buf, mime } = await shownCopy(file, type.mime, img);
+        if (live && !live()) return null;
         const placed = await placeMarks(buf, mime, row, lang, signal);
         if (!placed.marks.length) return { marks: [], refused: 0, by: { placed: parse(placed.by), checked: null } };
         const marked = await drawMarked(buf, placed.marks);
+        if (live && !live()) return null;
         const check = await checkMarks(marked, row, placed.marks, signal);
         const kept = placed.marks.filter((_, i) => check.ok[i]);
         return { marks: kept, refused: placed.marks.length - kept.length, by: { placed: parse(placed.by), checked: parse(check.by) } };

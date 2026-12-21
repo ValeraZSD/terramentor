@@ -801,10 +801,14 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             for (let i = 0; i < todo.length && !run.signal.aborted; i++) {
                 const pct = 80 + Math.round((i / todo.length) * 20);
                 handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found · marking ${i + 1} of ${todo.length}` });
-                if (!stillOwed.get(todo[i].id, todo[i].hash)) continue;
-                const result = await markPhoto(todo[i], { lang, signal: run.signal });
-                // A failed call leaves the photo unmarked, for a later run.
+                const owedNow = () => !!stillOwed.get(todo[i].id, todo[i].hash);
+                if (!owedNow()) continue;
+                // Asked again before each of the two looks is sent.
+                const result = await markPhoto(todo[i], { lang, signal: run.signal, live: owedNow });
+                // A failed call leaves the photo unmarked, for a later run. One
+                // whose topic went meanwhile is skipped, with no failure counted.
                 if (!result) {
+                    if (!owedNow()) continue;
                     markFailures.set(todo[i].id, { hash: todo[i].hash, n: failuresOf(todo[i]) + 1 });
                     run.stats.markFailed++;
                     continue;
