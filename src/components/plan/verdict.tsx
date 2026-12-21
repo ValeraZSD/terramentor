@@ -97,12 +97,15 @@ export function VerdictDot({ verdict }: { verdict: PaceVerdict }) {
     );
 }
 
-export function VerdictPill({ verdict, t, className = '' }: {
+export function VerdictPill({ verdict, t, className = '', id }: {
     verdict: PaceVerdict; t: TFunction; className?: string;
+    /** For a control that names it in `aria-describedby`. */
+    id?: string;
 }) {
     const Icon = ICON[verdict.band];
     return (
         <span
+            id={id}
             data-verdict={verdict.band}
             className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ${TONE_TEXT[verdict.band]} ${TINT[verdict.band]} ${className}`}
         >

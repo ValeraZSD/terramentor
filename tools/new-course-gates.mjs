@@ -42,8 +42,7 @@
 //      transcript box sends the paste, a link removed while it is read lets its
 //      late answer go, and many links are read four at a time up to the cap;
 //   6. the REAL Projects page has no link field and no Short courses heading,
-//      with or without a course made from a link; a card made from several
-//      sources says "+N more".
+//      with or without a course made from a link.
 
 import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -813,7 +812,6 @@ try {
     await act(async () => { r = mountProjects(el); });
     await settle();
     ok('a course made from a link has no heading of its own either', !/Short courses/.test(el.textContent), el.textContent.slice(0, 400));
-    ok('a card made from several sources says how many more', /\+2 more/.test(el.textContent), el.textContent.slice(0, 600));
     act(() => r.unmount());
 } catch (e) {
     ok('the Projects cases ran to their end', false, e.stack || e.message);

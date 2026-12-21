@@ -4286,7 +4286,7 @@ language: the code of the language the lessons are written in (en, nl, ru, …) 
 icon: an icon name from the list above (optional)
 colour: a colour name from the list above (optional)
 \`\`\`
-- A SHORT COURSE FROM ONE SOURCE, when they want to learn what one link they gave or one file attached in this conversation teaches, soon and without planning a course: one level of ${rangeText(SHORT_TOPICS)} topics written from that source, no phases and no dates. Create reads the source and makes the course at once, keeping your name and topics; it appears among the short courses on the Projects screen. At most 1 per message:
+- A SHORT COURSE FROM ONE SOURCE, when they want to learn what one link they gave or one file attached in this conversation teaches, soon and without planning a course: one level of ${rangeText(SHORT_TOPICS)} topics written from that source, no phases and no dates. Create reads the source and makes the course at once, keeping your name and topics; it appears among the courses on the Courses screen. At most 1 per message:
 \`\`\`short
 name: a short name for what it teaches
 from: the exact link they gave, or file ATTACHMENT_ID for a file of this conversation
@@ -4322,8 +4322,8 @@ Only the steps they asked for. New topics are taught like every other topic: the
 
 /** What the assistant cannot change, as true for this turn's blocks. */
 const editsLimits = (outline) => (outline
-    ? 'You cannot change a course\'s dates or the language its lessons are written in, delete anything except through the outline block above, or mark a topic done: dates are set on the course\'s card on the Projects screen, the language in Edit project, and a topic is proven by its mastery check.'
-    : 'You cannot delete anything, change a course\'s dates or the language its lessons are written in, or mark a topic done or skipped: dates are set on the course\'s card on the Projects screen, the language in Edit project, and a topic is proven by its mastery check.');
+    ? 'You cannot change a course\'s dates or the language its lessons are written in, delete anything except through the outline block above, or mark a topic done: dates are set with Set dates or Open plan in the course card\'s menu on the Courses screen, the language under Edit in the same menu, and a topic is proven by its mastery check.'
+    : 'You cannot delete anything, change a course\'s dates or the language its lessons are written in, or mark a topic done or skipped: dates are set with Set dates or Open plan in the course card\'s menu on the Courses screen, the language under Edit in the same menu, and a topic is proven by its mastery check.');
 
 // The assistant's side-by-side card (src/utils/compareBlocks.ts). Here only:
 // lessons, feed items and questions are not drawn by the assistant's renderer,
@@ -4798,7 +4798,7 @@ ${settingsBlock}` : ''}
 
 TAKING THEM TO A SCREEN: when the answer is somewhere in this app rather than something you can say, end with a marker on its own line and the app draws a button to it, labelled in their language:
 [[go:SCREEN]]
-The screens, and only these: today (the learning feed — the home page), projects (one card per project, with its dates and pace; pressing a card's dates changes them), atlas (the map of everything they are studying), settings. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
+The screens, and only these: today (the learning feed — the home page), projects (the Courses screen: one card per course with its progress and Study; a line above the cards names the courses behind schedule; a card's menu sets its dates), atlas (the map of everything they are studying), settings. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
 
 ${CHOICES_GUIDE}
 

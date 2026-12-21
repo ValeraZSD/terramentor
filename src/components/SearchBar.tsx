@@ -34,7 +34,7 @@ function useDebounce<T>(value: T, delay: number): T {
 // Category config (keys match SearchResultItem.type — singular)
 
 const CATEGORIES = [
-    { key: 'project' as const, label: k("Projects"), icon: Folder, color: 'text-accent-fg', bg: 'bg-[color-mix(in_srgb,rgb(var(--accent-rgb))_10%,white)] dark:bg-[color-mix(in_srgb,rgb(var(--accent-rgb))_10%,#1e293b)]' },
+    { key: 'project' as const, label: k("Courses"), icon: Folder, color: 'text-accent-fg', bg: 'bg-[color-mix(in_srgb,rgb(var(--accent-rgb))_10%,white)] dark:bg-[color-mix(in_srgb,rgb(var(--accent-rgb))_10%,#1e293b)]' },
     { key: 'node' as const, label: k("Topics"), icon: FileText, color: 'text-blue-600 dark:text-blue-400', bg: 'bg-blue-50 dark:bg-blue-950' },
     { key: 'resource' as const, label: k("Resources"), icon: Link, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950' },
     { key: 'document' as const, label: k("Documents"), icon: BookOpen, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950' },
@@ -507,7 +507,7 @@ export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare
                                     value={query}
                                     onChange={e => setQuery(e.target.value)}
                                     onKeyDown={handleKeyDown}
-                                    placeholder={tr("Search projects, topics, resources, documents…")}
+                                    placeholder={tr("Search courses, topics, resources, documents…")}
                                     className="flex-1 bg-transparent text-slate-900 dark:text-white placeholder-slate-400 outline-none text-base"
                                     autoComplete="off"
                                     autoCorrect="off"
@@ -592,7 +592,7 @@ export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare
                                     <div className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
                                         <p className="text-sm">{tr("Start typing to search…")}</p>
                                         <p className="text-xs mt-1 text-slate-500 dark:text-slate-400">
-                                            {tr("Searches projects, topics, resources, and documents")}
+                                            {tr("Searches courses, topics, resources, and documents")}
                                         </p>
                                     </div>
                                 )}

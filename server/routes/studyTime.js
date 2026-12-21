@@ -26,7 +26,7 @@ app.get('/api/study-time/nodes/:id', (req, res) => {
 
 app.get('/api/study-time/projects/:id', (req, res) => {
     const data = projectStudyTime(Number(req.params.id));
-    if (!data) return res.status(404).json(keyed('Project not found'));
+    if (!data) return res.status(404).json(keyed('Course not found'));
     res.json(data);
 });
 
