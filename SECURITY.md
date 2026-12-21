@@ -1271,7 +1271,8 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   server writes a record when the session ends, under the library's data folder
   (`live-records/<session>/`): what you and the teacher said, as text, the teacher's marks and
   notes, pauses and level changes, and the picture of the window the teacher had as each of its
-  replies began. Never the audio. Turning the switch off during a session keeps no record of it.
+  replies began. Never the audio. The switch is read when the session ends: off at that moment, and no record of
+  that session is kept.
   You open or delete a record from the session list under Labs; the oldest sessions past 400 go
   with their records. The record of a session on a window (the desktop helper, below) is for this
   computer only: another device is not told such a session happened, and cannot open, read the

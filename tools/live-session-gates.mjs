@@ -1316,6 +1316,16 @@ try {
         const { recordLiveSession } = await import('../server/live/history.js');
         const at = new Date('2026-12-02T10:00:00Z').getTime();
         const winId = recordLiveSession({ startedAt: at, endedAt: at + 60_000, summary: { liveMs: 60_000, mode: 'window', help: { turns: 1, marks: 0 } }, recorded: true });
+        // Real files behind the row, so a 404 below is the refusal and not a missing file.
+        const { createRecorder } = await import('../server/live/record.js');
+        const winRec = createRecorder();
+        winRec.add({ t: 1, kind: 'you', text: 'what is on my screen' });
+        winRec.add({ t: 2, kind: 'picture', jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
+        winRec.save(winId);
+        for (const p of ['record', 'pictures/1']) {
+            const res = await call('GET', `/api/live/history/${winId}/${p}`);
+            ok(`this computer can GET ${p} of a window session`, res.status === 200, res.status);
+        }
         // Another device that may use the server (one opened to the network on purpose) is not this computer.
         const openBefore = process.env.AUTH_ALLOW_OPEN_REMOTE;
         process.env.AUTH_ALLOW_OPEN_REMOTE = '1';

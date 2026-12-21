@@ -131,11 +131,6 @@ export function useLiveTeacher() {
     const theme = useStore(s => s.theme);
     const accent = useStore(s => s.accentColor);
     const [status, setStatus] = useState<LiveStatus | null>(null);
-    /** What the start panel told the learner about keeping a record; the start sends it, and the server keeps one only then. */
-    const toldRecord = useRef(false);
-    // From the committed status only, the one the notice on screen was drawn from: a render React
-    // throws away must not change what a Start press sends.
-    useEffect(() => { toldRecord.current = status?.record === 'on'; }, [status]);
     const [phase, setPhase] = useState<LivePhase>('loading');
     const [problem, setProblem] = useState<LiveProblem>(null);
     const [session, setSession] = useState<LiveState | null>(null);
@@ -199,7 +194,7 @@ export function useLiveTeacher() {
     const readAtRef = useRef(0);
     readAtRef.current = readAt;
     const statusRef = useRef<LiveStatus | null>(null);
-    // Committed status only, as `toldRecord`: whether a start offers the window list follows the screen.
+    // Committed status only: whether a start offers the window list follows the screen.
     useEffect(() => { statusRef.current = status; }, [status]);
     const chosenRef = useRef<string | null>(null);
     chosenRef.current = chosen;
@@ -763,6 +758,9 @@ export function useLiveTeacher() {
         setProblem(null);
         const resuming = phaseRef.current === 'share-stopped' && idRef.current;
         const desktop = resuming ? sessionRef.current?.mode === 'window' : !!statusRef.current?.helper;
+        // What the notice on screen said when Start was pressed: this press's render drew it, and
+        // nothing that lands during the awaits below changes what the start sends.
+        const recordShown = status?.record === 'on';
         const pick = desktop && !resuming ? chosenRef.current : null;
         if (desktop && !resuming && !pick) return;
         const gen = ++startGen.current;
@@ -796,7 +794,7 @@ export function useLiveTeacher() {
             if (!resuming || !id) {
                 setLines([]); setSummary(null); lastError.current = null;
                 const look = { theme: isDarkTheme(theme) ? 'dark' as const : 'light' as const, accent, dir: i18n.dir() === 'rtl' ? 'rtl' as const : 'ltr' as const };
-                const s = await api.liveStart(level, toldRecord.current, pick ? { window: pick, labels: stripLabels(t), look } : undefined);
+                const s = await api.liveStart(level, recordShown,pick ? { window: pick, labels: stripLabels(t), look } : undefined);
                 opened = id = s.id;
                 if (cancelled()) throw stopped;
                 idRef.current = id;
@@ -865,7 +863,7 @@ export function useLiveTeacher() {
             if (resuming) await refresh();
             else show('ready');
         }
-    }, [accent, askPause, capture, captureMic, claim, follow, i18n, level, refresh, releaseLock, show, stopMedia, t, takeState, theme, wire]);
+    }, [accent, askPause, capture, captureMic, claim, follow, i18n, level, refresh, releaseLock, show, status, stopMedia, t, takeState, theme, wire]);
 
     const pause = useCallback(async () => {
         const id = idRef.current;

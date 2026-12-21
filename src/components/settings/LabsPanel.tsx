@@ -59,6 +59,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     const past = usePastSessions(active);
     const [recordOn, setRecordOn] = useState(false);
     const [recordFailed, setRecordFailed] = useState(false);
+    /** What the server holds for the record switch: the switch shows a press at once, the consent text only what was written. */
+    const [recordStored, setRecordStored] = useState(false);
     const saveRecord = useRef(switchSaver()).current;
     const recordWrites = useRef<Promise<unknown>>(Promise.resolve());
     const recordPressed = useRef(0);
@@ -71,6 +73,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
         if (snapshot?.ok) {
             setOn(snapshot.values.labs_screen_teacher === 'on');
             setRecordOn(snapshot.values.labs_screen_teacher_record === 'on');
+            setRecordStored(snapshot.values.labs_screen_teacher_record === 'on');
         }
     }, [snapshot]);
 
@@ -78,7 +81,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     const writeRecord = async (next: boolean) => {
         const mine = ++recordPressed.current;
         setRecordFailed(false);
-        const put = () => (recordWrites.current = recordWrites.current.catch(() => { }).then(() => api.setSetting('labs_screen_teacher_record', next ? 'on' : 'off')));
+        const put = () => (recordWrites.current = recordWrites.current.catch(() => { }).then(() => api.setSetting('labs_screen_teacher_record', next ? 'on' : 'off')).then(() => setRecordStored(next)));
+        // The writes run one after another, so the last one that took is what the server holds.
         try { await saveRecord(next, setRecordOn, put); }
         catch { if (recordPressed.current === mine) setRecordFailed(true); }
     };
@@ -143,7 +147,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                 )}
             >
                 <div className="space-y-3 text-slate-700 dark:text-slate-300">
-                    <p>{recordOn
+                    <p>{recordStored
                         ? t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor keeps a record of the session on this computer; turn that off in Settings, under Labs.")
                         : t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
                     <p>{t("It does not know which fields are private: keep passwords and private things out of that window while it watches. Pause, End or the browser's Stop sharing stops it at once.")}</p>
