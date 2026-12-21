@@ -136,7 +136,8 @@ different cases, covered with the other limits under "What is NOT protected".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
-    of the one window or tab you shared.
+    of the one window or tab you shared (in the desktop app on Windows, of the one program you
+    picked and its pop-ups).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -1207,14 +1208,18 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   this app.
 - **Models.** The course's model names the examples and picks among the search results by
   number. When the vision job's model is known to see images, it also looks at each photo
-  before it is kept (at most 24 a run). These calls go to your configured endpoints, like the
-  rest of course creation.
+  before it is kept (at most 24 a run). In a lesson of several parts, before a part is written
+  while photos have no part yet and more than one part could take them, the course's model is
+  sent the topic's title, the parts' titles and focuses and what each of those photos shows
+  (words only, no image), and answers which part shows each.
+  These calls go to your configured endpoints, like the rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
 
 ## The screen teacher
 
 A Labs feature: a teacher that watches one window or tab you share, listens to you, talks back
-and draws marks on a copy of that window inside the app (`server/live/`, `server/routes/live.js`).
+and draws marks on a copy of that window inside the app, or, in the desktop app on Windows, on
+the window itself (`server/live/`, `server/routes/live.js`, and the helper described below).
 
 - **Off by default.** Settings → AI & Models → Labs → "Screen teacher". Turning it on asks you to
   confirm that the Gemini key you saved is on a paid plan, because Google may use what a
@@ -1260,6 +1265,73 @@ and draws marks on a copy of that window inside the app (`server/live/`, `server
   audio, the pictures, the words or the notes.
 - **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
   app is the live time it was connected.
+
+### In the desktop app on Windows: the helper
+
+In the desktop app on Windows 10 version 2004 (build 19041) or later, you pick the program from
+a list instead of the browser's share dialog, and the teacher marks that program's window itself.
+A small Windows program does the watching and the drawing: `TerramentorLiveHelper.exe`, built
+from `desktop/helper/LiveHelper.cs` by the C# compiler that ships with Windows (the desktop
+package carries it; a checkout builds it on first use into `desktop/helper/.build/`). Outside the
+desktop app, or on an older Windows, the page shares a window through the browser as above.
+
+- **Who can talk to it.** Only the server that started it. It opens no port and listens on
+  nothing: the server writes lines of JSON to its standard input and reads its answers from its
+  standard output (`server/live/helperProtocol.js`). The server sends eight kinds of message and
+  takes nine. Each side refuses a line of another kind or longer than 64 KB to the helper or 4 MB
+  from it, and the server also refuses one with a field of the wrong shape; a refusal never
+  quotes the line. The window list, a session on a window, and every route of one (its events,
+  sound, help level, pause, resume, mute, another window after one closed) answer only a request
+  from this computer, and under the desktop launcher only one that carries the owner proof; a
+  request relayed by a proxy is refused before the helper hears of it. Another device that may
+  use the server learns only that a window session runs: its id, its state (connecting, live,
+  paused or ended), its help level, that it is on a window, a count that moves only when one of
+  those changes, and
+  its epoch, a count that moves at every pause and at a resume asked for while it is live, so
+  a pause between two looks shows. It does not learn which window, what the teacher noted, how long
+  it ran, whether the microphone is off, whether a password is being typed, or anything else
+  that happens in it. It may end the session, which stops the pictures and drops the session's notes
+  with it.
+- **How it runs.** Started by the server when the window list or a window session is asked for,
+  hidden, with only `SystemRoot`, `windir`, `TEMP` and `TMP` from the environment (a provider key
+  in the server's variables never reaches it). It is let go once two minutes pass with no window
+  session and no window list asked for: asked to quit, and killed if it has not within 2 seconds. It exits by itself when its
+  input closes, so it never outlives the server. It makes no network connection of its own: the
+  teacher's one connection is still the server's.
+- **What it reads of the screen.** Pictures of the window you picked and of that program's own
+  pop-ups (menus, dialogs): windows the picked one owns, pop-ups its own thread made, and dialogs
+  of that thread that name no owner (a message box, pictured although you could also pick it on
+  its own), never the desktop or the taskbar (File Explorer's windows share their process) nor
+  any other window of the program you could have picked instead. For a Store app, the app's own process and thread count as the window's. It
+  uses Windows' window capture, which draws its yellow border round the window while it runs. It
+  looks every half second and sends a picture only when something changed, up to 1600 px on the
+  long side; the server checks that each one is the size it says and applies the same limits as
+  to a page's pictures. Through UI Automation it reads the position, kind and name of the control
+  a mark is drawn on, only in the watched window and its pop-ups (checked again once the control is
+  found, by the window it or its nearest ancestor with one belongs to, as another window of the same
+  program may have come in front), never the text in a field; when a watch starts it
+  reads the kind of the watched window itself, so the first mark does not wait for that program. To place its strip it is
+  told which window comes to the front, never what is in it.
+  The window list it gives the page holds each window's title, program name and icon, and goes
+  only to the page on this computer.
+- **Passwords.** While the control with the focus in that program is a password field, and for
+  1.5 seconds after, it sends no picture; the strip and the page say so. It looks again just
+  before each picture goes. For a Store app the program is the app's own process, not the frame
+  Windows draws round it. It relies on the program saying the field holds a password: a
+  Windows password box always does; a field only UI Automation calls one (browsers, many newer
+  programs) is asked about while the program is in front, and a hold it set stays while the
+  program is behind another window. Behind another window such a field cannot be asked about,
+  so a watch that starts there sees it as a password field only once the program is in front.
+- **What it draws.** Two windows of its own: the marks, laid over the program, which clicks go
+  through, and a strip beside it with the status, the teacher's words and Pause, Mute and End.
+  Neither takes the focus, and both are left out of every screen capture (Windows'
+  `WDA_EXCLUDEFROMCAPTURE`), the teacher's and any other program's; should Windows refuse that,
+  the log says so. The teacher's own pictures never hold them either way: the capture is of the
+  picked window alone.
+- **The pause key.** While a window is watched it holds Ctrl+Alt+Shift+P, which only pauses the
+  session, from any program. When another program already holds that key, the strip shows none.
+- **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a
+  window title or the words on a window. Nothing of the window is written to disk.
 
 ## The MCP server (an agent in another app)
 

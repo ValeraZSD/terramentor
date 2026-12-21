@@ -197,6 +197,12 @@ __pycache__/
 # Desktop packages built by tools/build-desktop.mjs
 release/
 
+# The screen teacher's helper as a checkout builds it on first use
+# (server/live/helperBuild.js); a package carries its own, built by
+# tools/build-desktop.mjs.
+desktop/helper/.build/
+desktop/helper/*.exe
+
 # Vite writes one of these beside vite.config.ts while loading the config and
 # usually, but not always, deletes it again — a killed dev server leaves a
 # zero-byte file in the repo root.

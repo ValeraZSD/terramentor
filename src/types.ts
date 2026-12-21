@@ -2896,6 +2896,8 @@ export interface UpdateResult {
     /** Where a failed attempt stopped: wait | verify | swap | start | rollback | updater. */
     step?: string;
     reason?: string;
+    /** The system's error code when a file could not be written (ENOSPC: the disk is full). */
+    code?: string | null;
     /** A version that did not start here. */
     failed?: string;
     /** What a version that would not start reported about itself. */

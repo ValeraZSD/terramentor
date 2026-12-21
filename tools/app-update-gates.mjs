@@ -509,6 +509,56 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     await new Promise((r) => setTimeout(r, 400));
     check('two Restart presses at once start the updater once, and both hear "restarting"', [a.ok, b.ok, runs].join() === 'true,true,1', `${a.ok},${b.ok},${runs} ${JSON.stringify(a)}`);
     appUpdate.resetForTests();
+
+    // The updater could not even be copied out (a full disk): the launcher's
+    // note names the version and the code, so the page says which update and
+    // why in plain words instead of "The update to  could not be installed".
+    const full = Object.assign(new Error('ENOSPC: no space left on device, copyfile'), { code: 'ENOSPC' });
+    const note = core.startFailure?.({ version: '1.4.1' }, full, new Date('2026-12-16T22:41:08Z'));
+    writeFileSync(join(appA, '.update', 'result.json'), JSON.stringify(note ?? {}));
+    const shown = appUpdate.installState({ appRoot: appA, current: '1.4.0' }).result;
+    check('an updater that could not start leaves a failed result naming the version and the code',
+        shown?.ok === false && shown.step === 'updater' && shown.to === '1.4.1' && shown.code === 'ENOSPC' && shown.at === '2026-12-16T22:41:08.000Z', JSON.stringify(shown));
+    check('…whose reason says the disk is full, not its system code', /disk is full/.test(shown?.reason || '') && !/ENOSPC/.test(shown?.reason || ''), shown?.reason);
+    const other = core.startFailure?.({ version: '1.4.1' }, Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }), new Date());
+    check('…and any other cause keeps its code in the reason', other?.code === 'EPERM' && /EPERM/.test(other?.reason || ''), JSON.stringify(other));
+    rmSync(join(appA, '.update', 'result.json'), { force: true });
+
+    // Restart pressed again a few seconds after that failure, inside the
+    // two-tab window: the failure ends the window, so the updater is tried
+    // again instead of a "restarting" answer that nothing follows.
+    appUpdate.resetForTests();
+    let tries = 0;
+    appUpdate.setUpdateInstaller(() => { tries++; });
+    const T = Date.parse('2026-12-16T22:41:00Z');
+    const first = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T });
+    await new Promise((r) => setTimeout(r, 400));
+    const failedAt = new Date(T + 4000);
+    writeFileSync(join(appA, '.update', 'result.json'), JSON.stringify(core.startFailure({ version: '1.4.1' }, full, failedAt)));
+    const again = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T + 6000 });
+    await new Promise((r) => setTimeout(r, 400));
+    check('Restart pressed again right after an updater that could not start tries the updater again', [first.ok, again.ok, tries].join() === 'true,true,2', `${first.ok},${again.ok},${tries}`);
+    check('…and the press names the failure it follows, so the page can tell the next one from it', first.before === null && again.before === failedAt.toISOString(), `${first.before} ${again.before}`);
+    const third = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T + 7000 });
+    await new Promise((r) => setTimeout(r, 400));
+    check('…while a press right after that retry, with no new failure, still starts nothing more', third.ok && tries === 2, `${third.ok},${tries}`);
+    rmSync(join(appA, '.update', 'result.json'), { force: true });
+
+    // The retry lands in the same millisecond the failure was written: the
+    // failure opens the window for that one retry only, so a second tab a
+    // moment later is the two-tab case again and starts nothing.
+    appUpdate.resetForTests();
+    tries = 0;
+    appUpdate.setUpdateInstaller(() => { tries++; });
+    appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T });
+    await new Promise((r) => setTimeout(r, 400));
+    writeFileSync(join(appA, '.update', 'result.json'), JSON.stringify(core.startFailure({ version: '1.4.1' }, full, new Date(T + 250))));
+    const same = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T + 250 });
+    const next = appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', now: T + 251 });
+    await new Promise((r) => setTimeout(r, 400));
+    check('one failure lets one retry through, even a retry in the same millisecond', [same.ok, next.ok, tries].join() === 'true,true,2', `${same.ok},${next.ok},${tries}`);
+    rmSync(join(appA, '.update', 'result.json'), { force: true });
+    appUpdate.resetForTests();
 }
 
 // What changed travels with the staged copy, so the version it installs can

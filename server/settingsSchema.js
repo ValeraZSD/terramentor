@@ -127,6 +127,10 @@ const isPatternColour = (v) => {
         && isHex6(o.solid) && Array.isArray(o.corners) && o.corners.length === 4 && o.corners.every(isHex6);
 };
 
+/** server/pagePhotoLooks.js PHOTO_LOOKS, written out here (gated equal in
+ *  tools/page-photo-gates.mjs). */
+const PHOTO_LOOK_IDS = ['original', 'soft', 'tinted', 'lines', 'waves', 'dots'];
+
 /** Your photo (src/utils/pagePattern.ts PagePhoto): { id, look }, the id the
  *  upload returned (server/pagePhoto.js, or '' for none) and how it is drawn.
  *  @param {unknown} v */
@@ -135,7 +139,7 @@ const isPagePhoto = (v) => {
     const o = /** @type {Record<string, unknown>} */ (v);
     return Object.keys(o).every((key) => key === 'id' || key === 'look')
         && typeof o.id === 'string' && (o.id === '' || /^[a-f0-9]{64}$/.test(o.id))
-        && (o.look === 'original' || o.look === 'soft' || o.look === 'tinted' || o.look === 'lines');
+        && PHOTO_LOOK_IDS.includes(/** @type {string} */ (o.look));
 };
 
 /** What may follow a design mark's five: nothing, its hex colour, its flips

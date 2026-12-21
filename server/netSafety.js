@@ -554,7 +554,9 @@ export async function safeWebSocket(rawUrl, { headers } = {}) {
     const addresses = vetted.addresses ?? await resolveHost(vetted.host);
     // The Agent hands the connection over to the WebSocket once it is upgraded and keeps no hold on
     // it, so the socket is kept here: only destroying it ends a close the peer never answers.
-    const connect = buildConnector({ lookup: pinnedLookup(vetted.host, addresses) });
+    // HTTP/1.1 only: undici's own connector offers h2 as well, and a server that takes it (Google's
+    // does) never sees the upgrade request, so the socket closes 1006 before it opens.
+    const connect = buildConnector({ lookup: pinnedLookup(vetted.host, addresses), allowH2: false });
     /** @type {{ destroy: () => void } | null} */
     let transport = null;
     const dispatcher = new Agent({

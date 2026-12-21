@@ -188,7 +188,7 @@ const placeIn = (a, s, b, o) => {
     return p;
 };
 const outside = (p, s, b) => {
-    const w = Math.min(s.width, p.maxWidth ?? Infinity), h = Math.min(s.height, p.maxHeight ?? Infinity);
+    const w = p.width ?? Math.min(s.width, p.maxWidth ?? Infinity), h = Math.min(s.height, p.maxHeight ?? Infinity);
     const why = [];
     if (!(p.left >= b.left + M - EPS)) why.push(`left ${p.left} < ${b.left + M}`);
     if (!(p.left + w <= b.right - M + EPS)) why.push(`right ${p.left + w} > ${b.right - M}`);
@@ -241,6 +241,18 @@ if (typeof place === 'function') {
     const land = ROOMS['landscape 852×393, insets 59 at the sides, 21 bottom'];
     p = placeIn({ left: 10, top: 40, right: 50, bottom: 80 }, { width: 208, height: 96 }, land);
     check('held sideways, a menu from the left edge clears the notch side (59 + 8)', p.left >= 67 - EPS, JSON.stringify(p));
+    // The "Updated" menu from an icon in the middle of the phone's top bar:
+    // too wide to hang from either edge of it. Clamped at its own width it
+    // stopped short of the right edge, lined up with nothing; it spans the room.
+    a = { left: 236, top: 40, right: 276, bottom: 80 };
+    s = { width: 334, height: 150 };
+    p = placeIn(a, s, portrait, { align: 'end', span: true });
+    check('a menu that fits under neither edge of its button spans the phone from margin to margin',
+        p.left === M && p.width === 393 - 2 * M && !outside(p, s, portrait), JSON.stringify(p));
+    p = placeIn(a, s, portrait, { align: 'end' });
+    check('…while a caller that keeps its own width (Select, the update card) is clamped as before', p.width === undefined && p.maxWidth === undefined && p.left === M, JSON.stringify(p));
+    p = placeIn({ left: 236, top: 40, right: 276, bottom: 80 }, { width: 208, height: 150 }, portrait, { align: 'end', span: true });
+    check('…while a menu that fits under its button keeps its own width there', p.width === undefined && p.left === 276 - 208, JSON.stringify(p));
     // Nothing changes on a desktop: the cases keyboard-gates pinned on the old function.
     const desk = { left: 0, top: 0, right: 1440, bottom: 900 };
     const menu = { width: 208, height: 96 };

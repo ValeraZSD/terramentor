@@ -156,7 +156,9 @@ app.post('/api/updates/restart', wrap(async (req, res) => {
         return res.status(409).json({ ...keyed('A newer version, {{version}}, came out after this one was downloaded. It is downloading now.', { version: latest.version }), overtaken: true, version: latest.version });
     }
     if (!out.ok) return res.status(out.status).json(errorFields(out));
-    res.status(202).json({ restarting: true, version: out.version });
+    // `before`: the time on the last attempt's result, so the page waiting for
+    // the restart tells this attempt's result from an older one.
+    res.status(202).json({ restarting: true, version: out.version, before: out.before ?? null });
 }));
 
 /** The note about the last update (installed, or put back) has been read. */
