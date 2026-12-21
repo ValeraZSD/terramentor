@@ -5834,7 +5834,7 @@
   "While it runs, that window and your microphone go live to Google through your Gemini key. Terramentor stores none of it.": "أثناء التشغيل، تُبث تلك النافذة والميكروفون مباشرة إلى Google عبر مفتاح Gemini الخاص بك. لا يحفظ Terramentor شيئًا منهما.",
   "While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.": "أثناء تشغيل المعلم، يرى النافذة الواحدة أو علامة تبويب المتصفح التي تتم مشاركتها، ويسمع الميكروفون. يُبث كلاهما مباشرة إلى Google عبر مفتاح Gemini الخاص بك، وقد تحتفظ Google بهما لوقت قصير وفق شروطها. لا يحفظ Terramentor شيئًا منهما.",
   "While you type in a password field of that window, the teacher sees nothing, and the strip says “Hidden while you type a password”. If it does not, press Pause before you type anything private.": "أثناء الكتابة في حقل كلمة مرور في تلك النافذة، لا يرى المعلم شيئا، ويعرض الشريط «مخفية أثناء كتابة كلمة مرور». إن لم يعرض ذلك، فاضغط «إيقاف مؤقت» قبل أن تكتب أي شيء خاص.",
-  "White is no tint at all.": "الأبيض بلا صبغة على الإطلاق.",
+  "White is no tint at all.": "الأبيض بلا أي تلوين.",
   "Whole paper": "الورقة كاملة",
   "Why the {{kindLabel}} \"{{label}}\" failed": "سبب فشل {{kindLabel}} «{{label}}»",
   "Wide, for a screen": "عريض، للشاشة",
