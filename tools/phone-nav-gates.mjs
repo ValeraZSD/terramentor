@@ -245,6 +245,10 @@ section('A course row\'s shorter names');
     check('a language whose names fit keeps them', rowIn('de').every(n => n.word === n.name && n.full === null));
     check('a word the full name already says is not read twice ("Kế hoạch" in "Lập kế hoạch"); another word is read with it',
         rowName('vi', 'Plan', 'Lập kế hoạch').contained === true && rowName('fr', 'Dashboard', 'Tableau de bord').contained === false);
+    check('the row draws those names, Plan included, and says the full one to a screen reader in both its forms',
+        /<PhoneRowName name=\{rowNames\[i\]\}/.test(workspace) && /<PhoneRowName name=\{planName\}/.test(workspace)
+        && /if \(!shown\) return <span className="sr-only">\{name\.full \?\? name\.word\}/.test(workspace)
+        && /\{name\.full && <span className="sr-only">/.test(workspace));
     check('the row measures the names it draws, and the wide row keeps the full ones',
         /data-word=""[^>]*>\{rowNames\[i\]\.word\}/.test(workspace) && /useWordsFit\(rowGhostRef, `\$\{rowNames\.map/.test(workspace)
         && /'sr-only sm:not-sr-only'\}>\{tab\.label\}/.test(workspace));
