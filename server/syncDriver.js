@@ -28,6 +28,7 @@
 // The key and the address live in the credentials file (secrets.js), never in
 // the library. No database import: the app and the gates hand everything in.
 
+import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { queueWholeLibrary, roundState, syncRound } from './syncDevice.js';
@@ -48,6 +49,7 @@ export const NEWS_EVERY_MS = 60_000;
 export const TICK_MS = 5_000;
 export const BACKOFF_MS = Object.freeze([30_000, 60_000, 120_000, 300_000]);
 const ACCOUNT_EVERY_MS = 5 * 60_000;
+export const HELD_RETRY_MS = 5 * 60_000;
 const FOCUS_GAP_MS = 15_000;
 
 const metaOf = (db, name) => (syncIsOn(db) ? db.prepare('SELECT value FROM sync_meta WHERE name = ?').pluck().get(name) ?? null : null);
@@ -86,6 +88,9 @@ export function createSyncDriver(deps) {
         claiming: false,
         checking: false,
         choice: null,
+        choiceMaster: null,
+        // Bumped by Cancel and Turn off: a claim that began before either is not written.
+        connectOp: 0,
         firstCopy: null,
         firstTotal: 0,
         running: null,
@@ -98,8 +103,15 @@ export function createSyncDriver(deps) {
         error: null,
         failures: 0,
         retryAt: null,
+        // Lines a full library held: tried again on this clock, since no edit
+        // or news may come to start a round when room is made.
+        heldRetryAt: null,
         lastAttemptAt: null,
         lastRound: null,
+        // Rounds that brought rows from the account, counted for as long as
+        // the app runs: a screen that missed a round between two reads still
+        // sees the count move, where `lastRound` only names the newest.
+        changes: 0,
         mark: null,
         lastNewsAt: 0,
         lastSig: null,
@@ -155,6 +167,7 @@ export function createSyncDriver(deps) {
                 s.retryAt = null;
                 s.offline = null;
                 s.error = null;
+                s.heldRetryAt = s.notices.has('library_full') ? now() + HELD_RETRY_MS : null;
             } catch (err) {
                 const f = failureOf(err);
                 if (f.kind === 'stopped') return;
@@ -214,6 +227,7 @@ export function createSyncDriver(deps) {
         s.paused = files.paused ?? null;
         s.mark = mark;
         s.clockWarning = !!rows.clockWarning;
+        if (rows.applied > 0) s.changes++;
         s.lastRound = {
             at: now(), sent: rows.sent, accepted: rows.accepted, merged: rows.merged, refused: rows.refused, held: rows.held,
             pulled: rows.pulled, applied: rows.applied, waiting: rows.waiting, filesUp: files.sent ?? 0, filesDown: files.fetched ?? 0,
@@ -224,6 +238,13 @@ export function createSyncDriver(deps) {
     }
 
     const overPlan = (files) => (files ? files.local.filter(f => f.reason === 'over_plan').length : 0);
+
+    /** The counts a person reads, without the master's id. */
+    const countsOf = (summary) => {
+        const counts = { ...summary };
+        delete counts.master;
+        return counts;
+    };
 
     async function refreshAccount(master) {
         try {
@@ -241,14 +262,18 @@ export function createSyncDriver(deps) {
     /** The first connection, or the account's library replaced from elsewhere. */
     async function survey(master, { replaced }) {
         s.checking = true;
-        let here, there;
+        let there;
         try {
-            here = librarySummary(db);
             there = await master.summary();
         } finally { s.checking = false; }
         if (!there || typeof there !== 'object') throw new SyncHttpError('failed', 'the master did not say what it holds');
+        // Read here once the master answered: a course made while it was
+        // asked is a library here too, and gets the question and the backup.
+        const here = librarySummary(db);
+        // The master's id, which a replace names back (routes/sync.js).
+        s.choiceMaster = typeof there.master === 'string' ? there.master : null;
         if (holdsLibrary(here) && holdsLibrary(there)) {
-            s.choice = { here, there, replaced };
+            s.choice = { here, there: countsOf(there), replaced };
             return;
         }
         if (holdsLibrary(here)) {
@@ -261,7 +286,11 @@ export function createSyncDriver(deps) {
     }
 
     function backupHere() {
-        const file = backupLibrary(db, join(backupDir, backupName(now())));
+        // A second backup within the same millisecond (a replace refused, then
+        // the other answer) takes the next free name, never fails on the first.
+        let at = now();
+        while (existsSync(join(backupDir, backupName(at)))) at++;
+        const file = backupLibrary(db, join(backupDir, backupName(at)));
         s.backup = { file, at: now() };
         return file;
     }
@@ -269,7 +298,14 @@ export function createSyncDriver(deps) {
     async function keepComputer(master, { replace }) {
         if (replace) {
             backupHere();
-            await master.replace(deviceId(db));
+            try {
+                await master.replace(deviceId(db), s.choiceMaster);
+            } catch (err) {
+                // Another computer replaced the account's library since the
+                // person saw its counts: they are asked again over the new ones.
+                if (err instanceof SyncHttpError && err.refused === 'master_changed') return survey(master, { replaced: true });
+                throw err;
+            }
         }
         forgetMaster(db);
         queueWholeLibrary(db, { at: new Date(now()).toISOString() });
@@ -338,6 +374,7 @@ export function createSyncDriver(deps) {
     }
 
     function cancelConnect() {
+        s.connectOp++;
         s.handover = null;
         s.lastConnectError = null;
         return status();
@@ -370,22 +407,31 @@ export function createSyncDriver(deps) {
         if (error) return { ok: false, reason: 'cancelled' };
         if (typeof code !== 'string' || !code) return { ok: false, reason: 'unknown' };
         s.claiming = true;
+        const op = s.connectOp;
         const wasOn = syncIsOn(db);
+        const undo = () => { if (!wasOn && syncIsOn(db) && !isMaster(db)) disableSync(db); };
         try {
             const device = enableSync(db);
             let r;
             try {
                 r = await httpMaster({ url: h.url, fetch: fetchImpl }).claim({ code, verifier: h.verifier, device, name: cleanName(computerName) });
             } catch (err) {
-                if (!wasOn) disableSync(db);
+                undo();
                 const kind = failureOf(err).kind;
                 const reason = kind === 'offline' ? 'offline' : kind === 'later' ? 'busy'
                     : err?.refused === 'bad_code' ? 'expired' : 'refused';
                 return { ok: false, reason };
             }
             if (typeof r?.key !== 'string' || r.key.length < 32) {
-                if (!wasOn) disableSync(db);
+                undo();
                 return { ok: false, reason: 'refused' };
+            }
+            // Cancel or Turn off was pressed while the code was claimed: the
+            // key is given back (best effort) and nothing is written here.
+            if (op !== s.connectOp) {
+                if (!s.connection) undo();
+                try { await httpMaster({ url: h.url, key: r.key, fetch: fetchImpl, timeoutMs: 8000 }).disconnect(); } catch { /* listed on the master until removed there */ }
+                return { ok: false, reason: 'cancelled' };
             }
             // Connected before to another master: what this copy knew of that one is forgotten.
             const sameMaster = s.connection && s.connection.url === h.url;
@@ -437,6 +483,7 @@ export function createSyncDriver(deps) {
     /** Stop trading: the copy here stays whole. */
     async function disconnect() {
         const conn = s.connection;
+        s.connectOp++;
         s.stopping = true;
         s.abort?.abort();
         try { await s.running; } catch { /* ended */ }
@@ -454,8 +501,8 @@ export function createSyncDriver(deps) {
             throw err;
         }
         Object.assign(s, {
-            connection: null, handover: null, choice: null, firstCopy: null, removed: false, paused: null, offline: null,
-            error: null, failures: 0, retryAt: null, lastRound: null, mark: null, account: null, accountAt: 0,
+            connection: null, handover: null, choice: null, choiceMaster: null, firstCopy: null, removed: false, paused: null, offline: null,
+            error: null, failures: 0, retryAt: null, heldRetryAt: null, lastRound: null, mark: null, account: null, accountAt: 0,
             clockWarning: false, files: null, stopping: false,
         });
         s.notices.clear();
@@ -474,6 +521,7 @@ export function createSyncDriver(deps) {
         const g = sig();
         if (g !== s.lastSig) { s.lastSig = g; s.changeSeenAt = t; }
         if (s.changeSeenAt && t - s.changeSeenAt >= LOCAL_CHANGE_WAIT_MS) { s.changeSeenAt = null; kick('change'); return; }
+        if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
             checkNews();
@@ -553,6 +601,7 @@ export function createSyncDriver(deps) {
                 down: { done: rs?.pulled ?? 0, total: rs?.known?.seq ?? 0 },
             } : null,
             lastRound: s.lastRound,
+            changes: s.changes,
             lastAttemptAt: s.lastAttemptAt,
             retryAt: s.retryAt,
             offline: s.offline,
@@ -561,7 +610,8 @@ export function createSyncDriver(deps) {
             waiting: { lines, inbox: rs?.inbox ?? 0 },
             kept: rs?.kept ?? 0,
             files: s.files ? {
-                named: s.files.named, here: s.files.here, waiting: s.files.waiting,
+                // Still to come down: named, not here, and not refused here (those never come).
+                named: s.files.named, here: s.files.here, waiting: Math.max(0, s.files.waiting - s.files.refused.length),
                 local: s.files.local.length, localReasons: countBy(s.files.local.map(f => f.reason)),
             } : null,
             clockWarning: s.clockWarning,

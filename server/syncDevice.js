@@ -239,12 +239,17 @@ function collectLines(ctx) {
     return [...early, ...late, ...gone];
 }
 
-/** Requests of at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single line goes alone. */
+/**
+ * Requests of at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single
+ * line goes alone. Counted in UTF-8 bytes, as the request travels: a text in
+ * Chinese or Arabic is two to three times its length in characters. (The
+ * master counts characters, which is never more, so a batch cut here passes.)
+ */
 function batches(entries) {
     const out = [];
     let cur = [], bytes = 0;
     for (const e of entries) {
-        const size = JSON.stringify(e.wire).length;
+        const size = Buffer.byteLength(JSON.stringify(e.wire), 'utf8');
         if (cur.length && (cur.length >= MAX_PUSH_LINES || bytes + size > MAX_PUSH_BYTES)) { out.push(cur); cur = []; bytes = 0; }
         cur.push(e);
         bytes += size;
@@ -505,6 +510,9 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
     if (hello.restored || (previous && previous !== hello.master)) startOver(db, now);
     setMeta(db, 'master', hello.master);
     setKnown(db, hello.head);
+    // Pushes and pulls name the master this hello met: one replaced during
+    // the round refuses them (`master_changed`) instead of taking them in.
+    if (typeof hello.master === 'string') base.master = hello.master;
     // Rows are judged by the master's clock: a row it accepted is not "too far
     // ahead" here because this computer's clock is behind.
     const ctx = wireContext(db, { now: Math.max(now, hello.clock ?? now) });

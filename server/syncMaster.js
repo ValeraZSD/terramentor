@@ -213,6 +213,11 @@ export function checkRequest(db, req) {
     if (p) return { refused: p.reason, side: p.side, detail: p.detail };
     if (!isUuid(req.device)) return { refused: 'bad_value', detail: 'a device is named by a lowercase uuid' };
     if (req.device === deviceId(db)) return { refused: 'bad_value', detail: 'that is this master\'s own name' };
+    // A round names the master its hello met: one replaced since (`restartMaster`)
+    // takes nothing from it, so the computer is asked again which library to keep.
+    if (req.master != null && req.master !== deviceId(db)) {
+        return { refused: 'master_changed', detail: 'this library was replaced since the round began' };
+    }
     return null;
 }
 

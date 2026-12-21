@@ -42,7 +42,8 @@ import { baseLanguage, inLanguage, k } from '../clientError.js';
 import { extensionAuth, hasPasswordCredential, isAuthEnabled, isLocalRequest, ownerPresent } from '../auth.js';
 import { isDesktop } from '../desktop.js';
 import { addComputer, computerForKey, removeDevice } from '../devices.js';
-import { syncIsOn } from '../syncChanges.js';
+import { deviceId, syncIsOn } from '../syncChanges.js';
+import { localEndpointFetch } from '../netSafety.js';
 import { enableMaster, isMaster, masterHello, masterPull, masterPush, numberPending, restartMaster } from '../syncMaster.js';
 import { masterFileGet, masterFilePut, masterFiles } from '../syncFiles.js';
 import { NEWS_FILE_NAME, markFor, newsOf, writeNews } from '../syncNews.js';
@@ -76,7 +77,14 @@ function syncAccess(req, res, next) {
     const bearer = bearerOf(req);
     if (bearer) {
         const computer = computerForKey(bearer);
-        if (computer) { req.syncComputer = computer; return next(); }
+        if (computer) {
+            // A deployment's refusal is final, for a connected computer too
+            // (extension.js `authenticate`); a hook that leaves the request
+            // undecided leaves the key to speak.
+            if (extensionAuth(req)?.signedIn === false) return res.status(401).json({ refused: 'not_connected' });
+            req.syncComputer = computer;
+            return next();
+        }
         // The app's API key (a script of the owner's) is a bearer too.
         if (isAuthEnabled() && hasPasswordCredential(req)) return next();
         return res.status(401).json({ refused: 'not_connected' });
@@ -208,20 +216,30 @@ app.get('/api/sync/file', syncAccess, (req, res) => {
     answer(res, out);
 });
 
+// `master`: the master's id, which a replace names back, so a choice made over
+// these counts never empties a library another computer put here since.
 app.get('/api/sync/summary', syncAccess, (req, res) => {
     if (!asMaster(res)) return;
-    res.json(librarySummary(db));
+    res.json({ ...librarySummary(db), master: deviceId(db) });
 });
 
 // The person chose this computer's library over the account's: the account's
 // is saved whole beside the library (only the newest such copy is kept), then
 // emptied, and the master starts again under a new id, so every other computer
-// connected to it asks its person again before it sends anything.
+// connected to it asks its person again before it sends anything. A replace
+// that names another master (the library was replaced from elsewhere since
+// the person saw its counts) changes nothing: the computer asks again.
+// Emptying and the new id are one transaction: a library emptied under its
+// old id would let other computers go on trading with it unasked.
 app.post('/api/sync/replace', syncAccess, json, (req, res) => {
     if (!sameDevice(req, res, req.body?.device) || !asMaster(res)) return;
+    const expect = req.body?.master;
+    if (expect != null && expect !== deviceId(db)) return res.status(409).json({ refused: 'master_changed' });
     const file = backupLibrary(db, join(dirname(DB_PATH), backupName()));
-    emptyLibrary(db);
-    restartMaster(db);
+    db.transaction(() => {
+        emptyLibrary(db);
+        restartMaster(db);
+    })();
     newsText = null;
     writeNewsNow();
     res.json({ backup: basename(file) });
@@ -360,6 +378,9 @@ export function startSync({ port = null, proto = 'http' } = {}) {
         db,
         stores,
         appBase: `http://127.0.0.1:${port}`,
+        // The master is the owner's choice (a server at home is fine); a
+        // cloud metadata address is never one (netSafety.js).
+        fetch: localEndpointFetch(),
         readSecret: getSecret,
         writeSecret: (name, value) => setSecrets({ [name]: value || '' }),
         openBrowser: openInBrowser,

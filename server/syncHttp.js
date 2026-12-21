@@ -91,20 +91,34 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
             throw new SyncHttpError('offline', `no answer from ${origin}: ${err?.cause?.code || err?.name || err?.message || 'unknown'}`);
         }
         const type = res.headers.get('content-type') || '';
-        const readJson = async () => { try { return await res.json(); } catch { return null; } };
+        // The body can still fail on the way after the headers came: that is
+        // no answer (`offline`, so a push goes again under its own request
+        // id), not an answer that could not be read (`failed`).
+        const finish = async (read) => {
+            try { return await read(); } catch (err) {
+                if (stopped()) throw new SyncHttpError('stopped', 'sync was stopped');
+                throw new SyncHttpError('offline', `the answer from ${origin} broke off: ${err?.cause?.code || err?.name || err?.message || 'unknown'}`);
+            }
+        };
+        const readJson = async () => {
+            const text = await finish(() => res.text());
+            try { return JSON.parse(text); } catch { return null; }
+        };
+        // A refusal's body only names it; one that broke off still is that refusal.
+        const refusalBody = async () => { try { return await res.json(); } catch { return null; } };
         if (res.status === 401) throw new SyncHttpError('not_connected', 'this computer is no longer connected', { status: 401 });
         if (LATER.has(res.status)) throw new SyncHttpError('later', `the master asked to come back later (${res.status})`, { status: res.status, retryAfterMs: retryAfterOf(res) });
         if (res.status === 413) {
-            const b = await readJson();
+            const b = await refusalBody();
             throw new SyncHttpError('too_large', 'the master refused a request as too large', { status: 413, refused: b?.refused ?? 'too_large' });
         }
         if (res.status === 507) {
-            await readJson();
+            await refusalBody();
             throw new SyncHttpError('library_full', 'the library on the master is full', { status: 507, refused: 'library_full' });
         }
         if (raw && res.ok && !type.includes('application/json')) {
             const size = Number(res.headers.get('x-sync-size'));
-            return { size: Number.isSafeInteger(size) ? size : null, data: Buffer.from(await res.arrayBuffer()) };
+            return { size: Number.isSafeInteger(size) ? size : null, data: Buffer.from(await finish(() => res.arrayBuffer())) };
         }
         const b = await readJson();
         if (res.status === 204) return {};
@@ -118,7 +132,8 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
     /** A push, sent again with the same request id while its answer is lost (at most three tries). */
     async function push(req) {
         const body = { ...req, request: randomUUID() };
-        const alone = Array.isArray(req.lines) && req.lines.length === 1 && JSON.stringify(req.lines[0]).length > MAX_PUSH_BYTES;
+        // In UTF-8 bytes, as the front desk measures the body (syncDevice.js `batches`).
+        const alone = Array.isArray(req.lines) && req.lines.length === 1 && Buffer.byteLength(JSON.stringify(req.lines[0]), 'utf8') > MAX_PUSH_BYTES;
         for (let tries = 1; ; tries++) {
             try {
                 return await call('POST', '/api/sync/push', { json: body, query: alone ? { alone: 1 } : null });
@@ -158,7 +173,8 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
         news: (device) => call('GET', '/api/sync/news', { query: { device } }),
         account: () => call('GET', '/api/sync/account'),
         summary: () => call('GET', '/api/sync/summary'),
-        replace: (device) => call('POST', '/api/sync/replace', { json: { device } }),
+        // `master`: the id the person's counts came with (summary), when the master gave one.
+        replace: (device, master = null) => call('POST', '/api/sync/replace', { json: master ? { device, master } : { device } }),
         disconnect: () => call('POST', '/api/sync/disconnect', { json: {} }),
         claim: (body) => call('POST', '/api/sync/connect/claim', { json: body, auth: false }),
     };

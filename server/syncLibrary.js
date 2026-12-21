@@ -16,7 +16,7 @@
 // No database import: the gates and a server both hand in their connection.
 
 import { existsSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { NEW_LINE } from './syncTables.js';
 import { settingScope } from './settingsSchema.js';
@@ -47,12 +47,16 @@ export const BACKUP_PREFIX = 'before-sync-';
 /** A file name for a backup taken at `now`, safe on every system. */
 export const backupName = (now = Date.now()) => `${BACKUP_PREFIX}${new Date(now).toISOString().replace(/[:.]/g, '-')}.db`;
 
+/** Exactly the names `backupName` makes (and their half-written copies), nothing else in the folder. */
+const BACKUP_FILE = /^before-sync-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db(\.partial)?$/;
+
 /**
  * Copy the whole library to `file` (VACUUM INTO: a consistent copy while the
  * app runs), with any credential the library file still holds scrubbed from
- * the copy. Older `before-sync-*` copies in the same folder go once this one
- * is whole: only the newest is kept (a nightly backup of the folder would
- * otherwise carry every one).
+ * the copy. Older backups in the same folder go once this one is whole: only
+ * the newest is kept (a nightly backup of the folder would otherwise carry
+ * every one). Only files named as `backupName` names them, and never the
+ * library itself, whatever it is called.
  */
 export function backupLibrary(db, file) {
     if (existsSync(file)) throw new Error(`a backup is already at ${file}`);
@@ -64,12 +68,34 @@ export function backupLibrary(db, file) {
     // Renamed whole, never left half-written under the real name.
     renameSync(partial, file);
     const dir = dirname(file);
+    const library = db.name ? resolve(db.name) : null;
     for (const f of readdirSync(dir)) {
-        if (f.startsWith(BACKUP_PREFIX) && f !== basename(file) && /\.db(\.partial)?$/.test(f)) {
-            try { unlinkSync(join(dir, f)); } catch { /* an older copy left behind costs space, nothing else */ }
+        const path = join(dir, f);
+        if (BACKUP_FILE.test(f) && f !== basename(file) && resolve(path) !== library) {
+            try { unlinkSync(path); } catch { /* an older copy left behind costs space, nothing else */ }
         }
     }
     return file;
+}
+
+/**
+ * The media files the backup in `dir` names: the orphan sweep (ankiImport.js
+ * `sweepOrphanMedia`) keeps them, so a library put back from the backup has
+ * its cards' pictures and sounds. A backup that cannot be read names none.
+ */
+export function backupMediaHashes(dir) {
+    const hashes = new Set();
+    let names = [];
+    try { names = readdirSync(dir); } catch { return hashes; }
+    for (const f of names) {
+        if (!BACKUP_FILE.test(f) || f.endsWith('.partial')) continue;
+        let copy = null;
+        try {
+            copy = new Database(join(dir, f), { readonly: true, fileMustExist: true });
+            for (const h of copy.prepare('SELECT DISTINCT hash FROM media_files').pluck().all()) hashes.add(h);
+        } catch { /* no media table, or not a library: it names nothing */ } finally { copy?.close(); }
+    }
+    return hashes;
 }
 
 /**
@@ -80,16 +106,18 @@ export function backupLibrary(db, file) {
  * keys. Stored files stay on disk (the backup names them).
  */
 export function emptyLibrary(db) {
-    const removeSettings = db.prepare('DELETE FROM settings WHERE key = ?');
+    const removeSetting = db.prepare('DELETE FROM settings WHERE key = ?');
+    const settingKeys = db.prepare('SELECT key FROM settings').pluck();
+    const removeAll = new Map(WIRE_TABLES.filter(t => t !== 'settings').map(t => [t, db.prepare(`DELETE FROM "${t}"`)]));
     const doIt = () => {
         for (const t of [...WIRE_TABLES].reverse()) {
             if (t === 'settings') {
-                for (const k of db.prepare('SELECT key FROM settings').pluck().all()) {
-                    if (settingScope(k) === 'library') removeSettings.run(k);
+                for (const k of settingKeys.all()) {
+                    if (settingScope(k) === 'library') removeSetting.run(k);
                 }
                 continue;
             }
-            db.prepare(`DELETE FROM "${t}"`).run();
+            removeAll.get(t).run();
         }
     };
     if (syncIsOn(db)) quietly(db, doIt); else db.transaction(doIt)();
@@ -104,12 +132,13 @@ export function emptyLibrary(db) {
  */
 export function forgetMaster(db) {
     if (!syncIsOn(db)) return;
+    const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
     db.transaction(() => {
         db.prepare(`DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
         db.prepare('DELETE FROM sync_rows').run();
-        for (const t of ['sync_inbox', 'sync_counts']) {
-            if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)) db.prepare(`DELETE FROM ${t}`).run();
-        }
+        // Two fixed names: each statement is made once, where its table exists.
+        if (hasTable.get('sync_inbox')) db.prepare('DELETE FROM sync_inbox').run();
+        if (hasTable.get('sync_counts')) db.prepare('DELETE FROM sync_counts').run();
         db.prepare("DELETE FROM sync_meta WHERE name IN ('known', 'master', 'pulled', 'last_round_at')").run();
         forgetFileMarks(db);
     })();
