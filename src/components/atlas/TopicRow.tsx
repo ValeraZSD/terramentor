@@ -70,7 +70,7 @@ export default function TopicRow({ topic, detail, onOpen, studies = false }: {
                     {topic.transferred && (
                         <>
                             <History className="inline w-3 h-3 ms-1 -mt-0.5 text-accent-fg" aria-hidden="true" />
-                            <span id={headStartId} className="sr-only">{tr("started with a head start from another project")}</span>
+                            <span id={headStartId} className="sr-only">{tr("started with a head start from another course")}</span>
                         </>
                     )}
                 </span>

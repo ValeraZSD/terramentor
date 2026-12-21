@@ -30,11 +30,11 @@ export function shapeLine(shape: 'short' | 'phased' | null | undefined, by: Shap
 // extractor would prune an unnamed key from en.json. i18n-source-gates asserts
 // the server's whole messageKey list against en.json.
 export const SERVER_CREATION_MESSAGE_KEYS = [
-    k("Analyzing project scope"),
+    k("Analyzing course scope"),
     k("Checking the AI model..."),
     k('Model "{{model}}" is ready.'),
-    k("Creating project…"),
-    k("Generating project summary…"),
+    k("Creating course…"),
+    k("Generating course summary…"),
     k("Generating phases…"),
     k('Generating topics for "{{category}}"…'),
     k('Expanding "{{title}}"…'),
@@ -83,12 +83,12 @@ export function eventToLogEntry(event: any): LogEntry | null {
             // model ready, shell created); the raw English `message` is a
             // fallback for a frame that predates the keys.
             // The shell frame carries the new project's id: that step is DONE,
-            // and "Creating project…" beside a tick read as still going.
+            // and "Creating course…" beside a tick read as still going.
             message = event.projectId
-                ? i18n.t("Project created")
+                ? i18n.t("Course created")
                 : event.messageKey
                     ? i18n.t(event.messageKey, event.params || undefined)
-                    : i18n.t("Creating project…");
+                    : i18n.t("Creating course…");
             // The model check is a step STARTING, so it is running until the
             // "ready" frame; a tick here would stand beside the check's failure.
             status = event.messageKey === 'Checking the AI model...' ? 'running' : 'success';
@@ -99,12 +99,12 @@ export function eventToLogEntry(event: any): LogEntry | null {
             // Two events carry this phase: the one announcing the work has a
             // message, the one delivering the result has the summary text.
             if (event.summary) {
-                message = i18n.t("Project summary written");
+                message = i18n.t("Course summary written");
                 status = 'success';
             } else {
                 message = event.messageKey
                     ? i18n.t(event.messageKey, event.params || undefined)
-                    : i18n.t("Generating project summary…");
+                    : i18n.t("Generating course summary…");
                 status = 'running';
             }
             id = 'summary';
@@ -193,7 +193,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
         case 'complete':
             message = event.messageKey
                 ? i18n.t(event.messageKey, event.params || undefined)
-                : i18n.t("Project complete!");
+                : i18n.t("Course complete!");
             status = 'success';
             id = 'complete';
             break;

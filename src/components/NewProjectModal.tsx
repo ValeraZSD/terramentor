@@ -419,7 +419,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // another chatbot.
     //
     // Start a creation and hand it to the run store: the dialog closes, and
-    // opens blank again, at once, so "New project" can start an import or
+    // opens blank again, at once, so "New course" can start an import or
     // another generation while this one runs. The run's own screen
     // opens over the grid; closing it leaves the run going (the task bar has it).
     const handleCreateWithAI = () => {

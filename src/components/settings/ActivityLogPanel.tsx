@@ -138,7 +138,7 @@ export default function ActivityLogPanel() {
     const clear = async () => {
         const ok = await showConfirm({
             title: tr("Clear the activity log?"),
-            message: tr("Every recorded event is deleted. Nothing else is touched — your projects, cards and notes are not in this log."),
+            message: tr("Every recorded event is deleted. Nothing else is touched — your courses, cards and notes are not in this log."),
             confirmLabel: tr("Clear"),
             variant: 'danger',
         });
@@ -177,7 +177,7 @@ export default function ActivityLogPanel() {
                 />
             </div>
             <SettingNote className="mt-1">
-                {tr("Model calls, background jobs, and projects added or removed. It records what the app did, never the content of your courses: no topic titles, questions, notes or answers.")}
+                {tr("Model calls, background jobs, and courses added or removed. It records what the app did, never the content of your courses: no topic titles, questions, notes or answers.")}
             </SettingNote>
             {/* Said before the button, not after the file is open: the
                 download carries the study summary (server/studySummary.js). */}

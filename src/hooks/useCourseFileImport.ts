@@ -54,7 +54,7 @@ export function useCourseFileImport() {
                 const text = await file.text();
                 const data = JSON.parse(text);
                 if (!data.project?.name || !Array.isArray(data.nodes)) {
-                    addToast('error', t("Invalid project file"), t("Must contain project.name and nodes array."));
+                    addToast('error', t("Invalid course file"), t("Must contain project.name and nodes array."));
                     return;
                 }
                 newProject = await api.importProject(data);
@@ -70,11 +70,11 @@ export function useCourseFileImport() {
             if (newProject.library) {
                 // A whole-library .studyvault: the project opened is the first of
                 // them, and the notes say which others did not come.
-                addToast(newProject.failed?.length ? 'info' : 'success', t("{{count}} projects imported", { count: newProject.imported?.length ?? 1 }), libraryNotes || undefined);
+                addToast(newProject.failed?.length ? 'info' : 'success', t("{{count}} courses imported", { count: newProject.imported?.length ?? 1 }), libraryNotes || undefined);
             } else if (warnings.length) {
                 addToast('info', t("Imported \"{{name}}\" with {{count}} notes", { name: newProject.name, count: warnings.length }), libraryNotes);
             } else {
-                addToast('success', t("Project \"{{name}}\" imported successfully!", { name: newProject.name }));
+                addToast('success', t("Course \"{{name}}\" imported successfully!", { name: newProject.name }));
             }
         } catch (e: any) {
             addToast('error', t("Import failed"), e.message);

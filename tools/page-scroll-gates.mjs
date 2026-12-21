@@ -402,7 +402,7 @@ const JUMPS = {
         reach: go('/projects', 'New'),
         jump: async (page) => {
             await key(page, 'k', 'KeyK', 2 /* Ctrl */);
-            const input = `document.querySelector('input[placeholder^="Search projects"]')`;
+            const input = `document.querySelector('input[placeholder^="Search courses"]')`;
             await page.waitFor(input, 'the search field');
             await page.evaluate(`(() => { const i = ${input}; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'star'); i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
             await page.waitFor(`document.querySelectorAll('[data-selected]').length > 3`, 'search results');
@@ -418,7 +418,7 @@ const JUMPS = {
         reach: deck,
         jump: async (page) => {
             await key(page, 'k', 'KeyK', 2 /* Ctrl */);
-            const input = `document.querySelector('input[placeholder^="Search projects"]')`;
+            const input = `document.querySelector('input[placeholder^="Search courses"]')`;
             await page.waitFor(input, 'the search field');
             await page.evaluate(`(() => { const i = ${input}; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'Section 58'); i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
             await page.waitFor(`document.querySelector('[data-selected="true"]')?.textContent.includes('Section 58')`, 'Section 58 in the results');
@@ -433,7 +433,7 @@ const JUMPS = {
         reach: go((ids) => `/project/${ids.project}/dashboard`, 'Dashboard'),
         jump: async (page) => {
             for (const tab of ['tree', 'vault', 'dashboard']) {
-                await pressInPlace(page, `document.querySelector('nav[aria-label="Project views"] [data-tab="${tab}"]')`, `the ${tab} tab`);
+                await pressInPlace(page, `document.querySelector('nav[aria-label="Course views"] [data-tab="${tab}"]')`, `the ${tab} tab`);
                 await sleep(500);
             }
         },
