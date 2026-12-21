@@ -123,7 +123,9 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                             <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} />
                             <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
                             {/* A browser that opened by itself alarmed a reader who was not told it would. */}
-                            <p className="mt-1">{state.onComputer && <>{t("Turning it on opens your browser, to sign in or create an account.")}{' '}</>}{t("Before the first sync, a backup of this library is saved on this computer.")}</p>
+                            <p className="mt-1">{state.onComputer
+                                ? t("Turning it on opens your browser, to sign in or create an account. Before the first sync, a backup of this library is saved on this computer.")
+                                : t("Before the first sync, a backup of this library is saved on this computer.")}</p>
                             {canConnect && (
                                 // The connect press takes this detail away; open again on its
                                 // return while an address is typed, so a refused one can be corrected.
@@ -239,8 +241,9 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                     {state.firstCopy?.way === 'up' ? (
                         <p>{t("Putting your library online is not finished: your account at {{host}} holds only part of it. This computer keeps the whole library.", { host })}</p>
                     ) : state.firstCopy?.way === 'down' ? (
-                        <p>{t("Copying your library to this computer is not finished: this computer holds only part of it. The whole library stays in your account at {{host}}.", { host })}
-                            {state.backup && <>{' '}{t("The backup saved before the first sync is in this library's folder.")}</>}</p>
+                        <p>{state.backup
+                            ? t("Copying your library to this computer is not finished: this computer holds only part of it. The whole library stays in your account at {{host}}. The backup saved before the first sync is in this library's folder.", { host })
+                            : t("Copying your library to this computer is not finished: this computer holds only part of it. The whole library stays in your account at {{host}}.", { host })}</p>
                     ) : (
                         <p>{t("Your library stays whole on this computer and in your account at {{host}}. Changes stop going between them.", { host })}</p>
                     )}
@@ -278,16 +281,16 @@ function Status({ tone, children }: { tone: 'ok' | 'bad' | 'sync' | 'busy' | 'wa
 /**
  * The library online, as a code the phone's camera opens: typing an address on
  * a phone was the step nobody wanted. Folded, so the row stays one line until
- * asked. Black on white whatever the theme (QrCode), on a tile of its own.
+ * asked. Black on white whatever the theme (QrCode carries its own white
+ * margin), with no frame: a tile inside the opened fold inside the card was
+ * three boxes round one picture.
  */
 function PhoneCode({ url, signIn }: { url: string; signIn: boolean }) {
     const { t } = useTranslation();
     return (
-        <Explain summary={t("Open it on your phone")}>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-                <div className="shrink-0 rounded-xl bg-white p-2 shadow-sm ring-1 ring-black/5">
-                    <QrCode text={url} label={t("Code to scan with the phone")} className="block h-36 w-36" />
-                </div>
+        <Explain bare summary={t("Open it on your phone")}>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-1">
+                <QrCode text={url} label={t("Code to scan with the phone")} className="block h-32 w-32 shrink-0 rounded-md" />
                 <p className="min-w-0 flex-1 basis-48 text-sm text-slate-600 dark:text-slate-300">
                     {signIn ? t("Point your phone's camera at this code, then sign in with the same account.") : t("Point your phone's camera at this code.")}
                 </p>
@@ -322,8 +325,10 @@ function StateRow({ label, detail, busy = false }: { label: string; detail?: Rea
     );
 }
 
+// Keyed by the server's reason codes, quoted: `offline` and `refused` are also
+// fields of the sync state, which are values, not texts to translate.
 const BEGIN_TEXT: Record<SyncBeginRefusal | 'failed', string> = {
-    offline: k("This computer is offline. Connect to the internet, then try again."),
+    'offline': k("This computer is offline. Connect to the internet, then try again."),
     // Busy and down are one thing to the person: not theirs, try later. Each
     // says nothing changed: readers feared half a connection was left behind.
     busy: k("{{host}} cannot be reached right now, so nothing was changed. Try again in a few minutes."),
@@ -339,9 +344,9 @@ const BEGIN_TEXT: Record<SyncBeginRefusal | 'failed', string> = {
 const RETURN_TEXT: Record<string, string | null> = {
     // The person never saw a "link", and blamed themselves for being slow.
     expired: k("Connecting took too long, so it stopped. Nothing was changed. Turn sync on again to start over."),
-    offline: k("This computer lost its connection before it could finish. Turn sync on again."),
+    'offline': k("This computer lost its connection before it could finish. Turn sync on again."),
     busy: k("{{host}} cannot be reached right now, so nothing was changed. Try again in a few minutes."),
-    refused: k("The server did not accept this computer. Turn sync on again."),
+    'refused': k("The server did not accept this computer. Turn sync on again."),
     // Cancelled in the browser: the person knows; nothing to say.
     cancelled: null,
 };
@@ -370,7 +375,7 @@ function ChooseRows({ choice, host, disabled, onChoose }: {
             <StateRow
                 label={choice.replaced ? t("Your account's library was replaced from another computer") : t("This computer and your account both have a library")}
                 // A reader who wanted to think it over feared the screen would choose for them.
-                detail={<p>{t("They cannot be combined, so choose the one to keep. The other is replaced, and a backup of it is saved first.")} {t("Until you choose, nothing changes.")}</p>}
+                detail={<p>{t("They cannot be combined, so choose the one to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.")}</p>}
             />
             <SettingRow
                 label={t("This computer's library")}
@@ -379,7 +384,7 @@ function ChooseRows({ choice, host, disabled, onChoose }: {
                 // next round (`master_changed`), and each asks this again.
                 detail={<>
                     <p><Counts counts={choice.here} /></p>
-                    <p className="mt-0.5">{t("Keeping this one replaces the library in your account; a backup of that one is saved on {{host}}.", { host })} {t("Other computers on your account then ask which one to keep.")}</p>
+                    <p className="mt-0.5">{t("Keeping this one replaces the library in your account; a backup of that one is saved on {{host}}. Other computers on your account then ask which one to keep.", { host })}</p>
                 </>}
                 control={<Button disabled={disabled} onClick={() => onChoose('computer')}>{t("Keep this computer's library")}</Button>}
             />
@@ -446,7 +451,7 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
         return (
             <SettingRow
                 label={<Status tone="bad">{t("This computer was removed from your account")}</Status>}
-                detail={<p>{t("It was removed in your account, on the website or on another of your devices.")} {t("Nothing here was deleted, and changes made here since are kept. Connect again and they go up.")}</p>}
+                detail={<p>{t("It was removed in your account, on the website or on another of your devices. Nothing here was deleted, and changes made here since are kept. Connect again and they go up.")}</p>}
                 alignTop
                 control={canConnect ? <Button variant="primary" busy={pending === 'connect'} onClick={onConnect}>{t("Connect again")}</Button> : null}
             />

@@ -108,8 +108,7 @@ export default function SyncConnectPage() {
                 {/* Named by the address in the browser's bar: "this library" left a
                     reader asking which, and two full libraries bring a choice. */}
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 break-words">
-                    {t("{{computer}} will sync with the library at {{host}}: a change made on one shows on the other.", { computer, host: window.location.host })}
-                    {' '}{t("If both already hold courses, {{computer}} asks which one to keep.", { computer })}
+                    {t("{{computer}} will sync with the library at {{host}}: a change made on one shows on the other. If both already hold courses, {{computer}} asks which one to keep.", { computer, host: window.location.host })}
                 </p>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
                     {before}<span className="whitespace-nowrap">{t("Devices & security")}</span>{after}
