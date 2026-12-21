@@ -237,6 +237,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             try { drawn = await surface.mark(mark, sentNum); } catch { drawn = { shown: false, why: 'the window did not answer' }; }
             if (state === 'ended') return;
             if (!drawn?.shown) return refuse(`not shown: ${drawn?.why || 'the window could not show it'}`);
+            record({ kind: 'mark', mark });
             help.marks++;
             return answer({ shown: describeMark(mark, { on: 'window', element: drawn.element }), id: mark.id }, 'SILENT');
         }
@@ -395,7 +396,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; }
         lastFrame = null;
         const summary = {
-            liveMs, help: { ...help }, notes: [...notes], why, helpLevel: level,
+            liveMs, help: { ...help }, notes: [...notes], why, helpLevel: level, mode,
             usd: usage.usd, usage: { in: { ...usage.in }, out: { ...usage.out }, thoughts: usage.thoughts }, counts: { ...counts },
         };
         send({ type: 'ended', summary });

@@ -33,6 +33,8 @@
 //   GET  /api/live/history/:id/record     a kept record: { version, entries }
 //   GET  /api/live/history/:id/pictures/:n   one of its pictures (JPEG)
 //   DELETE /api/live/history/:id/record   deletes the record; the row stays
+// A window session's past is for this computer only: another device is not told of it,
+// nor reaches its record.
 //
 // An ended session leaves one row of numbers in `live_sessions`
 // (server/live/history.js: when, minutes, cost at list prices, counts), and
@@ -53,7 +55,7 @@ import { logActivity } from '../activityLog.js';
 import { MAX_FRAME_EDGE, cropFrame, jpegSize } from '../live/crop.js';
 import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { createLiveSession } from '../live/session.js';
-import { forgetRecord, hasRecord, listLiveSessions, recordLiveSession } from '../live/history.js';
+import { forgetRecord, listLiveSessions, recordLiveSession, recordOf } from '../live/history.js';
 import { createRecorder, readPicture, readRecord } from '../live/record.js';
 import { LIVE_PRICE } from '../live/price.js';
 import { DEFAULT_HELP_LEVEL, HELP_LEVELS, isHelpLevel } from '../live/instructions.js';
@@ -355,14 +357,22 @@ app.get('/api/live', (req, res) => {
     });
 });
 
-app.get('/api/live/history', (_req, res) => {
-    res.json({ pricedAt: LIVE_PRICE.pricedAt, sessions: listLiveSessions().map(s => ({ ...s, recorded: !!s.recorded })) });
+// A session on a window is for this computer only, its past too (as a running one, `seenBy`): another
+// device is not told of it, and cannot open, read the pictures of or delete its record.
+app.get('/api/live/history', (req, res) => {
+    const local = isLocalRequest(req);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+        pricedAt: LIVE_PRICE.pricedAt,
+        sessions: listLiveSessions().filter(s => local || s.mode !== 'window').map(({ mode: _mode, ...s }) => ({ ...s, recorded: !!s.recorded })),
+    });
 });
 
-/** The past session named in the path, when a record of it is kept. */
+/** The past session named in the path, when a record of it is kept and may be reached from where it is asked. */
 const withRecord = (/** @type {any} */ req, /** @type {any} */ res, /** @type {any} */ next) => {
     const id = count(req.params.id);
-    if (!id || !hasRecord(id)) return res.status(404).json(apiError('no record of that session'));
+    const kept = id ? recordOf(id) : null;
+    if (!kept?.recorded || (kept.onWindow && !isLocalRequest(req))) return res.status(404).json(apiError('no record of that session'));
     req.recordId = id;
     next();
 };

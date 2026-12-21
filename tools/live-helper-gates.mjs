@@ -323,10 +323,15 @@ section('3. the session in window mode');
     const f = fakeEngine();
     const w = fakeSurface();
     let clock = 5_000_000;
+    /** @type {any[]} */
+    const kept = [];
+    /** @type {any} */
+    let ended = null;
     const s = createLiveSession({
         startEngine: f.factory, helpLevel: 'stuck', now: () => clock,
         crop: async () => Buffer.from('crop'),
         surface: w.surface, window: { app: 'Notepad', title: 'Untitled - Notepad' },
+        onRecord: (e) => kept.push(e), onEnd: (summary) => { ended = summary; },
     });
     s.frame(jpegHeader(800, 600), { epoch: 0, n: 1 });
     await s.start();
@@ -347,6 +352,7 @@ section('3. the session in window mode');
     ok('the teacher hears the control it landed on', /Export/.test(JSON.stringify(a1?.response)) && /button/.test(JSON.stringify(a1?.response)), JSON.stringify(a1));
     ok('and that it is on the window, not a copy', /on the learner's window/.test(JSON.stringify(a1?.response)) && !/copy/.test(JSON.stringify(a1?.response)), JSON.stringify(a1));
     ok('a drawn mark counts as help', s.state().help.marks === 1);
+    ok('and goes into the record, when one is kept', kept.filter(e => e.kind === 'mark').length === 1 && kept.find(e => e.kind === 'mark')?.mark?.why === 'Export', JSON.stringify(kept));
 
     w.reply = { shown: false, why: 'minimised' };
     f.emit({ type: 'tool', id: 'w2', name: 'point', args: { at: { x: 10, y: 10 } } });
@@ -361,6 +367,7 @@ section('3. the session in window mode');
     f.emit({ type: 'tool', id: 'w4', name: 'clear', args: {} });
     await settle();
     ok('clear reaches the window', w.clears.at(-1) === null);
+    ok('a mark the window did not show stays out of the record', kept.filter(e => e.kind === 'mark').length === 1 && kept.some(e => e.kind === 'clear'), JSON.stringify(kept));
 
     f.emit({ type: 'said', text: 'Look at the ' });
     f.emit({ type: 'said', text: 'top right.' });
@@ -400,6 +407,7 @@ section('3. the session in window mode');
 
     s.press('stop', 'strip');
     ok('End on the strip ends it', s.state().state === 'ended' && s.state().why === 'strip');
+    ok('its summary says it was on a window, so its record stays on this computer', ended?.mode === 'window', JSON.stringify(ended));
 }
 {
     // A password field taking the focus stops what was taken before it as well: the picture waiting

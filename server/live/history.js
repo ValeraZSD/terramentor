@@ -22,9 +22,10 @@ export function recordLiveSession({ startedAt, endedAt, summary, recorded = fals
     const s = summary || {};
     const counts = s.counts || {};
     const { lastInsertRowid } = db.prepare(`
-        INSERT INTO live_sessions (started_at, ended_at, live_ms, help_level, model, priced_at, usd, replies, spoke, marks, looks, notes, reconnects, recorded, tokens, why)
-        VALUES (@startedAt, @endedAt, @liveMs, @helpLevel, @model, @pricedAt, @usd, @replies, @spoke, @marks, @looks, @notes, @reconnects, @recorded, @tokens, @why)
+        INSERT INTO live_sessions (started_at, ended_at, live_ms, help_level, model, priced_at, usd, replies, spoke, marks, looks, notes, reconnects, recorded, tokens, why, mode)
+        VALUES (@startedAt, @endedAt, @liveMs, @helpLevel, @model, @pricedAt, @usd, @replies, @spoke, @marks, @looks, @notes, @reconnects, @recorded, @tokens, @why, @mode)
     `).run({
+        mode: s.mode === 'window' ? 'window' : 'page',
         recorded: recorded ? 1 : 0,
         startedAt: new Date(startedAt).toISOString(),
         endedAt: new Date(endedAt).toISOString(),
@@ -53,9 +54,14 @@ export function recordLiveSession({ startedAt, endedAt, summary, recorded = fals
     return Number(lastInsertRowid);
 }
 
-/** Whether session `id` has a record kept. @param {number} id */
-export function hasRecord(id) {
-    return Boolean(/** @type {any} */ (db.prepare('SELECT recorded FROM live_sessions WHERE id = ?').get(id))?.recorded);
+/**
+ * Whether session `id` has a record kept, and whether it was on a window (whose past is for this
+ * computer only); null for no such session. @param {number} id
+ * @returns {{ recorded: boolean, onWindow: boolean } | null}
+ */
+export function recordOf(id) {
+    const row = /** @type {any} */ (db.prepare('SELECT recorded, mode FROM live_sessions WHERE id = ?').get(id));
+    return row ? { recorded: Boolean(row.recorded), onWindow: row.mode === 'window' } : null;
 }
 
 /** Deletes the record of session `id` and says so in its row; the row stays. @param {number} id */
@@ -68,7 +74,7 @@ export function forgetRecord(id) {
 export function listLiveSessions(limit = KEEP) {
     return db.prepare(`
         SELECT id, started_at AS startedAt, ended_at AS endedAt, live_ms AS liveMs, help_level AS helpLevel,
-               model, priced_at AS pricedAt, usd, replies, spoke, marks, looks, notes, reconnects, recorded, why
+               model, priced_at AS pricedAt, usd, replies, spoke, marks, looks, notes, reconnects, recorded, why, mode
         FROM live_sessions ORDER BY started_at DESC, id DESC LIMIT ?
     `).all(Math.max(1, Math.min(KEEP, Math.round(limit))));
 }

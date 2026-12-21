@@ -1505,13 +1505,16 @@ try {
       reconnects INTEGER NOT NULL DEFAULT 0,
       recorded INTEGER NOT NULL DEFAULT 0,
       tokens TEXT,
-      why TEXT
+      why TEXT,
+      mode TEXT NOT NULL DEFAULT 'page'
     );
     CREATE INDEX IF NOT EXISTS idx_live_sessions_started ON live_sessions(started_at DESC);
   `);
 } catch (e) {
   console.error('live_sessions table:', e.message);
 }
+// `window`: a session on a window the desktop helper watched, whose past is for this computer only.
+addColumnIfMissing('live_sessions', 'mode', "TEXT NOT NULL DEFAULT 'page'");
 
 // Global stable identity (UUID) beside the integer PK. Integer PKs stay the
 // internal join key, device-local; `uuid` is the portable identity for anything

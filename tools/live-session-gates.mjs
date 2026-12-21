@@ -1310,6 +1310,28 @@ try {
         for (let i = 0; i < 60; i++) recordLiveSession({ startedAt: at + i * 60_000, endedAt: at + i * 60_000 + 30_000, summary: { liveMs: 30_000, help: { turns: 1, marks: 0 } } });
         ok('the list holds every kept session, not only the newest fifty', (await call('GET', '/api/live/history')).json?.sessions?.length === listedBefore + 60);
     }
+    {
+        // A session on a window (the desktop helper) is for this computer only, its past too:
+        // another device is not told of it, and cannot open, read the pictures of or delete its record.
+        const { recordLiveSession } = await import('../server/live/history.js');
+        const at = new Date('2026-12-02T10:00:00Z').getTime();
+        const winId = recordLiveSession({ startedAt: at, endedAt: at + 60_000, summary: { liveMs: 60_000, mode: 'window', help: { turns: 1, marks: 0 } }, recorded: true });
+        // Another device that may use the server (one opened to the network on purpose) is not this computer.
+        const openBefore = process.env.AUTH_ALLOW_OPEN_REMOTE;
+        process.env.AUTH_ALLOW_OPEN_REMOTE = '1';
+        const away = { 'x-forwarded-for': '203.0.113.9' };
+        const here = (await call('GET', '/api/live/history')).json?.sessions || [];
+        ok('a window session is listed on this computer, with its record', here.some(s => s.id === winId && s.recorded === true), JSON.stringify(here.slice(0, 2)));
+        const there = await (await fetch(`${base}/api/live/history`, { headers: away })).json();
+        ok('another device may read the list', Array.isArray(there.sessions), JSON.stringify(there).slice(0, 200));
+        ok('another device is not told of a window session at all', Array.isArray(there.sessions) && !there.sessions.some(s => s.id === winId) && there.sessions.length === here.length - 1, there.sessions?.length);
+        for (const [m, p] of [['GET', 'record'], ['GET', 'pictures/1'], ['DELETE', 'record']]) {
+            const res = await fetch(`${base}/api/live/history/${winId}/${p}`, { method: m, headers: away });
+            ok(`another device cannot ${m} ${p} of a window session`, res.status === 404, res.status);
+        }
+        ok('and its record is still kept', (await call('GET', '/api/live/history')).json?.sessions?.find(s => s.id === winId)?.recorded === true);
+        if (openBefore === undefined) delete process.env.AUTH_ALLOW_OPEN_REMOTE; else process.env.AUTH_ALLOW_OPEN_REMOTE = openBefore;
+    }
     FakeSocket.all = [];
     pending = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     (await socketOpened()).say({ setupComplete: {} });

@@ -1257,12 +1257,25 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   the model and can echo text that was on the shared window, so a window built to steer the
   teacher can leave notes that keep steering it until the session ends. The notes are shown to
   you as they are written; the teacher stops being given them when the session ends.
-- **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
-  said and the notes live in memory. The server drops them when the session ends; the page keeps
-  what was said and the notes in its memory until you start another session or leave the page,
-  and shows the notes on the session's summary. When the activity log is on, it records one line per session: how long it ran, its
-  live minutes, marks and turns, and why it ended (such as `learner` or `labs-off`), never the
-  audio, the pictures, the words or the notes.
+- **What is kept.** By default nothing of the session is written to disk: the audio, the
+  pictures, what was said and the notes live in memory. The server drops them when the session
+  ends; the page keeps what was said and the notes in its memory until you start another session
+  or leave the page, and shows the notes on the session's summary. Each session that went live
+  leaves one row of numbers in the library (`live_sessions`: when, how long, the help level, the
+  cost at Google's list prices, the counts of replies, marks and the like, and why it ended),
+  listed under Labs. When the activity log is on, it records one line per session: how long it
+  ran, its live minutes, marks and turns, the cost, and why it ended (such as `learner` or
+  `labs-off`), never the audio, the pictures, the words or the notes.
+- **The record, when you ask for one.** With "Keep a record of each session" on (Settings → AI &
+  Models → Labs, off by default), and only for a session started from a page that said so, the
+  server writes a record when the session ends, under the library's data folder
+  (`live-records/<session>/`): what you and the teacher said, as text, the teacher's marks and
+  notes, pauses and level changes, and the picture of the window the teacher had as each of its
+  replies began. Never the audio. Turning the switch off during a session keeps no record of it.
+  You open or delete a record from the session list under Labs; the oldest sessions past 400 go
+  with their records. The record of a session on a window (the desktop helper, below) is for this
+  computer only: another device is not told such a session happened, and cannot open, read the
+  pictures of or delete its record.
 - **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
   app is the live time it was connected.
 
@@ -1331,7 +1344,8 @@ desktop app, or on an older Windows, the page shares a window through the browse
 - **The pause key.** While a window is watched it holds Ctrl+Alt+Shift+P, which only pauses the
   session, from any program. When another program already holds that key, the strip shows none.
 - **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a
-  window title or the words on a window. Nothing of the window is written to disk.
+  window title or the words on a window. Nothing of the window is written to disk, unless you
+  turned on the session record above.
 
 ## The MCP server (an agent in another app)
 
