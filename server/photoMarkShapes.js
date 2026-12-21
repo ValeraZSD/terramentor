@@ -138,7 +138,10 @@ function crosses(a, b) {
  * side of the part away from the photo's middle, where the background usually
  * is, as long as the photo's shorter side's ARROW_LENGTH fits; near an edge it
  * turns along a diagonal, then inwards. `aspect` is width over height, so the
- * arrow is as long across as down.
+ * arrow is as long across as down. A direction whose tail, rounded to the
+ * stored thousandths, lands on the tip is passed over (on a photo hundreds of
+ * times wider than tall, the way across is shorter than a thousandth of its
+ * width); null when every direction does.
  */
 export function arrowTail(tip, aspect = 1) {
     const a = finite(aspect) && aspect > 0 ? aspect : 1;
@@ -165,13 +168,16 @@ export function arrowTail(tip, aspect = 1) {
         }
         return Math.max(0, t);
     };
-    let best = dirs[0], bestRoom = -1;
+    const tipAt = [round(tip[0]), round(tip[1])];
+    let best = null, bestRoom = -1;
     for (const u of dirs) {
         const r = room(u);
-        if (r >= ARROW_LENGTH - 1e-9) { best = u; bestRoom = r; break; }
-        if (r > bestRoom) { best = u; bestRoom = r; }
+        const tail = [round(clamp01((tx + u[0] * r) / sx)), round(clamp01((ty + u[1] * r) / sy))];
+        if (tail[0] === tipAt[0] && tail[1] === tipAt[1]) continue;
+        if (r >= ARROW_LENGTH - 1e-9) return tail;
+        if (r > bestRoom) { best = tail; bestRoom = r; }
     }
-    return [round(clamp01((tx + best[0] * bestRoom) / sx)), round(clamp01((ty + best[1] * bestRoom) / sy))];
+    return best;
 }
 
 /**
@@ -210,7 +216,9 @@ export function cleanMarks(reply, { width = null, height = null, subject = null 
         const f = nums.map(n => round(clamp01(n / scale)));
         let at;
         if (m.kind === 'arrow') {
-            at = [...arrowTail(f, aspect), f[0], f[1]];
+            const tail = arrowTail(f, aspect);
+            if (!tail) continue;
+            at = [...tail, f[0], f[1]];
         } else {
             if (!boundsOk(f)) continue;
             at = f;
