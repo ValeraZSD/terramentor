@@ -754,6 +754,29 @@ const E = desktop('E');
         [(await post('/api/sync/push', { ...fenced, lines: [] }, keyOf(A))).body.refused, (await post('/api/sync/pull', { ...fenced, after: 0 }, keyOf(A))).body.refused],
         ['master_changed', 'master_changed']);
     check('…while one naming the master as it is now goes on', (await post('/api/sync/pull', { ...fenced, master: masterAfter, after: 0 }, keyOf(A))).body.refused, undefined);
+    // A replace that names no library is refused: it cannot show it chose the one there now.
+    const blind = await post('/api/sync/replace', { device: deviceId(A.db) }, keyOf(A));
+    check('a replace naming no account library is refused, nothing emptied',
+        [blind.status, blind.body?.refused, masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get() === masterAfter, masterBackups()],
+        [409, 'master_changed', true, 1]);
+    // A summary that names no library: this computer does not ask to replace it.
+    const G = desktop('G');
+    course(G.db, 'Botany', 1, 1);
+    G.net.hook = async (url, o) => {
+        if (!url.endsWith('/api/sync/summary')) return null;
+        const r = await fetch(url, o);
+        const { master: _drop, ...rest } = await r.json();
+        return new Response(JSON.stringify(rest), { status: r.status, headers: { 'content-type': 'application/json' } });
+    };
+    await browserConnect(G);
+    const sentBefore = G.net.requests.length;
+    G.driver.choose('computer');
+    await G.idle();
+    G.net.hook = null;
+    check('a summary naming no account library: no replace is sent, the question stays',
+        [G.net.requests.slice(sentBefore).includes('POST /api/sync/replace'), G.status().phase, masterBackups()], [false, 'choose', 1]);
+    await G.driver.disconnect();
+    await G.idle();
     const saved = readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-'));
     check('"Keep this computer\'s": the account\'s library is saved on the master first', saved.length, 1);
     check('…the master starts again under a new id', masterBefore !== masterAfter, true);

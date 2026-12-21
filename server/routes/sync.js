@@ -233,8 +233,10 @@ app.get('/api/sync/summary', syncAccess, (req, res) => {
 // old id would let other computers go on trading with it unasked.
 app.post('/api/sync/replace', syncAccess, json, (req, res) => {
     if (!sameDevice(req, res, req.body?.device) || !asMaster(res)) return;
+    // The library the person chose to replace, by its id from the summary
+    // they saw: another one there now, or none named, replaces nothing.
     const expect = req.body?.master;
-    if (expect != null && expect !== deviceId(db)) return res.status(409).json({ refused: 'master_changed' });
+    if (typeof expect !== 'string' || expect !== deviceId(db)) return res.status(409).json({ refused: 'master_changed' });
     const file = backupLibrary(db, join(dirname(DB_PATH), backupName()));
     db.transaction(() => {
         emptyLibrary(db);

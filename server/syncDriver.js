@@ -301,6 +301,9 @@ export function createSyncDriver(deps) {
 
     async function keepComputer(master, { replace }) {
         if (replace) {
+            // A summary that named no library cannot show which one the
+            // person chose to replace: nothing is sent, they are asked again.
+            if (typeof s.choiceMaster !== 'string') return survey(master, { replaced: false });
             backupHere();
             try {
                 await master.replace(deviceId(db), s.choiceMaster);
