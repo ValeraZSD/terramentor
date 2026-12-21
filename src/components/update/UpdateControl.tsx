@@ -22,7 +22,14 @@ import { canHover } from '../../utils/platform';
  * While a download runs it re-reads the stored status once a second. That is a
  * local GET of a few hundred bytes, never the network.
  */
-export default function UpdateControl() {
+export default function UpdateControl({ noButton = false }: {
+    /** A phone: the update is a mark on the Settings place and its button is
+     *  in Settings → Library & about. Everything but the button stays: the
+     *  once-a-second read while a download runs (the progress and "Restart to
+     *  update" there come from it), the spoken note, and the note that an
+     *  update just went in. */
+    noButton?: boolean;
+} = {}) {
     const { t } = useTranslation();
     const status = useStore(s => s.updateStatus);
     const refresh = useStore(s => s.refreshUpdates);
@@ -71,7 +78,7 @@ export default function UpdateControl() {
     // A device in without the password may press nothing about updates
     // (server/app.js), so the header offers it nothing; Settings → About says why.
     if (status?.controls === false) return announce;
-    if (view.kind === 'none' || failedHere) {
+    if (view.kind === 'none' || failedHere || noButton) {
         return <>{announce}{updated && <UpdatedNote />}<UpdateDialog isOpen={open} onClose={() => setOpen(false)} /></>;
     }
 
