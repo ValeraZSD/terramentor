@@ -173,19 +173,19 @@ function markList(text) {
 }
 
 /** The marks a model places on one photo, cleaned; `{ marks, by }`. Throws when the call fails. */
-async function placeMarks(buf, mime, row, lang, signal) {
+async function placeMarks(buf, mime, row, lang, signal, wanted) {
     const answered = {};
     const prompt = AI_PROMPTS.photo_marks(row.subject, row.shows, lang);
-    const text = await transcribeImageToText(buf, { prompt, mime, timeout: 90_000, signal, answered, seenOnly: 'listed', callId: 'photos.mark' });
+    const text = await transcribeImageToText(buf, { prompt, mime, timeout: 90_000, signal, wanted, answered, seenOnly: 'listed', callId: 'photos.mark' });
     return { marks: cleanMarks({ marks: markList(text) }, { width: row.width, height: row.height, subject: row.subject }), by: aiProvenance({ job: 'vision', answered }) };
 }
 
 /** Which of `marks` the second look passes, as booleans in their order; `{ ok, by }`. Throws when the call fails. */
-async function checkMarks(marked, row, marks, signal) {
+async function checkMarks(marked, row, marks, signal, wanted) {
     const answered = {};
     const listed = marks.map((m, i) => ({ colour: MARK_COLOURS[i % MARK_COLOURS.length][1], shape: SHAPE_WORD[m.kind], label: m.label }));
     const prompt = AI_PROMPTS.photo_mark_check(row.subject, listed);
-    const text = await transcribeImageToText(marked, { prompt, mime: 'image/jpeg', timeout: 90_000, signal, answered, seenOnly: 'listed', callId: 'photos.mark_check' });
+    const text = await transcribeImageToText(marked, { prompt, mime: 'image/jpeg', timeout: 90_000, signal, wanted, answered, seenOnly: 'listed', callId: 'photos.mark_check' });
     const verdicts = new Map();
     for (const v of markList(text)) {
         const raw = v?.mark;
@@ -207,9 +207,10 @@ async function checkMarks(marked, row, marks, signal) {
  * bytes no decoder can draw, is marked with none at once, with no call: no
  * later run could do better.
  * `lang` is the course's language object (server/language.js). `live`, when
- * given, is asked right before each look is sent: once it answers no (the
- * photo's topic went to Recently deleted meanwhile), no look is sent and the
- * result is null.
+ * given, is asked before each look and again right before each request of it
+ * leaves, after any probe and for each model a failure moves on to: once it
+ * answers no (the photo's topic went to Recently deleted meanwhile), nothing
+ * more is sent and the result is null.
  */
 export async function markPhoto(row, { lang = null, signal, live = null } = {}) {
     let file;
@@ -222,11 +223,11 @@ export async function markPhoto(row, { lang = null, signal, live = null } = {}) 
         if (!img) return none;
         const { buf, mime } = await shownCopy(file, type.mime, img);
         if (live && !live()) return null;
-        const placed = await placeMarks(buf, mime, row, lang, signal);
+        const placed = await placeMarks(buf, mime, row, lang, signal, live);
         if (!placed.marks.length) return { marks: [], refused: 0, by: { placed: parse(placed.by), checked: null } };
         const marked = await drawMarked(buf, placed.marks);
         if (live && !live()) return null;
-        const check = await checkMarks(marked, row, placed.marks, signal);
+        const check = await checkMarks(marked, row, placed.marks, signal, live);
         const kept = placed.marks.filter((_, i) => check.ok[i]);
         return { marks: kept, refused: placed.marks.length - kept.length, by: { placed: parse(placed.by), checked: parse(check.by) } };
     } catch (err) {
