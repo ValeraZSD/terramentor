@@ -39,9 +39,17 @@ export const ADDRESS = {
     th: "Write polite, neutral Thai with no gendered particle: never ครับ, ค่ะ or คะ. Leave 'you' out as Thai software does; where a pronoun is needed use คุณ. Buttons are short (บันทึก, ยกเลิก, ลบ, ถัดไป). Thai puts no space between words: a space only between phrases or sentences, and where Thai software puts one around a {{placeholder}} or a Latin word.",
 };
 
+/** German's formal Sie/Ihre/Ihnen anywhere but at the start of a sentence, a
+ *  quotation or a sentence after a colon, where the same capitalised word is
+ *  "they" or "their". */
+export const DE_FORMAL_INSIDE_SENTENCE = /(?<!(?:^|[.!?:;]|["„“«(])\s*)(?<!\p{L})(Sie|Ihre[nmrs]?|Ihnen)(?!\p{L})/u;
+
 /** The form of address ADDRESS rules out, so --register can find the drift. */
 export const WRONG_REGISTER = {
-    de: /\b(Sie|Ihre[nmrs]?|Ihnen)\b/,
+    // German capitalises "sie" ("they") and "ihre" ("their") at a sentence
+    // start, where they read exactly like the formal Sie and Ihre; only one
+    // inside a sentence is the formal address.
+    de: DE_FORMAL_INSIDE_SENTENCE,
     nl: /\b(u|uw)\b/,
     fr: /\b(tu|ton|tes|toi)\b/i,
     es: /\b(usted|ustedes)\b/i,

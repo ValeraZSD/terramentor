@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { collectAppKeys, englishEntries, pluralCategories } from './lib/i18nKeys.mjs';
+import { WRONG_REGISTER } from './lib/localeRules.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
@@ -255,6 +256,16 @@ function readdirAll(dir, out = []) {
     ok('Thai reads the year 2026, not the Buddhist 2569', !appCodes.includes('th') || year('th').includes('2026'), year('th'));
     check('Persian counts in Western digits', new Intl.NumberFormat(intlTag('fa')).format(1234), '1,234');
     check('a language Intl already formats that way keeps its plain tag', intlTag('de'), 'de');
+}
+
+// German capitalises "sie" ("they") at a sentence start, so only a Sie inside
+// a sentence is the formal address --register re-translates.
+{
+    const de = WRONG_REGISTER.de;
+    ok('a German Sie or Ihnen inside a sentence is the formal address',
+        de.test('Speichern Sie die Datei.') && de.test('Wenn Ihnen ein Satz falsch vorkommt'));
+    ok('a German Sie or Ihre that starts a sentence is "they" or "their"',
+        !de.test('Sie zählen erst morgen.') && !de.test('Drei Fragen sind offen. Sie zählen als null.') && !de.test('Ihre Ergebnisse kommen dazu.'));
 }
 
 // i18n-translate.mjs on a scratch copy of the tree: an import with --dry
