@@ -367,9 +367,7 @@ export const SCENE3D_KIT_JS = String.raw`
         var tint = o.color != null ? colourOf(o.color, 3) : body ? '#' + body.material.color.getHexString() : P.fg;
         // The one colour the part is drawn in, if it has one: what a key
         // under the stage (useKey) matches the name to.
-        var hues = {};
-        if (target && target.isObject3D) target.traverse(function (x) { if (x.material && x.material.color) hues['#' + x.material.color.getHexString()] = 1; });
-        var hue = Object.keys(hues).length === 1 ? Object.keys(hues)[0] : null;
+        var hue = hueOf(target);
         // Where on its part a label points: the part's own anchor (a rod's
         // middle, a path's midpoint), else a group's middle, else its origin.
         if (!o.at && target && target.isObject3D && !target.userData.anchor && target.isGroup) {
@@ -389,7 +387,8 @@ export const SCENE3D_KIT_JS = String.raw`
         labels.push(l);
         var handle = {
             text: function (s) { s = String(s); if (s !== l.text) { l.text = s; setWords(l); wordChanges++; } return handle; },
-            show: function (on) { l.shown = on !== false; return handle; },
+            // A name that comes or goes is a change the reader sees (the motion check counts it).
+            show: function (on) { var s = on !== false; if (s !== l.shown) { l.shown = s; wordChanges++; } return handle; },
         };
         return handle;
     };
@@ -409,8 +408,19 @@ export const SCENE3D_KIT_JS = String.raw`
         var x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
         return Math.hypot((x >> 16) - (y >> 16), ((x >> 8) & 255) - ((y >> 8) & 255), (x & 255) - (y & 255)) > 60;
     }
+    // The one colour a part is drawn in, if it has one: what a key under the
+    // stage matches its name to.
+    function hueOf(target) {
+        var hues = {};
+        if (target && target.isObject3D) target.traverse(function (x) { if (x.material && x.material.color) hues['#' + x.material.color.getHexString()] = 1; });
+        var keys = Object.keys(hues);
+        return keys.length === 1 ? keys[0] : null;
+    }
     function useKey() {
-        var on = !!keyEl && narrow && !CFG.thumb && labels.length >= 3
+        var can = !!keyEl && narrow && !CFG.thumb && labels.length >= 3;
+        // Read now: onFrame may have repainted a part since it was named.
+        if (can) labels.forEach(function (l) { l.hue = hueOf(l.target); });
+        var on = can
             // A name that breaks into two lines (wordsFor), not merely a long one:
             // a long single word stays on its part.
             && labels.some(function (l) { return wordsFor(l.text) !== l.text; }) && labels.every(function (l, i) {

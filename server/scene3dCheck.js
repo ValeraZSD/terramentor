@@ -77,13 +77,32 @@ function withoutComments(text) {
     return out;
 }
 
-/** The text with what is inside its strings blanked, quotes kept: a caption's "box (the lid)" is words, not a shape. */
+/**
+ * The text with the words inside its strings blanked, quotes kept: a
+ * caption's "box (the lid)" is words, not a shape. A template's `${…}` is
+ * code that runs, so it is kept (its own strings blanked in turn).
+ */
 function withoutStrings(text) {
     let out = '';
     for (let i = 0; i < text.length; i++) {
-        if (!QUOTE.has(text[i])) { out += text[i]; continue; }
+        // A comment inside a `${…}` (withoutComments keeps template text whole): its apostrophe opens no string.
+        const comment = commentEnd(text, i);
+        if (comment >= 0) { out += ' '; i = comment; continue; }
+        const q = text[i];
+        if (!QUOTE.has(q)) { out += q; continue; }
         const j = stringEnd(text, i);
-        out += text[i] + ' '.repeat(Math.max(0, Math.min(j, text.length) - i - 1)) + (j < text.length ? text[j] : '');
+        out += q;
+        for (let k = i + 1; k < j; k++) {
+            if (text[k] === '\\') { out += k + 1 < j ? '  ' : ' '; k++; continue; }
+            if (q === '`' && text[k] === '$' && text[k + 1] === '{') {
+                const e = exprEnd(text, k + 2);
+                out += '${' + withoutStrings(text.slice(k + 2, e)) + (e < text.length ? '}' : '');
+                k = e;
+                continue;
+            }
+            out += ' ';
+        }
+        if (j < text.length) out += text[j];
         i = j;
     }
     return out;
@@ -273,18 +292,20 @@ export function keepsParts(before, after) {
 export function sceneProblems(code) {
     // Commented-out code is not part of the scene.
     const text = withoutComments(String(code || ''));
+    // A string's words are not code: a caption quoting "onFrame(x += 1)" adds nothing per frame.
+    const bare = withoutStrings(text);
     const out = [];
-    if (!callOf('label').test(text)) out.push('Nothing in the scene is named. Give every part the brief names a label(part, \'its name\').');
-    if (!callOf('title').test(text)) out.push('The scene has no title(). Name what it shows in a few words.');
+    if (!callOf('label').test(bare)) out.push('Nothing in the scene is named. Give every part the brief names a label(part, \'its name\').');
+    if (!callOf('title').test(bare)) out.push('The scene has no title(). Name what it shows in a few words.');
     const views = viewCount(text);
     if (views !== null && views < 2) out.push(`The scene offers ${views === 0 ? 'no views() at all' : 'one viewpoint'}. Give views() two to four named viewpoints that each show something the others do not (from above, from the side, along an axis).`);
     // Only inside onFrame: building a part with `.position.x += 0.5` once is fine.
     // Every onFrame callback runs each frame, so each one is read.
-    const perFrame = everyCallArgs(text, 'onFrame');
+    const perFrame = everyCallArgs(bare, 'onFrame');
     if (/\.(position|rotation|scale)\.[xyz]\s*[+-]=|\.(position|rotation)\.[xyz]\s*\+\+/.test(perFrame)) {
         out.push('Inside onFrame a position or angle is added to each frame (+= or -=). Set it from t alone (x = 2 * Math.cos(t)), so the scene is in the same place at the same moment however it is sampled.');
     }
-    if (/\bnew\s+(THREE\.)?(WebGLRenderer|PerspectiveCamera|OrthographicCamera|OrbitControls)\b|\brequestAnimationFrame\s*\(/.test(text)) {
+    if (/\bnew\s+(THREE\.)?(WebGLRenderer|PerspectiveCamera|OrthographicCamera|OrbitControls)\b|\brequestAnimationFrame\s*\(/.test(bare)) {
         out.push('The scene makes its own renderer, camera, controls or animation loop. The stage already has them: remove these, and move per-frame work into onFrame().');
     }
     return out;

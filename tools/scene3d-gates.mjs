@@ -374,6 +374,8 @@ try {
     const fine = [
         ['views handed a variable', WATER.replace(/views\(.*\);/, `const V = {'Front': [0, 0, 1], 'Above': [0, 1, 0.01]};\nviews(V);`)],
         ['a part placed once with +=', WATER.replace("label(O, 'Oxygen');", "H1.position.x += 0.1;\nlabel(O, 'Oxygen');")],
+        // A caption's words are not code, even when they read like a call.
+        ['a caption that quotes onFrame with +=', ORBIT + "\ncaption('Avoid onFrame(ball.rotation.y += 0.1)');"],
     ];
     for (const [name, text] of fine) check(`${name} is not sent back (${JSON.stringify(server.sceneProblems(text))})`, server.sceneProblems(text).length === 0);
     const faults = [
@@ -430,6 +432,9 @@ try {
     // A call written inside a string builds nothing: a caption cannot stand in for a dropped shape.
     const worded = server.sceneCensus(WATER.replace(/const H2 = [^;]*;/, "const H2 = null; caption('box (the lid) and sphere (the ball)');"));
     check(`shapes named in a caption are not counted (${worded.shapes} of ${census.shapes})`, worded.shapes === census.shapes - 1 && !server.keepsParts(census, worded));
+    // ...but a template's ${…} is code, and what it calls is built.
+    const templated = server.sceneCensus(WATER.replace(/const H2 = ([^;]*);/, 'const H2 = null; caption(`${(label($1, \'Second\'), \'Two\')}`);'));
+    check(`a shape and label inside a template's \${…} are counted (${templated.shapes} shapes, ${templated.labels} labels)`, templated.shapes === census.shapes && templated.labels === census.labels + 1);
     // A brief with blank lines is told from code at once (the line prefix stays
     // on its line). No clock: the suite's time limit is the bound. A prefix of
     // `^\s*` runs on over every blank line after each line start, so it takes
@@ -976,6 +981,19 @@ async function inBrowser(browserPath, threeCode) {
             const k = await keyFacts(await frame());
             check(`two parts in one colour keep every name on the model (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
         } else check(`two parts in one colour on a 300px card draw (${r})`, false);
+        // ...and so do parts that onFrame paints one colour after they were named:
+        // the key is read from the colours drawn now, not the colours they were named in.
+        await open();
+        r = await draw(`title('Three coloured parts');
+const a = cylinder({r: 0.3, h: 5, at: [-0.7, 0, 0], color: 'green'}); label(a, 'adenine');
+const th = cylinder({r: 0.3, h: 5, at: [0, 0, 0], color: 'red'}); label(th, 'thymine');
+label(cylinder({r: 0.3, h: 5, at: [0.7, 0, 0], color: 'grey'}), 'sugar-phosphate backbone');
+views({'Side': [0, 0, 1]});
+loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.y = Math.sin(t * Math.PI / 2); });`, { width: 300, dark: true, still: true });
+        if (r === 'ok') {
+            const k = await keyFacts(await frame());
+            check(`a part repainted by onFrame into another's colour brings the names back onto the model (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
+        } else check(`a part repainted by onFrame on a 300px card draws (${r})`, false);
         await open();
         r = await draw(ATOMS, { width: 300, dark: true, still: true });
         if (r === 'ok') {
@@ -1110,6 +1128,9 @@ async function inBrowser(browserPath, threeCode) {
         // Colour is read channel by channel: red and blue have the same sum.
         const hue = await draw(`title('Cooling'); const s = sphere({r: 1}); label(s, 'Ball'); loop(6); onFrame((t) => { const k = progress(t, 0, 5); s.material.color.setRGB(1 - k, 0, k); });`, { width: 720, dark: false });
         check(`a part whose colour alone moves from red to blue is moving (${String(hue).slice(0, 110)})`, hue === 'ok');
+        // A name shown halfway through the loop is a change the reader sees.
+        const reveal = await draw(`title('Reveal'); const s = sphere({r: 1}); const h = label(s, 'Ball'); views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]}); loop(4); onFrame((t) => { h.show(t >= 2); });`, { width: 720, dark: false });
+        check(`a scene whose only change is a name shown halfway is moving (${String(reveal).slice(0, 110)})`, reveal === 'ok');
         const swap = await draw(`title('Swap'); const a = sphere({r: 1}); const b = sphere({r: 0.5, at: [2, 0, 0]}); label(a, 'A'); label(b, 'B'); views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]}); loop(5); let red = false; onFrame((t) => { a.position.y = Math.sin(t); red = !red; b.material.color.setRGB(red ? 1 : 0, 0, red ? 0 : 1); });`, { width: 720, dark: false });
         check(`a part flipped red and blue each frame flickers (${String(swap).slice(0, 110)})`, typeof swap === 'string' && /somewhere else each time/.test(swap));
         // A part swinging once a second is framed where it swings, not only
