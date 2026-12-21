@@ -17,6 +17,7 @@ import {
 import { getUiLanguage } from './language.js';
 import { passageTitle } from './libraryReads.js';
 import { findInChatsTool } from './chatSearch.js';
+import { settingsTools } from './settingsTools.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, readSettable, settingsBefore } from './assistantSettings.js';
 import {
@@ -398,6 +399,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             // The learner's other conversations, read only when the model asks.
             extraTools: [
                 findInChatsTool({ conversationId, zone }),
+                // Where a setting is and what it holds: read-only, never a credential.
+                ...settingsTools(),
                 ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
             ],
         }));

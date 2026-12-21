@@ -22,6 +22,7 @@
 
 import { k } from '../i18n';
 import { asId } from './assistantWrites';
+import { settingEntry, settingHref } from '../../server/settingsIndex.js';
 
 export type TutorAction = 'mastery_check' | 'next_topic';
 
@@ -150,11 +151,17 @@ export function splitTutorActions(
  * deliberately exactly that: a destination that is not a route would need its
  * own mechanism to open, which is a different thing from navigation and should
  * look different when it arrives.
+ *
+ * One step further, and only one: `[[go:settings:ID]]` opens Settings at one
+ * row, ID an entry of the settings registry (server/settingsIndex.js, the
+ * table the assistant's `find_setting` reads). The button is that row's own
+ * name; an ID the registry does not know draws nothing, like any other key.
  */
 export type DestinationKey = 'today' | 'projects' | 'atlas' | 'settings';
 
 export interface Destination {
-    key: DestinationKey;
+    /** A screen's key, or `settings:<id>` for one setting. */
+    key: string;
     /** The route, exactly as App.tsx declares it. */
     path: string;
     /** English is the key; the drawer translates it at render. */
@@ -169,7 +176,15 @@ const DESTINATIONS: Record<DestinationKey, Destination> = {
 };
 
 /** `[[go:atlas]]` — tolerant of case and inner spacing, like the others. */
-const GO_MARKER_RE = /\[\[\s*go\s*:\s*([a-z_]+)\s*\]\]/gi;
+const GO_MARKER_RE = /\[\[\s*go\s*:\s*([a-z_]+)(?:\s*:\s*([a-z0-9-]+))?\s*\]\]/gi;
+
+/** Where `[[go:KEY]]` or `[[go:settings:ID]]` leads, or null for nowhere. */
+function destinationOf(key: string, id: string | undefined): Destination | null {
+    const screen = key.toLowerCase();
+    if (!id) return Object.prototype.hasOwnProperty.call(DESTINATIONS, screen) ? DESTINATIONS[screen as DestinationKey] : null;
+    const entry = screen === 'settings' ? settingEntry(id.toLowerCase()) : null;
+    return entry ? { key: `settings:${entry.id}`, path: settingHref(entry), label: entry.label } : null;
+}
 
 /**
  * Split `[[go:…]]` markers out of an assistant message.
@@ -184,8 +199,8 @@ export function splitDestinations(
     if (!content.includes('[[')) return { body: content, destinations: [] };
 
     const destinations: Destination[] = [];
-    let body = content.replace(GO_MARKER_RE, (_m, key: string) => {
-        const found = DESTINATIONS[key.toLowerCase() as DestinationKey];
+    let body = content.replace(GO_MARKER_RE, (_m, key: string, id: string | undefined) => {
+        const found = destinationOf(key, id);
         if (found && destinations.length < 2 && !destinations.some(d => d.key === found.key)) {
             destinations.push(found);
         }

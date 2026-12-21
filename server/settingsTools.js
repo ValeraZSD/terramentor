@@ -1,0 +1,224 @@
+// The assistant's two settings lookups: `find_setting` (where a setting is, and
+// what it is set to) and `read_settings` (what named settings or a whole page are
+// set to). Both READ; changing a setting stays the learner's press (the
+// `[[set:…]]` markers, src/utils/assistantSettings.ts, for the few cosmetic ones).
+//
+// WHAT MAY BE READ IS AN ALLOWLIST, never a denylist: the `keys` of the
+// non-secret entries of server/settingsIndex.js, plus one fixed reader for the
+// AI connections that names each connection's kind and model and nothing else.
+// A row no entry names cannot be read here, so a credential added to the
+// `settings` table tomorrow is unreadable without anyone remembering to hide it.
+// `isSecretSettingKey` (server/auth.js) is checked again at the read as a
+// second lock, and the gate (tools/settings-search-gates.mjs) seeds fake
+// passwords, keys and tokens, calls both tools on everything, and fails on any
+// of their text in the answer.
+
+import db from './database.js';
+import { isSecretSettingKey } from './auth.js';
+import { readSettable } from './assistantSettings.js';
+import { getFeedSettings } from './feed.js';
+import { getGateConfig, getSetting } from './settingsStore.js';
+import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
+import { baseLanguage, searchSettings } from './settingsSearch.js';
+
+/** @typedef {import('./settingsIndex.js').SettingsIndexEntry} SettingsIndexEntry */
+
+/** How long a free-text value (the learner profile) is quoted, at most. */
+const TEXT_QUOTE = 400;
+/** How many settings one `read_settings` call names, at most. */
+const READ_MAX = 40;
+
+const FEED_NAME = {
+    feed_focus_total: 'focusTotal', feed_focus_per_project: 'focusPerProject', feed_due_per_day: 'dueReviewsPerDay',
+    feed_new_per_project: 'newCardsPerProjectPerDay', feed_recall_per_batch: 'recallPerBatch', feed_max_parts: 'maxParts',
+    feed_practice: 'practice', feed_widgets: 'widgets', feed_prepare_check: 'prepareCheck',
+    feed_prepare_cards: 'prepareCards', feed_draw_ahead: 'drawAhead',
+};
+const GATE_NAME = {
+    mastery_gate_mode: 'mode', mastery_threshold: 'threshold', mastery_check_pass: 'checkPass',
+    mastery_check_size: 'checkSize', decay_days: 'decayDays',
+};
+/** Rows holding an address: read only as set or not (a home server's name is the learner's own). */
+const ADDRESS_KEYS = new Set(['searxng_url']);
+/** Rows naming a model: free text a key can be pasted into by mistake. */
+const isModelKey = (key) => /(^|_)model$/.test(key);
+/** The connection kinds (server/aiConnections.js CONNECTION_KINDS) by the name the page shows. */
+export const KIND_NAMES = {
+    openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI API', gemini: 'Google', chatgpt: 'ChatGPT',
+    deepseek: 'DeepSeek', zai: 'Z.ai', qwen: 'Alibaba', kimi: 'Moonshot AI', ollama: 'Ollama', custom: 'Another server',
+};
+
+/** Every row the lookups may read: the keys of the entries that are not secret. */
+export const READABLE_KEYS = Object.freeze([...new Set(SETTINGS_INDEX.filter(e => !e.secret).flatMap(e => e.keys ?? []))]);
+
+/**
+ * A value as one line the model cannot mistake for the lookup's own lines: no
+ * line breaks (a profile could otherwise draw a fake "- id:" entry) and no
+ * `[[`, which would read as a marker.
+ */
+const flat = (text) => text.replace(/\s+/g, ' ').replace(/\[\[/g, '[ [').replace(/\]\]/g, '] ]').trim();
+const show = (v) => (typeof v === 'boolean' ? (v ? 'on' : 'off') : flat(String(v)));
+
+/**
+ * A model's name as the model may read it: short, one word of the characters
+ * model ids use, and not shaped like a key (a known key prefix, a long run
+ * with no separator, a UUID, or capital groups like ABCD-EFGH-IJKL-MNOP). A key
+ * pasted into the Model box by mistake is withheld. A heuristic: what passes
+ * it is still only ever a name the learner typed into a model field.
+ */
+export function modelName(raw) {
+    const name = String(raw ?? '').trim();
+    if (!name) return '';
+    const keyLike = /^(sk|pk|rk)[-_]|^AIza|^gh[pousr]_|^xox[a-z]-|[A-Za-z0-9_]{32,}/.test(name)
+        || /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(name)
+        || /^[A-Z0-9]{4,}(-[A-Z0-9]{4,}){3,}$/.test(name);
+    return name.length <= 80 && /^[\w.:/@+-]+$/.test(name) && !keyLike ? name : '(a custom name, not read out)';
+}
+
+/**
+ * One row's value as the app reads it, defaults filled in where the app's own
+ * reader knows them. Refuses (returns null) any row outside the allowlist.
+ * @param {string} key
+ * @param {{ settable: Record<string, unknown>, feed: Record<string, unknown>, gate: Record<string, unknown> }} now
+ */
+function valueOf(key, now) {
+    if (!READABLE_KEYS.includes(key) || isSecretSettingKey(key)) return null;
+    if (Object.hasOwn(now.settable, key)) return show(now.settable[key]);
+    if (Object.hasOwn(FEED_NAME, key)) return show(now.feed[FEED_NAME[key]]);
+    if (Object.hasOwn(GATE_NAME, key)) return show(now.gate[GATE_NAME[key]]);
+    const raw = getSetting(key, null);
+    if (raw == null || raw === '') return 'not set (the app\'s default)';
+    if (ADDRESS_KEYS.has(key)) return 'an address is set (not read out)';
+    if (isModelKey(key)) return modelName(raw);
+    const text = flat(String(raw));
+    return text.length > TEXT_QUOTE ? `${text.slice(0, TEXT_QUOTE)}… (${text.length} characters in all)` : text;
+}
+
+/** The AI connections, by kind and model only: no key, no token, no address, no account. */
+function connectionsText() {
+    let rows = [];
+    try { rows = db.prepare('SELECT kind, model FROM ai_connections ORDER BY id').all(); } catch { rows = []; }
+    const model = modelName(getSetting('ai_provider', '') === 'openai' ? getSetting('ai_openai_model', '') : getSetting('ai_model', ''));
+    const saved = rows.map(r => `${Object.hasOwn(KIND_NAMES, r.kind) ? KIND_NAMES[r.kind] : 'a connection'}${modelName(r.model) ? ` (model ${modelName(r.model)})` : ''}`);
+    return [
+        saved.length ? `saved connections: ${saved.join('; ')}` : 'no connection saved',
+        `model in use: ${model || 'none chosen'}`,
+    ].join(' · ');
+}
+
+/** What one entry is set to now, as one line. */
+function entryValue(entry, now) {
+    if (entry.secret) return 'private: never read out (a password, key or pairing code); say where it is and let them open it';
+    if (entry.reader === 'connections') return connectionsText();
+    const keys = entry.keys ?? [];
+    if (!keys.length) return 'nothing to read: it is an action or a list on the page';
+    return keys.map(key => `${key} = ${valueOf(key, now) ?? '(not readable)'}`).join(' · ');
+}
+
+function readNow() {
+    return { settable: readSettable(getSetting), feed: getFeedSettings(), gate: getGateConfig() };
+}
+
+/** One entry as the model reads it: where, what it holds, and the marker that opens it. */
+function entryLine(entry, now) {
+    const where = `Settings › ${SETTINGS_PAGES[entry.page]} › ${entry.group === entry.label ? entry.label : `${entry.group} › ${entry.label}`}`;
+    return `- ${entry.id}: ${where}\n  now: ${entryValue(entry, now)}\n  opens with: [[go:settings:${entry.id}]]`;
+}
+
+/** The interface's language; "auto" is the computer's, as the app itself reads it. */
+const uiLanguage = () => {
+    const raw = String(getSetting('ui_language', '') || '');
+    if (raw && raw !== 'auto') return baseLanguage(raw);
+    try { return baseLanguage(Intl.DateTimeFormat().resolvedOptions().locale); } catch { return 'en'; }
+};
+
+/** Whether this is the desktop app, whose own rows (`only: 'desktop'`) are offered. */
+const onDesktop = () => process.env.TERRAMENTOR_DESKTOP === '1';
+
+/** The words the model sent, as one short line to quote back. */
+const quoted = (text) => flat(String(text ?? '')).slice(0, 80);
+
+const OPEN_NOTE = 'To give them a button to one, end your answer with its "opens with" marker on its own line (at most 2). Changing one is theirs to do there, unless it is one of the settings you may change with a set marker.';
+
+/** `find_setting`: the settings a few words find, best first, each with where it lives and what it holds. */
+export function findSetting(query) {
+    const hits = searchSettings(String(query || ''), { lang: uiLanguage(), limit: 5, desktop: onDesktop() });
+    if (!hits.length) {
+        return {
+            context: `No setting matches "${quoted(query)}". The pages are: ${Object.entries(SETTINGS_PAGES).map(([id, name]) => `${name} (${id})`).join(', ')}. Try other words, or read_settings on a page.`,
+            count: 0,
+            summary: 'no setting found',
+        };
+    }
+    const now = readNow();
+    const entries = hits.map(h => settingEntry(h.id)).filter(e => e !== null);
+    return {
+        context: `Settings matching "${quoted(query)}", best first (read from the app this turn):\n${entries.map(e => entryLine(e, now)).join('\n')}\n${OPEN_NOTE}`,
+        count: entries.length,
+        label: entries[0].label,
+        summary: `${entries.length} setting${entries.length === 1 ? '' : 's'}`,
+    };
+}
+
+/** `read_settings`: named settings (ids from find_setting), a whole page, or all. */
+export function readSettings(arg) {
+    const asked = String(arg || '').trim().toLowerCase();
+    const parts = asked.split(/[\s,;]+/).filter(Boolean).slice(0, READ_MAX);
+    // Only the rows this copy of the app draws: a desktop row read on the web
+    // would give a button to nothing.
+    const offered = offeredEntries({ desktop: onDesktop() });
+    /** @type {SettingsIndexEntry[]} */
+    let entries;
+    /** @type {string[]} */
+    const unknown = [];
+    if (!parts.length || parts.includes('all')) entries = offered;
+    else {
+        entries = [];
+        for (const p of parts) {
+            const page = Object.hasOwn(SETTINGS_PAGES, p) ? offered.filter(e => e.page === p) : null;
+            const one = offered.find(e => e.id === p);
+            if (!page && !one) unknown.push(quoted(p));
+            for (const e of page ?? (one ? [one] : [])) if (!entries.includes(e)) entries.push(e);
+        }
+    }
+    const notFound = unknown.length ? `\nNot a setting or page here: ${unknown.join(', ')}.` : '';
+    if (!entries.length) {
+        return {
+            context: `"${quoted(arg)}" names no setting or page. Give ids from find_setting, or a page: ${Object.keys(SETTINGS_PAGES).join(', ')}, or all.`,
+            count: 0,
+            summary: 'nothing to read',
+        };
+    }
+    const now = readNow();
+    const shown = entries.slice(0, READ_MAX);
+    const more = entries.length - shown.length;
+    return {
+        context: `Settings as they are right now (read from the app this turn):\n${shown.map(e => entryLine(e, now)).join('\n')}${more > 0 ? `\n${more} more: ask for one page at a time.` : ''}${notFound}\n${OPEN_NOTE}`,
+        count: shown.length,
+        summary: `${shown.length} setting${shown.length === 1 ? '' : 's'} read`,
+    };
+}
+
+/** The assistant's settings lookups (server/chatTurn.js adds them to every turn). */
+export function settingsTools() {
+    return [
+        {
+            name: 'find_setting',
+            minArg: 2,
+            param: 'words',
+            arg: 'a few words for the setting, in any language, e.g. "dark mode", "font size", "read aloud", "OpenRouter"',
+            why: 'where a setting of this app lives and what it is set to right now, whenever they ask how to change something about the app, where a setting is, or what something is set to. Never guess a menu path: look it up',
+            note: (q) => `Looking for the setting “${q}”`,
+            async run(query) { return findSetting(query); },
+        },
+        {
+            name: 'read_settings',
+            minArg: 1,
+            param: 'settings',
+            arg: 'setting ids from find_setting separated by commas, a page (general, accessibility, learning, ai, web, devices, library), or all',
+            why: 'what the app\'s settings are set to right now, for one page or several settings at once, when an answer depends on them ("why is my feed so short?", "is web search on?"). Passwords, keys and pairing codes are never read',
+            note: (q) => `Reading settings “${q}”`,
+            async run(query) { return readSettings(query); },
+        },
+    ];
+}
