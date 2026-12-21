@@ -362,6 +362,8 @@ const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** The start of a marker the answer stopped inside, at its very end. */
 const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36})?\s*\]?\s*$/i;
 const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+/** Whitespace a placed photo's own lines leave behind, dropped in this order. */
+const SPARE_SPACE = [/[ \t]+(?=\n)/g, /(?<=\n\n)\n+/g, /^\s+/g, /\s+$/g];
 /** Either marker, the copied one first: group 1 is a numbered one's number. */
 const MARKER = new RegExp(`${COPIED.source}|${NUMBERED.source}`, 'gi');
 /**
@@ -395,6 +397,30 @@ function fencedBlocks(s) {
 }
 
 /**
+ * `s` with `edits` made (`[from, to, text]`, in order), and `map(o)`, where
+ * offset `o` of `s` falls in the result: a place inside a replaced piece
+ * counts as just before it, one where text is only inserted as just after it.
+ */
+function splice(s, edits) {
+    let text = '', at = 0;
+    for (const [from, to, put] of edits) {
+        text += s.slice(at, from) + put;
+        at = to;
+    }
+    text += s.slice(at);
+    const map = (o) => {
+        let shift = 0;
+        for (const [from, to, put] of edits) {
+            if (o < from || (o === from && to > from)) break;
+            if (o < to) return from + shift;
+            shift += put.length - (to - from);
+        }
+        return o + shift;
+    };
+    return { text, map };
+}
+
+/**
  * Turn an answer's `[[photo:N]]` into the photo's new id on a line of its
  * own, for the turn's `list` (numbered from 1). A number not on the list, a
  * second use of one, one past PHOTOS_PER_ANSWER and an id-shaped marker the
@@ -419,42 +445,28 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
         placed.push({ ...e, uuid: id });
         ids.push(id);
     }
-    // The whole answer's blocks, also when only its start is rewritten: a
-    // photo moved below a block the start does not reach is not in that start.
     const blocks = fencedBlocks(src);
-    const rewrite = (s) => {
-        // [from, to, text], each marker's: in place, or after its code block.
-        const edits = [];
-        let i = 0;
-        for (const m of s.matchAll(MARKER)) {
-            const from = m.index, to = from + m[0].length;
-            if (m[1] === undefined) { edits.push([from, to, '']); continue; }
-            const id = ids[i++];
-            const put = id ? `\n\n[[photo:${id}]]\n\n` : '';
-            const block = put && blocks.find(([a, b]) => from >= a && from < b);
-            if (!block) edits.push([from, to, put]);
-            else {
-                edits.push([from, to, '']);
-                if (block[1] <= s.length) edits.push([block[1], block[1], put]);
-            }
-        }
-        edits.sort((x, y) => x[0] - y[0]);
-        let out = '', at = 0;
-        for (const [from, to, put] of edits) {
-            out += s.slice(at, from) + put;
-            at = Math.max(at, to);
-        }
-        return tidy(out + s.slice(at)).trimStart();
-    };
-    const out = rewrite(src).trimEnd();
-    const markers = [...src.matchAll(MARKER)].map(m => [m.index, m.index + m[0].length]);
-    const mapOffset = (o) => {
-        let at = Math.max(0, o);
-        // A place inside a marker counts as just before it.
-        const inside = markers.find(([a, b]) => at > a && at < b);
-        if (inside) at = inside[0];
-        return Math.min(rewrite(src.slice(0, at)).length, out.length);
-    };
+    // Each marker's edit: in place, or after its code block.
+    const edits = [];
+    let i = 0;
+    for (const m of src.matchAll(MARKER)) {
+        const from = m.index, to = from + m[0].length;
+        const id = m[1] === undefined ? null : ids[i++];
+        const put = id ? `\n\n[[photo:${id}]]\n\n` : '';
+        const block = put && blocks.find(([a, b]) => from >= a && from < b);
+        if (!block) edits.push([from, to, put]);
+        else edits.push([from, to, ''], [block[1], block[1], put]);
+    }
+    edits.sort((x, y) => x[0] - y[0]);
+    // An offset goes through the very steps the text went through, so it can
+    // never land inside a placed marker.
+    const steps = [splice(src, edits)];
+    for (const spare of SPARE_SPACE) {
+        const { text: before } = steps.at(-1);
+        steps.push(splice(before, [...before.matchAll(spare)].map(m => [m.index, m.index + m[0].length, ''])));
+    }
+    const out = steps.at(-1).text;
+    const mapOffset = (o) => steps.reduce((at, step) => step.map(at), Math.min(Math.max(0, o), src.length));
     return { text: out, placed, mapOffset };
 }
 

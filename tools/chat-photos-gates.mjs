@@ -588,6 +588,20 @@ setSetting.run('ai_web_search', 'off');
     const mid = inProse.mapOffset(prose.indexOf('[[photo:1]]') + 4);
     const marker = inProse.text.indexOf('[[photo:');
     ok('a place inside a marker maps outside the placed photo', !(mid > marker && mid < marker + `[[photo:${id}]]`.length), JSON.stringify({ mid, text: inProse.text }));
+    // Spaces the rewrite drops, before and after a marker, in and out of a block:
+    // no offset lands inside the placed photo, and none runs backwards.
+    const spaces = ' '.repeat(30);
+    const spaced = [
+        '```\n[[photo:1]]' + spaces + '\n```\n\nAfter.',
+        '```\nx' + spaces + '\n' + spaces + '[[photo:1]]\n\n\n\ny\n```\nAfter.',
+        '\n\n\n' + spaces + '\nSee:' + spaces + '\n\n\n\n[[photo:1]]' + spaces + '\n\n\nAfter.  \n\n',
+    ].map(t => {
+        const p = chatPhotos.placeChatPhotos(t, one, { uuid: () => id });
+        const from = p.text.indexOf('[[photo:'), to = from + `[[photo:${id}]]`.length;
+        const all = Array.from({ length: t.length + 1 }, (_, o) => p.mapOffset(o));
+        return { from, bad: all.findIndex((v, o) => (v > from && v < to) || v > p.text.length || (o > 0 && v < all[o - 1])), after: p.text.slice(p.mapOffset(t.indexOf('After.'))).startsWith('After.') };
+    });
+    ok('no place maps inside a photo when the spaces around it are dropped', spaced.every(x => x.from >= 0 && x.bad === -1 && x.after), JSON.stringify(spaced));
 }
 // A read that fails after the first bytes went ends the response, cut short, never left hanging.
 {
