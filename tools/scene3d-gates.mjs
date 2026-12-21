@@ -429,6 +429,9 @@ try {
     // ...nor one handed to a member's onFrame (`builders.onFrame(`), which need not run it.
     const member = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "builders.onFrame(() => { label(H2, 'Hydrogen'); });"));
     check(`a part handed to a member's onFrame is a helper (${member.repeats})`, member.repeats >= 1 && !server.keepsParts(census, member));
+    // ...nor one tucked into a function a template's ${…} makes and never calls.
+    const inTemplate = server.sceneCensus(WATER.replace(/label\(H2, [^)]*\);/, "caption(`${() => label(H2, 'Hydrogen')}`);"));
+    check(`a function made inside a template's \${…} is a helper (${inTemplate.repeats})`, inTemplate.repeats >= 1 && !server.keepsParts(census, inTemplate));
     // A call written inside a string builds nothing: a caption cannot stand in for a dropped shape.
     const worded = server.sceneCensus(WATER.replace(/const H2 = [^;]*;/, "const H2 = null; caption('box (the lid) and sphere (the ball)');"));
     check(`shapes named in a caption are not counted (${worded.shapes} of ${census.shapes})`, worded.shapes === census.shapes - 1 && !server.keepsParts(census, worded));

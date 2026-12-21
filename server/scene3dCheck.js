@@ -219,7 +219,21 @@ function helperCount(text) {
     };
     for (let i = 0; i < text.length; i++) {
         const c = text[i];
-        if (QUOTE.has(c)) { i = stringEnd(text, i); continue; }
+        if (QUOTE.has(c)) {
+            const end = stringEnd(text, i);
+            // A template's `${…}` is code: a function made there counts as any other.
+            if (c === '`') {
+                for (let k = i + 1; k < end; k++) {
+                    if (text[k] === '\\') { k++; continue; }
+                    if (text[k] !== '$' || text[k + 1] !== '{') continue;
+                    const e = exprEnd(text, k + 2);
+                    count += helperCount(text.slice(k + 2, e));
+                    k = e;
+                }
+            }
+            i = end;
+            continue;
+        }
         if (c === '(') {
             const j = backOverSpace(text, i);
             const callee = j >= 0 && (text[j] === ')' || text[j] === ']'
