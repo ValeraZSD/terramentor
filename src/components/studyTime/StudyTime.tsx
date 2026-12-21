@@ -44,7 +44,8 @@ export const HOW_COUNTED = k("Only active time counts. A pause longer than 3 min
 export function useDuration(): (ms: number) => string {
     const { t, i18n } = useTranslation();
     return useCallback(
-        (ms: number) => formatStudyTime(ms, uiLocale(), t("less than a minute")),
+        // A number never parts from its unit at a line's end.
+        (ms: number) => formatStudyTime(ms, uiLocale(), t("less than a minute")).replace(/(\d) /g, '$1\u00a0'),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [t, i18n.language],
     );
@@ -78,10 +79,10 @@ export function ActivitySplit({ byActivity }: { byActivity: StudyTimeByActivity 
         .sort((a, b) => (byActivity[b] ?? 0) - (byActivity[a] ?? 0));
     if (!parts.length) return null;
     return (
-        <p className="text-xs text-slate-600 dark:text-slate-300">
+        <p className="text-xs text-secondary">
             {parts.map((a, i) => (
                 <span key={a}>
-                    {i > 0 && <span className="text-slate-400" aria-hidden="true"> · </span>}
+                    {i > 0 && <span className="text-faint" aria-hidden="true"> · </span>}
                     <span className="whitespace-nowrap">
                         {t(ACTIVITY_LABEL[a])} <span className="tabular-nums">{duration(byActivity[a] ?? 0)}</span>
                     </span>
@@ -90,6 +91,10 @@ export function ActivitySplit({ byActivity }: { byActivity: StudyTimeByActivity 
         </p>
     );
 }
+
+/** A day's bar says something from a minute of study up: fourteen days with
+ *  nothing longer are one sentence, not a chart scaled to a few seconds. */
+const BAR_MS = 60_000;
 
 /**
  * One bar per day, its height the day's time against the busiest shown.
@@ -130,8 +135,8 @@ export function DayBars({ days, selected, onPick, weekdays = false }: {
                 empty. */}
             {peak > 0 && (
                 <div className="flex items-center gap-1.5" aria-hidden="true">
-                    <span className="h-px flex-1 border-t border-dashed border-slate-300 dark:border-slate-600" />
-                    <span className="text-2xs tabular-nums text-slate-500 dark:text-slate-400">{duration(peak)}</span>
+                    <span className="h-px flex-1 border-t border-dashed border-control" />
+                    <span className="text-caption tabular-nums text-muted">{duration(peak)}</span>
                 </div>
             )}
             <div className="flex h-16 items-end gap-1" role={onPick ? 'group' : 'img'} aria-label={onPick ? undefined : days.map(label).join(', ')}>
@@ -140,8 +145,8 @@ export function DayBars({ days, selected, onPick, weekdays = false }: {
                     // A day with time is never thinner than a sliver; a day
                     // without is a hairline, so the gap reads as a day, not a hole.
                     const fill = d.ms > 0
-                        ? <span className={cx('block w-full rounded-t-sm bg-accent', selected && !on && 'opacity-50 dark:opacity-70')} style={{ height: `${Math.max(6, (d.ms / max) * 100)}%` }} />
-                        : <span className="block h-px w-full bg-slate-300 dark:bg-slate-600" />;
+                        ? <span className={cx('block w-full rounded-t-sm bg-accent', selected && !on && 'opacity-60')} style={{ height: `${Math.max(6, (d.ms / max) * 100)}%` }} />
+                        : <span className="block h-px w-full bg-control" />;
                     return onPick ? (
                         <button
                             key={d.day}
@@ -165,14 +170,14 @@ export function DayBars({ days, selected, onPick, weekdays = false }: {
             {weekdays ? (
                 <div className="mt-1 flex gap-1" aria-hidden="true">
                     {days.map(d => (
-                        <span key={d.day} className={cx('min-w-6 flex-1 text-center text-2xs',
-                            selected === d.day ? 'font-semibold text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400')}>
+                        <span key={d.day} className={cx('min-w-6 flex-1 text-center text-caption',
+                            selected === d.day ? 'font-semibold text-strong' : 'text-muted')}>
                             {weekday(d.day)}
                         </span>
                     ))}
                 </div>
             ) : days.length > 1 && (
-                <div className="mt-1 flex justify-between text-2xs text-slate-500 dark:text-slate-400" aria-hidden="true">
+                <div className="mt-1 flex justify-between text-caption text-muted" aria-hidden="true">
                     <span>{shortDay(days[0].day)}</span>
                     <span>{shortDay(days[days.length - 1].day)}</span>
                 </div>
@@ -198,16 +203,16 @@ export function TimeRow({ title, context, color, ms, onOpen }: {
                 data-row="study-time"
                 onClick={onOpen}
                 title={t("{{nodeTitle}} — open the topic", { nodeTitle: title })}
-                className={cx('flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start transition hover:bg-slate-50 dark:hover:bg-slate-900/40 touch:min-h-11', FOCUS_RING)}
+                className={cx('flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start transition hover:bg-hover touch:min-h-11', FOCUS_RING)}
             >
                 {color !== undefined && (
                     <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color || '#94a3b8' }} aria-hidden="true" />
                 )}
-                <span className="min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100">
+                <span className="min-w-0 flex-1 truncate text-sm text-strong">
                     {title}
-                    {context && <span className="text-xs text-slate-500 dark:text-slate-400"> · {context}</span>}
+                    {context && <span className="text-xs text-muted"> · {context}</span>}
                 </span>
-                <span className="shrink-0 text-xs tabular-nums text-slate-600 dark:text-slate-300">{duration(ms)}</span>
+                <span className="shrink-0 text-xs tabular-nums text-secondary">{duration(ms)}</span>
             </button>
         </li>
     );
@@ -239,7 +244,7 @@ export function TopicStudyTime({ nodeId }: { nodeId: number }) {
     if (!data) return null;
     if (data.totalMs <= 0) {
         return (
-            <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <p className="flex items-center gap-1.5 text-xs text-muted">
                 <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 {data.predates && data.countedSince
                     ? t("No study time since {{date}}", { date: shortDay(data.countedSince) })
@@ -249,35 +254,35 @@ export function TopicStudyTime({ nodeId }: { nodeId: number }) {
     }
 
     return (
-        <div className="space-y-1.5 rounded-lg border border-slate-200/60 bg-slate-50 p-3 dark:border-slate-700/60 dark:bg-slate-900/40">
+        <div className="space-y-1.5 rounded-lg border border-line bg-inset p-3">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-                <span className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                <span className="flex items-center gap-1.5 font-medium text-normal">
                     <Clock className="h-4 w-4 shrink-0 text-accent-fg" aria-hidden="true" />
                     {t("Time studied")}
                 </span>
-                <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{duration(data.totalMs)}</span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-semibold tabular-nums text-strong">{duration(data.totalMs)}</span>
+                <span className="text-xs text-muted">
                     {t("on {{count}} days", { count: data.studyDays })}
                     {data.lastDay && <> · {t("last studied {{date}}", { date: shortDay(data.lastDay) })}</>}
                 </span>
             </p>
             <ActivitySplit byActivity={data.byActivity} />
             {data.predates && data.countedSince && (
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t("Counted since {{date}}", { date: shortDay(data.countedSince) })}</p>
+                <p className="text-xs text-muted">{t("Counted since {{date}}", { date: shortDay(data.countedSince) })}</p>
             )}
             <Explain summary={t("Each day")}>
                 <ul className="space-y-0.5 text-sm">
                     {data.days.map(d => (
                         <li key={d.day} className="flex justify-between gap-4">
-                            <span className="text-slate-600 dark:text-slate-300">{shortDay(d.day)}</span>
-                            <span className="tabular-nums text-slate-800 dark:text-slate-100">{duration(d.ms)}</span>
+                            <span className="text-secondary">{shortDay(d.day)}</span>
+                            <span className="tabular-nums text-strong">{duration(d.ms)}</span>
                         </li>
                     ))}
                 </ul>
                 {data.moreDays > 0 && (
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{t("and {{count}} earlier days", { count: data.moreDays })}</p>
+                    <p className="mt-1 text-xs text-muted">{t("and {{count}} earlier days", { count: data.moreDays })}</p>
                 )}
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{t(HOW_COUNTED)}</p>
+                <p className="mt-2 text-xs text-muted">{t(HOW_COUNTED)}</p>
             </Explain>
         </div>
     );
@@ -304,14 +309,15 @@ export function ProjectStudyTimeSection({ projectId, reloadKey }: { projectId: n
         return () => { cancelled = true; };
     }, [projectId, reloadKey]);
 
-    if (!data || data.totalMs <= 0) return null;
+    // A course only looked into has no study time to report yet.
+    if (!data || data.totalMs < BAR_MS) return null;
     const perDay = data.studyDays > 0 ? data.totalMs / data.studyDays : 0;
 
     return (
         <DashboardSection icon={Clock} title={t("Time studied")}>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <p className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">{duration(data.totalMs)}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-2xl font-bold tabular-nums text-strong">{duration(data.totalMs)}</p>
+                <p className="text-xs text-muted">
                     {/* "in all": the chart under it is the last fortnight, and
                         without it this total reads as the fortnight's. */}
                     {t("in all")} · {t("on {{count}} days", { count: data.studyDays })}
@@ -322,12 +328,18 @@ export function ProjectStudyTimeSection({ projectId, reloadKey }: { projectId: n
                 <ActivitySplit byActivity={data.byActivity} />
             </div>
 
-            <p className="mt-4 mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">{t("Last 14 days")}</p>
-            <DayBars days={data.recent} />
+            {data.recent.some(d => d.ms >= BAR_MS) ? (
+                <>
+                    <p className="mt-4 mb-1.5 text-xs font-medium text-muted">{t("Last 14 days")}</p>
+                    <DayBars days={data.recent} />
+                </>
+            ) : (
+                <p data-no-recent="" className="mt-4 text-help text-secondary">{t("Nothing in the last 14 days. Each day you study shows here as a bar.")}</p>
+            )}
 
             {data.topics.length > 0 && (
                 <>
-                    <p className="mt-4 mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">{t("Where the time went")}</p>
+                    <p className="mt-4 mb-1 text-xs font-medium text-muted">{t("Where the time went")}</p>
                     <ul className="-mx-2">
                         {data.topics.map(topic => (
                             <TimeRow
@@ -341,7 +353,7 @@ export function ProjectStudyTimeSection({ projectId, reloadKey }: { projectId: n
                 </>
             )}
 
-            <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-3 text-xs text-muted">
                 {data.predates && data.countedSince && <>{t("Counted since {{date}}", { date: shortDay(data.countedSince) })}. </>}
                 {t(HOW_COUNTED)}
             </p>
@@ -400,11 +412,11 @@ export function DayStudyTime({ time, day, onPickDay, projectFilter, onOpenTopic,
                     {total > 0 ? (
                         <>
                             <p className="flex flex-wrap items-baseline gap-x-2">
-                                <span className="text-3xl font-semibold tabular-nums text-slate-900 dark:text-white">{duration(total)}</span>
-                                <span className="text-sm text-slate-500 dark:text-slate-400">{t("studied")}</span>
+                                <span className="text-3xl font-semibold tabular-nums text-strong">{duration(total)}</span>
+                                <span className="text-sm text-muted">{t("studied")}</span>
                             </p>
                             {vsUsual && (
-                                <p className="text-sm text-slate-600 dark:text-slate-300">
+                                <p className="text-sm text-secondary">
                                     {vsUsual.verdict === 'same'
                                         ? t("About your usual day ({{usual}})", { usual: duration(vsUsual.usualMs) })
                                         : vsUsual.verdict === 'more'
@@ -423,7 +435,7 @@ export function DayStudyTime({ time, day, onPickDay, projectFilter, onOpenTopic,
                 {time.week.some(d => d.ms > 0) && (
                     <div className="grow basis-64">
                         <DayBars days={time.week} selected={day} onPick={onPickDay} weekdays />
-                        <p className="mt-1 text-center text-2xs text-slate-500 dark:text-slate-400" title={weekRange}>
+                        <p className="mt-1 text-center text-caption text-muted" title={weekRange}>
                             {weekSum > 0 ? t("Last 7 days: {{time}}", { time: duration(weekSum) }) : t("Last 7 days")}
                         </p>
                     </div>

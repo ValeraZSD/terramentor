@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { useStore } from '../store';
 import CardsPanel from './deck/CardsPanel';
 import {
-    CheckCircle2, Zap, RefreshCw, Loader2,
+    CheckCircle2, Zap, Loader2,
     MessageSquare, BarChart3, Play,
     Layers, FileText, LayoutGrid, Wrench, ShieldCheck, Compass, History, Timer, Images
 } from 'lucide-react';
@@ -11,14 +11,14 @@ import { FindPhotosTool } from './dashboard/FindPhotosTool';
 import { useOpenMasteryCheck } from '../hooks/useOpenMasteryCheck';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
-import { Button, IconButton } from './ui/Button';
+import { Button } from './ui/Button';
 import { WrittenByAi } from './ui/ReportItem';
-import { ProjectIcon } from './ProjectIcon';
 import BulkGenerateModal from './BulkGenerateModal';
 import Modal from './Modal';
 import { MaterialPassPanel } from './ExternalAuthoring';
-import PlacementCard, { PlacementTool, usePlacementStatus } from './PlacementCard';
+import { PlacementOffer, PlacementTool, usePlacementStatus } from './PlacementCard';
 import { DashboardSection, ToolGrid, ToolRow } from './dashboard/DashboardSection';
+import { CourseStanding } from './dashboard/CourseStanding';
 import { PhaseProgress } from './dashboard/PhaseProgress';
 import { ProjectStudyTimeSection } from './studyTime/StudyTime';
 import { todayStr } from '../utils/tree';
@@ -27,21 +27,16 @@ import { pretty } from '../utils/locale';
 import { useTranslation } from 'react-i18next';
 import { headStartConsequence } from './feed/HeadStartBanner';
 import ContinueCreationCard from './creation/ContinueCreationOffer';
-import { MISSES, VerdictPill, verdictLine } from './plan/verdict';
-import { useNumberFormat } from '../hooks/useNumberFormat';
 import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
- * `paceInHeader`: the course header has room for the verdict's sentence
- * (`Workspace` measures it). Where it has not, as on a phone, the header keeps
- * only a dot on the plan button, and the sentence is said here instead, under
- * Next up: once on the screen either way.
+ * A course's page: the one thing to do next, how it is going beside it, then
+ * the cards, the phases, the time studied and the tools. The course's NAME is
+ * not here: the header above carries it once, on every tab.
  */
-export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?: boolean }) {
+export default function StudyDashboard() {
     const { t: tr } = useTranslation();
     const paceData = useStore(s => s.paceData);
-    const setShowScheduleModal = useStore(s => s.setShowScheduleModal);
-    const num = useNumberFormat();
     const currentProjectId = useStore(s => s.currentProjectId);
     const projects = useStore(s => s.projects);
     const studyProject = useStore(s => s.studyProject);
@@ -104,7 +99,7 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
             <div className="flex-1 flex items-center justify-center page-canvas">
                 <div className="text-center">
                     <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
-                    <p className="text-slate-600 dark:text-slate-300 font-medium">{tr("Loading your study hub…")}</p>
+                    <p className="text-secondary font-medium">{tr("Loading your study hub…")}</p>
                 </div>
             </div>
         );
@@ -119,7 +114,7 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
     if (!dashboard || !project) {
         return (
             <div className="flex-1 flex items-center justify-center page-canvas">
-                <div className="text-center text-slate-400">
+                <div className="text-center text-muted">
                     <BarChart3 className="w-12 h-12 mx-auto mb-3 opacity-50" />
                     <p className="text-lg font-medium">{tr("No Data Available")}</p>
                 </div>
@@ -134,11 +129,6 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
     // refresh of the page.
     const cardSummary = dashboard.flashcardSummary;
     const cardsKey = [cardSummary.totalCards, cardSummary.dueCount, cardSummary.newAvailable, cardSummary.introducedToday].join(':');
-    const verdict = paceInHeader ? null : paceData?.verdict ?? null;
-    const paceHere = !!verdict && verdict.band !== 'no_date';
-    // The plan button beside it only when the date misses: then there is
-    // something to do about it.
-    const missesDate = !!verdict && (MISSES.has(verdict.band) || verdict.band === 'passed');
     const heroReady = !!heroTask && 'readyToProve' in heroTask && !!heroTask.readyToProve;
     // A head start does not move "Next up" (a seed is no proof), it changes what
     // the topic IS: a short review whose check comes first, as the feed's banner
@@ -153,7 +143,13 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
 
     // Hero task — the most urgent learning item, and the page's ONE primary.
     const nextUp = (
-        <DashboardSection icon={Zap} title={tr("Next up")}>
+        <DashboardSection
+            icon={Zap}
+            title={tr("Next up")}
+            // Who wrote the course, once here, where its lessons are
+            // opened, rather than beside every question and part.
+            action={stats.writtenBy && <span className="text-caption text-muted"><WrittenByAi model={stats.writtenBy.model} /></span>}
+        >
             {heroTask ? (
                 // The text takes the row and the buttons keep their own width
                 // beside it; when they no longer fit they drop under it and
@@ -161,10 +157,10 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                 // CARD (flex-basis), not a viewport breakpoint.
                 <div className="flex flex-wrap items-center gap-4">
                     <div className="min-w-0 flex-[999_1_16rem]">
-                        <p className="text-lg font-medium text-slate-900 dark:text-white mb-1">
+                        <p className="text-heading font-semibold text-strong mb-1 break-words">
                             {heroTask.title}
                         </p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                        <p className="text-help text-muted">
                             {/* The server falls back to the first unfinished topic when
                                 nothing is overdue or due today, so a hero is not always
                                 scheduled: say which of the three it is. */}
@@ -173,13 +169,13 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                                 : heroTask.scheduled_end && heroTask.scheduled_end < todayStr()
                                 ? tr("Overdue — it was due {{when}}.", { when: pretty(heroTask.scheduled_end) })
                                 : dashboard.todaySchedule.some(t => t.id === heroTask.id)
-                                    ? tr("Scheduled for today.")
+                                    ? tr("This course's next topic, planned for today.")
                                     : heroTask.scheduled_end
                                         ? tr("Nothing is due today. This is the next topic you have not finished.")
                                         : tr("Nothing is scheduled yet. This is the first topic you have not finished.")}
                         </p>
                         {heroHeadStart && !heroReady && (
-                            <p data-line="head-start" className="flex items-start gap-1.5 mt-2 text-sm text-slate-600 dark:text-slate-300">
+                            <p data-line="head-start" className="flex items-start gap-1.5 mt-2 text-help text-secondary">
                                 {heroHeadStart.source === 'transfer'
                                     ? <History className="w-4 h-4 shrink-0 mt-0.5 text-accent-fg" aria-hidden="true" />
                                     : <Compass className="w-4 h-4 shrink-0 mt-0.5 text-accent-fg" aria-hidden="true" />}
@@ -233,41 +229,35 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                 // No hero because there is nothing to study yet, not because it is all
                 // done. Rows are added in the Outline, so that is where this goes.
                 <div className="text-center py-4">
-                    <LayoutGrid className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-2" aria-hidden="true" />
-                    <p className="text-slate-600 dark:text-slate-300 font-medium">{tr("No topics yet.")}</p>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">{tr(topLevelWords([], project).start)}</p>
+                    <LayoutGrid className="w-12 h-12 text-faint mx-auto mb-2" aria-hidden="true" />
+                    <p className="text-secondary font-medium">{tr("No topics yet.")}</p>
+                    <p className="text-help text-muted mb-4">{tr(topLevelWords([], project).start)}</p>
                     <Button variant="primary" onClick={() => setWorkspaceView('tree')} icon={<LayoutGrid className="w-4 h-4" aria-hidden="true" />}>
                         {tr("Open the Outline")}
                     </Button>
                 </div>
             ) : (
                 <div className="text-center py-4">
-                    <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto mb-2" />
-                    <p className="text-slate-600 dark:text-slate-300 font-medium">{tr("All caught up!")}</p>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{tr("Nothing is scheduled or overdue right now.")}</p>
+                    <CheckCircle2 className="w-12 h-12 text-success mx-auto mb-2" />
+                    <p className="text-secondary font-medium">{tr("All caught up!")}</p>
+                    <p className="text-help text-muted">{tr("Nothing is scheduled or overdue right now.")}</p>
                 </div>
             )}
 
-            {paceHere && verdict && (
-                // Beside the sentence while it fits, under it and full width
-                // when it does not: side by side on a phone the sentence ran
-                // to five lines next to the button.
-                <div data-pace-here className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-700 flex flex-wrap items-center gap-x-4 gap-y-3">
-                    <div className="min-w-0 flex-[999_1_16rem] flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500 dark:text-slate-400">
-                        <VerdictPill verdict={verdict} t={tr} />
-                        <span>{verdictLine(verdict, tr, num)}</span>
-                    </div>
-                    {missesDate && (
-                        <div className="flex flex-[1_1_auto] justify-end">
-                            <Button
-                                onClick={() => setShowScheduleModal(true, currentProjectId)}
-                                className="grow"
-                            >
-                                {tr("Open plan")}
-                            </Button>
-                        </div>
-                    )}
-                </div>
+            {/* On a course nobody has started, whether to answer a few questions
+                first is part of the same decision, so it stands under the
+                button and not as a card before it. Once the course is under
+                way it is a tool (`PlacementTool`), and "Not now" moves it
+                there too. It renders nothing when there is nothing to offer
+                (server/placement.js). */}
+            {heroTask && currentProjectId != null && (
+                <PlacementOffer
+                    projectId={currentProjectId}
+                    projectName={project.name}
+                    status={placement.status}
+                    onDismiss={() => void placement.setDismissed(true)}
+                    underWay={underWay}
+                />
             )}
         </DashboardSection>
     );
@@ -332,66 +322,12 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
         <div className="flex-1 overflow-auto page-canvas [--lane:36rem]">
             <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
 
-                <div className="flex items-start justify-between gap-2">
-                    {/* `min-w-0` all the way down, or the name below cannot
-                        wrap: a flex item's default `min-width: auto` refuses to
-                        shrink past its content, and a long course name then
-                        pushed the whole page into a horizontal scroll. */}
-                    <div className="min-w-0">
-                        <h2 className="text-2xl font-bold text-slate-900 dark:text-white flex items-start gap-3 min-w-0">
-                            <div
-                                // The workspace's accent is this project's colour
-                                // made safe for white, so the drawing reads on it.
-                                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-xl leading-none bg-accent text-white"
-                                role="img"
-                                aria-label={tr("{{name}} icon", { name: project.name })}
-                            >
-                                <ProjectIcon icon={project.icon} className="h-5 w-5" />
-                            </div>
-                            {/* The project's NAME, not a greeting: the one screen
-                                devoted to a course has to say which course it is.
-                                It WRAPS, never truncates: the cut-off part of a
-                                long name ("… / CCVX Deficiency Exam") is often
-                                the part that tells two courses apart. `py-1`
-                                makes one line as tall as the icon, so a
-                                one-line name still sits centred beside it. */}
-                            <span className="min-w-0 py-1 break-words">{project.name}</span>
-                        </h2>
-                        {/* The icon (w-10) plus the gap (gap-3), in rem like them —
-                            a px indent drifted off the title under `ui_scale`.
-                            Progress only: the verdict sits in the project's
-                            header, on every tab. */}
-                        <p className="text-slate-500 dark:text-slate-400 mt-1 ms-[3.25rem]">
-                            {tr("{{progressPercent}}% complete", { progressPercent: stats.progressPercent })}
-                            {/* Who wrote the course, once here rather than
-                                beside every question and part. */}
-                            {stats.writtenBy && <>{' · '}<WrittenByAi model={stats.writtenBy.model} /></>}
-                        </p>
-                    </div>
-                    <IconButton onClick={handleRefresh} label={tr("Refresh")} icon={<RefreshCw className="w-5 h-5" />} />
-                </div>
-
-                {/* Placement — BEFORE the hero task on a course nobody has
-                    started: the probe is what decides where to start, so it has
-                    to be read first. Once the course is under way it is a tool
-                    (`underWay`), and "Not now" moves it there too. It renders
-                    nothing when there is nothing to offer (server/placement.js). */}
                 {/* A creation that stopped before it finished this course (the
                     app closed mid-run, a failure) is carried on from here. It
                     renders nothing for a course with nothing missing. */}
                 {currentProjectId && <ContinueCreationCard projectId={currentProjectId} />}
 
-                {currentProjectId && (
-                    <PlacementCard
-                        projectId={currentProjectId}
-                        projectName={project.name}
-                        status={placement.status}
-                        onDismiss={() => void placement.setDismissed(true)}
-                        underWay={underWay}
-                    />
-                )}
-
-                {/* Four bands: the one thing to do; the cards; the phases, full
+                {/* Four bands: the one thing to do, beside how it is going; the cards; the phases, full
                     width so every bar is one long row; and the time studied
                     beside the tools (the quizzes are a row of the tools), two
                     across from 40rem.
@@ -400,7 +336,21 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                     on days a course needed two or more topics changed the
                     page's shape from one day to the next. */}
                 <DashboardBands bands={[
-                    { key: 'next', minRem: 0, slots: [{ key: 'next', node: nextUp }] },
+                    { key: 'next', minRem: 40, slots: [
+                        { key: 'next', node: nextUp },
+                        {
+                            key: 'standing', node: currentProjectId != null && stats.totalNodes > 0 && (
+                                <CourseStanding
+                                    projectId={currentProjectId}
+                                    done={stats.completedNodes}
+                                    percent={stats.progressPercent}
+                                    verdict={paceData?.verdict ?? null}
+                                    deadline={project.deadline}
+                                    onRefresh={() => void handleRefresh()}
+                                />
+                            ),
+                        },
+                    ] },
                     { key: 'today', minRem: 0, slots: [
                         // A project with cards gets them counted here, with the
                         // rest of today's work; a project WITHOUT cards gets
@@ -424,7 +374,9 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                         },
                     ] },
                     { key: 'phases', minRem: 0, slots: [
-                        { key: 'phases', node: milestones && milestones.length > 0 && <PhaseProgress milestones={milestones} /> },
+                        // Once a topic is finished. Before that every bar is empty,
+                        // and `CourseStanding` says in words what will show.
+                        { key: 'phases', node: milestones?.some(m => m.completed > 0) && <PhaseProgress milestones={milestones} /> },
                     ] },
                     { key: 'record', minRem: 40, slots: [
                         // Time spent on this course, by the study clock. Absent

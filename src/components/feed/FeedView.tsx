@@ -75,6 +75,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const studying = studyNodeId != null;
     const courseStudying = !studying && studyProjectId != null;
     const scoped = studying || courseStudying;
+    const openProject = useStore(s => s.openProject);
     const feedScope = useStore(s => s.feedScope);
     const tree = useStore(s => s.tree);
     const currentProjectId = useStore(s => s.currentProjectId);
@@ -449,7 +450,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     <span className="hidden sm:inline">{tr("Back to the whole course")}</span>
                 </Button>
                 <div className="min-w-0 flex-1">
-                    <p className="text-2xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-caption font-medium text-slate-500 dark:text-slate-400 truncate">
                         <OwnLine>{[studyProject?.name, ...studyPath.map(n => n.title)].filter(Boolean).join(' › ')}</OwnLine>
                     </p>
                     <h1 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
@@ -711,7 +712,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             className="h-full overflow-y-auto page-canvas"
             // On Today a course header is pinned at the top: a control that
             // takes focus scrolls into view below it, not under it.
-            style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : '3.25rem' } as CSSProperties}
+            style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : '5.5rem' } as CSSProperties}
         >
             <div ref={headerWrapRef}>
                 {/* The scoped header REPLACES the activity strip. Keeping the
@@ -755,6 +756,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                             color={color}
                             icon={projects.find(p => p.id === block.course)?.icon}
                             continued={block.continued}
+                            onOpen={() => openProject(block.course!)}
                         >
                             {block.groups.map(renderGroup)}
                         </CourseBlock>

@@ -122,6 +122,9 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const masteryPct = Math.round(shown * 100);
     // Practice moved the number: the line under the bar says how far it can.
     const practiceCounted = (card.practiceTotal ?? 0) > 0 && shown > (card.gateScore ?? shown);
+    // Nothing answered that counts: one sentence, not an empty bar. Practice
+    // gone wrong is an answer, and keeps its 0%.
+    const noEstimate = shown === 0 && (card.practiceTotal ?? 0) === 0;
     const accuracyPct = card.feedTotal > 0 ? Math.round((card.feedCorrect / card.feedTotal) * 100) : null;
 
     const complete = async (override = false) => {
@@ -205,26 +208,34 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
 
     return (
         <div ref={rootRef} className="rounded-xl border border-accent/30 bg-accent/5 p-4">
-            <p className="flex items-center gap-1.5 mb-3 text-2xs font-semibold text-accent-fg">
+            <p className="flex items-center gap-1.5 mb-3 text-caption font-semibold text-accent-fg">
                 <Award className="w-3.5 h-3.5" aria-hidden="true" />
-                {t("End of chapter")}
+                {t("End of topic")}
             </p>
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 mb-3">
                 {accuracyPct != null && (
                     <div>
-                        <p className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                        <p className="text-2xl font-bold text-strong tabular-nums">
                             {card.feedCorrect}/{card.feedTotal}
                         </p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">{t("questions here ({{accuracyPct}}%)", { accuracyPct })}</p>
+                        <p className="text-sm text-muted">{t("questions here ({{accuracyPct}}%)", { accuracyPct })}</p>
                     </div>
                 )}
                 <div className="flex-1 min-w-[140px]">
-                    <div className="flex items-baseline justify-between mb-1">
-                        <span className="text-xs text-slate-500 dark:text-slate-400">{t("Estimated mastery")}</span>
-                        <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 tabular-nums">{masteryPct}%</span>
-                    </div>
-                    <ProgressBar value={masteryPct} decorative />
+                    {noEstimate ? (
+                        <p className="text-body text-secondary">
+                            {t("No mastery estimate yet. It shows here after you practise this topic with cards or a test.")}
+                        </p>
+                    ) : (
+                        <>
+                            <div className="flex items-baseline justify-between mb-1">
+                                <span className="text-help text-muted">{t("Estimated mastery")}</span>
+                                <span className="text-help font-semibold text-strong tabular-nums">{masteryPct}%</span>
+                            </div>
+                            <ProgressBar value={masteryPct} decorative />
+                        </>
+                    )}
                     {/* Otherwise a healthy-looking bar sits next to a refusal to
                         complete and reads as a bug. Part of it was borrowed —
                         from a topic proven in another project or from a
@@ -232,7 +243,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                         gate; only answers here can. Named by source, because
                         "a topic you proved elsewhere" is false of a placement. */}
                     {card.borrowedEstimate && (
-                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                        <p className="mt-1 text-sm text-muted">
                             {card.borrowedFrom === 'placement'
                                 ? t("Part of this came from your placement answer — answer a few here to make it count.")
                                 : t("Part of this was carried over from a topic you proved elsewhere — answer a few here to make it count.")}
@@ -242,7 +253,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                         but only up to a ceiling under the line, and this line
                         says so, so the learner sees why the check finishes it. */}
                     {(practiceCounted || card.practiceLifted) && gateMode !== 'off' && (card.practiceTotal ?? 0) > 0 && (
-                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                        <p className="mt-1 text-sm text-muted">
                             {t("Cards and drills: {{right}} of {{total}} right, counted up to {{ceiling}}%.", { right: num(card.practiceRight ?? 0), total: num(card.practiceTotal ?? 0), ceiling: num(Math.round((card.practiceCeiling ?? 0.6) * 100)) })}
                         </p>
                     )}
@@ -256,8 +267,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                 in red (`isReadyToProve`, src/utils/tree.ts). */}
             {card.deadline && (!deadlinePassed || deadlineLine) && (
                 <p className={`text-xs mb-3 ${card.isOverdue && !ready
-                    ? 'text-red-700 dark:text-red-400'
-                    : 'text-slate-500 dark:text-slate-400'}`}
+                    ? 'text-danger'
+                    : 'text-muted'}`}
                 >
                     {deadlineLine}
                     {!deadlinePassed && <>{deadlineLine && ' '}{t("{{count}} days to the project deadline", { count: card.deadline.daysLeft })}</>}
@@ -269,25 +280,25 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                 // not stored, so the line says only what is true now). The
                 // check stays on offer: passing it later proves the topic.
                 <>
-                    <p role="status" className="mb-3 text-sm text-slate-600 dark:text-slate-300">{t("Completed, not proven yet")}</p>
+                    <p role="status" className="mb-3 text-sm text-secondary">{t("Completed, not proven yet")}</p>
                     <div className={row}>{checkButton('neutral')}</div>
                 </>
             ) : completed ? (
-                <p role="status" className="flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300">
+                <p role="status" className="flex items-center gap-1.5 text-sm font-medium text-success">
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                     {t("Topic completed")}
                 </p>
             ) : skippedHere ? (
-                <p role="status" className="text-sm text-slate-600 dark:text-slate-300">{t("Skipped — moved on without proving it")}</p>
+                <p role="status" className="text-sm text-secondary">{t("Skipped — moved on without proving it")}</p>
             ) : checkLeads ? (
                 <>
                     {gateMsg && (
-                        <p role="alert" className="flex items-center gap-1.5 mb-1 text-sm font-medium text-amber-700 dark:text-amber-300">
+                        <p role="alert" className="flex items-center gap-1.5 mb-1 text-sm font-medium text-warning">
                             <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
                             {t("Not proven yet ({{round}}% of {{round2}}% needed)", { round: Math.round(gateMsg.masteryScore * 100), round2: Math.round(gateMsg.threshold * 100) })}
                         </p>
                     )}
-                    <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">
+                    <p className="mb-3 text-sm text-secondary">
                         {/* Advisory may close it without the check, so "pass it
                             to finish" would contradict the button beside it. */}
                         {skipped
@@ -322,7 +333,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                 // test button there as a test they had to take, twice).
                 <>
                     {skipped && (
-                        <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">{t("Skipped — moved on without proving it")}</p>
+                        <p className="mb-3 text-sm text-secondary">{t("Skipped — moved on without proving it")}</p>
                     )}
                     <div className={row}>
                         {inOrder(

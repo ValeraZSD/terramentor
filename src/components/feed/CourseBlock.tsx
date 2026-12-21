@@ -1,9 +1,10 @@
 import { useId, type CSSProperties, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAccentVars } from '../../hooks/useAccentVars';
 import { ProjectIcon } from '../ProjectIcon';
 import { StreamCourse, StreamHeadingShift } from './streamCourse';
-import OwnLine from '../ui/OwnLine';
+import { FOCUS_RING, cx } from '../ui/vocabulary';
 
 /**
  * One course's run of Today (`courseBlocks.ts`): its name once, in a header
@@ -13,14 +14,16 @@ import OwnLine from '../ui/OwnLine';
  *
  * The header is opaque, never translucent: cards scroll under it, and text
  * showing through a pinned header is what got the topic header unpinned
- * (ChapterGroup). It is not a control: the topic header below already opens
- * the topic, and a second way into the course would be a duplicate.
+ * (ChapterGroup). It is the way into the course: a course's name at the top
+ * of its cards reads as a link to it, so it is one, with a chevron that says so.
  */
-export default function CourseBlock({ name, color, icon, continued, children }: {
+export default function CourseBlock({ name, color, icon, continued, onOpen, children }: {
     name: string;
     color: string | null | undefined;
     icon: string | null | undefined;
     continued: boolean;
+    /** Opens the course's own page. */
+    onOpen: () => void;
     children: ReactNode;
 }) {
     const { t } = useTranslation();
@@ -40,15 +43,24 @@ export default function CourseBlock({ name, color, icon, continued, children }: 
             <h2
                 id={headingId}
                 style={accent as CSSProperties | undefined}
-                className="sticky top-0 z-[5] -mx-3 sm:-mx-4 px-3 sm:px-4 min-h-11 py-2 flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 after:absolute after:bottom-0 after:inset-x-3 sm:after:inset-x-4 after:h-px after:bg-slate-300 dark:after:bg-slate-700"
+                className="sticky top-0 z-[5] -mx-3 sm:-mx-4 bg-canvas after:absolute after:bottom-0 after:inset-x-3 sm:after:inset-x-4 after:h-px after:bg-control"
             >
-                <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white bg-accent">
-                    <ProjectIcon icon={icon} className="h-4 w-4" />
-                </span>
-                <span className="min-w-0 truncate text-lg font-bold text-slate-900 dark:text-white"><OwnLine>{name}</OwnLine></span>
-                {continued && (
-                    <span className="shrink-0 text-xs font-normal text-slate-500 dark:text-slate-400">{t("continued")}</span>
-                )}
+                <button
+                    type="button"
+                    data-row="course"
+                    onClick={onOpen}
+                    className={cx('group flex w-full min-h-11 items-center gap-2.5 rounded-lg px-3 sm:px-4 py-2 text-start', FOCUS_RING, 'focus-visible:ring-inset')}
+                >
+                    <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-on-accent bg-accent">
+                        <ProjectIcon icon={icon} className="h-4 w-4" />
+                    </span>
+                    {/* It wraps: the end of a long name is what tells two courses apart. */}
+                    <span dir="auto" className="min-w-0 text-heading leading-snug font-bold text-strong break-words can-hover:group-hover:text-accent-fg">{name}</span>
+                    {continued && (
+                        <span className="shrink-0 text-caption font-normal text-muted">{t("continued")}</span>
+                    )}
+                    <ChevronRight className="ms-auto h-5 w-5 shrink-0 text-muted" aria-hidden="true" />
+                </button>
             </h2>
             <StreamCourse.Provider value={name}>
                 <StreamHeadingShift.Provider value={1}>

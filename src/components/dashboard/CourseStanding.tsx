@@ -1,0 +1,74 @@
+import { CalendarDays, CalendarPlus, RefreshCw, TrendingUp } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from '../../store';
+import { useNumberFormat } from '../../hooks/useNumberFormat';
+import type { PaceVerdict } from '../../types';
+import { todayStr } from '../../utils/tree';
+import { VerdictPill, finishBy, verdictLine } from '../plan/verdict';
+import { IconButton } from '../ui/Button';
+import { ListRow } from '../ui/List';
+import ProgressBar from '../ui/ProgressBar';
+import { DashboardSection } from './DashboardSection';
+
+/**
+ * "How am I doing?", in words, beside the one next step: how much of the
+ * course is finished, and whether its date can be met. The date is a row that
+ * opens the plan, because that is where a reader who wants another date goes.
+ *
+ * Nothing finished yet is one sentence, not an empty bar here and a stack of
+ * empty phase bars below (`PhaseProgress` stays away until a topic is done).
+ */
+export function CourseStanding({ projectId, done, percent, verdict, deadline, onRefresh }: {
+    projectId: number;
+    done: number;
+    /** The course's own share, which also credits cards met: so no "5 of 12"
+     *  beside it, a pair that reads as an arithmetic error (`PhaseProgress`). */
+    percent: number;
+    /** Null until it is read; `band: 'no_date'` for a course with no date. */
+    verdict: PaceVerdict | null;
+    deadline: string | null | undefined;
+    onRefresh: () => void;
+}) {
+    const { t } = useTranslation();
+    const num = useNumberFormat();
+    const openPlan = useStore(s => s.setShowScheduleModal);
+    // A verdict for another date (the pace not yet read again after a move) is not said beside the new one.
+    const judged = verdict && verdict.band !== 'no_date' && verdict.deadline === deadline ? verdict : null;
+    const line = judged && (judged.band === 'learning' && !judged.early
+        ? t("After two weeks of study the app compares this date with your own pace.")
+        : verdictLine(judged, t, num));
+
+    return (
+        <DashboardSection
+            icon={TrendingUp}
+            title={t("How you're doing")}
+            action={<IconButton size="sm" onClick={onRefresh} label={t("Refresh")} icon={<RefreshCw className="w-4 h-4" />} />}
+        >
+            {percent > 0 || done > 0 ? (
+                <>
+                    <p className="mb-stack text-body font-medium text-strong">{t("{{progressPercent}}% complete", { progressPercent: percent })}</p>
+                    <ProgressBar value={percent} tone={percent === 100 ? 'success' : 'accent'} size="lg" decorative />
+                </>
+            ) : (
+                <p className="text-body text-secondary">{t("Nothing finished yet. Your progress shows here after your first finished topic.")}</p>
+            )}
+            {/* The row's own padding stands on the card's, so its words start where the bar does. */}
+            <div data-pace-here="" className="-mx-gutter mt-stack">
+                <ListRow
+                    data-row="finish-date"
+                    icon={deadline ? <CalendarDays aria-hidden="true" /> : <CalendarPlus aria-hidden="true" />}
+                    label={deadline ? finishBy(deadline, t, todayStr()) : t("Set a finish date")}
+                    hint={!deadline
+                        ? t("The app then tells you whether you are on track.")
+                        : judged && (
+                            <span className="mt-1 flex flex-col items-start gap-1">
+                                <VerdictPill verdict={judged} t={t} />
+                                {line && <span>{line}</span>}
+                            </span>
+                        )}
+                    onOpen={() => openPlan(true, projectId)}
+                />
+            </div>
+        </DashboardSection>
+    );
+}

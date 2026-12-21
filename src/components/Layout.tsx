@@ -511,8 +511,13 @@ export default function Layout({ children }: { children: ReactNode }) {
                                 <IconButton onClick={handleBack} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
                             )}
                             {view === 'workspace' ? (
-                                <h1 className="text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">
-                                    {currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
+                                // The course's name, here and nowhere else on its
+                                // pages: two lines before it is cut, since the end
+                                // of a long name is often what tells two apart. The
+                                // size stops growing with the scale where a word
+                                // would no longer fit between the bar's icons.
+                                <h1 title={currentProject?.name} dir="auto" className="min-w-0 text-[min(1rem,4.6vw)] font-semibold leading-tight text-strong line-clamp-2 break-words">
+                                    {currentProject?.name}
                                 </h1>
                             ) : isGlobalView && place ? (
                                 // The page's h1 says it to a screen reader.
@@ -590,8 +595,8 @@ export default function Layout({ children }: { children: ReactNode }) {
                         // naming it here as well put the word on screen twice, so the
                         // header holds only the back arrow there.
                         view === 'settings' ? null : (
-                            <h1 className="text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">
-                                {view === 'workspace' && currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
+                            <h1 title={view === 'workspace' ? currentProject?.name : undefined} dir="auto" className="min-w-0 text-body font-semibold leading-tight text-strong line-clamp-2 break-words">
+                                {view === 'workspace' && currentProject?.name}
                             </h1>
                         )
                     )}

@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useStore } from '../../store';
 import { FeedHeaderData } from '../../types';
 import { parseDate } from '../../utils/tree';
 import TodayActivityModal from './TodayActivityModal';
-import { CalendarClock, CheckCircle2, Clock, RefreshCw, Target } from 'lucide-react';
+import { CalendarDays, CheckCircle2, Clock, RefreshCw, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { uiLocale } from '../../utils/locale';
 import { useStudyTimeToday } from '../../hooks/useStudyClock';
@@ -23,7 +23,7 @@ interface Props {
 /** Separators projects title themselves with: "Physics — Higher Level / Mock Exam". */
 const TITLE_TAIL = /\s+[—–|/]\s+|\s+-\s+|:\s+/;
 
-/** First segment of a project name, so a chip ellipsis never eats a word mid-way. */
+/** First segment of a project name: the whole name is in the heading below. */
 function shortProjectName(name: string): string {
     const head = name.split(TITLE_TAIL)[0]?.trim();
     return head && head.length >= 3 ? head : name;
@@ -31,20 +31,21 @@ function shortProjectName(name: string): string {
 
 /**
  * Slim strip above the feed: date, today's activity, the most-pressed
- * deadline. One chip row — it must not wrap on a phone.
+ * deadline. The chips wrap: a deadline that does not fit beside the counts
+ * takes a line of its own, and a chip wider than the row breaks between its parts.
  * Deliberately no lists, no per-project breakdown — the feed IS the plan.
  *
  * **Every chip is a control**, because each one is a counter over records the
  * app still holds and a number you cannot open is a number you cannot check.
  * The activity chips open today's ledger (every card, question, lesson and
- * closed topic, with its timestamp); the deadline chip opens the project it is
- * warning about — it named a project and then asked the reader to go and find
- * it, which is the one thing the chip already knew.
+ * closed topic, with its timestamp); the deadline chip opens the plan that
+ * holds the date it names. The course itself opens from its heading below
+ * (`CourseBlock`).
  */
 export default function FeedHeader({ header, loading }: Props) {
     const { t } = useTranslation();
     const loadFeed = useStore(s => s.loadFeed);
-    const openProject = useStore(s => s.openProject);
+    const openPlan = useStore(s => s.setShowScheduleModal);
     const [showActivity, setShowActivity] = useState(false);
     const studiedToday = useStudyTimeToday();
     const duration = useDuration();
@@ -57,42 +58,6 @@ export default function FeedHeader({ header, loading }: Props) {
     });
     const { stats, deadline } = header;
     const accuracyPct = stats.accuracyToday != null ? Math.round(stats.accuracyToday * 100) : null;
-
-    // When the row runs out of room, whole chips go, least useful first —
-    // never the LAST chip cut mid-word. The deadline chip is last in the row, so
-    // in a language with long unit words it would be the one clipped: its project
-    // name shrinking to nothing and "· 457 дн. осталось" cut to "· 457 д".
-    // `data-drop` is the order chips leave in: 1 the cards count (already
-    // inside "N done" and the day's ledger) — also when the deadline's name
-    // has been squeezed below two characters — then 2 the accuracy chip, on
-    // overflow only. Measured on the row itself, so it holds in every language
-    // and at every `ui_scale`.
-    const chipRowRef = useRef<HTMLDivElement>(null);
-    const deadlineNameRef = useRef<HTMLSpanElement>(null);
-    useLayoutEffect(() => {
-        const row = chipRowRef.current;
-        if (!row) return;
-        const fit = () => {
-            const chips = [...row.querySelectorAll<HTMLElement>('[data-drop]')]
-                .sort((a, b) => Number(a.dataset.drop) - Number(b.dataset.drop));
-            chips.forEach(el => { el.style.display = ''; });
-            const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-            const overflowing = () => row.scrollWidth > row.clientWidth + 1;
-            const nameSqueezed = () => {
-                const name = deadlineNameRef.current;
-                return !!name && name.scrollWidth > name.clientWidth && name.clientWidth < 1.5 * rem;
-            };
-            for (const el of chips) {
-                const needsRoom = overflowing() || (el.dataset.drop === '1' && nameSqueezed());
-                if (!needsRoom) break;
-                el.style.display = 'none';
-            }
-        };
-        fit();
-        const observer = new ResizeObserver(fit);
-        observer.observe(row);
-        return () => observer.disconnect();
-    });
 
     return (
         // The dialog is a SIBLING of the strip, never a child of it. A
@@ -108,20 +73,22 @@ export default function FeedHeader({ header, loading }: Props) {
         // the column's width, like the course header's under it.
         <>
         <div className="max-w-2xl mx-auto px-3 sm:px-4">
-            <div className="py-2 border-b border-slate-200/60 dark:border-slate-700/60">
-                {/* One line from `sm` up (date · chips · reload). Below that the chips
-                    drop to their own line via order-last + basis-full, never wrapping among themselves. */}
-                <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 sm:gap-x-3 gap-y-1">
-                    <h2 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white truncate shrink-0 max-w-full">{dateLabel}</h2>
+            <div className="py-2 border-b border-line">
+                {/* The date and the reload, then the chips on their own line. */}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <h2 className="text-sm sm:text-lg font-bold text-strong truncate shrink-0 max-w-full">{dateLabel}</h2>
 
-                    <div ref={chipRowRef} className="order-last sm:order-none basis-full sm:basis-auto sm:flex-1 min-w-0 flex items-center gap-1.5 text-xs overflow-hidden forced-colors:p-px">
-                        <Chip
-                            onClick={() => setShowActivity(true)}
-                            title={t("See everything you did today")}
-                            icon={<CheckCircle2 className="w-3 h-3 text-emerald-500" aria-hidden="true" />}
-                        >
-                            {t("{{itemsDoneToday}} done", { itemsDoneToday: stats.itemsDoneToday })}
-                        </Chip>
+                    <div className="order-last basis-full min-w-0 flex flex-wrap items-center gap-1.5">
+                        {/* Nothing done yet needs no counter: "0 done" read as "never studied". */}
+                        {stats.itemsDoneToday > 0 && (
+                            <Chip
+                                onClick={() => setShowActivity(true)}
+                                title={t("See everything you did today")}
+                                icon={<CheckCircle2 className="w-3 h-3 text-emerald-500" aria-hidden="true" />}
+                            >
+                                {t("{{itemsDoneToday}} done", { itemsDoneToday: stats.itemsDoneToday })}
+                            </Chip>
+                        )}
                         {/* Today's study time, live: it moves as the study clock
                             counts, and opens the same ledger, where the time
                             is broken down by topic and by day of the week. */}
@@ -129,7 +96,6 @@ export default function FeedHeader({ header, loading }: Props) {
                             <Chip
                                 onClick={() => setShowActivity(true)}
                                 title={t("Time studied today — see where it went")}
-                                data-drop="3"
                                 icon={<Clock className="w-3 h-3 text-accent-fg" aria-hidden="true" />}
                             >
                                 {/* Says what it is: "2 min" alone beside "0 done"
@@ -140,7 +106,6 @@ export default function FeedHeader({ header, loading }: Props) {
                         {accuracyPct != null && (
                             <Chip
                                 onClick={() => setShowActivity(true)}
-                                data-drop="2"
                                 title={t("{{accuracyPct}}% correct today — see which", { accuracyPct })}
                                 icon={<Target className="w-3 h-3 text-accent-fg" aria-hidden="true" />}
                             >
@@ -152,36 +117,37 @@ export default function FeedHeader({ header, loading }: Props) {
                                 onClick={() => setShowActivity(true)}
                                 title={t("See the cards you reviewed today")}
                                 className="hidden sm:inline-flex"
-                                data-drop="1"
                             >
                                 {t("{{cardsReviewedToday}} cards", { count: stats.cardsReviewedToday, cardsReviewedToday: stats.cardsReviewedToday })}
                             </Chip>
                         )}
                         {deadline && (() => {
-                            // The chip picks the dated course under the MOST time
-                            // pressure (its verdict against the learner's pace,
-                            // then the soonest date). Showing days-LEFT regardless
-                            // would bury the reason it is amber: "30d" reads as
-                            // relaxed while the colour is shouting. A coloured
-                            // chip → the verdict's word, the same one the course
-                            // header shows; otherwise days left, which is then the
-                            // only interesting fact about it.
-                            const daysLeft = t("{{daysLeft}}d left", { daysLeft: deadline.daysLeft });
-                            const metric = deadline.paceStatus !== 'on_track' ? t(LABEL[deadline.band]) : daysLeft;
-                            // Pieces that are each translated, joined by marks
-                            // only, inside the translated "open the project" frame.
-                            const tooltip = [deadline.name, t(LABEL[deadline.band]), daysLeft].join(' · ');
+                            // The dated course under the MOST time pressure (its
+                            // verdict against the learner's pace, then the soonest
+                            // date). A course that will miss its date says so in
+                            // the same words as its own page, beside the days
+                            // left: a colour alone explains nothing.
+                            const daysLeft = deadline.daysLeft < 0 ? null
+                                : deadline.daysLeft === 0 ? t("Due today")
+                                    : t("{{count}} days left", { count: deadline.daysLeft });
+                            const verdict = deadline.paceStatus !== 'on_track' ? t(LABEL[deadline.band]) : null;
+                            const parts = [daysLeft, verdict].filter(p => p != null);
+                            const tooltip = [deadline.name, daysLeft, t(LABEL[deadline.band])].filter(Boolean).join(' · ');
                             return (
                             <Chip
-                                onClick={() => openProject(deadline.projectId)}
+                                onClick={() => openPlan(true, deadline.projectId)}
                                 tone={deadline.paceStatus === 'critical' ? 'red' : deadline.paceStatus === 'falling_behind' ? 'amber' : 'neutral'}
                                 shrink
-                                title={t("{{tooltip}} — open the project", { tooltip })}
-                                icon={<CalendarClock className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                                title={t("{{tooltip}} — open the plan", { tooltip })}
+                                className="max-w-full"
+                                icon={<CalendarDays className="w-3 h-3 shrink-0" aria-hidden="true" />}
                             >
                                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: deadline.color }} aria-hidden="true" />
-                                <span ref={deadlineNameRef} className="truncate">{shortProjectName(deadline.name)}</span>
-                                <span className="shrink-0">· {metric}</span>
+                                {/* On a narrow row it breaks between its parts; nothing is cut. */}
+                                <span className="min-w-0 whitespace-normal text-start">
+                                    <bdi>{shortProjectName(deadline.name)}</bdi>
+                                    {parts.map(part => <Fragment key={part}> · <span className="inline-block">{part}</span></Fragment>)}
+                                </span>
                             </Chip>
                             );
                         })()}
@@ -191,7 +157,7 @@ export default function FeedHeader({ header, loading }: Props) {
                         size="sm"
                         onClick={() => loadFeed()}
                         label={t("Rebuild the feed")}
-                        className="ms-auto sm:ms-0 -me-1"
+                        className="ms-auto -me-1"
                         icon={<RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />}
                     />
                 </div>
