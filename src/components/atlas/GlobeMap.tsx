@@ -14,6 +14,7 @@ import { spring } from './cameraSpring';
 import {
     createLabeller, VISIBLE_ALPHA, labelPx, refreshRootFontScale, labelOrder,
     MIN_LABEL_PX, MAX_NAME_PX, TOPIC_NAME_PX, MIN_NAMED_RADIUS, NAME_FADE_START, NAME_EASE,
+    type LabelClaim,
 } from './mapLabels';
 import {
     CLICK_SLOP, JOURNEY_MIN_ALPHA, JOURNEY_MIN_WIDTH, JOURNEY_MAX_WIDTH, JOURNEY_HALO_WIDTH,
@@ -29,7 +30,7 @@ import { GlobeKeyAction, HeldHit, globeKeyAction, pressesMap, resolveHeld, wheel
 import {
     CAP_FILL, CapEllipse, Vec3, angleBetween, capEllipse, capPoint, faceOn, project, rotate,
     tangentBasis, topicOffset, unit3, unrotate, flatXY, flatLonLat, viewOfLonLat,
-    FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON, flatScale, flatScaleMax, flatCosLat, flatUnit, flatMinK,
+    FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON, flatScale, flatScaleMax, flatCosLat, flatUnit, flatMinK, flatRow,
 } from './globeProjection';
 import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuild';
 import type { City } from './globeCities';
@@ -354,6 +355,7 @@ const ramped = (v: number, edge0: number, edge1: number) => {
  * on the cap's row (`flatScale`: wider toward the top and bottom edges),
  * always facing.
  */
+
 function capOnScreen(v: Vec3, cap: number, cx: number, cy: number, R: number, flat: boolean): CapEllipse {
     if (!flat) return capEllipse(v, cap, cx, cy, R);
     const [across, down] = flatScale(flatCosLat(v[1]));
@@ -476,6 +478,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const anchorRef = useRef<{ x: number; y: number; r: number } | null>(null);
     /** Everything drawn on the near side this frame, for the pointer to hit. */
     const drawnRef = useRef<{ placed: Placed[]; detail: number }>({ placed: [], detail: 0 });
+    /** Every colour a frame paints, kept until what decides it changes: the
+     *  regions, the colour mode, the course hues, the accent or the theme.
+     *  Asked per frame it was a status check, a string key and a map lookup
+     *  for every topic dot, which on a phone was a tenth of a replay's frame. */
+    const paintRef = useRef<{
+        key: readonly unknown[];
+        dots: Map<number, { step: number; fill: string }>;
+        lands: Map<number, string>;
+    } | null>(null);
 
     const reduceMotion = useMemo(
         () => motionReduced(),
@@ -1147,6 +1158,23 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         }
         const R = radius();
         const { cx, cy } = discView(w, h, liftRef.current);
+        // The camera's rotation, unrolled once per frame: the land is tens of
+        // thousands of points and the library thousands of topics, and
+        // `rotate` recomputes four trig calls a call. `turn` is `rotate` with
+        // them hoisted, the same arithmetic in the same order.
+        const cY = Math.cos(cam.yaw), sY = Math.sin(cam.yaw);
+        const cP = Math.cos(cam.pitch), sP = Math.sin(cam.pitch);
+        const flat = flatRef.current;
+        const turn = (u: Vec3): Vec3 => {
+            const x1 = u[0] * cY - u[1] * sY;
+            const y1 = u[0] * sY + u[1] * cY;
+            const vy = u[2] * cP - y1 * sP, vz = u[2] * sP + y1 * cP;
+            if (flat) {
+                const [x, y] = flatXY(Math.atan2(x1, vz), Math.asin(clamp(vy, -1, 1)));
+                return [x, y, 1];
+            }
+            return [x1, vy, vz];
+        };
         const dpr = dprRef.current;
         // The canvas is not laid out by the document, so `ui_scale` only reaches
         // the labels if the map asks for it. Same cadence as the pixel ratio.
@@ -1159,6 +1187,35 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         } = live.current;
         const showNames = regionNamesShown(namesWanted, !!tracing);
         const { steps, acc } = palette;
+        const paintKey = [all, paint, courseHue, accent, dark, steps] as const;
+        let paints = paintRef.current;
+        if (!paints || paints.key.some((x, i) => x !== paintKey[i])) {
+            paints = { key: paintKey, dots: new Map(), lands: new Map() };
+            paintRef.current = paints;
+        }
+        const { dots: dotPaints, lands: landPaints } = paints;
+        /** A topic's rung (0 untouched, 2 under way, 4 done) and its colour. */
+        const dotPaint = (topic: AtlasTopic) => {
+            let known = dotPaints.get(topic.id);
+            if (!known) {
+                const status = topicDotStatus(topic);
+                const step = status === 'completed' ? 4 : status === 'in_progress' ? 2 : 0;
+                known = {
+                    step,
+                    fill: paint === 'course' ? courseFill(courseHue.get(topic.projectId), step, dark, 'globe') : steps[step],
+                };
+                dotPaints.set(topic.id, known);
+            }
+            return known;
+        };
+        const landPaint = (region: AtlasRegion) => {
+            let known = landPaints.get(region.id);
+            if (known === undefined) {
+                known = regionColor(region, paint, courseHue, accent, dark, 'globe');
+                landPaints.set(region.id, known);
+            }
+            return known;
+        };
         const focus = hoverRef.current || pinnedRef.current;
         const carded = pinnedRef.current || focus;
 
@@ -1176,7 +1233,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         body.addColorStop(1, palette.seaShade);
         // The sheet's outline: its two edges are the back of the planet, cut
         // open pole to pole to unroll it.
-        const flat = flatRef.current;
         const sheetOutline = () => {
             const N = 60;
             for (let i = 0; i <= N; i++) {
@@ -1209,7 +1265,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             ctx.beginPath();
             let down = false, lastX = 0;
             for (let i = 0; i <= steps2; i++) {
-                const v = rotate(pt(i / steps2), cam.yaw, cam.pitch, flat);
+                const v = turn(pt(i / steps2));
                 if (v[2] <= 0) { down = false; continue; }
                 const s = project(v, cx, cy, R);
                 // On the sheet a line crossing the seam leaves one edge and
@@ -1237,49 +1293,53 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // sea wherever no subject is near. Territories never overlap, so there
         // is no back-to-front order to keep — only the horizon to respect.
         const regionMatches = (r: AtlasRegion) => !matched || r.topics.some(t => matched.has(t.id));
-        const facing = all.map(p => ({ p, v: rotate(p.u, cam.yaw, cam.pitch, flat) }));
+        const facing = all.map(p => ({ p, v: turn(p.u) }));
         const visible = facing
             .filter(f => f.v[2] > -Math.sin(f.p.cap))
             .sort((a, b) => a.v[2] - b.v[2]);
 
-        // The camera's rotation, unrolled once per frame: the land is tens of
-        // thousands of points, and `rotate` recomputes four trig calls a call.
-        const cY = Math.cos(cam.yaw), sY = Math.sin(cam.yaw);
-        const cP = Math.cos(cam.pitch), sP = Math.sin(cam.pitch);
-        // On the sheet a point is a longitude and a latitude around the camera.
+        // On the sheet a point is a longitude and a row around the camera.
         // The longitude is unwrapped along a loop, so a territory across the
         // seam is drawn whole and again one world to the side, the sheet's
         // outline (the clip) keeping what shows.
-        const lonLat = (pts: Float64Array, i: number): [number, number] => {
-            const x1 = pts[i] * cY - pts[i + 1] * sY;
-            const y1 = pts[i] * sY + pts[i + 1] * cY;
-            const vy = pts[i + 2] * cP - y1 * sP, vz = pts[i + 2] * sP + y1 * cP;
-            return [Math.atan2(x1, vz), Math.asin(Math.max(-1, Math.min(1, vy)))];
-        };
         // Only the points that move the line by a fraction of a pixel at this
         // zoom are projected (`lineDetail.ts`): zoomed out, under half of them.
         // The sheet stretches its rows toward the top and bottom, so the row a
-        // point is on decides how much leaving it out would show.
-        const tol = flat ? sheetTolerance(R) : 0;
-        const skipped = (pts: Float64Array, i: number, importance: number) => {
+        // point is on decides how much leaving it out would show. The planet's
+        // projection never stretches (a point on it is drawn at most `R` times
+        // its angle from another), so there the tolerance is the angle itself,
+        // and half a pixel of the SCREEN's, not of the page's: a phone's
+        // three to a page pixel would otherwise straighten the gentle bend
+        // of every border on the planet.
+        const tol = flat ? sheetTolerance(R) : sheetTolerance(R * dpr);
+        /** Point `i` of a line on the sheet, or false when it is left out at
+         *  this zoom: its longitude and its row, in `atLon` and `atRow`. One
+         *  rotation serves the test and the projection, with no array made. */
+        let atLon = 0, atRow = 0;
+        const sheetPoint = (pts: Float64Array, i: number, importance: number) => {
+            const x1 = pts[i] * cY - pts[i + 1] * sY;
             const y1 = pts[i] * sY + pts[i + 1] * cY;
-            const vy = pts[i + 2] * cP - y1 * sP;
-            return !keptOnSheet(importance, tol, Math.sqrt(Math.max(0, 1 - vy * vy)));
+            const vy = Math.max(-1, Math.min(1, pts[i + 2] * cP - y1 * sP));
+            const c = Math.sqrt(1 - vy * vy);
+            if (!keptOnSheet(importance, tol, c)) return false;
+            atLon = Math.atan2(x1, pts[i + 2] * sP + y1 * cP);
+            atRow = flatRow(vy, c);
+            return true;
         };
         const flatLoop = (line: SphereLine) => {
             const pts = line.pts;
-            const imp = importanceOf(pts);
-            const lons: number[] = [], lats: number[] = [];
-            let prev = 0, shift = 0, lo = Infinity, hi = -Infinity;
+            const imp = (line.imp ??= importanceOf(pts));
+            const lons: number[] = [], rows: number[] = [];
+            let prev = 0, shift = 0, lo = Infinity, hi = -Infinity, rowSum = 0;
             for (let i = 0; i < pts.length; i += 3) {
-                if (skipped(pts, i, imp[i / 3])) continue;
-                const [lon, lat] = lonLat(pts, i);
+                if (!sheetPoint(pts, i, imp[i / 3])) continue;
+                const lon = atLon;
                 if (lons.length) {
                     if (lon + shift - prev > Math.PI) shift -= 2 * Math.PI;
                     else if (lon + shift - prev < -Math.PI) shift += 2 * Math.PI;
                 }
                 const L = lon + shift;
-                prev = L; lons.push(L); lats.push(lat);
+                prev = L; lons.push(L); rows.push(atRow); rowSum += atRow;
                 lo = Math.min(lo, L); hi = Math.max(hi, L);
             }
             // A loop that comes back a whole turn round went round the camera's
@@ -1287,16 +1347,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // along that edge, or it would fill the strip under itself instead
             // of the ground up to the pole.
             const round = lons.length > 1 && Math.abs(lons[lons.length - 1] - lons[0]) > Math.PI;
-            const pole = round ? Math.sign(lats.reduce((s, l) => s + l, 0) || 1) * (Math.PI / 2) : 0;
+            const pole = round ? flatXY(0, Math.sign(rowSum || 1) * (Math.PI / 2))[1] : 0;
             const offsets = [0];
             if (lo < -Math.PI) offsets.push(2 * Math.PI);
             if (hi > Math.PI) offsets.push(-2 * Math.PI);
-            const to = (lon: number, lat: number, first: boolean) => {
-                const [x, y] = flatXY(lon, lat);
-                if (first) ctx.moveTo(cx + x * R, cy - y * R); else ctx.lineTo(cx + x * R, cy - y * R);
+            const to = (lon: number, row: number, first: boolean) => {
+                const x = lon * FLAT_DX_DLON;
+                if (first) ctx.moveTo(cx + x * R, cy - row * R); else ctx.lineTo(cx + x * R, cy - row * R);
             };
             for (const off of offsets) {
-                for (let j = 0; j < lons.length; j++) to(lons[j] + off, lats[j], j === 0);
+                for (let j = 0; j < lons.length; j++) to(lons[j] + off, rows[j], j === 0);
                 if (round) {
                     to(lons[lons.length - 1] + off, pole, false);
                     to(lons[0] + off, pole, false);
@@ -1305,14 +1365,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             }
             return true;
         };
-        const flatStroke = (line: SphereLine) => {
+        const flatStroke = (line: SphereLine, alone = true) => {
             const pts = line.pts;
-            const imp = importanceOf(pts);
-            ctx.beginPath();
-            let started = false, prevLon = 0, prevLat = 0;
-            const to = (lon: number, lat: number) => {
-                const [x, y] = flatXY(lon, lat);
-                const px = cx + x * R, py = cy - y * R;
+            const imp = (line.imp ??= importanceOf(pts));
+            if (alone) ctx.beginPath();
+            let started = false, prevLon = 0, prevRow = 0;
+            const to = (lon: number, row: number) => {
+                const px = cx + lon * FLAT_DX_DLON * R, py = cy - row * R;
                 if (!started) ctx.moveTo(px, py);
                 else if (Math.abs(lon - prevLon) > Math.PI) {
                     // Across the seam the segment runs out over one edge and
@@ -1322,31 +1381,39 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // jump is the longitude spinning round, and is lifted.
                     if (Math.abs(lon) > Math.PI / 2 && Math.abs(prevLon) > Math.PI / 2) {
                         const turn = lon > prevLon ? 2 * Math.PI : -2 * Math.PI;
-                        const [ox, oy] = flatXY(lon - turn, lat);
-                        ctx.lineTo(cx + ox * R, cy - oy * R);
-                        const [ix, iy] = flatXY(prevLon + turn, prevLat);
-                        ctx.moveTo(cx + ix * R, cy - iy * R);
+                        ctx.lineTo(cx + (lon - turn) * FLAT_DX_DLON * R, cy - row * R);
+                        ctx.moveTo(cx + (prevLon + turn) * FLAT_DX_DLON * R, cy - prevRow * R);
                         ctx.lineTo(px, py);
                     } else ctx.moveTo(px, py);
                 } else ctx.lineTo(px, py);
-                started = true; prevLon = lon; prevLat = lat;
+                started = true; prevLon = lon; prevRow = row;
             };
             for (let i = 0; i < pts.length; i += 3) {
-                if (skipped(pts, i, imp[i / 3])) continue;
-                const [lon, lat] = lonLat(pts, i);
-                to(lon, lat);
+                if (sheetPoint(pts, i, imp[i / 3])) to(atLon, atRow);
             }
-            if (line.closed && pts.length >= 3) {
-                const [lon, lat] = lonLat(pts, 0);
-                to(lon, lat);
-            }
-            ctx.stroke();
+            // The first point is always kept (`lineImportance`), so it is
+            // projected again here rather than remembered.
+            if (line.closed && pts.length >= 3 && sheetPoint(pts, 0, Infinity)) to(atLon, atRow);
+            if (alone) ctx.stroke();
         };
         /** A line with any of it on screen: on the planet, on the near side;
          *  on the sheet, near the frame (a line by the seam always, since it is
          *  drawn at both edges). Most of a zoomed-in sheet is off the frame,
          *  and stroking every city of the world on every frame is the cost. */
+        // Asked several times a frame of the same line (a country, then each
+        // of its loops; a coast under the land and again over it), so each
+        // line is answered once a frame. The frame's stamp is an object of
+        // its own, so two maps drawing the same lines never read each
+        // other's answer.
+        const stamp = {};
         const facesUs = (line: SphereLine) => {
+            if (line.facedAt !== stamp) {
+                line.faced = facesUsNow(line);
+                line.facedAt = stamp;
+            }
+            return line.faced!;
+        };
+        const facesUsNow = (line: SphereLine) => {
             const c = line.centre;
             if (flat) {
                 const x1 = c[0] * cY - c[1] * sY;
@@ -1376,7 +1443,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const traceLoop = (line: SphereLine) => {
             if (flat) return flatLoop(line);
             const pts = line.pts;
-            let front = false;
+            const imp = (line.imp ??= importanceOf(pts));
+            let front = false, wasBack = true;
             for (let i = 0; i < pts.length; i += 3) {
                 const x = pts[i] * cY - pts[i + 1] * sY;
                 const y1 = pts[i] * sY + pts[i + 1] * cY;
@@ -1386,7 +1454,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 if (vz < 0) {
                     const n = Math.hypot(x, vy) || 1;
                     sx = x / n; sy = vy / n;
-                } else front = true;
+                    wasBack = true;
+                } else {
+                    front = true;
+                    // A point under the tolerance is left out only between
+                    // two points on the near side: next to the horizon the
+                    // outline turns along the rim, which no ranking on the
+                    // sphere knows about.
+                    if (!wasBack && imp[i / 3] <= tol && i + 3 < pts.length
+                        && pts[i + 5] * sP + (pts[i + 3] * sY + pts[i + 4] * cY) * cP >= 0) continue;
+                    wasBack = false;
+                }
                 const px = cx + sx * R, py = cy - sy * R;
                 if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
             }
@@ -1394,25 +1472,35 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             return front;
         };
         /** Stroke a line, broken at the horizon rather than run along it. */
-        const strokeLine = (line: SphereLine) => {
-            if (flat) { flatStroke(line); return; }
+        const strokeLine = (line: SphereLine, alone = true) => {
+            if (flat) { flatStroke(line, alone); return; }
             const pts = line.pts;
             const n = pts.length / 3;
-            ctx.beginPath();
+            const imp = (line.imp ??= importanceOf(pts));
+            if (alone) ctx.beginPath();
             let down = false, firstX = 0, firstY = 0, firstUp = false;
+            // The last point left out, drawn after all if the line goes over
+            // the horizon next: it is where the line stops.
+            let held = false, heldX = 0, heldY = 0;
             for (let j = 0; j < n; j++) {
                 const i = j * 3;
                 const x = pts[i] * cY - pts[i + 1] * sY;
                 const y1 = pts[i] * sY + pts[i + 1] * cY;
                 const vy = pts[i + 2] * cP - y1 * sP;
                 const vz = pts[i + 2] * sP + y1 * cP;
-                if (vz <= 0) { down = false; continue; }
+                if (vz <= 0) {
+                    if (held) ctx.lineTo(heldX, heldY);
+                    down = false; held = false;
+                    continue;
+                }
                 const px = cx + x * R, py = cy - vy * R;
                 if (j === 0) { firstX = px; firstY = py; firstUp = true; }
+                if (down && imp[j] <= tol) { held = true; heldX = px; heldY = py; continue; }
+                held = false;
                 if (down) ctx.lineTo(px, py); else { ctx.moveTo(px, py); down = true; }
             }
             if (line.closed && down && firstUp) ctx.lineTo(firstX, firstY);
-            ctx.stroke();
+            if (alone) ctx.stroke();
         };
 
         const byRegion = new Map(all.map(p => [p.region.id, p]));
@@ -1478,7 +1566,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // Full strength at every zoom: a dot carries an ink edge, so it
             // stands on ground of its own colour without the ground fading.
             ctx.globalAlpha = dim;
-            ctx.fillStyle = regionColor(p.region, paint, courseHue, accent, dark, 'globe');
+            ctx.fillStyle = landPaint(p.region);
             ctx.fill('evenodd');
         }
 
@@ -1496,13 +1584,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // coast. Only those need the clip: up close a country covers the
                 // screen, and a clip that size is costly, so a country with no
                 // started city on screen (most of them) takes none.
-                const started: { c: City; topic: AtlasTopic; step: number }[] = [];
+                const started: { c: City; fill: string }[] = [];
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
                     if (!topic) continue;
-                    const dot = topicDotStatus(topic);
-                    if (dot !== 'completed' && dot !== 'in_progress') continue;
-                    if (c.loops.some(facesUs)) started.push({ c, topic, step: dot === 'completed' ? 4 : 2 });
+                    const { step, fill } = dotPaint(topic);
+                    if (step === 0) continue;
+                    if (c.loops.some(facesUs)) started.push({ c, fill });
                 }
                 if (started.length) {
                     ctx.save();
@@ -1511,15 +1599,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     for (const loop of land.loops) if (facesUs(loop)) front = traceLoop(loop) || front;
                     if (front) {
                         ctx.clip('evenodd');
-                        for (const { c, topic, step } of started) {
+                        for (const { c, fill } of started) {
                             ctx.beginPath();
                             let any = false;
                             for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
                             if (!any) continue;
                             ctx.globalAlpha = cityA * here * (traceAt && !traceAt.has(c.id) ? TRACE_TOPIC_DIM : 1);
-                            ctx.fillStyle = paint === 'course'
-                                ? courseFill(courseHue.get(topic.projectId), step, dark, 'globe')
-                                : steps[step];
+                            ctx.fillStyle = fill;
                             ctx.fill('evenodd');
                         }
                     }
@@ -1530,7 +1616,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 ctx.strokeStyle = palette.surface;
                 ctx.lineWidth = lines.cityBorderWidth;
                 ctx.globalAlpha = lines.cityBorderAlpha * here;
-                for (const line of country.borders) if (facesUs(line)) strokeLine(line);
+                // One path per country: its borders never cross each other,
+                // so one stroke paints what one stroke each did (measured no
+                // slower on a phone, unlike one path for a whole kind).
+                ctx.beginPath();
+                for (const line of country.borders) if (facesUs(line)) strokeLine(line, false);
+                ctx.stroke();
             }
             ctx.globalAlpha = 1;
         }
@@ -1617,7 +1708,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const drawable = dirs.every(d => d !== null);
             const legs: SphereLeg[] = drawable ? spherePath(dirs as Vec3[]) : [];
 
-            const view = (u: Vec3) => rotate(u, cam.yaw, cam.pitch, flat);
+            const view = turn;
             const screen = (u: Vec3) => project(view(u), cx, cy, R);
 
             /**
@@ -1866,7 +1957,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // journey is drawn between them at every distance and the ends of a
         // line have to be somewhere.
         if (detail > 0.01 || traceAt) {
-            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number }[] = [];
+            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; claim?: LabelClaim }[] = [];
+            const namesIn = nameFade > 0;
             for (const { p, v: cv } of visible) {
                 if (cv[2] < -0.02) continue;
                 const dim = regionMatches(p.region) ? 1 : 0.16;
@@ -1876,12 +1968,33 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const country = cityA > 0.01 ? cityMap?.get(p.region.id) : undefined;
                 const nameRoom = country ? Math.max(rr, country.cityAngle * R * cityA) : rr;
                 let slot = 0;
+                const nameable = nameRoom > NAME_DOT_MIN && namesIn;
                 for (const { topic, u } of p.topics) {
-                    const v = rotate(u, cam.yaw, cam.pitch, flat);
-                    if (v[2] <= 0) continue;
-                    const s = project(v, cx, cy, R);
-                    if (flat && (s.x < -rr || s.x > w + rr || s.y < -rr || s.y > h + rr)) continue;
-                    const edge = ramped(v[2], 0, LIMB_FADE);
+                    // `turn`, written out: this runs for every topic in view,
+                    // and most of them end at the first test below.
+                    const x1 = u[0] * cY - u[1] * sY;
+                    const y1 = u[0] * sY + u[1] * cY;
+                    const vy = u[2] * cP - y1 * sP, vz = u[2] * sP + y1 * cP;
+                    if (!flat && vz <= 0) continue;
+                    let sx: number, sy: number;
+                    if (flat) {
+                        const sin = clamp(vy, -1, 1);
+                        sx = cx + Math.atan2(x1, vz) * FLAT_DX_DLON * R;
+                        sy = cy - flatRow(sin, Math.sqrt(1 - sin * sin)) * R;
+                    } else {
+                        sx = cx + x1 * R; sy = cy - vy * R;
+                    }
+                    const s = { x: sx, y: sy };
+                    // A dot off the frame is not painted. Zoomed in on the
+                    // planet most of the near side is: thousands of discs a
+                    // frame nobody sees. Its name may still reach into view,
+                    // as it always could on the planet. The reach takes in the
+                    // replay's lit ring (4 px out, 2.5 px wide).
+                    const reach = rr + 6;
+                    const shown = sx >= -reach && sx <= w + reach && sy >= -reach && sy <= h + reach;
+                    if (!shown && (flat || !nameable)) continue;
+                    const depth = flat ? 1 : vz;
+                    const edge = ramped(depth, 0, LIMB_FADE);
                     const isMatch = matched ? matched.has(topic.id) : false;
                     const isFocused = focus?.topic?.id === topic.id || carded?.topic?.id === topic.id;
                     // Per TOPIC once a course is traced, not per cap: a cap the
@@ -1902,49 +2015,47 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // invisible discs is what the floor above would otherwise
                     // cost on every frame of every replay.
                     if (alpha <= 0.004 && lit <= 0.02) continue;
-                    ctx.globalAlpha = alpha;
-                    // A dot is a small cap ON THE GROUND, drawn the way a
-                    // region's cap is: squeezed along the line to the planet's
-                    // centre as the ground turns away. Drawn as a screen circle
-                    // it kept its full width at the limb while the spacing
-                    // between dots shrank, and they piled up into each other.
-                    // The sheet keeps shapes where it is read: a circle.
-                    const shape = flat ? { rx: rr, ry: rr, rotation: 0 } : capEllipse(v, rr / R, cx, cy, R);
-                    ctx.beginPath();
-                    ctx.ellipse(s.x, s.y, shape.rx, shape.ry, shape.rotation, 0, Math.PI * 2);
-                    const dot = topicDotStatus(topic);
-                    const step = dot === 'completed' ? 4 : dot === 'in_progress' ? 2 : 0;
-                    ctx.fillStyle = paint === 'course'
-                        ? courseFill(courseHue.get(topic.projectId), step, dark, 'globe')
-                        : steps[step];
-                    ctx.fill();
-                    if (lit > 0.02) {
-                        // The place the replay is arriving at, lit — and the one
-                        // it is leaving, draining. Both at once while the arrow
-                        // is in the air, so an arrival is something the planet
-                        // does gradually and finishes ON the beat, rather than a
-                        // lamp that switches on after the fact.
-                        ctx.globalAlpha = solid * edge * lit;
-                        ctx.strokeStyle = acc(0.95);
-                        ctx.lineWidth = 2.5;
+                    if (shown) {
+                        ctx.globalAlpha = alpha;
+                        // A dot is a small cap ON THE GROUND, drawn the way a
+                        // region's cap is: squeezed along the line to the planet's
+                        // centre as the ground turns away. Drawn as a screen circle
+                        // it kept its full width at the limb while the spacing
+                        // between dots shrank, and they piled up into each other.
+                        // The sheet keeps shapes where it is read: a circle.
+                        const shape = flat ? { rx: rr, ry: rr, rotation: 0 } : capEllipse([x1, vy, vz], rr / R, cx, cy, R);
                         ctx.beginPath();
-                        ctx.ellipse(s.x, s.y, shape.rx + 4, shape.ry + 4, shape.rotation, 0, Math.PI * 2);
-                        ctx.stroke();
-                    } else if (isMatch || isFocused) {
-                        ctx.strokeStyle = acc(0.95);
-                        ctx.lineWidth = 2;
-                        ctx.stroke();
-                    } else if (rr > 2) {
-                        // Ink, not the hairline rim: a dot now stands on
-                        // ground painted from the same ramp, and an untouched
-                        // topic on an untouched territory is one colour on
-                        // itself without an edge that is not that colour.
-                        ctx.globalAlpha = solid * edge * 0.6 * dim;
-                        ctx.strokeStyle = palette.coast;
-                        ctx.lineWidth = 1;
-                        ctx.stroke();
+                        ctx.ellipse(s.x, s.y, shape.rx, shape.ry, shape.rotation, 0, Math.PI * 2);
+                        ctx.fillStyle = dotPaint(topic).fill;
+                        ctx.fill();
+                        if (lit > 0.02) {
+                            // The place the replay is arriving at, lit — and the one
+                            // it is leaving, draining. Both at once while the arrow
+                            // is in the air, so an arrival is something the planet
+                            // does gradually and finishes ON the beat, rather than a
+                            // lamp that switches on after the fact.
+                            ctx.globalAlpha = solid * edge * lit;
+                            ctx.strokeStyle = acc(0.95);
+                            ctx.lineWidth = 2.5;
+                            ctx.beginPath();
+                            ctx.ellipse(s.x, s.y, shape.rx + 4, shape.ry + 4, shape.rotation, 0, Math.PI * 2);
+                            ctx.stroke();
+                        } else if (isMatch || isFocused) {
+                            ctx.strokeStyle = acc(0.95);
+                            ctx.lineWidth = 2;
+                            ctx.stroke();
+                        } else if (rr > 2) {
+                            // Ink, not the hairline rim: a dot now stands on
+                            // ground painted from the same ramp, and an untouched
+                            // topic on an untouched territory is one colour on
+                            // itself without an edge that is not that colour.
+                            ctx.globalAlpha = solid * edge * 0.6 * dim;
+                            ctx.strokeStyle = palette.coast;
+                            ctx.lineWidth = 1;
+                            ctx.stroke();
+                        }
                     }
-                    if (nameRoom > NAME_DOT_MIN && nameFade > 0 && edge > 0.5) {
+                    if (nameable && edge > 0.5) {
                         wanted.push({ topic, x: s.x, y: s.y, slot: slot++, dot: edge });
                     }
                 }
@@ -1962,7 +2073,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 undimmed: (!matched || matched.has(n.topic.id)) && (!traceAt || traceAt.has(n.topic.id)),
                 size: -n.slot,
             });
-            wanted.sort((a, b) => labelOrder(claimOf(a), claimOf(b)));
+            // Once each, not once per comparison: a sort compares n·log n times.
+            for (const n of wanted) n.claim = claimOf(n);
+            wanted.sort((a, b) => labelOrder(a.claim!, b.claim!));
             const fades = nameAlphaRef.current;
             const onScreen = new Set<number>();
             for (const { topic, x, y, dot } of wanted) {
