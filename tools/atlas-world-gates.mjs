@@ -774,8 +774,31 @@ if (LB) {
         !one(lab => lab.wrapLabel('Reading Practice', 398, 150, style, 300)).ok);
     check('a name cut by the top of the map is dropped, not printed in half',
         !one(lab => lab.wrapLabel('Reading Practice', 200, 3, style, 300)).ok);
+    const regionAt = (cy) => {
+        const c = stub();
+        let box = null;
+        c.fillText = function (t, x, y) { this.drawn.push(t); box = box ?? { y }; };
+        const lab = LB.createLabeller(c, { width: 400, height: 300, ink: '#000', halo: '#fff' });
+        const ok = lab.placeRegion('Mechanics and Thermodynamics', 200, cy, 30, { size: 14, weight: 700, alpha: 1 });
+        return { ok, y: box?.y };
+    };
+    const low = regionAt(296);
+    check('a region name at the bottom edge slides up into view, whole',
+        low.ok && low.y != null && low.y <= 300 - 2, JSON.stringify(low));
+    check('…and one whose middle is below the map is left out, not printed in half',
+        !regionAt(320).ok);
     check('a name under a panel over the map is not placed there',
         !one(lab => { lab.reserve(150, 130, 260, 170); return lab.wrapLabel('Reading Practice', 200, 150, style, 300); }).ok);
+    // A name points at its dot, so the dot must show: a name whose dot is
+    // already covered by an earlier name is not placed, and a placed name's dot
+    // is kept clear of every later one.
+    const dot = (x, y) => ({ x0: x - 4, y0: y - 4, x1: x + 4, y1: y + 4 });
+    check('a name whose dot an earlier name already covers is not placed',
+        !one(lab => { lab.wrapLabel('Reading Practice', 200, 150, style, 300); return lab.wrapLabel('Grammar', 200, 120, style, 300, 2, 'bottom', dot(200, 150)); }).ok);
+    check('…and a placed name\'s dot is not printed across by the next name',
+        !one(lab => { lab.wrapLabel('Grammar', 200, 100, style, 300, 2, 'bottom', dot(200, 150)); return lab.wrapLabel('Reading Practice', 200, 150, style, 300); }).ok);
+    check('…while a dot clear of every name lets its name stand on it',
+        one(lab => lab.wrapLabel('Grammar', 200, 144, style, 300, 2, 'bottom', dot(200, 150))).ok);
     check('…and the map reserves every panel floating over it before placing names',
         /querySelectorAll\('\[data-map-chrome\] \.pointer-events-auto'\)[\s\S]{0,400}labeller\.reserve\(/.test(globeLabels));
 
@@ -787,6 +810,8 @@ if (LB) {
         && !/if \(step === 0\) continue;/.test(globeLabels));
     check('a dot whose name is on the map is ringed in the name\'s ink',
         /if \(placedName && ring\) named\.push/.test(globeLabels) && /ctx\.strokeStyle = palette\.ink;\s*ctx\.lineWidth = 1\.5;/.test(globeLabels));
+    check('…and the name stands above its dot, so the ring is not printed through its letters',
+        /wrapLabel\(topic\.title, x, y - lift,[^;]*'bottom',\s*ring \?/.test(globeLabels));
 }
 
 // ---- what to study next -------------------------------------------------------

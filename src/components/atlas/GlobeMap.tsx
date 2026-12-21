@@ -2141,9 +2141,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const prev = fades.get(topic.id) ?? 0;
                 const next = reduceMotion ? want : prev + (want - prev) * NAME_EASE;
                 if (want === 0 && next < 0.01) { fades.set(topic.id, 0); continue; }
-                const placedName = labeller.wrapLabel(topic.title, x, y, {
+                // The name stands just above its dot, the way a town's name sits
+                // beside its marker on a paper map. Centred on the dot, the
+                // dot's ring showed through the letters as a stray mark.
+                const dotR = (ring ? Math.max(ring.rx, ring.ry, 2.5) : 2.5) + 1;
+                const lift = dotR + 1;
+                // The dot a name points at stays visible: the name goes only
+                // where its dot is uncovered, and no later name crosses it.
+                const placedName = labeller.wrapLabel(topic.title, x, y - lift, {
                     size: labelPx(TOPIC_NAME_PX), weight: 500, alpha: Math.max(next, 0.05),
-                }, Math.min(w * 0.5, 210), 2);
+                }, Math.min(w * 0.5, 210), 2, 'bottom',
+                ring ? { x0: x - dotR, y0: y - dotR, x1: x + dotR, y1: y + dotR } : undefined);
                 fades.set(topic.id, placedName ? next : 0);
                 if (placedName && Math.abs(next - want) > 0.01) fading = true;
                 if (placedName && ring) named.push({ ring, a: ring.a * Math.min(1, next) });
