@@ -177,6 +177,9 @@ const THEME_STORAGE_KEY = 'terramentor-theme';
 
 interface ThemeCache {
     theme?: Theme;
+    /** The phone's bottom bar draws its icons alone (`phone_nav_icons_only`):
+     *  kept here so the first paint does not draw the names and then drop them. */
+    phoneNavIconsOnly?: boolean;
     /** 'system' when the mode follows the system; then `otherVars` and
      *  `otherSurface` hold the other mode, so the boot script can paint
      *  whichever the system asks for on this load. */
@@ -1033,6 +1036,9 @@ interface AppState {
      *  library as a planet. A preference, for the same reason the colour mode
      *  is one: a reader who thinks in the globe should get the globe tomorrow. */
     atlasSurface: AtlasSurface;
+    /** The phone's bottom bar draws its icons alone, its names kept for a
+     *  screen reader (`phone_nav_icons_only`); off, each name sits under its icon. */
+    phoneNavIconsOnly: boolean;
     /** The atlas VIEWER's own dials — how fast a course replays, how long it
      *  stands on each topic, whether the regions print their names, and the
      *  shape of a video made of it. One object because it is one panel, and a
@@ -1335,6 +1341,7 @@ interface AppState {
     setNumberFormat: (style: string) => Promise<void>;
     setAtlasColorMode: (mode: AtlasColorMode) => Promise<void>;
     setAtlasSurface: (surface: AtlasSurface) => Promise<void>;
+    setPhoneNavIconsOnly: (on: boolean) => Promise<void>;
     setDrillTimeScale: (scale: DrillTimeScale) => Promise<void>;
     setCodeRunner: (on: boolean) => Promise<void>;
     setForgiveSpelling: (on: boolean) => Promise<void>;
@@ -1594,6 +1601,7 @@ export const useStore = create<AppState>((set, get) => ({
     keyShortcuts: true,
     atlasColorMode: 'course',
     atlasSurface: 'map',
+    phoneNavIconsOnly: readThemeCache().phoneNavIconsOnly === true,
     atlasSettings: { ...DEFAULT_ATLAS_SETTINGS },
     drillTimeScale: '1',
     codeRunner: true,
@@ -2124,6 +2132,13 @@ export const useStore = create<AppState>((set, get) => ({
         await saveSetting(get, 'atlas_surface', surface, before, surface, value => set({ atlasSurface: value }));
     },
 
+    setPhoneNavIconsOnly: async (on) => {
+        const before = get().phoneNavIconsOnly;
+        const paint = (value: boolean) => { set({ phoneNavIconsOnly: value }); patchThemeCache({ phoneNavIconsOnly: value }); };
+        paint(on);
+        await saveSetting(get, 'phone_nav_icons_only', on ? 'true' : 'false', before, on, paint);
+    },
+
     setDrillTimeScale: async (scale) => {
         const before = get().drillTimeScale;
         set({ drillTimeScale: scale });
@@ -2269,7 +2284,9 @@ export const useStore = create<AppState>((set, get) => ({
             writeWelcomeCache(welcome === 'done');
             const keyShortcuts = settings.key_shortcuts !== 'false';
             setSingleKeyShortcuts(keyShortcuts);
-            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            const phoneNavIconsOnly = settings.phone_nav_icons_only === 'true';
+            patchThemeCache({ phoneNavIconsOnly });
+            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });

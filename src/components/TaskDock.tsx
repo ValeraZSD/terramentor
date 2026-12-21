@@ -470,7 +470,12 @@ export default function TaskDock() {
     // other way to learn that the page it belongs to no longer fills the screen.
     // The panel docks at the line's end, the left in right to left, so the
     // column's centre moves the other way there (`--inline-sign`, index.css).
-    const DOCK_CENTRE = { transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))' } as const;
+    // Over the phone's bottom bar, which keeps clear of the home indicator
+    // itself (`--phone-nav-h`, 0px where there is none).
+    const DOCK_CENTRE = {
+        transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))',
+        bottom: 'calc(0.75rem + max(var(--safe-bottom), var(--phone-nav-h, 0px)))',
+    } as const;
     // When there are more than MAX_VISIBLE tasks, the overflow hides behind a
     // "+N" pill; clicking it reveals the full list (and clicking again re-hides).
     const [showAll, setShowAll] = useState(false);
