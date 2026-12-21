@@ -875,6 +875,36 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
         await s.close();
     }
 
+    // Settings opened while B is out; the learner empties the field before
+    // the read comes back. The emptied field stays empty, and leaving it
+    // sends the empty address after B.
+    {
+        const known = await open(snapA);
+        await known.close();
+        let save;
+        const first = await open(snapA, () => new Promise((yes) => { save = () => yes({ success: true }); }));
+        await React.act(async () => { first.field.focus(); });
+        await type(first.field, 'http://b.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        first.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await first.close();
+        const second = await open(null);
+        await React.act(async () => { second.field.focus(); });
+        await type(second.field, 'http://x.example');
+        await type(second.field, '');
+        await second.rerender(snapA);
+        const shown = second.field.value;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        second.field.blur();
+        save();
+        await settle();
+        check('opened while a save was out: a field emptied before the read stays empty, and leaving it sends the empty address',
+            shown === '' && second.puts.length === 1 && second.puts[0] === '', JSON.stringify({ shown, puts: second.puts }));
+        await second.close();
+    }
+
     // "Use the default" sent, Settings opened again, "Use the default" sent
     // there too; the first is refused, the second saved. The newer one stays.
     {

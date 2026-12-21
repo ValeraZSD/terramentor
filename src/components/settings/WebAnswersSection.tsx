@@ -154,7 +154,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             setSearxngUrl((current) => ((!current && !emptying) || (current.trim() !== '' && current.trim() === before) ? read : current));
         } else {
             if (searxngOut > 0) searxngRead = { address: (settings.searxng_url || '').trim(), savedCount: searxngCountAtOpen.current };
-            setSearxngUrl((current) => current || searxngAhead);
+            // The same for an address emptied on purpose while a write is out.
+            setSearxngUrl((current) => current || (searxngEditedRef.current && searxngOut > 0 ? '' : searxngAhead));
         }
         setWebSearch(settings.ai_web_search === 'on');
     }, [snapshot]);
