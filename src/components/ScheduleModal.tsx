@@ -66,6 +66,10 @@ export default function ScheduleModal() {
     const dialogRef = useRef<HTMLDivElement>(null);
     const deadlineRef = useRef<HTMLInputElement>(null);
     const titleId = useId();
+    const toDeadline = () => {
+        deadlineRef.current?.scrollIntoView({ block: 'center' });
+        deadlineRef.current?.focus({ preventScroll: true });
+    };
     // The panel is read first and edited second: opening on the start-date
     // field put a caret and a selected "07" in the middle of the verdict.
     const closeRef = useRef<HTMLButtonElement>(null);
@@ -280,7 +284,7 @@ export default function ScheduleModal() {
                             ? t("At your best pace everything is done between {{from}} and {{to}}.", span(best))
                             : t("Pick a date your pace can reach."),
                     action: t("Change date"),
-                    run: () => deadlineRef.current?.focus(),
+                    run: toDeadline,
                 };
             }
             // Pausing the other courses needs one plan across the library,
@@ -291,11 +295,11 @@ export default function ScheduleModal() {
     };
     const offers = verdict ? verdict.offers.map(o => offerRow(o, verdict)).filter(o => o != null) : [];
 
-    const label = 'text-sm font-medium text-slate-700 dark:text-slate-300';
+    const label = 'text-sm font-medium text-normal';
 
     return (
         <div
-            className="fixed inset-0 z-50 flex items-center justify-center safe-p-0 bg-black/50"
+            className="fixed inset-0 z-50 flex items-center justify-center safe-p-0 bg-scrim"
             onClick={e => { if (e.target === e.currentTarget) setOpen(false); }}
         >
             <div
@@ -305,14 +309,13 @@ export default function ScheduleModal() {
                 aria-modal="true"
                 aria-labelledby={titleId}
                 data-dialog="plan"
-                className={`bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl mx-4 ${DIALOG_SHELL} outline-none`}
+                className={`bg-surface rounded-xl shadow-2xl w-full max-w-2xl mx-4 ${DIALOG_SHELL} outline-none`}
             >
-                <div className="shrink-0 flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-slate-200 dark:border-slate-700">
+                <div className="shrink-0 flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-line">
                     <div className="min-w-0">
-                        <p className="text-xs text-slate-500 dark:text-slate-400">{t("Plan")}</p>
-                        {/* Two lines at most: a long course name took three on a
-                            phone, a fifth of the screen above a scrolling body. */}
-                        <h2 id={titleId} title={project.name} className="text-lg font-semibold text-slate-900 dark:text-white line-clamp-2">{project.name}</h2>
+                        <p className="text-xs text-muted">{t("Plan")}</p>
+                        {/* The whole name fits three lines on a phone; two cut its end. */}
+                        <h2 id={titleId} title={project.name} className="text-lg font-semibold text-strong line-clamp-3">{project.name}</h2>
                     </div>
                     <IconButton ref={closeRef} size="sm" onClick={() => setOpen(false)} label={t("Close")} tooltip={false} icon={<X className="w-5 h-5" />} className="-me-1.5" />
                 </div>
@@ -320,7 +323,7 @@ export default function ScheduleModal() {
                 <div className={`${DIALOG_BODY} px-6 py-5 space-y-6`}>
                     {hasDate && paceFailed && (
                         // Without this the top of the panel was simply empty.
-                        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-slate-600 dark:text-slate-300">
+                        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-secondary">
                             <span>{t("Could not read your pace.")}</span>
                             <Button size="sm" onClick={loadPace}>{t("Try again")}</Button>
                         </div>
@@ -328,19 +331,22 @@ export default function ScheduleModal() {
                     {verdict && (
                         <section aria-labelledby={`${titleId}-verdict`} className="space-y-2">
                             {/* The headline names the band in words, so no pill
-                                above it: "On pace" over "On pace for May 1" said
+                                above it: "On track" over "On track for May 1" said
                                 it twice. Its icon keeps the band's colour. */}
-                            <h3 id={`${titleId}-verdict`} className="flex items-start gap-2 text-xl font-semibold text-slate-900 dark:text-white">
+                            <h3 id={`${titleId}-verdict`} className="flex items-start gap-2 text-xl font-semibold text-strong">
                                 <VerdictIcon verdict={verdict} className="h-[1em] w-[1em] mt-[0.2em]" />
                                 <span className="min-w-0">{verdictHeadline(verdict, t, today)}</span>
                             </h3>
-                            <p className="text-sm text-slate-600 dark:text-slate-300 max-w-prose">
+                            <p className="text-sm text-secondary max-w-prose">
                                 {verdictSentences(verdict, t, num, today).join(' ')}
                             </p>
+                            {/* The date row and the chip on Today open this panel,
+                                and the date fields sit under the graphs. */}
+                            <Button size="sm" onClick={toDeadline}>{t("Change date")}</Button>
                         </section>
                     )}
                     {!hasDate && (
-                        <p className="text-sm text-slate-600 dark:text-slate-300 max-w-prose">
+                        <p className="text-sm text-secondary max-w-prose">
                             {t("Pick the date you want this course done by. The app then compares it with your own pace.")}
                         </p>
                     )}
@@ -354,12 +360,12 @@ export default function ScheduleModal() {
                     {offers.length > 0 && (
                         <section aria-labelledby={`${titleId}-offers`}>
                             <h3 id={`${titleId}-offers`} className={`${label} mb-2`}>{t("What you can do")}</h3>
-                            <ul className="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-200 dark:divide-slate-700">
+                            <ul className="rounded-xl border border-line divide-y divide-line">
                                 {offers.map(o => (
                                     <li key={o.key} data-offer={o.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                                         <div className="min-w-[12rem] flex-1">
-                                            <p className="text-sm font-medium text-slate-900 dark:text-white">{o.title}</p>
-                                            <p className="text-sm text-slate-500 dark:text-slate-400">{oneStop(o.body)}</p>
+                                            <p className="text-sm font-medium text-strong">{o.title}</p>
+                                            <p className="text-sm text-muted">{oneStop(o.body)}</p>
                                         </div>
                                         <Button onClick={o.run} disabled={o.disabled || busy !== null} busy={o.busy} className="shrink-0 min-w-[9rem]">
                                             {o.action}
@@ -374,7 +380,7 @@ export default function ScheduleModal() {
                         <h3 id={`${titleId}-dates`} className={label}>{t("Dates")}</h3>
                         <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-3">
                             <div>
-                                <label htmlFor={`${titleId}-start`} className="block text-xs text-slate-500 dark:text-slate-400 mb-1">{t("Start Date")}</label>
+                                <label htmlFor={`${titleId}-start`} className="block text-xs text-muted mb-1">{t("Start Date")}</label>
                                 {/* Held while a write is in flight: an edit made then
                                     was shown as saved (and locked) when it was not. */}
                                 <TextInput id={`${titleId}-start`} type="date" value={start} max={end || undefined}
@@ -382,19 +388,19 @@ export default function ScheduleModal() {
                                     aria-invalid={reversed || undefined} onChange={e => setStart(e.target.value)} />
                             </div>
                             <div>
-                                <label htmlFor={`${titleId}-deadline`} className="block text-xs text-slate-500 dark:text-slate-400 mb-1">{t("Deadline")}</label>
+                                <label htmlFor={`${titleId}-deadline`} className="block text-xs text-muted mb-1">{t("Deadline")}</label>
                                 <TextInput ref={deadlineRef} id={`${titleId}-deadline`} type="date" value={end} min={start || undefined}
                                     // Read-only, not disabled: a disabled field greys the
                                     // very date the mark protects until it cannot be read.
                                     // A flat grey well, so it does not look like the
                                     // editable field beside it.
-                                    readOnly={deadlineLocked || busy !== null} className="read-only:bg-slate-100 dark:read-only:bg-slate-800 read-only:cursor-default"
+                                    readOnly={deadlineLocked || busy !== null} className="read-only:bg-fill read-only:cursor-default"
                                     aria-invalid={reversed || undefined}
                                     aria-describedby={deadlineLocked ? `${titleId}-locked` : undefined}
                                     onChange={e => setDeadline(e.target.value)} />
                             </div>
                         </div>
-                        <label className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <label className="flex items-start gap-2.5 text-sm text-normal cursor-pointer">
                             <Checkbox checked={fixed} onChange={toggleMark}disabled={!end || busy !== null} className="mt-0.5" aria-describedby={fixed ? `${titleId}-locked` : undefined} />
                             <span>
                                 {t("Exam date, cannot move")}
@@ -403,14 +409,22 @@ export default function ScheduleModal() {
                                     Hidden from the label's name, read once as the
                                     box's description (a reference reads hidden text). */}
                                 {fixed && (
-                                    <span id={`${titleId}-locked`} aria-hidden="true" className="block text-xs text-slate-500 dark:text-slate-400">
+                                    <span id={`${titleId}-locked`} aria-hidden="true" className="block text-xs text-muted">
                                         {t("The app never offers to move it. Untick it to change the date.")}
                                     </span>
                                 )}
                             </span>
                         </label>
                         {reversed && (
-                            <p role="alert" className="text-sm text-red-700 dark:text-red-400">{t("The deadline is before the start.")}</p>
+                            <p role="alert" className="text-sm text-danger">{t("The deadline is before the start.")}</p>
+                        )}
+                        {/* With the dates it takes away, and quiet: in red beside
+                            Save it was the loudest thing in the dialog. It asks
+                            before it does anything. */}
+                        {hasDate && !savedFixed && (
+                            <Button size="sm" onClick={remove} disabled={busy !== null} busy={busy === 'remove'}>
+                                {t("Remove schedule")}
+                            </Button>
                         )}
                     </section>
 
@@ -436,8 +450,8 @@ export default function ScheduleModal() {
                                         // The ring stands off the button: on a filled
                                         // day an accent ring flush with the accent
                                         // fill read as one bigger button.
-                                        className={`${CONTROL_BASE} focus-visible:ring-offset-2 ring-offset-white dark:ring-offset-slate-800 min-w-0 w-full h-10 touch:h-11 px-0 ${longDayNames ? 'text-xs' : 'text-sm'} border ${on
-                                            ? 'bg-accent border-accent text-white can-hover:hover:bg-accent/90'
+                                        className={`${CONTROL_BASE} focus-visible:ring-offset-2 ring-offset-surface min-w-0 w-full h-10 touch:h-11 px-0 ${longDayNames ? 'text-xs' : 'text-sm'} border ${on
+                                            ? 'bg-accent border-accent text-on-accent can-hover:hover:bg-accent/90'
                                             : CONTROL_VARIANT.neutral}`}
                                     >
                                         {name}
@@ -448,14 +462,7 @@ export default function ScheduleModal() {
                     </section>
                 </div>
 
-                <div className="shrink-0 px-6 py-4 bg-slate-50 dark:bg-slate-700/30 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
-                    <div>
-                        {hasDate && !savedFixed && (
-                            <Button variant="danger" onClick={remove} disabled={busy !== null} busy={busy === 'remove'}>
-                                {t("Remove schedule")}
-                            </Button>
-                        )}
-                    </div>
+                <div className="shrink-0 px-6 py-4 bg-raised border-t border-line flex items-center justify-end gap-3">
                     <Button variant="primary" onClick={save} disabled={!canSave} busy={busy === 'save'}>
                         {t("Save")}
                     </Button>

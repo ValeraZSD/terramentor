@@ -26,7 +26,7 @@ export default function PaceIndicator({ full }: { full: boolean }) {
     return (
         <div className="flex items-center gap-2 min-w-0">
             <VerdictPill verdict={verdict} t={t} />
-            {line && <span className="text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">{line}</span>}
+            {line && <span className="text-xs text-secondary whitespace-nowrap">{line}</span>}
         </div>
     );
 }

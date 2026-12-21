@@ -22,26 +22,26 @@ import { dateRangeLabel, uiLocale } from '../../utils/locale';
  * flag on the date and the tick beside a week that is met (on pace's green).
  */
 export const TONE_TEXT: Record<VerdictBand, string> = {
-    on_pace: 'text-emerald-700 dark:text-emerald-300',
-    under_pace: 'text-amber-700 dark:text-amber-300',
-    tight: 'text-amber-700 dark:text-amber-300',
-    out_of_reach: 'text-red-700 dark:text-red-300',
-    passed: 'text-red-700 dark:text-red-300',
-    learning: 'text-slate-600 dark:text-slate-300',
-    done: 'text-emerald-700 dark:text-emerald-300',
-    no_date: 'text-slate-600 dark:text-slate-300',
+    on_pace: 'text-success',
+    under_pace: 'text-warning',
+    tight: 'text-warning',
+    out_of_reach: 'text-danger',
+    passed: 'text-danger',
+    learning: 'text-secondary',
+    done: 'text-success',
+    no_date: 'text-secondary',
 };
 
 /** The pill's tint behind those words. */
 const TINT: Record<VerdictBand, string> = {
-    on_pace: 'bg-emerald-500/10',
-    under_pace: 'bg-amber-500/10',
-    tight: 'bg-amber-500/10',
-    out_of_reach: 'bg-red-500/10',
-    passed: 'bg-red-500/10',
-    learning: 'bg-slate-500/10',
-    done: 'bg-emerald-500/10',
-    no_date: 'bg-slate-500/10',
+    on_pace: 'bg-success-soft',
+    under_pace: 'bg-warning-soft',
+    tight: 'bg-warning-soft',
+    out_of_reach: 'bg-danger-soft',
+    passed: 'bg-danger-soft',
+    learning: 'bg-fill',
+    done: 'bg-success-soft',
+    no_date: 'bg-fill',
 };
 
 const ICON: Record<VerdictBand, LucideIcon> = {
@@ -56,18 +56,23 @@ const ICON: Record<VerdictBand, LucideIcon> = {
 };
 
 export const LABEL: Record<VerdictBand, string> = {
-    on_pace: k("On pace"),
-    under_pace: k("Under pace"),
-    tight: k("Tight"),
-    out_of_reach: k("Out of reach"),
+    on_pace: k("On track"),
+    under_pace: k("Behind schedule"),
+    tight: k("Needs your best pace"),
+    out_of_reach: k("Date out of reach"),
     passed: k("Date passed"),
-    learning: k("Learning your pace"),
+    learning: k("Too early to tell"),
     done: k("Done"),
     no_date: k("No date"),
 };
 
 /** The bands where the date does not fit the learner's pace. */
 export const MISSES: ReadonlySet<VerdictBand> = new Set(['under_pace', 'tight', 'out_of_reach']);
+
+/** The verdict a dot is drawn for: one that asks the learner to do something. */
+export function dotOf(v: PaceVerdict | null | undefined): PaceVerdict | null {
+    return v && (MISSES.has(v.band) || v.band === 'passed') ? v : null;
+}
 
 /** The band as a dot's fill, for the corner of the plan button. */
 const DOT: Record<VerdictBand, string> = {
@@ -76,14 +81,15 @@ const DOT: Record<VerdictBand, string> = {
     tight: 'bg-amber-500',
     out_of_reach: 'bg-red-500',
     passed: 'bg-red-500',
-    learning: 'bg-slate-400',
+    learning: 'bg-mark',
     done: 'bg-emerald-500',
-    no_date: 'bg-slate-400',
+    no_date: 'bg-mark',
 };
 
 /**
- * The verdict where there is no room for its word: a dot on the corner of the
- * button that opens the plan. On a phone the pill took a tab's room
+ * A date that will be missed, where there is no room for its word: a dot on the
+ * corner of the button that opens the plan. Only then: a dot on every dated
+ * course was a mark nobody could explain (`dotOf`). On a phone the pill took a tab's room
  * ("Dash…"), and its icon alone (a red ✕) read as a close button. The word
  * travels in the button's own name, so it is never colour alone.
  */
@@ -92,7 +98,7 @@ export function VerdictDot({ verdict }: { verdict: PaceVerdict }) {
         <span
             data-verdict={verdict.band}
             aria-hidden="true"
-            className={`absolute -top-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 ${DOT[verdict.band]}`}
+            className={`absolute -top-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface ${DOT[verdict.band]}`}
         />
     );
 }
@@ -114,7 +120,7 @@ export function VerdictPill({ verdict, t, className = '' }: {
 
 /**
  * The band's icon in its colour, for beside a sentence that already names the
- * band in words (the plan's headline): a pill there said "On pace" twice.
+ * band in words (the plan's headline): a pill there said "On track" twice.
  */
 export function VerdictIcon({ verdict, className = '' }: { verdict: PaceVerdict; className?: string }) {
     const Icon = ICON[verdict.band];
@@ -441,13 +447,13 @@ export function labelsClear(placed: Partial<Record<StripLabel, PlacedLabel>>, ga
 export function verdictHeadline(v: PaceVerdict, t: TFunction, today: string): string {
     const date = v.deadline ? shortDay(v.deadline, today) : '';
     switch (v.band) {
-        case 'on_pace': return t("On pace for {{date}}", { date });
-        case 'under_pace': return t("Under pace for {{date}}", { date });
+        case 'on_pace': return t("On track for {{date}}", { date });
+        case 'under_pace': return t("Behind schedule for {{date}}", { date });
         case 'tight': return t("{{date}} needs your best pace", { date });
         case 'out_of_reach': return t("{{date}} is out of reach", { date });
         case 'passed': return t("{{date}} has passed", { date });
         case 'done': return t("Nothing left before {{date}}", { date });
-        default: return t("Too early to judge {{date}}", { date });
+        default: return t("Finish by {{date}}", { date });
     }
 }
 
@@ -479,7 +485,7 @@ export function verdictSentences(v: PaceVerdict, t: TFunction, num: Num, today: 
             ? t("No new card met for {{n}} weeks.", { count: v.quietWeeks, n: num(v.quietWeeks) })
             : t("Nothing closed for {{n}} weeks.", { count: v.quietWeeks, n: num(v.quietWeeks) }));
     } else {
-        out.push(t("Your recent pace is {{n}} a week.", { n: rate(num, v.recent) }));
+        out.push(recentPace(v, t, num));
     }
     if (sentencesGiveBest(v.band)) out.push(t("Your best month was {{n}} a week.", { n: rate(num, v.best) }));
     if (v.band === 'out_of_reach' && v.fits != null) {
@@ -489,21 +495,46 @@ export function verdictSentences(v: PaceVerdict, t: TFunction, num: Num, today: 
     return out.map(oneStop);
 }
 
+/** "Finish by Feb 1, 2027": a course's date as a line of its own (the course page). */
+export function finishBy(date: string, t: TFunction, today: string): string {
+    return t("Finish by {{date}}", { date: shortDay(date, today) });
+}
+
+/** What the date asks for, with its unit: "Needs 2 a week" was read as two hours. */
+function needs(v: PaceVerdict, t: TFunction, num: Num): string {
+    const n = rate(num, v.needed);
+    return v.unit === 'cards'
+        ? t("New cards needed a week: {{n}}.", { n })
+        : t("Topics needed a week: {{n}}.", { n });
+}
+
+/**
+ * The learner's own rate. It counts the work of every course, so with another
+ * dated course open it says so: beside a graph of this course alone, a week
+ * spent on the other one read as a mistake.
+ */
+function recentPace(v: PaceVerdict, t: TFunction, num: Num): string {
+    const n = rate(num, v.recent);
+    return (v.otherCourses ?? 0) > 0
+        ? t("Across all your courses, your recent pace is {{n}} a week.", { n })
+        : t("Your recent pace is {{n}} a week.", { n });
+}
+
 /** The one line beside a pill on a card or in the course header; null when the pill says it all. */
 export function verdictLine(v: PaceVerdict, t: TFunction, num: Num): string | null {
     const cards = v.unit === 'cards';
     switch (v.band) {
         case 'out_of_reach':
         case 'tight':
-            return `${t("Needs {{n}} a week.", { n: rate(num, v.needed) })} ${t("Your best month was {{n}} a week.", { n: rate(num, v.best) })}`;
+            return `${needs(v, t, num)} ${t("Your best month was {{n}} a week.", { n: rate(num, v.best) })}`;
         case 'under_pace':
-            return `${t("Needs {{n}} a week.", { n: rate(num, v.needed) })} ${v.quietWeeks >= 2
+            return `${needs(v, t, num)} ${v.quietWeeks >= 2
                 ? (cards
                     ? t("No new card met for {{n}} weeks.", { count: v.quietWeeks, n: num(v.quietWeeks) })
                     : t("Nothing closed for {{n}} weeks.", { count: v.quietWeeks, n: num(v.quietWeeks) }))
-                : t("Your recent pace is {{n}} a week.", { n: rate(num, v.recent) })}`;
+                : recentPace(v, t, num)}`;
         case 'on_pace':
-            return `${t("Needs {{n}} a week.", { n: rate(num, v.needed) })} ${t("Your recent pace is {{n}} a week.", { n: rate(num, v.recent) })}`;
+            return `${needs(v, t, num)} ${recentPace(v, t, num)}`;
         case 'learning':
             return v.early ? t("This date already needs at least twice your first week's pace.") : null;
         case 'passed':
