@@ -172,24 +172,33 @@ const SAME_SINCE_PLURAL_SWEEP = {
         '{{width}} × {{height}} pixels', 'Building widget…', 'Designing the widget…', 'Drawing…', 'Generating…',
         'Planning the scene…', 'Reasoning…', 'The model reasoned for', 'It moved on {{count}} times',
         // The server's refusals (2026-11-21): "Zeichen" again.
-        'At most {{count}} characters', 'New password must be at least', 'Password must be at least'],
+        'At most {{count}} characters', 'New password must be at least', 'Password must be at least',
+        // The 2026-12 read: "Kapitel", "Vorkommen" and "Zeichen" do not inflect; "-mal" is an adverb.
+        '{{count}} chapters', '{{count}} occurrences', 'Longer than {{count}} characters', 'Read it first ({{fmt}} characters)',
+        'listed documents {{count}} times', 'looked through your past answers {{count}} times'],
     fr: ['({{length}} chars)', '{{chars}} chars', '{{rows}} of {{max}} events', '{{times}} times',
         'Writing search words for {{count}} courses',
         // "mois" is the same word in the plural.
-        '{{count}} months'],
+        '{{count}} months',
+        // "fois" and "cours" are the same word in the plural.
+        'listed documents {{count}} times', 'looked up {{count}} projects'],
     it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,',
         'A message may carry at most', 'Attach at most', 'Reading {{count}} files'],
     nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links', 'It moved on {{count}} times',
         // "uur" and "jaar" after a number stay singular: "3 uur", "2 jaar".
         '{{count}} hours or less', '{{count}} years'],
     // Polish "z {{count}} części": "części" is the genitive singular and plural alike.
-    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read'],
+    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read',
+        // "{{times}}× standardowej prędkości": the sign, not a counted noun.
+        '{{times}} times the standard speed'],
     ru: ['({{length}} chars)', '{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
         'A sitting of {{n}}', 'Building widget…', 'Busiest day', 'Designing the widget…', 'Drawing…', 'Generating…',
         'Planning the scene…', 'You reviewed all {{length}} flashcards'],
     uk: ['{{date}}: {{done}} things done', '{{length}} questions', '{{resourceCount}} links', '{{round}}% recalled over',
         '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
-        'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews'],
+        'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews',
+        // "завдання", "питання": -ння neuters again.
+        '{{count}} items', 'feed questions'],
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
 
