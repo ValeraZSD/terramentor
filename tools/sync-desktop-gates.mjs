@@ -451,6 +451,18 @@ console.log('--- large lines, a full library, a plan with no room ---');
     const id = kept.find(k => k.reason === 'too_large').id;
     check('a kept version can be let go', [A.driver.forgetKept(id), A.driver.kept().some(k => k.id === id)], [true, false]);
 
+    // A body the site gave up on as too slow (408) is a busy moment, not a
+    // failure: the round reads as "later", never "Sync did not finish".
+    A.net.hook = (url) => (url.includes('/api/sync/push') ? new Response(JSON.stringify({ refused: 'too_slow' }), { status: 408, headers: { 'content-type': 'application/json', connection: 'close' } }) : null);
+    A.run("UPDATE flashcards SET back = 'sent too slowly' WHERE front = 'Biology front 0.0'");
+    A.driver.syncNow();
+    await A.idle();
+    check('a body the site timed out (408) reads as later, not as an error', A.status().phase, 'offline');
+    A.net.hook = null;
+    A.driver.syncNow();
+    await A.idle();
+    check('…and goes on the next round', masterDb.prepare("SELECT COUNT(*) FROM flashcards WHERE back = 'sent too slowly'").pluck().get(), 1);
+
     // A full library on the master: every line waits, nothing is lost.
     A.net.hook = (url) => (url.includes('/api/sync/push') ? new Response(JSON.stringify({ refused: 'library_full' }), { status: 507, headers: { 'content-type': 'application/json' } }) : null);
     A.run("UPDATE flashcards SET back = 'held while full' WHERE front = 'Biology front 0.0'");
@@ -463,7 +475,10 @@ console.log('--- large lines, a full library, a plan with no room ---');
     check('room again: the held line goes, the notice goes', [A.status().notices, masterDb.prepare("SELECT COUNT(*) FROM flashcards WHERE back = 'held while full'").pluck().get()], [[], 1]);
 
     // A plan with no room for a file: the file waits on this computer.
-    let asked = null;
+    // The round just before refreshed the account if it was due, so any ask
+    // below comes from the refusal itself.
+    let asked = null, accountAsks = 0;
+    A.net.hook = (url) => { if (url.includes('/api/sync/account')) accountAsks++; return null; };
     globalThis.__room = (f) => { asked = f; return 'over_plan'; };
     const pic = Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 300 }, (_, i) => i % 256)]);
     const { hash, size } = A.stores.media.put(pic);
@@ -475,6 +490,11 @@ console.log('--- large lines, a full library, a plan with no room ---');
     check('the plan is asked with the file and the computer', [asked?.store, asked?.hash, asked?.size, asked?.device], ['media', hash, size, deviceId(A.db)]);
     check('no room on the plan: the file stays on this computer, said why', [mediaStorage.exists(hash), A.status().files.localReasons], [false, { over_plan: 1 }]);
     check('…while its row went up', masterDb.prepare('SELECT COUNT(*) FROM media_files WHERE hash = ?').pluck().get(hash), 1);
+    check('…and the storage bar is asked again at once, not up to 5 min later', accountAsks, 1);
+    A.driver.syncNow();
+    await A.idle();
+    check('…but not every round while the same file waits', accountAsks, 1);
+    A.net.hook = null;
     globalThis.__room = null;
     A.driver.syncNow();
     await A.idle();

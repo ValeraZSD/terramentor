@@ -8,7 +8,8 @@
 // Every failure is a `SyncHttpError` with a `kind` the driver (syncDriver.js)
 // acts on, never shown raw:
 //   offline        no answer at all (no network, the name does not resolve, a timeout)
-//   later          429, 502, 503, 504: try again later (`retryAfterMs` when the master said)
+//   later          408, 429, 502, 503, 504: try again later (`retryAfterMs` when the master
+//                  said); 408 is the site giving up on a body that came in too slowly
 //   not_connected  401: this computer's key was removed; never retried
 //   failed         anything else: a refusal the master gave, or an answer that is no answer
 //
@@ -33,7 +34,7 @@ export class SyncHttpError extends Error {
     }
 }
 
-const LATER = new Set([429, 502, 503, 504]);
+const LATER = new Set([408, 429, 502, 503, 504]);
 const TIMEOUT_MS = 60_000;
 
 /** The master's address as the app keeps it: an origin, https unless it is this computer. */

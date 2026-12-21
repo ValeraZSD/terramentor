@@ -205,8 +205,12 @@ export function createSyncDriver(deps) {
             s.paused = rows.paused;
             return;
         }
+        const heldBefore = overPlan(s.files);
         const files = await fileRound(db, stores, master, { now: now() });
         s.files = fileState(db, stores);
+        // A file the plan just refused: the storage bar is asked again now, or
+        // it shows room beside "waits for room" until the 5-minute refresh.
+        const planRefused = overPlan(s.files) > heldBefore;
         s.paused = files.paused ?? null;
         s.mark = mark;
         s.clockWarning = !!rows.clockWarning;
@@ -216,8 +220,10 @@ export function createSyncDriver(deps) {
         };
         s.firstCopy = null;
         s.backup = s.backup && now() - s.backup.at < 7 * 86_400_000 ? s.backup : null;
-        if (now() - s.accountAt > ACCOUNT_EVERY_MS) await refreshAccount(master);
+        if (planRefused || now() - s.accountAt > ACCOUNT_EVERY_MS) await refreshAccount(master);
     }
+
+    const overPlan = (files) => (files ? files.local.filter(f => f.reason === 'over_plan').length : 0);
 
     async function refreshAccount(master) {
         try {
