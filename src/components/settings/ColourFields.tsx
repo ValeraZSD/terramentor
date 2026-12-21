@@ -1,5 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { parseSettingsHash, settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import ColorField, { ACCENT_COLORS, THEME_TINTS } from '../ui/ColorField';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -57,6 +59,12 @@ function Dot({ hex, page = false }: { hex: string; page?: boolean }) {
 export function ColourChooser() {
     const { t: tr } = useTranslation();
     const [target, setTarget] = useState<Target>('page');
+    // A link to the app icon (`#general/app-icon`, from search) opens its tab,
+    // so the row it names is drawn for Settings to scroll to.
+    const { hash } = useLocation();
+    useEffect(() => {
+        if (parseSettingsHash(hash).target === 'app-icon') setTarget('icon');
+    }, [hash]);
     const theme = useStore(s => s.theme);
     const themeTint = useStore(s => s.themeTint);
     const accentColor = useStore(s => s.accentColor);
@@ -86,7 +94,9 @@ export function ColourChooser() {
                 ]}
             />
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">{line}</p>
-            <div className="mt-4" role="group" aria-label={name[target]}>
+            {/* Padding held out by negative margins: the flash ring of a link
+                to the app icon is drawn in it, clear of the swatches. */}
+            <div id={target === 'icon' ? settingTargetId('app-icon') : undefined} className="mt-2 -mx-2 -mb-2 p-2" role="group" aria-label={name[target]}>
                 {target === 'page' && <ThemeTintField />}
                 {target === 'accent' && <AccentField />}
                 {target === 'icon' && <><AppIconColour /><AppIconShape /></>}

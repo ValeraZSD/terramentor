@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { useStore } from '../../store';
 import { api } from '../../api';
@@ -95,7 +96,7 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
 
     const shown = items ? (all ? items : items.slice(0, FIRST)) : [];
     return (
-        <section className={active ? 'mb-8' : 'hidden'}>
+        <section id={settingTargetId('recently-deleted')} className={active ? 'mb-8' : 'hidden'}>
             <h2 className={GROUP_CAPTION}>{tr("Recently deleted")}</h2>
             <div className="mb-2 px-1">
                 <SettingNote>

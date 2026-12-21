@@ -3590,6 +3590,7 @@ export const useStore = create<AppState>((set, get) => ({
             const results = await api.search(trimmed, {
                 projectId: currentProjectId || undefined,
                 limit: 8,
+                lang: i18n.language,
             });
             if (seq !== searchSeq) return;
             set({ searchResults: results, searchResultsQuery: trimmed, searchLoading: false });

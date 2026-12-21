@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { ArrowDownUp, Download, Upload, Trash2, Layers, Terminal, MessageSquareWarning } from 'lucide-react';
@@ -93,7 +94,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
 
     return (
         <>
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section id={settingTargetId('import-export')} className={active ? 'mb-8' : 'hidden'}>
                 <h2 className={GROUP_CAPTION}>{tr("Import & Export")}</h2>
                 <div className="mb-2 px-1">
                     <SettingNote>
@@ -149,7 +150,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 people arriving with an existing collection, and
                 burying it next to "export as JSON" would hide the
                 one thing that gives a new user content on day one. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section id={settingTargetId('anki')} className={active ? 'mb-8' : 'hidden'}>
                 <h2 className={GROUP_CAPTION}>{tr("Coming from Anki?")}</h2>
                 <div className="mb-2 px-1">
                     <SettingNote>

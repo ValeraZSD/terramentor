@@ -12,15 +12,17 @@ import type {
     SearchNodeResult,
     SearchResourceResult,
     SearchDocumentResult,
+    SearchSettingResult,
 } from '../types';
 import {
-    Search, X, Folder, FileText, Link, BookOpen,
+    Search, X, Folder, FileText, Link, BookOpen, Settings as SettingsIcon,
     Loader2, RefreshCw, ExternalLink,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { Button, IconButton } from './ui/Button';
 import { safeHref } from '../utils/url';
+import { settingEntry } from '../../server/settingsIndex.js';
 
 function useDebounce<T>(value: T, delay: number): T {
     const [debounced, setDebounced] = useState(value);
@@ -38,7 +40,11 @@ const CATEGORIES = [
     { key: 'node' as const, label: k("Topics"), icon: FileText, color: 'text-blue-600 dark:text-blue-400', bg: 'bg-blue-50 dark:bg-blue-950' },
     { key: 'resource' as const, label: k("Resources"), icon: Link, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950' },
     { key: 'document' as const, label: k("Documents"), icon: BookOpen, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950' },
+    { key: 'setting' as const, label: k("Settings"), icon: SettingsIcon, color: 'text-slate-600 dark:text-slate-300', bg: 'bg-slate-100 dark:bg-slate-900' },
 ];
+
+/** A setting's icon chip: the app's own grey, not a project's colour. */
+const SETTING_COLOR = '#64748B';
 
 function getItemColor(item: SearchResultItem): string {
     switch (item.type) {
@@ -46,6 +52,7 @@ function getItemColor(item: SearchResultItem): string {
         case 'node': return item.projectColor || '#3B82F6';
         case 'resource': return item.projectColor || '#3B82F6';
         case 'document': return item.projectColor || '#3B82F6';
+        case 'setting': return SETTING_COLOR;
     }
 }
 
@@ -62,6 +69,9 @@ function getItemSubtitle(item: SearchResultItem): string {
             return item.nodeTitle || item.projectName || '';
         case 'document':
             return item.projectName || '';
+        case 'setting':
+            // Where it lives: "Accessibility › Reading".
+            return [item.pageLabel, item.groupLabel].filter(Boolean).join(' › ');
     }
 }
 
@@ -71,6 +81,9 @@ function getItemSnippet(item: SearchResultItem): string {
         case 'node': return item.snippet;
         case 'resource': return item.snippet;
         case 'document': return item.snippet;
+        // The other word that found it ("dark" for Theme); the title carries
+        // its own highlight otherwise.
+        case 'setting': return item.matched;
     }
 }
 
@@ -80,6 +93,9 @@ function getItemMatchField(item: SearchResultItem): string {
         case 'node': return item.matchField;
         case 'resource': return item.matchField;
         case 'document': return item.matchField;
+        // Its field names (keywords, path) mean nothing to a reader; the
+        // matched word stands in the snippet instead.
+        case 'setting': return '';
     }
 }
 
@@ -89,6 +105,7 @@ function getItemMatchRanges(item: SearchResultItem): Array<{ start: number; end:
         case 'node': return item.matchRanges;
         case 'resource': return item.matchRanges;
         case 'document': return item.matchRanges;
+        case 'setting': return item.matched ? [] : item.matchRanges;
     }
 }
 
@@ -314,6 +331,8 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
             ...searchResults.nodes,
             ...searchResults.resources,
             ...searchResults.documents,
+            // A row drawn only where there are keys is not offered without them.
+            ...(searchResults.settings ?? []).filter(s => hasKeyboard || settingEntry(s.id)?.needs !== 'keyboard'),
         ]) {
             const itemId = item.type === 'node'
                 ? (item as SearchNodeResult).nodeId
@@ -321,7 +340,9 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
                     ? (item as SearchResourceResult).nodeId
                     : item.type === 'document'
                         ? (item as SearchDocumentResult).documentId
-                        : item.projectId;
+                        : item.type === 'setting'
+                            ? (item as SearchSettingResult).id
+                            : item.projectId;
             const key = `${item.type}-${itemId}-${item.title}`;
             if (!seen.has(key)) {
                 seen.add(key);
@@ -345,7 +366,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
         return combined
             .sort((a, b) => (b.score || 0) - (a.score || 0))
             .slice(0, 30);
-    }, [searchResults, instantResults]);
+    }, [searchResults, instantResults, hasKeyboard]);
 
     // Trigger backend search on debounced query
     useEffect(() => {
@@ -416,6 +437,10 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
             navigate(docItem.nodeId
                 ? `/project/${docItem.projectId}/tree/${docItem.nodeId}`
                 : `/project/${docItem.projectId}`);
+        } else if (item.type === 'setting') {
+            // Settings opens the page, scrolls to the row, flashes it and
+            // puts the focus on its control (`revealSetting`).
+            navigate((item as SearchSettingResult).href);
         }
         handleClose();
     };
@@ -506,7 +531,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
                                     value={query}
                                     onChange={e => setQuery(e.target.value)}
                                     onKeyDown={handleKeyDown}
-                                    placeholder={tr("Search projects, topics, resources, documents…")}
+                                    placeholder={tr("Search…")}
                                     className="flex-1 bg-transparent text-slate-900 dark:text-white placeholder-slate-400 outline-none text-base"
                                     autoComplete="off"
                                     autoCorrect="off"
@@ -591,7 +616,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
                                     <div className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
                                         <p className="text-sm">{tr("Start typing to search…")}</p>
                                         <p className="text-xs mt-1 text-slate-500 dark:text-slate-400">
-                                            {tr("Searches projects, topics, resources, and documents")}
+                                            {tr("Searches projects, topics, resources, documents and settings")}
                                         </p>
                                     </div>
                                 )}

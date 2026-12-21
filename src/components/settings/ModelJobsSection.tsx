@@ -252,6 +252,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     bodies that a `slate-100` line could not part. */}
                 <Panel flush className="divide-y divide-slate-200 dark:divide-slate-700">
                     <ModelJobRow
+                        id={settingTargetId('resource-hunting')}
                         icon={Search}
                         title={tr("Resource hunting")}
                         desc={tr("Searches the web for links for every topic while a project is created.")}
@@ -295,6 +296,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     </ModelJobRow>
 
                     <ModelJobRow
+                        id={settingTargetId('photos')}
                         icon={Camera}
                         title={tr("Photos")}
                         desc={tr("Finds freely licensed photos for topics you learn by looking.")}
@@ -319,6 +321,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     </ModelJobRow>
 
                     <ModelJobRow
+                        id={settingTargetId('pdf-math')}
                         icon={FileText}
                         title={tr("PDF math recovery")}
                         desc={tr("Re-reads PDF pages whose formulas were lost.")}
@@ -380,6 +383,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     </ModelJobRow>
 
                     <ModelJobRow
+                        id={settingTargetId('atlas-names')}
                         icon={MapIcon}
                         title={tr("Atlas region names")}
                         desc={tr("Names each region of your map from its topics. Without a model, a region takes its central topic’s title.")}
@@ -414,6 +418,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     </ModelJobRow>
 
                     <ModelJobRow
+                        id={settingTargetId('card-pictures')}
                         icon={ImageIcon}
                         title={tr("Describe card pictures")}
                         desc={tr("Describes photo questions, so the AI and screen readers can read them.")}

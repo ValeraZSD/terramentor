@@ -85,7 +85,9 @@ export function SettingHelp({ text }: { text: React.ReactNode }) {
  * A titled card holding setting rows. The rows draw their own top border via
  * `divide-y`, so a row never has to know whether it is first.
  */
-export function SettingGroup({ title, intro, children, className = '' }: {
+export function SettingGroup({ id, title, intro, children, className = '' }: {
+    /** For a link into Settings (`utils/settingTarget.ts`) to find it. */
+    id?: string;
     title: React.ReactNode;
     /** A paragraph under the heading, kept closed until asked for. */
     intro?: React.ReactNode;
@@ -93,7 +95,7 @@ export function SettingGroup({ title, intro, children, className = '' }: {
     className?: string;
 }) {
     return (
-        <section className={`mb-6 ${className}`}>
+        <section id={id} className={`mb-6 ${className}`}>
             {/* A caption, not a headline: it labels the card below it rather
                 than announcing a chapter. Still an h2 — the page's outline is
                 what a screen reader navigates by. */}

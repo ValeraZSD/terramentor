@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { Code2, Check, Copy, ArrowDownCircle, RefreshCw, RotateCw, Bug } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
@@ -78,6 +79,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         phone put every button under its text with the right
                         half of the card empty beside the Channel menu. */}
                     <SettingRow
+                        id={settingTargetId('version')}
                         label={appVersion ? tr("Version {{version}}", { version: appVersion.version }) : tr("Version unavailable")}
                         detail={<span className="break-words">
                             {appVersion
@@ -115,6 +117,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         ships off so SECURITY.md's idle-and-capture procedure
                         stays true on a default install. */}
                     <SettingRow
+                        id={settingTargetId('updates')}
                         label={tr("Updates")}
                         detail={<>
                                 <span className="block">
@@ -236,6 +239,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         would make the one control the AGPL actually
                         requires the hardest to find on the page. */}
                     <SettingRow
+                        id={settingTargetId('report-problem')}
                         label={tr("Found a problem?")}
                         detail={tr("You see the details first and submit it yourself.")}
                         control={
@@ -257,6 +261,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         Source link in the interface as the way a web
                         application does it. */}
                     <SettingRow
+                        id={settingTargetId('source-code')}
                         label={tr("Source code")}
                         // The licence by name, linked; what it lets you do is
                         // the licence's own page.

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Globe, SlidersHorizontal, Trash2 } from 'lucide-react';
@@ -222,7 +223,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         the same permission a second time. What replaced
                         it is a line under the composer saying the
                         answer CAN search — state, not a control. */}
-                    <div className="p-4">
+                    <div id={settingTargetId('web-answers')} className="p-4">
                         <div className="flex items-center justify-between gap-4">
                             <div className="min-w-0">
                                 <p className="font-medium text-slate-900 dark:text-white">{tr("Let answers use the web")}</p>
@@ -242,6 +243,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         without either, so they wait behind one row instead of
                         standing between the switch and everything below. */}
                     <ExpandableSection
+                        id={settingTargetId('advanced-search')}
                         variant="row"
                         icon={SlidersHorizontal}
                         title={tr("Advanced search")}

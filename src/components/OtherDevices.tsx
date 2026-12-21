@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Smartphone, QrCode as QrIcon, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../utils/settingTarget';
 import { api } from '../api';
 import { useStore } from '../store';
 import type { ConnectedDevice, PairingOffer, ServeProblem } from '../types';
@@ -188,6 +189,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                     code on the right of it (under it only when the card is too
                     narrow for both), and whatever the press opened underneath. */}
                 <SettingRow
+                    id={settingTargetId('connect-phone')}
                     label={t("Connect a phone")}
                     hint={!offer?.url ? t("Show a code here and scan it with the phone. It works once, for 10 minutes.") : undefined}
                     control={!offer ? (
@@ -265,6 +267,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                 )}
                 {tailscale?.login && !authEnabled && (
                     <SettingRow
+                        id={settingTargetId('tailscale')}
                         label={t("Tailscale")}
                         // Off is how a new library starts (server/devices.js),
                         // so the off hint says what the switch would do.
