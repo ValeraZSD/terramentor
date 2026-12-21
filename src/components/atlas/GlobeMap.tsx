@@ -1576,9 +1576,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // the topics it holds, each a place of about one size with a border of
         // its own (`globeCities.ts`). Every city is filled in its topic's own
         // colour, the one its dot carries: the course's hue at the topic's
-        // rung. Only started cities used to be filled, so an untouched city
-        // kept the country's colour, a mix of every course in it, while its
-        // dot said which course it was. Every city gets its border.
+        // rung, started or not: the country's own colour is a mix of every
+        // course in it, and a city wearing it would contradict its dot.
+        // Every city gets its border.
         if (cityMap && cityA > 0.01) {
             for (const land of terrain.territories) {
                 const country = cityMap.get(land.id);
