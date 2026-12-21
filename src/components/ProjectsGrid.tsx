@@ -1,10 +1,11 @@
 // src/components/ProjectsGrid.tsx
-// The Projects page: every project as a card, in Active, Completed and Archived
-// sections, reordered and moved between sections by dragging. Each card carries
-// its dates and pace (schedule/ProjectDates.tsx), which is all the Schedule
-// screen held that this one did not, so that screen is gone. Every course is
-// on the one grid, whatever its size or shape: one with no phases, one made
-// from a link while its topics are written, and one in phases alike. Every
+// The Projects page: every course as a small card (its name, how far along,
+// Study), in three views, Active, Finished and Archived. Courses behind
+// schedule are named once, in one line above the cards (projects/BehindLine);
+// each course's dates and pace live in its plan. Active is put in order in a
+// Reorder mode (projects/ReorderList), never by a handle on every card. Every
+// course is on the one grid, whatever its size or shape: one with no phases,
+// one made from a link while its topics are written, and one in phases. Every
 // course started from this page, created or imported, starts in
 // NewProjectModal (the assistant makes short courses of its own, through
 // api.createShortCourse); an AI creation, once started, lives in
@@ -14,25 +15,18 @@ import {
     useEffect,
     useEffectEvent,
     useCallback,
+    useMemo,
     useRef,
     type CSSProperties,
 } from 'react';
 import {
-    DndContext,
     DragEndEvent,
     DragStartEvent,
-    DragOverlay,
-    closestCorners,
     MouseSensor,
     TouchSensor,
     useSensor,
     useSensors,
-    MeasuringStrategy,
 } from '@dnd-kit/core';
-import {
-    SortableContext,
-    rectSortingStrategy,
-} from '@dnd-kit/sortable';
 import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
@@ -41,14 +35,19 @@ import NewProjectModal from './NewProjectModal';
 import CourseLinkPage, { forgetOpenedFile, readLinkedCourse, readOpenedFile, type LinkedCourse } from './CourseLinkPage';
 import { CourseLinkError } from '../utils/courseLink';
 import { useCourseFileImport } from '../hooks/useCourseFileImport';
-import { Plus } from 'lucide-react';
+import { ArrowUpDown, Check, Plus } from 'lucide-react';
 import { Button } from './ui/Button';
 import { SegmentedControl } from './ui/SegmentedControl';
+import { cx } from './ui/vocabulary';
+import { useElementWidth } from '../hooks/useElementWidth';
+import { useRootFontSize } from '../hooks/useRootFontSize';
 import { RecordCard } from './projects/RecordCard';
 import { COMPACT_GRID } from './projects/CompactCard';
+import { BehindLine } from './projects/BehindLine';
+import { behindCourses } from './projects/behind';
+import { ReorderList } from './projects/ReorderList';
 import { Project, ScheduleOverviewRow } from '../types';
 import { api } from '../api';
-import { usePointerVerb } from '../utils/platform';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
 import { LoadFailedPage } from './LoadFailed';
@@ -58,24 +57,6 @@ import { forgetOpenedCourseLink, onOpenedCourseLink, openedCourseLink, openedFil
 
 import { projectOrderAfterDrop, type ProjectStatusValue } from '../utils/dragOrder';
 import { endDropFlash, endDropFlashIf, flashAfterDrop } from '../utils/dropFlash';
-
-/**
- * The card grid. `auto-fill` with a floor, never a viewport breakpoint: the
- * layout follows the room the page actually has.
- *
- * The floor is 21.25rem (340px), so a card's DATE EDITOR, two columns, keeps
- * each column at ~145px: 40px of padding and 2 of border leave 298, an 8px gap
- * between. That is well above the 108px below which a native date field clips
- * its own year, and wide enough for Remove schedule under the start. `min(100%,
- * …)` lets a phone narrower than that have one full-width column.
- *
- * The cards of one row stretch to its tallest (the grid's default); with the
- * dates and the footer pinned to the bottom (`mt-auto`), each row stays level.
- * Rows are not all made as tall as the tallest card on the page: a course
- * still being written has no description or dates, and on a phone's single
- * column it would be a tall empty box.
- */
-const GRID = 'grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(min(100%,21.25rem),1fr))]';
 
 /**
  * How wide the page's column may be with `cards` courses on Active: one
@@ -113,7 +94,6 @@ const showFrom = (search: string): Show => {
 export default function ProjectsGrid() {
     const { t } = useTranslation();
     const serverDown = useServerDown();
-    const pointerVerb = usePointerVerb();
     const projects = useStore(s => s.projects);
     const projectsLoaded = useStore(s => s.projectsLoaded);
     const projectsLoadError = useStore(s => s.projectsLoadError);
@@ -137,16 +117,24 @@ export default function ProjectsGrid() {
     const { importing, importFile } = useCourseFileImport();
     const openProject = useStore(s => s.openProject);
     const openCourseUpdate = useStore(s => s.openCourseUpdate);
-    const [activeProject, setActiveProject] = useState<Project | null>(null);
+    // Reorder mode: the active courses as rows with a handle and arrows, until Done.
+    const [reordering, setReordering] = useState(false);
+    // The behind row's own width (not the window's): room for the opened list
+    // beside Reorder is 48 text widths, so larger text narrows it too. The row
+    // appears only once there are courses, after the hook's first layout: a
+    // ref object that changes with the element makes it measure then.
+    const [behindRowEl, behindRow] = useState<HTMLDivElement | null>(null);
+    const behindRowRef = useMemo(() => ({ current: behindRowEl }), [behindRowEl]);
+    const roomyRow = useElementWidth(behindRowRef) >= 48 * useRootFontSize();
 
-    // Each project's pace, open topics and topic extent (`calculatePace` and
-    // two grouped counts, server-side). The dates themselves are the project's
-    // own, so a failed load costs the pace pills and nothing else: no toast for
-    // a verdict the cards simply do not show. Re-read whenever a project's
-    // window, status or progress changes (every write path reloads the list),
-    // and after the strip writes: a reschedule inside the same window changes
-    // none of those fields. Only the LATEST request may land, and the key is
-    // sorted by id so a drag (a new order, the same projects) asks nothing.
+    // Each project's pace and topic extent (`calculatePace` and two grouped
+    // counts, server-side), read for the one "behind schedule" line. A failed
+    // load costs that line and nothing else: no toast for a verdict the page
+    // simply does not show. Re-read whenever a project's window, status or
+    // progress changes (every write path reloads the list), and when a plan
+    // closes: a reschedule inside the same window changes none of those
+    // fields. Only the LATEST request may land, and the key is sorted by id
+    // so a new order of the same projects asks nothing.
     const [schedule, setSchedule] = useState<Map<number, ScheduleOverviewRow>>(() => new Map());
     const scheduleSeq = useRef(0);
     const loadSchedule = useCallback(async () => {
@@ -159,7 +147,8 @@ export default function ProjectsGrid() {
     const scheduleKey = [...projects].sort((a, b) => a.id - b.id)
         .map(p => `${p.id}:${p.status}:${p.start_date}:${p.deadline}:${p.deadline_fixed}:${p.completed_topic_count}:${p.progress_fraction}`)
         .join(',');
-    useEffect(() => { void loadSchedule(); }, [loadSchedule, scheduleKey]);
+    const planOpen = useStore(s => s.showScheduleModal);
+    useEffect(() => { if (!planOpen) void loadSchedule(); }, [loadSchedule, scheduleKey, planOpen]);
 
     // A course made from a link or a file is written by a `short_course` task:
     // when that task moves (queued, running, done, failed), its card's state
@@ -182,7 +171,7 @@ export default function ProjectsGrid() {
     const dragA11y = useDragA11y(projectName, { positions: true });
     const sayMoved = useMovedSay();
 
-    // "Create your first project" (the welcome's last step) and the Getting
+    // "Create your first course" (the welcome's last step) and the Getting
     // started card's "New course" arrive asking for the creation dialog, not
     // the list it sits behind. The request is cleared as it is taken, so Back
     // and a reload show the list.
@@ -294,26 +283,20 @@ export default function ProjectsGrid() {
         setCourseLink(null);
     };
 
-    // Project Grid Drag
+    // Reorder mode's drag
 
     const statusOf = (id: number, list: Project[]): ProjectStatusValue =>
         (list.find(p => p.id === id)?.status ?? 'active') as ProjectStatusValue;
 
+    // Picked up again while it still flashes: the class comes off for the drag,
+    // or the next drop's request only shifts the running animation's delay.
     const handleDragStart = (event: DragStartEvent) => {
-        const project = projects.find(p => p.id === event.active.id);
-        setActiveProject(project || null);
         endDropFlash(`project:${event.active.id}`);
     };
 
-    // All reordering / cross-section moves are resolved once, on drop. (Moving a
-    // card between SortableContexts live in onDragOver remounts it every pointer
-    // move and loops dnd-kit's rect measurement — so we don't do that.) The drop
-    // target is either another card or an empty section's drop-zone
-    // ("status:<name>"); where that puts the card is `projectOrderAfterDrop`.
-    // closestCorners makes the card under the pointer win over its containing
-    // section, so drops land where you point.
+    // Resolved once, on drop, into the one stored order (`projectOrderAfterDrop`,
+    // which keeps the order grouped active → completed → archived).
     const handleDragEnd = async (event: DragEndEvent) => {
-        setActiveProject(null);
         const { active, over } = event;
         if (!over) return;
 
@@ -324,8 +307,6 @@ export default function ProjectsGrid() {
         const targetStatus = statusOf(draggedId, newOrder);
 
         setProjects(newOrder);
-        // Now, not when the overlay lands: the overlay carries the ring on its
-        // way home and the card, hidden until it lands, carries the same one on.
         const flash = flashAfterDrop(`project:${draggedId}`);
         try {
             if (sourceStatus !== targetStatus) {
@@ -336,12 +317,12 @@ export default function ProjectsGrid() {
             // This drop's flash only: the card may have been dropped again since.
             endDropFlashIf(`project:${draggedId}`, flash);
             await loadProjects();
-            addToast('error', t("Failed to move project"), e.message);
+            addToast('error', t("Failed to move course"), e.message);
         }
     };
 
-    // The menu's Move earlier / Move later: the two cards trade places in the
-    // one stored order, the same write a drag ends in.
+    // Reorder mode's Move earlier / Move later: the two courses trade places in
+    // the one stored order, the same write a drag ends in.
     const swapProjects = async (id: number, otherId: number) => {
         const a = projects.findIndex(p => p.id === id);
         const b = projects.findIndex(p => p.id === otherId);
@@ -358,14 +339,12 @@ export default function ProjectsGrid() {
         } catch (e: any) {
             endDropFlashIf(`project:${id}`, flash);
             await loadProjects();
-            addToast('error', t("Failed to move project"), e.message);
+            addToast('error', t("Failed to move course"), e.message);
         }
     };
 
-    // Group projects for display: active (reorderable) on top, then completed &
-    // archived below their own dividers.
-    // The learner's own order is the only order: a "Sort: Deadline" control
-    // was built and taken out, since every card already shows its own dates.
+    // Group projects for display. The learner's own order is the only order:
+    // a "Sort: Deadline" control was built and taken out (1 Nov 2026).
 
     // Three views of one library. Active is what is being studied; Finished
     // and Archived hold the rest as small cards, newest first, one press away
@@ -397,6 +376,11 @@ export default function ProjectsGrid() {
         finished: finishedProjects.length,
         archived: archivedProjects.length,
     };
+    const behind = behindCourses(activeProjects, schedule);
+    // Reorder only where there is an order to change; a mode left on while
+    // the list shrank to one (another device archived the rest) ends itself.
+    const canReorder = show === 'active' && activeProjects.length >= 2;
+    const inReorder = reordering && canReorder;
 
     // ------
     // RENDER
@@ -417,23 +401,15 @@ export default function ProjectsGrid() {
                 narrows both together (columnWidth). */}
             <div className="h-full overflow-auto px-4 py-6 sm:p-8 page-canvas [--lane:36rem]" style={laneStyle(activeProjects.length)} data-page-canvas="">
                 <div className="mx-auto max-w-6xl" style={{ maxWidth: columnWidth(activeProjects.length) }} data-page-column="">
-                    <div className="flex items-center justify-between gap-4 mb-8">
-                        <div>
-                            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-                                {t("Your Projects")}
-                            </h2>
-                            {/* It said "Drag to reorder • Click to open" — a
-                                mouse verb on a phone (there is no click and
-                                the drag is a press-and-hold), and it named
-                                the wrong action now that every card carries
-                                Study. The sentence says what the card DOES,
-                                with the verb the reader's own pointer uses
-                                (`usePointerVerb`, the same hook the detail
-                                panel's rename hint reads). */}
-                            <p className="text-slate-500 dark:text-slate-400 mt-1">
-                                {t("Study starts a course • {{pointerVerb}} a card to manage it", { pointerVerb: pointerVerb })}
-                            </p>
-                        </div>
+                    {/* The heading is the page's name, the one the top bar
+                        shows: a line under it that explained the cards ("Study
+                        starts a course • Tap a card to manage it") told what
+                        the labelled Study button and a pressable card already
+                        say. */}
+                    <div className="flex items-center justify-between gap-4 mb-6">
+                        <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+                            {t("Your Courses")}
+                        </h2>
                         {/* One line at every width: a button is a fixed height,
                             so a wrapped label is two lines pressed into 40px.
                             The heading beside it wraps instead. */}
@@ -443,13 +419,13 @@ export default function ProjectsGrid() {
                     </div>
 
                     {hasRecords && (
-                        <div className="mb-8">
+                        <div className="mb-6">
                             <SegmentedControl<Show>
                                 label={t("Which courses")}
                                 onPage
                                 block="narrow"
                                 value={show}
-                                onChange={setShow}
+                                onChange={next => { setReordering(false); setShow(next); }}
                                 options={(['active', 'finished', 'archived'] as const).map(v => ({
                                     value: v,
                                     label: (
@@ -465,46 +441,52 @@ export default function ProjectsGrid() {
 
                     {show === 'active' && (
                         <>
-                            {/* Only Active is reordered by dragging: Finished and
-                                Archived are in the order they ended. A course
-                                changes view by its menu (Mark completed, Archive,
-                                Move to active). */}
-                            <DndContext
-                                sensors={sensors}
-                                accessibility={dragA11y}
-                                collisionDetection={closestCorners}
-                                measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
-                                onDragStart={handleDragStart}
-                                onDragEnd={handleDragEnd}
-                            >
-                                <SortableContext items={activeProjects.map(p => p.id)} strategy={rectSortingStrategy}>
-                                    <div className={GRID} data-card-grid="">
-                                        {activeProjects.map((project, i) => (
-                                            <ProjectCard
-                                                key={project.id}
-                                                project={project}
-                                                schedule={schedule.get(project.id)}
-                                                onScheduleChanged={loadSchedule}
-                                                onMove={{
-                                                    up: i > 0 ? () => void swapProjects(project.id, activeProjects[i - 1].id) : undefined,
-                                                    down: i < activeProjects.length - 1 ? () => void swapProjects(project.id, activeProjects[i + 1].id) : undefined,
-                                                }}
-                                            />
-                                        ))}
+                            {/* One row over the cards: the courses behind
+                                schedule, said once, and Reorder at its end.
+                                Opened in a wide row, the list stays beside
+                                Reorder, capped at a reading width so each pace
+                                sits near its name and the button does not move.
+                                In a narrow row it takes the whole row and
+                                Reorder steps under it: beside the button it was
+                                a column half a phone wide that cut every name.
+                                In Reorder mode the row is as wide as the list,
+                                so Done ends where the list does. Only Active is
+                                put in order: Finished and Archived are in the
+                                order they ended, and a course changes view by
+                                its menu. */}
+                            {(canReorder || behind.length > 0) && (
+                                <div ref={behindRow} data-behind-row={roomyRow ? 'wide' : 'narrow'} className={cx('flex flex-wrap items-start gap-3 mb-4', inReorder && 'mx-auto max-w-2xl')}>
+                                    <div className={cx('min-w-0 flex-1', roomyRow ? 'max-w-2xl' : 'has-[details[open]]:basis-full')}>
+                                        {!inReorder && <BehindLine items={behind} onRescheduled={() => { void loadSchedule(); }} />}
                                     </div>
-                                </SortableContext>
-                                <DragOverlay>
-                                    {/* Opaque, lifted by its shadow: at 80% the card
-                                        under it read through (two titles over each
-                                        other), and the landing ended on a step from 80%
-                                        to the real card. */}
-                                    {activeProject && (
-                                        <div className="h-full rounded-2xl shadow-2xl">
-                                            <ProjectCard project={activeProject} schedule={schedule.get(activeProject.id)} isDragOverlay />
-                                        </div>
+                                    {canReorder && (
+                                        <Button
+                                            variant="neutral"
+                                            size="sm"
+                                            className="shrink-0 ms-auto"
+                                            aria-pressed={inReorder}
+                                            icon={inReorder ? <Check className="w-4 h-4" aria-hidden="true" /> : <ArrowUpDown className="w-4 h-4" aria-hidden="true" />}
+                                            onClick={() => setReordering(!inReorder)}
+                                        >
+                                            {inReorder ? t("Done") : t("Reorder")}
+                                        </Button>
                                     )}
-                                </DragOverlay>
-                            </DndContext>
+                                </div>
+                            )}
+                            {inReorder ? (
+                                <ReorderList
+                                    items={activeProjects}
+                                    sensors={sensors}
+                                    accessibility={dragA11y}
+                                    onDragStart={handleDragStart}
+                                    onDragEnd={e => { void handleDragEnd(e); }}
+                                    onSwap={(id, otherId) => { void swapProjects(id, otherId); }}
+                                />
+                            ) : (
+                                <div className={COMPACT_GRID} data-card-grid="">
+                                    {activeProjects.map(project => <ProjectCard key={project.id} project={project} />)}
+                                </div>
+                            )}
 
                             {projects.length > 0 && counts.active === 0 && (
                                 <p className="py-12 text-center text-slate-500 dark:text-slate-400">
@@ -532,13 +514,13 @@ export default function ProjectsGrid() {
                     })()}
 
                     {/* With the computer unreachable the list is unknown, not empty: the
-                        line under the header says so, and "No projects yet" would be false.
+                        line under the header says so, and "No courses yet" would be false.
                         So it is before any load has brought the list back. */}
                     {projects.length === 0 && projectsLoaded && !serverDown && (
                         <div className="text-center py-16">
-                            <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No projects yet")}</p>
+                            <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No courses yet")}</p>
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
-                                {t("Create your first learning project to get started")}
+                                {t("Create your first course to get started")}
                             </p>
                         </div>
                     )}
