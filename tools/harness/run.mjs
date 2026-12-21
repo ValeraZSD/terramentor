@@ -1458,6 +1458,67 @@ console.log('\n--- the sheet\'s floor follows the frame ---');
     home();
 }
 
+// --- the planet draws what shows, at the detail it shows ---------------------
+//
+// A frame's cost on a phone is how many points it projects and how many shapes
+// it paints. Zoomed out, a coastline's points fall several to a pixel, and the
+// planet projected every one of them on every frame of a turn; zoomed in, most
+// of the near side is off the frame, and every topic dot there was painted
+// anyway. Asked of the drawn frame, against itself at two zooms, so neither
+// answer is a constant tied to one library.
+console.log('\n--- the planet draws what shows ---');
+{
+    const el4 = window.document.createElement('div');
+    window.document.body.appendChild(el4);
+    const props = {
+        regions: atlas.regions, selectedId: null, onSelect: () => { },
+        onOpenTopic: () => { }, matches: null, dark: true, theme: 'dark',
+        accent: '#8b5cf6', hues: courseHueMap, trace: null, journeyStep: null,
+        colorMode: 'mastery', fullscreen: false, onToggleFullscreen: () => { },
+    };
+    const g = globalThis.__mountGlobe(el4, props);
+    flush(20);
+    const canvas4 = el4.querySelector('canvas');
+    const k = () => g.ref.current.camera().k;
+    const zoomTo = (to) => {
+        const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+        Object.assign(e, { deltaY: -Math.log(to / k()) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
+        globalThis.__act(() => canvas4.dispatchEvent(e));
+        flush(120);
+        reset();
+        // A move the reader made, so the frame is drawn again from still.
+        globalThis.__act(() => canvas4.dispatchEvent(
+            new PointerEventPolyfill('pointermove', { clientX: 3, clientY: 3, bubbles: true })));
+        flush(3);
+        return snapshot();
+    };
+    // The coast is the one line drawn at every zoom in one ink and width.
+    // More coasts come in as the reader zooms, so the measure is the points
+    // a coast stroke carries on average, not the frame's total (the fixture
+    // drew 184 a stroke at both zooms before the change).
+    const COAST_W = 1.25;
+    const perCoast = (snap) => {
+        const coasts = snap.strokes.filter(s => s.w === COAST_W);
+        return coasts.length ? coasts.reduce((n, s) => n + s.pts.length, 0) / coasts.length : 0;
+    };
+    globalThis.__act(() => g.ref.current.reset());
+    flush(120);
+    const k0 = k();
+    const nFar = perCoast(zoomTo(k0));
+    const nNear = perCoast(zoomTo(k0 * 2.5));
+    check('zoomed out, the planet projects fewer of a coast\'s points than zoomed in on the same side',
+        nFar > 10 && nFar < nNear * 0.9,
+        `${nFar.toFixed(1)} points a coast at k ${k0.toFixed(2)}, ${nNear.toFixed(1)} at ${(k0 * 2.5).toFixed(2)}`);
+    // Before the change the fixture painted 33 dots here, 26 of them off it.
+    const close = zoomTo(4.5);
+    const dots = close.arcs.filter(a => a.r < 30);
+    const outside = dots.filter(a => !inFrame(a, a.r + 1));
+    check('zoomed in, every topic dot painted is on the frame', dots.length >= 3 && outside.length === 0,
+        `${dots.length} dots painted, ${outside.length} off the frame at k ${k().toFixed(2)}`);
+    globalThis.__act(() => g.root.unmount());
+    el4.remove();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 await library.cleanup();   // a fixture run leaves a scratch database and a stub server behind
 process.exit(fail ? 1 : 0);
