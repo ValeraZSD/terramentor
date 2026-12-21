@@ -1127,11 +1127,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         prefilledRef.current = { text, under, untyped };
         // The screen wrote it, not the learner: never offered back as theirs.
         untypedRef.current = [...untyped, pending];
-        // Only alone: a message half written, or files waiting with one, is
-        // not sent for them.
-        const files = composerRef.current;
-        const alone = !under.trim() && !files.busy && !files.ready.length && !files.failed.length;
-        setAsking(handed.send && alone ? text : null);
+        // Only alone: a message half written is not sent for them.
+        setAsking(handed.send && !under.trim() ? text : null);
         // The question and its answer are in the conversation, not in the list.
         if (handed.send) setShowList(false);
         if (typingIsCheap()) requestAnimationFrame(() => inputRef.current?.focus());
@@ -2008,16 +2005,20 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const cannotAnswer = status?.chatReady === false || down;
 
     // The question search handed over goes out by itself, once the panel knows
-    // which conversation it joins and that a model can answer. One that cannot
-    // go now (no model, an answer still running, the check failed) stays in
-    // the box for Send, and never leaves later by itself.
+    // which conversation it joins and has just heard that a model can answer
+    // (a reopened panel still holds the last answer to that). One that cannot
+    // go now (no model, the check failed, an answer still running, here or
+    // elsewhere, or files that joined it) stays in the box for Send, and
+    // never leaves later by itself.
+    const turnRunning = streaming || aiTasks.some(t => t.kind === 'today_chat' && (t.status === 'running' || t.status === 'queued'));
+    const holdsFiles = composer.busy || composer.ready.length > 0 || composer.failed.length > 0;
     useEffect(() => {
         if (asking === null) return;
-        const mine = open && input === asking;
-        if (mine && (loadingHistory || (!status && statusLoading))) return;
+        const mine = open && input === asking && !holdsFiles;
+        if (mine && (loadingHistory || statusLoading)) return;
         setAsking(null);
-        if (mine && status && !cannotAnswer && !streaming) void send(asking);
-    }, [asking, open, input, loadingHistory, status, statusLoading, cannotAnswer, streaming, send]);
+        if (mine && status && !cannotAnswer && !turnRunning) void send(asking);
+    }, [asking, open, input, holdsFiles, loadingHistory, status, statusLoading, cannotAnswer, turnRunning, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
     // page while another app is in front; whatever this panel showed at that
@@ -2087,6 +2088,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
     const newChat = () => {
         if (streaming) return;
+        setAsking(null);
         switchTo(null);
         resetView();
         if (typingIsCheap()) requestAnimationFrame(() => inputRef.current?.focus());
@@ -2094,6 +2096,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
     const openConversation = (c: ChatConversation, messageId?: number) => {
         if (streaming) return;
+        // A question still waiting to go was asked of the conversation before this one.
+        setAsking(null);
         // Opened from a search's answer: the words of the answer on screen (a
         // newer query may still be on its way) are marked where they stand.
         // The whole list shown after a failed search marks nothing.

@@ -57,10 +57,11 @@ const bundle = (await esbuild.build({
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, props) => {
                 const root = createRoot(el);
-                act(() => root.render(createElement(MemoryRouter, null, createElement(AssistantDrawer, props))));
+                act(() => root.render(drawer(props)));
                 return root;
             };
-            window.__gate = { useStore, mount, act };`,
+            const drawer = (props) => createElement(MemoryRouter, null, createElement(AssistantDrawer, props));
+            window.__gate = { useStore, mount, act, drawer };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -152,6 +153,8 @@ function page({ tasks = [] } = {}) {
                 await settle();
             });
         },
+        /** The panel closed or opened again, still mounted, as Layout does it. */
+        show: async (open) => { await act(async () => { r.render(w.__gate.drawer({ open, onClose: () => { }, docked: true, width: 420, onResize: () => { } })); await settle(); }); },
         text: () => w.document.body.textContent,
         themeWrites: () => requests.filter(q => /\/settings\/theme$/.test(q.url) && q.method === 'PUT').length,
         close: () => { if (r) act(() => r.unmount()); w.close(); },
@@ -708,6 +711,67 @@ section('a question the learner asked in search goes out by itself, once, when i
         await s.type(`${Q} at night`);
         await s.list();
         check('one edited before it left is the learner\'s to send', s.sends() === 0 && s.box().value === `${Q} at night`, `${s.sends()} ${s.box().value}`);
+        s.p.close();
+    }
+    {
+        // Closed with a model connected, reopened by the question after it went away.
+        const s = await start();
+        await s.p.mount(); await s.status(); await s.list();
+        await s.p.show(false);
+        await s.hand();
+        await s.p.show(true);
+        check('a reopened panel asks again whether a model answers before it sends', s.sends() === 0 && s.box().value === Q);
+        await s.status({ chatReady: false });
+        check('…and holds the question when none does', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.list();
+        await s.hand();
+        await s.p.refuse(/\/ai\/status/);
+        check('a failed check sends nothing', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.list();
+        await s.hand();
+        await s.p.show(false); await s.p.show(true);
+        while (await s.status()) { /* every check answers */ }
+        check('closing the panel while it waits keeps it unsent', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.list();
+        await s.hand();
+        const file = new s.p.w.File(['some notes'], 'notes.txt', { type: 'text/plain' });
+        await s.p.fire(s.p.w.document.querySelector('aside'), 'drop', { dataTransfer: { types: ['Files'], files: [file], items: [], getData: () => '' } });
+        check('(the file is in the composer)', s.p.text().includes('notes.txt'));
+        await s.status();
+        check('a file added while it waits is not sent with it', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        // Another device's turn, which this panel has not started following yet.
+        const s = await start();
+        await s.p.mount(); await s.list(); await s.status();
+        await s.p.act(async () => {
+            s.p.useStore.setState({ aiTasks: [{ id: 't9', kind: 'today_chat', status: 'running', meta: { conversationId: 7 } }] });
+            s.p.useStore.getState().openAssistant(Q, { send: true });
+            await settle();
+        });
+        check('an answer running elsewhere holds it too', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')])); await s.p.answer(/conversations\/7\/messages$/, json([msg(41, 'user', 'a'), msg(42, 'assistant', 'b')]));
+        await s.hand();
+        await s.p.act(async () => { s.p.button(/^New (chat|conversation)/)?.click(); await settle(); });
+        await s.status();
+        check('another conversation opened while it waits does not get it', s.sends() === 0, `${s.sends()}`);
         s.p.close();
     }
 }
