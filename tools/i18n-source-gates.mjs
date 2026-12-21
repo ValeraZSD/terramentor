@@ -253,7 +253,7 @@ check('every tuple label table is translated, not a bare literal', tupleLabels);
 
 // --- 6. a status sentence picked by a ternary is not translated ---------------
 // ActiveTaskBanner picked the banner's primary sentence through an
-// `isComplete ? 'Project fully created!' : isCancelled ? '…' : …` chain — four
+// `isComplete ? 'Course fully created!' : isCancelled ? '…' : …` chain — four
 // English sentences that never reached i18next in any of the twelve languages,
 // drawn directly under the spinner. Same class as rule 5 but one conditional
 // deep: the branch a ternary can render may not be prose-shaped either.
@@ -490,7 +490,7 @@ const PRE_FIX = [
         'DeckBar.tsx', `<span className="truncate">{s.label}</span>`,
         (s) => /(?<!\(\s*)\bs\.label\b/.test(s) && !/t\(s\.label\)/.test(s)],
     ['a bare toast literal',
-        'store.ts', `get().addToast('error', 'Failed to load projects', e.message);`,
+        'store.ts', `get().addToast('error', 'Failed to load courses', e.message);`,
         (s) => /addToast\(\s*'error'\s*,\s*'[A-Za-z]/.test(s)],
     ['a sentence split across two keys',
         'QuizView.tsx', `{t("Question")}{' '}{currentIndex + 1} {t("of {{totalQuestions}}", { totalQuestions })}`,
@@ -499,15 +499,15 @@ const PRE_FIX = [
         'ProjectsGrid.tsx', `['ai', 'With AI'],`,
         (s) => /\[\s*'ai'\s*,\s*'With AI'\s*\]/.test(s)],
     ['a status sentence picked by a ternary',
-        'ProjectsGrid.tsx', `const primaryMessage = isComplete ? 'Project fully created!' : isCancelled ? 'Creation cancelled — partial content saved' : isError ? 'An error occurred' : aiProgress?.message || 'Initializing...';`,
+        'ProjectsGrid.tsx', `const primaryMessage = isComplete ? 'Course fully created!' : isCancelled ? 'Creation cancelled — partial content saved' : isError ? 'An error occurred' : aiProgress?.message || 'Initializing...';`,
         (s) => scanTernaryProse(s).length >= 3],
     ['a server messageKey en.json has dropped',
         'server/routes/createProject.js', `messageKey: 'Model "{{model}}" is ready.'`,
         (s) => scanServerMessageKeys(s).includes('Model "{{model}}" is ready.')],
     ['a route answering in bare English',
-        'server/routes/decks.js', `if (!data) return res.status(404).json({ error: 'Project not found' });
+        'server/routes/decks.js', `if (!data) return res.status(404).json({ error: 'Course not found' });
         if (check.wrong) { res.status(401).json({ error }); return true; }
-        return res.status(404).json(keyed('Project not found'));
+        return res.status(404).json(keyed('Course not found'));
         res.json({ recorded: recordBuildFailure({ hash, error: new Error(message) }) });`,
         (s) => scanBareErrorBodies(s).length === 2],
     ['a task labelKey en.json does not hold',

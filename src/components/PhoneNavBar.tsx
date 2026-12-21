@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { House, FolderOpen, Map as MapIcon, Settings } from 'lucide-react';
+import { House, BookOpen, Map as MapIcon, Settings } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../store';
 import { FOCUS_RING } from './ui/vocabulary';
@@ -81,8 +81,8 @@ function useTyping(): boolean {
 
 /**
  * The app's places at the bottom of a phone, where the thumb is: Today,
- * Projects, Atlas and Settings, always reachable, inside a course too (a
- * course belongs to Projects, so that one is lit there). Phone only
+ * Courses, Atlas and Settings, always reachable, inside a course too (a
+ * course belongs to Courses, so that one is lit there). Phone only
  * (`usePhoneNav`); a wider window keeps them in the top bar.
  *
  * In normal flow under the page, never `fixed`: the page's last row ends above
@@ -118,7 +118,7 @@ export default function PhoneNavBar() {
         : view === 'today' || view === 'projects' || view === 'atlas' || view === 'settings' ? view : null;
     const places: { key: Place; label: string; icon: LucideIcon }[] = [
         { key: 'today', label: t("Today"), icon: House },
-        { key: 'projects', label: t("Projects"), icon: FolderOpen },
+        { key: 'projects', label: t("Courses"), icon: BookOpen },
         { key: 'atlas', label: t("Atlas"), icon: MapIcon },
         { key: 'settings', label: t("Settings"), icon: Settings },
     ];
@@ -157,7 +157,7 @@ export default function PhoneNavBar() {
                         type="button"
                         data-tab=""
                         data-place={key}
-                        // In a course, Projects is the place it belongs to, not this page.
+                        // In a course, Courses is the place it belongs to, not this page.
                         aria-current={on ? (view === key ? 'page' : 'true') : undefined}
                         onClick={() => setView(key)}
                         className={`group flex min-w-0 flex-col items-center justify-center gap-1 ${words ? 'pt-2 pb-1.5 min-h-16' : 'min-h-14'} rounded-lg ${FOCUS_RING}`}

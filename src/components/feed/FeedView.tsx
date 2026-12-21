@@ -586,7 +586,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 >
                     {/* The library warning first: on this one screen it outranks
                         everything, because the empty library it explains is the
-                        screen itself — and "Create your first project" below it
+                        screen itself — and "Create your first course" below it
                         would be the wrong next step in the wrong library. */}
                     {!scoped && <LibraryNoticeCard />}
                     {!scoped && <AiSetupCard />}
@@ -602,12 +602,12 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     )}
                     {(scoped || noActiveCourse) && <div className="text-center max-w-sm mx-auto px-6 py-8">
                         <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
-                        <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active projects yet")}</p>
+                        <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active courses yet")}</p>
                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
-                            {tr("Create a learning project and your feed will fill itself.")}
+                            {tr("Create a course and your feed will fill itself.")}
                         </p>
                         <Button variant="primary" onClick={() => setView('projects')}>
-                            {tr("Go to Projects")}
+                            {tr("Go to Courses")}
                         </Button>
                     </div>}
                 </div>
@@ -828,7 +828,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                         </div>
                     ) : (
                         <p className="text-center text-sm text-slate-500 dark:text-slate-400 py-4">
-                            {tr("That's everything for now — come back later or open a project to go deeper.")}
+                            {tr("That's everything for now — come back later or open a course to go deeper.")}
                         </p>
                     )
                 )}

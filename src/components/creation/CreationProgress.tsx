@@ -82,7 +82,7 @@ function useRunProgress(run: CreationRun) {
         switch (s) {
             case 'queued': return done ? t("Waited for a free model slot") : t("Waiting for a free model slot");
             case 'think': return run.phase === 'sizing' ? t("Choosing the course size") : t("Understanding the request");
-            case 'prepare': return t("Setting up the project");
+            case 'prepare': return t("Setting up the course");
             case 'outline':
                 return done && track?.phases
                     ? t("{{n}} phases planned", { count: track.phases, n: fmt(track.phases) })
@@ -149,7 +149,7 @@ export function RunStatus({ run }: { run: CreationRun }) {
         const written = run.topicsWritten ?? run.tree.length;
         detail = written > 0 ? t("{{n}} topics written", { count: written, n: fmt(written) }) : null;
     } else if (run.status === 'complete') {
-        headline = t("Project fully created!");
+        headline = t("Course fully created!");
         right = activeMs > 0 ? t("Took {{time}}", { time: span(activeMs) }) : null;
         if (track && track.topicsDone > 0) {
             detail = [

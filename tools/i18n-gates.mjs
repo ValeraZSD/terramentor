@@ -54,6 +54,22 @@ const missingFromEn = Object.keys(expected).filter((k) => !(k in en));
 check('every key in the source has an en.json entry (run tools/i18n-extract.mjs)', missingFromEn.slice(0, 5), []);
 const staleInEn = Object.keys(en).filter((k) => !(k in expected));
 check('en.json carries no key the source stopped using', staleInEn.slice(0, 5), []);
+// What a learner studies is a "course" on every screen. These few keep the
+// word because it names a file field, a program parameter, a physics example
+// or a generic purpose; a placeholder name ({{project}}) is not text.
+const PROJECT_WORD_KEPT = new Set([
+    '{ "project": { … }, "nodes": [ … ] }',
+    'a projectile follows a parabola',
+    'Must contain project.name and nodes array.',
+    'Invalid format: missing project object',
+    'Invalid format: project must have a name',
+    'projectId is required',
+    'What it is for — an exam, a project, a deadline',
+]);
+const saysProject = Object.entries(en)
+    .filter(([k, v]) => !PROJECT_WORD_KEPT.has(k) && /\bprojects?\b|\bproject's\b/i.test(v.replace(/\{\{[^}]*\}\}/g, '')))
+    .map(([k]) => k);
+check('no interface string calls what a learner studies a "project" (it is a course)', saysProject.slice(0, 5), []);
 ok('en.json values keep their placeholders',
     Object.entries(en).every(([k, v]) => JSON.stringify(placeholders(baseKey(k))) === JSON.stringify(placeholders(v))));
 const pluralKeys = [...used].filter(([, v]) => v.plural).map(([k]) => k);

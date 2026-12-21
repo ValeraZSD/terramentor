@@ -354,7 +354,7 @@ export function createProbe(projectId, { limit = MAX_PROBE_QUESTIONS } = {}) {
     withdrawPlacement(projectId);
     db.prepare('DELETE FROM placement_probes WHERE project_id = ?').run(projectId);
     const targets = selectProbeTargets(projectId, { limit });
-    if (targets.length === 0) throw new KeyedError('This project has no unmeasured topics left to place.');
+    if (targets.length === 0) throw new KeyedError('This course has no unmeasured topics left to place.');
     db.prepare(
         "INSERT INTO placement_probes (project_id, state, targets) VALUES (?, 'generating', ?)"
     ).run(projectId, JSON.stringify(targets));

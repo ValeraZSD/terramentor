@@ -128,7 +128,7 @@ try {
                         const close = () => { log.closes++; };
                         const trigger = h('button', { ref: btn, id: 'trigger' }, 'Open');
                         if (kind === 'menu') return h('div', card, trigger,
-                            h(Pop.MenuPopover, { open, onClose: close, anchorRef: btn, label: 'Project options' },
+                            h(Pop.MenuPopover, { open, onClose: close, anchorRef: btn, label: 'Course options' },
                                 h(Pop.MenuItem, { onSelect: () => { } }, 'Edit'),
                                 h(Pop.MenuItem, { onSelect: () => { } }, 'Export'),
                                 h(Pop.MenuItem, { onSelect: () => { }, tone: 'danger' }, 'Delete')));

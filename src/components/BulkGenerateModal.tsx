@@ -373,7 +373,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                         )}
                         {candidates?.length === 0 && (
                             <p className="p-4 text-sm text-slate-500 dark:text-slate-400">
-                                {t("This project has no topics to generate for yet.")}
+                                {t("This course has no topics to generate for yet.")}
                             </p>
                         )}
                         {candidates && candidates.length > 0 && groups.length === 0 && (

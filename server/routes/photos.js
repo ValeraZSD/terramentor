@@ -48,7 +48,7 @@ const courseOf = (raw) => {
 // again does. A run already going answers `started: false`.
 app.post('/api/projects/:id/photos/find', (req, res) => {
     const id = courseOf(req.params.id);
-    if (!id) return res.status(404).json(keyed('Project not found'));
+    if (!id) return res.status(404).json(keyed('Course not found'));
     const out = startPhotos(id, { origin: { surface: 'project', projectId: id } });
     if (!out.started && out.reason === 'ai_off') return res.status(409).json(keyed('AI features are disabled'));
     if (!out.started && out.reason === 'failed') return res.status(500).json(keyed('Could not look for photos'));
@@ -57,13 +57,13 @@ app.post('/api/projects/:id/photos/find', (req, res) => {
 
 app.get('/api/projects/:id/photo-practice', (req, res) => {
     const id = courseOf(req.params.id);
-    if (!id) return res.status(404).json(keyed('Project not found'));
+    if (!id) return res.status(404).json(keyed('Course not found'));
     res.json(practiceState(id));
 });
 
 app.get('/api/projects/:id/photo-practice/round', (req, res) => {
     const id = courseOf(req.params.id);
-    if (!id) return res.status(404).json(keyed('Project not found'));
+    if (!id) return res.status(404).json(keyed('Course not found'));
     const size = req.query.size == null ? undefined : Number(req.query.size);
     try {
         res.json(drawRound(id, { size }));
@@ -74,7 +74,7 @@ app.get('/api/projects/:id/photo-practice/round', (req, res) => {
 
 app.post('/api/projects/:id/photo-practice/answer', (req, res) => {
     const id = courseOf(req.params.id);
-    if (!id) return res.status(404).json(keyed('Project not found'));
+    if (!id) return res.status(404).json(keyed('Course not found'));
     // Required: a pick sent without an attemptId would be written again on
     // every retry.
     const attemptId = readAttemptId(req.body?.attemptId);

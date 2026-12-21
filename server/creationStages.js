@@ -248,7 +248,7 @@ async function generateStructure(promptPair, validate, { signal, minItems = 1, l
 }
 
 // A level of the outline that no answer filled ends the run in an error, not
-// `complete`, so "Project fully created!" stays off a course the model never
+// `complete`, so "Course fully created!" stays off a course the model never
 // wrote. Written nodes stay. The last answer goes in the failure record
 // (describeFailure's rawResponse).
 function outlineError(message, lastAnswer) {
