@@ -133,7 +133,9 @@ export function useLiveTeacher() {
     const [status, setStatus] = useState<LiveStatus | null>(null);
     /** What the start panel told the learner about keeping a record; the start sends it, and the server keeps one only then. */
     const toldRecord = useRef(false);
-    toldRecord.current = status?.record === 'on';
+    // From the committed status only, the one the notice on screen was drawn from: a render React
+    // throws away must not change what a Start press sends.
+    useEffect(() => { toldRecord.current = status?.record === 'on'; }, [status]);
     const [phase, setPhase] = useState<LivePhase>('loading');
     const [problem, setProblem] = useState<LiveProblem>(null);
     const [session, setSession] = useState<LiveState | null>(null);

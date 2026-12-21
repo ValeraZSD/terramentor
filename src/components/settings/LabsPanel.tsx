@@ -143,7 +143,9 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                 )}
             >
                 <div className="space-y-3 text-slate-700 dark:text-slate-300">
-                    <p>{t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
+                    <p>{recordOn
+                        ? t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor keeps a record of the session on this computer; turn that off in Settings, under Labs.")
+                        : t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
                     <p>{t("It does not know which fields are private: keep passwords and private things out of that window while it watches. Pause, End or the browser's Stop sharing stops it at once.")}</p>
                     <p>{t("Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).", { low: fmt(LIVE_HOUR_USD.low), high: fmt(LIVE_HOUR_USD.high), month: monthOf(LIVE_HOUR_USD.pricedAt) })}</p>
                     <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/40">

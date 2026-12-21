@@ -81,7 +81,8 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                     id={open.id}
                     title={t("Session of {{when}}", { when: when(open.startedAt) })}
                     onClose={() => setOpen(null)}
-                    onDeleted={() => { onRecordGone(open.id); setOpen(null); }}
+                    // A deletion that ends after its dialog was closed and another record opened leaves that one open.
+                    onDeleted={() => { onRecordGone(open.id); setOpen(o => (o?.id === open.id ? null : o)); }}
                 />
             )}
         </div>
