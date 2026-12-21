@@ -416,11 +416,18 @@ export default function Layout({ children }: { children: ReactNode }) {
             const header = headerRef.current, left = leftRef.current, right = rightRef.current, searchEl = searchWrapRef.current;
             if (!header || !left || !right || !searchEl || !header.clientWidth) return;
             const gapOf = (el: Element) => parseFloat(getComputedStyle(el).columnGap) || 0;
-            // The title at its full length: `scrollWidth` ignores the truncation.
-            // The name is cut inside its own line (ui/OwnLine), so that line,
-            // not the h1, holds the full width.
+            // The title at its full length, on one line: it wraps onto a second
+            // one, and a wrapped name's `scrollWidth` is only the room it was
+            // given. Set and put back in one go, so no frame draws it.
+            const oneLine = (h1: HTMLElement) => {
+                const was = h1.style.whiteSpace;
+                h1.style.whiteSpace = 'nowrap';
+                const w = h1.scrollWidth;
+                h1.style.whiteSpace = was;
+                return w;
+            };
             const natural = (kids: Element[]) => {
-                const ws = kids.map(el => (el.tagName === 'H1' ? (el.querySelector('[data-own-line]') ?? el).scrollWidth : el.getBoundingClientRect().width)).filter(w => w > 0);
+                const ws = kids.map(el => (el.tagName === 'H1' ? oneLine(el as HTMLElement) : el.getBoundingClientRect().width)).filter(w => w > 0);
                 return ws.reduce((s, w) => s + w, 0);
             };
             const sum = (el: HTMLElement) => {
