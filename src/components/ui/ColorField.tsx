@@ -508,13 +508,12 @@ export default function ColorField({
                 // eyedropper beside it or the chip row it stands in.
                 // (FIELD_SIZE.md's padding and type, with its fixed `h-10` as a floor.)
                 beside ? 'h-full min-h-0 px-3 text-sm' : 'h-full min-h-10 px-3 text-sm touch:min-h-11',
-                // A RING, not a border colour. `border-amber-500` loses to
-                // `dark:border-slate-600` inside FIELD_BASE — Tailwind orders
-                // its stylesheet by palette, slate after amber, so the class
-                // string's order decides nothing and the field stayed slate
-                // (measured: rgb(71 85 105) either way). The ring is a
-                // different channel, so it simply shows.
-                invalid && 'ring-1 ring-amber-500 dark:ring-amber-400',
+                // A RING, not a border colour. A border colour beside
+                // FIELD_BASE's `border-control` is settled by Tailwind's
+                // stylesheet order, not the class string's (an amber border
+                // once stayed slate, measured: rgb(71 85 105) either way). The
+                // ring is a different channel, so it simply shows.
+                invalid && 'ring-1 ring-warning',
             )}
         />
     );
@@ -524,8 +523,8 @@ export default function ColorField({
     // chip rows beside it, and leave a strip under the chips.
     const sentence = (
         <p className={cx(
-            'mt-1.5 text-sm',
-            invalid ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400',
+            'mt-1.5 text-help',
+            invalid ? 'text-warning' : 'text-muted',
         )}>
             {invalid
                 ? t("Not a colour yet — try #0e7490, rgb(14 116 144) or hsl(192 82% 31%).")
@@ -546,9 +545,9 @@ export default function ColorField({
         // vote on it.
         <div ref={rootRef} className="w-full min-w-0">
             {label && (
-                <p className="text-sm font-medium text-slate-900 dark:text-white mb-1">{label}</p>
+                <p className="text-help font-medium text-strong mb-1">{label}</p>
             )}
-            {help && <p className="text-sm text-slate-500 dark:text-slate-400 mb-2">{help}</p>}
+            {help && <p className="text-help text-muted mb-2">{help}</p>}
 
             <div className={cx(beside && 'flex flex-wrap items-start gap-x-4 gap-y-3')}>
             <div
@@ -617,7 +616,7 @@ export default function ColorField({
                                 SWATCH_EDGE,
                                 FOCUS_RING,
                                 selected
-                                    ? 'outline outline-2 outline-offset-2 outline-slate-900 dark:outline-white'
+                                    ? 'outline outline-2 outline-offset-2 outline-selected'
                                     : 'can-hover:hover:brightness-110',
                             )}
                             style={{ backgroundColor: swatch(color) }}
@@ -677,7 +676,7 @@ export default function ColorField({
                 swatches above them and a long library wraps into full rows. */}
             {extras.length > 0 && (
                 <div className="mt-2">
-                    <p className="mb-1.5 text-sm text-slate-500 dark:text-slate-400">{t("In your library")}</p>
+                    <p className="mb-1.5 text-help text-muted">{t("In your library")}</p>
                     <div
                         className={cx(beside && 'flex items-stretch gap-2')}
                         style={beside ? {
@@ -714,7 +713,7 @@ export default function ColorField({
                                                     : 'w-full h-9 touch:h-11',
                                             SWATCH_EDGE, FOCUS_RING,
                                             selected
-                                                ? 'outline outline-2 outline-offset-2 outline-slate-900 dark:outline-white'
+                                                ? 'outline outline-2 outline-offset-2 outline-selected'
                                                 : 'can-hover:hover:brightness-110',
                                         )}
                                         style={{ backgroundColor: swatch(color) }}

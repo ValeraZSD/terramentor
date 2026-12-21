@@ -1152,10 +1152,10 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('…its class set in the same frame as the swap, before the state that renders it', /el\.classList\.toggle\('vb-held', heldBy\.play != null\);\s*setHeld\(heldBy\.play != null\);/.test(block) && /\$\{held \? 'vb-held' : ''\}/.test(block));
     check('…and the ease only while the fading mark is on screen, never beside the held class', /\$\{status === 'ok' && !held && playLeaving \? 'vb-release' : ''\}/.test(block) && /\{status === 'ok' && !held && playLeaving && <PlayLeaving /.test(block));
     check('Higher contrast and forced colours do not dim it: the drawing keeps its full strength and the mark alone says it waits, by selector, not by source order', /html\[data-contrast="more"\] \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css) && /@media \(forced-colors: active\) \{\s*html \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css));
-    check('the mark is the theme\'s ink on a disc of the stage paper, both themes, never the accent', /'block h-16 w-16 rounded-full bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100'/.test(overlay) && !/(text|bg|stroke|fill)-accent/.test(overlay));
+    check('the mark is the theme\'s ink on a disc of the stage paper, both themes, never the accent', /'block h-16 w-16 rounded-full bg-field text-strong'/.test(overlay) && !/(text|bg|stroke|fill)-accent/.test(overlay));
     check('…and the button\'s system colours under forced colours, important so the dark theme\'s `.dark` does not outrank them', /'forced-colors:!bg-\[ButtonFace\] forced-colors:!text-\[ButtonText\]'/.test(overlay));
     check('…drawn in lines, ring and triangle (an outline play, no filled shape)', /<svg viewBox="0 0 24 24" className="h-full w-full" fill="none" stroke="currentColor"/.test(overlay) && /<circle cx="12" cy="12" r="10" \/>/.test(overlay) && /<polygon points="9\.5 7\.5 17 12 9\.5 16\.5" \/>/.test(overlay));
-    check('…its focus an accent ring set off by the stage paper', /live && 'group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 ring-offset-white dark:ring-offset-slate-900'/.test(overlay));
+    check('…its focus an accent ring set off by the stage paper', /live && 'group-focus-visible:ring-2 group-focus-visible:ring-focus group-focus-visible:ring-offset-2 ring-offset-field'/.test(overlay));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

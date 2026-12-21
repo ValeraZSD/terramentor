@@ -85,7 +85,7 @@
 
 /** Ring every interactive control shares. Keyboard-only, never on a mouse press. */
 export const FOCUS_RING =
-    'outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-0';
+    'outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-0';
 
 /** Base shape every control shares: layout, radius, weight, motion, touch floor. */
 export const CONTROL_BASE =
@@ -102,8 +102,7 @@ export const CONTROL_BASE =
  * no fill to replace.
  */
 export const DISABLED_FILL =
-    'disabled:bg-slate-200 disabled:text-slate-600 disabled:border-slate-200 ' +
-    'dark:disabled:bg-slate-700 dark:disabled:text-slate-400 dark:disabled:border-slate-700';
+    'disabled:bg-disabled disabled:text-disabled disabled:border-disabled';
 
 export type ControlSize = 'sm' | 'md' | 'lg';
 
@@ -130,45 +129,43 @@ export type ControlVariant = 'primary' | 'neutral' | 'subtle' | 'quiet' | 'dange
 export const CONTROL_VARIANT: Record<ControlVariant, string> = {
     // The one action this screen is for. White on accent is the house pattern
     // (see the button-colour convention: saturated hues take white labels).
-    primary: 'bg-accent text-white can-hover:hover:bg-accent/90 active:bg-accent/80 shadow-sm ' + DISABLED_FILL,
+    primary: 'bg-accent text-on-accent can-hover:hover:bg-accent/90 active:bg-accent/80 shadow-sm ' + DISABLED_FILL,
     // The default. An outline, so it never competes with `primary` but still
     // reads as a control at rest — which a text-only button does not.
-    neutral: 'border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 ' +
-        'can-hover:hover:bg-slate-50 dark:can-hover:hover:bg-slate-700/60 active:bg-slate-100 dark:active:bg-slate-700 ' + DISABLED_FILL,
+    neutral: 'border border-control text-normal can-hover:hover:bg-hover active:bg-fill ' + DISABLED_FILL,
     // A filled neutral, for a control that sits ON a card rather than in a row
     // of them (a toolbar button, a refresh beside a heading).
-    subtle: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 ' +
-        'can-hover:hover:bg-slate-200 dark:can-hover:hover:bg-slate-600 ' + DISABLED_FILL,
+    subtle: 'bg-fill text-normal can-hover:hover:bg-fill-strong ' + DISABLED_FILL,
     // No resting chrome at all: only for an action whose meaning is carried by
-    // its icon or its place (a close X, a row's overflow menu).
-    quiet: 'text-slate-600 dark:text-slate-300 ' +
-        'can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700/60 can-hover:hover:text-slate-900 dark:can-hover:hover:text-white ' +
-        'disabled:text-slate-400 dark:disabled:text-slate-500',
+    // its icon or its place (a close X, a row's overflow menu). Under the
+    // pointer it takes the filled control's fill, since it has no edge to
+    // carry a fainter wash.
+    quiet: 'text-secondary can-hover:hover:bg-fill can-hover:hover:text-strong disabled:text-faint',
     // Destructive. Outline at rest — a solid red button invites the accident it
     // is warning about.
-    danger: 'border border-red-300 dark:border-red-800/80 text-red-700 dark:text-red-300 ' +
-        'can-hover:hover:bg-red-50 dark:can-hover:hover:bg-red-950/40 ' + DISABLED_FILL,
+    danger: 'border border-danger-line text-danger can-hover:hover:bg-danger-soft ' + DISABLED_FILL,
     // The ONE solid red: the button that carries out a deletion the reader has
     // already asked for, in the dialog that asks "are you sure?". There it is
     // the dialog's primary, and as an outline it would read as quieter than
-    // Cancel. Anywhere else, `danger`.
-    confirmDanger: 'bg-red-600 text-white can-hover:hover:bg-red-700 active:bg-red-800 shadow-sm ' + DISABLED_FILL,
+    // Cancel. Anywhere else, `danger`. Red in both themes, like the accent.
+    confirmDanger: 'bg-red-600 text-on-accent can-hover:hover:bg-red-700 active:bg-red-800 shadow-sm ' + DISABLED_FILL,
 };
 
 /**
  * A FIELD (input, select, textarea) is not a button: it goes DOWN the surface
- * ladder, never up. `bg-white dark:bg-slate-900` on a `dark:bg-slate-800` panel.
- * Adjacent fields must not disagree about this — one at slate-900 and the other
- * at slate-700 — which is why it is a constant.
+ * ladder, never up: `bg-field` (white, slate-900 in dark) on a `bg-surface`
+ * panel. Adjacent fields must not disagree about this — one at slate-900 and
+ * the other at slate-700 — which is why it is a constant.
+ *
+ * Its placeholder is `text-muted`, the faintest colour words may take (4.5:1):
+ * a placeholder is often the only thing saying what goes in the box.
  */
 export const FIELD_BASE =
     // No width here on purpose: `w-full` baked into the base beat a caller's
     // `w-auto` (Tailwind orders by its own stylesheet, not by class order), which
     // collapsed a filter box next to an auto-width select. Width is the caller's.
-    'rounded-lg border border-slate-300 dark:border-slate-600 ' +
-    'bg-white dark:bg-slate-900 text-slate-900 dark:text-white ' +
-    'placeholder:text-slate-400 dark:placeholder:text-slate-500 ' +
-    'transition-colors focus-visible:border-accent ' +
+    'rounded-lg border border-control bg-field text-strong placeholder:text-muted ' +
+    'transition-colors focus-visible:border-focus ' +
     'disabled:opacity-45 disabled:cursor-default ' + FOCUS_RING;
 
 /** Field heights match the control scale so a row of both lines up exactly. */

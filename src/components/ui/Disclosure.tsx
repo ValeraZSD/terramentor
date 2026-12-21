@@ -97,10 +97,10 @@ const CHEVRON_TURN =
  * contents do not move when the section opens.
  */
 const OPEN_EDGE =
-    'open:outline open:outline-1 open:-outline-offset-1 open:outline-slate-300 dark:open:outline-slate-600';
+    'open:outline open:outline-1 open:-outline-offset-1 open:outline-control';
 
 /** The rule under an opened summary, between it and its body. */
-const BODY_RULE = 'border-t border-slate-300 dark:border-slate-600';
+const BODY_RULE = 'border-t border-control';
 
 /**
  * An opened `Explain` is ONE block: a thin outline, no fill, round the
@@ -115,10 +115,10 @@ const BODY_RULE = 'border-t border-slate-300 dark:border-slate-600';
  * third surface. The outline is `OPEN_EDGE`, the same edge an opened card
  * section draws. The body is indented to the summary's text (the 16px
  * chevron plus its 6px gap, in rem so the interface scale moves both). Text
- * stays `slate-600` / `slate-300`, above 4.5:1 on every surface it opens on.
+ * stays `text-secondary`, above 4.5:1 on every surface it opens on.
  */
 const EXPLAIN_BOX = cx('group rounded-xl open:px-3 open:pt-1 open:pb-3', OPEN_EDGE);
-const EXPLAIN_BODY = 'details-reveal mt-1 ps-[1.375rem] text-sm text-slate-600 dark:text-slate-300';
+const EXPLAIN_BODY = 'details-reveal mt-1 ps-[1.375rem] text-help text-secondary';
 
 /**
  * Prose behind a name.
@@ -155,11 +155,11 @@ export function Explain({ summary, children, className = '', onToggle, defaultOp
                     'flex w-full items-center gap-1.5 rounded -mx-2 px-2 py-1.5 touch:min-h-11',
                     // A shade darker than the body it opens: in the same grey
                     // as the body it read as a caption, not as something to press.
-                    'text-sm font-medium text-slate-700 hover:text-accent-fg dark:text-slate-200',
+                    'text-help font-medium text-normal hover:text-accent-fg',
                     SUMMARY_BASE,
                 )}
             >
-                <ChevronRight className={cx('w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400', CHEVRON_TURN)} aria-hidden="true" />
+                <ChevronRight className={cx('w-4 h-4 shrink-0 text-muted', CHEVRON_TURN)} aria-hidden="true" />
                 <span className="min-w-0">{summary}</span>
             </summary>
             <div className={EXPLAIN_BODY}>
@@ -228,7 +228,7 @@ export function ExpandableSection({
             data-disclosure=""
             className={cx(
                 'group',
-                card && cx('rounded-xl bg-white shadow-sm dark:bg-slate-800', OPEN_EDGE),
+                card && cx('rounded-xl bg-surface shadow-sm', OPEN_EDGE),
                 className,
             )}
         >
@@ -253,14 +253,14 @@ export function ExpandableSection({
                     // the panel would clip the model picker's dropdown, which
                     // opens from inside one of these). Open, the fill meets the
                     // body square.
-                    card ? '' : 'transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/40 [details:first-child>&]:rounded-t-xl [details:last-child:not([open])>&]:rounded-b-xl [details[open]>&]:rounded-none [details[open]:first-child>&]:rounded-t-xl',
+                    card ? '' : 'transition-colors hover:bg-hover [details:first-child>&]:rounded-t-xl [details:last-child:not([open])>&]:rounded-b-xl [details[open]>&]:rounded-none [details[open]:first-child>&]:rounded-t-xl',
                     SUMMARY_BASE,
                 )}
             >
                 {lead ?? (Icon && <Icon className={cx('w-5 h-5 shrink-0 text-accent-fg', !!desc && 'mt-0.5')} aria-hidden="true" />)}
                 <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-slate-900 dark:text-white">{title}</span>
-                    {desc && <span className="mt-0.5 block text-sm text-slate-500 dark:text-slate-400">{desc}</span>}
+                    <span className="block font-medium text-strong">{title}</span>
+                    {desc && <span className="mt-0.5 block text-help text-muted">{desc}</span>}
                 </span>
                 {/* Narrow, the answer drops to its own full-width line under the
                     text. `flex-basis:0%` on the text span would otherwise let a
@@ -268,14 +268,14 @@ export function ExpandableSection({
                     ~185px column. Order, basis and indent: `[data-disclosure-aside]`
                     in src/index.css, keyed on the row's width. */}
                 {aside && (
-                    <span data-disclosure-aside="" data-under-desc={desc ? '' : undefined} className="shrink-0 text-sm text-slate-500 dark:text-slate-400">
+                    <span data-disclosure-aside="" data-under-desc={desc ? '' : undefined} className="shrink-0 text-help text-muted">
                         {aside}
                     </span>
                 )}
                 {/* On the TITLE's line, not centred on the block: under a
                     three-line description a centred chevron sat beside the
                     description's middle and belonged to neither line. */}
-                <ChevronRight className={cx('w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400', !!desc && 'mt-1', CHEVRON_TURN)} aria-hidden="true" />
+                <ChevronRight className={cx('w-4 h-4 shrink-0 text-muted', !!desc && 'mt-1', CHEVRON_TURN)} aria-hidden="true" />
             </summary>
             {/* Indented to the title above it, so the body reads as belonging to
                 that section rather than starting a new one; the icon's column is
@@ -284,7 +284,7 @@ export function ExpandableSection({
                 <div
                     data-disclosure-indent={marked && !flushBody ? '' : undefined}
                     className={cx(
-                        'details-reveal rounded-b-xl bg-white dark:bg-slate-900',
+                        'details-reveal rounded-b-xl bg-field',
                         BODY_RULE,
                         flushBody ? '' : 'px-4 pb-4 pt-3',
                     )}
