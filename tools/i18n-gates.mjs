@@ -266,6 +266,11 @@ function readdirAll(dir, out = []) {
         de.test('Speichern Sie die Datei.') && de.test('Wenn Ihnen ein Satz falsch vorkommt'));
     ok('a German Sie or Ihre that starts a sentence is "they" or "their"',
         !de.test('Sie zählen erst morgen.') && !de.test('Drei Fragen sind offen. Sie zählen als null.') && !de.test('Ihre Ergebnisse kommen dazu.'));
+    ok('...and so does one after a list mark, a colon or a blank line',
+        !de.test('• Sie zählen als null.') && !de.test('Offen: Sie zählen als null.') && !de.test('Titel\n\nSie zählen als null.'));
+    ok('a semicolon, a single line break, an abbreviation or a closing quote goes on inside the sentence',
+        de.test('Keine Änderungen; Ihre Daten bleiben erhalten.') && de.test('Bitte ändern\nSie die Datei.')
+        && de.test('Bei Fragen, z. B. Sie wissen es nicht, hilft das.') && de.test('„Lernen“ Sie zuerst.'));
 }
 
 // i18n-translate.mjs on a scratch copy of the tree: an import with --dry

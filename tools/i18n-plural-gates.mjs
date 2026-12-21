@@ -123,7 +123,9 @@ process.stdout.write('\n--- plural forms per locale ---\n');
 const NOUN_STAYS_SINGULAR = new Set(['tr', 'fa', 'hi']);
 
 /** Bases whose singular and plural are genuinely the same words in that language.
- *  The list is per language, read against that language's own grammar, never global. */
+ *  The list is per language, read against that language's own grammar, never global.
+ *  An entry is a prefix of the base; one ending in `$` is the whole base, for a
+ *  short base that other keys start with ("{{count}} items" vs "{{count}} items added"). */
 const SAME_BY_DESIGN = {
     // German: "Zeichen" does not change in the plural.
     de: ['{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
@@ -197,9 +199,14 @@ const SAME_SINCE_PLURAL_SWEEP = {
         '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
         'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews',
         // "завдання", "питання": -ння neuters again.
-        '{{count}} items', 'feed questions'],
+        '{{count}} items$', 'feed questions'],
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
+
+const exemptBy = (base, entry) => (entry.endsWith('$') ? base === entry.slice(0, -1) : base.startsWith(entry));
+assert(exemptBy('{{count}} items', '{{count}} items$') && !exemptBy('{{count}} items added', '{{count}} items$')
+    && exemptBy('{{count}} chapters read', '{{count}} chapters'),
+'an exemption ending in $ covers only its own base; any other is a prefix', []);
 
 // English's own singular is written by hand, so it gets the same check as every
 // locale: a hand-written `_one` is exactly where "1 sections" appears.
@@ -216,7 +223,7 @@ for (const loc of [...locales, 'en']) {
     if (cats.length > 1 && !NOUN_STAYS_SINGULAR.has(loc)) {
         const exempt = SAME_BY_DESIGN[loc] || [];
         const flat = bases.filter((b) => {
-            if (exempt.some((p) => b.startsWith(p))) return false;
+            if (exempt.some((p) => exemptBy(b, p))) return false;
             const one = d[`${b}_${rules.select(1)}`];
             return one !== undefined && one === d[`${b}_${rules.select(3)}`];
         });

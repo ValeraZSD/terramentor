@@ -40,11 +40,13 @@ export const ADDRESS = {
 };
 
 /** German's formal Sie/Ihr/Ihre/Ihnen anywhere but at the start of a sentence,
- *  a quotation, a list item or a sentence after a colon, where the same
- *  capitalised word is "they" or "their". A full stop after an abbreviation
- *  (z. B., d. h., bzw.) does not start a sentence; “ closes a German quotation,
- *  so the word after it is inside the sentence. */
-export const DE_FORMAL_INSIDE_SENTENCE = /(?<!(?:^|[!?:;\n]|(?<!(?<!\p{L})(?:\p{L}|bzw|ggf|ca|evtl|inkl|vgl|Nr))\.|["„«»(·•])\s*)(?<!\p{L})(Ihr(?:e[nmrs]?)?|Sie|Ihnen)(?!\p{L})/u;
+ *  a paragraph (after a blank line), a quotation, a list item or a sentence
+ *  after a colon, where the same capitalised word is "they" or "their". A full
+ *  stop after an abbreviation (z. B., d. h., bzw.) does not start a sentence;
+ *  nor do a semicolon or a single line break, after which German goes on in
+ *  lower case; “ closes a German quotation, so the word after it is inside the
+ *  sentence. */
+export const DE_FORMAL_INSIDE_SENTENCE = /(?<!(?:^|[!?:]|\n[ \t]*\n|(?<!(?<!\p{L})(?:\p{L}|bzw|ggf|ca|evtl|inkl|vgl|Nr))\.|["„«»(·•])\s*)(?<!\p{L})(Ihr(?:e[nmrs]?)?|Sie|Ihnen)(?!\p{L})/u;
 
 /** The form of address ADDRESS rules out, so --register can find the drift. */
 export const WRONG_REGISTER = {
