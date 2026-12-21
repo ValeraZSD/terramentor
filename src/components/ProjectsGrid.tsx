@@ -407,7 +407,10 @@ export default function ProjectsGrid() {
                         the labelled Study button and a pressable card already
                         say. */}
                     <div className="flex items-center justify-between gap-4 mb-6">
-                        <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+                        {/* On a phone the top bar already names the page
+                            (PhoneNavBar's places are at the bottom): the
+                            heading stays for a screen reader only. */}
+                        <h2 className="text-2xl font-bold text-slate-900 dark:text-white max-sm:sr-only">
                             {t("Your Courses")}
                         </h2>
                         {/* One line at every width: a button is a fixed height,

@@ -713,8 +713,11 @@ for (const [state, m] of Object.entries(seen)) {
         // (src/utils/workspaceFit.ts); the outline state at that size covers it.
         const nested = m.rows.filter((r) => r.list === 'outline' && r.depth > 0).length;
         const outlineGivesWay = state.startsWith('topic narrow-160% ');
+        // A phone, at any text size, has no course tree: a course's topics
+        // are its Outline view, and the drawer serves a deck only.
+        const phone = / phone(-\d+%)? /.test(state);
         check(`${state}: the outline shows a nested topic and the course tree is measured (${m.rows.length} rows)`,
-            (nested > 0 || outlineGivesWay) && (state.includes(' phone ') || m.rows.some((r) => r.list === 'tree')));
+            (nested > 0 || outlineGivesWay) && (phone || m.rows.some((r) => r.list === 'tree')));
         check(`${state}: titles at one depth start at one x`, spread.length === 0, list(spread, (x) => x));
         // Each level steps in by the column and its gap, so a sub-topic's
         // chevron or mark stands under its parent's title. A chapter's title
@@ -744,7 +747,7 @@ for (const [state, m] of Object.entries(seen)) {
         // the indent stops growing. Without the cap a level 8 row ran out of
         // a 280px tree with the switch on.
         const deepest = Math.max(...m.rows.filter((r) => r.list === 'tree').map((r) => r.depth));
-        check(`${state}: the tree shows the chain down to depth ${DEEPEST}`, state.includes(' phone ') || deepest === DEEPEST, `deepest ${deepest}`);
+        check(`${state}: the tree shows the chain down to depth ${DEEPEST}`, phone || deepest === DEEPEST, `deepest ${deepest}`);
         // A title under MIN_TITLE is the indent's fault only where the row is
         // indented: an unindented row in a narrow tree at 160% has no more to
         // give (the tree's width answers for that, and `over` still counts).
