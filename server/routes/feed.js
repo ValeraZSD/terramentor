@@ -250,7 +250,7 @@ app.get('/api/feed/projects/:id/first-lesson', (req, res) => {
     try {
         const projectId = Number(req.params.id);
         if (!Number.isInteger(projectId) || projectId <= 0) return res.status(400).json(apiError('project id required'));
-        if (!db.prepare('SELECT 1 FROM live_projects WHERE id = ?').get(projectId)) return res.status(404).json(keyed('Project not found'));
+        if (!db.prepare('SELECT 1 FROM live_projects WHERE id = ?').get(projectId)) return res.status(404).json(keyed('Course not found'));
         res.json(feedGen.firstLessonState(projectId));
     } catch (err) {
         res.status(500).json(errorBody(err));

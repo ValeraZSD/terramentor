@@ -205,7 +205,7 @@ app.put('/api/nodes/reorder', (req, res) => {
     for (let i = 0; i < nodeIds.length; i++) {
         if (!rows[i]) return res.status(400).json(keyed('Node not found'));
         if (rows[i].project_id !== rows[0].project_id) {
-            return res.status(400).json(keyed('A node cannot be moved into another project'));
+            return res.status(400).json(keyed('A node cannot be moved into another course'));
         }
         const bad = reparentError(nodeIds[i], parentId ?? null);
         if (bad) return res.status(400).json(keyed(bad));
@@ -216,7 +216,7 @@ app.put('/api/nodes/reorder', (req, res) => {
         const parent = nodeProjectStmt.get(parentId);
         if (!parent) return res.status(400).json(keyed('Parent node not found'));
         if (rows.length && parent.project_id !== rows[0].project_id) {
-            return res.status(400).json(keyed('A node cannot be moved into another project'));
+            return res.status(400).json(keyed('A node cannot be moved into another course'));
         }
     }
     // Rows that are not notes may not go under a studied topic (server/topicWork.js);
@@ -252,11 +252,11 @@ app.put('/api/nodes/reorder', (req, res) => {
 // parent asks this. Returns `{ status, error }` or null.
 function newNodePlacementError(projectId, parentId, isNote = 0) {
     const project = db.prepare('SELECT id FROM live_projects projects WHERE id = ?').get(projectId);
-    if (!project) return { status: 404, ...keyed('Project not found') };
+    if (!project) return { status: 404, ...keyed('Course not found') };
     if (parentId == null) return null;
     const parent = db.prepare('SELECT id, project_id, is_note FROM live_nodes nodes WHERE id = ?').get(parentId);
     if (!parent) return { status: 400, ...keyed('Parent node not found') };
-    if (parent.project_id !== project.id) return { status: 400, ...keyed('The parent node belongs to another project') };
+    if (parent.project_id !== project.id) return { status: 400, ...keyed('The parent node belongs to another course') };
     if (parent.is_note && !isNote) return { status: 400, ...keyed(TOPIC_UNDER_NOTE) };
     return null;
 }
@@ -542,7 +542,7 @@ function reparentError(nodeId, parentId, { isNote } = {}) {
     const parent = db.prepare('SELECT id, project_id, parent_id, is_note FROM live_nodes nodes WHERE id = ?').get(parentId);
     if (!child) return k('Node not found');
     if (!parent) return k('Parent node not found');
-    if (parent.project_id !== child.project_id) return k('A node cannot be moved into another project');
+    if (parent.project_id !== child.project_id) return k('A node cannot be moved into another course');
     if (parent.id === child.id) return k('A node cannot be its own parent');
     if (parent.is_note && !(isNote ?? child.is_note)) return TOPIC_UNDER_NOTE;
     const seen = new Set([parent.id]);
@@ -622,7 +622,7 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
     if (move !== undefined) {
         moving = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(move);
         if (!moving) return res.status(400).json(keyed('Node not found'));
-        if (moving.project_id !== node.project_id) return res.status(400).json(keyed('A node cannot be moved into another project'));
+        if (moving.project_id !== node.project_id) return res.status(400).json(keyed('A node cannot be moved into another course'));
         // Under the wrapped topic's own line it would go under itself.
         if (lineOf(node.id).has(moving.id)) return res.status(400).json(keyed('A node cannot be moved under one of its own descendants'));
     }

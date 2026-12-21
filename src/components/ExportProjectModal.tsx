@@ -48,7 +48,7 @@ export default function ExportProjectModal({ isOpen, onClose, initialProjectId }
     };
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title={t("Export Project")} footer={<>
+        <Modal isOpen={isOpen} onClose={onClose} title={t("Export Course")} footer={<>
             <Button variant="quiet" onClick={onClose}>
                 {t("Cancel")}
             </Button>
@@ -58,13 +58,13 @@ export default function ExportProjectModal({ isOpen, onClose, initialProjectId }
         </>}>
             <div className="space-y-4">
                 <div>
-                    <label htmlFor="export-project" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t("Select Project")}</label>
+                    <label htmlFor="export-project" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t("Select Course")}</label>
                     <Select
                         id="export-project"
                         value={selected ?? ''}
                         onChange={v => setSelected(v ? Number(v) : null)}
                     >
-                        <option value="" data-placeholder>{t("Choose a project…")}</option>
+                        <option value="" data-placeholder>{t("Choose a course…")}</option>
                         {projects.map(p => (
                             <option key={p.id} value={p.id}>{p.name}</option>
                         ))}

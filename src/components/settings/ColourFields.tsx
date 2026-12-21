@@ -73,7 +73,7 @@ export function ColourChooser() {
     // all three: a longer icon line ran to three lines at 390px and dropped its
     // palette 40px below the others.
     const line = target === 'page' ? tr("White is no tint at all.")
-        : target === 'accent' ? tr("Projects keep their own colour.")
+        : target === 'accent' ? tr("Courses keep their own colour.")
         : tr("The program file keeps its own icon.");
     const name: Record<Target, string> = {
         page: tr("Page colour"),

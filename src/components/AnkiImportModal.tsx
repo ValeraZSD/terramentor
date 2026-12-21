@@ -449,7 +449,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                         {/* The only three settings. */}
                         <div className="space-y-2.5">
                             <label className="block">
-                                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{t("Project name")}</span>
+                                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{t("Course name")}</span>
                                 <input
                                     value={projectName}
                                     onChange={e => setProjectName(e.target.value)}
@@ -528,7 +528,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                         {/* Said BEFORE they commit, not after — that is what
                             makes pressing the button feel cheap. */}
                         <p className="basis-full text-sm text-slate-500 dark:text-slate-400 text-center">
-                            {t("This creates a new project. You can undo it in one click.")}
+                            {t("This creates a new course. You can undo it in one click.")}
                         </p>
                     </DialogFooter>
                 )}
