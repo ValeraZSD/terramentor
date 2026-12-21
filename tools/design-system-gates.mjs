@@ -181,12 +181,13 @@ for (const { group, tokens } of TOKEN_GROUPS) {
 }
 const css = (await postcss([tailwindcss({ ...config, content: [{ raw: wanted.join(' '), extension: 'html' }] })])
     .process('@tailwind base;\n@tailwind utilities;', { from: undefined })).css;
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 // `.divide-line > :not([hidden]) ~ …`: the class, then anything but more name.
-const missingClass = wanted.filter((cls) => !new RegExp(`\\.${cls.replace(/[-/]/g, '\\$&')}(?![\\w-])[^{}]*\\{`).test(css));
+const missingClass = wanted.filter((cls) => !new RegExp(`\\.${escapeRe(cls)}(?![\\w-])[^{}]*\\{`).test(css));
 ok('every token is a Tailwind class', missingClass.length === 0, `no rule for: ${missingClass.join(', ')}`);
 
 const block = (selector) => {
-    const m = new RegExp(`(?:^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(css);
+    const m = new RegExp(`(?:^|\\})\\s*${escapeRe(selector)}\\s*\\{([^}]*)\\}`).exec(css);
     return m ? m[1] : '';
 };
 const LIGHT = block(':root,\n.page-canvas') || block(':root, .page-canvas');
