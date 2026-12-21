@@ -17,7 +17,7 @@ import { X } from 'lucide-react';
 import { verdictKind, VERDICT_LOOK } from '../answer/verdict';
 import { useTranslation } from 'react-i18next';
 import UncheckedKeyNote, { isUnchecked } from '../UncheckedKeyNote';
-import { ReportLink, ReportScope } from '../ui/ReportItem';
+import { FLAG_IN_ROW, ReportLink } from '../ui/ReportItem';
 import { UncheckedNote } from '../ConnectionLine';
 import { useServerDown } from '../../hooks/useServerDown';
 import { isSlowCheck, isUnreached } from '../../utils/serverReach';
@@ -58,8 +58,13 @@ interface Props {
     /** Where the stem is read, and how a repaired spec is written back. */
     surface?: string;
     onRepaired?: (originalCode: string, repairedCode: string) => void;
-    /** The "This is wrong" flag, drawn at the stem's top-right (`ui/ReportItem`). */
+    /** The "This is wrong" flag, at the end of the row over the stem
+     *  (`ui/ReportItem`). Left out when the caller's own label line holds
+     *  it. The caller wraps a `ReportScope` round the flag and this question. */
     report?: ReactNode;
+    /** A label over the stem ("Check your understanding"): the flag shares
+     *  its row, and the stem below takes the full width. */
+    heading?: ReactNode;
     /** Set once the question is reported: what that did, said under the
      *  stem, and in place of the input when it was never answered. */
     reportedNote?: ReactNode;
@@ -77,7 +82,7 @@ interface Props {
  * Both go through `gradeAnswer`, which knows which formats grade locally and
  * which through the checker, so this component knows no format by name.
  */
-export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, reportedNote, helpKey, onDraft }: Props) {
+export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, heading, reportedNote, helpKey, onDraft }: Props) {
     const { t } = useTranslation();
     const [draft, setDraft] = useState('');
     const [checking, setChecking] = useState(false);
@@ -211,18 +216,30 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const Mark = look?.icon ?? X;
 
     return (
-        // One item: the flag at the stem and the line under a wrong verdict
-        // open the same dialog.
-        <ReportScope>
+        // One item: the flag and the line under a wrong verdict open the same
+        // dialog, through the `ReportScope` the caller wraps round both (the
+        // flag may sit in the caller's own label line).
+        <>
+            {/* The flag never stands beside or inside the stem: a column
+                beside it squeezed the whole question, and floated into its
+                first line it read as part of the question. It shares the
+                label's row; with no label (a question further down a run)
+                it has that row to itself. */}
+            {(heading || report) && (
+                <div className="flex items-center justify-between gap-2 mb-3">
+                    <div className="min-w-0">{heading}</div>
+                    {report && <div className={FLAG_IN_ROW}>{report}</div>}
+                </div>
+            )}
             {/* Explain on selected text (`SelectionExplain`), before the
                 answer too: then, and while a second try is open, it explains
                 the selected words alone and never answers the question. */}
             <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result && !checking })} data-explainable="">
-                <div className="flex items-start gap-2 mb-3">
-                    <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
+                <div className="flow-root mb-3">
+                    {/* `data-question-stem`: the hero film (`tools/hero/film.mjs`) finds the question by it. */}
+                    <div data-question-stem="" className="text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />
                     </div>
-                    {report && <div className="-mt-1 -me-1">{report}</div>}
                 </div>
 
                 {reportedNote && <div className="-mt-1 mb-3">{reportedNote}</div>}
@@ -348,6 +365,6 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                     </div>
                 )}
             </div>
-        </ReportScope>
+        </>
     );
 }

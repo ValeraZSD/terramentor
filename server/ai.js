@@ -2910,7 +2910,7 @@ You can embed live visuals with fenced code blocks — the app renders them inli
 - \`\`\`vega-lite — data charts (bar/line/scatter/area) as a Vega-Lite JSON spec.
 - \`\`\`plot — graphs of math functions: one expression per line (e.g. sin(x)), or JSON {"data":[{"fn":"x^2"}],"xAxis":{"domain":[-5,5]}}. It draws NO legend, so ONE curve per graph is the default; with two, the prose must say which is which (curves are coloured in the order you list them — blue, then orange). Three or more series that need naming belong in \`\`\`vega-lite, which draws a real legend.
 - \`\`\`smiles — chemical structures, one SMILES string per line.
-- \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself. Use the lesson's own names and symbols in the brief, and let the prose around it mention only what the drawing shows. To show a threshold or a before and after, have ONE thing move through the states and name in the Moves line where it holds (the angle rises from 30° to 60°, holding at 30°, at the critical angle and at 60°), rather than drawing the cases side by side.
+- \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself. Use the lesson's own names and symbols in the brief, and let the prose around it mention only what the drawing shows. The drawer sees only the brief, so its Draw line names every part with the name your prose gives it (the left atrium and the mitral valve; the hastati, principes and triarii), never "a chamber", "three rows of blocks" or a letter code: a name the brief leaves out cannot appear on the picture. To show a threshold or a before and after, have ONE thing move through the states and name in the Moves line where it holds (the angle rises from 30° to 60°, holding at 30°, at the critical angle and at 60°), rather than drawing the cases side by side.
 - \`\`\`p5 — a live SIMULATION, RESERVED for genuinely stochastic or emergent behaviour (diffusing particles, random walks, flocking, cellular automata) — many agents following one simple rule, with the pattern emerging. Anything deterministic that merely moves (a wave, a pendulum, an orbit) is an \`\`\`animation instead. Again you write ONLY a short SCENE BRIEF in plain words; a specialist pass writes the sketch. Never write JavaScript yourself.
 - \`\`\`widget — an INTERACTIVE widget (sliders/buttons driving a live simulation or calculator). You write ONLY a short functional SPEC in plain text; a builder turns it into a running app after your reply finishes. Reserve it for concepts where the learner CHANGING a parameter and watching the outcome genuinely deepens understanding; at most ONE per reply.
 - \`\`\`drill — a PRACTICE MINI-GAME the learner plays: you supply ONLY a JSON item bank of SHORT prompt→answer pairs (a term, symbol, name, date — never a sentence-long question or a paragraph answer) and the app runs a scored, timed recognition/recall game over it. Reserve it for skills built by REPETITION — recognising symbols/characters/signs, recalling vocabulary/terms/facts/dates, matching names to things — where DOING reps beats reading about them; a conceptual how/why question belongs in prose or a quiz, not a drill. It is data, not code, so it is reliable on any model and cheap (no build step): use it freely whenever a topic is fundamentally a set of items to commit to memory. At most ONE per reply.
@@ -2929,7 +2929,7 @@ STRICT RULES (a block that breaks these renders as an error, not a visual):
 - Expression syntax (inside "calculate"/"fn" strings): sin cos tan sqrt abs exp log pow(x,2) PI — no "Math." prefix, no "**". Degrees to radians: x*PI/180.
 - vega-lite and JSON plots must be STRICT JSON: double-quote EVERY key and string, no trailing commas, no // comments, no bare arithmetic as JSON values (formulas go inside a quoted "calculate"/"fn" string).
 - Keep specs small and self-contained. Do not set "width"/"height" (the app sizes them). Prefer a single-view chart over layered specs.
-- NARROW SCREENS: most reading happens on a phone, where your visual is scaled down to roughly 320px wide. Keep every in-picture label to a word or two, and give each one room INSIDE the viewBox — a legend entry or annotation whose text runs past its own background box (or past the canvas edge) is unreadable or clipped once scaled. Long explanation belongs in the prose around the block, never as a paragraph drawn inside the picture.
+- NARROW SCREENS: most reading happens on a phone, where your visual is scaled down to roughly 320px wide. Keep every in-picture label short (the part's name in full words, never a letter code), and give each one room INSIDE the viewBox — a legend entry or annotation whose text runs past its own background box (or past the canvas edge) is unreadable or clipped once scaled. Long explanation belongs in the prose around the block, never as a paragraph drawn inside the picture.
 - vega-lite structure: use ONLY these top-level keys — "mark", "data", "transform", "encoding", "title". Put colour/scale/axis/sort INSIDE an encoding channel (e.g. "encoding":{"color":{...},"y":{"scale":{...}}}), NEVER at the top level. Each "transform" array entry has exactly ONE operation. EVERY encoding channel must carry a "field" or a constant "value" — a "y" with only "scale"/"axis" draws nothing, so a number a "calculate" produced must be placed on an axis via its "field" ("y":{"field":"abs_uncertainty","type":"quantitative"}), not merely referenced in a colour "test". Every "field" you name MUST actually exist in the data — it is either a key of your "values" objects, the sequence "as" name, or a "calculate" transform's "as" output; a "field" the data never produces makes every row empty and the chart renders blank. So NEVER build a chart around a value you have not defined: if you cannot compute a number to put on the axis from the data or a formula, the concept has no quantity to plot — use a mermaid diagram or plain prose instead of forcing an empty chart. A conditional colour's default is the key "value", not "other" ("color":{"condition":{"test":"…","value":"#ef4444"},"value":"#3b82f6"}). Write every title/axis label in PLAIN text — Vega has no math rendering, so "$x$" shows as literal dollar signs; spell it out.
 - IF THE SEGMENT TEACHES HOW TO READ SOMETHING, SHOW THE THING TO READ. When the skill being taught is recognising or interpreting a representation — a graph, a diagram, a structure, a notation, a score, a map, a table, a piece of code — the visual must BE one of those, presented for the learner to read, with the feature you are teaching them to spot actually visible in it. A flowchart of the PROCEDURE for reading it is not a substitute: "look at the boundaries → count the loops → loops equal n" teaches nothing to someone who has never seen the loops. Draw the diagram and point at it in the prose ("the pattern below crosses the axis twice, so…"). The same trap in general form: never draw a picture ABOUT the thing when the lesson needs a picture OF the thing.
 - mermaid has NO geometry — it draws boxes, arrows and hierarchies, nothing else. It cannot show a shape, a direction, a spatial arrangement or a motion, so NEVER use a mindmap/flowchart as a PICTURE of a thing (how something is laid out, how its parts move, how two directions relate): you get a box captioned "Particle motion" instead of a picture of particle motion, a box captioned "Sonata form" instead of the form. Concepts and how they relate → mermaid. A thing that has a shape or moves → \`\`\`animation.
@@ -3520,6 +3520,7 @@ HARD RULES (each of these is a failure that renders WITHOUT an error, which is w
 
 MOTION RULES (every one of these was learned from a drawing a reader sent back):
 - SOMETHING MUST MOVE. A scene whose only change is an opacity or colour pulse is a still picture with a blink. At least one element changes POSITION, ANGLE or SIZE — the thing the brief says moves.
+- BUILD IT UP. When the subject is a structure that does not move by itself (a building plan, the parts of a cell, a battle formation, a molecule, a sentence), the motion IS the explanation: the parts arrive one at a time in the order the brief gives, each sliding or growing into place WITH ITS NAME appearing beside it, and each holds long enough to read before the next arrives. A dot or a highlight wandering over finished, unnamed shapes teaches nothing.
 - ONE CLOCK. Every animation in the scene has the SAME dur (the length of the whole scene) and repeatCount="indefinite". Express stages with keyTimes on that one clock and hold a value by repeating it (values="0;0;200;200" keyTimes="0;0.3;0.7;1"). Animations with different durs drift apart on the second loop, and two things that must agree — a source and what it emits, a hand and what it throws, an inset graph and the object it describes — stop agreeing.
 - EMISSION. Something emitted by a MOVING source (a wave crest, a ripple, a photon, a footprint) is centred on the source's position AT THE MOMENT OF EMISSION and stays there while it grows and fades. If the source moves x = x0 + v·t, the crest emitted at t_k is centred at x0 + v·t_k and starts growing at t_k — work those numbers out before writing them. Crests drawn around the source's CURRENT position show no Doppler effect at all.
 - A STEADY PROCESS NEVER STOPS. A travelling wave, an orbit, a rotation, a flow or an oscillation runs at its own rate for the whole clock: equally spaced keyTimes, no repeated value, and the cycle's last value continues into its first so the loop has no seam. When the brief asks to "pause" on or "notice" a moment of such a process, SLOW it there (calcMode="spline" easing into and out of that moment), never hold a value: a hold reads as the animation stuttering, and for a wave as the wave stopping. Holding a value is for a thing that genuinely stops: a landing, the end of a stage.
@@ -3538,9 +3539,11 @@ MOTION RULES (every one of these was learned from a drawing a reader sent back):
 - ANIMATEMOTION ORIGIN. An object moved by <animateMotion> is drawn at (0,0) — the path supplies its position, and a shape drawn at (160,72) with a path starting at (160,72) appears at (320,144). Never combine animateMotion with a transform="translate(…)" on the same element.
 
 DESIGN RULES (what separates a drawing that teaches from one that merely renders):
-- Lay the scene out like a slide: a short TITLE (one line, at most 4 words, bold, top-left, font-size 18–20) naming what is shown; the drawing in the middle with at least 12 units of margin on every side; an optional one-line caption along the bottom.
-- TYPE SIZE IS A FRACTION OF THE FRAME, and this is the rule most scenes get wrong. The scene is mostly read on a phone, where the card is drawn about 280px wide on the narrowest phone (about 560px on a desktop), so there each of your 360 units is about three quarters of a pixel. 16 units is then 12px of real type, the smallest text the app shows anywhere. A label any smaller cannot be read there, and the app keeps it readable by making the picture wider than the screen, so the learner has to swipe sideways inside a moving scene to see the rest of it. Measured on 40 scenes drawn on the old 600-unit frame with 16-unit labels: 39 ran past the edge of a 390px phone. So: no text below 16 units, ordinary labels 16–18, the title 18–20. If that makes the scene look crowded, the answer is FEWER labels and a simpler drawing, never smaller type and never a wider frame.
-- LABELS: a word or two each, at most about six in the scene, font-size 16 or more, font-family sans-serif, text-anchor chosen so the label sits BESIDE what it names and never across a moving path. A label for a moving thing rides inside its <g> or lives in the legend. A label must fit: its x plus roughly 9 units per character at size 16 stays inside the viewBox width (360 units hold about 36 characters edge to edge, so a longer label is cut to fewer words), and a legend box is sized to its text — about 9 units per character wide and 24 per row — never a rect the words run out of.
+- Lay the scene out like a slide: a short TITLE (one line, at most 4 words, bold, top-left, font-size 18–20) naming what is shown; the drawing in the middle with at least 12 units of margin on every side; an optional caption along the bottom.
+- TYPE SIZE IS A FRACTION OF THE FRAME, and this is the rule most scenes get wrong. The scene is mostly read on a phone, where the card is drawn about 280px wide on the narrowest phone (about 560px on a desktop), so there each of your 360 units is about three quarters of a pixel. 16 units is then 12px of real type, the smallest text the app shows anywhere. A label any smaller cannot be read there, and the app keeps it readable by making the picture wider than the screen, so the learner has to swipe sideways inside a moving scene to see the rest of it. Measured on 40 scenes drawn on the old 600-unit frame with 16-unit labels: 39 ran past the edge of a 390px phone. So: no text below 16 units, ordinary labels 16–18, the title 18–20. If that makes the scene look crowded, the answer is FEWER parts and a simpler drawing (and a TALLER frame), never smaller type, never a wider frame and never names cut to codes.
+- NAME EVERY PART. Each thing the learner has to tell apart is named on the picture with the lesson's own word for it, the name the brief gives (the mitral valve, hastati, the nuclear envelope), in full words: never a letter code or abbreviation the learner has to decode ("H" for hastati, "VP" for vanishing point, "K1"), never a part left as a coloured box. A row of identical things is named once; a symbol that IS the subject's notation (θ, v, P for a point, Br, O₂) stays a symbol. A name may take two or three words; when names crowd, drop decoration, never names.
+- LABELS: font-size 16 or more, font-family sans-serif, text-anchor chosen so the label sits BESIDE what it names and never across a moving path. A label for a moving thing rides inside its <g> or lives in the legend. A label must fit: its x plus roughly 9 units per character at size 16 stays inside the viewBox width (360 units hold about 36 characters edge to edge, so a longer label is cut to fewer words), and a legend box is sized to its text — about 9 units per character wide and 24 per row — never a rect the words run out of.
+- CAPTIONS ARE PLAIN SENTENCES a learner could read aloud: "The threads coil into chromosomes and the envelope breaks apart", not "coiling; envelope breaks"; "The horizon sits at the viewer's eye level", not "horizon = eye level". So no semicolons, no "=", "→", "&" or "w/" between words, no clipped notes. A caption may take two lines (one <text> with two <tspan x="…" dy="1.2em"> lines, each within 36 characters); the frame grows taller for it, never wider.
 - A legend only when three or more hues need naming; otherwise label in place.
 - COLOUR carries meaning: at most four hues in a scene, ONE meaning each (velocity blue, force red, displacement green …), and the SAME hue for the same quantity on the arrow, in the legend and in any inset graph. Everything structural — ground, axes, outlines, guides, rest positions — is grey ink.
 - INK ON PAPER. The canvas is white paper unless you paint a full-frame backdrop <rect>. #111111 is the strongest ink, greys are weaker ink, and WHITE IS THE PAGE: a white fill vanishes wherever nothing is behind it, and on the learner's dark theme it is remapped to the page colour. To make a small thing stand out anywhere — a marker, a particle, the current point — use the strongest ink or a saturated hue, never white and never light grey. The app re-maps your colours to the learner's theme afterwards, so state every colour explicitly and never guess whether the page is light or dark.
@@ -4007,14 +4010,21 @@ export const DESCRIPTION_PROMISE_RULE = `WHAT A DESCRIPTION SAYS: what the topic
  * turns the number into the photo's id before the part is kept, so no address
  * a model wrote ever reaches the page.
  */
-export function lessonPhotoBlock(photos) {
+export function lessonPhotoBlock(photos, { shown = 0 } = {}) {
     if (!Array.isArray(photos)) return '';
+    // `shown`: photos the plan gives another part of this lesson, or another
+    // part already places (topicPhotos.js `photosForPart`), left off the list
+    // so each is shown once, in its own part.
+    if (photos.length === 0 && shown > 0) {
+        return '\n\nPHOTOS: this topic\'s photos are shown with other parts of this lesson, none with this one. Write no photo marker, image link or Markdown image, and do not ask the learner to look at a photo; say in words what to look for.';
+    }
+    const before = shown > 0 ? ` ${shown === 1 ? 'One other photo of this topic is' : `${shown} other photos of this topic are`} shown with another part of this lesson and not listed: never ask the learner to look at a photo that is not listed.` : '';
     if (photos.length === 0) {
         return '\n\nNO PICTURES: this topic is learned by recognising things by their look, but the learner sees no photo with it. Never tell them to look at a picture, photo or image, and never promise one; say in words what to look for.';
     }
     const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
     const list = photos.map((p, i) => `[[photo:${i + 1}]] ${clean(p.subject, 160)}${p.shows ? ` (what to look at: ${clean(p.shows, 240)})` : ''}`).join('\n');
-    return `\n\nPHOTOS: the learner sees the real photos listed below with this topic. Where one shows what you are explaining, put its marker on a line of its own, right after the paragraph that talks about it: [[photo:1]] for photo 1 and so on, only these numbers, each at most once, and only the photos this part needs. Then tell the learner what to notice in it. Never write an image link, an image address or a Markdown image, and never describe a photo that is not listed.\n${list}`;
+    return `\n\nPHOTOS: the learner sees the real photos listed below with this part. Where one shows what you are explaining, put its marker on a line of its own, right after the paragraph that talks about it: [[photo:1]] for photo 1 and so on, only these numbers, each at most once, and only the photos this part needs. Then tell the learner what to notice in it. Never write an image link, an image address or a Markdown image, and never describe a photo that is not listed.${before}\n${list}`;
 }
 
 /**
@@ -4276,7 +4286,7 @@ language: the code of the language the lessons are written in (en, nl, ru, …) 
 icon: an icon name from the list above (optional)
 colour: a colour name from the list above (optional)
 \`\`\`
-- A SHORT COURSE FROM ONE SOURCE, when they want to learn what one link they gave or one file attached in this conversation teaches, soon and without planning a course: one level of ${rangeText(SHORT_TOPICS)} topics written from that source, no phases and no dates. Create reads the source and makes the course at once, keeping your name and topics; it appears among the short courses on the Projects screen. At most 1 per message:
+- A SHORT COURSE FROM ONE SOURCE, when they want to learn what one link they gave or one file attached in this conversation teaches, soon and without planning a course: one level of ${rangeText(SHORT_TOPICS)} topics written from that source, no phases and no dates. Create reads the source and makes the course at once, keeping your name and topics; it appears among the courses on the Courses screen. At most 1 per message:
 \`\`\`short
 name: a short name for what it teaches
 from: the exact link they gave, or file ATTACHMENT_ID for a file of this conversation
@@ -4312,8 +4322,8 @@ Only the steps they asked for. New topics are taught like every other topic: the
 
 /** What the assistant cannot change, as true for this turn's blocks. */
 const editsLimits = (outline) => (outline
-    ? 'You cannot change a course\'s dates or the language its lessons are written in, delete anything except through the outline block above, or mark a topic done: dates are set on the course\'s card on the Projects screen, the language in Edit project, and a topic is proven by its mastery check.'
-    : 'You cannot delete anything, change a course\'s dates or the language its lessons are written in, or mark a topic done or skipped: dates are set on the course\'s card on the Projects screen, the language in Edit project, and a topic is proven by its mastery check.');
+    ? 'You cannot change a course\'s dates or the language its lessons are written in, delete anything except through the outline block above, or mark a topic done: dates are set with Set dates or Open plan in the course card\'s menu on the Courses screen, the language under Edit in the same menu, and a topic is proven by its mastery check.'
+    : 'You cannot delete anything, change a course\'s dates or the language its lessons are written in, or mark a topic done or skipped: dates are set with Set dates or Open plan in the course card\'s menu on the Courses screen, the language under Edit in the same menu, and a topic is proven by its mastery check.');
 
 // The assistant's side-by-side card (src/utils/compareBlocks.ts). Here only:
 // lessons, feed items and questions are not drawn by the assistant's renderer,
@@ -4788,7 +4798,7 @@ ${settingsBlock}` : ''}
 
 TAKING THEM TO A SCREEN: when the answer is somewhere in this app rather than something you can say, end with a marker on its own line and the app draws a button to it, labelled in their language:
 [[go:SCREEN]]
-The screens, and only these: today (the learning feed — the home page), projects (one card per project, with its dates and pace; pressing a card's dates changes them), atlas (the map of everything they are studying), settings. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
+The screens, and only these: today (the learning feed — the home page), projects (the Courses screen: one card per course with its progress and Study; a line above the cards names the courses behind schedule; a card's menu sets its dates), atlas (the map of everything they are studying), settings. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
 
 ${CHOICES_GUIDE}
 
@@ -4884,6 +4894,30 @@ ${outline.map((p, k) => `Part ${k + 1}: ${p.title}${p.focus ? ` — ${p.focus}` 
 QUESTIONS (${stems.length}):
 ${stems.map((s, k) => `${k + 1}. ${s}`).join('\n')}`,
     }),
+    // Which part of a topic's lesson shows each of its photos (feedGen's
+    // `givePhotosParts`, before a part is written), read off the parts'
+    // focus and what each photo shows: offered every photo, the first part
+    // placed them all. `open`: the parts a photo may still go to; `shownIn`:
+    // by part, what each written part already shows.
+    feed_photo_parts: (nodeTitle, outline, photos, { open = [], shownIn = {} } = {}) => {
+        const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+        const written = (k) => !open.includes(k);
+        const partLine = (p, k) => `Part ${k}: ${p.title}${p.focus ? ` — ${p.focus}` : ''}${written(k)
+            ? ` [already written${shownIn[k]?.length ? `; it shows ${shownIn[k].map(s => clean(s, 120)).join('; ')}` : ''}]` : ''}`;
+        return {
+            system: `You decide which part of a lesson shows each photo of its topic. The learner reads the parts in order and sees each photo once: in the part you give it, beside the text that explains what it shows.
+CRITICAL: Output ONLY a JSON object: {"parts": [n, n, ...]} — exactly one part number per photo, in the order the photos are given.
+For each photo, n is the part whose focus that photo shows best: the part where a learner reading about that thing wants to see it. Spread them by meaning: when the photos show things that different parts teach, each of those parts gets its own, and the first part never takes them all because it comes first. A part whose focus no photo shows gets none. A photo that fits no part well still goes to the part it fits best.${open.length < outline.length ? `
+Parts marked [already written] take no more photos: every n is one of ${open.join(', ')}.` : ''}`,
+            user: `Topic: ${nodeTitle}
+
+LESSON PARTS (read in this order):
+${outline.map((p, k) => partLine(p, k + 1)).join('\n')}
+
+PHOTOS (${photos.length}):
+${photos.map((p, k) => `${k + 1}. ${clean(p.subject, 160)}${p.shows ? ` (what to look at: ${clean(p.shows, 240)})` : ''}`).join('\n')}`,
+        };
+    },
     // `outline` is the full plan [{title, focus}], `priorParts` the already-written
     // text of parts before this one [{title, content}] (visuals stripped, budgeted
     // in feedGen). `allowWidget` is false once some other part of this topic spent
@@ -4893,7 +4927,7 @@ ${stems.map((s, k) => `${k + 1}. ${s}`).join('\n')}`,
     // `photos`: null for a topic not learned by sight (the prompt is unchanged);
     // for one that is, the photos this part may place, `[{ subject, shows }]`
     // numbered from 1, or [] when it has none to show (server/topicPhotos.js).
-    feed_lesson: (nodeTitle, outline, partIndex, context, priorParts = [], { allowWidget = true, actionNode = false, runningExample = '', lang = null, priorFault = null, review = false, photos = null } = {}) => {
+    feed_lesson: (nodeTitle, outline, partIndex, context, priorParts = [], { allowWidget = true, actionNode = false, runningExample = '', lang = null, priorFault = null, review = false, photos = null, photosShown = 0 } = {}) => {
         const partCount = outline.length;
         const cur = outline[partIndex - 1] || {};
         const upcoming = outline.slice(partIndex)
@@ -4924,7 +4958,7 @@ Rules:
 7. THIS TOPIC IS A TASK, NOT A CONCEPT. Teach the learner what to DO, why it is worth doing, and how they will know they have succeeded. You have NOT seen the tool, site or resource it names: describing its interface — buttons, screens, layout, colours, scoring, menus, what happens when they click — is fabrication, because you would be inventing it. Write about the learner's actions and their standard of success, never about the tool's UI.` : ''}
 
 LESSON OUTLINE (${partCount} part${partCount === 1 ? '' : 's'}):
-${outlineMap}${runningExample ? `\n\nRUNNING EXAMPLE ALREADY IN PLAY (continue it; do not introduce a competing one): ${runningExample}` : ''}${lessonPhotoBlock(photos)}
+${outlineMap}${runningExample ? `\n\nRUNNING EXAMPLE ALREADY IN PLAY (continue it; do not introduce a competing one): ${runningExample}` : ''}${lessonPhotoBlock(photos, { shown: photosShown })}
 
 ${buildVisualsGuide(allowWidget ? {} : { widget: false })}`,
             user: `Topic: ${nodeTitle}

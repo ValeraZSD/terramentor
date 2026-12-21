@@ -12,7 +12,7 @@
  *   attributes        title="Copy details"             → title={t("Copy details")}
  *                     placeholder={`Search ${x}`}      → placeholder={t("Search {{x}}", { x })}
  *   expressions       {done ? 'Copied' : 'Copy'}       → {done ? t("Copied") : t("Copy")}
- *   calls             addToast('Project created')      → addToast(t("Project created"))
+ *   calls             addToast('Course created')      → addToast(t("Course created"))
  *                     showConfirm({ title: 'Delete?' }) → showConfirm({ title: t("Delete?") })
  *
  * and inserts `const { t } = useTranslation();` at the top of the enclosing

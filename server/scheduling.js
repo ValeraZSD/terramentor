@@ -738,12 +738,12 @@ export function recalibrateSchedule(projectId) {
     // A deadline with no start date is no window: nothing derives its topic
     // dates (`layTopicDates`), so a "recalibrated" plan would change nothing.
     if (!project || !project.deadline || !project.start_date) {
-        return { success: false, ...keyed('No schedule exists for this project. Create one first.') };
+        return { success: false, ...keyed('No schedule exists for this course. Create one first.') };
     }
     // Its plan is the window: there are no topic dates to move, only the window
     // to change.
     if (projectCountsInCards(projectId)) {
-        return { success: false, ...keyed('This project is measured in cards and has no topics to reschedule. Change its dates instead.') };
+        return { success: false, ...keyed('This course is measured in cards and has no topics to reschedule. Change its dates instead.') };
     }
     return layOpenFromToday(projectId, project.deadline, readStudyDays(project.study_days));
 }

@@ -2,7 +2,7 @@
  * Every AI project creation this page knows about, and the one being looked at.
  *
  * WHY THIS IS NOT THE GRID'S STATE. Held as `useState`s inside ProjectsGrid, a
- * creation is one run owned by one component, with the "New project" dialog
+ * creation is one run owned by one component, with the "New course" dialog
  * doubling as its progress screen: while a project generates there is no form
  * (no empty project, no import, no second generation), and leaving the page
  * aborts the stream. So a run is a record here, keyed by the client, with its
@@ -328,8 +328,8 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
     // the same thing in its own headline, and on a phone the toast sat on the
     // dialog's title (and stayed there through a Continue).
     if (!run || useCreationRuns.getState().viewing === key) return;
-    if (status === 'complete') addToast('success', i18n.t("Project \"{{newName}}\" created with AI!", { newName: run.name }));
-    else if (status === 'cancelled') addToast('info', i18n.t("AI creation cancelled"), run.projectId ? i18n.t("Partial project saved.") : i18n.t("No project was created."));
+    if (status === 'complete') addToast('success', i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
+    else if (status === 'cancelled') addToast('info', i18n.t("AI creation cancelled"), run.projectId ? i18n.t("Partial course saved.") : i18n.t("No course was created."));
     else addToast('error', i18n.t("AI creation failed"), storedError(said ?? run));
 }
 

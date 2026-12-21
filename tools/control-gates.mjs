@@ -120,7 +120,6 @@ const MARKERS = [
     { attr: 'data-link', why: 'an inline text link inside a sentence — the sentence\'s type, not a control size' },
     { attr: 'data-tile', why: 'a choice tile with a mark, a title and lines of text — its height is its content' },
     { attr: 'data-dock', files: ['src/components/TaskDock.tsx'], why: 'the background-task bar: a 40px floating strip whose chips and controls tools/dock-harness measures' },
-    { attr: 'data-strip', files: ['src/components/schedule/ProjectDates.tsx'], why: 'a project card\'s date strip: the dates ARE the control, and pressing them swaps in an editor in the same place (the fields, then Remove schedule, cancel and apply)' },
     { attr: 'data-rating', files: ['src/components/flashcards/RatingButton.tsx'], why: 'one of the four rating tiles — icon, word and interval stacked' },
     { attr: 'data-handle', files: ['src/components/feed/PracticeCard.tsx'], why: 'a corner handle dragged over a photograph' },
     { attr: 'data-media-control', selectable: true, files: ['src/components/CardMedia.tsx'], why: 'play/stop on a sound inside a card — a round media control sized with the card text it sits in' },
@@ -141,6 +140,7 @@ const MARKERS = [
     { attr: 'data-mark', files: ['src/components/settings/BackgroundEditor.tsx'], why: 'a shape on the design board — what Tab and a screen reader reach, a square over the shape where it is drawn, sized and turned with it; the pointer picks shapes by their drawn line' },
     { attr: 'data-shape-tile', files: ['src/components/settings/BackgroundEditor.tsx'], why: 'a shape in the editor\'s library — a 44px cell of a grid, pressed to add it or dragged onto the board; the grid owns the layout' },
     { attr: 'data-attachment-link', files: ['src/components/attachments/AttachmentFigure.tsx', 'src/components/attachments/MessageAttachments.tsx'], why: 'a sent file as its picture or its card — sized by the file it shows' },
+    { attr: 'data-photo-open', files: ['src/components/TopicPhoto.tsx'], why: 'a topic photo that opens full screen — sized by the photo it shows, like a sent picture' },
     { attr: 'data-album-thumb', selectable: true, files: ['src/components/attachments/ImageViewer.tsx'], why: 'a picture in the viewer\'s album strip — a 48px-tall thumbnail of the picture it shows; the ringed one is the picture on screen' },
     // SegmentedControl's segments, ColorField's swatches, IconPicker's tiles: the
     // group owns the shape and the tile IS the value, so there is no label to size.

@@ -94,8 +94,8 @@ const UUID_TRAVELLING = TRAVELLING_TABLES.filter(t => t !== 'settings');
 
 // ============================================================================
 console.log('--- the declaration: every column of a travelling table is placed ---');
-check('the travelling tables are the content, history, counter and settings classes',
-    Object.keys(SYNC_TABLES).filter(t => ['content', 'history', 'counter', 'settings'].includes(SYNC_TABLES[t].class)).sort(),
+check('the travelling tables are the content, history, counter, settings and estimate classes',
+    Object.keys(SYNC_TABLES).filter(t => ['content', 'history', 'counter', 'settings', 'estimate'].includes(SYNC_TABLES[t].class)).sort(),
     [...TRAVELLING_TABLES].sort());
 check('the three model set-up tables stay home',
     TRAVELLING_TABLES.filter(t => SYNC_TABLES[t].class === 'config'), []);

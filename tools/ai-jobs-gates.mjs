@@ -516,7 +516,7 @@ jobs.setJobRoute('vision', [{ connectionId: idA, model: 'model-a', effort: '' }]
     reset();
     A.plan = [{ status: 404 }];
     B.plan = [{ status: 200, content: 'A hand-drawn sine wave with its peaks labelled.' }];
-    const { hash } = mediaStorage.put(Buffer.from('not really a png'));
+    const { hash } = mediaStorage.put(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('a sine wave')]));
     // On a card of its deck: a file no live card shows is not described.
     const deck = db.prepare("INSERT INTO projects (name) VALUES ('Wave deck')").run().lastInsertRowid;
     const topic = db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Waves')").run(deck).lastInsertRowid;

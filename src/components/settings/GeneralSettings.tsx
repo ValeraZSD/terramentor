@@ -12,6 +12,8 @@ import { ColourChooser } from './ColourFields';
 import { PageBackground } from './PageBackground';
 import { NUMBER_STYLES, AUTO as NUMBER_AUTO, formatNumber } from '../../utils/numberFormat';
 import { settingTargetId } from '../../utils/settingTarget';
+import Switch from '../ui/Switch';
+import { usePhoneNav } from '../../hooks/usePhoneNav';
 
 // Theme picker data lives beside ThemeCards in AppearanceControls.tsx, shared
 // with the welcome screen.
@@ -25,6 +27,9 @@ export default function GeneralSettings({ active }: { active: boolean }) {
     const setUiScale = useStore(s => s.setUiScale);
     const numberFormat = useStore(s => s.numberFormat);
     const setNumberFormat = useStore(s => s.setNumberFormat);
+    const phoneNav = usePhoneNav();
+    const phoneNavIconsOnly = useStore(s => s.phoneNavIconsOnly);
+    const setPhoneNavIconsOnly = useStore(s => s.setPhoneNavIconsOnly);
 
     return (
         <>
@@ -110,6 +115,15 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         block
                         control={<PageBackground />}
                     />
+                    {/* Only where the bar is: a phone. A name that does not
+                        fit drops all four to their icons anyway. */}
+                    {phoneNav && (
+                        <SettingRow
+                            label={tr("Names in the bottom bar")}
+                            hint={tr("Off: the icons alone, in a shorter bar.")}
+                            control={<Switch checked={!phoneNavIconsOnly} onChange={on => void setPhoneNavIconsOnly(!on)} label={tr("Names in the bottom bar")} />}
+                        />
+                    )}
                 </SettingGroup>
             </section>
 
@@ -127,7 +141,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                 <SettingGroup title={tr("Language & region")}>
                     <SettingRow
                         label={tr("Interface language")}
-                        hint={tr("Lessons and questions follow each project's own language.")}
+                        hint={tr("Lessons and questions follow each course's own language.")}
                         htmlFor="ui-language"
                         control={<LanguageRow id="ui-language" />}
                         more={

@@ -13,13 +13,14 @@ import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartFor, reviewPlanned } from '../headStart.js';
 import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
+import { courseWriter } from '../itemReports.js';
 
 const app = routeTable('studyDashboard');
 
 app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
     const { projectId } = req.params;
     const project = db.prepare('SELECT * FROM live_projects projects WHERE id = ?').get(projectId);
-    if (!project) return res.status(404).json(keyed('Project not found'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
 
     try {
         const todayDate = studyToday();
@@ -386,6 +387,7 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
                 totalNodes,
                 completedNodes,
                 progressPercent,
+                writtenBy: courseWriter(projectId, allProjectNodes),
                 daysUntilDeadline,
             },
         });

@@ -23,6 +23,16 @@
 //   * faults: a master that falls over before it commits leaves nothing, and
 //     the line is sent again; a master restored from a backup is noticed, and
 //     the desktops send their libraries again;
+//   * cards: two copies' ratings apart keep the later schedule and add their
+//     counters; undos, late or not; a rating sent again counts once, also
+//     from a copy whose clock runs ahead;
+//   * topic estimates: an answer is folded once by the master, from any copy,
+//     however often its line went; a copy shows its own while its answers are
+//     held, then the master's; head starts travel per kind, a withdrawal
+//     against the later placement by time, none onto a topic measured
+//     elsewhere; claims; an answer taken out replays the topic; an estimate
+//     moved by itself asks for the master's; a copy's score, counters or
+//     strange columns are refused;
 //   * hostile requests are refused with a reason;
 //   * the master's copy of softDelete.js TAKES is the same; turning sync off
 //     drops every table the round added;
@@ -628,6 +638,780 @@ console.log('--- declarations ---');
 }
 
 // ============================================================================
+console.log('--- cards: ratings, undos and counters ---');
+/** A rating of card `C` on `c` now: its review row and its schedule. Returns the review row's uuid. */
+function rateOn(c, C, { rating = 3, stability = 6 } = {}) {
+    return c.stamp(() => {
+        const R = c.sim.rng.uuid();
+        const id = idOf(c, 'flashcards', C);
+        c.run(`INSERT INTO review_log (uuid, card_id, reviewed_at, rating, state_before, elapsed_days, scheduled_days, stability_before, difficulty_before, stability_after, difficulty_after)
+            VALUES (?, ?, ?, ?, 2, 1, 3, 1, 5, ?, 5)`, R, id, c.iso(), rating, stability);
+        c.run(`UPDATE flashcards SET state = 2, stability = ?, fsrs_difficulty = 5, review_count = review_count + 1,
+            lapses = lapses + ?, last_reviewed = ?, next_review = ? WHERE id = ?`,
+        stability, rating === 1 ? 1 : 0, c.iso(), S.isoOf(c.time() + stability * 24 * S.HOUR), id);
+        return R;
+    });
+}
+/** Undo of review row `R` on `c`: the row goes, the schedule goes back to `was`, and an `undo` event is written. */
+function undoOn(c, R, was) {
+    c.stamp(() => {
+        const r = c.one('SELECT id, card_id, rating FROM review_log WHERE uuid = ?', R);
+        c.run('DELETE FROM review_log WHERE id = ?', r.id);
+        c.run(`UPDATE flashcards SET state = ?, stability = ?, fsrs_difficulty = ?, last_reviewed = ?, next_review = ?,
+            review_count = MAX(0, review_count - 1), lapses = MAX(0, lapses - ?) WHERE id = ?`,
+        was.state, was.stability, was.fsrs_difficulty, was.last_reviewed, was.next_review, r.rating === 1 ? 1 : 0, r.card_id);
+        c.run("INSERT INTO schedule_events (uuid, card_id, kind, schedule, review_uuid, created_at) VALUES (?, ?, 'undo', ?, ?, ?)",
+            c.sim.rng.uuid(), r.card_id, JSON.stringify(was), R, c.iso());
+    });
+}
+const cardOn = (c, C) => c.one('SELECT state, stability, fsrs_difficulty, last_reviewed, next_review, review_count, lapses FROM flashcards WHERE uuid = ?', C);
+const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcards f ON f.id = r.card_id WHERE f.uuid = ? ORDER BY r.uuid', C).map(r => r.uuid);
+{
+    // Both rated the same card while apart: the later rating's schedule
+    // stands, both ratings stay, and the counters add up.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); const R2 = rateOn(d2, C, { rating: 3, stability: 6 });
+    w.later(); const R1 = rateOn(d1, C, { rating: 1, stability: 2 });
+    const d1Card = cardOn(d1, C);
+    await w.sync(d2); await w.sync(d1);
+    check('both rated apart: settled', await w.settle(), true);
+    check('...every copy reads the same', w.same(), [0, 0]);
+    const m = cardOn(w.master, C);
+    check('...the later rating\'s schedule stands', [m.stability, m.last_reviewed, m.next_review], [d1Card.stability, d1Card.last_reviewed, d1Card.next_review]);
+    check('...review_count and lapses are added up', [m.review_count, m.lapses], [2, 1]);
+    check('...both ratings stay in the history', reviewsOn(w.master, C), [R1, R2].sort());
+    check('...the earlier rating is not kept as a lost version', [...kept(d1), ...kept(d2)].filter(k => k.tbl === 'flashcards').length, 0);
+    w.close();
+}
+{
+    // The same, the earlier rating arriving last.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d2, C, { stability: 6 });
+    w.later(); rateOn(d1, C, { stability: 9 });
+    await w.sync(d1); await w.sync(d2);
+    await w.settle();
+    const m = cardOn(w.master, C);
+    check('the earlier rating arriving last moves no schedule, its count adds', [m.stability, m.review_count, w.same()], [9, 2, [0, 0]]);
+    w.close();
+}
+{
+    // A late undo: rated on one copy, rated again on the other, then the first
+    // rating undone before its copy heard of the second.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    const was = cardOn(d1, C);
+    w.later(); const R1 = rateOn(d1, C, { stability: 4 });
+    await w.settle();
+    w.later(); const R2 = rateOn(d2, C, { stability: 7 });
+    const d2Card = cardOn(d2, C);
+    await w.sync(d2);
+    w.later(); undoOn(d1, R1, { state: was.state, stability: was.stability, fsrs_difficulty: was.fsrs_difficulty, last_reviewed: was.last_reviewed, next_review: was.next_review });
+    await w.sync(d1);
+    check('a late undo: settled', await w.settle(), true);
+    const m = cardOn(w.master, C);
+    check('...its review row is gone, the other rating stays', reviewsOn(w.master, C), [R2]);
+    check('...the schedule of the other rating stands', [m.stability, m.last_reviewed], [d2Card.stability, d2Card.last_reviewed]);
+    check('...the counter loses the one undone rating', m.review_count, 1);
+    check('...the undo event travels', w.master.all("SELECT review_uuid FROM schedule_events WHERE kind = 'undo'").map(r => r.review_uuid), [R1]);
+    check('...every copy reads the same', w.same(), [0, 0]);
+    w.close();
+}
+{
+    // An undo with no rival puts the schedule back everywhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    const was = cardOn(d1, C);
+    w.later(); const R1 = rateOn(d1, C, { stability: 4 });
+    await w.settle();
+    w.later(); undoOn(d1, R1, { state: was.state, stability: was.stability, fsrs_difficulty: was.fsrs_difficulty, last_reviewed: was.last_reviewed, next_review: was.next_review });
+    await w.settle();
+    const m = cardOn(w.master, C);
+    check('an undo nobody raced: the schedule and count go back on every copy', [m.stability, m.last_reviewed, m.review_count, reviewsOn(d2, C), w.same()],
+        [was.stability, was.last_reviewed, 0, [], [0, 0]]);
+    w.close();
+}
+{
+    // Schedules the scheduler cannot hold are refused; the bounds alone are
+    // checked, never the card's history.
+    const w = world();
+    const [d1] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    const seq = w.master.one("SELECT seq FROM sync_heads WHERE row_key = ?", C).seq;
+    const at = S.isoOf(w.sim.now);
+    const line = (v, extra = {}) => ({ t: 'flashcards', k: C, g: 'schedule', base: seq, at, v, ...extra });
+    const push = (lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCOL, device: d1.device, lines }, { now: w.sim.now }).answers
+        .map(a => [a.s, a.reason ?? null, a.column ?? null]);
+    check('a stability past the model\'s bound is refused', push([line({ stability: 40000 })]), [['refused', 'bad_value', 'stability']]);
+    check('a difficulty outside the model\'s bounds is refused', push([line({ fsrs_difficulty: 0.5 })]), [['refused', 'bad_value', 'fsrs_difficulty']]);
+    check('a rating dated two days past the master\'s clock is refused', push([line({ last_reviewed: S.isoOf(w.sim.now + 48 * S.HOUR) })]),
+        [['refused', 'too_far_ahead', 'last_reviewed']]);
+    check('a schedule line carrying a card\'s text is refused, the text stays', [push([line({ front: 'Changed', stability: 3 })]), w.master.one('SELECT front FROM flashcards WHERE uuid = ?', C).front],
+        [[['refused', 'unknown_column', 'front']], 'Front']);
+    check('a stability far above anything in the history stands (bounds only)', push([line({ state: 2, stability: 900, last_reviewed: at })]), [['accepted', null, null]]);
+    check('counters added: a non-integer is refused', push([line({ review_count: 1 }, { add: { review_count: 0.5 } })]), [['refused', 'bad_value', null]]);
+    check('counters added: an unknown counter is refused', push([line({ review_count: 1 }, { add: { stability: 1 } })]), [['refused', 'bad_value', null]]);
+    // Each later line its own `at` and revision: the same `at` and base is the same line sent again.
+    const count = () => cardOn(w.master, C).review_count;
+    const atOf = (s) => S.isoOf(w.sim.now + s * 1000);
+    const headSeq = () => w.master.one("SELECT seq FROM sync_heads WHERE tbl = 'flashcards' AND row_key = ?", C).seq;
+    check('counters added: three reviews counted', [push([line({ review_count: 3 }, { add: { review_count: 3 }, at: atOf(1) })]), count()],
+        [[['accepted', null, null]], 3]);
+    check('counters added: taken down past zero, accepted at zero', [push([line({ review_count: 0 }, { add: { review_count: -5 }, at: atOf(2), base: headSeq() })]), count()],
+        [[['accepted', null, null]], 0]);
+    push([line({ review_count: 1 }, { add: { review_count: 1 }, at: atOf(3), base: headSeq() })]);
+    check('counters added: a later line from the same counts at a newer revision counts again', [count(),
+        push([line({ review_count: 1 }, { add: { review_count: 1 }, at: atOf(4), base: headSeq() })]), count()],
+        [1, [['merged', null, null]], 2]);
+    // A line collected, then a second rating within the same millisecond: the
+    // second line carries the same `at` and base, but other counts.
+    const b5 = headSeq();
+    push([line({ review_count: 3 }, { add: { review_count: 1 }, at: atOf(5), base: b5 })]);
+    const second = line({ review_count: 4 }, { add: { review_count: 2 }, at: atOf(5), base: b5 });
+    check('counters added: a second rating in the same millisecond counts, sent again it counts once',
+        [count(), (push([second]), count()), (push([second]), count())], [3, 4, 4]);
+    w.close();
+}
+
+{
+    // A desktop whose clock runs ahead: the master judges its rating at its own
+    // clock, then the answer is lost and the line goes again a round later.
+    const w = world({ offsets: [0, 30 * MIN] });
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d2, C);
+    let cut = false;
+    try { await w.sync(d2, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { cut = e instanceof S.Fault; }
+    w.later(10 * MIN);
+    await w.settle();
+    check('a rating sent again from a copy whose clock runs ahead counts once', [cut, cardOn(w.master, C).review_count, w.same()], [true, 1, [0, 0]]);
+    w.close();
+}
+
+{
+    // A push whose answer is lost, then another rating before the line goes
+    // again: the first rating is in already, the second counts once.
+    const w = world();
+    const [d1] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d1, C);
+    try { await w.sync(d1, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
+    w.later(); rateOn(d1, C);
+    await w.settle();
+    check('a rating after a push whose answer was lost: two ratings count two', [cardOn(w.master, C).review_count, reviewsOn(w.master, C).length, w.same()], [2, 2, [0, 0]]);
+    w.close();
+}
+{
+    // A rating made while the push is out: the line stays, and counts only the new rating.
+    const w = world();
+    const [d1] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d1, C);
+    let rated = false;
+    const during = { ...w.net, push: (req) => {
+        const res = w.net.push(req);
+        if (!rated) { rated = true; w.later(); rateOn(d1, C); }
+        return res;
+    } };
+    await syncRound(d1.db, during, { now: d1.time() });
+    await w.settle();
+    check('a rating made while the push was out: two ratings count two', [rated, cardOn(w.master, C).review_count, reviewsOn(w.master, C).length, w.same()], [true, 2, 2, [0, 0]]);
+    w.close();
+}
+{
+    // A rating still waiting here while a pull moves the card's revision on;
+    // the master then merges it (a later rating stands there) and counts it;
+    // another rating made before the master's row is applied here counts once.
+    const w = world({ offsets: [0, 30 * MIN] });
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    await w.settle();
+    w.later(); rateOn(d2, C);
+    await w.sync(d2);
+    let rated = 0;
+    const rateDuringPull = { ...w.net, pull: (req) => {
+        if (rated < 2) { rated++; w.later(); rateOn(d1, C); }
+        return w.net.pull(req);
+    } };
+    await syncRound(d1.db, rateDuringPull, { now: d1.time() });
+    await syncRound(d1.db, rateDuringPull, { now: d1.time() });
+    await w.settle();
+    check('a merged rating, then another before the master\'s row lands: three ratings count three',
+        [rated, cardOn(w.master, C).review_count, reviewsOn(w.master, C).length, w.same()], [2, 3, 3, [0, 0]]);
+    w.close();
+}
+{
+    // An edit of the schedule that is no rating (the same last_reviewed) goes by its time.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    w.later(); rateOn(d1, C);
+    await w.settle();
+    w.later(); d2.stamp(() => d2.run('UPDATE flashcards SET next_review = ? WHERE uuid = ?', S.isoOf(w.sim.now + 50 * 24 * S.HOUR), C));
+    w.later(); d1.stamp(() => d1.run('UPDATE flashcards SET next_review = ? WHERE uuid = ?', S.isoOf(w.sim.now + 90 * 24 * S.HOUR), C));
+    const later = cardOn(d1, C).next_review;
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('two schedule edits with no rating: the later stands', [cardOn(w.master, C).next_review, w.same()], [later, [0, 0]]);
+    w.close();
+}
+
+// ============================================================================
+console.log('--- topic estimates: answers, claims and head starts ---');
+const estimateOn = (c, X) => c.one('SELECT m.* FROM node_mastery m JOIN nodes n ON n.id = m.node_id WHERE n.uuid = ?', X) ?? null;
+const answer = (c, X, score = 1, total = 1) => c.stamp(() => S.answerHere(c, idOf(c, 'nodes', X), score, total));
+const pushAs = (w, d, lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCOL, device: d.device, lines }, { now: w.sim.now }).answers
+    .map(a => [a.s, a.reason ?? null, a.column ?? null]);
+{
+    // An answer on one desktop: the master folds it; every copy shows the master's.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    const own = estimateOn(d1, X);
+    check('an answer on one desktop: settled', await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...the master folds it with the same numbers', [m.mastery_score, m.total_attempts, m.correct_attempts], [own.mastery_score, 1, 1]);
+    check('...every copy shows the master\'s estimate', [S.estimatesOff(w.master, d1), S.estimatesOff(w.master, d2)], [[], []]);
+    check('...named by its topic\'s uuid on every copy', [w.master, d1, d2].map(c => c.one('SELECT m.uuid FROM node_mastery m JOIN nodes n ON n.id = m.node_id WHERE n.uuid = ?', X)?.uuid), [X, X, X]);
+    w.close();
+}
+{
+    // Two desktops answer the same topic apart: each answer is folded once.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    w.later(); answer(d2, X, 0, 1);
+    w.later(); answer(d2, X, 2, 3);
+    await w.sync(d2); await w.sync(d1);
+    check('answers given apart: settled', await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...each folded once: the attempts add up', [m.total_attempts, m.correct_attempts], [5, 3]);
+    check('...every copy reads the same', w.same(), [0, 0]);
+    w.close();
+}
+{
+    // Answers given offline go up in one push: the master folds them in the
+    // order they were answered, not their uuids' order, so the estimate the
+    // desktop showed is the one every copy shows after the round. A wrong
+    // claim between two of them is stepped between them too.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    const backwards = ['d', 'c', 'b', 'a'].map((h, i) => `${h}0000000-0000-4000-8000-00000000000${i + 1}`);
+    [[0, 1], [0, 1], [1, 1], [1, 1]].forEach(([s, t], i) => {
+        w.later(); d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), s, t, backwards[i]));
+    });
+    const own = estimateOn(d1, X).mastery_score;
+    check('answers sent in one push: settled', await w.settle(), true);
+    check('...the master folds them in answer order: the desktop\'s estimate stands', estimateOn(w.master, X).mastery_score, own);
+    w.later(); d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), 1, 1, 'f0000000-0000-4000-8000-000000000005'));
+    w.later(); d1.stamp(() => S.claimHere(d1, idOf(d1, 'nodes', X), false, '00000000-0000-4000-8000-000000000006'));
+    w.later(); d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), 1, 1, 'e0000000-0000-4000-8000-000000000007'));
+    const mid = estimateOn(d1, X).mastery_score;
+    check('a claim between two answers in one push: settled', await w.settle(), true);
+    check('...stepped between them on the master too', estimateOn(w.master, X).mastery_score, mid);
+    // Answers keep whole seconds: two in one second go up in the order this copy wrote them.
+    w.later();
+    d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), 1, 1, 'ff000000-0000-4000-8000-000000000008'));
+    d1.stamp(() => S.answerHere(d1, idOf(d1, 'nodes', X), 0, 1, '01000000-0000-4000-8000-000000000009'));
+    const sameSecond = estimateOn(d1, X).mastery_score;
+    check('two answers in one second: settled', await w.settle(), true);
+    check('...folded in the order they were written', estimateOn(w.master, X).mastery_score, sameSecond);
+    w.close();
+}
+{
+    // A head start taken, then answers on top, all before the copy syncs: the
+    // answers go up first (wire order), and the head start still stands under them.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.6));
+    w.later(); answer(d1, X, 0, 1);
+    w.later(); answer(d1, X, 1, 1);
+    const own = estimateOn(d1, X);
+    check('a head start then answers, offline: settled', await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...the master keeps the head start and folds the answers on it', [m.placement_prior, m.mastery_score, m.total_attempts, w.same()],
+        [0.6, own.mastery_score, 2, [0, 0]]);
+    // Withdrawn on one copy after another copy placed it again offline: the
+    // withdrawal is later and stands, whichever arrives first.
+    const { Y } = { Y: course(d2, 'Second').X };
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', Y), 0.4));
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', Y), 0.5));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', Y), 0));
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('a head start placed again before a later withdrawal arrives after it: withdrawn everywhere',
+        [estimateOn(w.master, Y).placement_prior, estimateOn(d1, Y).mastery_score, w.same()], [null, 0, [0, 0]]);
+    w.close();
+}
+const loseAnswer = async (w, d) => {
+    try { await w.sync(d, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
+};
+{
+    // Withdrawn twice: the master keeps the later withdrawal's time even
+    // with the seed already empty, so a head start placed between the two
+    // and arriving last stays out.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    await w.settle();
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    await w.sync(d2);
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.3));
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.5));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('withdrawn twice, a head start placed between arriving last: withdrawn everywhere',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    w.close();
+}
+{
+    // A topic the master holds with no head start and no time: one copy
+    // places one; another places and withdraws one later, and its withdrawal
+    // arrives first. The master keeps the withdrawal's time, so the earlier
+    // head start arriving after it stays out, as it would the other way round.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    // The row comes up with a head start of the other kind only.
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.2, 'transfer'));
+    await w.settle();
+    check('a topic with no head start and no time on the master', [estimateOn(w.master, X).placement_prior, estimateOn(w.master, X).placement_at], [null, null]);
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.3));
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('...a later withdrawal arriving before an earlier head start: withdrawn everywhere',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0.2, [0, 0]]);
+    w.close();
+}
+for (const [withdrawnFirst, gap] of [[true, MIN], [false, MIN], [true, 100], [false, 100]]) {
+    // No copy has an estimate row for the topic yet: one places a head start;
+    // another places and withdraws one later, so its first line for the row
+    // carries the withdrawal. The withdrawal keeps its time on the copy and
+    // stands on the master, whichever arrives first; also when all three
+    // fall within one second (100 ms apart).
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    check(`no estimate row anywhere yet (${withdrawnFirst ? 'withdrawal' : 'head start'} first, ${gap} ms apart)`,
+        [w.master, d1, d2].map(c => c.one('SELECT 1 AS x FROM node_mastery WHERE node_id = ?', idOf(c, 'nodes', X)) ?? null), [null, null, null]);
+    w.later(gap === MIN ? MIN : 1000 - (w.sim.now % 1000) + 100); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    w.later(gap); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.3));
+    w.later(gap); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    if (withdrawnFirst) { await w.sync(d2); await w.sync(d1); } else { await w.sync(d1); await w.sync(d2); }
+    await w.settle();
+    check('...a head start placed and withdrawn before its row first syncs: withdrawn everywhere',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    w.close();
+}
+{
+    // A head start sent again (its answer lost) after another copy answered
+    // on top of it and made a right claim: the same seed changes nothing, so
+    // the claim's step stands.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.1));
+    await loseAnswer(w, d1);
+    await w.sync(d2);
+    w.later(); answer(d2, X, 1, 1);
+    w.later(); d2.stamp(() => S.claimHere(d2, idOf(d2, 'nodes', X), true));
+    await w.sync(d2);
+    const own = estimateOn(d2, X).mastery_score;
+    check('a head start sent again after answers and a right claim on another copy: settled', await w.settle(), true);
+    check('...the claim\'s step stands on the master and every copy',
+        [estimateOn(w.master, X).mastery_score, estimateOn(d1, X).mastery_score, w.same()], [own, own, [0, 0]]);
+    w.close();
+}
+for (const [first, lose] of [[0, false], [1, false], [0, true], [1, true]]) {
+    // Two copies each flush card ratings into an observation, over reviews
+    // both hold: each review counts once on the master, whichever comes first,
+    // and when the later one's answer is lost and its line goes again.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    await w.settle();
+    w.later(); const R1 = rateOn(d1, C, { rating: 3 });
+    w.later(); const R2 = rateOn(d1, C, { rating: 1 });
+    w.later(); const R3 = rateOn(d1, C, { rating: 3 });
+    await w.settle();
+    w.later(); const E1 = d1.stamp(() => S.cardsHere(d1, idOf(d1, 'nodes', X), [R1, R2, R3]));
+    w.later(); const R4 = rateOn(d2, C, { rating: 3 });
+    w.later(); const E2 = d2.stamp(() => S.cardsHere(d2, idOf(d2, 'nodes', X), [R1, R2, R3, R4]));
+    const [one, two] = first ? [d2, d1] : [d1, d2];
+    await w.sync(one);
+    if (lose) await loseAnswer(w, two); else await w.sync(two);
+    check(`card observations over the same reviews (${first ? 'the wider' : 'the narrower'} first${lose ? ', the later answer lost' : ''}): settled`, await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...each review counted once on the master', [m.total_attempts, m.correct_attempts], [4, 3]);
+    const rowOn = (c, E) => { const e = c.one('SELECT score, total, metadata FROM mastery_evidence WHERE uuid = ?', E); return e ? [e.score, e.total, JSON.parse(e.metadata).reviews] : null; };
+    const want = first ? [[3, 4, [R1, R2, R3, R4]], null] : [[2, 3, [R1, R2, R3]], [1, 1, [R4]]];
+    check('...the later one keeps only its own reviews, on every copy',
+        [w.master, d1, d2].map(c => [rowOn(c, first ? E2 : E1), rowOn(c, first ? E1 : E2)]), [want, want, want]);
+    check('...every copy reads the same', [w.same(), S.estimatesOff(w.master, d1), S.estimatesOff(w.master, d2)], [[0, 0], [], []]);
+    w.close();
+}
+{
+    // A card report takes a rating out of an observation the master trimmed,
+    // while the answer to its push was lost: the edit goes with the line sent
+    // again, and the reported rating counts nowhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    await w.settle();
+    const R = [3, 1, 3].map(rating => { w.later(); return rateOn(d1, C, { rating }); });
+    await w.settle();
+    w.later(); d1.stamp(() => S.cardsHere(d1, idOf(d1, 'nodes', X), R));
+    w.later(); const R4 = rateOn(d2, C, { rating: 3 });
+    w.later(); const E2 = d2.stamp(() => S.cardsHere(d2, idOf(d2, 'nodes', X), [...R, R4]));
+    await w.sync(d1);
+    await loseAnswer(w, d2);
+    w.later(); d2.stamp(() => {
+        d2.run('UPDATE mastery_evidence SET score = score - 1, total = total - 1 WHERE uuid = ?', E2);
+        S.rebuildHere(d2, idOf(d2, 'nodes', X), -1, -1);
+    });
+    check('a card report on an observation trimmed while its answer was lost: settled', await w.settle(), true);
+    const m = estimateOn(w.master, X);
+    check('...the reported rating counts nowhere, every copy the same',
+        [m.total_attempts, m.correct_attempts, [w.master, d1, d2].map(c => c.one('SELECT COUNT(*) AS n FROM mastery_evidence WHERE uuid = ?', E2).n), w.same()],
+        [3, 2, [0, 0, 0], [0, 0]]);
+    w.close();
+}
+{
+    // Reviews the master never got (undone before they travelled): the
+    // kept ones take their share of what was right.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    const at = S.isoOf(w.sim.now);
+    const [A, B, U1, U2] = [0, 1, 2, 3].map(() => w.sim.rng.uuid());
+    const cards = (score, reviews) => ({ t: 'mastery_evidence', k: w.sim.rng.uuid(), g: 'new', base: null, at,
+        v: { node_id: X, evidence_type: 'flashcard', score, total: reviews.length, created_at: at, metadata: JSON.stringify({ source: 'review', reviews }) } });
+    const late = cards(2, [A, U1, U2]);
+    check('a card observation whose reviews are not here, partly counted already',
+        pushAs(w, d1, [cards(1, [A, B]), late]).map(a => a[0]), ['accepted', 'merged']);
+    const e = w.master.one('SELECT score, total, metadata FROM mastery_evidence WHERE uuid = ?', late.k);
+    check('...keeps the rest, right in proportion, whole', [e.score, e.total, JSON.parse(e.metadata).reviews, estimateOn(w.master, X).total_attempts], [1, 2, [U1, U2], 4]);
+    w.close();
+}
+{
+    // The push goes through but its answer is lost: sent again, folded once.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    try { await w.sync(d1, { fault: (p) => { if (p === 'pushed') throw new S.Fault(p); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
+    const lines = d1.one("SELECT COUNT(*) AS n FROM sync_changes WHERE tbl = 'mastery_evidence'").n;
+    await w.settle();
+    check('an answer whose push was answered into the void: its line went again, folded once',
+        [lines, estimateOn(w.master, X).total_attempts, w.same()], [1, 1, [0, 0]]);
+    w.close();
+}
+{
+    // A copy's answers are held (the master asks for an update): it shows its
+    // own estimate, the master's waits, then the master's once they are folded.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    w.later(); answer(d2, X, 0, 1);
+    await w.sync(d2);
+    const own = estimateOn(d1, X);
+    const held = { ...w.net, push: (req) => ({ answers: req.lines.map(() => ({ s: 'refused', reason: 'update_needed' })), head: null }) };
+    const r = await syncRound(d1.db, held, { now: d1.time() });
+    check('answers held: the copy shows its own estimate, the master\'s waits in its inbox',
+        [r.held > 0, estimateOn(d1, X).mastery_score === own.mastery_score, estimateOn(d1, X).total_attempts,
+            d1.one("SELECT COUNT(*) AS n FROM sync_inbox WHERE tbl = 'node_mastery'").n], [true, true, 1, 1]);
+    check('...sent at last: settled', await w.settle(), true);
+    check('...the master\'s estimate, both answers in it, on every copy', [estimateOn(d1, X).total_attempts, w.same()], [2, [0, 0]]);
+    w.close();
+}
+{
+    // A head start on an unmeasured topic travels; on a topic another copy
+    // measured meanwhile it stands nowhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, Y } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.6));
+    await w.settle();
+    check('a head start on an unmeasured topic: every copy starts there', [estimateOn(w.master, X).mastery_score, estimateOn(d2, X).placement_prior, w.same()], [0.6, 0.6, [0, 0]]);
+    w.later(); answer(d1, Y, 1, 1);
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', Y), 0.7));
+    await w.sync(d1); await w.sync(d2);
+    await w.settle();
+    const m = estimateOn(w.master, Y);
+    check('...a head start for a topic measured elsewhere meanwhile is not written', [m.placement_prior, m.total_attempts, w.same()], [null, 1, [0, 0]]);
+    w.close();
+}
+for (const coarseToo of [false, true]) {
+    // Within one second: an answer whose time keeps its milliseconds (.100)
+    // and a head start placed on another copy at .200. The head start came
+    // after the answer, so it stands nowhere; also when another answer of
+    // that second keeps the whole second only (CURRENT_TIMESTAMP) and sorts first.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(1000 - (w.sim.now % 1000) + 100);
+    if (coarseToo) answer(d1, X, 1, 1);
+    answer(d1, X, 1, 1);
+    const iso = S.isoOf(w.sim.now);
+    const coarse = iso.replace('T', ' ').slice(0, 19);
+    const rows = d1.all('SELECT id FROM mastery_evidence WHERE node_id = ? ORDER BY id', idOf(d1, 'nodes', X)).map(r => r.id);
+    d1.stamp(() => rows.forEach((id, i) => d1.run('UPDATE mastery_evidence SET created_at = ? WHERE id = ?',
+        i === rows.length - 1 ? iso : coarse, id)));
+    w.later(100); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.7));
+    await w.sync(d1); await w.sync(d2);
+    await w.settle();
+    const m = estimateOn(w.master, X);
+    check(`a head start placed 100 ms after an answer timed to the millisecond is not written${coarseToo ? ' (a whole-second answer too)' : ''}`,
+        [iso.slice(-5), m.placement_prior, m.total_attempts, w.same()], ['.100Z', null, rows.length, [0, 0]]);
+    w.close();
+}
+for (const fractions of [['.1236Z'], ['.1236Z', '.1244Z'], ['.1244Z', '.1236Z']]) {
+    // Answer times finer than a millisecond (a synced time keeps what it was
+    // sent with): SQLite's julianday rounds both to .124, a reading truncates
+    // them to 123 and 124 ms. A head start at .124 came after the .1236 answer,
+    // whichever of the two reached the master first.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(1000 - (w.sim.now % 1000) + 124);
+    const second = S.isoOf(w.sim.now).slice(0, 19);
+    d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0.7));
+    const placed = S.isoOf(w.sim.now).slice(-5);
+    for (const fraction of fractions) {
+        answer(d1, X, 1, 1);
+        const id = d1.one('SELECT MAX(id) AS id FROM mastery_evidence WHERE node_id = ?', idOf(d1, 'nodes', X)).id;
+        d1.stamp(() => d1.run('UPDATE mastery_evidence SET created_at = ? WHERE id = ?', second + fraction, id));
+        await w.sync(d1);
+    }
+    const stored = w.master.all('SELECT created_at FROM mastery_evidence WHERE node_id = ? ORDER BY rowid', idOf(w.master, 'nodes', X))
+        .map(r => r.created_at.slice(-6));
+    await w.sync(d2);
+    await w.settle();
+    const m = estimateOn(w.master, X);
+    check(`a head start at .124 after answers reaching the master as ${fractions.join(', ')} is not written`,
+        [placed, stored, m.placement_prior, m.total_attempts, w.same()], ['.124Z', fractions, null, fractions.length, [0, 0]]);
+    w.close();
+}
+{
+    // Withdrawn on one copy, placed again later on another: the later stands,
+    // whatever order they arrive in.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    await w.settle();
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.6));
+    await w.sync(d1); await w.sync(d2);
+    await w.settle();
+    check('a head start withdrawn before another copy placed it again: the later stands',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d2, X).mastery_score, w.same()], [0.6, 0.6, [0, 0]]);
+    w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    await w.settle();
+    check('...withdrawn after it: withdrawn everywhere', [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    // Within one second: withdrawn at .100 on one copy, placed again at .200 on
+    // the other, the withdrawal arriving first. The later head start stands.
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
+    await w.settle();
+    w.later(1000 - (w.sim.now % 1000) + 100); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
+    w.later(100); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.7));
+    await w.sync(d2); await w.sync(d1);
+    await w.settle();
+    check('...withdrawn, then placed again later in the same second: the later stands',
+        [estimateOn(w.master, X).placement_prior, estimateOn(d2, X).mastery_score, w.same()], [0.7, 0.7, [0, 0]]);
+    w.close();
+}
+{
+    // An answer whose time comes in ISO form ('...Z'): the estimate's decay
+    // timer is kept in SQLite's form, which decayedMastery and fading.js read.
+    const w = world();
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    const iso = S.isoOf(w.sim.now).replace(/\.\d{3}Z$/, 'Z');
+    d1.stamp(() => d1.run('UPDATE mastery_evidence SET created_at = ? WHERE node_id = ?', iso, idOf(d1, 'nodes', X)));
+    await w.settle();
+    const at = estimateOn(w.master, X).last_updated;
+    // As mastery.js decayedMastery reads it (that module opens the app's library when loaded).
+    const decayReads = (s) => Number.isFinite(new Date(s.replace(' ', 'T') + 'Z').getTime());
+    check('an answer timed in ISO form: the decay timer is kept in SQLite\'s form',
+        [at, decayReads(at)], [iso.replace('T', ' ').slice(0, 19), true]);
+    w.close();
+}
+{
+    // A claim travels as a row; the master takes its step once.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); d1.stamp(() => S.claimHere(d1, idOf(d1, 'nodes', X), true));
+    const own = estimateOn(d1, X).mastery_score;
+    await w.settle();
+    check('a right claim on an unmeasured topic: the master takes the same step', [own > 0, estimateOn(w.master, X).mastery_score, w.same()], [true, own, [0, 0]]);
+    // Its lift falls away here when a head start is withdrawn: nothing of the
+    // row goes up, and this copy takes the master's word back.
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0));
+    const at = w.pushes.length;
+    await w.settle();
+    const asked = w.pushes.slice(at).flatMap(p => p.lines).filter(l => l.t === 'node_mastery');
+    check('...an estimate moved here by itself asks for the master\'s with an empty line, and takes it',
+        [asked.map(l => [l.g, l.v]), estimateOn(d1, X).mastery_score, w.same()], [[['row', {}]], own, [0, 0]]);
+    w.close();
+}
+{
+    // An answer taken out (an item report) replays its topic on the master.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 1, 1);
+    w.later(); const E = answer(d1, X, 0, 2);
+    await w.settle();
+    w.later(); d1.stamp(() => {
+        const e = d1.one('SELECT id, node_id, score, total FROM mastery_evidence WHERE uuid = ?', E);
+        d1.run('DELETE FROM mastery_evidence WHERE id = ?', e.id);
+        S.rebuildHere(d1, e.node_id, -e.score, -e.total);
+    });
+    await w.settle();
+    const m = estimateOn(w.master, X);
+    check('an answer taken out: the master replays the topic from what is left', [m.total_attempts, m.correct_attempts, m.mastery_score, w.same()],
+        [1, 1, estimateOn(d1, X).mastery_score, [0, 0]]);
+    w.close();
+}
+{
+    // A claim marked on an answer later taken out: its mark passes to the
+    // answer before it by time, the same row on every copy, whatever order
+    // each copy got its answers in.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); const A1 = answer(d2, X, 1, 1);
+    w.later(); const A2 = answer(d1, X, 0, 1);
+    await w.sync(d1); await w.sync(d2); await w.sync(d1);
+    w.later(); const K = d1.stamp(() => S.claimHere(d1, idOf(d1, 'nodes', X), false));
+    await w.settle();
+    w.later(); d2.stamp(() => {
+        const e = d2.one('SELECT id, node_id, score, total FROM mastery_evidence WHERE uuid = ?', A2);
+        d2.run('DELETE FROM mastery_evidence WHERE id = ?', e.id);
+        S.rebuildHere(d2, e.node_id, -e.score, -e.total);
+    });
+    await w.settle();
+    const markOn = (c) => c.one('SELECT e.uuid FROM mastery_claims k JOIN mastery_evidence e ON e.id = k.evidence_mark WHERE k.uuid = ?', K)?.uuid ?? null;
+    check('a claim\'s marked answer taken out: the mark passes to the answer before it, on every copy',
+        [markOn(w.master), markOn(d1), markOn(d2), w.same()], [A1, A1, A1, [0, 0]]);
+    w.close();
+}
+for (const lose of [false, true]) {
+    // A wrong claim made on a copy that had not seen the topic answered: the
+    // master lowers its own estimate, and the claim row says so on every copy,
+    // also when the answer to its push is lost and the line goes again.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    await w.settle();
+    w.later(); answer(d1, X, 2, 2);
+    await w.sync(d1);
+    const was = estimateOn(w.master, X).mastery_score;
+    w.later(); const K = d2.stamp(() => S.claimHere(d2, idOf(d2, 'nodes', X), false));
+    const own = d2.one('SELECT mastery_before, mastery_after FROM mastery_claims WHERE uuid = ?', K);
+    if (lose) await loseAnswer(w, d2);
+    await w.settle();
+    const now = estimateOn(w.master, X).mastery_score;
+    const rowOf = (c) => { const k = c.one('SELECT mastery_before, mastery_after FROM mastery_claims WHERE uuid = ?', K); return [k.mastery_before, k.mastery_after]; };
+    check(`a wrong claim from a copy with no estimate${lose ? ', its answer lost' : ''}: the master lowers its own`,
+        [own.mastery_before, now < was], [null, true]);
+    check('...and the claim row records the master\'s step, on every copy', [rowOf(w.master), rowOf(d1), rowOf(d2), w.same()],
+        [[was, now], [was, now], [was, now], [0, 0]]);
+    w.close();
+}
+{
+    // A claim marked on a card observation the master drops (another copy's
+    // counts its reviews): marked on the topic's answer before it, kept everywhere.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    await w.settle();
+    const R = [3, 1, 3].map(rating => { w.later(); return rateOn(d1, C, { rating }); });
+    await w.settle();
+    w.later(); const E1 = d1.stamp(() => S.cardsHere(d1, idOf(d1, 'nodes', X), R));
+    w.later(); const E2 = d2.stamp(() => S.cardsHere(d2, idOf(d2, 'nodes', X), R));
+    w.later(); const K = d2.stamp(() => S.claimHere(d2, idOf(d2, 'nodes', X), false));
+    await w.sync(d1);
+    await w.settle();
+    const markOn = (c) => c.one('SELECT e.uuid FROM mastery_claims k LEFT JOIN mastery_evidence e ON e.id = k.evidence_mark WHERE k.uuid = ?', K)?.uuid ?? 'no claim';
+    check('a claim marked on a card observation the master drops: kept, marked on the answer before it, on every copy',
+        [[w.master, d1, d2].map(c => c.one('SELECT COUNT(*) AS n FROM mastery_evidence WHERE uuid = ?', E2).n), [w.master, d1, d2].map(markOn)],
+        [[0, 0, 0], [E1, E1, E1]]);
+    check('...nothing kept as lost, every copy the same', [kept(d2).filter(k => k.tbl === 'mastery_claims').length, w.same()], [0, [0, 0]]);
+    w.close();
+}
+{
+    // What a copy may not send about an estimate.
+    const w = world();
+    const [d1] = w.ds;
+    const { X, Y } = course(d1);
+    w.later(); answer(d1, X, 1, 1);
+    await w.settle();
+    const seq = w.master.one('SELECT seq FROM sync_heads WHERE row_key = ? AND tbl = ?', X, 'node_mastery').seq;
+    const at = S.isoOf(w.sim.now);
+    const line = (g, v, k = X) => ({ t: 'node_mastery', k, g, base: seq, at, v });
+    check('a copy\'s score is refused: the estimate is the master\'s', pushAs(w, d1, [line('row', { mastery_score: 0.99 })]), [['refused', 'bad_value', null]]);
+    check('...as are its counters', pushAs(w, d1, [line('row', { total_attempts: 40 })]), [['refused', 'bad_value', null]]);
+    check('...and a score slipped into a head start', pushAs(w, d1, [line('placement', { placement_prior: 0.5, mastery_score: 0.99 })]), [['refused', 'unknown_column', 'mastery_score']]);
+    check('...and one kind\'s columns in the other\'s line', pushAs(w, d1, [line('placement', { transferred_prior: 0.5 })]), [['refused', 'unknown_column', 'transferred_prior']]);
+    check('...a head start out of range', pushAs(w, d1, [line('placement', { placement_prior: 2 })]), [['refused', 'bad_value', 'placement_prior']]);
+    check('...a gravestone: an estimate goes with its topic', pushAs(w, d1, [{ ...line('gone', undefined) }]).map(a => a[0]), ['refused']);
+    check('...an estimate named other than its topic', pushAs(w, d1, [line('new', { node_id: X, mastery_score: 0.5 }, w.sim.rng.uuid())]).map(a => a[0]), ['refused']);
+    check('...a head start keyed by one topic that names another', [pushAs(w, d1, [line('new', { node_id: X, placement_prior: 0.5 }, Y)]),
+        estimateOn(w.master, Y)?.placement_prior ?? null], [[['refused', 'bad_value', 'node_id']], null]);
+    const answerLine = (score, total) => ({ t: 'mastery_evidence', k: w.sim.rng.uuid(), g: 'new', base: null, at,
+        v: { node_id: X, evidence_type: 'quiz', score, total, created_at: at, metadata: null } });
+    check('an answer of part of a question is refused', pushAs(w, d1, [answerLine(0.5, 5)]), [['refused', 'bad_value', 'score']]);
+    check('...as is one with more right than asked', pushAs(w, d1, [answerLine(1e6, 1)]), [['refused', 'bad_value', 'score']]);
+    check('...nothing of it written', [estimateOn(w.master, X).mastery_score, estimateOn(w.master, X).total_attempts], [estimateOn(d1, X).mastery_score, 1]);
+    w.close();
+}
+
 console.log('--- the simulator, a short seeded run ---');
 {
     const seeds = Number(process.env.SYNC_SIM_SEEDS || 16), steps = 250;
@@ -637,7 +1421,7 @@ console.log('--- the simulator, a short seeded run ---');
     const ms = Date.now() - t0;
     check('every seed ends with every copy the same as the master, whole, nothing lost unseen', [r.seeds, r.failed.map(f => f.seed)], [seeds, []]);
     console.log(`  simulator: ${r.seeds} seeds x ${steps} steps, ${r.copies} copies (2 to 4 a seed), ${r.moves} moves, ${r.rounds} rounds `
-        + `(${r.faults} cut short), ${r.restores} masters restored, ${r.merged} merged, ${r.refused} refused, ${(ms / 1000).toFixed(1)} s`);
+        + `(${r.faults} cut short), ${r.restores} masters restored, ${r.merged} merged, ${r.refused} refused, ${r.files} files moved, ${(ms / 1000).toFixed(1)} s`);
 }
 
 // ---- the size run ---------------------------------------------------------------------

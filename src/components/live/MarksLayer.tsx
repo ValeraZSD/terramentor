@@ -134,6 +134,7 @@ function MarkLabel({ text, x, top, maxWidth, maxHeight, openLeft }: { text: stri
     return (
         <div
             ref={ref}
+            dir="auto"
             className="absolute w-max rounded-lg px-2.5 py-1 text-sm font-medium text-white shadow-lg [overflow-wrap:anywhere]"
             style={{ left: x, top: top(half), maxWidth, transform: openLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
         >

@@ -275,7 +275,7 @@ app.post('/api/course-updates/commit', UPLOAD_GUARD, updateUpload.single('file')
 const projectParam = (req, res) => {
     const id = Number(req.params.projectId);
     if (!Number.isInteger(id) || id <= 0 || !db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(id)) {
-        res.status(404).json(keyed('Project not found'));
+        res.status(404).json(keyed('Course not found'));
         return null;
     }
     return id;

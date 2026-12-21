@@ -24,6 +24,9 @@ import { fitColumns, CENTER_MIN_REM, PANEL_MIN } from '../utils/workspaceFit';
 import { scrollRailTo } from '../utils/scrollWithin';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { Button, IconButton } from './ui/Button';
+import { usePhoneNav } from '../hooks/usePhoneNav';
+import { useWordsFit } from '../hooks/useWordsFit';
+import { FOCUS_RING } from './ui/vocabulary';
 
 export default function Workspace() {
     const { t: tr } = useTranslation();
@@ -49,6 +52,8 @@ export default function Workspace() {
 
 
     const isMobile = useIsMobile();
+    // A phone held upright: the course's views are one labelled row (below).
+    const phoneNav = usePhoneNav();
     const [navDrawerOpen, setNavDrawerOpen] = useState(false);
 
     // STUDY IS A READING SURFACE, and it gets the home feed's shape: chrome at
@@ -225,8 +230,15 @@ export default function Workspace() {
     // flashes a second copy while the header measures.
     const [paceFull, setPaceFull] = useState<boolean | null>(null);
     // Where the pill does not fit, the verdict rides on the plan button.
-    const dotVerdict = !paceFull && verdict && verdict.band !== 'no_date' ? verdict : null;
+    // A phone has no pill at all, whatever the wide row last measured.
+    const dotVerdict = (phoneNav || !paceFull) && verdict && verdict.band !== 'no_date' ? verdict : null;
     const tabKeys = viewTabs.map(t => t.key).join();
+    // On a phone the drawer serves a deck only: its sections are listed
+    // nowhere else, while a course's topics are its Outline view.
+    const noPhoneDrawer = phoneNav && !cardsOnly;
+    const phoneDrawer = phoneNav && cardsOnly && !studyView && !nothingToNavigate;
+    const rowGhostRef = useRef<HTMLDivElement | null>(null);
+    const rowWords = useWordsFit(rowGhostRef, `${viewTabs.map(t => t.label).join('|')}|${phoneDrawer}|${phoneNav && !examFocus}`);
     // A layout effect, so the first measure lands before the first paint and
     // no frame is drawn with the row's form still unknown (`paceFull` null).
     useLayoutEffect(() => {
@@ -280,7 +292,85 @@ export default function Workspace() {
 
     return (
         <div className="h-full flex flex-col overflow-hidden">
-            {/* Top bar with view switcher and pace */}
+            {/* A phone held upright: one row, every view with its word under
+                its icon in equal cells, and the plan at the end after a rule
+                (it opens a dialog, it is not a view). The words show when
+                every one fits its cell whole, else the icons alone
+                (`useWordsFit`), so the row never scrolls a view out of sight.
+                The verdict is said on the Dashboard instead of in a pill here.
+                The Outline view is the list of topics, so the drawer is drawn
+                only for a deck, whose sections have no other list. */}
+            {phoneNav && !examFocus && (
+                <div className="relative flex items-stretch gap-1 px-2 py-1 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                    <div ref={rowGhostRef} aria-hidden="true" className="absolute inset-x-2 top-0 flex gap-1 overflow-hidden invisible pointer-events-none">
+                        {phoneDrawer && <span className="w-11 shrink-0" />}
+                        <span className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${viewTabs.length}, minmax(0, 1fr))` }}>
+                            {viewTabs.map(tab => (
+                                <span key={tab.key} className="min-w-0 px-0.5">
+                                    <span data-word="" className="block text-center text-xs font-semibold leading-tight whitespace-nowrap">{tab.label}</span>
+                                </span>
+                            ))}
+                        </span>
+                        <span className="w-px" />
+                        <span className="shrink-0 px-2 text-xs font-medium leading-tight whitespace-nowrap">{tr("Plan")}</span>
+                    </div>
+                    {phoneDrawer && (
+                        <IconButton
+                            onClick={() => setNavDrawerOpen(true)}
+                            className="self-center shrink-0"
+                            label={tr("Open navigation")}
+                            icon={<Menu className="w-5 h-5" />}
+                        />
+                    )}
+                    <nav
+                        aria-label={tr("Course views")}
+                        className="grid flex-1 min-w-0 gap-1"
+                        style={{ gridTemplateColumns: `repeat(${viewTabs.length}, minmax(0, 1fr))` }}
+                    >
+                        {viewTabs.map(tab => {
+                            const Icon = tab.icon;
+                            const on = tabView === tab.key;
+                            return (
+                                <button
+                                    key={tab.key}
+                                    type="button"
+                                    data-tab={tab.key}
+                                    aria-current={on ? 'page' : undefined}
+                                    onClick={() => setWorkspaceView(tab.key)}
+                                    className={`flex min-w-0 flex-col items-center justify-center gap-0.5 min-h-12 px-0.5 py-1 rounded-lg transition-colors ${FOCUS_RING} ${on
+                                        ? 'bg-accent/10 text-accent-fg'
+                                        : 'text-slate-600 dark:text-slate-300 can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700'}`}
+                                >
+                                    <span className="relative flex">
+                                        <Icon className="w-5 h-5" aria-hidden="true" />
+                                        {tab.key === 'dashboard' && dueFlashcardCount > 0 && (
+                                            <span className="absolute -top-1.5 start-3.5 px-1 py-0.5 leading-none text-3xs font-bold rounded-full bg-amber-600 text-white">
+                                                {dueFlashcardCount}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <span className={rowWords ? `max-w-full text-center text-xs leading-tight whitespace-nowrap ${on ? 'font-semibold' : 'font-medium'}` : 'sr-only'}>{tab.label}</span>
+                                </button>
+                            );
+                        })}
+                    </nav>
+                    <span aria-hidden="true" className="w-px my-2 bg-slate-200 dark:bg-slate-700" />
+                    <button
+                        type="button"
+                        data-tab=""
+                        onClick={() => setShowScheduleModal(true, currentProjectId)}
+                        title={dotVerdict ? tr(VERDICT_LABEL[dotVerdict.band]) : undefined}
+                        className={`flex min-w-11 shrink-0 flex-col items-center justify-center gap-0.5 min-h-12 px-2 py-1 rounded-lg text-slate-600 dark:text-slate-300 can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700 ${FOCUS_RING}`}
+                    >
+                        <span className="relative flex">
+                            <CalendarClock className="w-5 h-5" aria-hidden="true" />
+                            {dotVerdict && <VerdictDot verdict={dotVerdict} />}
+                        </span>
+                        <span className={rowWords ? 'text-center text-xs font-medium leading-tight whitespace-nowrap' : 'sr-only'}>{tr("Plan")}</span>
+                        {dotVerdict && <span className="sr-only">, {tr(VERDICT_LABEL[dotVerdict.band])}</span>}
+                    </button>
+                </div>
+            )}
             {/* The view tabs and the pace pill share one row, and at a large UI
                 scale they stop fitting: the right-hand group is `shrink-0`, so
                 measured at 160% on a 375px phone it took 290 of 375px and left
@@ -296,7 +386,7 @@ export default function Workspace() {
                 a second line rather than taking the rail's width. Nothing
                 changes at the default scale, where it all still fits on one
                 row. */}
-            <div ref={barRef} className={`relative ${examFocus ? 'hidden' : 'flex'} flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800`}>
+            <div ref={barRef} className={`relative ${examFocus || phoneNav ? 'hidden' : 'flex'} flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800`}>
                 {/* The full pace pill's measure (see `fit` above): laid out
                     at its own width, never seen, and nothing in it focuses. */}
                 <div ref={paceGhostRef} aria-hidden="true" className="invisible absolute start-0 top-0 w-max pointer-events-none">
@@ -305,7 +395,7 @@ export default function Workspace() {
                 {/* The views are routes, so this is a `nav` and the tab you are on
                     is `aria-current="page"`: a tab pattern would owe arrow-key
                     behaviour and panels this rail does not have. */}
-                <nav ref={tabRailRef} aria-label={tr("Project views")} data-fade={railFade} className="rail-scroll flex items-center gap-1 min-w-[9rem] flex-1 overflow-x-auto">
+                <nav ref={tabRailRef} aria-label={tr("Course views")} data-fade={railFade} className="rail-scroll flex items-center gap-1 min-w-[9rem] flex-1 overflow-x-auto">
                     {!studyView && !nothingToNavigate && (
                         <IconButton
                             size="sm"
@@ -398,7 +488,7 @@ export default function Workspace() {
                     aside until the panel closes. */}
                 {showSidebar && fit.sidebar > 0 && <Sidebar width={fit.sidebar} maxWidth={fit.sidebarMax} />}
 
-                {isMobile && !studyView && !examFocus && !nothingToNavigate && (
+                {isMobile && !studyView && !examFocus && !nothingToNavigate && !noPhoneDrawer && (
                     <>
                         <div
                             className={`fixed inset-0 bg-black/50 z-30 transition-opacity ${navDrawerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
@@ -428,7 +518,7 @@ export default function Workspace() {
                     (loaded data, open sections) survives; a scroll position
                     inside it does not, as with any display:none box. */}
                 <div data-workspace-center="" className={`flex-1 ${fit.center ? 'flex' : 'hidden'} flex-col overflow-hidden bg-slate-100 dark:bg-slate-900 min-w-0`}>
-                    {workspaceView === 'dashboard' && (cardsOnly ? <DeckDashboard /> : <StudyDashboard paceInHeader={paceFull !== false} />)}
+                    {workspaceView === 'dashboard' && (cardsOnly ? <DeckDashboard /> : <StudyDashboard paceInHeader={!phoneNav && paceFull !== false} />)}
                     {workspaceView === 'tree' && <NodeTree />}
                     {workspaceView === 'vault' && <VaultProjectView />}
                     {workspaceView === 'exam' && currentProjectId != null && <MockExamView key={currentProjectId} projectId={currentProjectId} />}

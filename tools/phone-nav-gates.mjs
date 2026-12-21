@@ -1,0 +1,303 @@
+// tools/phone-nav-gates.mjs — the phone's bottom bar: the app's places where the
+// thumb is, on a phone only, out of the way of typing, and never over the page.
+//
+// Run:  node tools/phone-nav-gates.mjs                  (the working tree)
+//       node tools/phone-nav-gates.mjs --base origin/main (that ref: no bar, the cases fail)
+//
+// WHY. A phone narrower than 640px kept the places (Today, Courses, Atlas,
+// Settings) in a scrolling strip in the top bar, a reach away from the thumb and
+// partly off screen. Phone apps put them in one bar at the bottom (Material's
+// navigation bar for compact windows, iOS's tab bar), each with its word. What can
+// go wrong with such a bar, and what this suite holds:
+//   - the wrong place lit, or none (a course is under Courses);
+//   - an icon with no name (a screen reader hears "button");
+//   - the bar left standing over the on-screen keyboard while a field is typed in;
+//   - the bar laid over the page (`fixed`), hiding the page's last row;
+//   - the task dock, which floats at the bottom edge, drawn over the bar;
+//   - the bar shown on a wider window, or during an exam, or the course's own
+//     row of views drawn twice on a phone.
+//
+// The REAL PhoneNavBar.tsx and store are bundled into jsdom; Layout, Workspace
+// and TaskDock are read as text for how they mount it.
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { resolve, dirname, join } from 'node:path';
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const { JSDOM } = require('jsdom');
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+const baseAt = process.argv.indexOf('--base');
+const BASE = baseAt > 0 ? process.argv[baseAt + 1] : null;
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const section = (s) => console.log(`\n${s}`);
+const read = (rel) => {
+    if (!BASE) { try { return readFileSync(join(root, rel), 'utf8'); } catch { return ''; } }
+    try { return execFileSync('git', ['show', `${BASE}:${rel}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+    catch { return ''; }
+};
+
+const barSource = read('src/components/PhoneNavBar.tsx');
+const layout = read('src/components/Layout.tsx');
+const workspace = read('src/components/Workspace.tsx');
+const dock = read('src/components/TaskDock.tsx');
+const phoneHook = read('src/hooks/usePhoneNav.ts');
+const general = read('src/components/settings/GeneralSettings.tsx');
+const schema = read('server/settingsSchema.js');
+const settingKeys = read('src/settingKeys.ts');
+const store = read('src/store.ts');
+
+section('How it is mounted');
+check('the phone edge is one query, the same as Tailwind sm (a phone on its side keeps the top bar)',
+    /PHONE_NAV_QUERY\s*=\s*'not all and \(min-width: 640px\)'/.test(phoneHook));
+check('Layout draws the bar on a phone only, and not during an exam',
+    /\{phoneNav && !examFocus && <PhoneNavBar \/>\}/.test(layout));
+check('the phone header keeps the update\'s watcher without its button (progress, spoken note, after-update note)',
+    /<UpdateControl noButton \/>/.test(layout) && /noButton\)/.test(read('src/components/update/UpdateControl.tsx')));
+check('the top bar keeps its tabs off a phone only (no places twice)',
+    /const tabRail = isGlobalView && !phoneNav/.test(layout));
+check('the bar is in the page flow, never laid over it',
+    barSource !== '' && !/\bfixed\b/.test(barSource.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')));
+check('the page under the bar leaves the bottom safe area to the bar (main pads it only off a phone)',
+    /phoneNav && !examFocus \? '' : 'safe-pb-0'/.test(layout));
+check('the task dock stands on the bar (bottom counts --phone-nav-h)',
+    /var\(--phone-nav-h, 0px\)/.test(dock));
+check('a bottom sheet menu stands on the bar too (Popover counts --phone-nav-h)',
+    /max\(var\(--safe-bottom\), var\(--phone-nav-h, 0px\)\)/.test(read('src/components/ui/Popover.tsx')));
+check('a course on a phone has one row of views (the wide bar hides)',
+    /examFocus \|\| phoneNav \?/.test(workspace) && /phoneNav && !examFocus && \(/.test(workspace));
+
+if (!barSource) {
+    section('PhoneNavBar.tsx is missing: nothing to mount');
+    check('src/components/PhoneNavBar.tsx exists', false);
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(1);
+}
+
+const baseFiles = {
+    name: 'base-files',
+    setup(build) {
+        if (!BASE) return;
+        build.onLoad({ filter: /[\\/]src[\\/]components[\\/]PhoneNavBar\.tsx$/ }, () => ({ contents: barSource, loader: 'tsx' }));
+    },
+};
+const bundle = (await esbuild.build({
+    stdin: {
+        contents: `
+            import { useStore } from './src/store';
+            import PhoneNavBar from './src/components/PhoneNavBar';
+            import { touchBottomKeep } from './src/components/ui/Popover';
+            import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
+            const mount = (el) => { const r = createRoot(el); act(() => r.render(createElement(PhoneNavBar))); return r; };
+            window.__gate = { useStore, mount, act, touchBottomKeep };`,
+        resolveDir: root, loader: 'tsx',
+    },
+    bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"development"' },
+    loader: { '.css': 'empty', '.svg': 'dataurl' },
+    plugins: [baseFiles],
+})).outputFiles[0].text;
+
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+
+/** A phone: no hover, so typing hides the bar. `hover` true is a tablet with a mouse.
+ *  `keyboard` gives the window a visualViewport whose height says whether the
+ *  on-screen keyboard is up (null: no visualViewport, a focused field is typing). */
+function page({ view = 'today', hover = false, updateStatus = null, keyboard = null, wordsFit = true, iconsOnly = false } = {}) {
+    const dom = new JSDOM('<!doctype html><html><head></head><body><input id="field"><button id="plain">x</button><div id="root"></div></body></html>',
+        { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = dom.window;
+    w.matchMedia = (q) => ({ matches: /hover: hover/.test(q) ? hover : false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+    w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    // jsdom lays nothing out: the bar is 64px tall here.
+    Object.defineProperty(w.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches?.('[data-phone-nav]') ? 64 : 0; } });
+    // A word wider than its cell (`wordsFit` false): the largest text size.
+    if (!wordsFit) {
+        Object.defineProperty(w.HTMLElement.prototype, 'scrollWidth', { configurable: true, get() { return this.hasAttribute?.('data-word') ? 100 : 0; } });
+        Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.hasAttribute?.('data-word') ? 50 : 0; } });
+    }
+    let vv = null;
+    if (keyboard !== null) {
+        vv = new w.EventTarget();
+        vv.scale = 1; vv.offsetLeft = 0; vv.offsetTop = 0; vv.width = w.innerWidth;
+        vv.height = keyboard ? w.innerHeight - 300 : w.innerHeight;
+        w.visualViewport = vv;
+    }
+    w.IS_REACT_ACT_ENVIRONMENT = true;
+    w.MessageChannel = MessageChannel;
+    w.fetch = () => new Promise(() => { });
+    // The bar's own settle after a focus moves is a timer; React's note about it
+    // is noise here (each case reads the DOM after the timer has run).
+    w.console.error = (...a) => { if (!/not wrapped in act/.test(String(a[0]))) console.error(...a); };
+    w.eval(bundle);
+    const { useStore, mount, act } = w.__gate;
+    const went = [];
+    useStore.setState({ view, updateStatus, phoneNavIconsOnly: iconsOnly, _navigate: (to) => went.push(to) });
+    const el = w.document.getElementById('root');
+    act(() => { mount(el); });
+    const nav = () => w.document.querySelector('[data-phone-nav]');
+    const places = () => [...(nav()?.querySelectorAll('button[data-place]') ?? [])];
+    const navH = () => w.document.documentElement.style.getPropertyValue('--phone-nav-h');
+    const setKeyboard = (up) => { vv.height = up ? w.innerHeight - 300 : w.innerHeight; vv.dispatchEvent(new w.Event('resize')); };
+    return { w, act, useStore, went, nav, places, navH, setKeyboard, touchBottomKeep: w.__gate.touchBottomKeep };
+}
+
+section('The places');
+{
+    const p = page();
+    const names = p.places().map(b => b.getAttribute('data-place'));
+    check('four places, in order: today, projects, atlas, settings', names.join(',') === 'today,projects,atlas,settings', names.join(','));
+    check('the bar is a named navigation landmark', p.nav()?.tagName === 'NAV' && !!p.nav()?.getAttribute('aria-label'));
+    check('every place says its name in words (not an icon alone)',
+        p.places().every(b => (b.textContent ?? '').trim().length > 1), p.places().map(b => b.textContent).join('|'));
+    // The unseen copy that measures the words: a word that does not fit spills
+    // out of it, and unclipped that spill made the page scroll sideways at the
+    // largest text size (the bar is outside main's clip).
+    const ghost = p.nav()?.querySelector(':scope > [aria-hidden="true"].invisible');
+    check('the unseen copy that measures the words clips its spill (no sideways page scroll)',
+        !!ghost && /\boverflow-hidden\b/.test(ghost.className)
+        && /ref=\{rowGhostRef\}[^>]*className="[^"]*\boverflow-hidden\b/.test(workspace), ghost?.className ?? 'no ghost');
+    check('Today is lit on Today, and only it', p.places().filter(b => b.getAttribute('aria-current') === 'page').map(b => b.dataset.place).join() === 'today');
+    await p.act(async () => { p.places()[2].click(); await settle(); });
+    check('a place is reached by the store\'s setView (the address changes)', p.went.length === 1 && /atlas/.test(String(p.went[0])), JSON.stringify(p.went));
+}
+{
+    const p = page({ view: 'workspace' });
+    const lit = p.places().filter(b => b.hasAttribute('aria-current'));
+    check('the courses place says Courses, the word the page and its top-bar tab use',
+        (p.places().find(b => b.dataset.place === 'projects')?.textContent ?? '').trim() === 'Courses',
+        p.places().map(b => b.textContent).join('|'));
+    check('inside a course, Courses is lit, as the place it belongs to (aria-current "true", not "page")',
+        lit.length === 1 && lit[0].dataset.place === 'projects' && lit[0].getAttribute('aria-current') === 'true',
+        lit.map(b => `${b.dataset.place}=${b.getAttribute('aria-current')}`).join());
+}
+{
+    const p = page({ view: 'review' });
+    check('a page that is none of the four lights none', p.places().every(b => !b.hasAttribute('aria-current')));
+}
+{
+    const p = page({ wordsFit: false });
+    const named = p.places().map(b => [...b.querySelectorAll('span')].find(s => s.textContent?.trim() && !s.querySelector('span')));
+    check('a word that does not fit its cell: every place drops to its icon, its name kept for a screen reader',
+        named.length === 4 && named.every(s => s?.className === 'sr-only'), named.map(s => `${s?.textContent}:${s?.className.slice(0, 20)}`).join('|'));
+    const marks = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
+    check('...and the current place\'s mark is a full circle (equal sides, never the pill squeezed)',
+        marks.every(c => /\bh-11\b/.test(c) && /\bw-11\b/.test(c) && /\brounded-full\b/.test(c) && /\bshrink-0\b/.test(c) && !/max-w-full/.test(c)), marks[0]);
+}
+
+section('Names or icons alone (Settings → General)');
+{
+    const p = page();
+    const marks = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
+    check('by default each name sits under its icon, the mark a pill', marks.every(c => /\bh-8\b/.test(c) && /\bw-14\b/.test(c)), marks[0]);
+    const words = [...p.nav().querySelectorAll('[data-word]'), ...p.places().map(b => b.lastElementChild)];
+    check('a name never breaks onto a second line (a two-word name, "Hôm nay", must fit whole or go)',
+        words.length === 8 && words.every(s => /\bwhitespace-nowrap\b/.test(s?.className ?? '')), words.map(s => s?.className.slice(-40)).join('|'));
+    check('...and the same in a course\'s row of views, its Plan included',
+        (workspace.match(/leading-tight whitespace-nowrap/g) ?? []).length >= 4, `${(workspace.match(/leading-tight whitespace-nowrap/g) ?? []).length} of 4`);
+    const tall = p.places()[0].className;
+    p.act(() => { p.useStore.setState({ phoneNavIconsOnly: true }); });
+    const named = p.places().map(b => b.lastElementChild);
+    check('icons only, chosen: every name goes to a screen reader at once, though all of them fit',
+        named.every(s => s?.className === 'sr-only' && (s.textContent ?? '').trim().length > 1), named.map(s => s?.className).join('|'));
+    const circles = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
+    check('...the mark a full circle', circles.every(c => /\bh-11\b/.test(c) && /\bw-11\b/.test(c) && !/max-w-full/.test(c)), circles[0]);
+    check('...in a shorter bar (min-h-14, not min-h-16)', /\bmin-h-16\b/.test(tall) && /\bmin-h-14\b/.test(p.places()[0].className) && !/\bmin-h-16\b/.test(p.places()[0].className), p.places()[0].className);
+}
+{
+    const p = page({ iconsOnly: true });
+    check('a library that chose icons opens with them', p.places().every(b => b.lastElementChild?.className === 'sr-only'));
+}
+check('the choice is a setting row in General, on a phone only, written through the store',
+    /phoneNav && \(\s*<SettingRow[\s\S]{0,400}setPhoneNavIconsOnly\(!on\)/.test(general), 'GeneralSettings.tsx');
+check('...remembered on the device for the first paint (no names drawn, then dropped, on each start)',
+    /phoneNavIconsOnly: readThemeCache\(\)\.phoneNavIconsOnly === true/.test(store)
+    && /setPhoneNavIconsOnly[\s\S]{0,300}patchThemeCache\(\{ phoneNavIconsOnly: value \}\)/.test(store)
+    && /patchThemeCache\(\{ phoneNavIconsOnly \}\)/.test(store), 'store.ts');
+check('...a device setting the server accepts (this phone, not every copy of the library)',
+    /phone_nav_icons_only: client\('ui', bool\)/.test(schema) && /device: \[[\s\S]*'phone_nav_icons_only'/.test(schema) && /'phone_nav_icons_only'/.test(settingKeys));
+
+section('Out of the way of typing');
+{
+    const p = page();
+    check('the bar publishes its height for what floats at the bottom (64px)', p.navH() === '64px', `--phone-nav-h=${p.navH()}`);
+    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
+    check('a text field in focus on a touch screen hides the bar (the keyboard is up)', p.nav() === null);
+    check('...and gives its height back (0px), so the dock drops to the edge', p.navH() === '0px', p.navH());
+    await p.act(async () => { p.w.document.getElementById('plain').focus(); await settle(); await new Promise(r => setTimeout(r, 5)); await settle(); });
+    check('focus on a button brings it back', p.nav() !== null);
+}
+{
+    const p = page({ keyboard: false });
+    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
+    check('a field in focus with the keyboard down keeps the bar (a hardware keyboard, or Back closed it)', p.nav() !== null);
+    await p.act(async () => { p.setKeyboard(true); await settle(); });
+    check('the keyboard coming up hides it', p.nav() === null && p.navH() === '0px', p.navH());
+    await p.act(async () => { p.setKeyboard(false); await settle(); });
+    check('Android Back (keyboard down, the field still focused) brings it back', p.nav() !== null && p.navH() === '64px', p.navH());
+}
+{
+    // A split screen made shorter at the same width: the window, not a keyboard.
+    const p = page({ keyboard: false });
+    // Typed in once at full height, then left the field.
+    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
+    await p.act(async () => { p.w.document.getElementById('plain').focus(); await settle(); await new Promise(r => setTimeout(r, 5)); await settle(); });
+    await p.act(async () => {
+        Object.defineProperty(p.w, 'innerHeight', { configurable: true, value: 400 });
+        p.setKeyboard(false);
+        p.w.dispatchEvent(new p.w.Event('resize'));
+        await settle();
+    });
+    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
+    check('a window made shorter (split screen) is not read as a keyboard: a field in focus keeps the bar', p.nav() !== null);
+}
+{
+    const p = page({ keyboard: true });
+    const ro = p.w.document.getElementById('field');
+    ro.readOnly = true;
+    await p.act(async () => { ro.focus(); await settle(); });
+    check('a read-only field brings up no keyboard, so the bar stays', p.nav() !== null);
+}
+{
+    const p = page({ hover: true });
+    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
+    check('with a mouse and no on-screen keyboard, the bar stays while typing', p.nav() !== null);
+}
+
+section('What floats at the foot keeps clear of the bar');
+{
+    const p = page();
+    const root = p.w.document.documentElement;
+    root.style.setProperty('--task-dock-h', '100px');
+    const withBar = p.touchBottomKeep();
+    root.style.setProperty('--phone-nav-h', '0px');
+    const without = p.touchBottomKeep();
+    check('a touch menu over selected text keeps the bar\'s height clear on top of the dock\'s', withBar - without === 64, `${withBar} vs ${without}`);
+    // The bar's height counts the home indicator, which the menu's bounds already leave out.
+    root.style.setProperty('--phone-nav-h', '64px');
+    root.style.setProperty('--safe-bottom', '20px');
+    const withSafe = p.touchBottomKeep();
+    check('...less the bottom safe area the bar pads, which the bounds already leave out', withSafe - without === 44, `${withSafe} vs ${without}`);
+}
+
+section('An update waiting');
+{
+    const p = page({ updateStatus: { available: true, latest: { version: '9.9.9' }, install: { supported: true } } });
+    const settings = p.places().find(b => b.dataset.place === 'settings');
+    check('Settings carries the mark', !!settings?.querySelector('[data-update-dot]'));
+    check('...and says it in words to a screen reader', /,\s*\S/.test(settings?.querySelector('.sr-only:last-child')?.textContent ?? ''));
+    const q = page();
+    check('no mark with no update', !q.nav()?.querySelector('[data-update-dot]'));
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

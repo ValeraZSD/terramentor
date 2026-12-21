@@ -34,7 +34,9 @@ export interface ReadoutMarks {
     /** The typed x and y, drawn as guides across the plot. */
     x: number | null;
     y: number | null;
-    dots: { x: number; y: number; color: string }[];
+    /** `name`: what the dot answers, as its row says it ("y at x = 5"); a hover or tap on the graph shows it.
+     *  `ask`: the question itself (curve, which box, the value typed), the same however the name is rounded. */
+    dots: { x: number; y: number; color: string; name: string; ask: string }[];
     /** `datum`: a tangent that lies on its own curve (a line) is not drawn over it. */
     tangents: { datum: Record<string, unknown>; x: number; y: number; slope: number; color: string }[];
     areas: { datum: Record<string, unknown>; a: number; b: number; color: string }[];
@@ -281,6 +283,20 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const askSlope = askX && shown.slope;
     const askArea = typed.open && shown.area && ok(from) && ok(to);
 
+    // Both coordinates are read to one precision, the finer axis's, as a
+    // named point's label reads them: y at x = −1.449 is −1.898, never a
+    // −1.9 beside the label's (−1.449, −1.899). A log axis keeps its own
+    // significant digits (coordinateValue) and has no span to share.
+    const shared = Math.min(view.xLog ? Infinity : Math.abs(view.x[1] - view.x[0]), view.yLog ? Infinity : Math.abs(view.y[1] - view.y[0]));
+    const xSpan = view.xLog ? Math.abs(view.x[1] - view.x[0]) : shared, ySpan = view.yLog ? Math.abs(view.y[1] - view.y[0]) : shared;
+    const xText = askX ? coordinateValue(x as number, xSpan, format, view.xLog) : '';
+    const yText = askY ? coordinateValue(y as number, ySpan, format, view.yLog) : '';
+    // A dot on the graph is named as its row is ("y at x = 5"), so the
+    // label a hover or a tap shows points back at the row it answers.
+    const plain = { interpolation: { escapeValue: false } };
+    const xDotName = askX ? `y ${t('at {{point}}', { point: `x = ${xText}`, ...plain })}` : '';
+    const yDotName = askY ? `x ${t('at {{point}}', { point: `y = ${yText}`, ...plain })}` : '';
+
     const rows = useMemo(() => curves.map(c => ({
         y: askX ? valueAt(c.datum, x as number, evaluate) : null,
         slope: askSlope ? slopeAt(c.datum, x as number, evaluate) : null,
@@ -298,17 +314,17 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         const marks: ReadoutMarks = { x: askX ? x as number : null, y: askY ? y as number : null, dots: [], tangents: [], areas: [] };
         curves.forEach((c, i) => {
             const r = rows[i];
-            if (r.y !== null) marks.dots.push({ x: x as number, y: r.y, color: c.color });
+            if (r.y !== null) marks.dots.push({ x: x as number, y: r.y, color: c.color, name: xDotName, ask: `${i}:y@x=${x}` });
             if (r.y !== null && r.slope !== null) marks.tangents.push({ datum: c.datum, x: x as number, y: r.y, slope: r.slope, color: c.color });
             // A stretch on the level is marked at its two ends, never at the
             // edge of the window it was looked for in, which only cuts it.
             const [l, h] = r.lookedIn, edge = 1e-9 * Math.abs(h - l);
             const ends = (r.hits?.stretches ?? []).flat().filter(e => Math.abs(e - l) > edge && Math.abs(e - h) > edge);
-            for (const hx of [...r.hits?.xs ?? [], ...ends]) marks.dots.push({ x: hx, y: y as number, color: c.color });
+            for (const hx of [...r.hits?.xs ?? [], ...ends]) marks.dots.push({ x: hx, y: y as number, color: c.color, name: yDotName, ask: `${i}:x@y=${y}` });
             if (r.area !== null) marks.areas.push({ datum: c.datum, a: from as number, b: to as number, color: c.color });
         });
         controller.draw(marks);
-    }, [controller, curves, rows, typed.open, askX, askY, x, y, from, to]);
+    }, [controller, curves, rows, typed.open, askX, askY, x, y, from, to, xDotName, yDotName]);
     useEffect(() => () => controller.draw(NO_MARKS), [controller]);
 
     // Opened by a press: the x box takes the typing. Not on a redraw that
@@ -318,12 +334,6 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         openedHere.current = false;
     }, [typed.open]);
 
-    // Both coordinates are read to one precision, the finer axis's, as a
-    // named point's label reads them: y at x = −1.449 is −1.898, never a
-    // −1.9 beside the label's (−1.449, −1.899). A log axis keeps its own
-    // significant digits (coordinateValue) and has no span to share.
-    const shared = Math.min(view.xLog ? Infinity : Math.abs(view.x[1] - view.x[0]), view.yLog ? Infinity : Math.abs(view.y[1] - view.y[0]));
-    const xSpan = view.xLog ? Math.abs(view.x[1] - view.x[0]) : shared, ySpan = view.yLog ? Math.abs(view.y[1] - view.y[0]) : shared;
     // Said in words: a bare dash reads as an error, or as still loading. A
     // curve with no y at x has "no value"; a level it never reaches has "no
     // solution" (it has a value everywhere; no x gives that one).
@@ -375,8 +385,6 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     // row read on its own, or "x" right under "y =", is easily read crossed.
     // A screen reader hears the slope's in full ("Slope of the tangent at
     // x = 1"), which the eye has in the dashed line.
-    const xText = askX ? coordinateValue(x as number, xSpan, format, view.xLog) : '';
-    const yText = askY ? coordinateValue(y as number, ySpan, format, view.yLog) : '';
     const fromText = askArea ? coordinateValue(from as number, xSpan, format, view.xLog) : '';
     const toText = askArea ? coordinateValue(to as number, xSpan, format, view.xLog) : '';
     const atX = spaced(fill(t('at {{point}}', { point: slot('point'), interpolation: { escapeValue: false } }), { point: <Equation letter="x" value={xText} /> }));

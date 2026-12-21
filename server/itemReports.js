@@ -172,6 +172,32 @@ const stampWriter = (stamp) => {
 };
 
 /**
+ * Who wrote a course, said once on its page (each item no longer says it): a
+ * model that wrote any of what it teaches or tests. Read as `writtenBy` reads
+ * each item: a topic's or a bank's or card's stamp, and any feed lesson,
+ * question or practice row (only feedGen writes those). A hand-typed outline
+ * the feed teaches is still a model's text where the learner reads it. Null
+ * when nothing in the course is a model's. `nodes`: the course's topics the
+ * caller already holds.
+ */
+export function courseWriter(projectId, nodes = []) {
+    for (const n of nodes) {
+        const w = stampWriter(n.generated_by);
+        if (w) return w;
+    }
+    const inCourse = 'node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)';
+    const row = stmt(`SELECT meta FROM feed_items WHERE ${inCourse} AND kind IN ('lesson', 'question', 'practice') LIMIT 1`).get(projectId);
+    if (row) return { model: stampModel(safeParse(row.meta, {})) };
+    for (const table of ['live_quizzes quizzes', 'live_flashcards flashcards']) {
+        for (const r of stmt(`SELECT generated_by FROM ${table} WHERE ${inCourse} AND generated_by IS NOT NULL`).iterate(projectId)) {
+            const w = stampWriter(r.generated_by);
+            if (w) return w;
+        }
+    }
+    return null;
+}
+
+/**
  * Text of a drill's home, each with who wrote it: the topic's Overview and its
  * Material notes (the node's own stamp), and its lesson rows (always a model's).
  */
@@ -602,7 +628,7 @@ function reportFeedRow(undo, target) {
 const cardDrillRef = (card) => `drill:${card.node_id}:cards:c${card.id}`;
 
 function voidCardEvidence(undo, card) {
-    const ratings = stmt(`SELECT id, rating FROM review_log WHERE card_id = ? AND source = 'app' ORDER BY id`).all(card.id);
+    const ratings = stmt(`SELECT id, uuid, rating FROM review_log WHERE card_id = ? AND source = 'app' ORDER BY id`).all(card.id);
     undo.reviewsThrough = ratings.at(-1)?.id ?? 0;
     // An earlier report on this card, settled by an edit, already took the
     // ratings up to its `reviewsThrough` out of these rows (the evidence keeps
@@ -612,9 +638,11 @@ function voidCardEvidence(undo, card) {
     const rows = stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard' ORDER BY id`).all(card.node_id);
     for (const r of rows) {
         const meta = safeParse(r.metadata, null);
+        // An observation names its reviews by uuid (cardEvidence.js); one from before uuids by its row span.
+        const named = Array.isArray(meta?.reviews) ? new Set(meta.reviews) : null;
         const from = Number(meta?.from), through = Number(meta?.through);
-        if (!Number.isInteger(from) || !Number.isInteger(through)) continue;
-        const inside = ratings.filter(x => x.id > taken && x.id >= from && x.id <= through);
+        if (!named && (!Number.isInteger(from) || !Number.isInteger(through))) continue;
+        const inside = ratings.filter(x => x.id > taken && (named ? named.has(x.uuid) : x.id >= from && x.id <= through));
         if (inside.length) shrinkEvidence(undo, r, { ds: inside.filter(x => cardAnswerIsCorrect(x.rating)).length, dt: inside.length });
     }
     const drills = stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'drill' ORDER BY id`).all(card.node_id)

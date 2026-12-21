@@ -57,10 +57,11 @@ if (watch) {
 }
 const s = ((Date.now() - t0) / 1000).toFixed(0);
 console.log(`sync simulator: seeds ${first}..${first + r.seeds - 1} (${r.seeds} seeds x ${steps} steps, ${r.copies} copies), `
-    + `${r.moves} moves, ${r.rounds} rounds (${r.faults} cut short), ${r.restores} masters restored, `
+    + `${r.moves} moves, ${r.rounds} rounds (${r.faults} cut short), ${r.restores} masters restored, ${r.files} files moved, `
     + `${r.merged} merged, ${r.refused} refused, ${r.rows} rows at the end, ${s} s`);
 console.log(`  moves: ${Object.entries(r.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}`);
 console.log(`  kept versions by reason: ${Object.entries(r.reasons).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+console.log(`  topic estimates compared with the master's after a round: ${r.estimateChecks}`);
 if (!r.seeds) {
     console.log('no seed ran');
     process.exit(1);

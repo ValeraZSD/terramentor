@@ -534,3 +534,24 @@ function sameFile(st, other) {
 }
 
 export const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+
+/**
+ * The result the launcher leaves when the updater could not even be started
+ * (copying it out of the app failed), so nothing was moved and the old version
+ * keeps running. It names the version and the system's code: the page says
+ * which update did not go in, and a full disk (ENOSPC) in plain words with what
+ * to do, never as its code.
+ */
+export function startFailure(request, error, at = new Date()) {
+    const code = error?.code || null;
+    return {
+        ok: false,
+        step: 'updater',
+        to: request?.version || null,
+        code,
+        at: at.toISOString(),
+        reason: code === 'ENOSPC'
+            ? 'The updater could not be started because the disk is full. Nothing was changed.'
+            : `The updater could not be started (${code || error?.message || error}). Nothing was changed.`,
+    };
+}

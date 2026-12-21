@@ -64,8 +64,8 @@ const { keyed, apiError, errorBody, statusError, KeyedError } = await import(B +
 // ── 1. the helpers ───────────────────────────────────────────────────────────
 console.log('\n--- the helpers ---');
 {
-    const a = keyed('Project not found');
-    ok('keyed() with no values: the English is the key', a.error === 'Project not found' && a.messageKey === 'Project not found' && !('params' in a), show(a));
+    const a = keyed('Course not found');
+    ok('keyed() with no values: the English is the key', a.error === 'Course not found' && a.messageKey === 'Course not found' && !('params' in a), show(a));
 
     const b = keyed('Password must be at least {{count}} characters', { count: 8 });
     ok('keyed() with values: error filled, key kept, values sent',
@@ -109,7 +109,7 @@ console.log('\n--- the helpers ---');
 console.log('\n--- on the real app ---');
 const MET = [
     // [what the learner did, method, path, body, status, the sentence they should read]
-    ['opened a deck that is gone', 'GET', '/api/projects/987654/deck', null, 404, 'Project not found', {}],
+    ['opened a deck that is gone', 'GET', '/api/projects/987654/deck', null, 404, 'Course not found', {}],
     ['chose a password that is too short', 'POST', '/api/auth/setup', { password: 'ab' }, 400, 'Password must be at least {{count}} characters', null],
     ['changed a password when none is set', 'POST', '/api/auth/change', {}, 409, 'No password is set', {}],
     ['let the assistant add an empty card', 'POST', '/api/assistant/cards', {}, 400, 'A card needs a front and a back.', {}],
@@ -219,7 +219,7 @@ const OLLAMA_DOWN = 'Ollama is not running at {{url}}. Please start Ollama first
             ['added a search address over plain http', 'POST', '/api/search-providers',
                 { id: 'mine', kind: 'search_provider', label: 'Mine', urlTemplate: 'http://example.com/?q={query}' }, 'urlTemplate must use https'],
             ['pasted a search provider with a made-up kind', 'POST', '/api/search-providers', { id: 'mine', kind: 'plugin', label: 'Mine' }, 'kind must be one of: {{kinds}}'],
-            ['named a project with spaces only', 'POST', '/api/projects', { name: '   ' }, 'A project needs a name'],
+            ['named a project with spaces only', 'POST', '/api/projects', { name: '   ' }, 'A course needs a name'],
             // A program's mistakes are answered in English and carry no key:
             // no screen sends them, so no learner reads them.
             ['(a program) sent a description that is not text', 'POST', '/api/projects', { name: 'x', description: 5 }, null],
@@ -347,7 +347,7 @@ console.log('\n--- serverText() in the app ---');
         const { serverText, storedError, failureMessage, i18n } = await import(pathToFileURL(outfile).href);
         await i18n.changeLanguage('en');
 
-        ok('English shows the server\'s own sentence', serverText(keyed('Project not found')) === 'Project not found');
+        ok('English shows the server\'s own sentence', serverText(keyed('Course not found')) === 'Course not found');
         ok('English picks the singular form of a plural key',
             serverText(keyed('Password must be at least {{count}} characters', { count: 1 })) === 'Password must be at least 1 character',
             serverText(keyed('Password must be at least {{count}} characters', { count: 1 })));

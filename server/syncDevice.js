@@ -22,6 +22,11 @@
 //      and is judged. A row that cannot be written yet (its topic deleted
 //      here and not yet sent) stays in the inbox for the next round.
 //
+// A topic's estimate is the master's fold (server/syncMastery.js): this copy
+// sends only its head start, asks for the master's row when its estimate moved
+// otherwise, and shows its own only while answers or claims of its own wait to
+// go up.
+//
 // The desktop never decides a conflict; the master does, and this copy takes
 // the result. Rows it writes are written inside `quietly()`, so they leave no
 // line. `sync_rows` keeps the number each row had when this copy last took it
@@ -36,8 +41,10 @@
 import { GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, quietly, syncIsOn } from './syncChanges.js';
+import { forgetFileMarks } from './syncFiles.js';
 import {
-    DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, wireContext, writeRow,
+    DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, readableTime, timeMs,
+    wireContext, writeRow,
 } from './syncWire.js';
 import {
     CLOCK_WARN_MS, HELD_REASONS, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
@@ -52,10 +59,40 @@ const INBOX_SQL = `
     body TEXT,
     PRIMARY KEY (tbl, row_key)
   ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS sync_counts (
+    row_key TEXT PRIMARY KEY,
+    review_count INTEGER NOT NULL,
+    lapses INTEGER NOT NULL
+  ) WITHOUT ROWID;
 `;
+
+// A card's review_count and lapses as this copy last took them from the
+// master. A schedule line sends how far each moved since (`add`), and the
+// master adds that to its own (syncMaster.js, card schedules): two copies
+// that rated one card apart both count.
+const COUNTERS = ['review_count', 'lapses'];
+// The lines of a topic's estimate whose columns go up: its head start, a line
+// per kind (server/syncMastery.js). Any other change goes up empty, to ask for
+// the master's word; a gravestone goes with the topic's.
+const ESTIMATE_SENT = [NEW_LINE, 'transfer', 'placement'];
+const countsOf = (db, k) => cached(db, 'SELECT review_count, lapses FROM sync_counts WHERE row_key = ?').get(k) ?? null;
+function setCounts(db, k, v) {
+    if (!COUNTERS.every(c => Number.isSafeInteger(v?.[c]))) return;
+    cached(db, `INSERT INTO sync_counts (row_key, review_count, lapses) VALUES (?, ?, ?)
+        ON CONFLICT (row_key) DO UPDATE SET review_count = excluded.review_count, lapses = excluded.lapses`).run(k, v.review_count, v.lapses);
+}
+const dropCounts = (db, k) => cached(db, 'DELETE FROM sync_counts WHERE row_key = ?').run(k);
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
 const tableOrder = (t) => WIRE_TABLES.indexOf(t);
+/**
+ * Answers and claims: the master folds each new one into its topic as it
+ * arrives (syncMastery.js), and the fold depends on order. A push sends them
+ * as they were answered, a claim between the answers it came between (it names
+ * only topics and answers, so it may go at the answers' place in wire order).
+ */
+const ANSWERED = new Set(['mastery_evidence', 'mastery_claims']);
+const pushRank = (t) => tableOrder(ANSWERED.has(t) ? 'mastery_evidence' : t);
 const keyOf = (t, k) => `${t}\u0000${k}`;
 const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c)).map(c => [c, v[c]]));
 const omit = (v, cols) => Object.fromEntries(Object.entries(v).filter(([c]) => !cols.includes(c)));
@@ -86,6 +123,7 @@ const setKnown = (db, head) => { if (head && Number.isSafeInteger(head.seq)) set
  */
 export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
     if (!syncIsOn(db)) throw new Error('sync is off for this library');
+    ensureRoundTables(db);
     const ctx = wireContext(db);
     db.transaction(() => {
         const put = cached(db,`INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at) VALUES (?, ?, '${NEW_LINE}', NULL, ?)
@@ -101,6 +139,8 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
             WHERE grp = '${NEW_LINE}' AND tbl IN (${WIRE_LIST})`).run();
         cached(db,`DELETE FROM sync_changes WHERE grp NOT IN ('${NEW_LINE}', '${GONE_LINE}') AND tbl IN (${WIRE_LIST})`).run();
         cached(db,`UPDATE sync_changes SET base = NULL WHERE tbl IN (${WIRE_LIST})`).run();
+        // Every card goes whole: its counts as they stand, no step.
+        cached(db, 'DELETE FROM sync_counts').run();
     })();
 }
 
@@ -116,6 +156,7 @@ function startOver(db, now) {
         cached(db,'DELETE FROM sync_inbox').run();
         setMeta(db, 'pulled', '0');
         cached(db,"DELETE FROM sync_meta WHERE name = 'known'").run();
+        forgetFileMarks(db);
         queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
     })();
 }
@@ -136,6 +177,7 @@ function collectLines(ctx) {
     const db = ctx.db;
     const lines = cached(db,`SELECT tbl, row_key, grp, base, changed_at FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).all();
     const early = [], late = [], gone = [];
+    const answeredAt = new Map();
     let depth = null;
     const depthOf = (k) => {
         depth ??= new Map(cached(db,`WITH RECURSIVE d(id, n) AS (
@@ -147,11 +189,25 @@ function collectLines(ctx) {
     for (const l of lines) {
         const local = { tbl: l.tbl, row_key: l.row_key, grp: l.grp, changed_at: l.changed_at };
         const head = { t: l.tbl, k: l.row_key, g: l.grp, base: l.base, at: l.changed_at };
+        // A topic's estimate is the master's fold: only its head start goes up.
+        // Moved here by itself, it asks for the master's row with an empty line.
+        if (l.tbl === 'node_mastery' && !ESTIMATE_SENT.includes(l.grp)) {
+            if (l.grp === GONE_LINE) cached(db, 'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ?').run(l.tbl, l.row_key, l.grp);
+            else early.push({ wire: { ...head, v: {} }, local });
+            continue;
+        }
         if (l.grp === GONE_LINE) { gone.push({ wire: head, local }); continue; }
         const w = encodeByKey(ctx, l.tbl, l.row_key);
         if (!w) {
             cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ?').run(l.tbl, l.row_key, l.grp);
             continue;
+        }
+        if (ANSWERED.has(l.tbl)) {
+            answeredAt.set(keyOf(l.tbl, l.row_key), {
+                ms: readableTime(w.v?.created_at) ? timeMs(w.v.created_at) : 0,
+                // Answers keep whole seconds: two in one second go in the order this copy wrote them.
+                id: cached(db, `SELECT id FROM ${l.tbl} WHERE uuid = ?`).pluck().get(l.row_key) ?? 0,
+            });
         }
         const lateCols = LATE_COLUMNS[l.tbl] || [];
         if (l.grp === NEW_LINE) {
@@ -164,11 +220,18 @@ function collectLines(ctx) {
         } else {
             const cols = groupColumns(l.tbl, l.grp);
             const entry = { wire: { ...head, v: pick(w.v, cols) }, local };
+            const was = l.tbl === 'flashcards' && l.grp === 'schedule' ? countsOf(db, l.row_key) : null;
+            if (was) entry.wire.add = Object.fromEntries(COUNTERS.map(c => [c, (Number(w.v[c]) || 0) - was[c]]));
             (cols.some(c => lateCols.includes(c)) ? late : early).push(entry);
         }
     }
-    const order = (a, b) => tableOrder(a.wire.t) - tableOrder(b.wire.t)
+    const whenOf = (e) => answeredAt.get(keyOf(e.wire.t, e.wire.k))?.ms ?? 0;
+    const writtenOf = (e) => answeredAt.get(keyOf(e.wire.t, e.wire.k))?.id ?? 0;
+    const order = (a, b) => pushRank(a.wire.t) - pushRank(b.wire.t)
         || (a.wire.t === 'nodes' ? depthOf(a.wire.k) - depthOf(b.wire.k) : 0)
+        || (ANSWERED.has(a.wire.t) ? whenOf(a) - whenOf(b) : 0)
+        || tableOrder(a.wire.t) - tableOrder(b.wire.t)
+        || (ANSWERED.has(a.wire.t) ? writtenOf(a) - writtenOf(b) : 0)
         || a.wire.k.localeCompare(b.wire.k) || a.wire.g.localeCompare(b.wire.g);
     early.sort(order);
     late.sort(order);
@@ -224,9 +287,15 @@ function takeAnswers(ctx, batch, res, tally, now) {
         batch.forEach(({ wire, local, holds, sent }, i) => {
             const a = res.answers[i] || {};
             const same = local ? stillSent(ctx, local, wire, sent) : true;
+            // The master counted the line's reviews (a schedule merged there counts too):
+            // its counters are the base the next line moves from.
+            const counted = a.s === 'accepted' || (a.s === 'merged' && wire.g === 'schedule');
+            if (counted && wire.t === 'flashcards' && same && wire.v && COUNTERS.every(c => Object.hasOwn(wire.v, c))) setCounts(db, wire.k, wire.v);
             if (a.s === 'accepted') {
                 tally.accepted++;
                 if (local && same && !holds) clearLine(db, local);
+                // A topic's estimate: the columns this copy does not send are the master's word.
+                if (a.row && wire.t === 'node_mastery') toInbox(db, wire.t, wire.k, a.seq, a.row);
                 return;
             }
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
@@ -235,7 +304,10 @@ function takeAnswers(ctx, batch, res, tally, now) {
             const lost = a.s === 'refused' || a.lost;
             // A new row's early part that stood (merged, not lost) still holds its line for the late part.
             if (local && !(holds && !lost)) clearLine(db, local);
-            if (lost && wire.v) {
+            // A schedule that gave way to a later rating is no lost version: its rating is in the history.
+            const ratedApart = a.s === 'merged' && wire.t === 'flashcards' && wire.g === 'schedule'
+                && wire.v?.last_reviewed !== a.row?.last_reviewed;
+            if (lost && wire.v && !ratedApart) {
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
                     detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: wire.v,
@@ -261,12 +333,24 @@ function storePage(db, page) {
 function waitingLines(db) {
     const m = new Map();
     for (const l of cached(db,`SELECT tbl, row_key, grp FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).all()) {
+        // A change to a topic's estimate whose columns never go up waits for nothing.
+        if (l.tbl === 'node_mastery' && !ESTIMATE_SENT.includes(l.grp)) continue;
         const key = keyOf(l.tbl, l.row_key);
         if (!m.has(key)) m.set(key, new Set());
         m.get(key).add(l.grp);
     }
     return m;
 }
+
+/**
+ * Topics (by uuid) with an answer or a claim here the master has not folded:
+ * each shows its own estimate until it has none waiting.
+ */
+const unfoldedTopics = (db) => new Set(cached(db, `
+    SELECT n.uuid FROM sync_changes s JOIN mastery_evidence e ON e.uuid = s.row_key JOIN nodes n /* with deleted */ ON n.id = e.node_id
+    WHERE s.tbl = 'mastery_evidence'
+    UNION SELECT n.uuid FROM sync_changes s JOIN mastery_claims c ON c.uuid = s.row_key JOIN nodes n /* with deleted */ ON n.id = c.node_id
+    WHERE s.tbl = 'mastery_claims'`).pluck().all());
 
 const revOf = (db, t, k) => cached(db,'SELECT rev FROM sync_rows WHERE tbl = ? AND row_key = ?').pluck().get(t, k) ?? null;
 const setRev = (db, t, k, rev) => cached(db,
@@ -297,10 +381,13 @@ function applyInbox(ctx, now, fault) {
         const ups = entries.filter(e => e.v).sort((a, b) => tableOrder(a.tbl) - tableOrder(b.tbl) || a.seq - b.seq);
         const gones = entries.filter(e => !e.v).sort((a, b) => tableOrder(b.tbl) - tableOrder(a.tbl) || a.seq - b.seq);
         let waiting = waitingLines(db);
+        const unfolded = unfoldedTopics(db);
 
         const upsert = (e) => {
             const rev = revOf(db, e.tbl, e.row_key);
             if (rev != null && rev > e.seq) return true;
+            // The master's estimate waits in the inbox while this copy has answers there it has not seen.
+            if (e.tbl === 'node_mastery' && unfolded.has(e.row_key)) { e.putOff = true; return true; }
             const groups = waiting.get(keyOf(e.tbl, e.row_key));
             if (groups?.has(NEW_LINE) || groups?.has(GONE_LINE)) return true;
             const v = groups?.size
@@ -323,6 +410,7 @@ function applyInbox(ctx, now, fault) {
                 throw err;
             }
             if (partial) { e.lateDone = true; return 'partial'; }
+            if (e.tbl === 'flashcards' && COUNTERS.every(c => Object.hasOwn(v, c))) setCounts(db, e.row_key, v);
             setRev(db, e.tbl, e.row_key, e.seq);
             applied++;
             return true;
@@ -341,6 +429,7 @@ function applyInbox(ctx, now, fault) {
             }
             removeHere(db, e.tbl, e.row_key);
             cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
+            if (e.tbl === 'flashcards') dropCounts(db, e.row_key);
             for (const g of guarded) {
                 if (present(db, g.t, g.k)) continue;
                 keepVersion(db, { table: g.t, key: g.k, group: [...g.groups].join(','), device: own, reason: 'gone',

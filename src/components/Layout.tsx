@@ -30,7 +30,7 @@ import CreationRunHost from './creation/CreationRunHost';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { usePhysicalKeyboard } from '../utils/platform';
 import { appMayTakeShortcut, shortcutLetter } from '../utils/escapeKey';
-import { offerAppBack } from '../utils/appBack';
+import { hasPageBehind, offerAppBack } from '../utils/appBack';
 import { scrolledFromStart } from '../utils/direction';
 import { scrollRailTo } from '../utils/scrollWithin';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -42,6 +42,11 @@ import OwnLine from './ui/OwnLine';
 import { ConnectionLine } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
 import SelectionExplain from './SelectionExplain';
+import PhoneNavBar from './PhoneNavBar';
+import { usePhoneNav } from '../hooks/usePhoneNav';
+import { useLocation } from 'react-router-dom';
+import { parseSettingsHash } from '../utils/settingTarget';
+import { sectionOf } from './settings/sections';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
 
@@ -213,13 +218,15 @@ export default function Layout({ children }: { children: ReactNode }) {
     // Keep the current destination visible in the scrolling tab rail. Without
     // this, arriving at Atlas on a narrow phone leaves the rail parked at
     // "Today" with the tab you are actually on off the right edge — the same
-    // "unreachable tab" problem in a different costume.
+    // "unreachable tab" problem in a different costume. The rail mounts and
+    // unmounts as the window crosses the phone edge, hence `phoneNav` below.
+    const phoneNav = usePhoneNav();
     const tabRailRef = useRef<HTMLElement | null>(null);
     useEffect(() => {
         // The rail alone: native scrollIntoView would also scroll the page.
         const rail = tabRailRef.current;
         scrollRailTo(rail?.querySelector<HTMLElement>(`[data-tab="${view}"]`), rail);
-    }, [view]);
+    }, [view, phoneNav]);
 
     // …and SAY that it scrolls. The rail hides its scrollbar (`.rail-scroll`),
     // which on a 375px phone left a tab sliced down the middle hard against
@@ -240,7 +247,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         const ro = new ResizeObserver(measure);
         ro.observe(el);
         return () => { el.removeEventListener('scroll', measure); ro.disconnect(); };
-    }, [view]);
+    }, [view, phoneNav]);
 
     // Words beside the three right-hand icons, when the header has the room.
     // Measured on the header itself, never `xl:`: the assistant docks beside
@@ -276,18 +283,23 @@ export default function Layout({ children }: { children: ReactNode }) {
         if (offerAppBack()) return;
         // Other non-global surfaces (Settings): mirror the browser back button
         // when there's an in-app entry to return to, else fall home to Today.
-        const idx = (window.history.state?.idx ?? 0) as number;
-        if (idx > 0) navigate(-1);
+        if (hasPageBehind()) navigate(-1);
         else setView('today');
     };
 
     // The global surfaces share a tab strip instead of a back arrow.
     const isGlobalView = view === 'today' || view === 'projects' || view === 'atlas';
-    // No Schedule or Calendar tab: a project's dates are set and read on its
-    // Projects card, and its plan is the verdict in the course's own header.
+    // On a phone the places are a bar at the bottom (PhoneNavBar), and the top
+    // bar is the page's name, the search and the assistant. Settings is one of
+    // the places there, so it has no arrow until one of its sections is open.
+    const location = useLocation();
+    const settingsSection = view === 'settings' && sectionOf(parseSettingsHash(location.hash).tab) != null;
+    const tabRail = isGlobalView && !phoneNav;
+    // No Schedule or Calendar tab: a course's dates are set in its plan panel
+    // (its card's menu), and its plan is the verdict in the course's own header.
     const globalTabs = [
         { key: 'today' as const, label: t("Today") },
-        { key: 'projects' as const, label: t("Projects") },
+        { key: 'projects' as const, label: t("Courses") },
         { key: 'atlas' as const, label: t("Atlas") },
     ];
 
@@ -343,7 +355,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     const activeTab = globalTabs.findIndex(tab => tab.key === view);
     const searchIcon = !!fit?.searchIcon;
     useLayoutEffect(() => {
-        if (!isGlobalView) return;
+        if (!tabRail) return;
         const measure = () => {
             const header = headerRef.current, row = measureRef.current, right = rightRef.current, searchEl = searchWrapRef.current;
             if (!header || !row || !right || !searchEl || !header.clientWidth) return;
@@ -390,7 +402,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         return () => { ro.disconnect(); mo.disconnect(); };
         // `barLabels` puts words beside the icons, which changes their width
         // without resizing anything observed.
-    }, [isGlobalView, fitKey, activeTab, searchIcon, barLabels]);
+    }, [tabRail, fitKey, activeTab, searchIcon, barLabels]);
     // Off the global views the left side is the back arrow and, in a project,
     // its title. The search is centred when both sides fit in half the row,
     // measured at the bar's own width: Settings (no title) and a short project
@@ -399,7 +411,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     const [sideCentred, setSideCentred] = useState(false);
     const projectName = currentProject?.name;
     useLayoutEffect(() => {
-        if (isGlobalView) return;
+        if (isGlobalView || phoneNav) return;
         const measure = () => {
             const header = headerRef.current, left = leftRef.current, right = rightRef.current, searchEl = searchWrapRef.current;
             if (!header || !left || !right || !searchEl || !header.clientWidth) return;
@@ -436,7 +448,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         const mo = new MutationObserver(() => { observe(); measure(); });
         if (rightRef.current) mo.observe(rightRef.current, { childList: true });
         return () => { ro.disconnect(); mo.disconnect(); };
-    }, [isGlobalView, view, projectName, fitKey, barLabels]);
+    }, [isGlobalView, phoneNav, view, projectName, fitKey, barLabels]);
     const shownTabs = fit ? fit.shown.map(i => globalTabs[i]) : globalTabs;
     // No room for the tab you are on beside "More": the menu button takes its
     // name and the menu lists every tab, that one ticked.
@@ -487,6 +499,50 @@ export default function Layout({ children }: { children: ReactNode }) {
                 under its status bar the bar's colour runs up behind the clock and
                 its row starts below it, the same 56px as the assistant's header. */}
             <header ref={headerRef} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
+                {phoneNav ? (
+                    // The phone's top bar: where you are, then the two things
+                    // asked from anywhere. Every control in it is a fixed-size
+                    // icon that is there from the first frame, so the name
+                    // never shortens while something loads; the places are
+                    // at the bottom, and an update is in Settings.
+                    <>
+                        <div className="flex items-center gap-1 flex-1 min-w-0">
+                            {!isGlobalView && (view !== 'settings' || settingsSection) && (
+                                <IconButton onClick={handleBack} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
+                            )}
+                            {view === 'workspace' ? (
+                                <h1 className="text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">
+                                    {currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
+                                </h1>
+                            ) : isGlobalView && place ? (
+                                // The page's h1 says it to a screen reader.
+                                <p aria-hidden="true" className="ps-2 text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">{place}</p>
+                            ) : null}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                            {view === 'workspace' && isGenerating && currentProjectId != null && (
+                                <Chip
+                                    tone="accent"
+                                    onClick={() => openGenerationModal(currentProjectId)}
+                                    aria-label={t("AI generation in progress")}
+                                    icon={<Loader2 className="w-3.5 h-3.5 shrink-0 motion-on:animate-spin" aria-hidden="true" />}
+                                />
+                            )}
+                            {/* No update button here (a mark on Settings), but
+                                its progress, spoken note and after-update note. */}
+                            <UpdateControl noButton />
+                            <SearchBar iconOnly bare />
+                            <BarAction
+                                labelled={false}
+                                onClick={() => openAssistant()}
+                                icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
+                                text={t("Assistant")}
+                                label={hasKeyboard ? t("Open the assistant (a)") : t("Open the assistant")}
+                                title={hasKeyboard ? t("Ask the assistant (a)") : t("Ask the assistant")}
+                            />
+                        </div>
+                    </>
+                ) : (<>
                 <div ref={leftRef} className="flex items-center gap-1 sm:gap-3 grow basis-0 min-w-0">
                     {!isGlobalView && (
                         <IconButton onClick={handleBack} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
@@ -627,6 +683,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                         <MenuItem key={tab.key} current={tab.key === view} onSelect={() => { setMoreOpen(false); setView(tab.key); }}>{tab.label}</MenuItem>
                     ))}
                 </MenuPopover>
+                </>)}
             </header>
 
             {/* In normal flow, between the header and the content, so it can
@@ -645,7 +702,11 @@ export default function Layout({ children }: { children: ReactNode }) {
             {!examFocus && <AppPlacementNotice />}
             {!examFocus && <HomeScreenTip />}
 
-            <main ref={mainRef} id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden safe-px-0 safe-pb-0 outline-none"
+            {/* On a phone the bar under the page keeps clear of the home
+                indicator, so the page above it has no bottom edge to pad.
+                Its own padding only: the variable stays, for the full-screen
+                surfaces inside the page that do reach the bottom edge. */}
+            <main ref={mainRef} id="main-content" tabIndex={-1} className={`flex-1 min-h-0 overflow-hidden safe-px-0 ${phoneNav && !examFocus ? '' : 'safe-pb-0'} outline-none`}
                 style={lineAtTop ? { '--safe-top': '0px' } as CSSProperties : undefined}>
                 {/* Today and Projects have a tab strip where a title
                     would be; Atlas and Settings draw their own h1. */}
@@ -653,6 +714,8 @@ export default function Layout({ children }: { children: ReactNode }) {
                 {/* Inside a course, its text is in its own language. */}
                 <ContentLang projectId={view === 'workspace' ? currentProjectId : null}>{children}</ContentLang>
             </main>
+
+            {phoneNav && !examFocus && <PhoneNavBar />}
 
             <ToastContainer />
             <ConfirmDialog />

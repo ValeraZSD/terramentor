@@ -2564,6 +2564,8 @@ export interface DashboardData {
         completedNodes: number;
         progressPercent: number;
         daysUntilDeadline: number | null;
+        /** A model wrote its topics (server/itemReports.js `courseWriter`): said once, on the course page. */
+        writtenBy?: { model: string | null } | null;
     };
 }
 
@@ -2660,12 +2662,12 @@ export interface SearchSuggestion {
     status: string;
 }
 /**
- * One project's row of `GET /api/schedule/overview`, read by the dates strip on
- * its Projects card (`schedule/ProjectDates.tsx`).
+ * One project's row of `GET /api/schedule/overview`, read by the Projects page's
+ * line about courses behind schedule (`projects/behind.ts`).
  *
  * Carries BOTH the declared project window (`start_date`/`deadline`) and the
  * true extent of its scheduled leaves, because the two can disagree and the
- * strip's job is to say so ("Some topics are planned outside these dates")
+ * page's job is to say so ("Some topics are planned outside the course's dates")
  * rather than hide it behind one tidy range.
  */
 export interface ScheduleOverviewRow {
@@ -2894,6 +2896,8 @@ export interface UpdateResult {
     /** Where a failed attempt stopped: wait | verify | swap | start | rollback | updater. */
     step?: string;
     reason?: string;
+    /** The system's error code when a file could not be written (ENOSPC: the disk is full). */
+    code?: string | null;
     /** A version that did not start here. */
     failed?: string;
     /** What a version that would not start reported about itself. */

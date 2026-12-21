@@ -127,6 +127,10 @@ const isPatternColour = (v) => {
         && isHex6(o.solid) && Array.isArray(o.corners) && o.corners.length === 4 && o.corners.every(isHex6);
 };
 
+/** server/pagePhotoLooks.js PHOTO_LOOKS, written out here (gated equal in
+ *  tools/page-photo-gates.mjs). */
+const PHOTO_LOOK_IDS = ['original', 'soft', 'tinted', 'lines', 'waves', 'dots'];
+
 /** Your photo (src/utils/pagePattern.ts PagePhoto): { id, look }, the id the
  *  upload returned (server/pagePhoto.js, or '' for none) and how it is drawn.
  *  @param {unknown} v */
@@ -135,7 +139,7 @@ const isPagePhoto = (v) => {
     const o = /** @type {Record<string, unknown>} */ (v);
     return Object.keys(o).every((key) => key === 'id' || key === 'look')
         && typeof o.id === 'string' && (o.id === '' || /^[a-f0-9]{64}$/.test(o.id))
-        && (o.look === 'original' || o.look === 'soft' || o.look === 'tinted' || o.look === 'lines');
+        && PHOTO_LOOK_IDS.includes(/** @type {string} */ (o.look));
 };
 
 /** What may follow a design mark's five: nothing, its hex colour, its flips
@@ -266,6 +270,8 @@ export const SETTINGS = {
     detailPanelWidth: client('ui', int(300, 600)),
     atlas_color_mode: client('ui', oneOf('course', 'mastery')),
     atlas_surface: client('ui', oneOf('map', 'globe')),
+    // The phone's bottom bar: each place's name under its icon (the default), or the icons alone.
+    phone_nav_icons_only: client('ui', bool),
     atlas_viewer: client('ui', json(4096, isPlainObject)),
     welcome_done: client('ui', bool),
     ai_setup_dismissed: client('ui', bool),
@@ -435,7 +441,7 @@ export const SETTING_SCOPES = Object.freeze({
     device: [
         'theme', 'theme_tint', 'theme_surfaces', 'accent_color', 'app_icon_style', 'app_icon_bg', 'app_icon_radius',
         'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour', 'page_pattern_custom', 'page_pattern_photo',
-        'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer',
+        'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'phone_nav_icons_only',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',
         'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher',

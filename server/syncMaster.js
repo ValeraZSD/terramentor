@@ -26,17 +26,24 @@
 //   - a row that arrives under a deleted parent is stored deleted with it (the
 //     mark and time softDelete.js would give it), a row deleted here takes its
 //     live children along, and a row restored here brings back what it took;
-//   - a move that would put a topic under itself is refused (readRow).
+//   - a move that would put a topic under itself is refused (readRow);
+//   - a card's schedule goes by its later rating, its counters add up (see
+//     "card schedules" below);
+//   - a topic's estimate is the master's own fold of the evidence, claims and
+//     head starts it receives (server/syncMastery.js): a copy sends only the
+//     head start, and every evidence row or claim new here is folded once.
 //
-// Not here: card schedules and counters and mastery (P3b), files (P4), which
-// computer may connect and how often (the site, H1).
+// Not here: files (syncFiles.js), which computer may connect and how often
+// (the site, H1).
 //
 // No database import: the gates and a server both hand in their connection.
 
 import { randomUUID } from 'node:crypto';
+import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
 import { deviceId, enableSync } from './syncChanges.js';
+import { SEED_COLUMNS, claimWritten, evidenceWritten, takeSeeds } from './syncMastery.js';
 import {
     DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
     readRow, readableTime, timeMs, wireContext, writeRow,
@@ -45,6 +52,20 @@ import {
     MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
 } from './syncProtocol.js';
 
+// The last schedule line of each copy's each card taken here, by the time the
+// copy sent (the log holds the time the master judged by, which a copy's fast
+// clock moves), and the copy's counters with it (`counts`: its base and what it
+// sent): the same line sent again finds its counters already in, and a later
+// line from the same base counts only what moved since.
+const COUNTED_SQL = `
+  CREATE TABLE IF NOT EXISTS sync_counted (
+    device TEXT NOT NULL,
+    row_key TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    counts TEXT,
+    PRIMARY KEY (device, row_key)
+  ) WITHOUT ROWID;
+`;
 const MASTER_SQL = `
   CREATE TABLE IF NOT EXISTS sync_log (
     seq INTEGER PRIMARY KEY,
@@ -65,7 +86,7 @@ const MASTER_SQL = `
     PRIMARY KEY (tbl, row_key)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS sync_heads_seq_idx ON sync_heads(seq);
-`;
+` + COUNTED_SQL;
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
 const tableOrder = (t) => WIRE_TABLES.indexOf(t);
@@ -169,8 +190,8 @@ function rowKeys(ctx, t) {
 
 // ---- requests ----------------------------------------------------------------------
 
-/** What every request must carry; null when it may go on. */
-function checkRequest(db, req) {
+/** What every request must carry; null when it may go on. Files ask it too (syncFiles.js). */
+export function checkRequest(db, req) {
     if (!isMaster(db)) return { refused: 'not_master', detail: 'this library is not a sync master' };
     if (!req || typeof req !== 'object') return { refused: 'bad_value', detail: 'a request is an object' };
     const p = checkProtocol(req.protocol);
@@ -264,6 +285,8 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
     if (req.lines.length > 1 && req.lines.reduce((n, l) => n + (JSON.stringify(l) ?? '').length, 0) > MAX_PUSH_BYTES) {
         return { refused: 'bad_value', detail: `a push of several lines carries at most ${MAX_PUSH_BYTES} bytes` };
     }
+    // A master made before the table: made here.
+    db.exec(COUNTED_SQL);
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
         numberOwnChanges(ctx, now);
@@ -437,6 +460,166 @@ const rowExists = (ctx, t, k) => !!(t === 'settings'
 
 const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c)).map(c => [c, v[c]]));
 
+// ---- card schedules (plan 5.5) -----------------------------------------------------------
+//
+// A card's schedule is judged by its rating, not by when the line was sent:
+//   - only the scheduler's own bounds are checked (FSRS7_MODEL_BOUNDS, as
+//     scheduleBounds.js checks a tab's write first). Never the card's history
+//     here: an honest copy that rated offline would fail a check against the
+//     master's "before";
+//   - two copies that rated the same card apart: the schedule whose
+//     last_reviewed is later stands, and both review rows stay. An undo puts
+//     an older last_reviewed back, so an undo that arrives after another
+//     copy's rating removes its review row (its own gravestone line) and
+//     leaves that schedule alone;
+//   - review_count and lapses are added up: the line's `add` says how much
+//     each moved on the sending copy since it last took the card from here.
+//     A copy whose answer was lost, or that rated again while its push was
+//     out, sends its next line from the same base: only what moved since the
+//     line taken here counts. They are not recounted from the history, which
+//     does not explain every card's counts (an import, a reset);
+//   - an edit of the schedule that is no rating (the same last_reviewed) goes
+//     by its time, as any edit does.
+// A sent schedule that gave way is no lost version: its rating is in the history.
+
+const COUNTERS = ['review_count', 'lapses'];
+const addOk = (a) => isPlainObject(a) && Object.keys(a).length > 0
+    && Object.entries(a).every(([c, n]) => COUNTERS.includes(c) && Number.isSafeInteger(n) && Math.abs(n) <= 1e6);
+
+/** The first schedule column outside what the scheduler can hold, or null. */
+function outOfBounds(v) {
+    for (const c of ['stability', 'stability_fast', 'last_interval']) {
+        if (typeof v[c] === 'number' && v[c] > FSRS7_MODEL_BOUNDS.sMax) return c;
+    }
+    const d = v.fsrs_difficulty;
+    if (typeof d === 'number' && (d < FSRS7_MODEL_BOUNDS.dMin || d > FSRS7_MODEL_BOUNDS.dMax)) return 'fsrs_difficulty';
+    return null;
+}
+
+/** What a schedule line carries, in one string: its columns by name and its counter steps. */
+const lineSignature = (line) => JSON.stringify([Object.keys(line.v).sort().map(c => [c, line.v[c]]), line.add ?? null]);
+
+const ratedMs = (iso) => (typeof iso === 'string' && readableTime(iso) ? timeMs(iso) : -Infinity);
+
+function judgeSchedule(ctx, device, line, at, rival, head) {
+    const { t, k } = line;
+    const before = encodeByKey(ctx, t, k)?.v ?? {};
+    const counted = ctx.prep('SELECT sent_at, counts FROM sync_counted WHERE device = ? AND row_key = ?').get(device, k);
+    let was = null;
+    try { was = JSON.parse(counted?.counts ?? 'null'); } catch { /* none kept */ }
+    // The same line sent again (its answer was lost): its counters are in already.
+    // Its time and what it carries: a second edit within the same millisecond is new.
+    const sig = lineSignature(line);
+    const again = counted?.sent_at === line.at && (typeof was?.sig !== 'string' || was.sig === sig);
+    const mine = ratedMs(line.v.last_reviewed), theirs = ratedMs(before.last_reviewed);
+    const wins = !again && (!rival || mine > theirs || (mine === theirs && at > rival.at));
+    const v = wins ? { ...line.v } : {};
+    // The copy's counters before this line moved them, and after.
+    const from = {}, to = {};
+    for (const c of COUNTERS) {
+        if (line.add?.[c] === undefined) continue;
+        to[c] = Number(line.v[c]) || 0;
+        from[c] = to[c] - line.add[c];
+    }
+    if (line.add && !again) {
+        // From the base a line taken here had (the same revision and counts):
+        // that line's part is in already. A later revision with the same counts is new.
+        const sameBase = isPlainObject(was?.base) && (was.rev ?? null) === (line.base ?? null)
+            && Object.keys(from).every(c => was.base[c] === from[c] && Number.isSafeInteger(was.sent?.[c]));
+        for (const c of Object.keys(from)) {
+            const step = sameBase ? to[c] - was.sent[c] : line.add[c];
+            v[c] = Math.max(0, (Number(before[c]) || 0) + step);
+        }
+    }
+    if (Object.keys(v).length && !sameValues(before, v, Object.keys(v))) {
+        const r = readRow(ctx, { t, k, v });
+        if (!r.ok) return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
+        try {
+            ctx.db.transaction(() => writeRow(ctx, r))();
+        } catch (e) {
+            if (!isRowFault(e)) throw e;
+            return refusedAnswer(ctx, t, k, 'bad_value', null, `refused by the schema (${e.code})`);
+        }
+        harvest(ctx, device, at);
+    }
+    if (!again) {
+        ctx.prep(`INSERT INTO sync_counted (device, row_key, sent_at, counts) VALUES (?, ?, ?, ?)
+            ON CONFLICT (device, row_key) DO UPDATE SET sent_at = excluded.sent_at, counts = excluded.counts`)
+            .run(device, k, line.at, JSON.stringify({ ...(Object.keys(from).length ? { base: from, sent: to, rev: line.base ?? null } : {}), sig }));
+    }
+    const after = encodeByKey(ctx, t, k)?.v ?? null;
+    const seq = headOf(ctx, t, k)?.seq ?? head?.seq ?? null;
+    const sent = Object.keys(line.v);
+    if (after && sameValues(after, line.v, sent)) return { s: 'accepted', seq };
+    return { s: 'merged', lost: !wins && !again, seq, row: after };
+}
+
+// ---- a topic's estimate (plan 5.5) ---------------------------------------------------------
+//
+// A copy sends a topic's head start (a line per kind, `transfer` or
+// `placement`, or the seed columns of a row new there); the rest of the row is
+// the master's fold, refused from a copy and sent back down. An empty `row`
+// line asks for the master's word: the copy's estimate moved by itself (a
+// seed withdrawn, a rebuild) and takes the master's row back. The row is
+// named by its topic's uuid.
+
+function judgeEstimate(ctx, device, line, at, final) {
+    const { t, k, g } = line;
+    if (g === GONE_LINE) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a topic\'s estimate goes with its topic');
+    if (!isPlainObject(line.v)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a line carries its columns');
+    if (g === 'row' && Object.keys(line.v).length) {
+        return refusedAnswer(ctx, t, k, 'bad_value', null, 'a topic\'s estimate is the master\'s: a copy sends only its head start');
+    }
+    const allowed = g === NEW_LINE ? Object.keys(line.v) : g === 'row' ? [] : groupColumns(t, g);
+    const stray = Object.keys(line.v).find(c => !allowed.includes(c));
+    if (stray !== undefined) return refusedAnswer(ctx, t, k, 'unknown_column', stray.slice(0, 64), `not a column of group ${g}`);
+    if (Object.hasOwn(line.v, 'node_id') && line.v.node_id !== k) {
+        return refusedAnswer(ctx, t, k, 'bad_value', 'node_id', 'a topic\'s estimate is named by its topic');
+    }
+    const nodeId = ctx.prep('SELECT id FROM nodes /* with deleted */ WHERE uuid = ?').pluck().get(k);
+    if (nodeId == null) {
+        if (!final) return null;
+        return refusedAnswer(ctx, t, k, ctx.prep('SELECT gone FROM sync_heads WHERE tbl = ? AND row_key = ?').pluck().get('nodes', k) ? 'gone' : 'parent_missing',
+            'node_id', 'no such topic here');
+    }
+    // Checked and made local as any row is; on a new row, its topic names it.
+    const r = readRow(ctx, { t, k, v: { ...pick(line.v, SEED_COLUMNS), ...(rowExists(ctx, t, k) ? {} : { node_id: k }) } });
+    if (!r.ok) return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
+    const seeds = pick(r.row, SEED_COLUMNS);
+    try {
+        ctx.db.transaction(() => takeSeeds(ctx, nodeId, seeds, { fresh: g === NEW_LINE, at }))();
+    } catch (e) {
+        if (!isRowFault(e)) throw e;
+        return refusedAnswer(ctx, t, k, 'bad_value', null, `refused by the schema (${e.code})`);
+    }
+    harvest(ctx, device, at);
+    // The rest of the row is the master's word: the copy takes it either way.
+    const after = encodeByKey(ctx, t, k)?.v ?? null;
+    const seq = headOf(ctx, t, k)?.seq ?? null;
+    if (after && sameValues(after, line.v, Object.keys(line.v))) return { s: 'accepted', seq, row: after };
+    return { s: 'merged', lost: false, seq, row: after, ...(after ? {} : { gone: true }) };
+}
+
+/** An answer or claim row as it stands here, before a line changes it; null when it is not here or another table. */
+const learnerRowHere = (ctx, t, k) => (t === 'mastery_evidence' || t === 'mastery_claims'
+    ? ctx.prep(`SELECT * FROM ${t} WHERE uuid = ?`).get(k) ?? null : null);
+
+/**
+ * A claim marked on an answer removed here (one another copy took out, or a
+ * card observation whose reviews another counts: syncMastery.js) is marked on
+ * its topic's newest answer at or before the claim, as the mark trigger
+ * (`mastery_evidence_mark_ad`) moves a claim already here.
+ */
+function claimMarkHere(ctx, v) {
+    const m = v.evidence_mark;
+    if (!isUuid(m) || ctx.prep('SELECT 1 FROM mastery_evidence WHERE uuid = ?').get(m) || !headOf(ctx, 'mastery_evidence', m)?.gone) return v;
+    const node = isUuid(v.node_id) ? ctx.prep('SELECT id FROM nodes /* with deleted */ WHERE uuid = ?').pluck().get(v.node_id) : null;
+    if (node == null || !readableTime(v.created_at)) return v;
+    const prev = ctx.prep(`SELECT uuid FROM mastery_evidence WHERE node_id = ? AND julianday(created_at) <= julianday(?)
+        ORDER BY julianday(created_at) DESC, uuid DESC LIMIT 1`).pluck().get(node, v.created_at);
+    return { ...v, evidence_mark: prev ?? 0 };
+}
+
 /**
  * One line, judged and written. Returns its answer; null when it names a row
  * this push may still bring (`final` false), to be tried again.
@@ -454,13 +637,29 @@ function judge(ctx, device, line, now, final) {
     if (line.base != null && !(Number.isSafeInteger(line.base) && line.base >= 0)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a base is a number');
     if (!readableTime(line.at)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'when the edit was made');
     for (const extra of Object.keys(line)) {
-        if (!['t', 'k', 'g', 'base', 'at', 'v'].includes(extra)) return refusedAnswer(ctx, t, k, 'bad_value', null, `unexpected ${extra.slice(0, 64)}`);
+        if (!['t', 'k', 'g', 'base', 'at', 'v', 'add'].includes(extra)) return refusedAnswer(ctx, t, k, 'bad_value', null, `unexpected ${extra.slice(0, 64)}`);
+    }
+    const isSchedule = t === 'flashcards' && g === 'schedule';
+    if (line.add !== undefined && !(isSchedule && addOk(line.add))) {
+        return refusedAnswer(ctx, t, k, 'bad_value', null, 'add carries whole review_count and lapses steps, on a card\'s schedule');
+    }
+    if (t === 'flashcards' && isPlainObject(line.v)) {
+        const off = outOfBounds(line.v);
+        if (off) return refusedAnswer(ctx, t, k, 'bad_value', off, 'outside what the scheduler can hold');
     }
     // An edit dated past this clock happened now, as far as anyone can tell.
     const at = isoOf(Math.min(timeMs(line.at), now));
+    if (t === 'node_mastery') return judgeEstimate(ctx, device, line, at, final);
     const exists = rowExists(ctx, t, k);
     const head = headOf(ctx, t, k);
     const rival = rivalOf(ctx, t, k, g, line.base, device);
+    // A group's line carries that group's columns only (a schedule line too, judged apart below).
+    if (g !== NEW_LINE && g !== GONE_LINE && isPlainObject(line.v)) {
+        const allowed = groupColumns(t, g);
+        const stray = Object.keys(line.v).find(c => !allowed.includes(c));
+        if (stray !== undefined) return refusedAnswer(ctx, t, k, 'unknown_column', stray.slice(0, 64), `not a column of group ${g}`);
+    }
+    if (isSchedule && exists && isPlainObject(line.v)) return judgeSchedule(ctx, device, line, at, rival, head);
 
     if (g === GONE_LINE) {
         if (line.v !== undefined) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a gravestone carries no columns');
@@ -472,17 +671,14 @@ function judge(ctx, device, line, now, final) {
         }
         // A row put back under its uuid after this delete stands.
         if (rival && rival.at > at) return { s: 'merged', lost: true, ...standing(ctx, t, k) };
+        const prior = learnerRowHere(ctx, t, k);
         removeRow(ctx, t, k);
+        if (prior && t === 'mastery_evidence') evidenceWritten(ctx, k, prior, true);
         harvest(ctx, device, at);
         return { s: 'accepted', seq: headOf(ctx, t, k)?.seq ?? null };
     }
 
     if (!isPlainObject(line.v)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a line carries its columns');
-    if (g !== NEW_LINE) {
-        const allowed = groupColumns(t, g);
-        const stray = Object.keys(line.v).find(c => !allowed.includes(c));
-        if (stray !== undefined) return refusedAnswer(ctx, t, k, 'unknown_column', stray.slice(0, 64), `not a column of group ${g}`);
-    }
     const sent = Object.keys(line.v);
     if (!exists) {
         if (head?.gone && !(g === NEW_LINE && at > head.at)) return refusedAnswer(ctx, t, k, 'gone', null, 'removed for good here');
@@ -497,19 +693,23 @@ function judge(ctx, device, line, now, final) {
             return { s: 'merged', lost: true, ...standing(ctx, t, k) };
         }
     }
-    const r = readRow(ctx, { t, k, v: line.v });
+    const r = readRow(ctx, { t, k, v: t === 'mastery_claims' ? claimMarkHere(ctx, line.v) : line.v });
     if (!r.ok) {
         if (r.reason === 'parent_missing' && !final) return null;
         return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
     }
     const wasDeleted = CONTENT_TABLES.includes(t) && exists
         && ctx.prep(`SELECT deleted_at FROM "${t}" WHERE uuid = ?`).pluck().get(k) != null;
+    const prior = learnerRowHere(ctx, t, k);
     try {
         ctx.db.transaction(() => {
             underDeletedParent(ctx, t, r);
             writeRow(ctx, r);
             settleDeletes(ctx, t, k, wasDeleted);
             settleMarks(ctx, t, k);
+            // A topic's estimate takes what is new here once (server/syncMastery.js).
+            if (t === 'mastery_evidence') evidenceWritten(ctx, k, prior, !!head);
+            if (t === 'mastery_claims') claimWritten(ctx, k, prior, !!head);
         })();
     } catch (e) {
         if (!isRowFault(e)) throw e;

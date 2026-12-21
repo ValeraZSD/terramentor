@@ -15,7 +15,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
-import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, unseenAfterMerge } from './utils/feedPlacement';
+import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, streamWait, unseenAfterMerge } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
@@ -177,6 +177,9 @@ const THEME_STORAGE_KEY = 'terramentor-theme';
 
 interface ThemeCache {
     theme?: Theme;
+    /** The phone's bottom bar draws its icons alone (`phone_nav_icons_only`):
+     *  kept here so the first paint does not draw the names and then drop them. */
+    phoneNavIconsOnly?: boolean;
     /** 'system' when the mode follows the system; then `otherVars` and
      *  `otherSurface` hold the other mode, so the boot script can paint
      *  whichever the system asks for on this load. */
@@ -746,7 +749,7 @@ function mergeFeedPage(
         // closed, AI off): the topics that waited under it go ahead too.
         const unhidden = stream ? unseenAfterMerge([], state.feedCards, state.feedCards, state.feedLessonWrites, writes) : new Set<string>();
         return {
-            feedCards: unhidden.size ? deliverAhead(state.feedCards, unhidden, readFeedFront()) : state.feedCards,
+            feedCards: unhidden.size ? deliverAhead(state.feedCards, unhidden, readFeedFront(), streamWait(state.feedCards, state.feedLessonWrites).hidden) : state.feedCards,
             feedReplacedKeys: state.feedReplacedKeys,
         };
     }
@@ -756,7 +759,8 @@ function mergeFeedPage(
     const { slots, replace } = pullSlots(saved.cards, state.feedLessonWrite, state.feedLessonWrites, state.feedReplacedKeys);
     const placed = placeCheckpoints(saved.cards, saved.rest, slots, replace);
     const cards = !stream ? placed
-        : deliverAhead(placed, unseenAfterMerge(fresh, saved.cards, placed, state.feedLessonWrites, writes), frontIn(saved.cards, placed, readFeedFront()));
+        : deliverAhead(placed, unseenAfterMerge(fresh, saved.cards, placed, state.feedLessonWrites, writes), frontIn(saved.cards, placed, readFeedFront()),
+            streamWait(saved.cards, state.feedLessonWrites).hidden);
     return { feedCards: cards, feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(saved.cards, placed)] };
 }
 /**
@@ -1032,6 +1036,9 @@ interface AppState {
      *  library as a planet. A preference, for the same reason the colour mode
      *  is one: a reader who thinks in the globe should get the globe tomorrow. */
     atlasSurface: AtlasSurface;
+    /** The phone's bottom bar draws its icons alone, its names kept for a
+     *  screen reader (`phone_nav_icons_only`); off, each name sits under its icon. */
+    phoneNavIconsOnly: boolean;
     /** The atlas VIEWER's own dials — how fast a course replays, how long it
      *  stands on each topic, whether the regions print their names, and the
      *  shape of a video made of it. One object because it is one panel, and a
@@ -1334,6 +1341,7 @@ interface AppState {
     setNumberFormat: (style: string) => Promise<void>;
     setAtlasColorMode: (mode: AtlasColorMode) => Promise<void>;
     setAtlasSurface: (surface: AtlasSurface) => Promise<void>;
+    setPhoneNavIconsOnly: (on: boolean) => Promise<void>;
     setDrillTimeScale: (scale: DrillTimeScale) => Promise<void>;
     setCodeRunner: (on: boolean) => Promise<void>;
     setForgiveSpelling: (on: boolean) => Promise<void>;
@@ -1593,6 +1601,7 @@ export const useStore = create<AppState>((set, get) => ({
     keyShortcuts: true,
     atlasColorMode: 'course',
     atlasSurface: 'map',
+    phoneNavIconsOnly: readThemeCache().phoneNavIconsOnly === true,
     atlasSettings: { ...DEFAULT_ATLAS_SETTINGS },
     drillTimeScale: '1',
     codeRunner: true,
@@ -2123,6 +2132,13 @@ export const useStore = create<AppState>((set, get) => ({
         await saveSetting(get, 'atlas_surface', surface, before, surface, value => set({ atlasSurface: value }));
     },
 
+    setPhoneNavIconsOnly: async (on) => {
+        const before = get().phoneNavIconsOnly;
+        const paint = (value: boolean) => { set({ phoneNavIconsOnly: value }); patchThemeCache({ phoneNavIconsOnly: value }); };
+        paint(on);
+        await saveSetting(get, 'phone_nav_icons_only', on ? 'true' : 'false', before, on, paint);
+    },
+
     setDrillTimeScale: async (scale) => {
         const before = get().drillTimeScale;
         set({ drillTimeScale: scale });
@@ -2268,7 +2284,9 @@ export const useStore = create<AppState>((set, get) => ({
             writeWelcomeCache(welcome === 'done');
             const keyShortcuts = settings.key_shortcuts !== 'false';
             setSingleKeyShortcuts(keyShortcuts);
-            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            const phoneNavIconsOnly = settings.phone_nav_icons_only === 'true';
+            patchThemeCache({ phoneNavIconsOnly });
+            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
@@ -2486,7 +2504,7 @@ export const useStore = create<AppState>((set, get) => ({
             // Before any list has come, the Projects page says it in its body
             // (`LoadFailed`), so a toast there would say it twice.
             if (!get().projectsLoaded && get().view === 'projects') return;
-            get().addToast('error', i18n.t('Failed to load projects'), e.message);
+            get().addToast('error', i18n.t('Failed to load courses'), e.message);
         } finally {
             if (projectsRequest === request) projectsRequest = null;
         }
@@ -3045,7 +3063,7 @@ export const useStore = create<AppState>((set, get) => ({
             set({ loading: false });
             // The line under the header already says the computer is gone.
             if (await lostWithServer(e) || superseded()) return;
-            get().addToast('error', i18n.t('Failed to open project'), e.message);
+            get().addToast('error', i18n.t('Failed to open course'), e.message);
         }
     },
 
@@ -3184,10 +3202,10 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const project = await api.createProject(projectData);
             await get().loadProjects();
-            get().addToast('success', i18n.t('Project "{{name}}" created', { name: project.name }));
+            get().addToast('success', i18n.t('Course "{{name}}" created', { name: project.name }));
             return project;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to create project'), e.message);
+            get().addToast('error', i18n.t('Failed to create course'), e.message);
             throw e;
         }
     },
@@ -3196,10 +3214,10 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.updateProject(id, updates);
             await get().loadProjects();
-            get().addToast('success', i18n.t('Project updated'));
+            get().addToast('success', i18n.t('Course updated'));
             return true;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to update project'), e.message);
+            get().addToast('error', i18n.t('Failed to update course'), e.message);
             return false;
         }
     },
@@ -3208,9 +3226,9 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.deleteProject(id);
             await get().loadProjects();
-            get().addToast('success', i18n.t('Project deleted'));
+            get().addToast('success', i18n.t('Course deleted'));
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to delete project'), e.message);
+            get().addToast('error', i18n.t('Failed to delete course'), e.message);
             // A 404 means it was already gone: read the list again so its card
             // goes too. Quietly: the toast above already says it failed.
             await get().loadProjects({ silent: true });
@@ -3223,7 +3241,7 @@ export const useStore = create<AppState>((set, get) => ({
             set({ projects });
         } catch (e: any) {
             await get().loadProjects();
-            get().addToast('error', i18n.t('Failed to reorder projects'), e.message);
+            get().addToast('error', i18n.t('Failed to reorder courses'), e.message);
         }
     },
 
@@ -3894,7 +3912,7 @@ if (typeof window !== 'undefined' && keptAnswers().length) setTimeout(() => void
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from
-// the failed load (the app's first load, often) read "No projects yet" on the
+// the failed load (the app's first load, often) read "No courses yet" on the
 // Projects page until a reload.
 let reachLost = false;
 onServerReachChange(() => {

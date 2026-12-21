@@ -77,7 +77,7 @@ export const BUILTIN_PROVIDER_STRINGS = [
     k("Watch on YouTube"),
     k("Search Google"),
     k("Search DuckDuckGo"),
-    k("Look up on Wikipedia"), k("Opens in the project's study language when set."),
+    k("Look up on Wikipedia"), k("Opens in the course's study language when set."),
     k("Look up on Wolfram MathWorld"), k("For maths and mathematical-physics terms."),
     k("Find papers on arXiv"), k("Preprints, for research-level topics."),
 ];

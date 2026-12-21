@@ -50,7 +50,7 @@ const importOpenRouterReturn = () => import('./components/welcome/OpenRouterRetu
 // beside the sign-in and settings reads, rather than after them.
 function preloadOpeningRoute(path: string): void {
     if (path.startsWith('/project/')) void preloadRouteChunk(k("Workspace"), importWorkspace);
-    else if (path === '/projects') void preloadRouteChunk(k("Projects Grid"), importProjectsGrid);
+    else if (path === '/projects') void preloadRouteChunk(k("Courses Grid"), importProjectsGrid);
     else if (path === '/settings') void preloadRouteChunk(k("Settings"), importSettings);
     else if (path === '/atlas') void preloadRouteChunk(k("Atlas"), importAtlas);
     else if (path === '/teacher') void preloadRouteChunk(k("Screen teacher"), importTeacher);
@@ -124,7 +124,7 @@ export default function App() {
         if (!inApp) return;
         const preload = () => {
             void preloadRouteChunk(k("Workspace"), importWorkspace);
-            void preloadRouteChunk(k("Projects Grid"), importProjectsGrid);
+            void preloadRouteChunk(k("Courses Grid"), importProjectsGrid);
             void preloadRouteChunk(k("Settings"), importSettings);
             void preloadRouteChunk(k("Atlas"), importAtlas);
             // The plan dialog, opened from Today's checklist as well.
@@ -199,10 +199,10 @@ export default function App() {
                             </ErrorBoundary>
                         } />
                         <Route path="/projects" element={
-                            <RouteChunk name={k("Projects Grid")} load={importProjectsGrid} />
+                            <RouteChunk name={k("Courses Grid")} load={importProjectsGrid} />
                         } />
-                        {/* The Schedule screen is now each Projects card's
-                            dates strip, and the library Calendar is gone with
+                        {/* The Schedule screen is now each course's plan panel
+                            (its card's menu), and the library Calendar is gone with
                             the courses' own; an old link or bookmark lands there. */}
                         <Route path="/schedule" element={<Navigate to="/projects" replace />} />
                         <Route path="/calendar" element={<Navigate to="/projects" replace />} />

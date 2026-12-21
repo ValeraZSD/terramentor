@@ -12,7 +12,6 @@ import Checkbox from '../Checkbox';
 import { Button } from '../ui/Button';
 import { Field, TextArea, TextInput } from '../ui/Field';
 import { LanguageRow, ThemeCards, autoLanguageLabel } from '../settings/AppearanceControls';
-import ExplainStyleChoices, { StyleChoicesBlock } from '../ExplainStyleChoices';
 import ConnectModel from './ConnectModel';
 import PrivacyNote from './PrivacyNote';
 import { noteAboutYou } from '../../utils/aboutYou';
@@ -51,15 +50,8 @@ const QUESTIONS = [
     { id: 'name', label: k("What should the tutor call you?"), placeholder: k("Your first name"), rows: 0 },
     { id: 'work', label: k("What do you do?"), placeholder: k("e.g. second-year nursing student, working part-time in a pharmacy"), rows: 0 },
     { id: 'know', label: k("What do you already know, and where are you weaker?"), placeholder: k("e.g. comfortable with algebra, rusty on statistics; fluent English, beginner French"), rows: 3 },
-    { id: 'style', label: k("How do you like things explained?"), placeholder: k("Pick any that fit, or say it in your own words"), rows: 3 },
 ] as const;
 type QuestionId = typeof QUESTIONS[number]['id'];
-
-/** The style box grows with the lines the choices add, so none is hidden
- *  behind a scroll; one empty row stays free for typing, up to eight. */
-function styleRows(text: string, min: number): number {
-    return Math.min(8, Math.max(min, text.split('\n').length + 1));
-}
 
 function readStep(): number {
     try {
@@ -84,12 +76,13 @@ export default function WelcomeFlow() {
     };
 
     // About you. A library that already carries a profile (written by hand in
-    // Settings) is shown it whole, in one box; a new one is asked four
+    // Settings) is shown it whole, in one box; a new one is asked three
     // questions, which is easier to answer than a blank box and is stored as
-    // the same free text, question above answer.
+    // the same free text, question above answer. None asks how the learner
+    // likes things explained: before a first lesson nobody can say.
     const [savedProfile, setSavedProfile] = useState<string | null>(null);
     const [freeProfile, setFreeProfile] = useState('');
-    const [answers, setAnswers] = useState<Record<QuestionId, string>>({ name: '', work: '', know: '', style: '' });
+    const [answers, setAnswers] = useState<Record<QuestionId, string>>({ name: '', work: '', know: '' });
     const [savingProfile, setSavingProfile] = useState(false);
     const [profileError, setProfileError] = useState<string | null>(null);
     useEffect(() => {
@@ -260,7 +253,7 @@ export default function WelcomeFlow() {
                             <div>
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("About you")}</h1>
                                 <p className="mt-2 text-base text-slate-600 dark:text-slate-300">
-                                    {t("The model writes every lesson for you. A few lines about you let it start at your level and explain things the way you like. Every question is optional.")}
+                                    {t("The model writes every lesson for you. A few lines about you let it start at your level. Every question is optional.")}
                                 </p>
                             </div>
                             {savedProfile === null ? null : savedProfile ? (
@@ -276,34 +269,11 @@ export default function WelcomeFlow() {
                                             />
                                         )}
                                     </Field>
-                                    <StyleChoicesBlock
-                                        value={freeProfile}
-                                        onChange={setFreeProfile}
-                                        max={PROFILE_MAX}
-                                    />
                                 </>
                             ) : (
                                 QUESTIONS.map(q => (
                                     <Field key={q.id} label={t(q.label)}>
-                                        {id => q.id === 'style' ? (
-                                            // Ready-made answers above the box: each one
-                                            // pressed lands in it as a line, so what is
-                                            // saved is still the text the learner sees.
-                                            <div className="space-y-3">
-                                                <ExplainStyleChoices
-                                                    label={t(q.label)}
-                                                    value={answers.style}
-                                                    onChange={style => setAnswers(a => ({ ...a, style }))}
-                                                />
-                                                <TextArea
-                                                    id={id}
-                                                    rows={styleRows(answers.style, q.rows)}
-                                                    value={answers.style}
-                                                    onChange={e => setAnswers(a => ({ ...a, style: e.target.value }))}
-                                                    placeholder={t(q.placeholder)}
-                                                />
-                                            </div>
-                                        ) : q.rows ? (
+                                        {id => q.rows ? (
                                             <TextArea
                                                 id={id}
                                                 rows={q.rows}
@@ -358,8 +328,8 @@ export default function WelcomeFlow() {
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{ai.ready ? t("You're set up") : t("Nearly there")}</h1>
                                 <p className="mt-2 text-base text-slate-600 dark:text-slate-300">
                                     {ai.ready
-                                        ? t("Next, create your first project: describe what you want to learn, and the model drafts the course for you to edit.")
-                                        : t("Next, create your first project or import a course.")}
+                                        ? t("Next, create your first course: describe what you want to learn, and the model drafts it for you to edit.")
+                                        : t("Next, create your first course or import one.")}
                                 </p>
                             </div>
                             <ul className="divide-y divide-slate-100 dark:divide-slate-700/60 rounded-lg border border-slate-200 dark:border-slate-700">
@@ -404,7 +374,7 @@ export default function WelcomeFlow() {
                             )}
                             <StepActions onBack={() => setStep(prevStep(3))}>
                                 <Button variant="neutral" onClick={() => void finish('/')}>{t("Go to the home page")}</Button>
-                                <Button variant="primary" onClick={() => void finish('/projects', { create: true })}>{t("Create your first project")}</Button>
+                                <Button variant="primary" onClick={() => void finish('/projects', { create: true })}>{t("Create your first course")}</Button>
                             </StepActions>
                         </div>
                     )}

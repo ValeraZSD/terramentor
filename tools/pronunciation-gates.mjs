@@ -82,7 +82,7 @@ const stubs = {
         useStore.getState = () => g.__st.state;
         useStore.setState = (p) => { g.__st.state = { ...g.__st.state, ...(typeof p === 'function' ? p(g.__st.state) : p) }; g.__st.subs.forEach(f => f()); };
         useStore.subscribe = (f) => { g.__st.subs.add(f); return () => g.__st.subs.delete(f); };`,
-    'api': `export const api = new Proxy({}, { get: () => () => new Promise(() => { }) });`,
+    'api': `export const api = new Proxy({}, { get: () => () => new Promise(() => { }) }); export const newAttemptId = () => 'attempt';`,
     'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('div', null, content); }`,
     'MathText': `import { createElement } from 'react'; export default function MathText({ content }) { return createElement('span', null, content); }`,
 };

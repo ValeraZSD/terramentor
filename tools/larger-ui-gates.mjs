@@ -128,6 +128,11 @@ const SCREENS = {
         await page.waitFor(`document.querySelector('[style*="--feed-top"]')`, 'the home feed');
     },
     'course-dashboard': go((ids) => `/project/${ids.project}/dashboard`, 'Dashboard', 1800),
+    // The library of one course: the card, its description and New course.
+    courses: async (page, ctx) => {
+        await go('/projects')(page, ctx);
+        await page.waitFor(`document.querySelector('[data-card-grid] [data-compact] [data-card-desc]')`, 'the course card');
+    },
     outline: async (page, ctx) => {
         await go((ids) => `/project/${ids.project}/tree`)(page, ctx);
         await page.waitFor(`document.querySelector('[data-card-grid] [data-row="title"]')`, 'the outline cards');
@@ -177,6 +182,15 @@ for (const screen of wanted) for (const viewport of Object.keys(SIZES)) for (con
         await SCREENS[screen](page, ctx);
     };
 }
+
+// The Courses page as laid out: what jsdom cannot see (container width, a
+// heading that leaves the row, a name's pressed height).
+const COURSES = `(() => {
+    const box = (sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? { w: r.width, h: r.height, right: r.right } : null; };
+    const create = [...document.querySelectorAll('[data-page-column] button')].find((b) => b.textContent.trim() === 'New course')?.getBoundingClientRect();
+    return { cards: document.querySelectorAll('[data-card-grid] [data-compact]').length, column: box('[data-page-column]'),
+        desc: box('[data-card-desc]'), title: box('[data-compact] [data-row="title"]'), create: create ? { right: create.right } : null };
+})()`;
 
 // ---------------------------------------------------------------------------
 // The measurement, in the page.
@@ -649,6 +663,7 @@ try {
         await page.evaluate(PROBE);
         const m = await page.evaluate(MEASURE);
         m.rows = /^(outline|topic) /.test(state) ? await page.evaluate(ROWS) : null;
+        m.courses = state.startsWith('courses ') ? await page.evaluate(COURSES) : null;
         m.axe = state.endsWith(' on') ? await page.evaluate(AXE_TARGETS) : [];
         await page.evaluate(UNPROBE);
         if (state.startsWith('topic ')) {
@@ -713,8 +728,11 @@ for (const [state, m] of Object.entries(seen)) {
         // (src/utils/workspaceFit.ts); the outline state at that size covers it.
         const nested = m.rows.filter((r) => r.list === 'outline' && r.depth > 0).length;
         const outlineGivesWay = state.startsWith('topic narrow-160% ');
+        // A phone, at any text size, has no course tree: a course's topics
+        // are its Outline view, and the drawer serves a deck only.
+        const phone = / phone(-\d+%)? /.test(state);
         check(`${state}: the outline shows a nested topic and the course tree is measured (${m.rows.length} rows)`,
-            (nested > 0 || outlineGivesWay) && (state.includes(' phone ') || m.rows.some((r) => r.list === 'tree')));
+            (nested > 0 || outlineGivesWay) && (phone || m.rows.some((r) => r.list === 'tree')));
         check(`${state}: titles at one depth start at one x`, spread.length === 0, list(spread, (x) => x));
         // Each level steps in by the column and its gap, so a sub-topic's
         // chevron or mark stands under its parent's title. A chapter's title
@@ -744,7 +762,7 @@ for (const [state, m] of Object.entries(seen)) {
         // the indent stops growing. Without the cap a level 8 row ran out of
         // a 280px tree with the switch on.
         const deepest = Math.max(...m.rows.filter((r) => r.list === 'tree').map((r) => r.depth));
-        check(`${state}: the tree shows the chain down to depth ${DEEPEST}`, state.includes(' phone ') || deepest === DEEPEST, `deepest ${deepest}`);
+        check(`${state}: the tree shows the chain down to depth ${DEEPEST}`, phone || deepest === DEEPEST, `deepest ${deepest}`);
         // A title under MIN_TITLE is the indent's fault only where the row is
         // indented: an unindented row in a narrow tree at 160% has no more to
         // give (the tree's width answers for that, and `over` still counts).
@@ -768,6 +786,14 @@ for (const [state, m] of Object.entries(seen)) {
                 g.reached && g.visible && g.w > 1 && g.h > 1 && g.moved === 0,
                 g.reached ? `${g.w}x${g.h}px, focus-visible ${g.visible}, title moved ${g.moved}px` : `Tab reached "${g.at}", not the grip`);
         }
+    }
+    if (m.courses) {
+        const { cards, column, desc, title, create } = m.courses;
+        const phone = state.includes(' phone ');
+        check(`${state}: a single course ${phone ? 'keeps its card short on a phone' : 'says what it is about'}`,
+            cards === 1 && !!desc && (phone ? desc.h === 0 : desc.h >= m.rem), JSON.stringify(m.courses));
+        check(`${state}: New course stands at the end of the column`, !!create && !!column && Math.abs(create.right - column.right) <= 1, JSON.stringify(m.courses));
+        check(`${state}: a one-line course name is a target at least 24px tall`, !!title && title.h >= 24, JSON.stringify(title));
     }
     if (m.chevron) check(`${state}: a fold chevron takes the text colour in both app themes`,
         m.chevron.light === m.chevron.want && m.chevron.dark === m.chevron.want,

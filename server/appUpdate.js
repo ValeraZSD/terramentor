@@ -95,6 +95,9 @@ let job = null;   // { version, channel, phase, received, total, mode, error, co
 /** When Restart last handed over to the updater (requestInstall). */
 let installRequestedAt = -Infinity;
 const INSTALL_LATCH_MS = 15_000;
+/** The time on the failed result that last let a press through the latch: one
+ *  failure lets one retry through, never a second. */
+let retriedFailureAt = null;
 
 const updateDir = (appRoot) => join(appRoot, '.update');
 
@@ -775,7 +778,19 @@ export function requestInstall({ appRoot = APP_ROOT, current = appVersion().vers
     // and both land here together. One updater runs; the other press hears
     // the same answer. A window rather than a flag, so an updater that could
     // not start (the launcher writes result.json) leaves Restart pressable.
-    if (now - installRequestedAt < INSTALL_LATCH_MS) return { ok: true, version: state.version };
+    // A failure written since the last press ends the window at once: the
+    // page shows it within seconds, and a press then must try again rather
+    // than hear "restarting" with nothing to follow. `before` is the last
+    // result's time as of this press, so the page can tell the next result
+    // from the one already on disk (UpdateDialog RestartingDialog).
+    const before = state.result?.at ?? null;
+    // A failure in the same millisecond as the retry it allowed still passes
+    // that `>=`, so the failure that let a press through is remembered and
+    // does not let a second one through.
+    const failedSince = state.result?.ok === false && Date.parse(state.result.at) >= installRequestedAt
+        && state.result.at !== retriedFailureAt;
+    if (now - installRequestedAt < INSTALL_LATCH_MS && !failedSince) return { ok: true, version: state.version, before };
+    if (failedSince) retriedFailureAt = state.result.at;
     installRequestedAt = now;
     const run = installer;
     // After the answer has gone out, so the page hears "restarting" before the
@@ -785,7 +800,7 @@ export function requestInstall({ appRoot = APP_ROOT, current = appVersion().vers
     // (desktop/updater.js).
     const channels = channelsFor(channel);
     setTimeout(() => run({ appRoot, version: state.version, channels }), 250);
-    return { ok: true, version: state.version };
+    return { ok: true, version: state.version, before };
 }
 
 /** Restart has been answered and the hand-over to the updater is under way:
@@ -797,4 +812,4 @@ export function installPending(now = Date.now()) { return now - installRequested
 
 /** For the gates: forget the in-memory job. The channel reader stays: the
  *  gate that registers one also takes it away. */
-export function resetForTests() { job = null; installer = null; installRequestedAt = -Infinity; }
+export function resetForTests() { job = null; installer = null; installRequestedAt = -Infinity; retriedFailureAt = null; }
