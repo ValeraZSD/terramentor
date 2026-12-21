@@ -663,29 +663,35 @@ function KeptList({ active, press, count, locale }: { active: boolean; press: bo
             <div className="mb-2 px-1"><SettingNote>{t("Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.")}</SettingNote></div>
             <div className="divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
                 {items === null && <StateRow busy label={t("Loading…")} />}
-                {shown.map(item => (
-                    <SettingRow
-                        key={item.id}
-                        label={item.title ?? t(TABLE_WORD[item.table] ?? k("Item"))}
-                        alignTop
-                        detail={<>
-                            <p>{t(TABLE_WORD[item.table] ?? k("Item"))} · {t(KEPT_REASON[item.reason] ?? k("Not accepted by the server"))} · {day(item.keptAt, locale)}</p>
-                            {item.fields.length > 0 && (
-                                <Explain summary={t("Show what was kept")} className="mt-1">
-                                    <dl className="space-y-2">
-                                        {item.fields.map(f => (
-                                            <div key={f.column}>
-                                                <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">{t(FIELD_WORD[f.column] ?? k("Text"))}</dt>
-                                                <dd className="whitespace-pre-wrap break-words text-sm text-slate-800 dark:text-slate-200">{f.text}</dd>
-                                            </div>
-                                        ))}
-                                    </dl>
-                                </Explain>
-                            )}
-                        </>}
-                        control={press ? <Button size="sm" onClick={() => void dismiss(item.id)}>{t("Dismiss")}</Button> : null}
-                    />
-                ))}
+                {shown.map(item => {
+                    const kind = t(TABLE_WORD[item.table] ?? k("Item"));
+                    // With no text of its own the kind heads the item; the line under it
+                    // does not say it again.
+                    const why = [item.title ? kind : null, t(KEPT_REASON[item.reason] ?? k("Not accepted by the server")), day(item.keptAt, locale)];
+                    return (
+                        <SettingRow
+                            key={item.id}
+                            label={item.title ?? kind}
+                            alignTop
+                            detail={<>
+                                <p>{why.filter(Boolean).join(' · ')}</p>
+                                {item.fields.length > 0 && (
+                                    <Explain summary={t("Show what was kept")} className="mt-1">
+                                        <dl className="space-y-2">
+                                            {item.fields.map(f => (
+                                                <div key={f.column}>
+                                                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">{t(FIELD_WORD[f.column] ?? k("Text"))}</dt>
+                                                    <dd className="whitespace-pre-wrap break-words text-sm text-slate-800 dark:text-slate-200">{f.text}</dd>
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    </Explain>
+                                )}
+                            </>}
+                            control={press ? <Button size="sm" onClick={() => void dismiss(item.id)}>{t("Dismiss")}</Button> : null}
+                        />
+                    );
+                })}
             </div>
         </section>
     );

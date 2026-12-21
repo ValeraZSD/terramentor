@@ -559,6 +559,12 @@ if (bundle) {
             s.text().includes('Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.'), s.text());
         check('each item says what it is and why', /Photosynthesis/.test(s.text()) && /Changed on another device at the same time/.test(s.text())
             && /Its course or topic was deleted on another device/.test(s.text()), s.text());
+        // An item with no text of its own is headed by its kind ("Topic"); the line
+        // under it repeating "Topic ·" read as a stutter in the shots.
+        const meta = s.q('p').map(p => p.textContent.trim());
+        check('a titled item names its kind under the title', meta.some(m => m.startsWith('Card · Changed on another device')), meta.join(' | '));
+        check('an item with no title names its kind once', meta.some(m => m.startsWith('Its course or topic was deleted on another device'))
+            && !meta.some(m => m.startsWith('Topic · ')), meta.join(' | '));
         check('the kept text can be read', /What makes ATP\?/.test(s.text()));
         check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Front', s.q('dt').map(d => d.textContent).join('|'));
         const dismiss = s.q('button').filter(b => b.textContent.trim() === 'Dismiss');
