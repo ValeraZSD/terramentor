@@ -12,7 +12,7 @@ import { IconButton } from '../ui/Button';
 // One chip, whether it counts or navigates: the row must stay one line tall on
 // a phone, so the touch rule is met by the header's own padding (see `Chip`).
 import { Chip } from '../ui/Chip';
-import { LABEL } from '../plan/verdict';
+import { LABEL, MISSES } from '../plan/verdict';
 
 interface Props {
     header: FeedHeaderData;
@@ -130,13 +130,14 @@ export default function FeedHeader({ header, loading }: Props) {
                             const daysLeft = deadline.daysLeft < 0 ? null
                                 : deadline.daysLeft === 0 ? t("Due today")
                                     : t("{{count}} days left", { count: deadline.daysLeft });
-                            const verdict = deadline.paceStatus !== 'on_track' ? t(LABEL[deadline.band]) : null;
+                            const asks = MISSES.has(deadline.band) || deadline.band === 'passed';
+                            const verdict = asks ? t(LABEL[deadline.band]) : null;
                             const parts = [daysLeft, verdict].filter(p => p != null);
                             const tooltip = [deadline.name, daysLeft, t(LABEL[deadline.band])].filter(Boolean).join(' · ');
                             return (
                             <Chip
                                 onClick={() => openPlan(true, deadline.projectId)}
-                                tone={deadline.paceStatus === 'critical' ? 'red' : deadline.paceStatus === 'falling_behind' ? 'amber' : 'neutral'}
+                                tone={!asks ? 'neutral' : deadline.paceStatus === 'critical' ? 'red' : 'amber'}
                                 shrink
                                 title={t("{{tooltip}} — open the plan", { tooltip })}
                                 className="max-w-full"

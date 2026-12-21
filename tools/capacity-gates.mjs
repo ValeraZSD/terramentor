@@ -172,13 +172,11 @@ try {
     const chipSrc = readFileSync(new URL('../src/components/feed/FeedHeader.tsx', import.meta.url), 'utf8');
     check('…and the chip prints the verdict\'s word, never "days behind"',
         /t\(LABEL\[deadline\.band\]\)/.test(chipSrc) && !/daysBehind|on track/.test(chipSrc));
-    // Colour and word read the same field: any colour but on-track prints the
-    // verdict's word, beside the days left, so an amber chip never says only "17 days left".
-    check('…the chip\'s word follows its colour (paceStatus), not a list of bands',
-        /const verdict = deadline\.paceStatus !== 'on_track' \? t\(LABEL\[deadline\.band\]\) : null/.test(chipSrc));
-    const { paceStatusOf } = await import('../server/capacity.js');
-    check('…and an early learner\'s verdict is amber, so it prints its word',
-        paceStatusOf({ band: 'learning', early: true }) === 'falling_behind' && paceStatusOf({ band: 'learning' }) === 'on_track');
+    // Colour and word read the same test, so an amber chip never says only
+    // "17 days left", and a verdict still too early to tell is not amber.
+    check('…the chip\'s word and its colour are given together, to a date that is missed',
+        /const verdict = asks \? t\(LABEL\[deadline\.band\]\) : null/.test(chipSrc) && /tone=\{!asks \? 'neutral' :/.test(chipSrc)
+        && /const asks = MISSES\.has\(deadline\.band\) \|\| deadline\.band === 'passed'/.test(chipSrc));
 
     // A course held this week is served no new work, so its overdue topics
     // are not work to catch up on (a windowless course keeps stored dates).

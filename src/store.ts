@@ -703,6 +703,14 @@ let routeSeq = 0;
 /** Which loadPaceData call is the newest. A save or a removal bumps it too, so
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
+/** Today's deadline chip after its plan changed. The stream and the reader's
+ *  place in it are left alone; a feed loaded meanwhile brought its own header. */
+async function refreshFeedHeader() {
+    if (!useStore.getState().feedHeader) return;
+    const seq = feedSeq;
+    const header = await api.getFeedHeader().catch(() => null);
+    if (header && seq === feedSeq) useStore.setState({ feedHeader: header });
+}
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
 /** The study hub is asked for on two paths at once (StudyDashboard's effect and
@@ -3658,6 +3666,7 @@ export const useStore = create<AppState>((set, get) => ({
             // phases will overlap" (fewer study days than phases): the
             // verdict says whether a window that short can be met.
             await get().loadProjects();
+            void refreshFeedHeader();
             if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
             get().addToast('success', i18n.t('Plan saved'));
             return true;
@@ -3672,6 +3681,7 @@ export const useStore = create<AppState>((set, get) => ({
             await api.removeSchedule(projectId);
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
+            void refreshFeedHeader();
             if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
             get().addToast('success', i18n.t('Schedule removed'));
             return true;

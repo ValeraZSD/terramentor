@@ -31,6 +31,15 @@ function topicClosed(nodeId) {
     return status === 'completed' || status === 'skipped';
 }
 
+// The header alone, for a plan changed from Today: the stream and the place in it stay.
+app.get('/api/feed/header', (_req, res) => {
+    try {
+        res.json(buildFeedHeader());
+    } catch (error) {
+        apiError(res, error);
+    }
+});
+
 app.get('/api/feed', (req, res) => {
     try {
         const limit = Math.min(FEED_LIMIT_MAX, Math.max(1, parseInt(req.query.limit, 10) || 15));
