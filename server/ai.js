@@ -1089,8 +1089,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
 // it makes Ollama error, so every caller must gate on this. Cached per model name
 // (capabilities are static at runtime); any failure caches as false, so a flaky or
 // older Ollama silently falls back to non-thinking rather than breaking chat.
+// `signal`, when given, rides on the `show` request; a probe it stopped
+// answers no for this call and caches nothing, so the next call asks again.
 const thinkingSupportCache = new Map();
-export async function modelSupportsThinking(model = getAISettings().model, settings = getAISettings()) {
+export async function modelSupportsThinking(model = getAISettings().model, settings = getAISettings(), signal = null) {
     // The capability probe is an Ollama API (`show`). OpenAI-compatible servers
     // have no equivalent — we never send `think`, but reasoning models behind
     // llama.cpp/OpenRouter surface their channel as `reasoning_content` in the
@@ -1101,9 +1103,10 @@ export async function modelSupportsThinking(model = getAISettings().model, setti
     if (thinkingSupportCache.has(key)) return thinkingSupportCache.get(key);
     let supported = false;
     try {
-        const info = await createOllamaClient(settings).show({ model });
+        const info = await createOllamaClient(settings, signal).show({ model });
         supported = Array.isArray(info?.capabilities) && info.capabilities.includes('thinking');
     } catch { supported = false; }
+    if (signal?.aborted) return supported;
     thinkingSupportCache.set(key, supported);
     return supported;
 }
@@ -1488,8 +1491,9 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
         }, { once: true });
         const messages = [{ role: 'user', content: instruction, images: [base64] }];
         // A stop or the timeout ends the wait at once, the capability probe's
-        // too: its `show` takes no signal, and a run stopped while it asks
-        // would otherwise wait for the server's answer, and the next run behind it.
+        // too: its `show` is sent with this call's signal and so ends with it,
+        // and a run stopped while it asks does not wait for the server's answer,
+        // nor does the next run behind it.
         const stopped = new Promise((_, reject) => timeoutController.signal.addEventListener('abort',
             () => reject(timeoutController.signal.reason), { once: true }));
         timeoutController.signal.throwIfAborted();
@@ -1497,7 +1501,9 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
         // default is asked not to, or it spends the window on reasoning and
         // returns an empty reading. A model without the capability is sent no
         // `think` at all. The room after the prompt covers the whole num_predict.
-        const canThink = await Promise.race([modelSupportsThinking(visionModel, settings), stopped]);
+        const canThink = await Promise.race([modelSupportsThinking(visionModel, settings, timeoutController.signal), stopped]);
+        // A probe stopped mid-question answers no; the stop still ends the call here.
+        timeoutController.signal.throwIfAborted();
         const numPredict = 8192;
         const response = await Promise.race([
             ollama.chat({

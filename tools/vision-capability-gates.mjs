@@ -33,6 +33,12 @@ let busyLeft = 1;
 /** Told the model of each Ollama `show` once the stub has the request in hand,
  *  so a check can stop its run after the request left, by order, not a timer. */
 let onShow = null;
+/** Every model a `show` asked about; `onShow` and `onShowDropped` (told of a
+ *  `show` its asker dropped before the answer came) get its number in this
+ *  list too, so a check follows its own request, not an earlier one's late
+ *  hang-up. */
+const shown = [];
+let onShowDropped = null;
 const server = createServer((req, res) => {
     const m = /^\/v1\/models\/(.+)\/endpoints$/.exec(req.url);
     const model = m ? decodeURIComponent(m[1]) : req.url;
@@ -45,7 +51,9 @@ const server = createServer((req, res) => {
         req.on('data', (c) => { raw += c; });
         req.on('end', () => {
             const asked = JSON.parse(raw || '{}').model;
-            onShow?.(asked);
+            const n = shown.push(asked);
+            res.on('close', () => { if (!res.writableEnded) onShowDropped?.(asked, n); });
+            onShow?.(asked, n);
             if (asked === 'stall') return;
             json(200, { capabilities: asked === 'llava-stub' ? ['completion', 'vision'] : ['completion'] });
         });
@@ -120,13 +128,28 @@ try {
     for (const [k, v] of [['ai_provider', 'ollama'], ['ai_ollama_url', `http://127.0.0.1:${PORT}`], ['ai_model', 'stall']]) setting.run(k, v);
     const halt = new AbortController();
     let thinkAsked = false;
-    onShow = (asked) => { if (asked === 'stall') { thinkAsked = true; halt.abort(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); } };
+    // The question itself is dropped too: the stub hears its asker hang up.
+    let thinkShow = null;
+    const dropped = new Promise((r) => { onShowDropped = (asked, n) => { if (n === thinkShow) r('dropped'); }; });
+    onShow = (asked, n) => { if (asked === 'stall') { thinkAsked = true; thinkShow = n; halt.abort(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); } };
     const halted = await Promise.race([
         ai.transcribeImageToText(Buffer.from('a page'), { signal: halt.signal }).then(() => 'answered', (e) => e?.name || 'failed'),
         new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
+    const hungUp = await Promise.race([dropped, new Promise((r) => setTimeout(() => r('still open'), 5000).unref())]);
+    onShow = null;
+    onShowDropped = null;
+    check('...and a picture call stopped while its model is asked whether it thinks ends then, as stopped', thinkAsked && halted === 'AbortError', `${halted}, asked: ${thinkAsked}`);
+    check('...and its question whether the model thinks is dropped with it', hungUp === 'dropped', hungUp);
+    // A stopped question is no answer: nothing is kept, and the next call asks again.
+    const askedBefore = shown.filter((m) => m === 'stall').length;
+    const again = new AbortController();
+    onShow = (asked) => { if (asked === 'stall') again.abort(); };
+    const thinks = await Promise.race([ai.modelSupportsThinking('stall', { ...ollama, model: 'stall' }, again.signal),
+        new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
     onShow = null;
     setting.run('ai_provider', 'openai');
-    check('...and a picture call stopped while its model is asked whether it thinks ends then, as stopped', thinkAsked && halted === 'AbortError', `${halted}, asked: ${thinkAsked}`);
+    check('...and nothing is kept of the stopped question: the next call asks the model again',
+        thinks === false && shown.filter((m) => m === 'stall').length === askedBefore + 1, `${thinks}, asked ${shown.filter((m) => m === 'stall').length - askedBefore} more time(s)`);
     const stopped = await ai.transcribeImageToText(Buffer.from('not a photo'), { seenOnly: 'listed', signal: AbortSignal.abort() })
         .then(() => 'answered', (e) => e?.name);
     check('...and a picture call from a stopped run asks no model what it sees', stopped === 'AbortError', String(stopped));
