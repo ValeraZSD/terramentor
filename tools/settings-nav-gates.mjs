@@ -433,7 +433,7 @@ section('a section page opens on its first control, not on prose');
     const ai = read('src/components/settings/AISettings.tsx');
     const data = ai.indexOf('tr("Where your data goes")');
     check('"Where your data goes" is kept, under the AI switch and outside its fold (readable with AI off)',
-        data > ai.indexOf('<Switch checked={aiEnabled}') && data < ai.indexOf('<Collapse open={aiEnabled}>'));
+        data > ai.indexOf('<Switch checked={aiEnabled}') && data < ai.indexOf('<Collapse open={aiEnabled}'));
     const web = read('src/components/settings/WebAnswersSection.tsx');
     check('"What is sent" is kept, under its switch', web.indexOf('summary={tr("What is sent")}') > web.indexOf('<Switch checked={webSearch}'));
     // AGPL §13: a network user is offered the source, so the link never goes with the prose.
