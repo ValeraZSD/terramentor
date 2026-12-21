@@ -1,0 +1,170 @@
+---
+name: Terramentor
+format: DESIGN.md (google-labs-code/design.md, alpha); the code is the truth, this file names it
+colors:
+  source: src/utils/designTokens.ts        # one table: CSS variables, Tailwind classes, the contrast gate
+  themes: light, dark, 16 page tints, "More contrast", any accent colour
+typography:
+  title:   { size: 1.5rem,   line: 2rem,    weight: 700 }
+  heading: { size: 1.125rem, line: 1.75rem, weight: 600 }
+  body:    { size: 1rem,     line: 1.5rem }
+  help:    { size: 0.875rem, line: 1.25rem }
+  caption: { size: 0.75rem,  line: 1rem }   # rises with "Larger text and buttons"
+spacing: { stack: 0.5rem, row: 0.75rem, gutter: 1rem, section: 1.5rem }
+rounded: { control: lg, card: xl, chip: full }
+components: src/components/ui/
+gates: tools/design-system-gates.mjs, tools/control-gates.mjs, tools/rtl-gates.mjs
+---
+
+# Terramentor design system
+
+For anyone, person or agent, writing a screen. Read this before adding a class.
+The rules hold in every theme the learner can set: light or dark, sixteen
+page tints, "More contrast", any accent colour, interface scale 80-160%,
+larger text, right to left. A screen written in the tokens and primitives
+below gets all of that without writing any theme code itself.
+
+## Overview
+
+- **Name a colour by what it is for, never by its value.** `bg-surface`, not
+  `bg-white dark:bg-slate-800`. A token has a light and a dark value and reads
+  the theme ramp (`src/utils/themeRamp.ts`), so tint and "More contrast" reach
+  it with no code. No `dark:` twin is ever needed for a token.
+- **Use a primitive from `src/components/ui/` before writing markup.** A
+  primitive owns its look: pass words, an icon, a handler, a `variant`, never a
+  colour or padding class. Need a different look? Add a variant to the
+  primitive.
+- **The gate counts the old way.** `tools/design-system-gates.mjs` counts raw
+  greys (`slate-`, `gray-`, `zinc-`, `neutral-`, `stone-`, `white`, `black`),
+  `dark:` variants, hex colours and text under 12px in every file, against
+  `tools/design-system-baseline.json`. A count may fall, never rise. After
+  moving a file onto the tokens: `node tools/design-system-gates.mjs --update`.
+
+Borrowed, and from where: foreground/background pairs, `muted` and `ring`
+(shadcn/ui); one ladder of numbered steps per hue, each with a job (Radix
+Colors); surface containers and `outline` against `outline-variant` (here
+`line` against `hairline`) (Material 3); the inset grouped list and its label
+tiers (Apple's grouped tables and `label`/`secondaryLabel`).
+
+## Colors
+
+Backgrounds, `bg-*`, from the page up:
+
+| token | for |
+|---|---|
+| `bg-canvas` | the page behind the cards |
+| `bg-surface` | a card, panel or sheet on the page |
+| `bg-inset` | a block inside a card (a quote, a footer strip); goes DOWN in dark |
+| `bg-raised` | a header band on a card |
+| `bg-field` | a text field, the picked segment, an opened disclosure's body |
+| `bg-popover` | a menu or list box over the page |
+| `bg-highlight` | the menu option under the pointer or the keys |
+| `bg-fill` / `bg-fill-strong` | a filled control at rest / under the pointer (`subtle` button, segmented track) |
+| `bg-fill-page` | the same fill sitting on the page instead of a card |
+| `bg-hover` | a row or bordered button under the pointer |
+| `bg-control` | a control drawn in edge colour (an off switch's track, a sheet's handle) |
+| `bg-on-accent` | a mark on the accent (a switch's knob) |
+| `bg-track` / `bg-mark` | the empty part of a bar / a neutral mark with no status |
+| `bg-disabled` | a disabled control |
+| `bg-scrim` | behind a modal sheet |
+
+Words, `text-*`, strongest first: `text-strong` (headings, names, values),
+`text-normal` (body, labels in controls), `text-secondary` (a line that must
+still be read), `text-muted` (hints, counts, placeholders: the faintest words
+may take), `text-faint` (never words: a chevron, a decorative icon),
+`text-on-accent`, `text-disabled`. On a menu or a control's fill use
+`text-secondary` or stronger, never `text-muted`.
+
+Edges (`border-*`, also `ring-*`, `divide-*`, `outline-*`): `border-hairline`
+between rows in one card, `border-line` a card's or section's edge,
+`border-control` a field's or bordered button's edge, `border-popover` the edge
+of something floating, `border-strong` an unticked radio or check box (3:1),
+`border-selected` the outline round a picked swatch, `border-disabled`.
+
+Status, any property: `text-danger`, `bg-danger-soft`, `border-danger-line`;
+`text-warning`, `bg-warning-soft`, `border-warning-line`; `text-success`,
+`bg-success-soft`, `border-success-line`; `text-info`. Status colours mean
+status and nothing else. Focus is always `ring-focus` (the accent), through
+`FOCUS_RING` in `ui/vocabulary.ts`.
+
+**The action colour is the accent** (`bg-accent`, `text-accent-fg`): the
+primary button, the chosen tab or option, links. One primary per screen. Inside
+a course, and on its card, the accent is that course's colour (`Layout` and
+`ProjectCard` set `--accent-rgb` on their own element). So a token that is the
+accent has no variable of its own: `ring-focus` reads `--accent-rgb` where it
+is drawn, and a variable declared on `:root` would have kept the app's colour.
+
+Every pair above is measured by the gate in all 68 themes (2 modes x 17 tints
+x "More contrast"): words at least 4.5:1, a control's edge 3:1.
+
+## Typography
+
+| class | size | for |
+|---|---|---|
+| `text-title` | 24px bold | a page's title (one `h1`) |
+| `text-heading` | 18px semibold | a section heading |
+| `text-body` | 16px | what a phone reads: body text, a row's name |
+| `text-help` | 14px | the line under a setting, a hint, a caption over a group |
+| `text-caption` | 12px (14px with larger text) | metadata, a badge. Never a sentence |
+
+Phone body text is at least 16px; nothing is under 12px (`text-2xs` and
+`text-3xs` are counted as debt). All sizes are rem, so interface scale grows
+the whole interface. Group captions are sentence case, never upper case
+(`GROUP_CAPTION`, `settings-vocabulary-gates.mjs`).
+
+## Layout
+
+Spacing has four named steps: `stack` 0.5rem (a label and its control, a
+caption and its card), `row` 0.75rem (a row's top and bottom padding),
+`gutter` 1rem (a card's side padding, the page edge on a phone), `section`
+1.5rem (between sections). Layout follows the container's width, never the
+screen's (`useElementWidth`). Sides are `start`/`end`
+(`ms-`, `pe-`, `text-start`), never left/right (`rtl-gates.mjs`).
+
+Places: Today `/`, Projects `/projects`, Atlas `/atlas`, Teacher `/teacher`,
+Settings `/settings` (`src/App.tsx`).
+
+## Elevation & Depth
+
+Depth is the surface ladder, not shadows: canvas, then a `shadow-sm` card on
+it, then a popover with `border-popover` and a shadow. In dark mode an inset
+goes down toward the page, never toward its parent. No box in a box, no card in
+a card.
+
+## Shapes
+
+Controls are `rounded-lg`, cards and panels `rounded-xl`, chips and bars
+`rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; every control
+is at least 44px on a touch screen (`touch:min-h-11`).
+
+## Components
+
+| primitive | use it for | not for |
+|---|---|---|
+| `Button`, `IconButton`, `ButtonLink`, `IconLink` | every action: `primary` (once a screen), `neutral`, `subtle`, `quiet` (a dismissal), `danger` | a link inside text |
+| `ListSection` + `ListRow` (`ui/List.tsx`) | a grouped list of rows that open a page (chevron) or show a value | a row holding a control |
+| `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper) | a row that opens a page |
+| `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
+| `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |
+| `ColorField` | every colour choice | |
+| `Chip`, `ChipLink` | a small label or filter | a button's job |
+| `MenuPopover` + `MenuItem`, `PanelPopover` | a menu of actions, a panel over the page | a dialog's job |
+| `Dialog` parts, `BottomSheet` | a modal (actions pinned in `DialogFooter`), a phone sheet | non-modal help |
+| `Explain`, `ExpandableSection` | text or settings that stay closed until asked | the only copy of an error |
+| `HelpMark` | a (?) beside a term its label cannot explain | |
+| `ProgressBar`, `ProgressTrack` | any bar that fills from the left | |
+| `ReportItem` | the "this is wrong" flag on any taught or tested item | |
+| `ScrollShade`, `Reveal`, `OwnLine`, `ReadingLine`, `ReadAloudButton`, `PlayOverlay` | as named in each file's header | |
+
+Each file's header says why it looks the way it does.
+
+## Do's and Don'ts
+
+- Do write `text-muted`; don't write `text-slate-500 dark:text-slate-400`.
+- Do pass `variant="danger"`; don't colour a button red by hand.
+- Do put a new colour need into `designTokens.ts` with its reason; the gate
+  measures it in every theme before it ships.
+- Don't use a status colour for decoration, or the accent for anything that is
+  not the action, the choice or a link.
+- Don't hide a theme decision in a component: if it needs `dark:`, it needs a
+  token.
