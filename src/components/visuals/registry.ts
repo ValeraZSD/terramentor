@@ -211,13 +211,7 @@ export const VISUAL_KIND_LABELS: Record<string, string> = {
     widget: k("Interactive"),
 };
 
-/** A kind's label inside a sentence ("Couldn't render this diagram"): lower
- *  case only in an English interface. A translation keeps its own case:
- *  German capitalises every noun, and Dutch, Indonesian or Vietnamese open
- *  some of these sentences with the kind. */
-export function kindInSentence(label: string, lang: string | undefined): string {
-    return (lang || 'en').toLowerCase().startsWith('en') ? label.toLowerCase() : label;
-}
+export { kindInSentence } from '../../utils/inSentence';
 
 /** Returns the canonical visual kind for a fence language, or null if the block is ordinary code. */
 export function getVisualKind(language: string | undefined | null): string | null {
