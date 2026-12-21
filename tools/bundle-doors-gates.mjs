@@ -292,7 +292,7 @@ console.log('\n--- a library is judged by what it holds, and bounded ---');
         check(`library.json holding ${label} is a 400`, r.status === 400, `${r.status} ${JSON.stringify(r.body)}`);
     }
     r = await upload(await lib({}, { kind, projects: [] }));
-    check('a library that lists nothing is a 400', r.status === 400 && /lists no projects/.test(r.body?.error || ''), JSON.stringify(r.body));
+    check('a library that lists nothing is a 400', r.status === 400 && /lists no courses/.test(r.body?.error || ''), JSON.stringify(r.body));
 
     // An archive with neither marker is still a refusal that names the manifest.
     const neither = new JSZip(); neither.file('readme.txt', 'hi');

@@ -25,7 +25,7 @@ app.get('/api/projects', (req, res) => {
         res.json(loadProjectSummaries());
     } catch (err) {
         console.error('[Projects] DB error:', err.message);
-        res.status(500).json({ ...keyed('Failed to load projects'), detail: clientError(err) });
+        res.status(500).json({ ...keyed('Failed to load courses'), detail: clientError(err) });
     }
 });
 
@@ -60,7 +60,7 @@ app.get('/api/projects/:id', (req, res) => {
                created_at, updated_at
         FROM live_projects projects WHERE id = ?
     `).get(req.params.id);
-    if (!project) return res.status(404).json(keyed('Project not found'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
     res.json(project);
 });
 
@@ -83,7 +83,7 @@ app.put('/api/projects/:id', (req, res) => {
     const values = [];
 
     const before = db.prepare('SELECT name, description, content_language, start_date, deadline FROM live_projects projects WHERE id = ?').get(req.params.id);
-    if (!before) return res.status(404).json(keyed('Project not found'));
+    if (!before) return res.status(404).json(keyed('Course not found'));
     const fieldError = projectFieldError({ name, description, color, icon, position });
     if (fieldError) return res.status(400).json(fieldError);
 
@@ -133,7 +133,7 @@ app.put('/api/projects/:id', (req, res) => {
     // A lock is on a date: none without one, and clearing the date clears it.
     const nextDeadline = deadline !== undefined ? deadline : before.deadline;
     if (deadline_fixed === true && !isScheduleDate(nextDeadline)) {
-        return res.status(400).json(keyed('Only a project with a deadline can mark it as fixed.'));
+        return res.status(400).json(keyed('Only a course with a deadline can mark it as fixed.'));
     }
     // Paused: the library's capacity serves the course no new work
     // (server/capacity.js); its reviews and its own Study stream stay.
@@ -205,7 +205,7 @@ app.put('/api/projects/:id', (req, res) => {
 app.post('/api/projects/:id/pause-others', (req, res) => {
     const id = Number(req.params.id);
     if (!db.prepare("SELECT 1 FROM live_projects projects WHERE id = ? AND COALESCE(status, 'active') = 'active'").get(id)) {
-        return res.status(404).json(keyed('Project not found'));
+        return res.status(404).json(keyed('Course not found'));
     }
     const paused = db.transaction(() => {
         db.prepare(`UPDATE projects SET paused = 0, updated_at = ${NOW_ISO} WHERE id = ? AND paused != 0`).run(id);
@@ -226,7 +226,7 @@ export const editRoutes = app.takeRoutes();
 app.delete('/api/projects/:id', (req, res) => {
     const projectId = Number(req.params.id);
     const marked = softDelete('projects', projectId);
-    if (!marked) return res.status(404).json(keyed('Project not found'));
+    if (!marked) return res.status(404).json(keyed('Course not found'));
     // Its topics leave the topic index, as a deleted topic's do.
     scheduleNodeSync();
     // The answer to "where did my project go".

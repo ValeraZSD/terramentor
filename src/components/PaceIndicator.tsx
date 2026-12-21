@@ -5,7 +5,7 @@ import { VerdictPill, verdictLine } from './plan/verdict';
 
 /**
  * The course's date, judged, beside the view tabs: the same verdict the plan
- * panel and the Projects card show (`judgeDate`, server/paceModel.js). It
+ * panel and the Courses page's behind-schedule line show (`judgeDate`, server/paceModel.js). It
  * replaced two bars, "Exp" and "Act", that measured the learner against dates
  * the plan had written itself.
  *

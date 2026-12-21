@@ -19,14 +19,14 @@ export const NOTICE_MESSAGES = [
     // Says "lessons already written" because the stream under it serves them:
     // "built from your notes" sat above a full AI lesson and read as a lie.
     k("AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons."),
-    k("You're all caught up — nothing scheduled, no reviews due. Open a project to get ahead."),
+    k("You're all caught up — nothing scheduled, no reviews due. Open a course to get ahead."),
     k("You're all caught up in this course — every topic is finished and no review is due."),
     k("Choose a model in Settings → AI & Models."),
     k("This course has no topics yet — add some from its Outline tab."),
     k("None of your courses has any topics yet — open one and add some from its Outline tab."),
     k("That's today's cards done — more come back tomorrow."),
     k("That's everything this course has ready right now."),
-    k("That's everything for now — come back later or open a project to go deeper."),
+    k("That's everything for now — come back later or open a course to go deeper."),
 ];
 
 /** Quiet system card: AI-off notice, all-caught-up, catch-up explainer. */
