@@ -219,9 +219,8 @@
   "dark": 2
  },
  "src/components/ProjectCard.tsx": {
-  "raw": 25,
-  "dark": 13,
-  "hex": 1
+  "raw": 8,
+  "dark": 5
  },
  "src/components/ProjectFormFields.tsx": {
   "raw": 10,
@@ -233,8 +232,8 @@
   "dark": 8
  },
  "src/components/ProjectsGrid.tsx": {
-  "raw": 14,
-  "dark": 7
+  "raw": 12,
+  "dark": 6
  },
  "src/components/QrScanner.tsx": {
   "raw": 5,
@@ -793,17 +792,21 @@
   "raw": 10,
   "dark": 9
  },
- "src/components/projects/CompactCard.tsx": {
-  "raw": 11,
+ "src/components/projects/BehindLine.tsx": {
+  "raw": 8,
   "dark": 5
+ },
+ "src/components/projects/CompactCard.tsx": {
+  "raw": 13,
+  "dark": 6
  },
  "src/components/projects/RecordCard.tsx": {
   "raw": 4,
   "dark": 2
  },
- "src/components/schedule/ProjectDates.tsx": {
-  "raw": 28,
-  "dark": 17
+ "src/components/projects/ReorderList.tsx": {
+  "raw": 13,
+  "dark": 6
  },
  "src/components/settings/AISettings.tsx": {
   "raw": 24,
