@@ -354,7 +354,11 @@ const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36})?\s*\
 const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
 /** Either marker, the copied one first: group 1 is a numbered one's number. */
 const MARKER = new RegExp(`${COPIED.source}|${NUMBERED.source}`, 'gi');
-const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/gm;
+/**
+ * A fence line, also inside a blockquote (`> ```js`) or a list item (`- ```js`,
+ * `1. ```js`, or indented under one): group 1 the fence, group 2 what follows it.
+ */
+const FENCE_LINE = /^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})([^\n]*)$/gm;
 
 /**
  * Where the text's fenced code blocks run: `[start, end)`, `end` at the end of

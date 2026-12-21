@@ -525,6 +525,13 @@ setSetting.run('ai_web_search', 'off');
         fenced.text === `Code:\n\n\`\`\`js\nx = 1\n\`\`\`\n\n[[photo:${id}]]\n\nAfter.` && fenced.placed.length === 1, JSON.stringify(fenced.text));
     const open = chatPhotos.placeChatPhotos('Code:\n\n~~~\nx [[photo:1]]\ny', one, { uuid: () => id });
     ok('and after a block the answer never closed, at its end', open.text === `Code:\n\n~~~\nx\ny\n\n[[photo:${id}]]`, JSON.stringify(open.text));
+    const quoted = chatPhotos.placeChatPhotos('> ```js\n> x = 1; // [[photo:1]]\n> ```\n>\n> After.', one, { uuid: () => id });
+    ok('a block inside a quote is kept whole too', quoted.text === `> \`\`\`js\n> x = 1; //\n> \`\`\`\n\n[[photo:${id}]]\n\n>\n> After.`, JSON.stringify(quoted.text));
+    const listed = chatPhotos.placeChatPhotos('- Step:\n  ```js\n  x = 1 [[photo:1]]\n  ```\n- Next.', one, { uuid: () => id });
+    const numbered = chatPhotos.placeChatPhotos('1. ```js\n   x [[photo:1]]\n   ```\n2. Next.', one, { uuid: () => id });
+    ok('and one inside a list item, indented or on the item\'s own line',
+        listed.text === `- Step:\n  \`\`\`js\n  x = 1\n  \`\`\`\n\n[[photo:${id}]]\n\n- Next.` && numbered.text === `1. \`\`\`js\n   x\n   \`\`\`\n\n[[photo:${id}]]\n\n2. Next.`,
+        JSON.stringify([listed.text, numbered.text]));
     const outside = chatPhotos.placeChatPhotos('```\na\n```\n\nSee:\n\n[[photo:1]]\n\nThat is it.', one, { uuid: () => id });
     ok('one outside a block stays where it was put', outside.text === `\`\`\`\na\n\`\`\`\n\nSee:\n\n[[photo:${id}]]\n\nThat is it.`, JSON.stringify(outside.text));
 }
