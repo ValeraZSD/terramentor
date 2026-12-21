@@ -209,7 +209,7 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
 
     return (
         <SettingHintContext.Provider value={hint ? hintId : undefined}>
-        <div id={id} className={`px-gutter py-row ${className}`}>
+        <div id={id} data-setting-row="" className={`px-gutter py-row ${className}`}>
             {/* THE CONTROL NEVER DROPS BELOW THE NAME.
                 `flex-wrap` with a fixed 192px name column breaks the row
                 whenever the name's column plus the control exceeds the card,
