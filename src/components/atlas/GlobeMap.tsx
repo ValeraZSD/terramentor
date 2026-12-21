@@ -1988,8 +1988,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // A dot off the frame is not painted. Zoomed in on the
                     // planet most of the near side is: thousands of discs a
                     // frame nobody sees. Its name may still reach into view,
-                    // as it always could on the planet.
-                    const shown = sx >= -rr && sx <= w + rr && sy >= -rr && sy <= h + rr;
+                    // as it always could on the planet. The reach takes in the
+                    // replay's lit ring (4 px out, 2.5 px wide).
+                    const reach = rr + 6;
+                    const shown = sx >= -reach && sx <= w + reach && sy >= -reach && sy <= h + reach;
                     if (!shown && (flat || !nameable)) continue;
                     const depth = flat ? 1 : vz;
                     const edge = ramped(depth, 0, LIMB_FADE);

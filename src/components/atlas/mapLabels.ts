@@ -425,7 +425,10 @@ export function createLabeller(
             lastSize = size;
             setFont(size, style.weight);
 
-            let lines = wrap(name, room, maxLines + step.lines);
+            // Not kept: the room follows the region's size on screen, which
+            // changes every frame of a zoom, and each frame's answers would
+            // push the topic names out of the cache.
+            let lines = wrapNow(name, room, maxLines + step.lines);
             // One line is better than two when the whole name fits on one: a
             // wrapped name is harder to read and takes more of the map.
             if (lines.length > 1 && measure(name) <= room) lines = [name];
