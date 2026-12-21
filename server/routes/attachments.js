@@ -17,6 +17,19 @@ import { errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('attachments');
 
+/**
+ * A stored file as the response body. A client that goes before the end (a
+ * closed chat, a photo scrolled past) closes the file too: `.pipe` alone
+ * would leave it open, paused, holding its handle.
+ */
+export function streamFile(filePath, res) {
+    const file = fs.createReadStream(filePath);
+    file.on('error', () => { if (!res.headersSent) res.status(500).end(); });
+    res.on('close', () => file.destroy());
+    file.pipe(res);
+    return file;
+}
+
 // Buffered in memory (typed and hashed at once, then stored), capped per file
 // and per request; the whole body is capped on Content-Length first. Browsers
 // send the filename as UTF-8, which multer would otherwise read as latin1.
@@ -97,7 +110,7 @@ app.get('/api/ai/attachments/:id/file', (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, max-age=86400');
-    fs.createReadStream(filePath).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
+    streamFile(filePath, res);
 });
 
 // A photo the assistant placed in an answer (server/chatPhotos.js), by its id.
@@ -120,7 +133,7 @@ app.get('/api/ai/photos/:uuid', (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     // A day, as an attachment: a deleted conversation's photo leaves the cache too.
     res.setHeader('Cache-Control', 'private, max-age=86400');
-    fs.createReadStream(filePath).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
+    streamFile(filePath, res);
 });
 
 export const routes = app.takeRoutes();

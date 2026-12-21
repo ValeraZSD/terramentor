@@ -278,7 +278,7 @@ class ArchiveBusy extends Error {
  * other jobs' requests ahead of it (a course finding photos for a dozen topics).
  * The queued task still checks the signal when its turn comes and does nothing.
  */
-function untilAborted(signal, pending) {
+export function untilAborted(signal, pending) {
     if (!signal) return pending;
     return new Promise((resolve, reject) => {
         const stop = () => reject(signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' }));

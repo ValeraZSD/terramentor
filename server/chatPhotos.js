@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import db from './database.js';
 import vaultStorage, { mediaStorage } from './vaultStorage.js';
 import { freeVaultBlobs } from './vaultBlobs.js';
-import { downloadPhoto, plainText, searchCommons } from './topicPhotos.js';
+import { downloadPhoto, plainText, searchCommons, untilAborted } from './topicPhotos.js';
 import { webSearchEnabled } from './webContext.js';
 import { chatModelSees } from './chatAttachments.js';
 import { sniffMediaType } from './ankiMedia.js';
@@ -185,6 +185,10 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
     // the archive asked to slow down (a later lookup this turn does not ask again).
     let showedPictures = false;
     let archiveBusy = false;
+    // What each search found on the archive this turn, by its words: asked
+    // again (an answer retried without pictures), it is answered from here,
+    // with no request and no lookup spent (SECURITY.md: 2 lookups an answer).
+    const fetched = new Map();
     const tool = (web || libraryKeepsPhotos()) ? {
         name: 'find_photos',
         param: 'query',
@@ -196,10 +200,11 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
         async run(raw) {
             const query = searchWords(raw);
             if (!query) return { context: 'That photo lookup named nothing to search for.', count: 0, summary: 'nothing' };
-            if (lookups >= PHOTO_LOOKUPS_PER_TURN) {
+            const before = fetched.get(query);
+            if (!before && lookups >= PHOTO_LOOKUPS_PER_TURN) {
                 return { context: `This turn has already run its ${PHOTO_LOOKUPS_PER_TURN} photo lookups. Use the photos already listed, or say plainly that you found none.`, count: 0, summary: 'not run' };
             }
-            lookups++;
+            if (!before) lookups++;
             // Found photos are numbered only when the result that names them is
             // returned: a lookup that throws leaves none placeable the model was
             // never shown. Two lookups run side by side, so `listed` is asked
@@ -223,14 +228,26 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             // An archive that asked to slow down earlier this turn is not asked again.
             let archiveDown = web && archiveBusy;
-            if (web && !archiveBusy && staged.length < PHOTOS_PER_LOOKUP) {
+            if (before) {
+                // Answered from what this search already found: nothing is sent.
+                archiveDown = before.archiveDown;
+                for (const e of before.found) {
+                    if (staged.length >= PHOTOS_PER_LOOKUP) break;
+                    if (!listed(e)) staged.push(e);
+                }
+                if (before.error && !staged.length && !already.length) throw before.error;
+            } else if (web && !archiveBusy && staged.length < PHOTOS_PER_LOOKUP) {
                 const stats = { requests: 0, waited: 0 };
+                const record = { found: [], archiveDown: false, error: null };
                 let candidates = [];
                 try {
                     candidates = await searchCommons(query, { signal, stats });
                 } catch (err) {
                     if (err?.name === 'AbortError' || signal?.aborted) throw err;
                     if (err?.name === 'ArchiveBusy') archiveBusy = true;
+                    record.archiveDown = true;
+                    record.error = err;
+                    fetched.set(query, record);
                     // With nothing from the library either, the lookup failed.
                     if (!staged.length && !already.length) throw err;
                     archiveDown = true;
@@ -250,7 +267,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                         continue;
                     }
                     got++;
-                    staged.push({
+                    const e = {
                         kind: 'found',
                         title: fileName(c.title).slice(0, 160),
                         alt: (c.description || fileName(c.title)).slice(0, 300),
@@ -259,11 +276,18 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                         width: c.width, height: c.height,
                         author: c.author, licence: c.licence.name, licenceUrl: c.licence.url, sourceUrl: c.source,
                         buf: photo.buf, mime: photo.type.mime,
-                    });
+                    };
+                    staged.push(e);
+                    record.found.push(e);
                 }
                 // Every download failing is the archive not answering, not "no such photo".
                 if (tries > 0 && !got) archiveDown = true;
+                record.archiveDown = archiveDown;
+                fetched.set(query, record);
             }
+            // A search that asked the archive nothing (the library filled it, web
+            // search off, the archive busy) is remembered too, so it is not spent twice.
+            if (!fetched.has(query)) fetched.set(query, { found: [], archiveDown, error: null });
             // Nothing at all, and the archive did not answer: the lookup failed
             // (the row says so, the model is told it could not check), never
             // "no photo exists".
@@ -290,7 +314,8 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                     count: 0, summary: 'no results', label: query,
                 };
             }
-            const sees = await canSee();
+            // Asking whether the model sees can wait on the endpoint: a Stop does not.
+            const sees = await untilAborted(signal, Promise.resolve().then(canSee));
             const pictures = sees
                 ? found.filter(e => e.buf.length <= SEEN_MAX_BYTES).map(e => ({ mime: e.mime, base64: e.buf.toString('base64'), label: `Photo ${e.n}` }))
                 : [];
@@ -311,9 +336,13 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
         list, kept, tool, web,
         /** Did a lookup this turn send the model pictures? */
         get showedPictures() { return showedPictures; },
-        /** Where the turn stands, and back to it: an answer retried without pictures starts its lookups over. */
-        mark: () => ({ listed: list.length, lookups }),
-        rewind(at) { list.length = at.listed; lookups = at.lookups; showedPictures = false; },
+        /**
+         * Where the turn stands, and back to it: an answer retried without
+         * pictures numbers its photos afresh. The lookups it already ran stay
+         * spent; run again, the same search is answered from what it found.
+         */
+        mark: () => ({ listed: list.length }),
+        rewind(at) { list.length = at.listed; showedPictures = false; },
     };
 }
 
@@ -323,6 +352,29 @@ const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** The start of a marker the answer stopped inside, at its very end. */
 const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36})?\s*\]?\s*$/i;
 const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+/** Either marker, the copied one first: group 1 is a numbered one's number. */
+const MARKER = new RegExp(`${COPIED.source}|${NUMBERED.source}`, 'gi');
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/gm;
+
+/**
+ * Where the text's fenced code blocks run: `[start, end)`, `end` at the end of
+ * the closing fence's line (or of the text, for one left open). A photo placed
+ * inside one would split the block in two (the screen draws the answer in
+ * pieces around each photo), so it goes after the block instead.
+ */
+function fencedBlocks(s) {
+    const blocks = [];
+    let open = null;
+    for (const m of s.matchAll(FENCE_LINE)) {
+        if (!open) open = { start: m.index, mark: m[1] };
+        else if (m[1][0] === open.mark[0] && m[1].length >= open.mark.length && !m[2].trim()) {
+            blocks.push([open.start, m.index + m[0].length]);
+            open = null;
+        }
+    }
+    if (open) blocks.push([open.start, s.length]);
+    return blocks;
+}
 
 /**
  * Turn an answer's `[[photo:N]]` into the photo's new id on a line of its
@@ -350,11 +402,26 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
         ids.push(id);
     }
     const rewrite = (s) => {
+        const blocks = fencedBlocks(s);
+        // [from, to, text], each marker's: in place, or after its code block.
+        const edits = [];
         let i = 0;
-        return tidy(s.replace(COPIED, '').replace(NUMBERED, () => {
+        for (const m of s.matchAll(MARKER)) {
+            const from = m.index, to = from + m[0].length;
+            if (m[1] === undefined) { edits.push([from, to, '']); continue; }
             const id = ids[i++];
-            return id ? `\n\n[[photo:${id}]]\n\n` : '';
-        })).trimStart();
+            const put = id ? `\n\n[[photo:${id}]]\n\n` : '';
+            const block = put && blocks.find(([a, b]) => from >= a && from < b);
+            if (block) edits.push([from, to, ''], [block[1], block[1], put]);
+            else edits.push([from, to, put]);
+        }
+        edits.sort((x, y) => x[0] - y[0]);
+        let out = '', at = 0;
+        for (const [from, to, put] of edits) {
+            out += s.slice(at, from) + put;
+            at = Math.max(at, to);
+        }
+        return tidy(out + s.slice(at)).trimStart();
     };
     const out = rewrite(src).trimEnd();
     return { text: out, placed, mapOffset: (o) => Math.min(rewrite(src.slice(0, Math.max(0, o))).length, out.length) };

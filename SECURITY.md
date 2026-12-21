@@ -1240,8 +1240,8 @@ The assistant can show a real photo in an answer when the look of something is t
   (`/api/ai/photos/<id>`, under the same sandbox as a chat attachment), so the answer shows it
   offline and after the course it came from is gone. Photos found and not shown are dropped
   with the turn. Deleting the conversation deletes its photos and, unless something else holds
-  the same file, the file; so does removing for good, from Recently deleted, the course or
-  topic a conversation belongs to. A shown photo stays in the browser's cache for at most a
+  the same file, the file. A conversation outlives the course or topic it was opened on, and
+  its photos stay with it until the conversation itself is deleted. A shown photo stays in the browser's cache for at most a
   day, as an attachment does. The app never fetches or shows an address a model wrote: a photo is
   placed by its number in the lookup's list.
 - **Models.** A chat model that sees images is sent the photos a lookup found, the way a chat

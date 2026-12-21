@@ -46,7 +46,8 @@
 // Red on origin/main: there is no `find_photos`, no `server/chatPhotos.js`,
 // no photo route and no `[[photo:N]]` in a chat answer.
 
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Writable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -191,6 +192,7 @@ const setModel = (m) => { process.env.AI_MODEL = m; setSetting.run('ai_model', m
 const topicPhotos = await import('../server/topicPhotos.js');
 topicPhotos.setPhotoFetchForTest(fakeArchive);
 const { createApp } = await import('../server/app.js');
+const { streamFile } = await import('../server/routes/attachments.js');
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -484,13 +486,81 @@ archive.requests.length = 0;
 res = await turn.tool.run('Dutch give way sign').then(r => r, e => ({ threw: e.message }));
 ok('after the archive asks to slow down, a second lookup this turn sends nothing', archive.requests.length === 0 && !!res.threw, JSON.stringify({ sent: archive.requests.length, res }));
 topicPhotos.setPhotoFetchForTest(fakeArchive);
+// An answer retried without pictures numbers its photos afresh, but its
+// lookups stay spent: the same searches send nothing, and no third one runs.
+turn = chatPhotos.createPhotoTurn(noSight);
+{
+    const start = turn.mark();
+    await turn.tool.run('Dutch give way sign');
+    await turn.tool.run('great tit');
+    const firstSent = archive.requests.length;
+    turn.rewind(start);
+    archive.requests.length = 0;
+    const again = await turn.tool.run('Dutch give way sign');
+    const third = await turn.tool.run('Dutch stop sign');
+    ok('a retried answer\'s lookups send the archive nothing, its photos numbered from 1 again',
+        firstSent > 0 && archive.requests.length === 0 && /Photo 1:/.test(again.context) && !/Already listed/.test(again.context) && turn.list[0]?.n === 1,
+        JSON.stringify({ firstSent, sent: archive.requests.length, context: again.context.slice(0, 160) }));
+    ok('and a new search on the retry is past the turn\'s two lookups', third.summary === 'not run', JSON.stringify(third));
+}
+// Stop while the lookup asks whether the model sees pictures: it ends at once.
+{
+    const ctl = new AbortController();
+    let asked;
+    const asking = new Promise(r => { asked = r; });
+    const waiting = chatPhotos.createPhotoTurn({ signal: ctl.signal, canSee: () => { asked(); return new Promise(() => { }); } });
+    const ran = waiting.tool.run('Dutch give way sign').then(() => 'finished', e => e?.name || 'error');
+    const reached = await Promise.race([asking.then(() => true), sleep(5000).then(() => false)]);
+    ctl.abort();
+    const ended = await Promise.race([ran, sleep(500).then(() => 'still waiting')]);
+    ok('Stop ends a lookup waiting to learn whether the model sees', reached && ended === 'AbortError', JSON.stringify({ reached, ended }));
+}
 setSetting.run('ai_web_search', 'off');
-// A course removed for good takes its chats (ON DELETE CASCADE) and, at once, their photos.
+// A photo placed inside a code block goes after the block, which stays whole.
+{
+    const id = '00000000-0000-4000-8000-00000000000a';
+    const one = [{ n: 1, title: 'one' }];
+    const fenced = chatPhotos.placeChatPhotos('Code:\n\n```js\nx = 1 [[photo:1]]\n```\n\nAfter.', one, { uuid: () => id });
+    ok('a photo marked inside a code block is placed after it, the block whole',
+        fenced.text === `Code:\n\n\`\`\`js\nx = 1\n\`\`\`\n\n[[photo:${id}]]\n\nAfter.` && fenced.placed.length === 1, JSON.stringify(fenced.text));
+    const open = chatPhotos.placeChatPhotos('Code:\n\n~~~\nx [[photo:1]]\ny', one, { uuid: () => id });
+    ok('and after a block the answer never closed, at its end', open.text === `Code:\n\n~~~\nx\ny\n\n[[photo:${id}]]`, JSON.stringify(open.text));
+    const outside = chatPhotos.placeChatPhotos('```\na\n```\n\nSee:\n\n[[photo:1]]\n\nThat is it.', one, { uuid: () => id });
+    ok('one outside a block stays where it was put', outside.text === `\`\`\`\na\n\`\`\`\n\nSee:\n\n[[photo:${id}]]\n\nThat is it.`, JSON.stringify(outside.text));
+}
+// A photo or attachment the browser stops reading closes its file.
+{
+    const big = join(scratch, 'big.bin');
+    writeFileSync(big, Buffer.alloc(4 * 1024 * 1024, 7));
+    const res = new Writable({ highWaterMark: 1, write(_chunk, _enc, _done) { /* never drains: a reader that went */ } });
+    Object.assign(res, { headersSent: true, status: () => res });
+    const file = streamFile(big, res);
+    await sleep(30);
+    const openBefore = !file.destroyed;
+    res.destroy();
+    await sleep(30);
+    ok('a file whose reader goes away is closed', openBefore && file.destroyed, JSON.stringify({ openBefore, destroyed: file.destroyed }));
+}
+// A conversation outlives its course and topic: its photos stay until it is deleted.
+{
+    const still = db.prepare('SELECT p.uuid, p.conversation_id FROM chat_photos p JOIN chat_messages m ON m.id = p.message_id WHERE m.project_id IS NULL AND m.node_id IS NULL LIMIT 1').get();
+    const course = Number(db.prepare("INSERT INTO projects (name) VALUES ('Signs for a while')").run().lastInsertRowid);
+    const page = Number(db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Give way')").run(course).lastInsertRowid);
+    db.prepare('UPDATE chat_conversations SET node_id = ? WHERE id = ?').run(page, still?.conversation_id);
+    const bin = await fetch(`${base}/api/projects/${course}`, { method: 'DELETE' });
+    const purge = await fetch(`${base}/api/deleted/projects/${course}`, { method: 'DELETE' });
+    const served = still && await fetch(`${base}/api/ai/photos/${still.uuid}`);
+    await served?.arrayBuffer();
+    ok('a conversation opened on a course removed for good keeps its photos', !!still && bin.status === 200 && purge.status === 200
+        && !!db.prepare('SELECT 1 FROM chat_photos WHERE uuid = ?').get(still.uuid) && served.status === 200,
+        JSON.stringify({ still: !!still, bin: bin.status, purge: purge.status, served: served?.status }));
+}
+// An older chat whose messages name their course (ON DELETE CASCADE) goes with it, and its photos at once.
 const gone = Number(db.prepare("INSERT INTO projects (name) VALUES ('Road signs')").run().lastInsertRowid);
 db.prepare('UPDATE chat_messages SET project_id = ? WHERE id = ?').run(gone, left.message_id);
 const binned = await fetch(`${base}/api/projects/${gone}`, { method: 'DELETE' });
 const removed = await fetch(`${base}/api/deleted/projects/${gone}`, { method: 'DELETE' });
-ok('a course removed for good takes its chats\' photos at once', binned.status === 200 && removed.status === 200 && !db.prepare('SELECT 1 FROM chat_photos WHERE uuid = ?').get(left.uuid),
+ok('an older chat tied to its course goes with it, its photos at once', binned.status === 200 && removed.status === 200 && !db.prepare('SELECT 1 FROM chat_photos WHERE uuid = ?').get(left.uuid),
     JSON.stringify({ binned: binned.status, removed: removed.status }));
 
 // An endpoint that refuses the photos a lookup attached: the turn is answered
@@ -555,6 +625,9 @@ if (client) {
     ok('a number not yet resolved never shows', client.readableAnswer('The sign.\n\n[[photo:2]]\n\nMore.') === 'The sign.\n\nMore.');
     ok('nor one still arriving', client.withoutPhotoDrafts('The sign.\n\n[[pho', true) === 'The sign.\n\n' && client.withoutPhotoDrafts('The sign.\n\n[[photo:1', true) === 'The sign.\n\n');
     ok('a finished stored marker is not a draft', client.withoutPhotoDrafts(storedText, false) === storedText);
+    // The server reads any digits ("0001" is photo 1): so does the screen while the answer arrives.
+    ok('a number written with leading zeros never shows either', client.withoutPhotoDrafts('The sign.\n\n[[photo:0001]]\n\nMore.', true) === 'The sign.\n\nMore.'
+        && client.withoutPhotoDrafts('The sign.\n\n[[photo:0001', true) === 'The sign.\n\n', JSON.stringify(client.withoutPhotoDrafts('The sign.\n\n[[photo:0001]]\n\nMore.', true)));
     const { renderToStaticMarkup } = require('react-dom/server');
     const React = require('react');
     const photo = { uuid: KEPT_UUID, src: `/api/ai/photos/${KEPT_UUID}`, title: 'Haaientanden Utrecht', width: 960, height: 600,
@@ -570,7 +643,17 @@ if (client) {
 // ---- 10. SECURITY.md -----------------------------------------------------------------
 section('10. SECURITY.md');
 const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-ok('the outbound list names the assistant\'s photo lookup under the web search switch', /find_photos/.test(security) && /photo[^\n]*assistant|assistant[^\n]*photo/i.test(security), '');
+{
+    // The outbound list and the section both put the archive under the switch.
+    const outbound = security.split('\n').find(l => l.includes('`find_photos`') && /only while/i.test(l)) || '';
+    const part = security.slice(security.indexOf("## Photos in the assistant's answers"));
+    const section = part.slice(0, part.indexOf('\n## ', 1) > 0 ? part.indexOf('\n## ', 1) : undefined).replace(/\s+/g, ' ');
+    ok('the outbound list names the assistant\'s photo lookup only while web search is on', /only while \(e\) is on/.test(outbound), outbound);
+    ok('its section says the archive is searched only while web search is on, and nothing is sent with it off',
+        /Only while "Let answers use the web" is on does it also search Wikimedia Commons/.test(section) && /With the switch off, no connection is made/.test(section), '');
+    ok('and that a conversation\'s photos go when the conversation does, not with its course',
+        /photos stay with it until the conversation itself is deleted/.test(section) && !/so does removing for good/.test(section), '');
+}
 
 try { db.close(); } catch { /* closed */ }
 rmSync(scratch, { recursive: true, force: true });
