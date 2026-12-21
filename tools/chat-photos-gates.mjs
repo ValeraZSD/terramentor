@@ -503,6 +503,41 @@ turn = chatPhotos.createPhotoTurn(noSight);
         JSON.stringify({ firstSent, sent: archive.requests.length, context: again.context.slice(0, 160) }));
     ok('and a new search on the retry is past the turn\'s two lookups', third.summary === 'not run', JSON.stringify(third));
 }
+// Two searches find the same photo: retried, the second still has it, with no request.
+ARCHIVE.Haaientanden = ARCHIVE['Dutch give way sign'];
+turn = chatPhotos.createPhotoTurn(noSight);
+{
+    const start = turn.mark();
+    await turn.tool.run('Dutch give way sign');
+    const second = await turn.tool.run('Haaientanden');
+    turn.rewind(start);
+    archive.requests.length = 0;
+    const again = await turn.tool.run('Haaientanden');
+    ok('a search whose photos another listed still has them when the answer is retried',
+        /Already listed/.test(second.context) && /Photo 1:/.test(again.context) && !/No photo was found/.test(again.context) && archive.requests.length === 0,
+        JSON.stringify({ second: second.context.slice(0, 120), again: again.context.slice(0, 160), sent: archive.requests.length }));
+}
+// The archive says "wait" twice to one lookup: the other, already running, sends nothing more.
+{
+    const sent = [];
+    let busyAt = -1, waits = 0;
+    topicPhotos.setPhotoFetchForTest(async (url, init) => {
+        const u = new URL(url);
+        if (/^Busy words/.test(u.searchParams.get('gsrsearch') || '')) {
+            sent.push('busy');
+            if (++waits === 2) busyAt = sent.length;
+            return new Response('slow down', { status: 429, headers: { 'retry-after': '1' } });
+        }
+        sent.push(u.hostname);
+        return fakeArchive(url, init);
+    }, { gapMs: 20 }); // requests spaced, as the app spaces them (a second apart)
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const runs = [turn.tool.run('Dutch give way sign'), turn.tool.run('Busy words')].map(p => p.catch(e => ({ threw: e.message })));
+    await Promise.all(runs);
+    const after = busyAt < 0 ? -1 : sent.length - busyAt;
+    ok('once the archive said "wait" twice, the answer\'s other lookup sends it nothing more', busyAt > 0 && after === 0, JSON.stringify({ sent, busyAt }));
+    topicPhotos.setPhotoFetchForTest(fakeArchive);
+}
 // Stop while the lookup asks whether the model sees pictures: it ends at once.
 {
     const ctl = new AbortController();
@@ -540,6 +575,33 @@ setSetting.run('ai_web_search', 'off');
         JSON.stringify(nested));
     const outside = chatPhotos.placeChatPhotos('```\na\n```\n\nSee:\n\n[[photo:1]]\n\nThat is it.', one, { uuid: () => id });
     ok('one outside a block stays where it was put', outside.text === `\`\`\`\na\n\`\`\`\n\nSee:\n\n[[photo:${id}]]\n\nThat is it.`, JSON.stringify(outside.text));
+    // A backtick fence's info string holds no backtick: that line is inline code, no block.
+    const span = chatPhotos.placeChatPhotos('```x``` is inline code.\n\n[[photo:1]]\n\nThe caption.', one, { uuid: () => id });
+    ok('a line opening with an inline code span starts no block', span.text === `\`\`\`x\`\`\` is inline code.\n\n[[photo:${id}]]\n\nThe caption.`, JSON.stringify(span.text));
+    // A lookup row's place: inside a block whose photo moved below it, and inside a marker.
+    const raw = 'Code:\n\n```js\nx = 1 [[photo:1]]\ny = 2\n```\n\nAfter.';
+    const moved = chatPhotos.placeChatPhotos(raw, one, { uuid: () => id });
+    ok('a place inside a block whose photo moved after it maps to the same words', moved.text.slice(moved.mapOffset(raw.indexOf('y = 2'))).startsWith('y = 2'),
+        JSON.stringify({ at: moved.mapOffset(raw.indexOf('y = 2')), text: moved.text }));
+    const prose = 'A [[photo:1]] B';
+    const inProse = chatPhotos.placeChatPhotos(prose, one, { uuid: () => id });
+    const mid = inProse.mapOffset(prose.indexOf('[[photo:1]]') + 4);
+    const marker = inProse.text.indexOf('[[photo:');
+    ok('a place inside a marker maps outside the placed photo', !(mid > marker && mid < marker + `[[photo:${id}]]`.length), JSON.stringify({ mid, text: inProse.text }));
+}
+// A read that fails after the first bytes went ends the response, cut short, never left hanging.
+{
+    const mid = join(scratch, 'mid.bin');
+    writeFileSync(mid, Buffer.alloc(4 * 1024 * 1024, 7));
+    // Takes the first chunk and no more, so the read is still going when it fails.
+    const res = new Writable({ highWaterMark: 1, write(_chunk, _enc, _done) { /* slow reader */ } });
+    Object.assign(res, { headersSent: true, status: () => res });
+    const file = streamFile(mid, res);
+    await sleep(30);
+    const going = !res.destroyed && !res.writableFinished;
+    file.emit('error', new Error('read failed'));
+    await sleep(10);
+    ok('a file that fails mid-read ends its response', going && res.destroyed, JSON.stringify({ going, destroyed: res.destroyed }));
 }
 // A photo or attachment the browser stops reading closes its file.
 {

@@ -185,6 +185,11 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
     // the archive asked to slow down (a later lookup this turn does not ask again).
     let showedPictures = false;
     let archiveBusy = false;
+    // Said "wait" twice: the other lookup's queued, waiting or running request
+    // ends too, so the archive is asked nothing more this turn (SECURITY.md).
+    const busyStop = new AbortController();
+    const archiveSignal = signal ? AbortSignal.any([signal, busyStop.signal]) : busyStop.signal;
+    const markBusy = (err) => { archiveBusy = true; if (!busyStop.signal.aborted) busyStop.abort(err); };
     // What each search found on the archive this turn, by its words: asked
     // again (an answer retried without pictures), it is answered from here,
     // with no request and no lookup spent (SECURITY.md: 2 lookups an answer).
@@ -233,7 +238,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 archiveDown = before.archiveDown;
                 for (const e of before.found) {
                     if (staged.length >= PHOTOS_PER_LOOKUP) break;
-                    if (!listed(e)) staged.push(e);
+                    if (!listed(e) && e.buf) staged.push(e);
                 }
                 if (before.error && !staged.length && !already.length) throw before.error;
             } else if (web && !archiveBusy && staged.length < PHOTOS_PER_LOOKUP) {
@@ -241,10 +246,10 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 const record = { found: [], archiveDown: false, error: null };
                 let candidates = [];
                 try {
-                    candidates = await searchCommons(query, { signal, stats });
+                    candidates = await searchCommons(query, { signal: archiveSignal, stats });
                 } catch (err) {
                     if (err?.name === 'AbortError' || signal?.aborted) throw err;
-                    if (err?.name === 'ArchiveBusy') archiveBusy = true;
+                    if (err?.name === 'ArchiveBusy') markBusy(err);
                     record.archiveDown = true;
                     record.error = err;
                     fetched.set(query, record);
@@ -256,14 +261,19 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 let tries = 0, got = 0;
                 for (const c of candidates) {
                     if (staged.length >= PHOTOS_PER_LOOKUP || tries >= PHOTOS_PER_LOOKUP) break;
+                    if (archiveBusy) { archiveDown = true; break; }
+                    // One an earlier search listed is kept by reference: retried
+                    // first, this search still names it (no request, no lookup spent).
+                    const prior = list.find(x => x.sourceUrl === c.source);
+                    if (prior && !record.found.includes(prior)) record.found.push(prior);
                     if (listed({ sourceUrl: c.source })) continue;
                     tries++;
                     let photo;
                     try {
-                        photo = await downloadPhoto(c, { signal, stats });
+                        photo = await downloadPhoto(c, { signal: archiveSignal, stats });
                     } catch (err) {
                         if (err?.name === 'AbortError' || signal?.aborted) throw err;
-                        if (err?.name === 'ArchiveBusy') { archiveDown = true; archiveBusy = true; break; }
+                        if (err?.name === 'ArchiveBusy' || busyStop.signal.aborted) { archiveDown = true; markBusy(err); break; }
                         continue;
                     }
                     got++;
@@ -371,6 +381,9 @@ function fencedBlocks(s) {
     const blocks = [];
     let open = null;
     for (const m of s.matchAll(FENCE_LINE)) {
+        // A backtick fence's info string holds no backtick (CommonMark, and
+        // src/utils/compareBlocks.ts): "```x``` …" is inline code, no block.
+        if (m[1][0] === '`' && m[2].includes('`')) continue;
         if (!open) open = { start: m.index, mark: m[1] };
         else if (m[1][0] === open.mark[0] && m[1].length >= open.mark.length && !m[2].trim()) {
             blocks.push([open.start, m.index + m[0].length]);
@@ -406,8 +419,10 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
         placed.push({ ...e, uuid: id });
         ids.push(id);
     }
+    // The whole answer's blocks, also when only its start is rewritten: a
+    // photo moved below a block the start does not reach is not in that start.
+    const blocks = fencedBlocks(src);
     const rewrite = (s) => {
-        const blocks = fencedBlocks(s);
         // [from, to, text], each marker's: in place, or after its code block.
         const edits = [];
         let i = 0;
@@ -417,8 +432,11 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
             const id = ids[i++];
             const put = id ? `\n\n[[photo:${id}]]\n\n` : '';
             const block = put && blocks.find(([a, b]) => from >= a && from < b);
-            if (block) edits.push([from, to, ''], [block[1], block[1], put]);
-            else edits.push([from, to, put]);
+            if (!block) edits.push([from, to, put]);
+            else {
+                edits.push([from, to, '']);
+                if (block[1] <= s.length) edits.push([block[1], block[1], put]);
+            }
         }
         edits.sort((x, y) => x[0] - y[0]);
         let out = '', at = 0;
@@ -429,7 +447,15 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
         return tidy(out + s.slice(at)).trimStart();
     };
     const out = rewrite(src).trimEnd();
-    return { text: out, placed, mapOffset: (o) => Math.min(rewrite(src.slice(0, Math.max(0, o))).length, out.length) };
+    const markers = [...src.matchAll(MARKER)].map(m => [m.index, m.index + m[0].length]);
+    const mapOffset = (o) => {
+        let at = Math.max(0, o);
+        // A place inside a marker counts as just before it.
+        const inside = markers.find(([a, b]) => at > a && at < b);
+        if (inside) at = inside[0];
+        return Math.min(rewrite(src.slice(0, at)).length, out.length);
+    };
+    return { text: out, placed, mapOffset };
 }
 
 /**

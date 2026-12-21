@@ -20,11 +20,13 @@ const app = routeTable('attachments');
 /**
  * A stored file as the response body. A client that goes before the end (a
  * closed chat, a photo scrolled past) closes the file too: `.pipe` alone
- * would leave it open, paused, holding its handle.
+ * would leave it open, paused, holding its handle. A read that fails after
+ * the first bytes went cuts the response short: the browser sees a broken
+ * transfer instead of waiting for the rest.
  */
 export function streamFile(filePath, res) {
     const file = fs.createReadStream(filePath);
-    file.on('error', () => { if (!res.headersSent) res.status(500).end(); });
+    file.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.destroy(); });
     res.on('close', () => file.destroy());
     file.pipe(res);
     return file;
