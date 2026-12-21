@@ -224,6 +224,12 @@ section('Active: every course being studied on one grid of the same card');
     const onGrid = ACTIVE.filter(n => pg.card(n));
     check('every active course is a card on the one grid: none on a strip of its own', same(onGrid, ACTIVE), `on the grid: ${onGrid.join(', ')}`);
     check('…and the grid holds nothing else', pg.grid()?.children.length === ACTIVE.length, String(pg.grid()?.children.length));
+    // A screen reader moves card to card by heading, and the axe scan waits on `[data-card-grid] h3`.
+    const heads = [...(pg.grid()?.querySelectorAll('h3') ?? [])];
+    check('each card names its course in a heading under the page\'s h2',
+        heads.length === ACTIVE.length && ACTIVE.every(n => pg.card(n)?.querySelector('h3 button')?.textContent.trim() === n)
+            && !!pg.el.querySelector('h2'),
+        heads.map(h => h.textContent.trim()).join(' | ') || 'no h3 on the grid');
     check('no "Short courses" heading, no second heading over the grid', !/Short courses/.test(pg.text()) && !/Courses ·/.test(pg.text()), pg.text().slice(0, 200));
     check('every course in the learner\'s own order', same(shown, ACTIVE), shown.join(' · '));
     check('the page never asks for a list of short courses', !pg.asked.some(a => /\/api\/short-courses(\?|$)/.test(a)), pg.asked.join(' | '));
@@ -294,6 +300,7 @@ section('the courses behind schedule are named once, above the cards');
         'Dutch grammar': dated('Dutch grammar', '2026-11-01', '2027-02-01'),
         'Knife skills': dated('Knife skills', '2026-11-01', '2027-02-01'),
         'Bread baking': dated('Bread baking', '2026-11-01', '2027-02-01'),
+        'Puppy training': dated('Puppy training', '2026-11-01', '2027-02-01'),
     })[p.name] ?? p);
     const by = (name) => lib.find(p => p.name === name);
     const overview = [
@@ -307,6 +314,8 @@ section('the courses behind schedule are named once, above the cards');
         R(by('Knife skills'), { openLeaves: 0, lastScheduledEnd: '2027-03-01' }),
         // A verdict for a date it no longer has: stale, not named.
         R(by('Bread baking'), { verdict: V('out_of_reach', '2026-12-01') }),
+        // On pace, topics planned before its start but none past its date: early, not behind.
+        R(by('Puppy training'), { firstScheduledStart: '2026-10-01' }),
     ];
     const pg = await page('/projects', lib, overview);
     const line = pg.el.querySelector('[data-behind-line]');
@@ -316,6 +325,11 @@ section('the courses behind schedule are named once, above the cards');
     check('it names the course under pace and the one with topics outside its dates, and no other',
         rows.length === 2 && /Organic chemistry/.test(named[0]) && /Linear algebra/.test(named[1]), named.join(' | '));
     check('…the one under pace with its pill', /Under pace/.test(named[0]), named[0] ?? '');
+    // The label replaces the button's content, so the pill and its sentence must be its description.
+    const described = (rows[0]?.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)
+        .map(id => pg.doc.getElementById(id)?.textContent ?? '').join(' ');
+    check('…and a screen reader hears that pill and its sentence, not only the name',
+        /Under pace/.test(described) && described.length > 'Under pace'.length + 10, described || 'no description');
     // The list's job is to name them: cut to one line on a phone, every long name lost its end.
     check('…each name may wrap to two lines rather than being cut to one', rows.length > 0 && rows.every(r => !r.querySelector('.truncate') && r.querySelector('.line-clamp-2')),
         rows.map(r => r.querySelector('[title]')?.className ?? 'no name').join(' | '));
@@ -339,8 +353,10 @@ section('the order changes in Reorder mode, not on the cards');
 {
     const pg = await page('/projects');
     check('no card carries a drag handle', !pg.grid()?.querySelector('[data-row="drag-handle"]'));
-    const toggle = () => [...pg.el.querySelectorAll('button[aria-pressed]')].find(b => /Reorder|Done/.test(b.textContent));
-    check('Active has a Reorder button, not pressed', toggle()?.getAttribute('aria-pressed') === 'false', toggle()?.outerHTML.slice(0, 120) ?? 'none');
+    const toggle = () => pg.el.querySelector('button[data-reorder-toggle]');
+    // It says what it does next; a pressed state on a name that changes reads "Done, pressed".
+    check('Active has a Reorder button, a plain button and not a toggle', toggle()?.textContent.trim() === 'Reorder' && !toggle()?.hasAttribute('aria-pressed'),
+        toggle()?.outerHTML.slice(0, 120) ?? 'none');
     await pg.press(toggle());
     const list = pg.el.querySelector('[data-reorder-list]');
     const names = [...(list?.querySelectorAll('li') ?? [])].map(li => ACTIVE.find(n => li.textContent.includes(n)));
@@ -355,7 +371,14 @@ section('the order changes in Reorder mode, not on the cards');
     check('…rows are square at rest, only the end rows follow the list\'s corners', roundAtRest.length === 0
         && [...(list?.querySelectorAll('li') ?? [])].every(li => li.classList.contains('first:rounded-t-xl') && li.classList.contains('last:rounded-b-xl')),
         roundAtRest.map(li => li.className).join(' | ') || 'end-row classes missing');
-    check('…and the button says Done, pressed', toggle()?.textContent.trim() === 'Done' && toggle()?.getAttribute('aria-pressed') === 'true');
+    check('…and the button says Done', toggle()?.textContent.trim() === 'Done' && !toggle()?.hasAttribute('aria-pressed'));
+    // Ten rows of "Move earlier": each arrow says whose row it moves.
+    const firstName = first?.querySelector('bdi')?.textContent;
+    const arrowSays = (b) => (b?.getAttribute('aria-describedby') ?? '').split(' ').map(id => pg.doc.getElementById(id)?.textContent ?? '').join(' ');
+    check('…each arrow is described by its course\'s name', !!firstName
+        && arrowSays(first.querySelector('button[aria-label="Move later"]')) === firstName
+        && arrowSays(first.querySelector('button[aria-label="Move earlier"]')) === firstName,
+        arrowSays(first?.querySelector('button[aria-label="Move later"]')) || 'no description');
     await pg.press(first.querySelector('button[aria-label="Move later"]'));
     check('Move later writes the new order', pg.asked.some(a => a === 'PUT /api/projects/reorder'), pg.asked.filter(a => /reorder/.test(a)).join(' | ') || 'no write');
     await pg.press(toggle());
@@ -364,7 +387,7 @@ section('the order changes in Reorder mode, not on the cards');
     check('Finished has no Reorder: it is in the order courses ended', !toggle());
     pg.close();
     const one = await page('/projects', LIB.map(p => (p.status ?? 'active') === 'active' && p.name !== 'Organic chemistry' ? { ...p, status: 'archived' } : p));
-    check('one active course has nothing to reorder: no button', !one.el.querySelector('button[aria-pressed]'));
+    check('one active course has nothing to reorder: no button', !one.el.querySelector('button[data-reorder-toggle]'));
     one.close();
 }
 
@@ -374,8 +397,8 @@ section('writing and failed sit on the card itself');
     const pg = await page('/projects');
     const volcano = pg.card('Volcanoes');
     check('a course being written says so on its card', /Writing the topics…/.test(volcano?.textContent ?? ''), volcano?.textContent ?? 'not on the grid');
-    check('…with no Study, no count and no dates to set yet',
-        !!volcano && !volcano.querySelector('button[title="Study Volcanoes"]') && !/topics? ·|\d+ \/ \d+ topics?/.test(volcano.textContent) && !/Set dates/.test(volcano.textContent),
+    check('…with no Study and no count',
+        !!volcano && !volcano.querySelector('button[title="Study Volcanoes"]') && !/topics? ·|\d+ \/ \d+ topics?/.test(volcano.textContent),
         volcano?.textContent ?? '');
     const coral = pg.card('Coral reefs');
     check('a course whose topics could not be written says so on its card', /Its topics could not be written\./.test(coral?.textContent ?? ''), coral?.textContent ?? 'not on the grid');
@@ -398,6 +421,10 @@ section('writing and failed sit on the card itself');
         volcanoMenu.length > 0 && coralMenu.length > 0 && !shut.some(s => volcanoMenu.includes(s) || coralMenu.includes(s)),
         `${volcanoMenu.join(', ')} | ${coralMenu.join(', ')}`);
     check('…a course with its topics still offers both', shut.every(s => breadMenu.includes(s)), breadMenu.join(', '));
+    // Dates live in the plan panel, reached from the menu: the card shows none.
+    const plan = /^(Set dates|Open plan)$/;
+    check('a written course\'s menu reaches its dates', breadMenu.some(s => plan.test(s)), breadMenu.join(', '));
+    check('…a course being written has no dates to set yet', volcanoMenu.length > 0 && !volcanoMenu.some(s => plan.test(s)), volcanoMenu.join(', '));
     const before = pg.asked.length;
     if (again) await pg.press(again);
     const after = pg.asked.slice(before);

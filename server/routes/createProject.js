@@ -870,7 +870,7 @@ app.post('/api/ai/create-project', (req, res) => {
 
         send({
             phase: 'init',
-            message: 'Project shell created.',
+            message: 'Creating course…',
             messageKey: 'Creating course…',
             projectId,
             // The name the identity step settled on: a course from files
@@ -880,7 +880,7 @@ app.post('/api/ai/create-project', (req, res) => {
 
         send({
             phase: 'summary',
-            message: 'Generating project summary...',
+            message: 'Generating course summary…',
             messageKey: 'Generating course summary…',
         });
 

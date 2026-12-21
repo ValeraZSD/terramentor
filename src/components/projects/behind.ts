@@ -8,7 +8,8 @@ import { MISSES } from '../plan/verdict';
  *
  * A course is behind when its pace verdict says the date does not fit
  * (`MISSES`), when the date has passed with work left (`passed`), or when
- * some of its topics are planned outside its dates. Only a course with both
+ * some of its open topics are planned past its deadline. Topics planned before
+ * its start are early, not behind: the plan panel's Save lays them out again. Only a course with both
  * dates counts, and only against the verdict for the deadline it has now
  * (a verdict for an older date is stale until the overview reloads).
  */
@@ -32,8 +33,9 @@ export function behindCourses(projects: Project[], schedule: ReadonlyMap<number,
         const verdict = v && v.deadline === end && (MISSES.has(v.band) || v.band === 'passed') ? v : null;
         const a = row.firstScheduledStart, b = row.lastScheduledEnd;
         // Only open topics are laid out again: with none left, the old dates of
-        // done topics are history, not a plan to fix.
-        const drift = row.openLeaves > 0 && a && b && (a < start || b > end) ? { from: a, to: b } : null;
+        // done topics are history, not a plan to fix. Only a plan that ends past
+        // the deadline is behind; one that starts early is not.
+        const drift = row.openLeaves > 0 && a && b && b > end ? { from: a, to: b } : null;
         if (verdict || drift) out.push({ project, verdict, drift });
     }
     return out;

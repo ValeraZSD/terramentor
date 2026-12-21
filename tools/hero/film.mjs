@@ -254,7 +254,7 @@ try {
             await d.evaluate(HIDE_JS);
             await d.send('Page.addScriptToEvaluateOnNewDocument', { source: SLOW_JS });
             await d.evaluate(SLOW_JS);
-            await d.waitFor('text=No projects yet', 20000).catch(() => { });
+            await d.waitFor('text=No courses yet', 20000).catch(() => { });
             await d.wait(300);
         },
     }, async (d) => {
@@ -287,7 +287,7 @@ try {
         const rest = await d.evaluate(`(() => { const r = document.querySelector('[role=dialog]').getBoundingClientRect(); return [Math.round(r.right + 48), Math.round(r.bottom - 44)]; })()`);
         await d.move({ x: rest[0], y: rest[1] }, { ms: 700 });
         // The whole run as a time-lapse: every stage appears and ticks as it really did.
-        const already = await d.evaluate('/Go to Project/.test(document.body.innerText)');
+        const already = await d.evaluate('/Go to Course\\b/.test(document.body.innerText)');
         let lapseCap = { end() { } };
         if (!already) {
             await lapse(d, LAPSE);
@@ -295,7 +295,7 @@ try {
         }
         const t0 = Date.now();
         for (;;) {
-            const s = await d.evaluate(`/Go to Project/.test(document.body.innerText) ? 'done' : /Open Partial Project|Set up AI/.test(document.body.innerText) ? 'fail' : ''`);
+            const s = await d.evaluate(`/Go to Course\\b/.test(document.body.innerText) ? 'done' : /Open Partial Course|Set up AI/.test(document.body.innerText) ? 'fail' : ''`);
             if (s === 'done') break;
             if (s === 'fail') throw new Error('creation failed: ' + await d.evaluate(`(document.querySelector('[role=dialog]')||document.body).innerText.slice(0, 400)`));
             if (Date.now() - t0 > limit(6 * 60e3)) throw new Error('creation took too long');
@@ -310,7 +310,7 @@ try {
             // The finished run is the same picture before and after the cut, so the cut does not show.
             d.pause();
             await waitFeed();
-            // Start Studying joins Go to Project once the first lesson is written: off camera too.
+            // Start Studying joins Go to Course once the first lesson is written: off camera too.
             for (let i = 0; i < 120 && !await d.evaluate('/Start Studying/.test(document.body.innerText)'); i++) await sleep(500);
             await d.resume({ ms: 0 });
         } else {

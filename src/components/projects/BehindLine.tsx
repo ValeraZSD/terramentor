@@ -8,7 +8,7 @@
 // action the card's dates strip carried. The plan's offers come from the pace
 // verdict, which knows nothing of drift, so a course on pace with drifted
 // topics would otherwise have no way to put them back.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TrendingDown } from 'lucide-react';
 import { useStore } from '../../store';
@@ -30,12 +30,17 @@ export function BehindLine({ items, onRescheduled, className }: {
     const openPlan = useStore(s => s.setShowScheduleModal);
     const scheduleProject = useStore(s => s.scheduleProject);
     const [busy, setBusy] = useState<number | null>(null);
+    const idBase = useId();
     if (!items.length) return null;
 
     const reschedule = async ({ project }: BehindCourse) => {
         if (!project.start_date || !project.deadline) return;
         let studyDays: number[] = [1, 2, 3, 4, 5];
-        try { studyDays = JSON.parse(project.study_days || '[1,2,3,4,5]'); } catch { /* the default */ }
+        // As the plan panel reads them: a stored empty or broken list means the default.
+        try {
+            const d = JSON.parse(project.study_days || '[1,2,3,4,5]');
+            if (Array.isArray(d) && d.length) studyDays = d as number[];
+        } catch { /* the default */ }
         setBusy(project.id);
         try {
             // A refused write has already said why (the store's toast).
@@ -60,6 +65,11 @@ export function BehindLine({ items, onRescheduled, className }: {
                     {items.map(item => {
                         const { project, verdict, drift } = item;
                         const line = verdict ? verdictLine(verdict, t, num) : null;
+                        // The label names the action and the course, and a label
+                        // replaces a button's content: the pill and the sentence
+                        // reach a screen reader as its description instead.
+                        const pillId = `${idBase}-${project.id}-pill`, lineId = `${idBase}-${project.id}-line`;
+                        const describedBy = [verdict && pillId, line && lineId].filter(Boolean).join(' ') || undefined;
                         return (
                             <li key={project.id} className="py-1 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
                                 <button
@@ -67,15 +77,16 @@ export function BehindLine({ items, onRescheduled, className }: {
                                     data-row="behind"
                                     onClick={() => openPlan(true, project.id)}
                                     aria-label={t("Open plan: {{name}}", { name: project.name })}
+                                    aria-describedby={describedBy}
                                     className={cx('w-full py-1 text-start rounded flex flex-col gap-0.5 can-hover:hover:text-accent-fg', FOCUS_RING)}
                                 >
                                     {/* Up to two lines: this list's job is to name the
                                         courses, and one line on a phone cut every name. */}
                                     <span className="flex items-start gap-2 min-w-0">
                                         <bdi className="min-w-0 flex-1 line-clamp-2 break-words font-medium leading-snug text-slate-800 dark:text-slate-100" title={project.name}>{project.name}</bdi>
-                                        {verdict && <VerdictPill verdict={verdict} t={t} />}
+                                        {verdict && <VerdictPill verdict={verdict} t={t} id={pillId} />}
                                     </span>
-                                    {line && <span className="text-pretty text-sm text-slate-500 dark:text-slate-400">{line}</span>}
+                                    {line && <span id={lineId} className="text-pretty text-sm text-slate-500 dark:text-slate-400">{line}</span>}
                                 </button>
                                 {drift && (
                                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1">

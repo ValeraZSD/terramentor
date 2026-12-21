@@ -464,7 +464,10 @@ export default function ProjectsGrid() {
                                             variant="neutral"
                                             size="sm"
                                             className="shrink-0 ms-auto"
-                                            aria-pressed={inReorder}
+                                            // A button that says what it does next, not a toggle:
+                                            // a pressed state on a name that changes reads
+                                            // "Done, pressed" to a screen reader.
+                                            data-reorder-toggle={inReorder ? 'on' : 'off'}
                                             icon={inReorder ? <Check className="w-4 h-4" aria-hidden="true" /> : <ArrowUpDown className="w-4 h-4" aria-hidden="true" />}
                                             onClick={() => setReordering(!inReorder)}
                                         >

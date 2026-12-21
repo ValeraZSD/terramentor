@@ -282,8 +282,8 @@ export default function Layout({ children }: { children: ReactNode }) {
 
     // The global surfaces share a tab strip instead of a back arrow.
     const isGlobalView = view === 'today' || view === 'projects' || view === 'atlas';
-    // No Schedule or Calendar tab: a project's dates are set and read on its
-    // Projects card, and its plan is the verdict in the course's own header.
+    // No Schedule or Calendar tab: a course's dates are set in its plan panel
+    // (its card's menu), and its plan is the verdict in the course's own header.
     const globalTabs = [
         { key: 'today' as const, label: t("Today") },
         { key: 'projects' as const, label: t("Courses") },

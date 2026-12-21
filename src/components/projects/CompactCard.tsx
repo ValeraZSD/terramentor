@@ -49,17 +49,20 @@ export function CompactCard({
                     <ProjectIcon icon={icon} className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 flex-1 self-center">
-                    <button
-                        type="button"
-                        onClick={e => { e.stopPropagation(); onOpen(); }}
-                        aria-label={t("Open {{name}}", { name })}
-                        title={name}
-                        data-row="title"
-                        className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-slate-900 dark:text-white line-clamp-2', FOCUS_RING)}
-                    >
-                        {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
-                        <bdi>{name}</bdi>
-                    </button>
+                    {/* Each course is a heading under the page's h2, so a screen reader can move card to card. */}
+                    <h3>
+                        <button
+                            type="button"
+                            onClick={e => { e.stopPropagation(); onOpen(); }}
+                            aria-label={t("Open {{name}}", { name })}
+                            title={name}
+                            data-row="title"
+                            className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-slate-900 dark:text-white line-clamp-2', FOCUS_RING)}
+                        >
+                            {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
+                            <bdi>{name}</bdi>
+                        </button>
+                    </h3>
                     {meta && (
                         <div className="mt-0.5 text-sm flex items-center gap-1.5 min-w-0 text-slate-500 dark:text-slate-400">
                             {meta}

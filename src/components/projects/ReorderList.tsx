@@ -6,7 +6,7 @@
 //
 // The arrows are the single-press way to move (WCAG 2.5.7); the handle is
 // also a keyboard drag (Space, the arrows, Space), said aloud by `useDragA11y`.
-import type { CSSProperties } from 'react';
+import { useId, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DndContext, closestCenter, type DragEndEvent, type DragStartEvent, type SensorDescriptor, type SensorOptions, type Announcements, type ScreenReaderInstructions } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -52,6 +52,8 @@ function ReorderRow({ project, onUp, onDown }: { project: Project; onUp?: () => 
     const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: project.id });
     const accent = useAccentVars(project.color) as CSSProperties;
     const flash = useDropFlash(`project:${project.id}`);
+    // Every row has the same two arrows: each is described by its row's name.
+    const nameId = useId();
     const style: CSSProperties = {
         ...accent,
         ...flash?.style,
@@ -88,9 +90,9 @@ function ReorderRow({ project, onUp, onDown }: { project: Project; onUp?: () => 
             <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white bg-accent" aria-hidden="true">
                 <ProjectIcon icon={project.icon} className="h-4 w-4" />
             </span>
-            <bdi className="min-w-0 flex-1 line-clamp-2 break-words font-medium leading-snug text-slate-900 dark:text-white" title={project.name}>{project.name}</bdi>
-            <IconButton label={t("Move earlier")} tooltip={false} disabled={!onUp} onClick={onUp} icon={<ArrowUp className="w-4 h-4" />} />
-            <IconButton label={t("Move later")} tooltip={false} disabled={!onDown} onClick={onDown} icon={<ArrowDown className="w-4 h-4" />} />
+            <bdi id={nameId} className="min-w-0 flex-1 line-clamp-2 break-words font-medium leading-snug text-slate-900 dark:text-white" title={project.name}>{project.name}</bdi>
+            <IconButton label={t("Move earlier")} aria-describedby={nameId} tooltip={false} disabled={!onUp} onClick={onUp} icon={<ArrowUp className="w-4 h-4" />} />
+            <IconButton label={t("Move later")} aria-describedby={nameId} tooltip={false} disabled={!onDown} onClick={onDown} icon={<ArrowDown className="w-4 h-4" />} />
         </li>
     );
 }

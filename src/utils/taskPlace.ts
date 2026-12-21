@@ -313,8 +313,8 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
         case 'media_describe':
             return { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
 
-        // Each course's words are in its Edit project dialog; a short course
-        // is drawn on the strip at the top of the projects page.
+        // Each course's words are in its Edit dialog; a short course is a card
+        // on the Courses page like any other.
         case 'search_words':
         case 'short_course':
             return { go: 'route', route: '/projects', openKey: k("Open the courses page") };

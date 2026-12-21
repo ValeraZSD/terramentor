@@ -185,8 +185,8 @@ export default function App() {
                         <Route path="/projects" element={
                             <RouteChunk name={k("Courses Grid")} load={importProjectsGrid} />
                         } />
-                        {/* The Schedule screen is now each Projects card's
-                            dates strip, and the library Calendar is gone with
+                        {/* The Schedule screen is now each course's plan panel
+                            (its card's menu), and the library Calendar is gone with
                             the courses' own; an old link or bookmark lands there. */}
                         <Route path="/schedule" element={<Navigate to="/projects" replace />} />
                         <Route path="/calendar" element={<Navigate to="/projects" replace />} />
