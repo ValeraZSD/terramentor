@@ -416,7 +416,7 @@ export default function ModelPicker({
                                             label={tr("Delete {{name}}", { name: row.model })}
                                             onClick={e => { e.stopPropagation(); onDelete(row.model); }}
                                             icon={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-                                            className="opacity-0 can-hover:group-hover:opacity-100 focus-visible:opacity-100 touch:opacity-100 hover:text-red-600 dark:hover:text-red-400"
+                                            className="opacity-0 can-hover:group-hover:opacity-100 focus-visible:opacity-100 touch:opacity-100"
                                         />
                                     )}
                                 </div>

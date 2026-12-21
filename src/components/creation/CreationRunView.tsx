@@ -260,7 +260,7 @@ export default function CreationRunView() {
                             size="sm"
                             variant="neutral"
                             // Opaque: the outline variant is see-through, and the row under it read through the label.
-                            className="pointer-events-auto bg-white shadow-md dark:bg-slate-800"
+                            className="pointer-events-auto bg-surface shadow-md"
                             icon={away === 'up' ? <ArrowUp className="h-4 w-4" /> : <ArrowDown className="h-4 w-4" />}
                             onClick={() => setFollow(true)}
                         >
