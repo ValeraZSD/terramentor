@@ -875,16 +875,17 @@ html[data-larger-ui] [data-tick-bar] > [data-tick] {
   }
 }
 /* A course card says what its course is about only in a grid of few cards
-   (`data-few`, FEW_CARDS in projects/CompactCard.tsx) at least two columns
-   wide (2 x 21.25rem + the 1.5rem gap): there three short cards read as
-   unfinished, while a phone's one column or a long list wants them short. */
-[data-card-grid] {
+   (`data-few`, FEW_CARDS in projects/CompactCard.tsx) at least 40rem wide,
+   which the 42rem column of a single course passes (columnRem, ProjectsGrid):
+   there one to three short cards read as unfinished, while a phone's one
+   column or a long list wants them short. */
+[data-card-grid][data-few] {
   container-type: inline-size;
 }
 [data-card-desc] {
   display: none;
 }
-@container (min-width: 44rem) {
+@container (min-width: 40rem) {
   [data-card-grid][data-few] [data-card-desc] {
     display: -webkit-box;
     -webkit-box-orient: vertical;

@@ -23,8 +23,8 @@ import { cx, FOCUS_RING } from '../ui/vocabulary';
 export const COMPACT_GRID = 'grid gap-x-6 gap-y-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,21.25rem),1fr))]';
 
 /**
- * Up to this many cards a grid is "few" (`data-few`) and, two columns wide or
- * more, each card says what its course is about: three short cards on a wide
+ * Up to this many cards a grid is "few" (`data-few`) and, 40rem wide or more
+ * (one course's column on a computer is 42rem), each card says what its course is about: three short cards on a wide
  * screen read as unfinished, while fourteen with a paragraph each are a wall
  * to scan, and on a phone the paragraph pushes Study off the screen.
  */
@@ -72,7 +72,7 @@ export function CompactCard({
                         aria-label={t("Open {{name}}", { name })}
                         title={name}
                         data-row="title"
-                        className={cx('-mx-1 px-1 max-w-full text-start rounded font-medium leading-snug text-slate-900 dark:text-white line-clamp-2', FOCUS_RING)}
+                        className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-slate-900 dark:text-white line-clamp-2', FOCUS_RING)}
                     >
                         {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
                         <bdi>{name}</bdi>

@@ -595,7 +595,7 @@ section('the page stays usable when the library changes under it');
 }
 {
     // Three short cards on a wide screen read as unfinished: a grid of few
-    // courses says what each is about, by CSS only where it has two columns
+    // courses says what each is about, by CSS only where it has the room
     // (a phone's one column keeps Study on the screen).
     const few = LIB.filter(p => p.status !== 'active' || ['Organic chemistry', 'Linear algebra', 'Dutch grammar'].includes(p.name))
         .map(p => (p.name === 'Linear algebra' ? { ...p, description: 'Vectors, matrices and the maps between them.' } : p));
@@ -607,9 +607,9 @@ section('the page stays usable when the library changes under it');
     check('…a course with no description draws no empty line', !pg.card('Organic chemistry')?.querySelector('[data-card-desc]'), 'an empty description line');
     pg.close();
     const css = (await import('node:fs')).readFileSync(resolve(root, 'src/index.css'), 'utf8');
-    const rule = css.match(/@container \(min-width: 44rem\) \{\s*\[data-card-grid\]\[data-few\] \[data-card-desc\] \{[^}]*display: -webkit-box/);
-    check('the description is hidden unless the grid is few and two columns wide (index.css)',
-        !!rule && /\[data-card-desc\] \{\s*display: none;/.test(css) && /\[data-card-grid\] \{\s*container-type: inline-size;/.test(css), rule ? 'rule found' : 'no rule');
+    const rule = css.match(/@container \(min-width: 40rem\) \{\s*\[data-card-grid\]\[data-few\] \[data-card-desc\] \{[^}]*display: -webkit-box/);
+    check('the description is hidden unless the grid is few and at least 40rem wide (index.css)',
+        !!rule && /\[data-card-desc\] \{\s*display: none;/.test(css) && /\[data-card-grid\]\[data-few\] \{\s*container-type: inline-size;/.test(css), rule ? 'rule found' : 'no rule');
 }
 {
     // An imported course can carry any string as a date.

@@ -415,8 +415,9 @@ export default function ProjectsGrid() {
                         </h2>
                         {/* One line at every width: a button is a fixed height,
                             so a wrapped label is two lines pressed into 40px.
-                            The heading beside it wraps instead. */}
-                        <Button variant="primary" className="shrink-0 whitespace-nowrap" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                            The heading beside it wraps instead. `ms-auto`
+                            keeps it at the end where the heading is hidden. */}
+                        <Button variant="primary" className="shrink-0 whitespace-nowrap ms-auto" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
                             {t("New course")}
                         </Button>
                     </div>
