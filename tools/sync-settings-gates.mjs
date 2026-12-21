@@ -801,7 +801,7 @@ if (bundle) {
         // Known before the press: a red line over a button that still looked usable was a trap.
         const s = await show('connect', { [INFO]: { available: true, owner: false, name: 'home-server' } }, link(good));
         const NOTE = "Connecting a computer needs this library's password, and this browser is not signed in with it.";
-        check('it says so before any press', s.text().includes(NOTE), s.text());
+        check('the password note shows before any press', s.text().includes(NOTE), s.text());
         check('…and Connect is greyed out', s.button('Connect this computer')?.disabled === true);
         check('…Cancel still works', s.button('Cancel')?.disabled === false);
         s.close();

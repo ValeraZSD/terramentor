@@ -31,9 +31,9 @@ const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
 export function librarySummary(db) {
     const count = (sql) => db.prepare(sql).pluck().get();
     return {
-        courses: count('SELECT COUNT(*) FROM projects WHERE deleted_at IS NULL'),
-        topics: count('SELECT COUNT(*) FROM nodes WHERE deleted_at IS NULL'),
-        cards: count('SELECT COUNT(*) FROM flashcards WHERE deleted_at IS NULL'),
+        courses: count('SELECT COUNT(*) FROM live_projects'),
+        topics: count('SELECT COUNT(*) FROM live_nodes'),
+        cards: count('SELECT COUNT(*) FROM live_flashcards'),
         reviews: count('SELECT COUNT(*) FROM review_log'),
         files: namedFiles(db).size,
     };
