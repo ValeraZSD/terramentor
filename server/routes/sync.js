@@ -265,7 +265,6 @@ app.get('/api/sync-client/return', wrap(async (req, res) => {
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        'x-not-app-shell': '1',
     });
     res.status(result.ok ? 200 : 400).send(returnPage(result, getSetting('ui_language', 'auto')));
 }));

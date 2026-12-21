@@ -90,6 +90,8 @@ function desktop(name) {
     const db = new Database(template);
     db.pragma('foreign_keys = ON');
     const secrets = new Map();
+    // faults.write: an error the credentials file throws on the next write.
+    const faults = { write: null };
     const net = { offline: false, hook: null, requests: [], alone: 0 };
     const fetchVia = async (u, o = {}) => {
         const url = String(u);
@@ -111,14 +113,17 @@ function desktop(name) {
         stores,
         appBase: 'http://127.0.0.1:47001',
         readSecret: (k) => secrets.get(k) ?? '',
-        writeSecret: (k, v) => (v ? secrets.set(k, v) : secrets.delete(k)),
+        writeSecret: (k, v) => {
+            if (faults.write) throw faults.write;
+            return v ? secrets.set(k, v) : secrets.delete(k);
+        },
         openBrowser: (url) => { opened.push(url); return true; },
         fetch: fetchVia,
         now: () => clock,
         backupDir: dir,
         computerName: name,
     });
-    const d = { name, db, secrets, net, dir, opened, stores, driver: make(), restart() { d.driver = make(); return d; } };
+    const d = { name, db, secrets, faults, net, dir, opened, stores, driver: make(), restart() { d.driver = make(); return d; } };
     d.one = (sql, ...a) => db.prepare(sql).get(...a);
     d.run = (sql, ...a) => db.prepare(sql).run(...a);
     d.status = () => d.driver.status();
@@ -297,7 +302,9 @@ const A = desktop('A');
     // The screen promises a backup before the first sync: kept even when
     // nothing here is replaced, since the first round rewrites rows it pulls.
     const saved = readdirSync(A.dir).filter(f => f.startsWith('before-sync-'));
-    check('this computer\'s library is saved before the first sync, and the status names it', [saved.length, A.status().backup?.file === join(A.dir, saved[0] ?? '-')], [1, true]);
+    check('this computer\'s library is saved before the first sync, and the status names it', [saved.length, A.status().backup?.file === (saved[0] ?? '-')], [1, true]);
+    // A file name, never the full path: the status is read by phones too.
+    check('…by its file name, not the path on this computer', /[\\/]/.test(A.status().backup?.file ?? '/'), false);
     if (saved.length) {
         const copy = new Database(join(A.dir, saved[0]), { readonly: true });
         check('…whole: the saved copy holds Biology', copy.prepare("SELECT COUNT(*) FROM projects WHERE name = 'Biology'").pluck().get(), 1);
@@ -490,9 +497,14 @@ console.log('--- an edit made while a round runs survives it ---');
     await A.idle();
     A.net.hook = null;
     check('the edit made during the round is still here', A.one("SELECT COUNT(*) AS n FROM nodes WHERE title = 'Typed during the round'").n, 1);
-    A.driver.syncNow();
+    // No press: the 30-second clock alone takes it up. The round's end once
+    // counted the edit as already seen, so it waited for the next edit.
+    A.driver._tick();
+    clock += LOCAL_CHANGE_WAIT_MS + 1000;
+    A.driver._tick();
     await A.idle();
-    check('…and goes up with the next round', masterDb.prepare("SELECT COUNT(*) FROM nodes WHERE title = 'Typed during the round'").pluck().get(), 1);
+    check('…and goes up 30 seconds later by itself', masterDb.prepare("SELECT COUNT(*) FROM nodes WHERE title = 'Typed during the round'").pluck().get(), 1);
+    check('…and then nothing waits', A.status().waiting.lines, 0);
 }
 
 // ============================================================================
@@ -568,7 +580,7 @@ const C = desktop('C');
     saved.close();
     check('…then the account\'s library is here, and History is not', [sameAsMaster(C), live(C.db, 'projects'), C.one("SELECT COUNT(*) AS n FROM projects WHERE name = 'History'").n],
         [[], masterSummary().courses, 0]);
-    check('the status names the backup', C.status().backup?.file === join(C.dir, backups[0]), true);
+    check('the status names the backup', C.status().backup?.file === backups[0], true);
 }
 
 const D = desktop('D');
@@ -655,7 +667,17 @@ console.log('--- a sign-up that takes a while, a reloaded tab, a busy server ---
     check('a sign-up that took twenty minutes still connects', [first.ok, L.status().phase], [true, 'idle']);
     check('the tab reloaded after it: the same answer, nothing claimed twice', await L.driver.finishConnect(ask), first);
     check('…the master holds one key for it', listDevices().filter(x => x.via === 'sync' && x.name === 'L').length, 1);
+    // A credentials file that cannot be written at Turn off: the press fails,
+    // and sync is not left "stopping", which ignored every later press.
+    L.faults.write = new Error('the credentials file could not be written');
+    const failed = await L.driver.disconnect().then(() => 'done', () => 'refused');
+    L.faults.write = null;
+    check('a Turn off that cannot clear the key here fails', failed, 'refused');
+    L.driver.syncNow();
+    await L.idle();
+    check('…and sync is not stuck: the next round finds the key gone on the master', L.status().phase, 'removed');
     await L.driver.disconnect();
+    check('…and Turn off then goes through', [L.status().phase, L.secrets.has(CONNECTION_SECRET)], ['off', false]);
     clock -= 20 * 60_000;
 
     const B2 = desktop('busy');
@@ -664,6 +686,30 @@ console.log('--- a sign-up that takes a while, a reloaded tab, a busy server ---
     check('a claim the server asks to wait with: busy, try again in a while', (await B2.driver.finishConnect({ code: 'c'.repeat(43), state: h.p.state })).reason, 'busy');
     B2.net.hook = null;
     check('…and nothing was turned on here', [syncIsOn(B2.db), B2.secrets.has(CONNECTION_SECRET), B2.status().phase], [false, false, 'off']);
+}
+
+// Turn off while "Keep this computer's library" waits on the site: the request
+// under way is cut, not waited out (a minute, the request timeout).
+{
+    const W = desktop('W');
+    course(W.db, 'Chemistry', 1, 1);
+    await browserConnect(W);
+    check('(a computer with a library of its own is asked)', W.status().phase, 'choose');
+    let held = false, release = null;
+    W.net.hook = (url, o) => (!url.endsWith('/api/sync/replace') ? null : new Promise((res, rej) => {
+        held = true;
+        release = () => res(null);
+        const cut = () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        if (o.signal?.aborted) cut(); else o.signal?.addEventListener('abort', cut);
+    }));
+    W.driver.choose('computer');
+    while (!held) await new Promise(r => setTimeout(r, 5));
+    const off = W.driver.disconnect();
+    const how = await Promise.race([off.then(() => 'cut'), new Promise(r => setTimeout(() => r('waited'), 2000))]);
+    if (how !== 'cut') { release(); await off; }
+    W.net.hook = null;
+    check('Turn off while the choice is applied: the request under way is cut', how, 'cut');
+    check('…sync off, this computer\'s library as it was', [W.status().phase, syncIsOn(W.db), W.one("SELECT COUNT(*) AS n FROM projects WHERE name = 'Chemistry'").n], ['off', false, 1]);
 }
 
 // The browser's way back, with the headers a browser sends: the account's site

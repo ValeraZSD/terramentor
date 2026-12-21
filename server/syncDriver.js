@@ -29,7 +29,7 @@
 // the library. No database import: the app and the gates hand everything in.
 
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { queueWholeLibrary, roundState, syncRound } from './syncDevice.js';
 import { fileRound, fileState } from './syncFiles.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
@@ -134,6 +134,12 @@ export function createSyncDriver(deps) {
         const r = db.prepare('SELECT COUNT(*) AS n, MAX(changed_at) AS m FROM sync_changes').get();
         return `${r.n}|${r.m ?? ''}`;
     };
+    // Change lines carry SQLite's clock (syncChanges.js NOW), so a round's
+    // start is read from the same clock.
+    const lineClock = () => db.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now') AS t").get().t;
+    // An edit made while a round ran is still queued (an answered line is only
+    // cleared at the time it was sent with): its 30 seconds start at the end.
+    const editedSince = (at) => syncIsOn(db) && !!db.prepare('SELECT 1 FROM sync_changes WHERE changed_at >= ? LIMIT 1').get(at);
 
     // ---- running one thing at a time ------------------------------------------------
 
@@ -141,6 +147,7 @@ export function createSyncDriver(deps) {
         if (s.running) { if (label !== 'choose') s.again = true; return s.running; }
         s.abort = new AbortController();
         s.lastAttemptAt = now();
+        const since = lineClock();
         s.running = (async () => {
             try {
                 await job();
@@ -161,7 +168,7 @@ export function createSyncDriver(deps) {
                 log(`[sync] ${label} failed: ${err?.message ?? err}`);
             } finally {
                 s.lastSig = sig();
-                s.changeSeenAt = null;
+                s.changeSeenAt = editedSince(since) ? now() : null;
                 s.running = null;
                 s.abort = null;
                 if (s.again && !s.stopping && !s.choice) {
@@ -397,8 +404,12 @@ export function createSyncDriver(deps) {
     function choose(keep) {
         if (!s.choice || !['computer', 'account'].includes(keep) || s.running) return { refused: 'nothing_to_choose' };
         s.choice = null;
-        const master = client();
-        run('choose', () => (keep === 'computer' ? keepComputer(master, { replace: true }) : keepAccount(master, { empty: true })));
+        // The client is made inside the job: run() makes the abort signal a
+        // Turn off cuts the request under way with.
+        run('choose', () => {
+            const master = client();
+            return keep === 'computer' ? keepComputer(master, { replace: true }) : keepAccount(master, { empty: true });
+        });
         return { ok: true };
     }
 
@@ -426,7 +437,15 @@ export function createSyncDriver(deps) {
         try {
             if (conn && !s.removed) await httpMaster({ url: conn.url, key: conn.key, fetch: fetchImpl, timeoutMs: 8000 }).disconnect();
         } catch { /* offline: the key stays listed on the master until it is removed there */ }
-        writeSecret(CONNECTION_SECRET, '');
+        try {
+            writeSecret(CONNECTION_SECRET, '');
+        } catch (err) {
+            // The credentials file could not be written: the key stays here and
+            // the press fails. Sync goes on (its next round finds the key gone
+            // on the master) rather than ignoring every press from now on.
+            s.stopping = false;
+            throw err;
+        }
         if (syncIsOn(db) && !isMaster(db)) disableSync(db);
         Object.assign(s, {
             connection: null, handover: null, choice: null, firstCopy: null, removed: false, paused: null, offline: null,
@@ -542,7 +561,8 @@ export function createSyncDriver(deps) {
             clockWarning: s.clockWarning,
             storage: s.account?.storage ?? null,
             notices: [...s.notices],
-            backup: s.backup ? { file: s.backup.file, at: s.backup.at } : null,
+            // The file name only: phones read this status too.
+            backup: s.backup ? { file: basename(s.backup.file), at: s.backup.at } : null,
         };
     }
 
