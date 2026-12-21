@@ -742,6 +742,51 @@ if (LB) {
     const globeLabels = read('src/components/atlas/GlobeMap.tsx') || '';
     check('…and the map names the place reached that way',
         /wrapLabel\(label\.topic\.title,[^;]*'bottom'\)/.test(globeLabels));
+
+    // A topic's name is whole or absent: one that runs off the side of the map
+    // slides back in while it still stands over its point, and is dropped once
+    // it cannot; nothing is placed under a panel floating over the map.
+    // 'Reading Practice' is 16 characters, 112px + 6px of box.
+    const stub = () => ({
+        drawn: [], font: '', globalAlpha: 1, textAlign: '', lineJoin: '', lineWidth: 0, strokeStyle: '', fillStyle: '',
+        measureText: (t) => ({ width: t.length * 7 }),
+        strokeText() { }, fillText(t) { this.drawn.push(t); },
+    });
+    const style = { size: 12, weight: 600, alpha: 1 };
+    const one = (fn) => {
+        const c = stub();
+        const lab = LB.createLabeller(c, { width: 400, height: 300, ink: '#000', halo: '#fff' });
+        const ok = fn(lab);
+        lab.flush();
+        return { ok, c };
+    };
+    const slid = (() => {
+        const c = stub();
+        let x = null;
+        c.fillText = function (t, cx) { this.drawn.push(t); x = cx; };
+        const lab = LB.createLabeller(c, { width: 400, height: 300, ink: '#000', halo: '#fff', defer: false });
+        const ok = lab.wrapLabel('Reading Practice', 380, 150, style, 300);
+        return { ok, x };
+    })();
+    check('a name running off the right edge slides back in, whole',
+        slid.ok && slid.x != null && slid.x + 56 <= 400 - 2 + 1e-9 && slid.x - 56 >= 0, JSON.stringify(slid));
+    check('…and is dropped when sliding it in would leave its point outside it',
+        !one(lab => lab.wrapLabel('Reading Practice', 398, 150, style, 300)).ok);
+    check('a name cut by the top of the map is dropped, not printed in half',
+        !one(lab => lab.wrapLabel('Reading Practice', 200, 3, style, 300)).ok);
+    check('a name under a panel over the map is not placed there',
+        !one(lab => { lab.reserve(150, 130, 260, 170); return lab.wrapLabel('Reading Practice', 200, 150, style, 300); }).ok);
+    check('…and the map reserves every panel floating over it before placing names',
+        /querySelectorAll\('\[data-map-chrome\] \.pointer-events-auto'\)[\s\S]{0,400}labeller\.reserve\(/.test(globeLabels));
+
+    // Up close every city wears its own topic's colour, not only a started one:
+    // an untouched city of one course inside a country shared with another
+    // kept the country's mixed colour while its dot said which course it was.
+    check('every city is filled in its topic\'s colour, started or not',
+        /const \{ fill \} = dotPaint\(topic\);\s*if \(fill === ground/.test(globeLabels)
+        && !/if \(step === 0\) continue;/.test(globeLabels));
+    check('a dot whose name is on the map is ringed in the name\'s ink',
+        /if \(placedName && ring\) named\.push/.test(globeLabels) && /ctx\.strokeStyle = palette\.ink;\s*ctx\.lineWidth = 1\.5;/.test(globeLabels));
 }
 
 // ---- what to study next -------------------------------------------------------

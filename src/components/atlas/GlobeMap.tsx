@@ -285,6 +285,8 @@ const SPIN_FLOOR = 0.012;
 const CITY_DETAIL = 0.45;
 /** Half the box the replay's head keeps clear of names, px: its marker and glow. */
 const HEAD_CLEAR = 12;
+/** The margin kept clear round a panel floating over the map, px. */
+const CHROME_CLEAR = 4;
 /** How far above its dot the place a replay reaches has its name's bottom
  *  edge, px: where a one-line name centred 30px up always ended. */
 const LANDED_NAME_LIFT = 22.5;
@@ -1572,39 +1574,53 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
 
         // ---- the cities, arriving with the topics. Zoomed in, a country is
         // the topics it holds, each a place of about one size with a border of
-        // its own (`globeCities.ts`). A city the learner has started is filled
-        // in its progress colour; every city gets its border.
+        // its own (`globeCities.ts`). Every city is filled in its topic's own
+        // colour, the one its dot carries: the course's hue at the topic's
+        // rung. Only started cities used to be filled, so an untouched city
+        // kept the country's colour, a mix of every course in it, while its
+        // dot said which course it was. Every city gets its border.
         if (cityMap && cityA > 0.01) {
             for (const land of terrain.territories) {
                 const country = cityMap.get(land.id);
-                if (!country || !land.loops.some(facesUs)) continue;
+                const p = byRegion.get(land.id);
+                if (!country || !p || !land.loops.some(facesUs)) continue;
                 const here = presence.get(land.id) ?? 1;
-                // A city fills out to past its coast, so a filled one is drawn
-                // clipped to the country's outline, and its outer edge is the
-                // coast. Only those need the clip: up close a country covers the
-                // screen, and a clip that size is costly, so a country with no
-                // started city on screen (most of them) takes none.
-                const started: { c: City; fill: string }[] = [];
+                // A city fills out to past its coast, so the fills are drawn
+                // clipped to the country's outline, and a city's outer edge is
+                // the coast. Up close a country covers the screen and a clip
+                // that size is costly, so a country whose cities all wear its
+                // own colour (one course, nothing started) takes none, and the
+                // rest take one fill per colour rather than one per city.
+                const ground = landPaint(p.region);
+                const byFill = new Map<string, { fill: string; alpha: number; cities: City[] }>();
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
                     if (!topic) continue;
-                    const { step, fill } = dotPaint(topic);
-                    if (step === 0) continue;
-                    if (c.loops.some(facesUs)) started.push({ c, fill });
+                    const { fill } = dotPaint(topic);
+                    if (fill === ground || !c.loops.some(facesUs)) continue;
+                    const off = !!traceAt && !traceAt.has(c.id);
+                    const key = off ? `~${fill}` : fill;
+                    let group = byFill.get(key);
+                    if (!group) byFill.set(key, group = { fill, alpha: off ? TRACE_TOPIC_DIM : 1, cities: [] });
+                    group.cities.push(c);
                 }
-                if (started.length) {
+                if (byFill.size) {
                     ctx.save();
                     ctx.beginPath();
                     let front = false;
                     for (const loop of land.loops) if (facesUs(loop)) front = traceLoop(loop) || front;
                     if (front) {
                         ctx.clip('evenodd');
-                        for (const { c, fill } of started) {
+                        for (const { fill, alpha, cities } of byFill.values()) {
+                            // Cities of one country never overlap, so one
+                            // even-odd path of them all fills what one each did.
                             ctx.beginPath();
                             let any = false;
-                            for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
+                            for (const c of cities) {
+                                for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
+                            }
                             if (!any) continue;
-                            ctx.globalAlpha = cityA * here * (traceAt && !traceAt.has(c.id) ? TRACE_TOPIC_DIM : 1);
+                            ctx.globalAlpha = cityA * here * alpha;
                             ctx.fillStyle = fill;
                             ctx.fill('evenodd');
                         }
@@ -1933,6 +1949,20 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const labeller = createLabeller(ctx, {
             width: w, height: h, ink: palette.ink, halo: palette.lit, defer: true,
         });
+        // The panels floating over the map (the surface switch, the course
+        // panel, the zoom buttons, the player) cover whatever is drawn under
+        // them, so no name is placed there: one under a panel is cut in half
+        // or hidden whole, and its ground goes to a name the reader can see.
+        const wrapEl = wrapRef.current;
+        if (wrapEl) {
+            const base = wrapEl.getBoundingClientRect();
+            for (const el of wrapEl.querySelectorAll('[data-map-chrome] .pointer-events-auto')) {
+                const r = el.getBoundingClientRect();
+                if (r.width < 1 || r.height < 1) continue;
+                labeller.reserve(r.left - base.left - CHROME_CLEAR, r.top - base.top - CHROME_CLEAR,
+                    r.right - base.left + CHROME_CLEAR, r.bottom - base.top + CHROME_CLEAR);
+            }
+        }
         // The head is painted over every name, so the ground it stands on is
         // claimed first: a name placed there is a name the arrow covers, or
         // one printed across the thing the reader is following.
@@ -1957,7 +1987,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // journey is drawn between them at every distance and the ends of a
         // line have to be somewhere.
         if (detail > 0.01 || traceAt) {
-            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; claim?: LabelClaim }[] = [];
+            /** A dot that may take a name: where its ring goes if the name
+             *  lands (null for a dot already ringed in the accent, or off the
+             *  frame), and how strong the dot was drawn. */
+            type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
+            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; ring: Ring | null; claim?: LabelClaim }[] = [];
             const namesIn = nameFade > 0;
             for (const { p, v: cv } of visible) {
                 if (cv[2] < -0.02) continue;
@@ -2015,6 +2049,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // invisible discs is what the floor above would otherwise
                     // cost on every frame of every replay.
                     if (alpha <= 0.004 && lit <= 0.02) continue;
+                    let ring: Ring | null = null;
                     if (shown) {
                         ctx.globalAlpha = alpha;
                         // A dot is a small cap ON THE GROUND, drawn the way a
@@ -2044,7 +2079,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                             ctx.strokeStyle = acc(0.95);
                             ctx.lineWidth = 2;
                             ctx.stroke();
-                        } else if (rr > 2) {
+                        } else {
+                            ring = { x: s.x, y: s.y, ...shape, a: alpha };
+                        }
+                        if (ring && rr > 2) {
                             // Ink, not the hairline rim: a dot now stands on
                             // ground painted from the same ramp, and an untouched
                             // topic on an untouched territory is one colour on
@@ -2056,7 +2094,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                         }
                     }
                     if (nameable && edge > 0.5) {
-                        wanted.push({ topic, x: s.x, y: s.y, slot: slot++, dot: edge });
+                        wanted.push({ topic, x: s.x, y: s.y, slot: slot++, dot: edge, ring });
                     }
                 }
             }
@@ -2078,7 +2116,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             wanted.sort((a, b) => labelOrder(a.claim!, b.claim!));
             const fades = nameAlphaRef.current;
             const onScreen = new Set<number>();
-            for (const { topic, x, y, dot } of wanted) {
+            const named: { ring: Ring; a: number }[] = [];
+            for (const { topic, x, y, dot, ring } of wanted) {
                 onScreen.add(topic.id);
                 const want = nameFade * dot * (matched && !matched.has(topic.id) ? 0.3 : 1)
                     // While the planet is TURNING it carries no topic names.
@@ -2107,8 +2146,23 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 }, Math.min(w * 0.5, 210), 2);
                 fades.set(topic.id, placedName ? next : 0);
                 if (placedName && Math.abs(next - want) > 0.01) fading = true;
+                if (placedName && ring) named.push({ ring, a: ring.a * Math.min(1, next) });
             }
             for (const id of [...fades.keys()]) if (!onScreen.has(id)) fades.delete(id);
+            // A dot whose name is on the map wears a ring in the name's own
+            // ink, so it reads as the place that name belongs to; the rest
+            // keep the quiet coast-coloured edge. It fades with its name.
+            // Under the text: the names are painted on `flush()`.
+            ctx.strokeStyle = palette.ink;
+            ctx.lineWidth = 1.5;
+            for (const { ring, a } of named) {
+                if (a < 0.02) continue;
+                ctx.globalAlpha = a;
+                ctx.beginPath();
+                ctx.ellipse(ring.x, ring.y, Math.max(ring.rx, 2.5), Math.max(ring.ry, 2.5), ring.rotation, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
         }
 
         // ---- region names. Placed AFTER the topic names would be placed is

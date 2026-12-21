@@ -151,6 +151,12 @@ export const labelPx = (px: number) => Math.round(px * rootScale);
 /** The clear space kept between two names one above the other, at 100%. */
 export const LABEL_GAP_Y = 5;
 
+/** How close a point's name may come to the side of the map, in px. */
+const EDGE_PX = 2;
+/** How far inside its slid name a point must still stand, in px: the name has
+ *  to be over its own dot, or it reads as the neighbour's. */
+const SLIDE_KEEP_PX = 8;
+
 /** What a name has going for it when two names want the same ground. */
 export interface LabelClaim {
     /** The place the reader picked. */
@@ -395,7 +401,15 @@ export function createLabeller(
         // Held by its bottom edge, a second line grows the name upward, away
         // from what it is above, instead of half a line down onto it.
         const mid = anchor === 'bottom' ? cy - (style.size * 1.16 * lines.length) / 2 : cy;
-        return paint(lines, cx, mid, style, 'middle');
+        // Whole or not at all: a name cut by the edge of the map is half a
+        // name. One that runs off the side slides back in as long as it still
+        // stands over its own point; past that it is dropped.
+        const box = boxOf(lines, cx, mid, style.size, 'middle');
+        const dx = box.x0 < EDGE_PX ? EDGE_PX - box.x0 : box.x1 > width - EDGE_PX ? width - EDGE_PX - box.x1 : 0;
+        const shifted = { ...box, x0: box.x0 + dx, x1: box.x1 + dx };
+        if (cx < shifted.x0 + SLIDE_KEEP_PX || cx > shifted.x1 - SLIDE_KEEP_PX) return false;
+        if (shifted.y0 < 0 || shifted.y1 > height) return false;
+        return free(shifted) && draw(lines, cx + dx, shifted, style);
     };
 
     const placeRegion: Labeller['placeRegion'] = (
