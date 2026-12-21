@@ -1,4 +1,5 @@
-// tools/header-fit-gates.mjs — the top bar never cuts a tab.
+// tools/header-fit-gates.mjs — the top bar never cuts a tab, and the logo is the
+// first thing in it to make room.
 //
 // Run:  node tools/header-fit-gates.mjs
 //       node tools/header-fit-gates.mjs --head   (the bar's tabs from HEAD's Layout.tsx)
@@ -6,8 +7,8 @@
 // WHY. The header is as wide as the page column, and the assistant docks
 // beside it at a width the learner drags, so a 1280px window left a 760px
 // header whose scrolling tab rail drew "Schedul" and hid Atlas. `fitHeader`
-// (src/utils/headerFit.ts) now gives things up in order — the centring, the
-// search's words, then tabs into a "More" menu — and this drives it with the
+// (src/utils/headerFit.ts) gives things up in order — the logo's word, the
+// search's words, the mark, then tabs into a "More" menu — and this drives it with the
 // widths measured in Edge (English, 100% text, mouse) across every header
 // width from a phone to a wide screen, in both directions of the active tab.
 
@@ -24,7 +25,7 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'header-fit-gates-'));
 const outfile = join(scratch, 'headerFit.mjs');
 await esbuild.build({ entryPoints: [join(repoRoot, 'src/utils/headerFit.ts')], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
-const { fitHeader, centresSearch } = await import(pathToFileURL(outfile).href);
+const { fitHeader, fitTitle } = await import(pathToFileURL(outfile).href);
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -45,7 +46,9 @@ const barKeys = [...(/const globalTabs = \[([\s\S]*?)\];/.exec(layout)?.[1] ?? '
 const TABS = barKeys.map(k => WIDTH[k]);
 const ATLAS = barKeys.indexOf('atlas');
 const ALL = TABS.length, all = `all ${ALL} tabs`;
-const base = { gap: 8, search: 159, searchIcon: 40, right: 124, tabs: TABS, tabGap: 4, more: 73.8 };
+const base = { gap: 8, logo: 133.2, mark: 40, search: 159, searchIcon: 40, right: 124, tabs: TABS, tabGap: 4, more: 73.8 };
+// The search and the logo as each form draws them.
+const brand = (f) => (f.logo === 'full' ? base.logo + base.gap : f.logo === 'mark' ? base.mark + base.gap : 0);
 // The switcher's chevron and the gap before it: `gap-1` + `w-4`.
 const CARET = 20;
 const at = (header, active = 0, room = {}) => fitHeader({ ...base, inner: header - 32, ...room }, active);
@@ -55,10 +58,7 @@ const railWidth = (f, active = 0) => f.switcher
         + (f.shown.length < TABS.length ? (f.shown.length ? base.tabGap : 0) + base.more : 0);
 // The tab you are on is on screen: in the rail, or naming the menu button.
 const showsActive = (f, active) => f.shown.includes(active) || (f.switcher && !f.shown.length);
-const roomFor = (header, f) => {
-    const inner = header - 32, search = f.searchIcon ? base.searchIcon : base.search;
-    return f.centred ? (inner - search - 2 * base.gap) / 2 : inner - search - base.right - 2 * base.gap;
-};
+const roomFor = (header, f) => header - 32 - brand(f) - (f.searchIcon ? base.searchIcon : base.search) - base.right - 2 * base.gap;
 
 console.log('\n--- the tabs measured are the tabs drawn ---');
 check(`Layout.tsx draws tabs, and each has a measured width (${barKeys.join(', ')})`,
@@ -69,19 +69,18 @@ check('no width is kept for a tab the bar no longer has', Object.keys(WIDTH).eve
 console.log('\n--- the widths the review hit ---');
 let f = at(760);
 check(`1280px window, assistant open (760px header): ${all}, whole`, f.shown.length === ALL, JSON.stringify(f));
-// The centring is the first thing given up, the search's words the second.
-// (With five tabs that point fell at this very width; with four it is
-// narrower, so the order is checked at every width, not at one.)
 const widths = Array.from({ length: (2200 - 320) / 2 + 1 }, (_, i) => 320 + 2 * i);
-check('narrowing, the centring goes before the search\'s words',
-    widths.every(w => { const r = at(w); return !r.searchIcon || !r.centred; })
-    && widths.some(w => { const r = at(w); return r.shown.length === ALL && !r.centred && !r.searchIcon; }));
-f = at(1280);
-check(`no assistant (1280px header): centred search, ${all}`, f.centred && !f.searchIcon && f.shown.length === ALL, JSON.stringify(f));
-f = at(1400);
-check(`1920px window, assistant open: centred, ${all}`, f.centred && f.shown.length === ALL);
+const stepOf = (r) => (r.logo === 'full' ? 0 : r.logo === 'mark' ? (r.searchIcon ? 2 : 1) : r.shown.length === ALL ? 3 : 4);
+const steps = widths.map(w => stepOf(at(w)));
+check('narrowing, in this order: the logo\'s word, the search\'s words, the mark, then a tab',
+    steps.every((s, i) => !i || s <= steps[i - 1]) && new Set(steps).size === 5, [...new Set(steps)].join());
+check('the full logo never costs the search its words', widths.every(w => { const r = at(w); return r.logo !== 'full' || !r.searchIcon; }));
+f = at(1280, 0, { right: 384 });
+check(`no assistant (1280px header, words beside the actions, an update waiting): the full logo, the search's words, ${all}`,
+    f.logo === 'full' && !f.searchIcon && f.shown.length === ALL, JSON.stringify(f));
 f = at(410);
-check(`1024px window, assistant at its widest (410px): the search is its icon, ${all} still in the rail`, f.searchIcon && f.shown.length === ALL && !f.switcher, JSON.stringify(f));
+check(`1024px window, assistant at its widest (410px): no logo, the search is its icon, ${all} still in the rail`,
+    f.logo === 'none' && f.searchIcon && f.shown.length === ALL && !f.switcher, JSON.stringify(f));
 f = at(410, ATLAS);
 check('…and on Atlas, Atlas stays in the rail', ATLAS >= 0 && f.shown.includes(ATLAS), JSON.stringify(f));
 
@@ -117,33 +116,42 @@ let prev = null, monotone = true;
 for (let w = 320; w <= 2200; w += 2) { const n = at(w).shown.length; if (prev !== null && n < prev) monotone = false; prev = n; }
 check('a wider header never shows fewer tabs', monotone);
 
-// Off the tab views (Settings, a project) the right column took its half of
-// the row only from the `md` VIEWPORT breakpoint up, so on every phone the
-// search sat right of centre, even on Settings, which has no title to protect.
-// Now the bar measures itself (`centresSearch`). Widths measured in Edge on a
-// 390px phone: 44px touch icons, the search as its icon, the header's 4px gap,
-// 8px between the right-hand icons.
-console.log('\n--- off the tab views: centred wherever both sides fit ---');
-check('headerFit.ts exports centresSearch', typeof centresSearch === 'function');
-if (typeof centresSearch === 'function') {
-    const side = (header, left) => centresSearch({ inner: header - 16, gap: 4, search: 44, left, right: 44 + 8 + 44 });
-    const back = 44 + 4;
-    check('390px phone, Settings (the back arrow alone): centred', side(390, 44));
-    check('360px phone, Settings: centred', side(360, 44));
-    check('360px phone, a short project name ("Dutch", 52px): centred', side(360, back + 52));
-    check('390px phone, a long project name (480px): the title keeps the room', !side(390, back + 480));
-    check('a title one pixel too wide for half the row is not centred', !side(390, (390 - 16 - 44 - 8) / 2 + 1));
+// Off the tab views (Settings, a course) the left side is the back arrow and,
+// in a course, its name.
+console.log('\n--- beside a back arrow and a name ---');
+check('headerFit.ts exports fitTitle', typeof fitTitle === 'function');
+if (typeof fitTitle === 'function') {
+    const back = 40, gap = 12;
+    const title = (header, name, room = {}) => fitTitle({ ...base, inner: header - 32, ...room }, back + (name ? gap + name : 0), back + (name ? gap + 192 : 0));
+    const form = (r) => `${r.logo}${r.searchIcon ? '+icon' : ''}`;
+    check('Settings at 1280px (the arrow alone): the full logo', form(title(1280, 0)) === 'full');
+    check('a short name at 1024px: the full logo', form(title(1024, 60)) === 'full');
+    check('a name the logo\'s word would cut: the mark alone, the name whole', form(title(1000, 502)) === 'mark', form(title(1000, 502)));
+    check('a name longer than any bar keeps the search\'s words and the mark (nothing given up would show it whole)',
+        form(title(1280, 3000)) === 'mark', form(title(1280, 3000)));
+    check('a narrow bar: the search is its icon before the name drops under 12rem', form(title(560, 502)) === 'mark+icon', form(title(560, 502)));
+    check('the narrowest bar gives the mark\'s room to the name', form(title(410, 502)) === 'none+icon', form(title(410, 502)));
+    check('a short name never costs more than a long one',
+        widths.every(w => ['full', 'mark', 'mark+icon', 'none+icon'].indexOf(form(title(w, 60))) <= ['full', 'mark', 'mark+icon', 'none+icon'].indexOf(form(title(w, 502)))));
 }
 // The project name is cut inside its own line (ui/OwnLine), so the h1's own
 // scrollWidth is only the cut width: read there, every long name "fitted",
 // the search was centred and a phone showed "Astronomy…".
 const h1Title = /<h1[^>]*>\s*\{[^}]*<OwnLine>/.test(layout);
-const measuresLine = /el\.tagName === 'H1' \? \(el\.querySelector\('\[data-own-line\]'\) \?\? el\)\.scrollWidth/.test(layout);
+const measuresLine = /\(h1\.querySelector\('\[data-own-line\]'\) \?\? h1\)\.scrollWidth/.test(layout);
 check('the title is measured at its full length inside its own line', !h1Title || measuresLine,
     h1Title ? 'the h1 holds an OwnLine but the bar reads the h1\'s own scrollWidth' : '');
-const rightClass = /ref=\{rightRef\}\s*className=\{`([^`]*)`\}/.exec(layout)?.[1] ?? '';
-check('the right column\'s centring is not keyed on a viewport breakpoint',
-    rightClass !== '' && !/\b(sm|md|lg|xl):(grow|basis)/.test(rightClass), rightClass || 'right column not found');
+
+console.log('\n--- how the bar is drawn ---');
+const wide = layout.slice(layout.indexOf(') : (<>'), layout.indexOf('</header>'));
+const wideOrder = ['<BrandLogo', 'ref={leftRef}', '<UpdateControl', '<SearchBar', 't("Assistant")', 't("Settings")'].map(s => wide.indexOf(s));
+check('wide: the logo, the places, then the update (it comes and goes, so before what must not move), the search, the assistant and Settings', wideOrder.every((n, i) => n >= 0 && (!i || n > wideOrder[i - 1])), wideOrder.join());
+check('the logo keeps its word only while the buttons keep theirs', /logo: barLabels \? logo : Infinity/.test(layout) && fitHeader({ inner: 1400, gap: 8, logo: Infinity, mark: 48, search: 160, searchIcon: 40, right: 200, tabs: [60, 70, 50], tabGap: 4, more: 70 }, 0).logo === 'mark');
+const phoneBar = layout.slice(layout.indexOf('{phoneNav ? ('), layout.indexOf(') : (<>'));
+check('phone: the mark alone, and the assistant is not in the top bar (the bottom one has it)',
+    /<BrandLogo word=\{false\} \/>/.test(phoneBar) && !/openAssistant/.test(phoneBar));
+const mark = readFileSync(join(repoRoot, 'src/components/BrandMark.tsx'), 'utf8');
+check('each drawn mark has its own clip id (shared, a hidden copy\'s clip hides the visible mark\'s globe)', /useId\(\)/.test(mark) && !/id="|CULL_ID/.test(mark));
 
 rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

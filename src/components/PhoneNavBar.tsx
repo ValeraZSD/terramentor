@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { House, BookOpen, Map as MapIcon, Settings } from 'lucide-react';
+import { House, BookOpen, Map as MapIcon, MessageSquare, Settings } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../store';
 import { FOCUS_RING } from './ui/vocabulary';
@@ -10,10 +10,17 @@ import { useWordsFit } from '../hooks/useWordsFit';
 
 type Place = 'today' | 'projects' | 'atlas' | 'settings';
 
+/** A cell as wide as its word, never under a thumb's width. */
+const PACKED_CELL = 'flex-auto shrink-0 min-w-[44px] px-0.5';
+
 /** A field that brings up the on-screen keyboard (a date or a colour opens a
  *  picker instead, and a read-only field nothing). */
 function takesTyping(el: Element | null): boolean {
     if (!(el instanceof HTMLElement)) return false;
+    // The assistant covers the bar, so typing in it takes no rows from
+    // anything; kept, the bar still holds the button that opened it, and the
+    // focus goes back there when it closes.
+    if (el.closest('[data-assistant-overlay]')) return false;
     if (el.isContentEditable) return true;
     if (el instanceof HTMLTextAreaElement) return !el.readOnly;
     if (!(el instanceof HTMLInputElement) || el.readOnly) return false;
@@ -82,8 +89,10 @@ function useTyping(): boolean {
 /**
  * The app's places at the bottom of a phone, where the thumb is: Today,
  * Courses, Atlas and Settings, always reachable, inside a course too (a
- * course belongs to Courses, so that one is lit there). Phone only
- * (`usePhoneNav`); a wider window keeps them in the top bar.
+ * course belongs to Courses, so that one is lit there), and last the
+ * assistant, which opens over the page instead of leaving it: a button that
+ * opens a dialog, never the current place. Phone only (`usePhoneNav`); a wider
+ * window keeps them all in the top bar.
  *
  * In normal flow under the page, never `fixed`: the page's last row ends above
  * it and nothing scrolls under it. It publishes its height as `--phone-nav-h`
@@ -95,6 +104,8 @@ export default function PhoneNavBar() {
     const setView = useStore(s => s.setView);
     const status = useStore(s => s.updateStatus);
     const iconsOnly = useStore(s => s.phoneNavIconsOnly);
+    const assistantOpen = useStore(s => s.assistantOpen);
+    const openAssistant = useStore(s => s.openAssistant);
     const typing = useTyping();
     const ref = useRef<HTMLElement | null>(null);
 
@@ -116,22 +127,29 @@ export default function PhoneNavBar() {
 
     const here: Place | null = view === 'workspace' ? 'projects'
         : view === 'today' || view === 'projects' || view === 'atlas' || view === 'settings' ? view : null;
-    const places: { key: Place; label: string; icon: LucideIcon }[] = [
+    const cells: { key: Place | 'assistant'; label: string; icon: LucideIcon }[] = [
         { key: 'today', label: t("Today"), icon: House },
         { key: 'projects', label: t("Courses"), icon: BookOpen },
         { key: 'atlas', label: t("Atlas"), icon: MapIcon },
         { key: 'settings', label: t("Settings"), icon: Settings },
+        { key: 'assistant', label: t("Assistant"), icon: MessageSquare },
     ];
 
     // Each place says its name under its icon: a house, a folder and a folded
     // map each have more than one fair reading, and the word settles it.
-    // Each word whole, on one line, in a quarter of the bar, or the icons
-    // alone (`useWordsFit`); the icons alone too when the learner chose them
+    // Each word whole, on one line: in equal cells where the longest fits its
+    // fifth of the bar, else in cells as wide as their words with the spare
+    // room shared out ("Налаштування" beside "Атлас"), else the icons alone
+    // (`useWordsFit`); the icons alone too when the learner chose them
     // (Settings → General). Without words the bar is shorter and the current
     // place's mark a full circle, not the pill a word sits under.
     const ghostRef = useRef<HTMLDivElement | null>(null);
-    const fits = useWordsFit(ghostRef, `${places.map(p => p.label).join('|')}|${typing}`);
-    const words = fits && !iconsOnly;
+    const packedRef = useRef<HTMLDivElement | null>(null);
+    const wordsKey = `${cells.map(c => c.label).join('|')}|${typing}`;
+    const fitsEqual = useWordsFit(ghostRef, wordsKey);
+    const fitsPacked = useWordsFit(packedRef, wordsKey);
+    const words = (fitsEqual || fitsPacked) && !iconsOnly;
+    const packed = words && !fitsEqual;
 
     if (typing) return null;
     return (
@@ -139,16 +157,22 @@ export default function PhoneNavBar() {
             ref={ref}
             aria-label={t("Main")}
             data-phone-nav=""
-            className="relative shrink-0 grid grid-cols-4 bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 safe-px-1 safe-pb-0"
+            data-cells={packed ? 'packed' : 'equal'}
+            className="relative shrink-0 flex bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 safe-px-1 safe-pb-0"
         >
-            <div ref={ghostRef} aria-hidden="true" className="absolute inset-x-0 top-0 grid grid-cols-4 safe-px-1 overflow-hidden invisible pointer-events-none">
-                {places.map(p => (
+            <div ref={ghostRef} aria-hidden="true" className="absolute inset-x-0 top-0 grid grid-cols-5 safe-px-1 overflow-hidden invisible pointer-events-none">
+                {cells.map(p => (
                     <span key={p.key} className="min-w-0">
                         <span data-word="" className="block px-0.5 text-center text-xs font-semibold leading-tight whitespace-nowrap">{p.label}</span>
                     </span>
                 ))}
             </div>
-            {places.map(({ key, label, icon: Icon }) => {
+            <div ref={packedRef} aria-hidden="true" className="absolute inset-x-0 top-0 safe-px-1 overflow-hidden invisible pointer-events-none">
+                <div data-word="" className="flex whitespace-nowrap">
+                    {cells.map(p => <span key={p.key} className={`${PACKED_CELL} text-center text-xs font-semibold leading-tight`}><span className="px-0.5">{p.label}</span></span>)}
+                </div>
+            </div>
+            {cells.map(({ key, label, icon: Icon }) => {
                 const on = here === key;
                 const mark = key === 'settings' && updateWaits;
                 return (
@@ -157,12 +181,14 @@ export default function PhoneNavBar() {
                         type="button"
                         data-tab=""
                         data-place={key}
+                        aria-haspopup={key === 'assistant' ? 'dialog' : undefined}
+                        aria-expanded={key === 'assistant' ? assistantOpen : undefined}
                         // In a course, Courses is the place it belongs to, not this page.
                         aria-current={on ? (view === key ? 'page' : 'true') : undefined}
-                        onClick={() => setView(key)}
-                        className={`group flex min-w-0 flex-col items-center justify-center gap-1 ${words ? 'pt-2 pb-1.5 min-h-16' : 'min-h-14'} rounded-lg ${FOCUS_RING}`}
+                        onClick={() => (key === 'assistant' ? openAssistant() : setView(key))}
+                        className={`group flex ${packed ? PACKED_CELL : 'min-w-0 flex-1 basis-0'} flex-col items-center justify-center gap-1 ${words ? 'pt-2 pb-1.5 min-h-16' : 'min-h-14'} rounded-lg ${FOCUS_RING}`}
                     >
-                        <span data-place-mark="" className={`relative flex shrink-0 items-center justify-center ${words ? 'h-8 w-14 max-w-full' : 'h-11 w-11'} rounded-full transition-colors ${on
+                        <span data-place-mark="" className={`relative flex shrink-0 items-center justify-center ${packed ? 'h-8 w-full max-w-14' : words ? 'h-8 w-14 max-w-full' : 'aspect-square w-full max-w-11'} rounded-full transition-colors ${on
                             ? 'bg-accent/15 text-accent-fg'
                             : 'text-slate-600 dark:text-slate-300 group-active:bg-slate-100 dark:group-active:bg-slate-700 can-hover:group-hover:bg-slate-100 dark:can-hover:group-hover:bg-slate-700'}`}>
                             <Icon className="w-6 h-6" strokeWidth={on ? 2.25 : 1.75} aria-hidden="true" />

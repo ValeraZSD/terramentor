@@ -1,6 +1,7 @@
 /**
- * How the app's top bar spends its width: the tab rail on the left, the search
- * in the middle, the icons on the right.
+ * How the app's top bar spends its width: the logo and then the places (or, in
+ * a course, its name) on the left; the search and the app's actions on the
+ * right.
  *
  * The header is as wide as the PAGE column, not the window: the assistant docks
  * beside it at a width the learner drags (up to 60% of the screen), so a
@@ -10,9 +11,9 @@
  * fault. So the bar gives things up in a fixed order, each step only when the
  * one before it is not enough, and never cuts a tab:
  *
- *   1. the search sits at the true centre (each side takes half the row);
- *   2. the icons stop taking half and the rail gets their spare room;
- *   3. the search shrinks to its magnifier;
+ *   1. the logo loses its word and is the mark alone;
+ *   2. the search shrinks to its magnifier;
+ *   3. the mark goes too: a place to go outranks a picture;
  *   4. the tabs that still do not fit move into a "More" menu, the tab you
  *      are on always staying in the rail;
  *   5. with no room for even that tab beside "More", the menu button itself
@@ -21,16 +22,22 @@
  *
  * Pure arithmetic on measured widths (px), so a gate can drive it.
  */
-export interface HeaderRoom {
+export interface BarRoom {
     /** The header's content width, padding removed. */
     inner: number;
-    /** The gap between the header's three columns. */
+    /** The gap between any two neighbours in the header. */
     gap: number;
+    /** The logo with its word, and as the mark alone. */
+    logo: number;
+    mark: number;
     /** The search button with its words and shortcut, and as its icon alone. */
     search: number;
     searchIcon: number;
-    /** The right-hand group at its natural width. */
+    /** The actions after the search, at their natural width. */
     right: number;
+}
+
+export interface HeaderRoom extends BarRoom {
     /** Each tab's natural width, in rail order, and the gap between two. */
     tabs: number[];
     tabGap: number;
@@ -38,11 +45,15 @@ export interface HeaderRoom {
     more: number;
 }
 
-export interface HeaderFit {
-    /** Both sides take half the row, so the search sits at the centre. */
-    centred: boolean;
+export type LogoForm = 'full' | 'mark' | 'none';
+
+export interface BarFit {
+    logo: LogoForm;
     /** The search is drawn as its icon alone. */
     searchIcon: boolean;
+}
+
+export interface HeaderFit extends BarFit {
     /** Indices of the tabs drawn in the rail, in rail order; the rest go in More. */
     shown: number[];
     /** Step 5: the rail is one menu button named after the active tab. */
@@ -52,37 +63,52 @@ export interface HeaderFit {
 /** Sub-pixel widths are measured as fractions; half a pixel is not an overflow. */
 const SLACK = 0.5;
 
+/** Steps 1 to 3, fullest first. */
+const STEPS: BarFit[] = [
+    { logo: 'full', searchIcon: false },
+    { logo: 'mark', searchIcon: false },
+    { logo: 'mark', searchIcon: true },
+    { logo: 'none', searchIcon: true },
+];
+
+/** What a step leaves between the logo and the search. */
+function middle({ inner, gap, logo, mark, search, searchIcon, right }: BarRoom, step: BarFit): number {
+    const brand = step.logo === 'full' ? logo + gap : step.logo === 'mark' ? mark + gap : 0;
+    return inner - brand - gap - (step.searchIcon ? searchIcon : search) - gap - right;
+}
+
 /**
- * Whether both sides fit in half the row each, so the search can sit at the
- * true centre without cutting anything. `left` and `right` are the sides'
- * natural widths (a project title at its full length, not as truncated).
+ * The bar beside a back arrow and, in a course, its name. `left` is their
+ * natural width, the name whole; `least` is what they keep before the search
+ * loses its words or the mark goes. A name longer than the bar is cut whatever
+ * is given up, so only the logo's word makes way for all of it.
  */
-export function centresSearch(room: { inner: number; gap: number; search: number; left: number; right: number }): boolean {
-    const half = (room.inner - room.search - 2 * room.gap) / 2;
-    return room.left <= half + SLACK && room.right <= half + SLACK;
+export function fitTitle(room: BarRoom, left: number, least: number): BarFit {
+    if (left <= middle(room, STEPS[0]) + SLACK) return STEPS[0];
+    const need = Math.min(left, least);
+    return STEPS.slice(1).find(step => need <= middle(room, step) + SLACK) ?? STEPS[STEPS.length - 1];
 }
 
 export function fitHeader(room: HeaderRoom, active: number): HeaderFit {
-    const { inner, gap, search, searchIcon, right, tabs, tabGap, more } = room;
+    const { tabs, tabGap, more } = room;
     const all = tabs.map((_, i) => i);
     const width = (shown: number[]) =>
         shown.reduce((sum, i) => sum + tabs[i], 0) + tabGap * Math.max(0, shown.length - 1);
     const rail = width(all);
 
-    if (centresSearch({ inner, gap, search, left: rail, right })) return { centred: true, searchIcon: false, shown: all, switcher: false };
-    if (rail <= inner - search - right - 2 * gap + SLACK) return { centred: false, searchIcon: false, shown: all, switcher: false };
+    const step = STEPS.find(s => rail <= middle(room, s) + SLACK);
+    if (step) return { ...step, shown: all, switcher: false };
 
-    const room4 = inner - searchIcon - right - 2 * gap;
-    if (rail <= room4 + SLACK) return { centred: false, searchIcon: true, shown: all, switcher: false };
-
+    const last = STEPS[STEPS.length - 1];
+    const left = middle(room, last);
     // The first k tabs, the active one swapped in for the last when it would
     // otherwise be hidden; the More button follows the rail after one gap.
     for (let k = tabs.length - 1; k > 0; k--) {
         let shown = all.slice(0, k);
         if (active >= 0 && !shown.includes(active)) shown = [...all.slice(0, k - 1), active];
-        if (width(shown) + tabGap + more <= room4 + SLACK) return { centred: false, searchIcon: true, shown, switcher: false };
+        if (width(shown) + tabGap + more <= left + SLACK) return { ...last, shown, switcher: false };
     }
     // The last step, so it is taken even when the name does not fit whole:
     // the button truncates its label rather than fall back to "More".
-    return { centred: false, searchIcon: true, shown: [], switcher: active >= 0 };
+    return { ...last, shown: [], switcher: active >= 0 };
 }

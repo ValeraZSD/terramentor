@@ -19,12 +19,13 @@
  * mask — @napi-rs/canvas renders masks as nothing, which is the same reason
  * `markArt` clips — and its box and holes come from `server/iconArt.js`, with
  * the pages drawn FROM the holes, so the cut and the drawn edge cannot drift.
- * The id is a constant: every copy of this mark is identical, and a duplicated
- * id resolves to the first — the same shape, byte for byte.
+ * Each copy has its own id: a shared one resolves to the first copy on the page,
+ * and a clip inside a hidden copy (the top bar's measuring row) clips
+ * everything away.
  */
+import { useId } from 'react';
 import { ART, CULL_BOX, pageHoles } from '../../server/iconArt.js';
 
-const CULL_ID = 'tm-brand-cull';
 const PAGE_D = pageHoles();
 
 /**
@@ -34,6 +35,7 @@ const PAGE_D = pageHoles();
  * wants about 20px to read as lines rather than mud (`gridFloor`).
  */
 export function BrandMark({ className = 'w-4 h-4', title, grid = false }: { className?: string; title?: string; grid?: boolean }) {
+    const cull = `tm-cull-${useId().replace(/[^\w-]/g, '')}`;
     return (
         <svg
             viewBox="-8 -4.91 389.02 389.02"
@@ -48,10 +50,10 @@ export function BrandMark({ className = 'w-4 h-4', title, grid = false }: { clas
             aria-hidden={title ? undefined : true}
         >
             {title && <title>{title}</title>}
-            <clipPath id={CULL_ID}>
+            <clipPath id={cull}>
                 <path clipRule="evenodd" d={`${CULL_BOX} ${PAGE_D}`} />
             </clipPath>
-            <g clipPath={`url(#${CULL_ID})`}>
+            <g clipPath={`url(#${cull})`}>
                 <circle cx="186.51" cy="189.6" r="181.51" />
                 {/* The export's own grid string (a constant, never input), so
                     the drawing lives in one file. */}
