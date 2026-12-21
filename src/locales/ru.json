@@ -5475,7 +5475,7 @@
   "Your answers are still here: submit them again to try once more.": "Ваши ответы сохранились: отправьте их ещё раз, чтобы попробовать снова.",
   "Your answers are still here.": "Ваши ответы на месте.",
   "Your answers here cleared the bar.": "Ваши ответы здесь прошли порог.",
-  "Your answers here reached {{pct}}%; missed practice lowered it.": "Ваши ответы здесь дали {{pct}}%; ошибки в практике снизили результат.",
+  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "Ваши ответы здесь дали {{pct}}%; неверные ответы в практике снизили результат.",
   "Your answers so far say you are still learning it.": "Ваши ответы пока говорят, что вы ещё изучаете тему.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "Ваши ответы не сохранены ({{reason}}). Они на месте — отправьте их ещё раз.",
   "Your atlas isn't drawn yet": "Ваш атлас ещё не нарисован",

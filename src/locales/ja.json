@@ -4665,7 +4665,7 @@
   "Your answers are still here: submit them again to try once more.": "解答はそのまま残っています。もう一度送信して再度お試しください。",
   "Your answers are still here.": "入力した回答はそのまま残っています。",
   "Your answers here cleared the bar.": "ここでの回答が基準を超えました。",
-  "Your answers here reached {{pct}}%; missed practice lowered it.": "ここでの回答は {{pct}}% に達しました。練習でのミスで下がりました。",
+  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "ここでの回答は {{pct}}% に達しました。練習での誤答で下がりました。",
   "Your answers so far say you are still learning it.": "これまでの回答では、まだ学習中です。",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "回答は保存されませんでした（{{reason}}）。回答はそのまま残っています。もう一度送信してください。",
   "Your atlas isn't drawn yet": "アトラスはまだ描かれていません",

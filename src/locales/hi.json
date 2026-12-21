@@ -4935,7 +4935,7 @@
   "Your answers are still here: submit them again to try once more.": "आपके उत्तर अब भी यहाँ हैं: दोबारा कोशिश करने के लिए उन्हें फिर से जमा करें।",
   "Your answers are still here.": "आपके उत्तर अब भी यहाँ हैं।",
   "Your answers here cleared the bar.": "यहाँ आपके उत्तरों ने सीमा पार कर ली।",
-  "Your answers here reached {{pct}}%; missed practice lowered it.": "यहाँ आपके उत्तर {{pct}}% तक पहुँचे; छूटे हुए अभ्यास ने इसे घटाया।",
+  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "यहाँ आपके उत्तर {{pct}}% तक पहुँचे; अभ्यास में गलत उत्तरों ने इसे घटाया।",
   "Your answers so far say you are still learning it.": "अब तक के आपके उत्तर बताते हैं कि आप इसे अभी सीख रहे हैं।",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "आपके उत्तर सहेजे नहीं गए ({{reason}})। वे अब भी यहाँ हैं — उन्हें फिर से भेजने के लिए जमा करें दबाएँ।",
   "Your atlas isn't drawn yet": "आपका एटलस अभी बना नहीं है",

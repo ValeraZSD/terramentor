@@ -4935,7 +4935,7 @@
   "Your answers are still here: submit them again to try once more.": "پاسخ‌های شما هنوز اینجا هستند: برای تلاش دوباره، آن‌ها را دوباره ارسال کنید.",
   "Your answers are still here.": "پاسخ‌های شما هنوز اینجا هستند.",
   "Your answers here cleared the bar.": "پاسخ‌های شما در اینجا از حد نصاب گذشت.",
-  "Your answers here reached {{pct}}%; missed practice lowered it.": "پاسخ‌های شما در اینجا به {{pct}}% رسید؛ تمرین‌های انجام‌نشده آن را پایین آورد.",
+  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "پاسخ‌های شما در اینجا به {{pct}}% رسید؛ پاسخ‌های نادرست در تمرین آن را پایین آورد.",
   "Your answers so far say you are still learning it.": "پاسخ‌های شما تاکنون نشان می‌دهد هنوز در حال یادگیری آن هستید.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "پاسخ‌های شما ذخیره نشد ({{reason}}). هنوز اینجا هستند — برای ارسال دوباره، «ارسال» را بزنید.",
   "Your atlas isn't drawn yet": "اطلس شما هنوز رسم نشده است",

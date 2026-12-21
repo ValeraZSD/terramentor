@@ -5205,7 +5205,7 @@
   "Your answers are still here: submit them again to try once more.": "Tus respuestas siguen aquí: envíalas de nuevo para volver a intentarlo.",
   "Your answers are still here.": "Tus respuestas siguen aquí.",
   "Your answers here cleared the bar.": "Tus respuestas aquí superaron el umbral.",
-  "Your answers here reached {{pct}}%; missed practice lowered it.": "Tus respuestas aquí llegaron al {{pct}} %; los fallos en la práctica lo bajaron.",
+  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "Tus respuestas aquí llegaron al {{pct}} %; las respuestas incorrectas en la práctica lo bajaron.",
   "Your answers so far say you are still learning it.": "Tus respuestas hasta ahora dicen que aún lo estás aprendiendo.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "Tus respuestas no se guardaron ({{reason}}). Siguen aquí: envíalas de nuevo.",
   "Your atlas isn't drawn yet": "Tu atlas aún no está dibujado",

@@ -4935,7 +4935,7 @@
   "Your answers are still here: submit them again to try once more.": "Cevaplarınız hâlâ burada: bir kez daha denemek için yeniden gönderin.",
   "Your answers are still here.": "Yanıtlarınız hâlâ burada.",
   "Your answers here cleared the bar.": "Buradaki cevaplarınız çıtayı geçti.",
-  "Your answers here reached {{pct}}%; missed practice lowered it.": "Buradaki cevaplarınız %{{pct}} düzeyine ulaştı; aksatılan alıştırmalar bunu düşürdü.",
+  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "Buradaki cevaplarınız %{{pct}} düzeyine ulaştı; alıştırmadaki yanlış cevaplar bunu düşürdü.",
   "Your answers so far say you are still learning it.": "Şimdiye kadarki cevaplarınız onu hâlâ öğrendiğinizi gösteriyor.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "Cevaplarınız kaydedilmedi ({{reason}}). Hâlâ buradalar; yeniden göndermek için Gönder'e basın.",
   "Your atlas isn't drawn yet": "Atlasınız henüz çizilmedi",
