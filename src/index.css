@@ -874,6 +874,25 @@ html[data-larger-ui] [data-tick-bar] > [data-tick] {
     padding-inline-start: 3rem;
   }
 }
+/* A course card says what its course is about only in a grid of few cards
+   (`data-few`, FEW_CARDS in projects/CompactCard.tsx) at least two columns
+   wide (2 x 21.25rem + the 1.5rem gap): there three short cards read as
+   unfinished, while a phone's one column or a long list wants them short. */
+[data-card-grid] {
+  container-type: inline-size;
+}
+[data-card-desc] {
+  display: none;
+}
+@container (min-width: 44rem) {
+  [data-card-grid][data-few] [data-card-desc] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+}
 /* A password or key field keeps room for its show button, which is now 44px
    wide and sits 4px in from the edge: typed text must not run under it. */
 html[data-larger-ui] [data-reveal-field] {

@@ -262,7 +262,7 @@ export default function ProjectCard({ project }: { project: Project }) {
         </>
     );
 
-    // Under the name: what the course holds and how much of it is done, or,
+    // Over the bar: what the course holds and how much of it is done, or,
     // while its topics are written, that.
     const meta = building ? (
         <span data-row="state" role="status" className="inline-flex items-center gap-1.5 min-w-0 text-accent-fg">
@@ -299,12 +299,27 @@ export default function ProjectCard({ project }: { project: Project }) {
         </span>
     );
 
-    // One row: how far along (the bar and its number), then the card's one
+    // The footer: the counts over the bar and its number, then the card's one
     // action. Study goes straight into the course's stream; Try again for a
     // course whose writing failed; nothing while it is written. A course still
     // being written in phases keeps a way to watch that run.
-    const footer = building ? null : failed ? (
-        <div className="flex justify-end">
+    const study = status === 'active' && (
+        <Button
+            variant="neutral"
+            className="shrink-0"
+            onClick={e => { e.stopPropagation(); studyProject(project.id); }}
+            title={t("Study {{name}}", { name: project.name })}
+            icon={<Play className="w-4 h-4" aria-hidden="true" />}
+        >
+            {t("Study")}
+        </Button>
+    );
+    const footer = building ? (
+        // A button's height, so it sits where a failed card's Try again row does.
+        <div className="text-sm min-h-10 flex items-center">{meta}</div>
+    ) : failed ? (
+        <div className="flex items-center gap-3 text-sm">
+            <span className="flex-1 min-w-0">{meta}</span>
             <Button
                 variant="neutral"
                 busy={retrying}
@@ -316,26 +331,23 @@ export default function ProjectCard({ project }: { project: Project }) {
             </Button>
         </div>
     ) : (
-        <div className="flex items-center gap-3">
-            <ProgressBar decorative value={progress} max={100} size="sm" tone={progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
-            {/* A floor of four digits' width, end-aligned: "7%" beside "40%"
-                otherwise ended one card's bar a digit later than the next. */}
-            <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{pct}}%", { pct: num(progress) })}</span>
-            {/* Outlined, not filled: one filled button per card in the course's
-                colour made a grid of many loud hues whose colour said nothing
-                (a red one read as danger, navy as disabled). The colour stays
-                on the icon tile and the bar; New course is the page's one fill. */}
-            {status === 'active' && (
-                <Button
-                    variant="neutral"
-                    className="shrink-0"
-                    onClick={e => { e.stopPropagation(); studyProject(project.id); }}
-                    title={t("Study {{name}}", { name: project.name })}
-                    icon={<Play className="w-4 h-4" aria-hidden="true" />}
-                >
-                    {t("Study")}
-                </Button>
-            )}
+        // How far along, said in words and drawn as the bar under them, then
+        // the card's one action. The counts sit on the bar they explain, so
+        // every card of a row has them at one height: beside a one-line name
+        // they sat under it, a line higher than beside a two-line name.
+        <div>
+            <div className="mb-2 flex text-sm text-slate-500 dark:text-slate-400">{meta}</div>
+            <div className="flex items-center gap-3">
+                <ProgressBar decorative value={progress} max={100} size="sm" tone={progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
+                {/* A floor of four digits' width, end-aligned: "7%" beside "40%"
+                    otherwise ended one card's bar a digit later than the next. */}
+                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{pct}}%", { pct: num(progress) })}</span>
+                {/* Outlined, not filled: one filled button per card in the course's
+                    colour made a grid of many loud hues whose colour said nothing
+                    (a red one read as danger, navy as disabled). The colour stays
+                    on the icon tile and the bar; New course is the page's one fill. */}
+                {study}
+            </div>
         </div>
     );
 
@@ -346,7 +358,7 @@ export default function ProjectCard({ project }: { project: Project }) {
                 color={project.color}
                 icon={project.icon}
                 name={project.name}
-                meta={meta}
+                description={project.description}
                 menu={menu}
                 footer={footer}
                 onOpen={() => openProject(project.id)}

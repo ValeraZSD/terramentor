@@ -42,7 +42,7 @@ import { cx } from './ui/vocabulary';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { RecordCard } from './projects/RecordCard';
-import { COMPACT_GRID } from './projects/CompactCard';
+import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
 import { behindCourses } from './projects/behind';
 import { ReorderList } from './projects/ReorderList';
@@ -486,7 +486,7 @@ export default function ProjectsGrid() {
                                     onSwap={(id, otherId) => { void swapProjects(id, otherId); }}
                                 />
                             ) : (
-                                <div className={COMPACT_GRID} data-card-grid="">
+                                <div className={COMPACT_GRID} data-card-grid="" data-few={activeProjects.length <= FEW_CARDS ? '' : undefined}>
                                     {activeProjects.map(project => <ProjectCard key={project.id} project={project} />)}
                                 </div>
                             )}

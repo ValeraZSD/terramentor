@@ -2,8 +2,11 @@
 // one that is finished or archived. Three to a row where the page is wide, one
 // on a phone (COMPACT_GRID), so the views' edges line up.
 //
-// Mark and name on the first line with the menu, what it was under the name;
-// an active course adds one footer row: how far along it is, and Study.
+// The mark and the name on the first line with the menu, the name centred on
+// the mark whether it takes one line or two (the line is two names high, so
+// the marks of a row stay level). Under them what the course is about, only
+// where the grid has few cards and room for them (index.css, `data-card-desc`),
+// then what it was or how far it got, and an active course's footer.
 import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ProjectIcon } from '../ProjectIcon';
@@ -19,14 +22,24 @@ import { cx, FOCUS_RING } from '../ui/vocabulary';
  */
 export const COMPACT_GRID = 'grid gap-x-6 gap-y-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,21.25rem),1fr))]';
 
+/**
+ * Up to this many cards a grid is "few" (`data-few`) and, two columns wide or
+ * more, each card says what its course is about: three short cards on a wide
+ * screen read as unfinished, while fourteen with a paragraph each are a wall
+ * to scan, and on a phone the paragraph pushes Study off the screen.
+ */
+export const FEW_CARDS = 6;
+
 export function CompactCard({
-    color, icon, name, meta, menu, footer, onOpen, data, style, className,
+    color, icon, name, meta, description, menu, footer, onOpen, data, style, className,
 }: {
     color: string;
     icon: string;
     name: string;
     /** What it was (its source, "Course", "Deck") and how it ended. */
     meta?: ReactNode;
+    /** What the course is about; shown only in a grid of few cards with room. */
+    description?: string | null;
     menu: ReactNode;
     /** An active course's progress and its one action. */
     footer?: ReactNode;
@@ -44,33 +57,37 @@ export function CompactCard({
             onClick={onOpen}
             className={cx('h-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 flex flex-col gap-3 cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 hover:shadow-sm transition-[border-color,box-shadow]', className)}
         >
-            <div className="flex items-start gap-3 min-w-0">
+            {/* Two title lines high whatever the name's length (2 x 1.375rem),
+                so the mark, the name and the menu sit at one height on every
+                card of a row, and what is under them starts on one line. */}
+            <div data-card-head="" className="flex items-center gap-3 min-w-0 min-h-11">
                 <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-white bg-accent">
                     <ProjectIcon icon={icon} className="h-5 w-5" />
                 </div>
-                <div className="min-w-0 flex-1 self-center">
-                    {/* Each course is a heading under the page's h2, so a screen reader can move card to card. */}
-                    <h3>
-                        <button
-                            type="button"
-                            onClick={e => { e.stopPropagation(); onOpen(); }}
-                            aria-label={t("Open {{name}}", { name })}
-                            title={name}
-                            data-row="title"
-                            className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-slate-900 dark:text-white line-clamp-2', FOCUS_RING)}
-                        >
-                            {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
-                            <bdi>{name}</bdi>
-                        </button>
-                    </h3>
-                    {meta && (
-                        <div className="mt-0.5 text-sm flex items-center gap-1.5 min-w-0 text-slate-500 dark:text-slate-400">
-                            {meta}
-                        </div>
-                    )}
-                </div>
-                <div className="shrink-0 -me-1 -mt-1" onClick={e => e.stopPropagation()}>{menu}</div>
+                {/* Each course is a heading under the page's h2, so a screen reader can move card to card. */}
+                <h3 className="min-w-0 flex-1">
+                    <button
+                        type="button"
+                        onClick={e => { e.stopPropagation(); onOpen(); }}
+                        aria-label={t("Open {{name}}", { name })}
+                        title={name}
+                        data-row="title"
+                        className={cx('-mx-1 px-1 max-w-full text-start rounded font-medium leading-snug text-slate-900 dark:text-white line-clamp-2', FOCUS_RING)}
+                    >
+                        {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
+                        <bdi>{name}</bdi>
+                    </button>
+                </h3>
+                <div className="shrink-0 -me-1" onClick={e => e.stopPropagation()}>{menu}</div>
             </div>
+            {description && (
+                <p data-card-desc="" className="text-sm text-slate-500 dark:text-slate-400"><bdi>{description}</bdi></p>
+            )}
+            {meta && (
+                <div className="text-sm flex items-center gap-1.5 min-w-0 text-slate-500 dark:text-slate-400">
+                    {meta}
+                </div>
+            )}
             {footer && <div className="mt-auto">{footer}</div>}
         </div>
     );

@@ -232,6 +232,22 @@ section('Active: every course being studied on one grid of the same card');
         heads.map(h => h.textContent.trim()).join(' | ') || 'no h3 on the grid');
     check('no "Short courses" heading, no second heading over the grid', !/Short courses/.test(pg.text()) && !/Courses ·/.test(pg.text()), pg.text().slice(0, 200));
     check('every course in the learner\'s own order', same(shown, ACTIVE), shown.join(' · '));
+    // A one-line name beside the mark put the counts a line higher than a
+    // two-line name did, so a row's counts and names sat at two heights. The
+    // first line holds only the mark, the name and the menu, two names high;
+    // the counts sit in the footer over the bar they explain.
+    const heads2 = ACTIVE.map(n => pg.card(n)?.querySelector('[data-card-head]'));
+    check('every card\'s first line is the mark, the name and the menu, two name lines high',
+        heads2.every(h => h && h.children.length === 3 && h.querySelector('h3') && /(^|\s)min-h-11(\s|$)/.test(h.className) && !h.querySelector('[data-row="counts"], [data-row="state"]')),
+        heads2.map(h => h ? `${h.children.length}:${h.className}` : 'none').join(' | '));
+    // Volcanoes and Coral reefs are being written or failed: their footer says that instead.
+    const written = ACTIVE.filter(n => !pg.card(n)?.querySelector('[data-row="state"]'));
+    check('…and its counts sit in the footer with the bar and the percent',
+        written.length === ACTIVE.length - 2 && written.every(n => { const f = pg.card(n)?.querySelector('.mt-auto'); return !!f?.querySelector('[data-row="counts"]') && !!f.querySelector('[data-row="percent"]'); }),
+        written.filter(n => !pg.card(n)?.querySelector('.mt-auto [data-row="counts"]')).join(', ') || `${written.length} written`);
+    check('…and a course being written or failed says so in its footer too',
+        ACTIVE.filter(n => !written.includes(n)).every(n => !!pg.card(n)?.querySelector('.mt-auto [data-row="state"]')), 'a state line outside the footer');
+    check(`a grid of ${ACTIVE.length} courses is not "few": its cards stay short`, pg.grid()?.hasAttribute('data-few') === false, String(pg.grid()?.getAttribute('data-few')));
     check('the page never asks for a list of short courses', !pg.asked.some(a => /\/api\/short-courses(\?|$)/.test(a)), pg.asked.join(' | '));
     check('the switch says how many are in each view',
         pg.count('Active') === ACTIVE.length && pg.count('Finished') === 3 && pg.count('Archived') === 2,
@@ -576,6 +592,24 @@ section('the page stays usable when the library changes under it');
     check('…and the dot between them is no text a wrap can strand', !!row && !row.textContent.includes('·') && !!row.querySelector('[data-sep]'),
         row?.textContent ?? 'no counts row');
     pg.close();
+}
+{
+    // Three short cards on a wide screen read as unfinished: a grid of few
+    // courses says what each is about, by CSS only where it has two columns
+    // (a phone's one column keeps Study on the screen).
+    const few = LIB.filter(p => p.status !== 'active' || ['Organic chemistry', 'Linear algebra', 'Dutch grammar'].includes(p.name))
+        .map(p => (p.name === 'Linear algebra' ? { ...p, description: 'Vectors, matrices and the maps between them.' } : p));
+    const pg = await page('/projects', few);
+    check('a grid of three courses is "few"', pg.grid()?.hasAttribute('data-few') === true, String(pg.grid()?.outerHTML.slice(0, 120)));
+    const desc = pg.card('Linear algebra')?.querySelector('[data-card-desc]');
+    check('…and a card says what its course is about, under the name', desc?.textContent === 'Vectors, matrices and the maps between them.'
+        && !!pg.card('Linear algebra')?.querySelector('[data-card-head] + [data-card-desc]'), desc?.outerHTML ?? 'no description');
+    check('…a course with no description draws no empty line', !pg.card('Organic chemistry')?.querySelector('[data-card-desc]'), 'an empty description line');
+    pg.close();
+    const css = (await import('node:fs')).readFileSync(resolve(root, 'src/index.css'), 'utf8');
+    const rule = css.match(/@container \(min-width: 44rem\) \{\s*\[data-card-grid\]\[data-few\] \[data-card-desc\] \{[^}]*display: -webkit-box/);
+    check('the description is hidden unless the grid is few and two columns wide (index.css)',
+        !!rule && /\[data-card-desc\] \{\s*display: none;/.test(css) && /\[data-card-grid\] \{\s*container-type: inline-size;/.test(css), rule ? 'rule found' : 'no rule');
 }
 {
     // An imported course can carry any string as a date.
