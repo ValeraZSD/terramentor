@@ -211,6 +211,18 @@ export function textWidth(ctx: CanvasRenderingContext2D, font: string, text: str
     return w;
 }
 
+/**
+ * Wrapped names, by font, room, line budget and text. Wrapping a name is a
+ * measure per word and a string per try, and a frame of a pinch tries every
+ * topic name on screen: on a phone that was a third of the frame, for the
+ * answer it gave the frame before. The room a topic name gets is the same on
+ * every frame of one window size, so these hit; a region's room follows its
+ * size on screen, so those are worked out again while a zoom changes it.
+ */
+const wraps = new Map<string, readonly string[]>();
+/** Past this many the cache starts over rather than grow without end. */
+const WRAPS_MAX = 8_000;
+
 export function createLabeller(
     ctx: CanvasRenderingContext2D,
     { width, height, ink, halo, defer = false }: {
@@ -229,16 +241,31 @@ export function createLabeller(
     },
 ): Labeller {
     const boxes: Box[] = [];
-    const queued: { lines: string[]; cx: number; box: Box; style: LabelStyle }[] = [];
+    const queued: { lines: readonly string[]; cx: number; box: Box; style: LabelStyle }[] = [];
 
-    /** The font this labeller last set; every measure below runs after a
-     *  `setFont` in the same call, so it is the font the context holds. */
+    /** The font the next measure or paint is in. Every measure below runs
+     *  after a `setFont` in the same call. */
     let font = '';
+    /** The font last handed to the context. Setting `ctx.font` makes the
+     *  browser parse the string, and with the widths cached most labels never
+     *  measure at all, so the context is told only when it is about to be
+     *  used. Forgotten at the start of every call and of `flush`, because the
+     *  caller may have set its own font, or `restore()`d one, in between. */
+    let applied = '';
     const setFont = (size: number, weight: number) => {
         font = `${weight} ${size}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
-        ctx.font = font;
     };
-    const measure = (text: string) => (font ? textWidth(ctx, font, text) : ctx.measureText(text).width);
+    const useFont = () => {
+        if (applied !== font) { ctx.font = font; applied = font; }
+    };
+    const measure = (text: string) => {
+        if (!font) return ctx.measureText(text).width;
+        const inFont = widths.get(font);
+        const known = inFont?.get(text);
+        if (known !== undefined) return known;
+        useFont();
+        return textWidth(ctx, font, text);
+    };
 
     const ellipsize = (text: string, maxWidth: number) => {
         if (measure(text) <= maxWidth) return text;
@@ -252,7 +279,18 @@ export function createLabeller(
     };
 
     /** Greedy wrap into at most `maxLines`; whatever is left over is ellipsized. */
-    const wrap = (text: string, maxWidth: number, maxLines: number) => {
+    const wrap = (text: string, maxWidth: number, maxLines: number): readonly string[] => {
+        const key = font ? `${font}\u0001${maxWidth}\u0001${maxLines}\u0001${text}` : '';
+        const known = key ? wraps.get(key) : undefined;
+        if (known) return known;
+        const lines = wrapNow(text, maxWidth, maxLines);
+        if (key) {
+            if (wraps.size >= WRAPS_MAX) wraps.clear();
+            wraps.set(key, lines);
+        }
+        return lines;
+    };
+    const wrapNow = (text: string, maxWidth: number, maxLines: number) => {
         const words = text.split(' ').filter(Boolean);
         const lines: string[] = [];
         let line = '';
@@ -271,7 +309,7 @@ export function createLabeller(
     };
 
     /** Where these lines would land. Assumes the font is already set. */
-    const boxOf = (lines: string[], cx: number, cy: number, size: number, align: 'baseline' | 'middle') => {
+    const boxOf = (lines: readonly string[], cx: number, cy: number, size: number, align: 'baseline' | 'middle') => {
         const lh = size * 1.16;
         const w = Math.max(...lines.map(l => measure(l)));
         const top = align === 'middle' ? cy - (lh * lines.length) / 2 : cy - size * 0.85;
@@ -292,8 +330,9 @@ export function createLabeller(
 
     /** Put the ink down. The font is set here, not assumed, because a deferred
      *  label is painted long after the call that measured it. */
-    const render = (lines: string[], cx: number, box: Box, style: LabelStyle) => {
+    const render = (lines: readonly string[], cx: number, box: Box, style: LabelStyle) => {
         setFont(style.size, style.weight);
+        useFont();
         const lh = style.size * 1.16;
         ctx.globalAlpha = style.alpha;
         ctx.textAlign = 'center';
@@ -316,7 +355,7 @@ export function createLabeller(
      * that is what decides which of two labels wanting the same place gets it —
      * deferring changes WHEN a label is drawn, never WHETHER.
      */
-    const draw = (lines: string[], cx: number, box: Box, style: LabelStyle) => {
+    const draw = (lines: readonly string[], cx: number, box: Box, style: LabelStyle) => {
         boxes.push(box);
         if (defer) queued.push({ lines, cx, box, style: { ...style } });
         else render(lines, cx, box, style);
@@ -324,7 +363,7 @@ export function createLabeller(
     };
 
     const paint = (
-        lines: string[], cx: number, cy: number, style: LabelStyle,
+        lines: readonly string[], cx: number, cy: number, style: LabelStyle,
         align: 'baseline' | 'middle',
     ) => {
         if (!lines.length || style.alpha < VISIBLE_ALPHA) return false;
@@ -333,12 +372,24 @@ export function createLabeller(
     };
 
     const label: Labeller['label'] = (text, cx, cy, style, maxWidth, align = 'baseline') => {
+        applied = '';
         setFont(style.size, style.weight);
         return paint([ellipsize(text, maxWidth)], cx, cy, style, align);
     };
 
     const wrapLabel: Labeller['wrapLabel'] = (text, cx, cy, style, maxWidth, maxLines = 2, anchor = 'middle') => {
+        if (style.alpha < VISIBLE_ALPHA) return false;
+        applied = '';
         setFont(style.size, style.weight);
+        // A name whose every possible box is off the map cannot be placed, so
+        // it is not wrapped to find that out. No line is wider than the room
+        // or the whole name (a first word wider than the room keeps its line).
+        const reachY = style.size * 1.16 * maxLines;
+        if (cy + reachY < 0 || cy - reachY > height) return false;
+        if (cx + maxWidth / 2 + 3 < 0 || cx - maxWidth / 2 - 3 > width) {
+            const reachX = Math.max(maxWidth, measure(text)) / 2 + 3;
+            if (cx + reachX < 0 || cx - reachX > width) return false;
+        }
         const lines = wrap(text, maxWidth, maxLines);
         if (!lines.length) return false;
         // Held by its bottom edge, a second line grows the name upward, away
@@ -352,6 +403,7 @@ export function createLabeller(
     ) => {
         const name = text.replace(/\s+/g, ' ').trim();
         if (!name || style.alpha < VISIBLE_ALPHA) return false;
+        applied = '';
 
         // Wrap to the bubble's own width where there is one to wrap to, and let
         // the result overflow. `radius * OVERFLOW` is wider than the circle on
@@ -407,6 +459,8 @@ export function createLabeller(
     };
 
     const flush: Labeller['flush'] = () => {
+        // The caller has drawn, and usually `restore()`d, since the last call.
+        applied = '';
         for (const item of queued) render(item.lines, item.cx, item.box, item.style);
         queued.length = 0;
     };
