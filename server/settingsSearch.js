@@ -177,15 +177,19 @@ export function searchSettings(query, { lang = 'en', limit = 6, desktop = proces
     if (!q) return [];
     const base = baseLanguage(lang);
     const table = tableOf(base);
-    let hits = rankIn(q, preparedIn(base, desktop));
+    let { hits, whole } = rankIn(q, preparedIn(base, desktop));
     // A query in another language than the app's ("шрифт" with English set)
     // is matched in the language that finds it best; the results still read
-    // in the app's language.
+    // in the app's language. A near miss here does not stop that: "motyw" is
+    // a typo of Motion in English and the very word for Theme in Polish, and
+    // a language holding the words as typed wins over a typo in this one.
     let found = table;
-    if (!hits.length && (q.length >= 3 || NO_SPACES.test(q))) {
+    if (!whole && (q.length >= 3 || NO_SPACES.test(q))) {
         for (const other of otherLanguages(base)) {
             const these = rankIn(q, preparedIn(other, desktop));
-            if ((these[0]?.score ?? 0) > (hits[0]?.score ?? 0)) { hits = these; found = tableOf(other); }
+            if (!these.hits.length) continue;
+            const better = these.whole !== whole ? these.whole : (these.hits[0].score > (hits[0]?.score ?? 0));
+            if (better) { ({ hits, whole } = these); found = tableOf(other); }
         }
     }
     return hits.slice(0, limit).map(({ item: entry, score, field }) => {
@@ -209,8 +213,10 @@ export function searchSettings(query, { lang = 'en', limit = 6, desktop = proces
 /**
  * The entries a query finds among prepared ones, best first: every match is
  * ranked, then filtered, so a limit never cuts a good row before a poor one.
+ * `whole` says the words were found as typed, not only as near misses.
  * @param {string} query
  * @param {PreparedEntry[]} rows
+ * @returns {{ hits: ReturnType<typeof rankPrepared>, whole: boolean }}
  */
 function rankIn(query, rows) {
     const ranked = rankPrepared(query, rows, rows.length);
@@ -222,15 +228,15 @@ function rankIn(query, rows) {
     // A word found only inside another ("тема" in "математики") is dropped
     // when some row has it as a word of its own; alone, it still counts. Not in
     // a script written without spaces, where every word sits inside a run.
-    if (NO_SPACES.test(query)) return fair;
+    if (NO_SPACES.test(query)) return { hits: fair, whole: fair.length > 0 };
     const words = extractWords(query);
     const textOf = new Map(rows.map(r => [r.item, r.text]));
     const whole = fair.map(h => startsWords(words, textOf.get(h.item) ?? ''));
-    if (whole.some(Boolean)) return fair.filter((_, i) => whole[i]);
+    if (whole.some(Boolean)) return { hits: fair.filter((_, i) => whole[i]), whole: true };
     // No row holds the words as they are: a typo stays ("thme", "pasword"), a
     // longer word that only begins like a setting's does not ("photosynthesis"
     // is a study word, not Photos).
-    return fair.filter(h => nearWords(words, textOf.get(h.item) ?? ''));
+    return { hits: fair.filter(h => nearWords(words, textOf.get(h.item) ?? '')), whole: false };
 }
 
 /**
