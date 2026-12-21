@@ -307,12 +307,12 @@ export default function Workspace() {
                         <span className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${viewTabs.length}, minmax(0, 1fr))` }}>
                             {viewTabs.map(tab => (
                                 <span key={tab.key} className="min-w-0 px-0.5">
-                                    <span data-word="" className="block text-center text-xs font-semibold leading-tight">{tab.label}</span>
+                                    <span data-word="" className="block text-center text-xs font-semibold leading-tight whitespace-nowrap">{tab.label}</span>
                                 </span>
                             ))}
                         </span>
                         <span className="w-px" />
-                        <span className="shrink-0 px-2 text-xs font-medium leading-tight">{tr("Plan")}</span>
+                        <span className="shrink-0 px-2 text-xs font-medium leading-tight whitespace-nowrap">{tr("Plan")}</span>
                     </div>
                     {phoneDrawer && (
                         <IconButton
@@ -349,7 +349,7 @@ export default function Workspace() {
                                             </span>
                                         )}
                                     </span>
-                                    <span className={rowWords ? `max-w-full text-center text-xs leading-tight ${on ? 'font-semibold' : 'font-medium'}` : 'sr-only'}>{tab.label}</span>
+                                    <span className={rowWords ? `max-w-full text-center text-xs leading-tight whitespace-nowrap ${on ? 'font-semibold' : 'font-medium'}` : 'sr-only'}>{tab.label}</span>
                                 </button>
                             );
                         })}
@@ -366,7 +366,7 @@ export default function Workspace() {
                             <CalendarClock className="w-5 h-5" aria-hidden="true" />
                             {dotVerdict && <VerdictDot verdict={dotVerdict} />}
                         </span>
-                        <span className={rowWords ? 'text-center text-xs font-medium leading-tight' : 'sr-only'}>{tr("Plan")}</span>
+                        <span className={rowWords ? 'text-center text-xs font-medium leading-tight whitespace-nowrap' : 'sr-only'}>{tr("Plan")}</span>
                         {dotVerdict && <span className="sr-only">, {tr(VERDICT_LABEL[dotVerdict.band])}</span>}
                     </button>
                 </div>

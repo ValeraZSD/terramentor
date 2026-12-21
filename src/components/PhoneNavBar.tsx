@@ -94,6 +94,7 @@ export default function PhoneNavBar() {
     const view = useStore(s => s.view);
     const setView = useStore(s => s.setView);
     const status = useStore(s => s.updateStatus);
+    const iconsOnly = useStore(s => s.phoneNavIconsOnly);
     const typing = useTyping();
     const ref = useRef<HTMLElement | null>(null);
 
@@ -124,10 +125,13 @@ export default function PhoneNavBar() {
 
     // Each place says its name under its icon: a house, a folder and a folded
     // map each have more than one fair reading, and the word settles it.
-    // Each word whole in a quarter of the bar, or the icons alone
-    // (`useWordsFit`).
+    // Each word whole, on one line, in a quarter of the bar, or the icons
+    // alone (`useWordsFit`); the icons alone too when the learner chose them
+    // (Settings → General). Without words the bar is shorter and the current
+    // place's mark a full circle, not the pill a word sits under.
     const ghostRef = useRef<HTMLDivElement | null>(null);
-    const words = useWordsFit(ghostRef, `${places.map(p => p.label).join('|')}|${typing}`);
+    const fits = useWordsFit(ghostRef, `${places.map(p => p.label).join('|')}|${typing}`);
+    const words = fits && !iconsOnly;
 
     if (typing) return null;
     return (
@@ -140,7 +144,7 @@ export default function PhoneNavBar() {
             <div ref={ghostRef} aria-hidden="true" className="absolute inset-x-0 top-0 grid grid-cols-4 safe-px-1 overflow-hidden invisible pointer-events-none">
                 {places.map(p => (
                     <span key={p.key} className="min-w-0">
-                        <span data-word="" className="block px-0.5 text-center text-xs font-semibold leading-tight">{p.label}</span>
+                        <span data-word="" className="block px-0.5 text-center text-xs font-semibold leading-tight whitespace-nowrap">{p.label}</span>
                     </span>
                 ))}
             </div>
@@ -158,15 +162,15 @@ export default function PhoneNavBar() {
                         onClick={() => setView(key)}
                         className={`group flex min-w-0 flex-col items-center justify-center gap-1 ${words ? 'pt-2 pb-1.5 min-h-16' : 'min-h-14'} rounded-lg ${FOCUS_RING}`}
                     >
-                        <span className={`relative flex items-center justify-center h-8 w-14 max-w-full rounded-full transition-colors ${on
+                        <span data-place-mark="" className={`relative flex shrink-0 items-center justify-center ${words ? 'h-8 w-14 max-w-full' : 'h-11 w-11'} rounded-full transition-colors ${on
                             ? 'bg-accent/15 text-accent-fg'
                             : 'text-slate-600 dark:text-slate-300 group-active:bg-slate-100 dark:group-active:bg-slate-700 can-hover:group-hover:bg-slate-100 dark:can-hover:group-hover:bg-slate-700'}`}>
                             <Icon className="w-6 h-6" strokeWidth={on ? 2.25 : 1.75} aria-hidden="true" />
-                            {mark && <span data-update-dot className="absolute top-0.5 end-3 w-2.5 h-2.5 rounded-full bg-accent-fg ring-2 ring-white dark:ring-slate-800" aria-hidden="true" />}
+                            {mark && <span data-update-dot className={`absolute ${words ? 'top-0.5 end-3' : 'top-1.5 end-1.5'} w-2.5 h-2.5 rounded-full bg-accent-fg ring-2 ring-white dark:ring-slate-800`} aria-hidden="true" />}
                         </span>
                         {/* Its name either way: under the icon, or for a screen reader. */}
                         <span className={words
-                            ? `max-w-full px-0.5 text-center text-xs leading-tight ${on ? 'font-semibold text-accent-fg' : 'font-medium text-slate-600 dark:text-slate-300'}`
+                            ? `max-w-full px-0.5 text-center text-xs leading-tight whitespace-nowrap ${on ? 'font-semibold text-accent-fg' : 'font-medium text-slate-600 dark:text-slate-300'}`
                             : 'sr-only'}>
                             {label}
                         </span>

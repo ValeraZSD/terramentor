@@ -51,6 +51,10 @@ const layout = read('src/components/Layout.tsx');
 const workspace = read('src/components/Workspace.tsx');
 const dock = read('src/components/TaskDock.tsx');
 const phoneHook = read('src/hooks/usePhoneNav.ts');
+const general = read('src/components/settings/GeneralSettings.tsx');
+const schema = read('server/settingsSchema.js');
+const settingKeys = read('src/settingKeys.ts');
+const store = read('src/store.ts');
 
 section('How it is mounted');
 check('the phone edge is one query, the same as Tailwind sm (a phone on its side keeps the top bar)',
@@ -108,7 +112,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r =>
 /** A phone: no hover, so typing hides the bar. `hover` true is a tablet with a mouse.
  *  `keyboard` gives the window a visualViewport whose height says whether the
  *  on-screen keyboard is up (null: no visualViewport, a focused field is typing). */
-function page({ view = 'today', hover = false, updateStatus = null, keyboard = null, wordsFit = true } = {}) {
+function page({ view = 'today', hover = false, updateStatus = null, keyboard = null, wordsFit = true, iconsOnly = false } = {}) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><input id="field"><button id="plain">x</button><div id="root"></div></body></html>',
         { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
@@ -137,7 +141,7 @@ function page({ view = 'today', hover = false, updateStatus = null, keyboard = n
     w.eval(bundle);
     const { useStore, mount, act } = w.__gate;
     const went = [];
-    useStore.setState({ view, updateStatus, _navigate: (to) => went.push(to) });
+    useStore.setState({ view, updateStatus, phoneNavIconsOnly: iconsOnly, _navigate: (to) => went.push(to) });
     const el = w.document.getElementById('root');
     act(() => { mount(el); });
     const nav = () => w.document.querySelector('[data-phone-nav]');
@@ -182,7 +186,42 @@ section('The places');
     const named = p.places().map(b => [...b.querySelectorAll('span')].find(s => s.textContent?.trim() && !s.querySelector('span')));
     check('a word that does not fit its cell: every place drops to its icon, its name kept for a screen reader',
         named.length === 4 && named.every(s => s?.className === 'sr-only'), named.map(s => `${s?.textContent}:${s?.className.slice(0, 20)}`).join('|'));
+    const marks = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
+    check('...and the current place\'s mark is a full circle (equal sides, never the pill squeezed)',
+        marks.every(c => /\bh-11\b/.test(c) && /\bw-11\b/.test(c) && /\brounded-full\b/.test(c) && /\bshrink-0\b/.test(c) && !/max-w-full/.test(c)), marks[0]);
 }
+
+section('Names or icons alone (Settings → General)');
+{
+    const p = page();
+    const marks = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
+    check('by default each name sits under its icon, the mark a pill', marks.every(c => /\bh-8\b/.test(c) && /\bw-14\b/.test(c)), marks[0]);
+    const words = [...p.nav().querySelectorAll('[data-word]'), ...p.places().map(b => b.lastElementChild)];
+    check('a name never breaks onto a second line (a two-word name, "Hôm nay", must fit whole or go)',
+        words.length === 8 && words.every(s => /\bwhitespace-nowrap\b/.test(s?.className ?? '')), words.map(s => s?.className.slice(-40)).join('|'));
+    check('...and the same in a course\'s row of views, its Plan included',
+        (workspace.match(/leading-tight whitespace-nowrap/g) ?? []).length >= 4, `${(workspace.match(/leading-tight whitespace-nowrap/g) ?? []).length} of 4`);
+    const tall = p.places()[0].className;
+    p.act(() => { p.useStore.setState({ phoneNavIconsOnly: true }); });
+    const named = p.places().map(b => b.lastElementChild);
+    check('icons only, chosen: every name goes to a screen reader at once, though all of them fit',
+        named.every(s => s?.className === 'sr-only' && (s.textContent ?? '').trim().length > 1), named.map(s => s?.className).join('|'));
+    const circles = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
+    check('...the mark a full circle', circles.every(c => /\bh-11\b/.test(c) && /\bw-11\b/.test(c) && !/max-w-full/.test(c)), circles[0]);
+    check('...in a shorter bar (min-h-14, not min-h-16)', /\bmin-h-16\b/.test(tall) && /\bmin-h-14\b/.test(p.places()[0].className) && !/\bmin-h-16\b/.test(p.places()[0].className), p.places()[0].className);
+}
+{
+    const p = page({ iconsOnly: true });
+    check('a library that chose icons opens with them', p.places().every(b => b.lastElementChild?.className === 'sr-only'));
+}
+check('the choice is a setting row in General, on a phone only, written through the store',
+    /phoneNav && \(\s*<SettingRow[\s\S]{0,400}setPhoneNavIconsOnly\(!on\)/.test(general), 'GeneralSettings.tsx');
+check('...remembered on the device for the first paint (no names drawn, then dropped, on each start)',
+    /phoneNavIconsOnly: readThemeCache\(\)\.phoneNavIconsOnly === true/.test(store)
+    && /setPhoneNavIconsOnly[\s\S]{0,300}patchThemeCache\(\{ phoneNavIconsOnly: value \}\)/.test(store)
+    && /patchThemeCache\(\{ phoneNavIconsOnly \}\)/.test(store), 'store.ts');
+check('...a device setting the server accepts (this phone, not every copy of the library)',
+    /phone_nav_icons_only: client\('ui', bool\)/.test(schema) && /device: \[[\s\S]*'phone_nav_icons_only'/.test(schema) && /'phone_nav_icons_only'/.test(settingKeys));
 
 section('Out of the way of typing');
 {
