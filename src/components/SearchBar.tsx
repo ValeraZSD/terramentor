@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { isAppleOS, modShortcut, usePhysicalKeyboard } from '../utils/platform';
@@ -16,7 +16,7 @@ import type {
 } from '../types';
 import {
     Search, X, Folder, FileText, Link, BookOpen, Settings as SettingsIcon,
-    Loader2, RefreshCw, ExternalLink,
+    Loader2, RefreshCw, ExternalLink, MessageSquare, CornerDownLeft,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
@@ -259,6 +259,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
     const searchLoading = useStore(s => s.searchLoading);
     const performSearch = useStore(s => s.performSearch);
     const setSearchOpen = useStore(s => s.setSearchOpen);
+    const openAssistant = useStore(s => s.openAssistant);
 
     const debouncedQuery = useDebounce(query, 300);
     // The library's answer is shown only for the query it answers: while a
@@ -445,6 +446,20 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
         handleClose();
     };
 
+    // The library has answered this very query, and with nothing: only then is
+    // "No results" true, and only then is the assistant offered.
+    const foundNothing = trimmedQuery.length >= 2 && !searchFailed && searchResults !== null && allResults.length === 0;
+
+    // Opens the assistant with the typed words in its box, never sent: the
+    // learner reads them there and decides. The search is closed first, on its
+    // own, so focus is back on what opened it before the assistant takes note
+    // of where to return it.
+    const askAssistant = () => {
+        const question = trimmedQuery;
+        flushSync(handleClose);
+        openAssistant(question);
+    };
+
     // Keyboard navigation within results (walks display/grouped order)
     const handleKeyDown = (e: React.KeyboardEvent) => {
         // Keys inside an IME composition (Enter confirms the conversion) are the IME's.
@@ -458,6 +473,9 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
         } else if (e.key === 'Enter' && displayResults[selectedIndex]) {
             e.preventDefault();
             handleResultClick(displayResults[selectedIndex]);
+        } else if (e.key === 'Enter' && foundNothing) {
+            e.preventDefault();
+            askAssistant();
         }
     };
 
@@ -602,15 +620,27 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
                                     <div className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                                         {tr("Searching…")}
                                     </div>
-                                ) : trimmedQuery.length >= 2 ? (
+                                ) : foundNothing ? (
                                     <div className="px-4 py-8 text-center">
                                         <Search className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-                                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                                        <p className="text-sm text-slate-500 dark:text-slate-400 break-words line-clamp-3">
                                             {tr("No results for “{{query}}”", { query })}
                                         </p>
                                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                                             {tr("Try different keywords or check for typos")}
                                         </p>
+                                        {/* With no AI connected the assistant opens on its own
+                                            "connect a model" notice, as from the top bar. */}
+                                        <Button
+                                            onClick={askAssistant}
+                                            icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
+                                            trailing={hasKeyboard
+                                                ? <kbd aria-hidden="true" className="px-1 py-1 bg-slate-100 dark:bg-slate-700 rounded"><CornerDownLeft className="w-3.5 h-3.5" /></kbd>
+                                                : undefined}
+                                            className="mt-4"
+                                        >
+                                            {tr("Ask the assistant")}
+                                        </Button>
                                     </div>
                                 ) : (
                                     <div className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">

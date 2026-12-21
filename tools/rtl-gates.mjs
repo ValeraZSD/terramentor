@@ -79,6 +79,8 @@ const STAYS = {
     // Playback glyphs keep the direction of the tape in every language, as
     // Play does (the convention of Material and Apple's guidelines).
     SkipForward: 'a playback glyph', SkipBack: 'a playback glyph', FastForward: 'a playback glyph', Rewind: 'a playback glyph',
+    // The mark on the Enter key itself, which Arabic and Persian keyboards print the same way.
+    CornerDownLeft: 'the Enter key',
 };
 const SIDEWAYS = /Left|Right|Chevron|Arrow|Undo|Redo|Send|LogIn|LogOut|Reply|Forward|Corner|ListTree|Indent|Outdent/;
 

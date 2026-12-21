@@ -10,6 +10,7 @@
 // see where the link lived in their course was taken off the app. Now the row's
 // main action (click, Enter) is in-app only, and the link has its own labelled
 // button in the row that opens it with `noopener,noreferrer` and does nothing else.
+// A search that found nothing offers the assistant, with the typed words unsent.
 //
 // The REAL store and SearchBar are bundled into jsdom; the search API answers from a
 // fixture, `window.open` is a spy and the router's location is read back.
@@ -74,7 +75,8 @@ const resource = (over = {}) => ({
 });
 const node = { type: 'node', projectId: 1, nodeId: 6, title: 'Limits at infinity', matchField: 'title', snippet: '', matchRanges: [], score: 0.5 };
 
-async function open(results) {
+/** `results`: the library's answer, or a function that gives it (or never does). */
+async function open(results, { typed = 'lim' } = {}) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -85,13 +87,13 @@ async function open(results) {
     w.open = (...args) => { opened.push(args); return null; };
     w.eval(bundle);
     const { api, mount, act } = w.__gate;
-    api.search = async () => results;
+    api.search = async () => (typeof results === 'function' ? results() : results);
     const doc = w.document;
     mount(doc.getElementById('root'));
     await act(async () => { doc.querySelector('button[aria-label^="Search…"]').click(); });
     const input = doc.querySelector('input[type="text"]');
     await act(async () => {
-        Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, 'lim');
+        Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, typed);
         input.dispatchEvent(new w.Event('input', { bubbles: true }));
     });
     await act(async () => { await wait(400); });
@@ -106,6 +108,8 @@ async function open(results) {
         externalButton: (row) => row?.querySelector('button[aria-label*="new tab" i]'),
         enter: () => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }),
         down: () => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); }),
+        ask: () => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.includes('Ask the assistant')),
+        assistant: () => { const { assistantOpen, assistantPrefill } = w.__gate.useStore.getState(); return { open: assistantOpen, prefill: assistantPrefill }; },
         close: () => w.close(),
     };
 }
@@ -214,6 +218,39 @@ section('keyboard selection stays in sync with the row you are on');
     check('Enter after ArrowDown still opens the row the highlight is on', s.where().startsWith('/project/1/tree/'), s.where());
     check('…and never an external tab', s.opened.length === 0, JSON.stringify(s.opened));
     s.close();
+}
+
+section('a search that finds nothing offers the sentence to the assistant');
+{
+    const typed = '  where do I turn off sounds ';
+    for (const [how, press] of [
+        ['the button', (s) => s.act(async () => { s.ask()?.click(); })],
+        ['Enter in the box', (s) => s.enter()],
+    ]) {
+        const s = await open(answer([]), { typed });
+        check(`${how}: the offer is drawn`, !!s.ask());
+        await press(s);
+        const a = s.assistant();
+        check('…the assistant opens with the typed words waiting in its box', a.open && a.prefill === typed.trim(), JSON.stringify(a));
+        check('…and the search closes', !s.searchOpen());
+        s.close();
+    }
+}
+{
+    // Enter does something only when the offer is on screen.
+    for (const [when, results, typed] of [
+        ['while the library has not answered', () => new Promise(() => { }), 'lim'],
+        ['when the search failed', () => { throw new Error('gate: no answer'); }, 'lim'],
+        ['when there are results', answer([resource()]), 'lim'],
+        ['with one letter typed', answer([]), 'l'],
+        ['with only spaces typed', answer([]), '    '],
+    ]) {
+        const s = await open(results, { typed });
+        const drawn = !!s.ask();
+        await s.enter();
+        check(`no offer ${when}`, !drawn && !s.assistant().open, JSON.stringify(s.assistant()));
+        s.close();
+    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
