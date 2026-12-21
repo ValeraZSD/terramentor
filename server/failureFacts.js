@@ -37,17 +37,12 @@ export function rejected(err, word) {
 }
 
 /**
- * What a failure WAS, from its structured fields only — never its message.
- *
- * An error's message is free text, and a provider's is whatever it chose to
- * send back: OpenRouter and llama.cpp both echo the request into a 400, so the
- * message of a failed call can hold the learner's prompt, a line of their
- * document, or the key the request carried. So a failed event says which kind
- * of failure (`stalled`, `interrupted`, a word from REJECTIONS, `timeout`, `aborted`, `looped`,
- * `emptyReply`, `http`, a network code, else `error`), the HTTP status, how many attempts and the finish
- * reason — every one a number or a word from a fixed list. Takes a thrown
- * error or the task's failure record (tasks.js `describeFailure`), which carry
- * the same field names.
+ * What a failure WAS, from its structured fields only, never its message. A message is free text
+ * and a provider may echo the request into it (OpenRouter and llama.cpp do on a 400), so it can
+ * hold the learner's prompt, a line of their document, or the key. The result gives the kind of
+ * failure, HTTP status, attempts and finish reason: each a number or a word from a fixed list.
+ * Takes a thrown error or the task's failure record (tasks.js `describeFailure`), which carry the
+ * same field names.
  */
 export function failureFacts(err) {
     const e = err && typeof err === 'object' ? err : {};

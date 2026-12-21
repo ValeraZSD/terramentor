@@ -1,37 +1,30 @@
 // server/headStart.js — what a head start CHANGES.
 //
-// Two features hand a topic an estimate it did not earn here: placement (a probe
-// answered before studying, server/placement.js) and transfer (a proven twin in
-// another project, server/masteryTransfer.js). mastery.js holds the half of that
-// contract about PROOF: a seed is capped below any threshold, suspends the BKT
-// clause and can never close a gate. This module holds the other half, the
-// teaching it saves: without it a seeded topic would be written, scheduled and
-// served exactly like a cold one. Three readers take it from here:
+// Placement (server/placement.js) and transfer (server/masteryTransfer.js) hand a
+// topic an estimate it did not earn here. mastery.js holds the PROOF half (a seed
+// is capped, suspends the BKT clause and can never close a gate); this module
+// holds the teaching it saves. Readers:
 //
-//   1. feedGen.js plans the topic as a REVIEW — at most `reviewParts` parts,
-//      written as a brisk consolidation rather than a first teaching;
-//   2. feedGen.js writes the topic's mastery check right after its first part,
-//      because the chapter offers that check FIRST ("Prove it now"), and an
-//      offer that opens onto a wait for generation is not much of one;
+//   1. feedGen.js plans the topic as a REVIEW of at most `reviewParts` parts;
+//   2. feedGen.js writes the mastery check right after the first part, because the
+//      chapter offers that check FIRST;
 //   3. scheduling.js gives it `scheduleShare` of the time a cold topic gets.
 //
-// A head start stands until the learner's own answers say otherwise: once they
-// have answered here and the estimate sits below where the seed put it — a failed
-// "Prove it now", a run of forgotten cards — it shortens nothing, and a topic not
-// yet started is planned in full again (`planIsStale` in feedGen.js).
+// A head start stands until the learner's own answers put the estimate below the
+// seed; then it shortens nothing, and a topic not yet started is planned in full
+// (`planIsStale` in feedGen.js).
 //
-// Reads only. No module here writes a seed; `applySeededPrior` stays the one
-// author of `mastery_score`. Imports only the database, so mastery.js,
-// scheduling.js, feed.js and feedGen.js can all read it without a cycle.
+// Reads only: `applySeededPrior` stays the one author of `mastery_score`. Imports
+// only the database, so mastery.js, scheduling.js, feed.js and feedGen.js can read
+// it without a cycle.
 
 import db from './database.js';
+import { statementCache } from './statements.js';
 
-// A seed at or above this is a strong claim — a correct answer on the topic
-// itself (placement: 0.41 multiple choice, 0.52 open), or a fresh proven twin
-// (transfer: 0.6) — and the review is two parts. Below it the seed was inferred
-// (placement's propagation: 0.29 / 0.37) or its source has faded, and the review
-// keeps a third part. A learner who set `feed_max_parts` lower gets that instead
-// (`reviewParts` takes the smaller).
+// A seed at or above this is a strong claim (a correct answer on the topic
+// itself, or a fresh proven twin) and the review is two parts. Below it the seed
+// was inferred or its source has faded, and the review keeps a third part. A
+// lower `feed_max_parts` wins (`reviewParts` takes the smaller).
 export const STRONG_HEAD_START = 0.4;
 export const REVIEW_PARTS_STRONG = 2;
 export const REVIEW_PARTS = 3;
@@ -61,15 +54,9 @@ export function headStartOf(row) {
 }
 
 // Statements are prepared on first use, never at import: scheduling.js imports
-// this module, half the server imports scheduling.js, and a statement prepared
-// at import time made merely LOADING the scheduler a database operation — which
-// fails outright once a caller has closed its connection (tools/deck-gates.mjs
-// imports progress.js after closing, and died here).
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+// this module, and preparing at import would make merely loading the scheduler a
+// database operation, which fails once a caller has closed its connection.
+const stmt = statementCache();
 
 /** The head start on one topic, or null. Never creates a mastery row. */
 export function headStartFor(nodeId) {

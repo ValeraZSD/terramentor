@@ -1,26 +1,14 @@
 /**
  * Bulk study-material generation: mastery checks and flashcards, many topics at once.
  *
- * "Generate for this whole phase" is the difference between preparing for an
- * exam on Sunday evening and clicking Generate forty times. But it is also the
- * most expensive thing a learner can ask this app to do — one model call per
- * topic per kind — so the design is built around three rules:
- *
- *  1. IT YIELDS. Like feedGen and embeddings, this runs on its OWN serial
- *     promise chain, not the tasks.js FIFO, and it checks before every model
- *     call whether a person is waiting (tasks.interactiveActive). A tutor reply
- *     must never queue behind a forty-topic batch. The batch simply pauses and
- *     resumes when the model is free again.
- *  2. IT COMMITS AS IT GOES. Every topic's material is written the moment it is
- *     generated. Cancelling, closing the laptop or a model dying at topic 30
- *     leaves 29 topics' worth of real material — never an all-or-nothing job
- *     that throws away twenty minutes of GPU time.
- *  3. ONE FAILURE IS NOT THE END. A topic that fails is recorded with its
- *     reason and the run moves on. The result is a report, not an exception.
- *
- * Only one job runs at a time (a second request replaces nothing and is
- * refused) — the model can only do one thing anyway, and two competing bulk
- * jobs would just interleave into a slower one.
+ * It runs on its own serial promise chain, not the tasks.js FIFO, and checks
+ * tasks.interactiveActive before every model call, so a tutor reply never queues
+ * behind a batch.
+ * Each topic's material is committed as soon as it is generated, so cancelling or a
+ * model dying leaves everything done so far.
+ * A failed topic is recorded with its reason and the run moves on; the result is a
+ * report, not an exception.
+ * Only one job runs at a time; a second request is refused.
  */
 import db from './database.js';
 import { getAISettings, withAnswerScope } from './ai.js';
@@ -32,7 +20,7 @@ import * as tasks from './tasks.js';
 import { readAverageMs, recordAverageMs } from './durationAverages.js';
 import { KeyedError, publicBody } from './clientError.js';
 
-/** Model calls this many topics past the reader before checking for interactive work. */
+/** How often a paused job re-checks for interactive work. */
 const YIELD_POLL_MS = 5000;
 /** A cap so a mis-click can't queue a thousand model calls. */
 export const MAX_BULK_NODES = 60;
@@ -40,35 +28,30 @@ export const MAX_BULK_NODES = 60;
 /**
  * The two kinds of material worth making ahead of time.
  *
- * `mastery_check`, named for what the rows ARE: a node's saved questions are its
- * mastery check bank (`MasteryGateModal` reads every non-ghost question the node
- * has and only generates when it finds none), so generating them ahead of time
- * is pre-loading the gate — at 5 questions, while the gate itself asks for 10
- * and needs `MIN_GATE_QUESTIONS` to count as an assessment at all. "Quiz" is
- * the name that makes the expensive path look optional and the useful one
- * invisible, so the kind is not called that; `quiz` is still accepted from
- * older clients.
+ * `mastery_check` is a node's saved questions: the gate (`MasteryGateModal`)
+ * reads every non-ghost question the node has and only generates when it finds
+ * none, so generating them pre-loads the gate. The gate needs
+ * `MIN_GATE_QUESTIONS` to count as an assessment at all.
  */
 export const BULK_KINDS = ['mastery_check', 'flashcards'];
 
-/** Older clients (and the previous dialog) say `quiz`; it means the same rows. */
+/** `quiz` from older clients means the same rows. */
 export function normalizeKind(kind) {
     return kind === 'quiz' ? 'mastery_check' : kind;
 }
 
-/** How long a call of each kind took last time, so the dialog can say "~6 min". */
+/** Setting keys for the rolling average duration of a call, per kind. */
 const AVG_SETTING = { mastery_check: 'bulk_avg_ms_mastery_check', flashcards: 'bulk_avg_ms_flashcards' };
-/** Used until a run of that kind has actually been measured on this machine. */
+/** Fallback until that kind has been timed here. */
 const AVG_FALLBACK_MS = { mastery_check: 75000, flashcards: 35000 };
 
 /**
- * Milliseconds a call of each kind has been taking on this machine, falling
- * back to a shipped guess for a kind never run here.
+ * Milliseconds a call of each kind takes on this machine, or a shipped guess for
+ * a kind never run here.
  *
- * Nothing SHOWS this. It is the seed for a live run's "~x left" while that run
- * has not yet timed a call of its own, and it is deliberately not served to the
- * dialog: pricing an unstarted job from it would be a wall-clock promise a
- * job that pauses for the tutor cannot keep.
+ * It seeds a live run's ETA before that run has timed a call. It is not served
+ * to the dialog: a job that pauses for the tutor cannot keep a wall-clock
+ * promise made before it starts.
  */
 export function bulkEstimates() {
     const out = {};
@@ -86,11 +69,8 @@ function recordDuration(kind, ms) {
 /**
  * Does this topic still need work of this kind?
  *
- * The old rule was "does a quiz row exist", which is not the question anyone is
- * asking: a node holding one 2-question quiz was reported as covered and
- * skipped forever, while its mastery check could never reach `MIN_GATE_QUESTIONS`
- * and so could never count as an assessment. Coverage is counted in QUESTIONS,
- * against the bar the gate actually uses.
+ * Coverage is counted in questions, against `MIN_GATE_QUESTIONS` (the bar the gate
+ * uses), not by whether a quiz row exists.
  */
 export function needsKind(candidate, kind) {
     return kind === 'mastery_check'
@@ -98,14 +78,13 @@ export function needsKind(candidate, kind) {
         : candidate.flashcards === 0;
 }
 
-let job = null;          // the one live job, or null
+let job = null;
 let chain = Promise.resolve();
 
 /**
  * Leaves of a project that bulk generation may target, with what they already
- * have. Notes are excluded (they are material, not topics to be tested) and so
- * are closed topics only if the caller asks — a completed topic is a perfectly
- * good thing to build revision cards for, which is exactly what exam prep is.
+ * have. Notes are excluded; completed topics are included, since they are good
+ * material for revision cards.
  */
 export function bulkCandidates(projectId) {
     refreshTopicDates();
@@ -121,9 +100,8 @@ export function bulkCandidates(projectId) {
         JOIN live_nodes n ON n.id = q.node_id WHERE n.project_id = ? GROUP BY q.node_id
     `).all(projectId).map(r => [r.id, r.c]));
 
-    // What the mastery check will actually find: every non-ghost question the node
-    // owns, across all its saved quizzes. Ghosts belong to other topics and the
-    // gate filters them out, so counting them would overstate coverage.
+    // Counts every non-ghost question the node owns, as the mastery check does.
+    // Ghosts belong to other topics, so counting them would overstate coverage.
     const questionCounts = new Map(db.prepare(`
         SELECT q.node_id AS id, COUNT(*) AS c
         FROM live_quizzes q
@@ -138,9 +116,8 @@ export function bulkCandidates(projectId) {
         JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.photo_uuid IS NULL /* photo cards teach nothing of the topic */ GROUP BY f.node_id
     `).all(projectId).map(r => [r.id, r.c]));
 
-    // The path a learner recognises ("Phase 2 › Recursion"), built from the
-    // ancestors rather than shown as a flat list of leaf titles — in a real
-    // curriculum half the leaves are called "Introduction".
+    // The ancestor path ("Phase 2 › Recursion"), since leaf titles alone often
+    // repeat.
     const titleById = new Map(db.prepare('SELECT id, title, parent_id FROM live_nodes nodes WHERE project_id = ?')
         .all(projectId).map(r => [r.id, r]));
     const pathOf = (node) => {
@@ -237,9 +214,8 @@ export function startBulk({ projectId, nodeIds, kinds, questionCount = 5, cardCo
         throw err;
     }
 
-    // Resolve the ids against the project's real leaves, so a stale client list
-    // (a topic deleted since the dialog opened, or an id from another project)
-    // can never queue work for something that isn't there.
+    // Resolve ids against the project's real leaves, so a stale or foreign id
+    // never queues work.
     const candidates = new Map(bulkCandidates(projectId).map(c => [c.nodeId, c]));
     const targets = [];
     let skipped = 0;
@@ -265,8 +241,8 @@ export function startBulk({ projectId, nodeIds, kinds, questionCount = 5, cardCo
         projectId,
         kinds: wanted,
         targets,
-        // Floor is MIN_GATE_QUESTIONS, not 3: a bank too small to be an
-        // assessment is a bank that cost a model call and proves nothing.
+        // The floor is MIN_GATE_QUESTIONS: a smaller bank cannot be an
+        // assessment.
         questionCount: Math.min(15, Math.max(MIN_GATE_QUESTIONS, Number(questionCount) || 10)),
         cardCount: Math.min(20, Math.max(3, Number(cardCount) || 8)),
         total: targets.reduce((n, t) => n + t.todo.length, 0),
@@ -284,9 +260,8 @@ export function startBulk({ projectId, nodeIds, kinds, questionCount = 5, cardCo
         durations: [],   // measured ms per finished call, this run
         percent() { return this.total ? Math.min(99, Math.round((this.done / this.total) * 100)) : 0; },
         /**
-         * Milliseconds left, from this run's OWN measurements once it has any —
-         * an estimate carried over from a different model would be worse than
-         * none. Null while nothing has been measured and nothing is stored.
+         * Milliseconds left, from this run's own timings once it has any, else
+         * the stored average. Null when neither exists.
          */
         eta() {
             if (this.status !== 'running') return null;
@@ -334,22 +309,16 @@ async function runJob(j) {
                 j.handle?.update({
                     percent: j.percent(),
                     message: `${j.done + 1}/${j.total} · ${target.title} — ${kind === 'mastery_check' ? 'mastery check' : 'flashcards'}`,
-                    // This run's own measurements, so the dock shows the ETA the
-                    // bulk dialog already had. Everywhere else the dock derives
-                    // one from percent and elapsed; here there is a better number
-                    // and it would be silly to throw it away at the one call site
-                    // that has it.
+                    // This run's own timings, so the dock shows the dialog's ETA
+                    // instead of one derived from percent.
                     etaMs: j.eta(),
                 });
 
                 const startedAt = Date.now();
                 try {
-                    // One implementation, shared with the feed's look-ahead
-                    // (feedGen's `material` tier) — material written for twenty
-                    // topics at once, an hour before the learner arrives, or by
-                    // the gate itself must all be the same rows, vetted the same
-                    // way, or the cheap path quietly becomes the unchecked one.
-                    // It never injects ghosts, for the reason stated there.
+                    // Shared with the feed's look-ahead (feedGen's `material`
+                    // tier), so material from every path is the same rows, vetted
+                    // the same way. It never injects ghosts.
                     await generateMaterial(target.nodeId, kind, {
                         questionCount: j.questionCount,
                         cardCount: j.cardCount,
@@ -361,17 +330,15 @@ async function runJob(j) {
                     j.done++;
                 } catch (err) {
                     if (j.cancelled) throw new Error('cancelled');
-                    // Every card the writer returned is already in the course
-                    // (another topic teaches the same words): the topic is
-                    // covered, which is what "fill in what is missing" asked.
+                    // Every card returned is already in the course: the topic
+                    // counts as covered.
                     if (err?.alreadyCarded) {
                         j.done++;
                         console.log(`[Bulk] ${target.title} (${kind}): every card is already in this course`);
                         continue;
                     }
-                    // One topic's failure is a line in the report, not the end
-                    // of the run — the next topic is a completely independent
-                    // request and may well succeed.
+                    // One topic's failure is a line in the report; the next
+                    // topic is an independent request.
                     j.failures.push({ nodeId: target.nodeId, title: target.title, kind, ...publicBody(err) });
                     j.done++;
                     console.warn(`[Bulk] ${target.title} (${kind}) failed: ${err.message}`);

@@ -19,14 +19,15 @@ import ThinkingSlider from './ThinkingSlider';
 import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
 import JobModelsSection from './JobModelsSection';
+import LabsPanel from './LabsPanel';
 import { switchSaver } from '../../utils/switchSaver';
 import { failureText } from '../../utils/failureText';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import type { ClientSettingKey } from '../../settingKeys';
 import { serverText } from '../../utils/serverText';
-
-const hostOfUrl = (url: string) => { try { return new URL(url).host; } catch { return url; } };
+import { clientExtension } from '../../clientExtension';
+import { hostOf } from '../../utils/url';
 
 // ---------------------------------------------------------------------------
 // Model guidance — deliberately NAMES NO MODEL.
@@ -87,6 +88,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     const { t: tr } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
+    const AiPanel = clientExtension.AiPanel;
 
     // Which protocol the connection in use speaks: Ollama keeps its own model
     // row and its install/delete controls; everything else is the OpenAI-
@@ -96,8 +98,11 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     // undefined until the list has been read: the line above the list must not
     // say "Not connected yet" while it is still being asked.
     const [activeConnection, setActiveConnection] = useState<SavedConnection | null | undefined>(undefined);
+    // The server sets the model itself (ConnectionsPanel reports it): no
+    // "Not connected yet" over a panel that offers nothing to connect.
+    const [modelFixed, setModelFixed] = useState(false);
     const connectionName = activeConnection
-        ? (activeConnection.kind === 'custom' ? hostOfUrl(activeConnection.baseUrl) : providerOf(activeConnection.kind).name)
+        ? (activeConnection.kind === 'custom' ? hostOf(activeConnection.baseUrl) : providerOf(activeConnection.kind).name)
         : '';
     const [openaiModel, setOpenaiModel] = useState('');
     // The thinking levels the chosen model offers (null: its provider says nothing).
@@ -549,6 +554,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     page is named AI & Models, and what the model does is what
                     every row below names. The first control sits right under
                     the caption, on a phone too. */}
+                {/* A client extension's own panel goes first (src/clientExtension.ts). */}
+                {AiPanel && <AiPanel />}
                 <SectionHeader title={tr("The model")} icon={Cpu} />
                 <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm space-y-4">
                     {/* Enable AI. Everything below it is configuration for
@@ -581,7 +588,10 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         {/* WHETHER ANY AI ANSWERS, at a glance: the switch
                             above reads ON on a fresh install with nothing
                             connected, and a list of ten providers with none
-                            ticked does not say "nothing yet". */}
+                            ticked does not say "nothing yet". Where the server
+                            sets the model there is nothing to head: the
+                            panel's one line stands alone. */}
+                        {!modelFixed && (
                         <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             <p className="font-medium text-slate-900 dark:text-white">{tr("Connections")}</p>
                             <span id="ai-connection-state" role="status">
@@ -597,12 +607,15 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                     )}
                             </span>
                         </div>
-                        <ConnectionsPanel onChanged={() => void connectionChanged()} onActive={setActiveConnection} />
+                        )}
+                        <ConnectionsPanel onChanged={() => void connectionChanged()} onActive={setActiveConnection} onFixed={setModelFixed} />
                     </div>
 
                     {/* Everything below is about the connection IN USE, so it
-                        waits for one. */}
-                    {activeConnection && (<>
+                        waits for one, and is not shown where the server
+                        sets the model (a connection saved before it did
+                        must not bring the pickers back). */}
+                    {activeConnection && !modelFixed && (<>
                     {/* MODEL — one picker for every connection, and the same
                         one the four other model settings use. */}
                     <Field
@@ -789,6 +802,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 emb={emb}
             />
 
+            <LabsPanel active={active} snapshot={snapshot} />
         </>
     );
 }

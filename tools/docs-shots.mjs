@@ -37,7 +37,8 @@
  * is never written. The folder holds `docs-shots.json` naming what to show:
  *
  *   { "project": "<course name>",
- *     "study":  { "topic": "<title>", "heading": "<a heading in its lesson>", "uiScale": 100 },
+ *     "study":  { "topic": "<title>", "heading": "<a heading in its lesson>", "uiScale": 100,
+ *                 "at": <optional seconds, the moment a still shows an animation at> },
  *     "prove":  { "topic": "<title>", "wrong": "<words from the question to answer wrong, or its number>",
  *                 "seed": <optional whole number, the order the check is asked in> },
  *     "cards":  { "topic": "<title>" },
@@ -45,16 +46,19 @@
  *
  * A picture's manifest entry may carry `"viewport": { "height": 900 }` (its own
  * window, over the manifest's) and `"crop": { "selector": "<css>", "margin": 24 }`
- * (only that element's box, with that many CSS pixels around it).
+ * (only that element's box, with that many CSS pixels around it), or
+ * `"animated": { "fps": 25 }`: the screen's SVG animation is filmed over one
+ * loop into an animated WebP (whole window, needs ffmpeg built with libwebp,
+ * on PATH or in FFMPEG).
  *
  * A re-shoot also records the fixture's screens, so the pictures and the
- * manifest change in the same commit. A clip (`"clip": true`) is filmed with
- * other tools; the check still watches the screens it passes through, and
+ * manifest change in the same commit. A clip (`"clip": true`) of the app in
+ * use is filmed with other tools; the check still watches the screens it passes through, and
  * `--accept <name>` records them once it is re-filmed.
  */
 
-import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -128,6 +132,9 @@ async function serveChild({ mode, dir, port }) {
         if (cast.prove?.seed !== undefined) {
             if (!Number.isInteger(cast.prove.seed)) throw new Error('docs-shots.json: "prove.seed" must be a whole number');
             drawSeed = cast.prove.seed;
+        }
+        if (cast.study?.at !== undefined && !(Number.isFinite(cast.study.at) && cast.study.at >= 0)) {
+            throw new Error('docs-shots.json: "study.at" must be a number of seconds, 0 or more');
         }
     }
     await import(pathToFileURL(join(ROOT, 'server', 'index.js')).href);
@@ -336,7 +343,16 @@ function pageKit(browser, base) {
         },
         /** Press an element like a pointer would: move, press, release at its centre. */
         press: async (expr, what) => {
-            const p = await evaluate(`(() => { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+            const centre = () => evaluate(`(() => { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+            // A screen still loading moves what is under the pointer (a topic's
+            // text arrives above its Status row): press where it has come to rest.
+            let p = await centre();
+            for (let t0 = Date.now(); p && Date.now() - t0 < 5000;) {
+                await sleep(250);
+                const q = await centre();
+                if (q && q.x === p.x && q.y === p.y) break;
+                p = q;
+            }
             if (!p) throw new Error(`nothing to press: ${what}`);
             await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
             for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
@@ -416,9 +432,13 @@ export const STATES = {
             for (let i = 0; i < 50 && undrawn(); i++) await new Promise((r) => setTimeout(r, 200));
             for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(() => r()));
             for (const b of document.querySelectorAll('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]')) b.click();
+            // Play hands focus to the strip's pause button; a reader who
+            // clicked sees no ring there, so the picture shows none either.
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
             await new Promise((r) => setTimeout(r, 2500));
-            // An animation is shown at one fixed moment, the same in every run.
-            for (const svg of document.querySelectorAll('svg')) if (svg.pauseAnimations && svg.querySelector('animate, animateMotion, animateTransform')) { svg.pauseAnimations(); svg.setCurrentTime(2.3); }
+            // An animation is shown at one fixed moment, the same in every run:
+            // the library's \`study.at\` (seconds) picks the moment its lesson is about.
+            for (const svg of document.querySelectorAll('svg')) if (svg.pauseAnimations && svg.querySelector('animate, animateMotion, animateTransform')) { svg.pauseAnimations(); svg.setCurrentTime(${cast.study.at ?? 2.3}); }
             return 1;
         })()`);
         await sleep(600);
@@ -426,12 +446,27 @@ export const STATES = {
 
     async 'mastery-result'(page, { ids, cast }) {
         await page.go(`/project/${ids.project}/tree/${ids.prove}`, 'Details');
+        // The topic's text is read after the panel opens and lands above the Status row.
+        await page.waitFor(`document.querySelector('button[title="Completed"]')?.closest('.overflow-auto')?.innerText.includes('Overview')`, "the topic's Overview");
         await page.press(`document.querySelector('button[title="Completed"]')`, 'the Completed status');
         await page.waitFor(`${DIALOG} && /Question \\d+ of \\d+/.test(${DIALOG}.innerText)`, 'the mastery check');
         const keys = await page.evaluate(`fetch('/api/ai/quizzes/${ids.prove}').then((r) => r.json())`);
         await answerCheck(page, keys, cast.prove.wrong ?? 0);
         await page.waitFor(`${DIALOG} && /Review Answers/i.test(${DIALOG}.innerText)`, 'the result');
         await sleep(1500);
+        // The outline keeps whatever scroll it loaded with, so the topic being
+        // proved showed behind the dialog only on some runs. Centre its row
+        // once the tree has settled.
+        await page.evaluate(`(() => {
+            const row = document.querySelector('[data-course-sidebar] [data-node-id="${ids.prove}"] [data-row-title]');
+            let box = row && row.parentElement;
+            while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+            if (!row || !box) return 0;
+            const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+            box.scrollTop += (r.top + r.height / 2) - (b.top + b.height / 2);
+            return 1;
+        })()`);
+        await sleep(300);
         await fitScroll(page);
     },
 
@@ -567,10 +602,12 @@ async function fitScroll(page) {
             r.selectNodeContents(n);
             for (const q of r.getClientRects()) spans.push([q.top - box.top, q.bottom - box.top]);
         }
+        // No further than the result's first line: past it the score leaves the picture.
+        const first = Math.min(...spans.map(([a]) => a));
         for (const e of s.querySelectorAll('*')) { const q = e.getBoundingClientRect(); if (q.height > 0 && q.height < 120) spans.push([q.top - box.top, q.bottom - box.top]); }
         // The least scroll that cuts no line at either edge, so the top of the result (the score) stays in view.
         let best = null;
-        for (let y = 0; y <= Math.min(240, s.scrollHeight - s.clientHeight); y++) {
+        for (let y = 0; y <= Math.min(240, first, s.scrollHeight - s.clientHeight); y++) {
             let margin = Infinity;
             for (const [a, b] of spans) {
                 for (const edge of [y, y + s.clientHeight]) {
@@ -740,6 +777,96 @@ async function writeWebp(png, file, quality) {
     writeFileSync(file, await canvas.encode('webp', quality));
 }
 
+const FFMPEG = process.env.FFMPEG || 'ffmpeg';
+/** The longest film, in seconds: a longer loop is most likely a slow decorative element. */
+const MAX_FILM = 30;
+
+/** Refuses an `animated` entry docs-shots cannot film, before anything is filmed. */
+function checkFilmable(shot) {
+    const fps = shot.animated?.fps;
+    if (!(Number.isInteger(fps) && fps >= 1 && fps <= 60)) throw new Error(`manifest.json: ${shot.file} "animated.fps" must be a whole number from 1 to 60`);
+    if (shot.crop) throw new Error(`manifest.json: ${shot.file} is animated and cropped, and a film is not cropped`);
+    const probe = spawnSync(FFMPEG, ['-hide_banner', '-encoders'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    if (probe.error || !/\blibwebp_anim\b/.test(probe.stdout ?? '')) {
+        throw new Error(`${shot.file} is filmed with ffmpeg built with libwebp, and ${FFMPEG} ${probe.error ? `did not start (${probe.error.message})` : 'has no libwebp_anim encoder'}: put one on PATH or set FFMPEG to it`);
+    }
+}
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+
+/**
+ * A picture marked `animated` is filmed: the clock of every animated SVG on the screen is paused
+ * and stepped one frame at a time over one loop of all its animations (the least common multiple
+ * of their `dur`s, all taken as starting at 0), so a busy machine films the same frames, and the
+ * frames become a looping WebP through ffmpeg built with libwebp. Each `dur` must be a whole number
+ * of frames, or the loop would stall or jump at its seam. Only a --library re-shoot films; the check
+ * against the app reads the screen's words, not its frames.
+ */
+async function filmAnimation(page, file, fps, quality) {
+    const ANIMATED = `[...document.querySelectorAll('svg')].filter((s) => s.pauseAnimations && s.querySelector('animate, animateMotion, animateTransform'))`;
+    const durations = await page.evaluate(`${ANIMATED}.flatMap((s) => [...s.querySelectorAll('animate, animateMotion, animateTransform')]).map((a) => { try { return a.getSimpleDuration(); } catch { return 0; } }).filter((d) => d > 0)`);
+    if (!durations.length) throw new Error(`${basename(file)} is marked animated, but its screen has no SVG animation with a duration`);
+    // getSimpleDuration() is a float32, so 2.4 s at 25 fps reads back as 60.0000024 frames.
+    const uneven = durations.find((d) => Math.round(d * fps) < 1 || Math.abs(d * fps - Math.round(d * fps)) > 1e-3);
+    if (uneven !== undefined) throw new Error(`${basename(file)}: an animation lasts ${uneven} s, which is no whole number of frames at ${fps} fps; choose a frame rate that divides it`);
+    const n = durations.map((d) => Math.round(d * fps)).reduce((a, b) => (a / gcd(a, b)) * b);
+    if (n > MAX_FILM * fps) throw new Error(`${basename(file)}: its animations loop together only after ${(n / fps).toFixed(1)} s, longer than the ${MAX_FILM} s a picture is filmed for`);
+    const { loadImage, createCanvas } = await import('@napi-rs/canvas');
+    const pixels = async (png) => {
+        const img = await loadImage(png);
+        const ctx = createCanvas(img.width, img.height).getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return ctx.getImageData(0, 0, img.width, img.height).data;
+    };
+    // Anti-aliasing moves a few pixels by a level or two between captures; a capture caught
+    // mid-paint changes far more (one came back as the page tiled four by four, 13% of it).
+    const same = async (a, b) => {
+        if (a.equals(b)) return true;
+        const [p, q] = await Promise.all([pixels(a), pixels(b)]);
+        if (p.length !== q.length) return false;
+        let off = 0;
+        for (let k = 0; k < p.length; k += 4) {
+            if (Math.abs(p[k] - q[k]) > 24 || Math.abs(p[k + 1] - q[k + 1]) > 24 || Math.abs(p[k + 2] - q[k + 2]) > 24) off++;
+        }
+        return off <= p.length / 4 / 1000;
+    };
+    const frames = mkdtempSync(join(tmpdir(), 'docs-shots-frames-'));
+    try {
+        for (let i = 0; i < n; i++) {
+            await page.evaluate(`(async () => {
+                for (const svg of ${ANIMATED}) { svg.pauseAnimations(); svg.setCurrentTime(${i / fps}); }
+                for (let k = 0; k < 2; k++) await new Promise((r) => requestAnimationFrame(() => r()));
+                return 1;
+            })()`);
+            // With the clock paused a frame captures the same twice, so a pair that differs holds
+            // a capture caught mid-paint, and the frame is taken again. The later of a matching
+            // pair is kept: it cannot be older than the paint of this frame.
+            let png = await page.png();
+            for (let tries = 1; ; tries++) {
+                const again = await page.png();
+                if (await same(png, again)) { png = again; break; }
+                if (tries === 4) throw new Error(`${basename(file)}: frame ${i} never captured the same twice`);
+                console.log(`${basename(file)}: frame ${i} captured differently twice, taken again`);
+                png = again;
+            }
+            writeFileSync(join(frames, `f${String(i).padStart(4, '0')}.png`), png);
+        }
+        // Encoded beside the frames, then moved over the picture, so a failed encode leaves the old one.
+        const encoded = join(frames, 'film.webp');
+        const run = spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', String(fps), '-i', 'f%04d.png',
+            '-c:v', 'libwebp_anim', '-lossless', '0', '-quality', String(quality), '-compression_level', '6', '-loop', '0', '-pix_fmt', 'yuv420p', 'film.webp'],
+        { cwd: frames, stdio: ['ignore', 'inherit', 'inherit'], timeout: 10 * 60_000 });
+        if (run.error || run.status !== 0) throw new Error(`${basename(file)}: ffmpeg failed to encode ${n} frames (${run.error?.message ?? (run.signal ? `killed by ${run.signal}` : `exit ${run.status}`)})`);
+        // Copied next to the picture, then renamed over it, so a copy cut short never replaces it.
+        const part = `${file}.part`;
+        copyFileSync(encoded, part);
+        renameSync(part, file);
+        return n;
+    } finally {
+        removeScratch(frames);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The run.
 // ---------------------------------------------------------------------------
@@ -884,6 +1011,7 @@ async function main() {
 
     if (opts.library) {
         if (!entries.some((e) => !e.shot.clip)) throw new Error('--library re-shoots stills, and no still was named: a clip is filmed, then `--accept <clip>`');
+        for (const e of entries) if (!e.shot.clip && e.shot.animated) checkFilmable(e.shot);
         const { scratch, dir } = copyLibrary(opts.library);
         const out = opts.out ? resolve(opts.out) : SHOTS;
         mkdirSync(out, { recursive: true });
@@ -893,6 +1021,11 @@ async function main() {
             const named = JSON.parse(readFileSync(join(dir, 'docs-shots.json'), 'utf8')).prepare;
             const prepare = named ? (await import(pathToFileURL(resolve(dir, named)).href)).default : null;
             await visit('library', scratch, stills, manifest.viewport, browserPath, async (entry, _state, page) => {
+                if (entry.shot.animated) {
+                    const n = await filmAnimation(page, join(out, basename(entry.shot.file)), entry.shot.animated.fps, manifest.webpQuality);
+                    console.log(`filmed ${entry.shot.file} (${n} frames)`);
+                    return;
+                }
                 // A crop keeps only the part the picture is about, so the README,
                 // which shrinks every picture to its column, shrinks it less.
                 const png = await page.png(entry.shot.crop?.selector, entry.shot.crop?.margin);

@@ -1,19 +1,12 @@
-// server/instruments/contract.js — what an instrument is: the manifest it
-// declares, the item or brief each call must return, and the numbers every
-// check works to.
-//
-// An instrument is a small JavaScript module plus a manifest. An item
-// instrument exports `make(knobs, rng)`, which returns one practice item (a
-// prompt, maybe a picture, an input, a key), and may export
-// `measure(response, key, facets)`, which adds measures to an answer and never
-// sets its verdict. A session instrument exports `brief(knobs, rng)`, which
-// returns a task; its manifest carries the rubric the task is graded by. The
-// harness draws the knobs from the ranges and weights the manifest declares
-// and seeds the rng, so an item is (version, seed, knobs).
-//
-// Everything here is plain values: no database, no engine, so the instrument
-// child process (checkProcess.js) and the server share it. Every refusal is a
-// sentence the builder can act on, with a short code the checks report by.
+// What an instrument is: the manifest it declares, the item or brief each call
+// returns, and the numbers every check works to.
+// An item instrument exports `make(knobs, rng)` and may export
+// `measure(response, key, facets)`, which adds measures and never sets the
+// verdict. A session instrument exports `brief(knobs, rng)`; its manifest
+// carries the rubric. The harness draws knobs from the manifest's ranges and
+// weights and seeds the rng, so an item is (version, seed, knobs).
+// Plain values only (no database, no engine): the child process and the server
+// share this file. Every refusal is an actionable sentence with a short code.
 
 import { createHash } from 'node:crypto';
 import { sameOption } from '../questionOptions.js';
@@ -35,7 +28,7 @@ export const CLAIM_TYPES = Object.freeze(['share', 'position', 'count']);
 
 export const LIMITS = Object.freeze({
     manifestBytes: 256 * 1024,
-    // Objects and lists inside one another; a real manifest is about five deep.
+    // Nesting depth of objects and lists.
     manifestDepth: 32,
     codeBytes: 256 * 1024,
     skillChars: 200,
@@ -79,11 +72,10 @@ export const CHECK = Object.freeze({
     measureSeeds: 20,
     pool: 300,
     renderSeeds: 24,
-    // Pictures are judged at one reference width, 640 px, with a quarter of
-    // the picture's size around it to catch what falls outside; text size is
-    // judged as it would show on the narrowest card. A learner's PNG may be
-    // drawn at another width (64 to 2048 px, facts.js RENDER_LIMITS): the
-    // judgement is of the drawing, scaled, not of every pixel width.
+    // Pictures are judged at one reference width with a quarter of their size
+    // around it to catch what falls outside; text size as on the narrowest
+    // card. Other PNG widths (facts.js RENDER_LIMITS) are the same drawing,
+    // scaled.
     widthPx: 640,
     margin: 0.25,
     claimWidthPx: 320,
@@ -106,6 +98,11 @@ export const CHECK = Object.freeze({
     // What a share or position is measured to on the claim canvas, as a share
     // of the numeric range (about a pixel and a half at claimWidthPx).
     claimFloorShare: 0.005,
+    // A scale mark (render.js scaleMarks): a shape no longer than this share
+    // of the picture's longer side, within the scale's half stroke plus this
+    // gap of the scale's line.
+    scaleMarkSize: 0.1,
+    scaleMarkGap: 0.03,
     guesserPass: 0.01,
     halfKnower: Object.freeze({ p: 0.5, pass: 0.05 }),
     strongKnower: Object.freeze({ p: 0.9, pass: 0.7 }),
@@ -114,6 +111,12 @@ export const CHECK = Object.freeze({
     leakP: 0.001,
     leakMin: 5,
     leakShare: 0.05,
+    // Hints: a number printed on at least this share of the seeds is a label
+    // of the layout (a scale's end, a stated rule); one printed less often
+    // varies with the item, and a varying number the grader would accept as
+    // the answer is a hint when it does so on hintMin seeds or more.
+    hintLabelShare: 0.1,
+    hintMin: 2,
     // A run stops early after this many calls hit a limit: the check has
     // failed, and every further call could take the whole deadline.
     limitErrorsStop: 5,
@@ -141,8 +144,6 @@ function unknownKeys(obj, allowed, where, code, out) {
         if (!allowed.includes(k)) out.push(finding(code, `${where} has a field "${k}" the contract does not know; allowed: ${allowed.join(', ')}.`));
     }
 }
-
-// ---- the manifest -------------------------------------------------------------------
 
 const MANIFEST_KEYS = {
     item: ['contract', 'kind', 'skill', 'knobs', 'input', 'measures', 'proof', 'exposure', 'confidence'],
@@ -337,8 +338,6 @@ export function validateCode(code) {
     return [];
 }
 
-// ---- what a call returns -------------------------------------------------------------
-
 const ITEM_KEYS = ['prompt', 'picture', 'alt', 'input', 'key', 'facets', 'claims'];
 
 function validateClaims(claims, out, { picture, numericKey }) {
@@ -453,8 +452,6 @@ export function validateBrief(value) {
     }
     return out;
 }
-
-// ---- seeds and knobs -----------------------------------------------------------------
 
 /**
  * JSON with object keys sorted at every level: the same value, the same text.

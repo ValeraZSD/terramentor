@@ -274,6 +274,19 @@ console.log('\n--- mermaid writes stroke-dasharray: 0 on a SOLID edge ---');
     host2.querySelector('.flowchart-link').setAttribute('style', 'stroke-dasharray: 4 2');
     stampArrivalOrder(host2);
     check('an inline pattern of its own is kept — fade only', host2.querySelector('.flowchart-link').getAttribute('data-vb-arrive') === 'part');
+    const host3 = flowchart(nodes, [[0, 1]]);
+    host3.querySelector('.flowchart-link').setAttribute('stroke-dasharray', '0px, 0 ,0  0px');
+    stampArrivalOrder(host3);
+    check('zeros with commas, spaces and px are solid too', host3.querySelector('.flowchart-link').getAttribute('data-vb-arrive') === 'draw');
+    // A model writes the SVG: a long run of spaced zeros that is not a dash
+    // pattern in the end once made the check backtrack for minutes and froze
+    // the tab (each space could belong to either side of the comma).
+    const host4 = flowchart(nodes, [[0, 1]]);
+    host4.querySelector('.flowchart-link').setAttribute('stroke-dasharray', `0${'   0'.repeat(14)} x`);
+    const started = performance.now();
+    stampArrivalOrder(host4);
+    const took = performance.now() - started;
+    check('a long dash value that is not all zeros is read at once, not backtracked over', took < 250 && host4.querySelector('.flowchart-link').getAttribute('data-vb-arrive') === 'part', `${Math.round(took)} ms`);
 }
 
 console.log('\n--- the CSS half: parts never move ---');

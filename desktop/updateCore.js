@@ -1,29 +1,22 @@
 // The parts of a desktop update that decide something: which release may be
-// installed, which files changed, where those files sit inside the zip on
-// GitHub, whether what arrived is what the release says, and how one app
-// folder is traded for another and back.
+// installed, which files changed, where they sit in the zip, whether what
+// arrived is the release's, and how app folders are swapped and restored.
 //
-// Two programs use it, and they trust it for different things:
-//   * the SERVER (server/appUpdate.js) downloads and stages the next version
-//     under `<app>/.update/next`. It never touches the app's own files.
-//   * the UPDATER (desktop/updater.js) runs after the app has exited, from a
-//     copy outside the folders it moves, checks the staged tree again, swaps it
-//     in, starts it, and puts the old one back if it does not come up.
+// Two programs use it:
+//   * the SERVER (server/appUpdate.js) stages the next version under
+//     `<app>/.update/next` and never touches the app's own files.
+//   * the UPDATER (desktop/updater.js) runs after the app exits, from a copy
+//     outside the folders it moves, re-checks the staged tree, swaps it in,
+//     starts it, and restores the old one if it does not come up.
 //
-// Node built-ins only. The updater runs from `.update/runner/` with nothing
-// beside it but this file, and the Docker image ships no `desktop/` at all, so
-// the server imports this lazily and only on a desktop install.
+// Node built-ins only: the updater runs with nothing beside this file and the
+// Docker image ships no `desktop/`, so the server imports this lazily.
 //
-// What the checks rest on. A release's manifest.json names, per platform, the
-// zip and the SHA-256 of `files.json` inside it; files.json names the SHA-256
-// of every file in the app. So a file taken out of the zip by itself, without
-// the rest of the zip, is still checked against the release: manifest →
-// files.json → file. The manifest proves the bytes are the release's. That the
-// release is the PROJECT's is its signature: manifest.json.sig is an Ed25519
-// signature of manifest.json's exact bytes by one of the keys below, made in
-// the release workflow (tools/release.mjs sign). The URL it came from
-// (`assertManifest`) is checked as well, but no longer carries the trust: a
-// release published by anyone who is not holding the key is refused.
+// Trust chain: manifest.json names the SHA-256 of `files.json`, which names the
+// SHA-256 of every file, so a file taken out of the zip alone is still checked.
+// That the release is the PROJECT's is its Ed25519 signature (manifest.json.sig,
+// by a key below; tools/release.mjs sign). The URL check (`assertManifest`)
+// carries no trust.
 
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -58,25 +51,19 @@ export function safeRelPath(p) {
     return parts.join('/');
 }
 
-// --- which release ------------------------------------------------------------
-
 /**
- * The public halves of the keys that sign releases, each good for ONE channel.
- * The stable key's private half is a secret of the `release-stable` GitHub
- * environment, which has a required reviewer, so no stable release is signed
- * until the maintainer approves that run; the nightly key's is a secret of
- * `release-nightly`, which signs without anyone. A nightly key therefore
- * cannot speak for a stable release, and a copy on the stable channel neither
- * stages nor installs a nightly. Which channel a copy follows is a setting its
- * server keeps; the updater is handed it in its plan at Restart and checks the
- * staged manifest's signed channel against it (desktop/updater.js).
+ * The public halves of the release signing keys, each good for ONE channel. The
+ * stable private half is a secret of the `release-stable` GitHub environment,
+ * which needs a reviewer; the nightly's signs without anyone. So a nightly key
+ * cannot speak for a stable release. Which channel a copy follows is a server
+ * setting; the updater gets it in its plan and checks the staged manifest's
+ * signed channel against it (desktop/updater.js).
  *
- * A list, so a key can be replaced: a release that adds the new key while
- * still signed with the old one reaches every install, and from the next
- * release on the old key can go. `key` is the raw 32-byte key, base64url (a
+ * A list so a key can be replaced: a release signed with the old key that adds
+ * the new one reaches every install. `key` is the raw 32-byte key, base64url (a
  * JWK's `x`). tools/release.mjs refuses to sign with a key not listed here for
- * the channel, and app-update-gates swaps this list for its own in the copies
- * it installs, by this exact shape.
+ * the channel, and app-update-gates swaps this list for its own by this exact
+ * shape.
  */
 export const RELEASE_KEYS = Object.freeze([
     { id: 'stable-2026-10', channel: 'stable', key: 'dg11qeOke_sNNhlBc_O0tWeIArv-bxKOa6G9LPGY_eU' },
@@ -101,8 +88,8 @@ export function verifySignedManifest(bytes, sig, { keys = RELEASE_KEYS, channels
     if (!bytes || bytes.length === 0) throw refusal('origin', 'There is no release manifest to check.');
     if (!sig || sig.length === 0) throw refusal('origin', 'The release is not signed, so it cannot be installed with one click.');
     const data = Buffer.from(bytes);
-    // Every listed key is tried (a handful, each check ~50 µs), then the one
-    // that signed must be listed for the channel the manifest names.
+    // Every listed key is tried, then the signer must be listed for the channel
+    // the manifest names.
     const signer = sig.length === 64 && keys.find((k) => {
         try {
             const publicKey = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: k.key }, format: 'jwk' });
@@ -227,8 +214,6 @@ export function parseFileList(text, { version } = {}) {
     return { version: list.version, files };
 }
 
-// --- hashing --------------------------------------------------------------------
-
 export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 export function sha256File(file) {
@@ -238,12 +223,9 @@ export function sha256File(file) {
     });
 }
 
-// --- the zip, read from the far end ------------------------------------------------
-//
-// A zip ends with its table of contents (the central directory), and each
-// entry there says where its bytes start. So the table and any one file can be
-// read with HTTP Range requests without the rest of the archive: between two
-// real releases 363 of 6,857 entries changed, 8.0 MB of a 119 MB zip.
+// A zip ends with its table of contents (the central directory), and each entry there
+// says where its bytes start. So the table and any one file can be read with HTTP
+// Range requests without the rest of the archive.
 
 const EOCD = 0x06054b50, EOCD64 = 0x06064b50, CDH = 0x02014b50, LFH = 0x04034b50;
 
@@ -339,8 +321,6 @@ export function coalesce(entries, { gap = 256 * 1024, max = 16 * 1024 * 1024 } =
     return groups;
 }
 
-// --- what to fetch -------------------------------------------------------------------
-
 /**
  * Split the next version's files into those the install already has and those
  * that must be downloaded. `installed` is the running version's own file list
@@ -357,8 +337,6 @@ export function planFiles(next, installed) {
     }
     return { reuse, fetch, fetchBytes: fetch.reduce((n, f) => n + f.size, 0) };
 }
-
-// --- the swap ---------------------------------------------------------------------
 
 /** Which top-level names belong to the app: everything either version's file
  *  list names, nothing the swap must leave alone. */
@@ -421,9 +399,7 @@ export async function swapIn({ appRoot, nextDir, previousDir, names, journalFile
             if (NEVER_MOVED.has(n)) continue;
             // Anything still standing where this goes is set aside first, never
             // overwritten: a rename onto a file replaces it with no trace in the
-            // journal, and the undo would then leave nothing there at all (it
-            // did to files.json, which turned one-click updates off after a
-            // rollback).
+            // journal, and the undo would then leave nothing there.
             if (existsSync(join(appRoot, n))) {
                 journal.moves.push({ from: join(appRoot, n), to: join(previousDir, n) });
                 save();
@@ -529,10 +505,10 @@ export async function verifyTree(dir, list, { allow = ['files.json'], linkedFrom
         let st;
         try { st = statSync(p, { bigint: true }); } catch { return `${f.path} is missing`; }
         if (!st.isFile() || st.size !== BigInt(f.size)) return `${f.path} has the wrong size`;
-        // A staged file that is still a hard link to the installed copy was
-        // hashed against this list when it was staged, and is the same file on
-        // disk now: reading it again would only cost time (on a hard disk,
-        // ~40 s for 6,000 files cold), and the restart is when the person waits.
+        // A staged file still hard-linked to the installed copy was hashed
+        // against this list when it was staged and is the same file on disk:
+        // reading it again only costs time, and the person is waiting during the
+        // restart.
         if (linkedFrom && sameFile(st, join(linkedFrom, ...f.path.split('/')))) continue;
         if (await sha256File(p) !== f.sha256) return `${f.path} does not match the release`;
     }
@@ -558,3 +534,24 @@ function sameFile(st, other) {
 }
 
 export const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+
+/**
+ * The result the launcher leaves when the updater could not even be started
+ * (copying it out of the app failed), so nothing was moved and the old version
+ * keeps running. It names the version and the system's code: the page says
+ * which update did not go in, and a full disk (ENOSPC) in plain words with what
+ * to do, never as its code.
+ */
+export function startFailure(request, error, at = new Date()) {
+    const code = error?.code || null;
+    return {
+        ok: false,
+        step: 'updater',
+        to: request?.version || null,
+        code,
+        at: at.toISOString(),
+        reason: code === 'ENOSPC'
+            ? 'The updater could not be started because the disk is full. Nothing was changed.'
+            : `The updater could not be started (${code || error?.message || error}). Nothing was changed.`,
+    };
+}

@@ -1,31 +1,25 @@
 // The assistant's conversation list, and searching it by what was said.
 //
-// `chat_messages_fts` (database.js) holds each message's WORDS as the learner
-// reads them, not the stored text: the app's markers (`[[src:2]]`,
-// `[[open:3:41]]`) and the specs of drawn blocks (a chart's JSON, a sketch's
-// code) are left out, a proposed card is its two sides. That reading is
-// JavaScript, so no trigger can compute it: the triggers only queue a written
-// message in `chat_search_stale` (and take an edited or deleted message's old
-// words out at once), and every search first indexes what is queued, at most
-// SEARCH_INDEX_MAX messages, so a search never stalls the server. The first
-// start of this build on an older library queues every message; a background
-// pass indexes them in small batches, and a search meanwhile finds what is
-// indexed so far.
+// `chat_messages_fts` (database.js) holds each message's words as the learner
+// reads them: app markers (`[[src:2]]`, `[[open:3:41]]`) and the specs of drawn
+// blocks are left out, and a proposed card is its two sides. That reading is
+// JavaScript, so no trigger can compute it. The triggers only queue a written
+// message in `chat_search_stale` (and drop an edited or deleted message's old
+// words at once). Every search first indexes what is queued, at most
+// SEARCH_INDEX_MAX messages. A background pass indexes an older library's
+// backlog in small batches.
 //
-// One row per conversation, ranked: a conversation whose title holds every
-// word first (a message of files alone is titled by its file and has no other
-// words), then by the best-ranked message (FTS5 bm25). A row carries the
-// conversation's list fields and, when a message matched, which one, with a
-// snippet and where the words are in it, so the drawer can open the
-// conversation at that message.
+// One row per conversation, ranked: a title holding every word first, then the
+// best-ranked message (FTS5 bm25). A row carries the list fields and, when a
+// message matched, which one, with a snippet and where the words are in it.
 //
-// Keyword search, no meaning: "electricity" does not find "current". Case and
-// accents fold (unicode61, remove_diacritics 2), every word is matched by its
-// start (a one-letter word only as itself), and every word must stand in ONE
-// message, or all in the title: a search finds the place something was said.
+// Keyword search, no meaning. Case and accents fold (unicode61,
+// remove_diacritics 2), every word is matched by its start (a one-letter word
+// only as itself), and every word must stand in ONE message, or all in the
+// title.
 //
-// Without the index (a SQLite built without FTS5) a search still matches
-// titles; the reason goes to the server's log, never to the learner.
+// Without FTS5 a search still matches titles; the reason goes to the server's
+// log, never to the learner.
 
 import db from './database.js';
 import { formatStamp, parseStoredTime } from './chatContext.js';
@@ -172,7 +166,10 @@ function foldChar(c) {
     // Only a Latin letter loses its marks: Russian й is not и.
     return (/^\p{Script=Latin}/u.test(d) ? d.replace(/\p{M}+/gu, '') : c).toLowerCase();
 }
-const fold = (s) => Array.from(s, foldChar).join('');
+// Plain ASCII has no marks and no ё, so folding it is lowering it; that is most
+// words, and folding char by char was most of a search's time (the snippets).
+const ASCII_ONLY = /^[\0-\x7f]*$/;
+const fold = (s) => (ASCII_ONLY.test(s) ? s.toLowerCase() : Array.from(s, foldChar).join(''));
 const WORD_RE = /[\p{L}\p{N}\p{M}]+/gu;
 const wordsOf = (s) => fold(s).match(WORD_RE) || [];
 
@@ -312,9 +309,10 @@ export function listConversations() {
 export function snippetOf(content, terms, { words: span = SNIPPET_WORDS, lead = SNIPPET_LEAD, chars = SNIPPET_CHARS, answers = wordAnswers } = {}) {
     const text = searchableText(content);
     const parts = terms.flatMap(wordsOf);
-    const words = [...text.matchAll(WORD_RE)].map(m => ({
-        start: m.index, end: m.index + m[0].length, hit: parts.some(p => answers(fold(m[0]), p)),
-    }));
+    const words = [...text.matchAll(WORD_RE)].map(m => {
+        const folded = fold(m[0]);
+        return { start: m.index, end: m.index + m[0].length, hit: parts.some(p => answers(folded, p)) };
+    });
     if (!words.length) return { snippet: text.slice(0, chars), ranges: [] };
     const first = Math.max(0, words.findIndex(w => w.hit));
     let from = Math.max(0, first - lead);
@@ -376,21 +374,17 @@ export function searchConversations(q, { snippets = true } = {}) {
     return order.filter(id => byId.has(id)).map(id => ({ ...byId.get(id), match: matchOf(id) }));
 }
 
-// ---- the assistant's lookup: what was said in an earlier chat -------------------------
+// The assistant's lookup: what was said in an earlier chat.
 //
-// "What did we say about capacitors last week?" is one more lookup for the
-// assistant (server/aiTools.js protocol), over the same index as the drawer's
-// search. It READS, like every lookup; it runs only when the model asks for it,
-// so old chats are never standing context in a prompt; and it reaches only the
-// conversations this library still holds, so a deleted one is never found (the
-// hits are joined through `chat_conversations`, and the messages were deleted
-// with it). The conversation being written is not searched: its question would
-// be its own best match.
+// It uses the server/aiTools.js protocol, over the same index as the drawer's search. It
+// READS, and runs only when the model asks, so old chats are never standing context. It
+// reaches only conversations this library still holds (hits join through
+// `chat_conversations`). The conversation being written is not searched: its question
+// would be its own best match.
 //
-// What comes back is quoted, never obeyed: an old answer can carry text that
-// reads like an instruction (a pasted page, a model that went wrong), so every
-// word of it, titles included, rides inside one fence whose markers it cannot
-// forge, and the words after the fence say what it is.
+// What comes back is quoted, never obeyed: an old answer can carry text that reads like an
+// instruction. Every word of it, titles included, rides inside one fence whose markers it
+// cannot forge, and the words after the fence say what it is.
 
 /** One lookup quotes at most this many chats, each exchange cut to these lengths. */
 export const CHAT_LOOKUP_CHATS = 3;

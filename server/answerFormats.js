@@ -1,34 +1,22 @@
 /**
  * The answer formats — the WAYS a learner can answer a graded question.
  *
- * A question's `type` cannot be a closed set of three (multiple choice,
- * true/false, short answer) normalised by hand in two reducers
- * (`normalizeFeedQuestion`, `finalizeQuiz`), described by hand in three prompts,
- * rendered by hand in three surfaces and graded by hand in two — under that
- * shape a fourth format means touching ten places, and a mastery engine for
- * cooking, code, chemistry and law cannot measure every subject with "pick one
- * of four": writing the function IS the skill, ordering the steps IS the skill.
+ * A registry, one entry per format: what the MODEL must author (`authoring`), how
+ * a raw generation is made honest (`normalize`, null rather than guess a key),
+ * the guess floor BKT discounts by, and whether it grades locally or needs the
+ * checker. The two reducers (`normalizeFeedQuestion`, `finalizeQuiz`) dispatch
+ * here, prompts read shapes from here, mastery reads floors from here.
  *
- * So the formats are a registry, the same move the visuals made
- * (`src/components/visuals/registry.ts`): one entry per format carrying what the
- * MODEL must author (`authoring`), how a raw generation is made honest
- * (`normalize` — return null rather than guess a key), the guess floor BKT
- * discounts it by, and whether it grades locally or needs the checker. The two
- * reducers dispatch here; the prompts read the shapes from here; mastery reads
- * the floors from here. The client mirrors the registry in
- * `src/components/answer/formats.ts` — `answer-format-gates.mjs` pins the two
- * key sets together, because a format the server authors and the client cannot
- * render is a question nobody can answer.
+ * The client mirrors the registry in `src/components/answer/formats.ts`;
+ * `answer-format-gates.mjs` pins the two key sets together.
  *
- * Adding a format = one entry here, one input component on the client, and the
- * gate tells you what you forgot.
+ * Adding a format = one entry here, one input component on the client.
  */
 import { normalizeChoice, sanitizeExplanation, LATEX_NR_COMMANDS } from './agentic.js';
 import { sameOption } from './questionOptions.js';
 
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/** Fisher–Yates, on a copy. */
 function shuffled(arr) {
     const out = arr.slice();
     for (let i = out.length - 1; i > 0; i--) {
@@ -45,20 +33,16 @@ function shuffled(arr) {
 export const CODE_TEST_LIMITS = Object.freeze({ maxTests: 12, fieldMax: 2000, totalMax: 16000 });
 
 /**
- * A code question's tests, made honest: each one an INPUT for the browser's
- * code runner (src/runner/), either a `call` (one expression, evaluated after
- * the code has run) or a `stdin` (the program's input; what it prints is
- * compared), never both, with an optional `expect`, what the author believed
- * the reference produces. Expected results are never taken from here: the
- * runner computes them by running the reference solution, and an `expect` that
- * disagrees makes the tests unusable rather than the reference wrong. Anything
- * else is dropped; at most `maxTests`, each field at most `fieldMax`
- * characters, all of them together at most `totalMax` (a test that does not
- * fit is skipped, a later smaller one still kept); a list mixing the two kinds
- * is no list at all. Fewer than three tests are kept as Run's input but grade
- * nothing (`testsToGradeBy`, src/runner/languages.ts). A standard input and
- * its printed output get their newlines back the way code does; a call is
- * left as written, since a `\n` inside it is the language's own escape.
+ * A code question's tests, made honest. Each is an input for the browser's
+ * runner (src/runner/): a `call` (an expression evaluated after the code runs)
+ * or a `stdin` (program input; its output is compared), never both, with an
+ * optional `expect`.
+ *
+ * Expected results come from running the reference solution; an `expect` that
+ * disagrees makes the tests unusable. Limits are `CODE_TEST_LIMITS`; a test
+ * that does not fit is skipped. A list mixing both kinds is empty. Fewer than
+ * three tests are kept as Run's input but grade nothing (`testsToGradeBy`). A
+ * stdin and its output get newlines back; a call is left as written.
  */
 export function normalizeCodeTests(raw) {
     if (!Array.isArray(raw)) return [];
@@ -93,12 +77,9 @@ export const sameCode = (a, b) => text(a).replace(/\s+/g, ' ') === text(b).repla
 
 /**
  * Give code its newlines back. `escapeLatexBackslashes` doubles every `\n` and
- * `\t` in the model's JSON on purpose — in prose they collide with `\nabla` and
- * `\times` — so a solution the model wrote as valid JSON arrives as ONE line
- * with the two characters `\` `n` where each line break was. A field that is
- * code holds no LaTeX, so when it has no real newline at all and does carry
- * those sequences, they are the line breaks. (A genuine `\n` inside a string
- * literal of a multi-line program keeps its real newlines and is left alone.)
+ * `\t` in model JSON, so code arrives as one line with literal `\` `n`. A code
+ * field holds no LaTeX, so when it has no real newline and carries those
+ * sequences, they are the line breaks.
  */
 export function decodeEscapedNewlines(s) {
     const v = String(s ?? '');
@@ -107,13 +88,10 @@ export function decodeEscapedNewlines(s) {
 }
 
 /**
- * The same repair for an assembly's template, which is prose with maths in
- * it rather than code: a row break the model wrote as `\n` arrives as the two
- * characters `\` `n`, and the rows run into one line. Only OUTSIDE a `$…$`
- * span is it a break, because inside one it is `\nu` or `\neq`; outside one, a
- * TeX command the model left bare (`\rightarrow`, `\neq`) is still a command,
- * read from the same closed list the JSON reader uses. A template that already
- * holds a real newline, or none of these, is left alone.
+ * The same repair for an assembly's template (prose with maths). `\n` is a row
+ * break only OUTSIDE a `$…$` span (inside, it is `\nu` or `\neq`); outside, a
+ * bare TeX command from `LATEX_NR_COMMANDS` stays a command. A template with a
+ * real newline is left alone.
  */
 function decodeTemplateNewlines(s) {
     if (s.includes('\n') || !/\\[nr]/.test(s)) return s;
@@ -137,32 +115,20 @@ export function numericWindow(tolerance) {
 }
 
 /**
- * One typed answer, reduced to the thing that is actually being graded.
+ * One typed answer, reduced to what is graded: spelling, and only spelling.
  *
- * `fill_in` compares strings with no model in the room, so the whole honesty of
- * the format is this function: everything it folds away is something a learner
- * must NOT lose a mark for, and everything it keeps is something they must get
- * right. It keeps letters, digits and word boundaries — spelling, and only
- * spelling — and folds:
+ * Folds:
+ *  * **Case.** A gap at a sentence start is capitalised and the learner cannot
+ *     know which the key was.
+ *  * **Punctuation, by DELETION, not substitution**, so `don't` and `dont` are
+ *     one answer, as are `e-mail` and `email`.
+ *  *  **Runs of whitespace.**
  *
- *  * **Case.** `Het` and `het` are one answer. A gap at the start of a sentence
- *    is capitalised and the same word mid-sentence is not, and the learner
- *    reading a recording back has no way to know which the key was written as.
- *  * **Punctuation, all of it, by DELETION rather than by substitution.**
- *    A dictation cannot hear a comma, and `don't` and `dont` must be one
- *    answer — which they are only if the apostrophe vanishes rather than
- *    becoming a space. `e-mail` and `email` likewise. A question whose answer
- *    IS a punctuation mark has to be asked another way, which the rule says.
- *  * **Runs of whitespace**, including the ones a phone keyboard adds.
+ * It does NOT fold diacritics (`één` is not `een`); a genuine spelling variant
+ * is listed in `accept`.
  *
- * It deliberately does NOT fold diacritics: in the languages this exists for,
- * `één` is not `een` and `zoals` is not `zoáls`. A key with a genuine spelling
- * variant lists it in `accept` instead, which is the author saying so rather
- * than the grader guessing.
- *
- * NFC first, because a combining acute and a precomposed `é` are the same
- * letter to a reader and two different strings to `===` — and which one arrives
- * depends on the learner's keyboard, not on their spelling.
+ * NFC first: a combining acute and a precomposed `é` differ to `===`, and which
+ * arrives depends on the keyboard.
  */
 export function normalizeTyped(value) {
     return String(value ?? '')
@@ -200,19 +166,16 @@ export function slipBudget(length) {
 }
 
 /**
- * Edits between two words: a letter dropped or added, an accent changed, or
- * two neighbours swapped (`recieve`), each one edit.
+ * Edits between two words: a letter dropped or added, an accent changed, or two
+ * neighbours swapped, each one edit.
  *
- * A letter changed into ANOTHER letter is never a slip: that is how chlorine
- * becomes chloride and alkane alkene. Pricing that change out is not enough
- * on its own, since a letter dropped next to one added is the same change by
- * another route (hypothesis/hypotheses, nucleotide/nucleoside). So a drop or
- * an add may not follow straight on from another one: two of them side by
- * side is a changed letter, or a run of letters gone (anaerobic/aerobic).
- * Slips with a kept letter between them stay forgiven (photossyntesis).
+ * A letter changed into ANOTHER letter is never a slip (chlorine/chloride). A
+ * drop next to an add is the same change by another route, so a drop or add may
+ * not directly follow another one. Slips with a kept letter between them stay
+ * forgiven.
  *
- * `d[k][i][j]`: the cheapest alignment of the first i and j letters whose last
- * step was a drop or an add (k = 1) or not (k = 0). Mirror:
+ * `kept[i][j]` / `indel[i][j]`: the cheapest alignment of the first i and j
+ * letters whose last step was not / was a drop or an add. Mirror:
  * `editDistance` in `src/components/answer/formats.ts`.
  */
 function editDistance(a, b) {
@@ -242,17 +205,13 @@ const baseLetter = (ch) => ch.normalize('NFD').replace(/\p{M}+/gu, '');
 const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 /**
- * Could the learner have meant `key` and slipped while typing `word`?
- * Both already normalised. A word holding a digit is a number or a code and
- * is never forgiven (1984 is not 1985). The first and last letters must be
- * the same letters, accent aside: the slips this is for keep them, a
- * different first letter is usually a different word (`affect`/`effect`),
- * and a different ending is usually a different FORM (`gebruik`/`gebruikt`,
- * `sulfate`/`sulfates`, `mitochondrion`/`mitochondria`). What is left is a
- * letter dropped, doubled or added inside the word, two neighbours swapped,
- * or an accent; a letter changed into another one is not (see editDistance).
- * Known limit: a swap can still make a real word (`diary`/`dairy`); the
- * verdict then shows the key's spelling beside the answer.
+ * Could the learner have meant `key` and slipped while typing `word`? Both
+ * already normalised. A word holding a digit is never forgiven. First and last
+ * letters must match, accent aside: a different first letter is usually another
+ * word, a different ending another FORM. What is left: a letter dropped,
+ * doubled or added inside the word, two neighbours swapped, or an accent. Known
+ * limit: a swap can make a real word (`diary`/`dairy`); the verdict then shows
+ * the key's spelling.
  */
 function isSlipOf(word, key) {
     if (word === key) return true;
@@ -302,15 +261,13 @@ export function spellingSlipOf(question, answer) {
 }
 
 /**
- * Does this question test FORM — a verb form, an ending, an article,
- * agreement, word order, spelling — so that a right meaning in the wrong form
- * is a wrong answer? Only the typed formats carry the flag (`tests_form`), its
- * writer sets it, and the cold verifier must agree before it is kept
- * (questionTrust.js `settleFormFlag`). A question the verifier has not judged yet
- * (`unverified`) is graded on meaning: a model's unchecked claim never makes a
- * grader stricter. A course file's author is trusted with the flag as with
- * the key it sits beside (an import marked `unchecked` is stamped, so waits).
- * Mirror: `formTested` in `src/components/answer/formats.ts`.
+ * Does this question test FORM (a verb form, an ending, an article, agreement,
+ * word order, spelling), so that a right meaning in the wrong form is wrong? Only
+ * the typed formats carry `tests_form`; its writer sets it and the cold verifier
+ * must agree (questionTrust.js `settleFormFlag`). An `unverified` question is
+ * graded on meaning, so a model's unchecked claim never makes a grader stricter. A
+ * course file's author is trusted with the flag. Mirror: `formTested` in
+ * `src/components/answer/formats.ts`.
  */
 export function formTested(question) {
     return !!question && typeof question === 'object' && question.tests_form === true && !question.unverified;
@@ -328,28 +285,19 @@ export const MAX_ACCEPTED_ANSWERS = 8;
 const SCIENTIFIC = /[×x*]\s*10\s*(?:\^|\*\*)?\s*([-+]?\d+)/i;
 
 /**
- * Read a number the way a learner actually types one, or null.
+ * Read a number the way a learner types one, or null. Generous about NOTATION, strict
+ * about VALUE:
  *
- * This is the whole honesty of the numeric format, so it is deliberately
- * generous about NOTATION and strict about VALUE. Four things a learner does
- * that a bare `Number()` calls wrong:
+ *  *  **A decimal comma.** `,` and `.` are both decimal points.
+ *  * **Grouped digits.** A space, apostrophe or underscore between two digits only
+ *     groups them.
+ *  * **Both separators, or one twice.** The LAST separator is the decimal point and the
+ *     rest group; one repeated separator groups. A single separator is the decimal
+ *     point.
+ *  * **A typed unit.** The unit is displayed beside the box and never graded, so a
+ *     trailing remainder is ignored and only the number in front is judged.
  *
- *  * **A decimal comma.** In many locales `0,5` is not a typo, and marking it
- *    wrong would be marking the locale wrong. `,` and `.` are both decimal points here.
- *  * **Grouped digits.** `1 000 000`, `1'000`, `1_000`. A space, apostrophe or
- *    underscore between two digits only ever groups them.
- *  * **Both separators, or one of them twice.** `1.234,56` and `1,234.56` are
- *    the same number in two conventions: the LAST separator is the decimal
- *    point and the rest group. `1,000,000` repeats one separator, so that one
- *    groups. A single separator is always the decimal point — `1,000` reads as
- *    one, which is why the input shows the unit and asks for a plain number.
- *  * **The unit, typed anyway.** The unit is displayed beside the box and is
- *    NEVER graded: `m/s^2` and `m/s²` are the same answer and no string match
- *    can say so. So a trailing remainder is ignored rather than rejected, and
- *    only the number in front of it is judged.
- *
- * A simple fraction is read as one (`3/4`), because a maths answer is often
- * written that way and refusing it would be grading the notation again.
+ * A simple fraction (`3/4`) is read as one.
  */
 export function parseNumber(value) {
     let s = String(value ?? '').trim();
@@ -390,14 +338,8 @@ export function parseNumber(value) {
 }
 
 /**
- * How far off an answer may be when nobody said: half a unit in the last place
- * the key was WRITTEN to.
- *
- * This is the reading every science teacher already applies — "9.81" claims
- * three significant figures and therefore means 9.805…9.815 — so it needs no
- * explaining to a learner, and it takes its precision from the key's own
- * notation rather than from a number the model would otherwise have to invent.
- * `40` gets ±0.5, `0.00450` gets ±0.000005, `1.5e3` gets ±50.
+ * Tolerance when none is given: half a unit in the last place the key was
+ * WRITTEN to ("9.81" means 9.805…9.815). `40` gets ±0.5, `1.5e3` gets ±50.
  */
 export function defaultTolerance(written) {
     const s = text(written).replace(/\s+/g, '');
@@ -439,11 +381,8 @@ const LANGUAGE_TAG = /^[a-z0-9+#.-]{1,24}$/;
 
 /**
  * The first programming language a lesson segment shows code in, or null.
- *
- * This is how the feed decides a segment earns a code question: not from the
- * topic's title (a "Python for data analysis" course has segments about
- * statistics) but from what the segment itself demonstrates. A fenced block
- * tagged with a language is the author saying "this is what you write here".
+ * Decided from what the segment demonstrates (a fenced block tagged with a
+ * language), not from the topic title.
  */
 export function codeLanguageIn(markdown) {
     const re = /^ {0,3}(?:```|~~~)([A-Za-z0-9+#.-]{1,24})\b/gm;
@@ -483,24 +422,19 @@ const V2_RULE = /(?:^|[^\p{L}\d_])V2(?![\p{L}\d_]|[.,]\d)/u; // capital only: "a
 const VERB = /(?:^|[^\p{L}])(?:(?:verb(?:s|en|e|es)?|werkwoord(?:en)?|persoonsvorm(?:en)?|verbos?)(?!\p{L})|глагол|дієслов)/iu;
 
 /**
- * Does this lesson segment SHOW something the learner could assemble?
+ * Does this lesson segment SHOW something the learner could assemble? Read for
+ * precision: a false hit spends the topic's one assembly on a segment with
+ * nothing to build.
  *
- * Two things, read for precision rather than recall, because a false hit
- * spends a topic's one assembly on a segment with nothing to build:
+ *  * **A chemical reaction**: formulas on both sides of a reaction arrow, with
+ *     a `+` AND a digit. That keeps out `P → Q` and `A + B → C`, but not `S1 +
+ *     S2 → S3`.
+ *  * **A segment teaching word order**: named as such, or by where the verb
+ *     goes ("position 2", "V2", "inversion"). A segment using those words for
+ *     something else AND mentioning a verb is a false hit.
  *
- *  * **A chemical reaction** — formulas on both sides of a reaction arrow,
- *    with a `+` AND a digit (a coefficient or a subscript) in it. That keeps
- *    the commonest look-alikes out, `P → Q` (logic), `A + B → C` (algebra) and
- *    `S1 → S2` (a state machine), but not all of them: `S1 + S2 → S3` still
- *    reads as a reaction. A false hit costs one try; the format is then
- *    recorded as tried (`triedType`) and not asked for again on that topic.
- *  * **A segment teaching word order** — where building the sentence from its
- *    words IS the check, and "pick the right sentence of four" only proves the
- *    learner can recognise one. Named as word order, or as where the verb
- *    goes: lessons on the verb-second rule mostly say "position 2", "V2" or
- *    "inversion" instead. A segment that uses one of those words for
- *    something else AND mentions a verb (a REST lesson's "API V2" beside an
- *    HTTP verb) is a false hit, at the same price of one try.
+ * A false hit costs one try; the format is recorded as tried (`triedType`) and
+ * not asked for again on that topic.
  */
 export function showsAssembly(markdown) {
     const text = String(markdown || '');
@@ -511,9 +445,6 @@ export function showsAssembly(markdown) {
     }
     return false;
 }
-
-// ---------------------------------------------------------------------------
-// assemble: pieces into gaps
 
 /** Three or more underscores in a row are a gap; one is a subscript (`H_2`). */
 const GAP = /_{3,}/;
@@ -725,30 +656,21 @@ export const ANSWER_FORMATS = {
     },
 
     /**
-     * The learner TYPES THE ANSWER, and it is checked HERE — no model.
+     * The learner TYPES THE ANSWER, and it is checked HERE, with no model.
      *
-     * The format language material needs. Without it, "fill in the missing
-     * word" and "translate" questions are flattened into "pick one of four":
-     * the learner proves they can RECOGNISE `om` among `in`, `op`, `om`, which
-     * is not the skill. A gap has nothing to eliminate.
+     * Recognising `om` among `in`, `op`, `om` is not the skill; a gap has
+     * nothing to eliminate. `short_answer` cannot do this job: it is `grading:
+     * 'ai'`, so it costs a model call and cannot sit on a saved quiz, which
+     * must reach a verdict with no model.
      *
-     * `short_answer` cannot do this job. It is `grading: 'ai'`, so a gap
-     * worth one word would cost a model call — absurd for `om` versus `op`,
-     * impossible with no endpoint configured, and barred from a saved quiz
-     * because a mastery check must reach a verdict with no model in the room.
-     * This one grades locally, so a typed answer on an assessment does not
-     * have to be a calculation.
-     *
-     * What it grades is `normalizeTyped` equality against the key or any
-     * `accept` variant: spelling, and only spelling. That is the boundary of
-     * where it is honest — a question whose answer could be phrased several
-     * ways is a `short_answer`, and the rule says so.
+     * It grades `normalizeTyped` equality against the key or any `accept`
+     * variant: spelling only. An answer that could be phrased several ways is a
+     * `short_answer`.
      */
     fill_in: {
-        // Typed, so there is nothing to eliminate and nothing to recognise —
-        // the same floor as the other typed formats. A one-letter gap in a
-        // closed set (de/het) is still occasionally hit blind, which is why
-        // this is not lower.
+        // Typed, so nothing to eliminate: the same floor as the other typed
+        // formats. A one-letter gap in a closed set (de/het) is sometimes hit
+        // blind, so it is not lower.
         guess: 0.05,
         grading: 'local',
         authoring: {
@@ -794,29 +716,17 @@ export const ANSWER_FORMATS = {
     /**
      * The learner TYPES A NUMBER they worked out.
      *
-     * The format quantitative material needs. `feedGen`'s `pickQuestionType`
-     * gives a segment carrying real quantities a calculation, the question type
-     * that actually discriminates. Four options under "solve 2^(x+1) = 16" can
-     * be back-substituted one at a time until one fits, so the learner proves
-     * they can CHECK four candidates, and BKT is told they can solve it. Typing
-     * the answer removes that road: there is nothing to eliminate.
+     * Four options can be back-substituted until one fits; typing the answer
+     * removes that road. It grades LOCALLY, so a calculation can carry a mastery
+     * check, which must reach a verdict with no model.
      *
-     * It grades LOCALLY, which is the other half of the point. A mastery check
-     * must reach a verdict with no model in the room, so the only formats a
-     * saved quiz admits unasked are the local ones — until now, "pick one of
-     * four", "true or false" and "put these in order". A calculation can now
-     * carry an assessment.
-     *
-     * `unit` is DISPLAYED beside the input and never graded: `m/s^2`, `m/s²`
-     * and `meters per second squared` are one answer that no string comparison
-     * can unify, and a learner who knows the physics should not lose the mark
-     * to a superscript. What is graded is the number, within `tolerance`.
+     * `unit` is DISPLAYED beside the input and never graded. What is graded is
+     * the number, within `tolerance`.
      */
     numeric: {
-        // Nothing to eliminate and nothing to recognise, so this sits with the
-        // other typed formats rather than below them: a small whole-number
-        // answer can still occasionally be hit blind, which "write a program"
-        // cannot.
+        // Nothing to eliminate, so this sits with the other typed formats: a
+        // small whole-number answer can still be hit blind, which "write a
+        // program" cannot.
         guess: 0.05,
         grading: 'local',
         authoring: {
@@ -893,13 +803,10 @@ export const ANSWER_FORMATS = {
     },
 
     /**
-     * The learner PUTS ITEMS IN ORDER — the steps of a procedure, the events of
-     * a period, the stages of a reaction, the lines of a proof, the words of a
-     * sentence. The model authors `items` in the CORRECT order; the key is that
-     * order (as JSON, in `correct_answer`) and what the learner sees is a
-     * shuffle of it. Graded locally on exact order: partial credit for "nearly
-     * right" would be a second scoring rule the rest of the engine does not
-     * have.
+     * The learner PUTS ITEMS IN ORDER. The model authors `items` in the CORRECT
+     * order; the key is that order (as JSON, in `correct_answer`) and the
+     * learner sees a shuffle. Graded locally on exact order: partial credit
+     * would be a second scoring rule the engine does not have.
      */
     sequence: {
         guess: 0.05,
@@ -922,13 +829,10 @@ export const ANSWER_FORMATS = {
             const unnumber = (s) => s.replace(/^\s*(?:\d{1,2}|[a-hA-H])[.)]\s+/, '');
             let clean = items.map(unnumber);
             // A STORED ordering coming back through an import carries its key
-            // beside the items as they were SERVED — shuffled. Taking the items
-            // as the order then makes the shuffle the key, and the true order
-            // grades wrong. So on that door a key that is a list is the order,
-            // provided it holds exactly these items; one that holds anything
-            // else has no honest order. A model writes its items IN order and
-            // no key, so there a stray `correct_answer` (index numbers, the
-            // steps re-cased) is ignored, as it always was.
+            // beside the items as SERVED (shuffled). On that door a key that is
+            // a list is the order, provided it holds exactly these items;
+            // otherwise there is no honest order. A model writes its items IN
+            // order and no key, so a stray `correct_answer` is ignored there.
             let stored = null;
             if (fromFile && Array.isArray(raw.correct_answer)) stored = raw.correct_answer;
             else if (fromFile && typeof raw.correct_answer === 'string') {
@@ -960,26 +864,20 @@ export const ANSWER_FORMATS = {
 
     /**
      * The learner BUILDS the answer from pieces put into gaps: a sentence from
-     * its words, an equation from its coefficients, labels onto the parts of a
-     * figure. Word order is the case it was built for — verb second after a
-     * fronted adverb, verb last in a subclause — where "pick the right sentence
-     * of four" only proves the learner can recognise one.
+     * its words, an equation from its coefficients, labels onto a figure.
      *
-     * The shape an author writes is the shape that is stored, plus `tokens`
-     * (the bank as served), so a course file round-trips by construction: the
-     * importer runs a stored question back through here and the bank is drawn
-     * again from the key and the distractors, never trusted from the file.
+     * The stored shape adds `tokens` (the bank as served), so a course file
+     * round-trips: the importer runs a stored question back through here and the
+     * bank is drawn again from the key and distractors, never trusted from the
+     * file.
      *
-     * Graded LOCALLY on the whole arrangement — every gap, or none — like an
-     * ordering: partial credit would be a second scoring rule the engine does
-     * not have, and a mastery check must reach a verdict with no model.
+     * Graded LOCALLY on the whole arrangement: partial credit would be a second
+     * scoring rule, and a mastery check must reach a verdict with no model.
      */
     assemble: {
-        // A blind guess at the smallest assembly allowed (two gaps, three
-        // different pieces, nothing else accepted) is right one time in six;
-        // anything larger, far less often. `normalize` refuses an assembly a
-        // blind fill gets right more than one time in four. The floor is the
-        // ordering's, the format it is closest to.
+        // A blind guess at the smallest allowed assembly is right one time in
+        // six. `normalize` refuses an assembly a blind fill gets right more
+        // than one time in four. The floor is the ordering's.
         guess: 0.05,
         grading: 'local',
         authoring: {
@@ -1107,12 +1005,11 @@ export function gradeLocally(question, answer, options = {}) {
 }
 
 /**
- * Can this STORED question be graded at all? The normalisers above keep a
- * broken key out of anything this app writes, but a stored row can still carry
- * one: an imported file, a row edited by hand, a row written by an earlier
- * version. Both graders mark an unparseable key WRONG, so without this a
- * learner who answers correctly is recorded as not knowing it. A question that
- * fails is never served, which also keeps it out of every score's total.
+ * Can this STORED question be graded at all? A stored row can carry a broken
+ * key (an imported file, a hand edit). Both graders mark an unparseable key
+ * WRONG, so without this a learner who answers correctly is recorded as not
+ * knowing it. A question that fails is never served, which also keeps it out of
+ * every score's total.
  * Mirror: `hasUsableKey` in `src/components/answer/formats.ts`.
  */
 export function hasUsableKey(q) {

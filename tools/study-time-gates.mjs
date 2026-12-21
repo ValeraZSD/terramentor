@@ -374,6 +374,11 @@ const t3 = mkNode(P, 'Waves');
     flush([{ nodeId: t2, activity: 'cards', hour: '2026-10-04T09', ms: 50 * M }]);
     flush([{ nodeId: t2, activity: 'cards', hour: '2026-10-04T09', ms: 50 * M }]);
     eq('no row holds more than the hour it is in', rowMs(t2), H);
+    // Two pages open on two topics in one hour: still one hour of this device's
+    // time, the limit a synced copy holds every device to (syncWire.js).
+    const late = flush([{ nodeId: t1, activity: 'questions', hour: '2026-10-04T09', ms: 30 * M }]);
+    eq('…nor does one device\'s hour hold more than an hour over every topic and activity',
+        [db.prepare("SELECT SUM(active_ms) AS ms FROM study_time WHERE hour = '2026-10-04T09'").get().ms, late.written, late.dropped], [H, 0, 1]);
 }
 {
     const bad = flush([

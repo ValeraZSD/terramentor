@@ -237,7 +237,9 @@ const saysNoModel = (b) => b?.messageKey === NO_MODEL || b?.error === NO_MODEL;
 const namesOllama = (b) => /ollama|11434/i.test(words(b));
 
 try {
-    check('the scratch library has no AI rows at all', db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\'").get().n === 0);
+    // `ai_web_search` is the one row a new library is given: a permission to
+    // search, which names no model and no address.
+    check('the scratch library has no AI rows at all', db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\' AND key <> 'ai_web_search'").get().n === 0);
 
     console.log('\n--- the gate\'s own stream reader ---');
     {
@@ -317,7 +319,7 @@ try {
             JSON.stringify(turn).slice(0, 300));
         const apiSrc = readFileSync(new URL('../src/api.ts', import.meta.url), 'utf8');
         check('the chat stream throws its error frame as the end of the turn, with the frame\'s no-model flag',
-            /if \(json\.error\) throw Object\.assign\([^\n]*\{ turnEnded: true, noModel: json\.failure\?\.noModel === true \}\)/.test(apiSrc));
+            /if \(json\.error\) throw Object\.assign\([^\n]*\{ turnEnded: true, noModel: json\.failure\?\.noModel === true, failure: json\.failure \?\? null \}\)/.test(apiSrc));
         check('…and the refusal\'s frame carries that flag', turnErr?.failure?.noModel === true, JSON.stringify(turnErr?.failure ?? null));
         // Only a turn that produced nothing: one that wrote or reasoned is kept
         // by the server and is read back from history with its card under it.
@@ -361,7 +363,7 @@ try {
             && /retryDisabled=\{streaming \|\| cannotAnswer \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
             && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend \?\? files\.take\(\);/.test(drawer)
             && /const fromComposer = !keepComposer && resend === undefined;/.test(drawer)
-            && /setTurnError\(turnErrorRef\.current = \{ message: failed, text: message,/.test(drawer));
+            && /setTurnError\(turnErrorRef\.current = \{ message: failed, failure: failedRecord, text: message,/.test(drawer));
         // Coming back to the app reloads the history, which has no row for
         // the refused turn; the card stood under no question at all.
         // Only a stored copy at the END of the log is that question: the same

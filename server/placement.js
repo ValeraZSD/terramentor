@@ -1,65 +1,38 @@
-// server/placement.js — measure before you teach.
+// Placement probe: a short assessment taken before studying, spread across the curriculum.
+// Its answers seed the BKT prior on the topics asked and on the ones they vouch for.
 //
-// Every topic starts at BKT 0.0, so a learner who already knows half a course is
-// taught all of it. A placement probe is a short assessment taken BEFORE studying,
-// spread across the curriculum; its answers seed the BKT prior on the topics it
-// asked about and on the ones those answers vouch for.
+// Boundary, shared with server/masteryTransfer.js:
+//   - A seeded prior is capped below any sane `mastery_threshold` (`PLACEMENT_CEILING`).
+//   - `checkMasteryEligibility` suspends the BKT clause on a seeded node until it has
+//     `MIN_GATE_QUESTIONS` answered questions of its OWN (not the probe answer, card
+//     ratings or drills).
+//   - Seeds combine with MAX, never a sum (`applySeededPrior`).
+//   - A node with real measurement is never re-seeded.
+// A probe saves the teaching, never the proving. What the saving is lives in
+// server/headStart.js.
 //
-// ## The boundary
+// Propagation is by curriculum ORDER, within one top-level section. Knowledge is modelled
+// as a prefix of the leaf sequence (positions 0..E):
+//   - correct at position k: everything at or before k is likely known
+//   - wrong at position k: everything at or after k is likely not
+// An unprobed topic is seeded when the nearest probe at or after it was correct, and
+// blocked when the nearest probe at or before it was wrong. A conflict blocks rather than
+// averages: over-seeding costs more than under-seeding.
+// The prefix model needs a difficulty gradient, and a top-level section is the largest unit
+// that can be assumed to have one. So probes are searched only in the topic's OWN section;
+// a section with no probe is taught from zero. Not semantic similarity: it finds successors
+// as readily as prerequisites. Model-free and deterministic, asserted by
+// tools/placement-gates.mjs.
 //
-// Same rules as server/masteryTransfer.js, deliberately shared:
-//
-//   • A seeded prior is capped below any sane `mastery_threshold` (`PLACEMENT_CEILING`).
-//   • `checkMasteryEligibility` suspends the BKT clause on a seeded node until it has
-//     `MIN_GATE_QUESTIONS` answered questions of its OWN (not the probe answer, not
-//     card ratings or drills).
-//   • Seeds combine with MAX, never a sum (`applySeededPrior`).
-//   • A node with real measurement is never re-seeded.
-//
-// A probe saves the *teaching*, never the proving: a perfect score leaves every gate shut.
-// What the teaching saving IS lives in server/headStart.js: a seeded topic is planned
-// as a short review, offers its mastery check first, and is scheduled less time.
-//
-// ## Propagation is by curriculum ORDER, within one top-level section
-//
-// A course is written easy-to-hard, so knowledge is modelled as a prefix of the leaf
-// sequence (the learner knows positions 0..E):
-//
-//   • correct at position k  ⇒  E >= k  ⇒  everything at or before k is likely known
-//   • wrong   at position k  ⇒  E <  k  ⇒  everything at or after  k is likely not
-//
-// An unprobed topic at j is seeded when the nearest probe at or after j was correct,
-// and blocked when the nearest probe at or before j was wrong. Nearest-only keeps each
-// claim local; a conflict blocks rather than averages, because over-seeding (a topic
-// quietly skipped) costs more than under-seeding (a lesson already known).
-//
-// The prefix model holds only along a difficulty gradient, and a top-level section is
-// the largest unit that can be assumed to have one: many projects are anthologies of
-// unrelated subjects, where cross-section propagation was the common case (31–63% of
-// propagated topics on four real anthology projects). So `next`/`prev` are searched in
-// the topic's OWN section; a section with no probe is taught from zero. Model-free and
-// deterministic, so `tools/placement-gates.mjs` asserts it.
-//
-// Not semantic similarity, inside or across sections: within a course it points at
-// successors as readily as prerequisites, and between sections it measures topical
-// overlap, which on real curricula runs opposite to a difficulty gradient (it linked
-// parallel-skill projects most and an ordered maths course not at all). If revisited,
-// measure whether mastery along the sequence behaves like a prefix, not meaning.
-//
-// ## Deliberately not here
-//
-// **In-flight adaptivity.** Each question costs a generation plus a cold-solve
-// verification, so an adaptive probe would make the learner wait between questions; a
-// stratified spread authored in one batch carries nearly the same information.
-//
-// **True/false.** A format at or above `MAX_GUESSABLE` seeds nothing, as an explicit
-// rule: left to the discount arithmetic, a correct true/false lands at 0.275 against
-// the 0.2 floor and buys a head start.
-//
-// With no AI there is no probe, and a project without one is unaffected.
+// Not here: in-flight adaptivity (each question costs a generation plus a cold-solve
+// verification, so the learner would wait between questions), and true/false (a format at
+// or above `MAX_GUESSABLE` seeds nothing, as an explicit rule).
+// With no AI there is no probe.
 
 import db from './database.js';
 import { applySeededPrior, forgetSeed, GUESS_BY_QUESTION_TYPE } from './mastery.js';
+import { HELP, logAnswers, readTiming, verdictOf } from './answerLog.js';
+import { measureAnswer } from './answerMeasures.js';
 import { layTopicDates } from './scheduling.js';
 import { AI_PROMPTS, aiProvenanceFields, questionSource, generateResponse, checkAnswerWithAI, graderUnreached } from './ai.js';
 import { nodeContext } from './promptContext.js';
@@ -70,8 +43,7 @@ import { isUnverified, settleFormFlag } from './questionTrust.js';
 import { formTested, readFormFlag } from './answerFormats.js';
 import { KeyedError } from './clientError.js';
 
-// Long enough to say something, short enough to still read as a warm-up. An
-// unfinished probe seeds only what it measured.
+// An unfinished probe seeds only what it measured.
 export const MAX_PROBE_QUESTIONS = 12;
 // Below this a project is faster to study than to probe.
 export const MIN_PROBE_CANDIDATES = 6;
@@ -82,8 +54,7 @@ export const DIRECT_PRIOR = 0.55;
 // Multiplier for a topic an answer only vouches for: an inference is weaker than a
 // direct answer.
 export const PROPAGATION_DISCOUNT = 0.7;
-// As TRANSFER_CEILING: strictly below the 0.85 default threshold and any plausible
-// lowered one. A hard clamp.
+// Hard clamp, as TRANSFER_CEILING: strictly below any plausible mastery threshold.
 export const PLACEMENT_CEILING = 0.6;
 // Below this a head start ("you seem to know this already") is not supported.
 export const PLACEMENT_MIN_PRIOR = 0.2;
@@ -106,8 +77,6 @@ export function priorFromAnswer(questionType, correct, { base = DIRECT_PRIOR } =
     if (floor >= MAX_GUESSABLE) return 0;
     return Math.min(PLACEMENT_CEILING, base * (1 - floor));
 }
-
-// ---- the curriculum as a sequence ------------------------------------------
 
 /**
  * A project's leaves in curriculum order (depth-first by `position`), each with its
@@ -169,13 +138,9 @@ export function probeCandidates(projectId) {
 }
 
 /**
- * Apportion `limit` question slots across the phases, then pick evenly-spread
- * positions inside each, so every phase is sampled and each sample straddles the
- * easy-to-hard gradient propagation relies on.
- *
- * One slot per phase while the budget allows, then largest remainder by candidate
- * count; with more phases than slots, the phases are sampled evenly. Deterministic:
- * the same curriculum yields the same probe.
+ * Apportion `limit` question slots across the phases (one each while the budget
+ * allows, then largest remainder by candidate count; with more phases than slots,
+ * sample phases evenly), then pick evenly spread leaves in each. Deterministic.
  */
 export function selectProbeTargets(projectId, { limit = MAX_PROBE_QUESTIONS } = {}) {
     const candidates = probeCandidates(projectId);
@@ -193,7 +158,6 @@ export function selectProbeTargets(projectId, { limit = MAX_PROBE_QUESTIONS } = 
     const slots = new Map();
 
     if (phases.length >= budget) {
-        // More phases than questions: one slot each for evenly-sampled phases.
         for (let i = 0; i < budget; i++) {
             slots.set(phases[Math.floor(((i + 0.5) * phases.length) / budget)], 1);
         }
@@ -207,8 +171,7 @@ export function selectProbeTargets(projectId, { limit = MAX_PROBE_QUESTIONS } = 
                 return { phase: p, whole: Math.floor(exact), frac: exact - Math.floor(exact) };
             });
             for (const s of shares) { slots.set(s.phase, slots.get(s.phase) + s.whole); remaining -= s.whole; }
-            // Largest remainder; ties go by phase order (stable sort) so the
-            // result is reproducible.
+            // Ties go by phase order (stable sort).
             shares.sort((a, b) => b.frac - a.frac);
             for (let i = 0; i < remaining; i++) {
                 const s = shares[i % shares.length];
@@ -232,8 +195,6 @@ export function selectProbeTargets(projectId, { limit = MAX_PROBE_QUESTIONS } = 
         .filter(p => (seen.has(p.node_id) ? false : (seen.add(p.node_id), true)))
         .sort((a, b) => a.seq - b.seq);
 }
-
-// ---- propagation ------------------------------------------------------------
 
 /**
  * Turn probe answers into seeded priors — the pure core, and the part
@@ -277,13 +238,13 @@ export function computeSeeds(sequence, results, measured = new Set()) {
     // top-level section (see header). A probe whose leaf was deleted has no
     // section and vouches for nothing.
     for (const leaf of sequence) {
-        if (probedSeqs.has(leaf.seq)) continue;          // asked directly, handled above
+        if (probedSeqs.has(leaf.seq)) continue;
         if (measured.has(leaf.node_id)) continue;
         if (leaf.status === 'completed' || leaf.status === 'skipped') continue;
 
         const section = leaf.phase_id;
         const inSection = probed.filter(p => byNode.get(p.node_id)?.phase_id === section);
-        if (inSection.length === 0) continue;            // no evidence about this subject
+        if (inSection.length === 0) continue;
 
         let next = null;
         for (const p of inSection) { if (p.seq > leaf.seq) { next = p; break; } }
@@ -305,8 +266,6 @@ export function computeSeeds(sequence, results, measured = new Set()) {
 
     return seeds;
 }
-
-// ---- persistence ------------------------------------------------------------
 
 // Only a probe of a live course: a deleted course's probe is not read, answered
 // or graded, and writes no evidence, until its Restore.
@@ -343,8 +302,8 @@ export function getProbe(projectId) {
 }
 
 /**
- * Whether a probe is worth offering, and if not, why — an answer, not an error
- * (as the atlas does): "too small" and "already done" are healthy states.
+ * Whether a probe is worth offering, and if not, why. 'Too small' and 'already
+ * done' are answers, not errors.
  */
 export function probeAvailability(projectId) {
     const existing = getProbe(projectId);
@@ -362,11 +321,8 @@ export function probeAvailability(projectId) {
     };
 }
 
-// "Not now" on the dashboard's offer. The learner may not want to be placed at
-// all, and an offer that cannot be put away is a nag; the dashboard then keeps
-// one quiet tile among its tools so the probe stays reachable. ONE settings row
-// holding a list of project ids, so a deleted project leaves an id behind and
-// not a row of its own.
+// 'Not now' on the dashboard's offer. The dismissed project ids are ONE settings
+// row holding a list, so a deleted project leaves an id behind, not a row.
 const DISMISSED_KEY = 'placement_dismissed';
 
 function dismissedIds() {
@@ -422,7 +378,7 @@ export function failProbe(probeId, message) {
  * Not incremental: a later wrong answer can withdraw what an earlier correct one
  * vouched for. Cheap — arithmetic over a few thousand leaves.
  */
-export function recordProbeAnswer(probeId, { questionIndex, correct, helped = false }) {
+export function recordProbeAnswer(probeId, { questionIndex, correct, helped = false, response = undefined, timing = null }) {
     const probe = hydrateProbe(probeRow.get(probeId));
     if (!probe) throw new KeyedError('Probe not found');
     if (probe.state === 'done') throw new KeyedError('This probe is already finished');
@@ -434,28 +390,40 @@ export function recordProbeAnswer(probeId, { questionIndex, correct, helped = fa
     // `helped`: given after Explain on the question. Answered, shown and
     // counted in the summary, and neither evidence nor a seed.
     answers.push({ questionIndex, correct: !!correct, at: new Date().toISOString(), ...(helped ? { helped: true } : {}) });
-    db.prepare('UPDATE placement_probes SET answers = ? WHERE id = ?')
-        .run(JSON.stringify(answers), probeId);
+    db.transaction(() => {
+        db.prepare('UPDATE placement_probes SET answers = ? WHERE id = ?')
+            .run(JSON.stringify(answers), probeId);
 
-    // Recorded as evidence, but outside the gate's raw-score clause (see
-    // VALID_EVIDENCE_TYPES): one question per topic is not an assessment.
-    // Not for a question no verifier confirmed (a probe stored before such
-    // questions stopped being asked): that answer is nobody's evidence.
-    if (probeQuestionIsProof(question) && !helped) {
-        try {
-            recordPlacementEvidence(question.node_id, !!correct, question.type, probeId, questionIndex);
-        } catch (err) {
-            console.error('[Placement] failed to record evidence:', err.message);
+        // Recorded as evidence, but outside the gate's raw-score clause (see
+        // VALID_EVIDENCE_TYPES): one question per topic is not an assessment.
+        // None for a question no verifier confirmed. A failed evidence write
+        // does not lose the answer.
+        let evidenceId = null;
+        if (probeQuestionIsProof(question) && !helped) {
+            try {
+                evidenceId = recordPlacementEvidence(question.node_id, !!correct, question.type, probeId, questionIndex);
+            } catch (err) {
+                console.error('[Placement] failed to record evidence:', err.message);
+            }
         }
-    }
+        // A question answered again (the answer replaces the earlier one)
+        // is a further row of the same attempt.
+        const ref = `probe:${probeId}:${questionIndex}`;
+        const index = db.prepare("SELECT COALESCE(MAX(answer_index) + 1, 0) AS n FROM answer_log WHERE surface = 'placement' AND attempt_id = ?").get(ref).n;
+        logAnswers('placement', ref, [{
+            index, nodeId: question.node_id, itemRef: ref, format: question.type ?? null,
+            response: response === undefined ? null : response, verdict: verdictOf({ correct: !!correct }),
+            measures: response === undefined ? null : measureAnswer(question, response),
+            help: helped ? HELP.explain : HELP.none, ...readTiming(timing), evidenceId,
+        }]);
+    })();
 
     return applyProbeSeeds(probe.projectId, { ...probe, answers });
 }
 
 /**
- * May this probe question's answer seed a prior? Not when a verifier was asked
- * about it and gave no verdict — stored as `verified: false` by probes authored
- * before those questions were dropped at authoring, or stamped `unverified`
+ * May this probe question's answer seed a prior? Not when a verifier gave no
+ * verdict (`verified: false`) or it is stamped `unverified`
  * (server/questionTrust.js).
  */
 export function probeQuestionIsProof(q) {
@@ -466,16 +434,16 @@ export function probeQuestionIsProof(q) {
 
 /**
  * Evidence for a probe answer, written WITHOUT the BKT update: the seed already IS
- * this answer's contribution, and BKT on top would count it twice (a seeded 0.41
- * would land near 0.8 on one multiple-choice answer, past what the ceiling allows).
+ * this answer's contribution, and BKT on top would count it twice.
  */
+/** Returns the evidence row's id. */
 function recordPlacementEvidence(nodeId, correct, questionType, probeId, questionIndex) {
     // The probe and the question are named so a report on the question finds
     // this row again (server/itemReports.js).
-    db.prepare(`
+    return db.prepare(`
         INSERT INTO mastery_evidence (node_id, evidence_type, score, total, metadata)
         VALUES (?, 'placement', ?, 1, ?)
-    `).run(nodeId, correct ? 1 : 0, JSON.stringify({ questionType, source: 'placement', probeId, questionIndex }));
+    `).run(nodeId, correct ? 1 : 0, JSON.stringify({ questionType, source: 'placement', probeId, questionIndex })).lastInsertRowid;
 }
 
 /**
@@ -526,11 +494,9 @@ export function applyProbeSeeds(projectId, probe) {
 
 /**
  * Clear placement seeds across a project. A transfer seed on the same node
- * stands (the score is recomputed from both columns). On a node the learner has
- * answered since, `applySeededPrior` refuses and `forgetSeed` takes the seed
- * away and replays the answers without it — otherwise a discarded placement
- * would go on shortening that topic's lessons and schedule for good, or leave
- * a score its answers only reached by standing on the seed.
+ * stands. On a node the learner has answered since, `applySeededPrior` refuses,
+ * so `forgetSeed` removes the seed and replays the answers without it; otherwise
+ * a discarded placement would keep shortening that topic's lessons and schedule.
  */
 export function withdrawPlacement(projectId, { except = null } = {}) {
     const rows = db.prepare(`
@@ -550,17 +516,11 @@ export function withdrawPlacement(projectId, { except = null } = {}) {
 /**
  * Whether the head starts moved any date on the plan.
  *
- * Nothing is written: topic dates are derived whenever they are read
- * (`layTopicDates`, server/scheduling.js) from the weights a head start sets,
- * so time moves from the topics that became a review to the ones that did not,
- * inside the window the learner chose, start and deadline kept. A closed topic
- * sits on the day it was completed either way, so a course under way is
- * re-weighted too.
- *
- * With `before` (the layout read before a change, or laid without the head
- * starts in question) it compares against that; without, against the same
- * course laid as if nothing were known. False when
- * the course has no topic window or nothing moved.
+ * Nothing is written: topic dates are derived on read (`layTopicDates`,
+ * server/scheduling.js) from the weights a head start sets. With `before` (a
+ * layout read earlier) it compares against that; without, against the course
+ * laid as if nothing were known. False when the course has no topic window or
+ * nothing moved.
  *
  * @returns {boolean}
  */
@@ -587,8 +547,7 @@ export function finishProbe(probeId) {
         .run(probeId);
     const probe = hydrateProbe(probeRow.get(probeId));
     // Compared with the course laid without placement seeds: a project holds one
-    // probe's seeds at a time (re-taking withdraws the last), so that is the plan
-    // before this probe, other head starts (transfer) kept.
+    // probe's seeds at a time, and other head starts (transfer) are kept.
     const rescheduled = probe
         ? relaySchedule(probe.projectId, layTopicDates(probe.projectId, undefined, undefined, { headStarts: 'transfer' }))
         : false;
@@ -596,13 +555,11 @@ export function finishProbe(probeId) {
 }
 
 /**
- * Discard a probe and everything it seeded — the head starts (answered topics
- * included) and the evidence rows; the time the plan had moved off the seeded
- * topics goes back on the next read, and the reply's `rescheduled` says
- * whether any date moved (`relaySchedule`). (Review-sized
- * lesson plans need nothing here: a plan written for a head start that no
- * longer exists is re-planned by the feed if its topic has not been started —
- * `planIsStale` in feedGen.js.)
+ * Discard a probe and everything it seeded: the head starts (answered topics
+ * included) and the evidence rows. Time moved off the seeded topics returns on
+ * the next read; `rescheduled` says whether any date moved (`relaySchedule`). A
+ * review-sized lesson plan written for a vanished head start is re-planned by
+ * the feed (`planIsStale` in feedGen.js).
  */
 export function discardProbe(projectId) {
     const before = layTopicDates(projectId);
@@ -655,8 +612,8 @@ export function getProbeById(probeId) {
 const AUTHOR_ATTEMPTS = 2;
 const MAX_CONSECUTIVE_TRANSPORT_FAILURES = 2;
 
-// Every third question is open: stronger evidence than multiple choice (guess floor
-// 0.05 vs 0.25) but an AI grading call each, so the probe mixes the two.
+// Every third question is open: stronger evidence than multiple choice, but an AI
+// grading call each.
 function questionTypeFor(index) {
     return index % 3 === 2 ? 'short_answer' : 'multiple_choice';
 }
@@ -721,9 +678,8 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
         let parsed;
         let writer;
         try {
-            // `operation: 'questions'` buys the 300s budget (a thinking local model
-            // blows the 120s default on most targets) and the `high` effort a
-            // question with an answer key is written at.
+            // `operation: 'questions'` gives the longer time budget a thinking local
+            // model needs and the `high` effort an answer key is written at.
             const resp = await generateResponse(user, system, [], {
                 temperature: 0.4, signal, operation: 'questions', callId: 'placement.write', manifest,
             });
@@ -743,19 +699,14 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
         if (q.rejected) { priorFault = q.rejected; continue; }
 
         let verdict = await verifyQuestion(target.title, q, { signal, source });
-        // No verdict is not a pass: ask once more (a reasoning model that spent
-        // its reply thinking often answers the second time), as the feed does.
+        // No verdict is not a pass: ask once more, as the feed does.
         if (verdict.available === false) verdict = await verifyQuestion(target.title, q, { signal, source });
         if (verdict.ok === false) { priorFault = verdict.reason; continue; }
         if (verdict.available === false) {
-            // A probe answer SEEDS a prior — it decides how much of the course
-            // is taught as a review — so a question no verifier confirmed is not
-            // asked at all: its answer could count for nothing, and a question
-            // that counts for nothing is a minute of the learner's time spent on
-            // a warm-up that is supposed to save time. Not re-authored either:
-            // another question would meet the same verifier, and the caller
-            // stops the probe after two of these in a row, as it does for a
-            // model that stopped answering.
+            // A probe answer SEEDS a prior, so a question no verifier confirmed
+            // is not asked at all. Not re-authored either: another question would
+            // meet the same verifier, and the caller stops the probe after two of
+            // these in a row.
             console.warn(`[Placement] dropped target "${target.title}": the verifier gave no verdict (${verdict.reason})`);
             return { unverified: verdict.reason };
         }
@@ -796,9 +747,9 @@ export async function generateProbeQuestions(probe, { emit, signal } = {}) {
         if (signal?.aborted) break;
         emit?.({ phase: 'authoring', written: questions.length, total: probe.targets.length });
         const q = await authorProbeQuestion(probe.targets[i], { signal, lang, index: i });
-        // A verifier that gives no verdict twice running is as useless to a
-        // probe as a model that stopped answering: every question authored
-        // after it would be dropped the same way, one authoring call each.
+        // A verifier that gives no verdict twice running is as useless as a
+        // model that stopped answering: every later question would be dropped
+        // the same way.
         if (q?.transportError || q?.unverified) {
             if (++consecutiveTransportFailures >= MAX_CONSECUTIVE_TRANSPORT_FAILURES) {
                 console.warn(`[Placement] stopping early — ${q.transportError ? 'the model stopped responding' : 'the verifier gives no verdict'}`);
@@ -824,7 +775,7 @@ export async function generateProbeQuestions(probe, { emit, signal } = {}) {
  * Graded on the server from the stored row: the verdict decides how much of the
  * course is taught, so the browser may not assert it.
  */
-export async function answerProbeQuestion(probeId, questionIndex, userAnswer, { helped = false } = {}) {
+export async function answerProbeQuestion(probeId, questionIndex, userAnswer, { helped = false, timing = null } = {}) {
     const probe = getProbeById(probeId);
     if (!probe) throw new KeyedError('Probe not found');
     const q = probe.questions[questionIndex];
@@ -847,6 +798,6 @@ export async function answerProbeQuestion(probeId, questionIndex, userAnswer, { 
         if (graded.explanation) explanation = graded.explanation;
     }
 
-    const seeding = recordProbeAnswer(probeId, { questionIndex, correct, helped });
+    const seeding = recordProbeAnswer(probeId, { questionIndex, correct, helped, response: userAnswer ?? null, timing });
     return { correct, explanation, correctAnswer: q.correct_answer, seeding };
 }

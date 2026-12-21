@@ -1,9 +1,7 @@
 // /api/item-reports: "This is wrong" on one item (server/itemReports.js).
 //
-// One endpoint, two callers: the flag on the item, and the assistant's
-// prepared report, which the learner's press sends here with
-// `surface: 'assistant'`. Nothing is limited: a report costs the learner
-// nothing and is never counted against them.
+// Two callers: the item's flag and the assistant's prepared report (`surface:
+// 'assistant'`). Reports are never limited or counted against the learner.
 import db from '../database.js';
 import * as tasks from '../tasks.js';
 import {
@@ -20,18 +18,16 @@ import { apiError, errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('itemReports');
 
-// A ReportError is a refusal written for the learner, on a 4xx: clientError
-// sends it as written and turns anything else into the fixed sentence.
+// A ReportError is a learner-facing 4xx sent as written; anything else becomes
+// the fixed sentence.
 const fail = (res, err) => {
     const status = err instanceof ReportError ? err.status : 500;
     res.status(status).json(errorBody(err, status));
 };
 
-// A new version is written by the model: a question or card now, in a task;
-// a lesson part or a paper exercise by the feed's generator, in its own
-// slot. With AI off or no model chosen nothing can write it, so it is neither
-// offered nor started: the task would only fail, and a freed slot would leave
-// a hole in the topic until a model is connected.
+// Questions and cards are rewritten by the model in a task; lesson parts and
+// paper exercises by the feed's generator. With AI off or no model, rewriting
+// is neither offered nor started: a freed slot would leave a hole in the topic.
 const modelCanWrite = () => {
     const s = getAISettings();
     return !!(s.enabled && s.model);
@@ -44,9 +40,8 @@ const positiveInt = (v) => {
     return Number.isSafeInteger(n) && n > 0 ? n : null;
 };
 
-// Reports standing on a topic, a project or a list of refs — the drill player
-// leaves reported items out of its rounds by this, and the assistant reads it
-// to know what was already reported.
+// Reports on a topic, project or list of refs; the drill player and the
+// assistant read them.
 app.get('/api/item-reports', (req, res) => {
     const nodeId = req.query.nodeId != null ? positiveInt(req.query.nodeId) : null;
     const projectId = req.query.projectId != null ? positiveInt(req.query.projectId) : null;
@@ -58,17 +53,15 @@ app.get('/api/item-reports', (req, res) => {
         : null;
     if (!nodeId && !projectId && !refs?.length) return res.status(400).json(apiError('Name a nodeId, a projectId or refs'));
     try {
-        // With refs, also which of them a model wrote: every flag asks this
-        // as it mounts, and marks its item "Written by AI" (writtenBy).
+        // With refs, also which a model wrote (each flag asks on mount).
         res.json({ reports: listReports({ nodeId, projectId, refs }), ...(refs?.length ? { written: writtenByRefs(refs) } : {}) });
     } catch (err) {
         fail(res, err);
     }
 });
 
-// The item a ref names, as the server holds it: what the assistant's prepared
-// report shows before the learner presses it, so the preview is never the
-// model's own retelling of the question.
+// The item a ref names, as the server holds it: shown before the learner
+// presses the assistant's prepared report, never the model's retelling.
 app.get('/api/item-reports/target', (req, res) => {
     const ref = typeof req.query.ref === 'string' ? req.query.ref.trim() : '';
     if (!parseRef(ref)) return res.status(400).json(apiError('ref must name one item'));
@@ -79,8 +72,8 @@ app.get('/api/item-reports/target', (req, res) => {
         res.json({
             ref: target.ref, kind: target.kind, nodeId: target.nodeId, projectId: target.projectId,
             item: withoutOpenMockKey(target.ref, target.item), report: existing || null,
-            // What the dialog may offer before the report is filed: a new
-            // version of what a model wrote, the editor for the learner's own card.
+            // Offered before filing: a new version of model-written items, an editor
+            // for the learner's own card.
             canRewrite: rewriteOffered(target.kind, target.modelWritten),
             editable: target.kind === 'card' && !target.modelWritten,
         });
@@ -89,9 +82,8 @@ app.get('/api/item-reports/target', (req, res) => {
     }
 });
 
-// One report by its number: the assistant's prepared undo shows what it would
-// take back before the learner presses it. Registered after /target, which
-// is a word, never a number.
+// One report by number, for the assistant's undo preview. Keep it after
+// /target.
 app.get('/api/item-reports/:id', (req, res) => {
     const id = positiveInt(req.params.id);
     if (!id) return res.status(400).json(keyed('Invalid report id'));
@@ -124,12 +116,10 @@ app.delete('/api/item-reports/:id', (req, res) => {
 });
 
 /**
- * Write a new version, through the generators every other item comes from —
- * and so through the same gates. A question becomes one new question in the
- * topic's bank; a model-written card one new card; a paper exercise is taken
- * out of its slot and a lesson part is written again into its own, the old
- * text staying until the new one exists, both by the feed's generator (a
- * lesson starting from what the learner said).
+ * Write a new version through the generators every item comes from, so through
+ * the same gates. A question becomes one new bank question, a model-written
+ * card one new card. A paper exercise leaves its slot; a lesson part is
+ * rewritten in its own, the old text staying until the new exists.
  */
 app.post('/api/item-reports/:id/rewrite', (req, res) => {
     const id = positiveInt(req.params.id);
@@ -141,10 +131,9 @@ app.post('/api/item-reports/:id/rewrite', (req, res) => {
     if (!report.canRewrite) return res.status(400).json(keyed('This item is not rewritten: edit it instead.'));
     const info = nodeTaskInfo(report.nodeId);
     if (!info) return res.status(404).json(keyed('Its topic is not here any more.'));
-    // Asked once: a second press while the new one is being written, or after
-    // it was, answers with what is there rather than writing another.
-    // `running` holds only while its task does: one cancelled from the dock or
-    // cut off by a restart never writes `failed`, and must not refuse a press for ever.
+    // A second press answers with what exists rather than writing another. `running`
+    // counts only while its task lives: a task cancelled or cut off by a restart never
+    // writes `failed`, and must not block presses.
     const state = report.rewrite?.state;
     if (state === 'running' && tasks.findByDedupeKey(`item-rewrite:${id}`)) return res.status(202).json({ report, taskId: report.rewrite.taskId ?? null });
     if (state === 'done') return res.json({ report });
@@ -153,19 +142,17 @@ app.post('/api/item-reports/:id/rewrite', (req, res) => {
     try {
         if (report.kind === 'lesson' || report.kind === 'paper') {
             if (report.rewrite?.state !== 'requested') {
-                // A lesson part stays in its slot, hidden as reported, until its
-                // new text is written: the writer swaps the two in one step
-                // (server/savedLessons.js), so a rewrite that fails leaves it.
+                // A lesson part stays in its slot, hidden, until the writer swaps
+                // in the new text in one step (server/savedLessons.js).
                 const old = undo.feedRow;
                 if (old && report.kind === 'paper') db.prepare('DELETE FROM feed_items WHERE id = ? AND node_id = ? AND kind = ? AND seq = ?').run(old.id, old.node_id, old.kind, old.seq);
                 setRewrite(id, { state: 'requested', at: new Date().toISOString() });
                 logActivity({ area: 'feed', event: 'item.rewrite', detail: report.kind, projectId: info.projectId, nodeId: info.id });
             }
-            // The question paired with a lesson part was written from its old
-            // text. One not answered yet goes with it, and the feed's generator
-            // writes it again from the new part. Only while the slot is still
-            // the reported part's (or empty for it): a newer part there, from a
-            // rewrite already written or a replaced outline, owns its question.
+            // An unanswered question paired with the part was written from its
+            // old text; drop it so the generator rewrites it. Only while the
+            // slot still holds the reported part or is empty: a newer part owns
+            // its question.
             const reported = report.kind === 'lesson' ? undo.feedRow : null;
             if (reported) {
                 const holder = db.prepare("SELECT id FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = ?").get(reported.node_id, reported.seq);

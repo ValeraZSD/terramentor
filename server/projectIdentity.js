@@ -27,16 +27,13 @@ export {
     detectWrittenLanguage, languageFromAcceptHeader, languagesFromAcceptHeader, resolveCreationLanguage, typedName,
 } from './creationLanguage.js';
 
-// Name and description
-
 export const NAME_MAX_CHARS = 80;
 export const NAME_MAX_WORDS = 10;
 export const DESCRIPTION_MIN_CHARS = 15;
 export const DESCRIPTION_MAX_CHARS = 600;
 const ATTEMPTS = 3;
-// A healthy model answers this at low effort in seconds; the cap exists for the
-// cold local model and the dead endpoint, where the learner would otherwise sit
-// on "Analyzing project scope" for as long as the provider likes.
+// A healthy model answers in seconds. The cap is for a cold local model or a
+// dead endpoint, so the learner is not left on 'Analyzing project scope'.
 const ATTEMPT_TIMEOUT_MS = 20_000;
 const TOTAL_BUDGET_MS = 45_000;
 
@@ -98,8 +95,7 @@ const SCRIPT_TEST = {
 
 /**
  * A name the model proposes, cleaned, or null when it is not a name. `taught`
- * is the language the course teaches, if any: its title may be in that one
- * ("Voordat, nadat, daarvoor en daarna" for Dutch explained in Russian).
+ * is the language the course teaches, if any: its title may be in that one.
  */
 export function cleanProposedName(raw, lang, taught = null) {
     if (typeof raw !== 'string') return null;
@@ -109,9 +105,8 @@ export function cleanProposedName(raw, lang, taught = null) {
     if (/[\n\r]/.test(t)) return null;
     if (/[?!]$/.test(raw.trim()) || /[.!?]\s+\p{L}/u.test(t)) return null; // a question or two sentences
     if (words(t).length > NAME_MAX_WORDS || words(t).length === 0) return null;
-    // A request or a first-person sentence is what a name must NOT be.
-    // Only an opening word continued by a letter, a digit, "/" or "-" is a title ("I2C and SPI
-    // basics", "I/O and Interrupts", "I-beam statics"); "Я, хочу ..." and "Let me: ..." stay refused.
+    // A request or a first-person sentence is not a name. Only an opening word continued by a
+    // letter, a digit, '/' or '-' is a title ('I2C and SPI basics', 'I/O and Interrupts').
     if (/^(?:i|i'm|i am|i want|let me|help me|я|мне|хочу)(?![\p{L}\p{N}/-])/iu.test(t)) return null;
     if (!inLanguage(t, lang, { isName: true }) && !(taught && inLanguage(t, taught, { isName: true }))) return null;
     return t;
@@ -169,11 +164,10 @@ export function parseIdentityDecision(raw, {
 }
 
 /**
- * The answer to "which of these languages?" — "does this course teach one of
- * them", "which one is it explained in": a candidate's code, or null for "no"
- * and for anything that is not an answer. Only a language that was ASKED about
- * can come back, so a model cannot make a course teach, or be explained in, a
- * language no signal named.
+ * Which of these languages? A candidate's code, or null for 'no' and for
+ * anything that is not an answer. Only a language that was ASKED about can come
+ * back, so a model cannot make a course teach, or be explained in, a language
+ * no signal named.
  */
 function languageOf(value, candidates) {
     if (!candidates?.length) return null;
@@ -184,12 +178,6 @@ function languageOf(value, candidates) {
     return candidates.find(l => l.code === v || l.name.toLowerCase() === v || l.endonym.toLowerCase() === v)?.code ?? null;
 }
 
-/**
- * `sources` is the learner's files as a short block (sourceMaterial.js
- * briefBlock), '' without files — which leaves the prompt exactly as it was.
- * With files, an empty or weak name is written from them: a book's own title is
- * usually the right name for a course built from it.
- */
 /**
  * What the app knows about the learner's languages, as one clause list for the
  * `explain_in` rule: language NAMES only, never the profile's or the files'
@@ -226,9 +214,8 @@ export function identityPrompt({ name, description, lang, sources = '', learning
     const sourcesRule = sources
         ? `\n${rule++}. The learner also uploaded the files listed after their text, and the course is built from them. A name you write names what those files teach (a book's own title is usually the right one); a description you write says what the course covers from them. Never invent a level, goal or deadline from the files.`
         : '';
-    // Asked only when there is something to confirm (files in a language other
-    // than the course's, or a language the name mentions without saying it is
-    // learned), so every other creation sends the prompt it always sent.
+    // Asked only when there is something to confirm: files in a language other
+    // than the course's, or a language the name mentions.
     const asks = learningCandidates.length > 0;
     const reads = explains ? 'the language you choose for "explain_in"' : lang ? lang.name : 'their own language';
     const teachesRule = asks
@@ -278,23 +265,18 @@ export function addProvenanceFields(existing, fields) {
 /**
  * Decide the project's name and description.
  *
- * Returns the final pair plus what the model contributed. NEVER throws except
- * when the caller cancels (`signal` aborted): creation must not fail or stall
- * over a nicety, so every other outcome, including three unusable answers and
- * a timeout, returns the learner's originals.
+ * Returns the final pair plus what the model contributed. NEVER throws except when the caller
+ * cancels (`signal` aborted): every other outcome, including unusable answers and a timeout,
+ * returns the learner's originals.
  *
- * `learningCandidates` (catalog entries) are the languages this course might
- * teach and the rule could not decide; `teachesLanguage` is the one the model
- * confirmed, or null — also on every failure, so an unanswered question leaves
- * the course as it would have been without one.
+ * `learningCandidates` (catalog entries) are the languages this course might teach and the rule
+ * could not decide; `teachesLanguage` is the one the model confirmed, or null, also on every
+ * failure.
  *
- * `explainCandidates` (catalog entries, strongest first) are the languages the
- * course could be explained in when the learner's signals disagree, `signals`
- * what said which; `explainIn` is the one the model chose, or null. The first
- * reply that names one decides it: the name and description of every later
- * reply are checked against that language, and a proposal checked against
- * another one is dropped. A reply that leaves it out is not settled, so the
- * next attempt asks again; with no answer at all the caller keeps its own.
+ * `explainCandidates` are the languages the course could be explained in; `explainIn` is the
+ * one the model chose, or null. The first reply that names one decides it: later replies' name
+ * and description are checked against that language, and a proposal checked against another one
+ * is dropped. A reply that leaves it out is not settled, so the next attempt asks again.
  *
  * @returns {{ name: string, description: string, nameFromAI: boolean,
  *             descriptionFromAI: boolean, attempts: number, fellBack: boolean, reason: string,

@@ -68,8 +68,8 @@ app.post('/api/projects/:projectId/mock-exams/draw', handle(req => {
 }));
 
 app.put('/api/mock-sittings/:id/answers', handle(req => {
-    const { partId, answer, later, attemptId = null } = req.body || {};
-    return saveAnswer(idOf(req.params.id), { partId: idOf(partId), answer, later, attemptId });
+    const { partId, answer, later, attemptId = null, timing = null } = req.body || {};
+    return saveAnswer(idOf(req.params.id), { partId: idOf(partId), answer, later, attemptId, timing });
 }));
 
 app.delete('/api/mock-sittings/:id', handle(req => { discardSitting(idOf(req.params.id)); return { ok: true }; }));

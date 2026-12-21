@@ -9,8 +9,9 @@ The other app can be Claude Code, Claude Desktop, VS Code or Cursor. It can see:
 - a topic's lesson text;
 - how well you know a topic.
 
-The agent itself can write one thing back: a **claim** that you answered one of its questions
-right or wrong.
+The agent itself can write two things back: a **claim** that you answered one of its questions
+right or wrong, and practice it builds for a topic, which Terramentor checks before it counts
+([Building practice with your own agent](#building-practice-with-your-own-agent)).
 
 A claim is never proof. A right claim may lift a topic's estimate a little, never past 60%,
 and cannot pass the mastery gate; only questions Terramentor graded itself do that (its mastery
@@ -117,6 +118,39 @@ What a claim does:
   The same `attempt_id` for a different answer is refused.
 
 `get_mastery` shows claims apart from the evidence the app measured.
+
+## Building practice with your own agent
+
+Your agent can build a topic's practice instruments: small programs that make practice
+questions from a seed, each with its key. The agent writes them on your own plan; Terramentor
+runs them in its sandbox, judges them with the same six checks its own builder uses, and saves
+them. Ask the agent to "build practice for" a topic.
+
+| tool | what it does | changes anything? |
+|---|---|---|
+| `build_start` | Open a build on a topic, naming the agent's own model. The answer is the brief: the guide, the contract, the topic and a token | opens the build |
+| `build_write`, `build_edit` | Write a draft instrument, or replace one exact piece of it | the build's drafts |
+| `build_run`, `build_render` | Make a few items in the sandbox and see them; draw one as you would see it, light and dark | no |
+| `build_check` | Checks 1-4: the contract, behaviour over many seeds, the proof rule against blind guessers, the pictures | no |
+| `build_submit` | All six checks, then the instrument is saved in the course with its report (three counted submits per instrument) | saves an instrument |
+| `build_list`, `build_read` | The saved instruments and the drafts; one of them, or the topic, read again | no |
+| `build_finish` | End the build; every draft is saved | saves the drafts |
+
+- **Nothing the agent sends runs anywhere else.** Terramentor runs each draft in its own
+  sandbox process, with no network, no files and no clock, and answers with what came out.
+- **Checks 5 and 6 run on Terramentor's own connection**, the model chosen under Settings → AI
+  & Models → Which model does each job → Checking answers: a ChatGPT sign-in, a local model or
+  an API key, under the app's own token caps. They take a model of another family than the one
+  the agent says it is: a Claude agent is checked by GPT or Gemini, say. When the only model
+  there is of the agent's own family, the checks run on it and each report says "checked by the
+  same family". With no model
+  connected, `build_submit` runs checks 1-4, says what it needs, and does not count.
+- **Each instrument names the model that built it**, as the agent named itself, marked as
+  self-reported.
+- **One build per topic**, whether the agent or Terramentor itself started it. A build ends with
+  `build_finish`, or after 30 minutes without a call; its drafts are saved either way.
+- A run or a check that takes longer than one tool call answers "still running"; the agent calls
+  the same tool again to wait for it, and the run happens once.
 
 ## The check and the review in the agent's window
 

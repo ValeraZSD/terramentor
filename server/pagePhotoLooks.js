@@ -1,34 +1,30 @@
-// server/pagePhotoLooks.js — what "Your photo" looks like behind the page.
+// server/pagePhotoLooks.js — what "Your photo" looks like behind the page (chosen in
+// src/components/settings/PageBackground.tsx).
 //
-// The learner's own photo can be the page background (Settings → General →
-// Appearance → Background → Your photo, src/components/settings/PageBackground.tsx).
-// A photo is louder than the line drawings beside it, so it is offered in a few
-// LOOKS that make any photo sit in the app's quiet style, and this module turns
-// the photo's pixels into each of them. Pure functions on plain arrays, so the
-// gates run them without a canvas; server/pagePhoto.js reads and writes the files.
+// A photo is louder than the line drawings beside it, so it is offered in a few LOOKS
+// that make any photo sit in the app's quiet style. Pure functions on plain arrays,
+// so the gates run them without a canvas; server/pagePhoto.js reads and writes the
+// files.
 //
 //   original  the photo itself.
-//   soft      the photo out of focus: its colours and light, none of its detail,
-//             the way a messenger blurs a wallpaper. Any photo looks calm in it.
+//   soft      the photo out of focus: its colours and light, none of its detail.
 //   tinted    the photo in two colours, the page's and the ink's, by how light
 //             each part is (a duotone).
-//   lines     the photo drawn as pen lines along its edges, in the ink, like
-//             the line-icon patterns.
+//   lines     an engraving: slanted lines as wide as the photo is light there.
+//   waves     level lines that bend with the light, as on a banknote.
+//   dots      a halftone: dots as large as the photo is light there.
 //
-// TINTED AND LINES ARE INK ON THE PAGE. Each pixel is the page's colour with
-// some share of the ink over it, so the drawing reads as the page's own
-// texture; the client names both colours (they follow the theme and its tint)
-// and the mode. The file is opaque: drawn as ink with an alpha channel, a
-// 1280 tint of the test photos took twice as long and five to twelve times the
-// bytes (370 to 650 kB against 30 to 140). Strength is not drawn into it at all: it
-// is a veil of the page colour over the picture (index.css), so the slider
-// changes a CSS variable, never the file.
+// ALL BUT ORIGINAL AND SOFT ARE INK ON THE PAGE. Each pixel is the page's colour with
+// some share of the ink over it; the client names both colours and the mode. The file
+// is opaque: drawn as ink with an alpha channel it is slower and many times larger.
+// Strength is not drawn into the file: it is a veil of the page colour over the
+// picture (index.css), so the slider changes a CSS variable, never the file.
 
 /** The looks, in the order the picker shows them. */
-export const PHOTO_LOOKS = Object.freeze(['original', 'soft', 'tinted', 'lines']);
+export const PHOTO_LOOKS = Object.freeze(['original', 'soft', 'tinted', 'lines', 'waves', 'dots']);
 
 /** The looks drawn in an ink (the colour switch applies to them). */
-export const INK_LOOKS = Object.freeze(['tinted', 'lines']);
+export const INK_LOOKS = Object.freeze(['tinted', 'lines', 'waves', 'dots']);
 
 /**
  * How light each pixel is, 0 to 1, from gamma-encoded sRGB (the Rec. 709
@@ -83,9 +79,8 @@ function boxPass(src, dst, w, h, r, vertical) {
 }
 
 /**
- * A Gaussian blur of one channel, by three box averages each way: the cost
- * is the same for any radius, which is what lets a whole photo be blurred in a
- * few tens of milliseconds.
+ * A Gaussian blur of one channel, by three box averages each way: the cost is
+ * the same for any radius.
  * @param {Float32Array} values
  * @param {number} w
  * @param {number} h
@@ -105,38 +100,99 @@ export function blur(values, w, h, sigma) {
 }
 
 /**
- * Lines: an extended difference of Gaussians (Winnemöller, 2012), the
- * standard way to draw a photo as ink. Two blurs of the photo's lightness are
- * subtracted; where the finer one is darker than the coarser one, the photo
- * has an edge's dark side, and that becomes ink. A soft threshold (`phi`)
- * gives the lines a pen's tapering ends instead of a jagged cut.
- *
- * `sigma` is the line's scale in pixels of THIS picture, so a small preview
- * and the full page draw the same lines at their own size. A busy photo
- * (grass, gravel, foliage) makes a dense scribble at any threshold, so the
- * threshold is raised until at most `maxInk` of the picture is ink: sparse
- * lines read as a drawing, dense ones as noise. What is left of the noise is
- * specks, strokes too small to be a line of anything (a blade of grass, a
- * pebble), and they are wiped (`minSpeck`, a share of the picture's area).
+ * How much ink each pixel's TONE asks for, 0 to 1: the lines, waves and dots
+ * looks are a print of the photo's light and dark, drawn in marks (an
+ * engraving, a halftone), never its outlines alone, which drop everything
+ * that reads in a photo. Lightness is stretched between the photo's own 1st
+ * and 99th percentiles, so a dull photo still spans the marks (`lum` 0 to 1,
+ * from `lightness`); turned over on
+ * a light page, where dark ink prints the dark parts; and given a little local
+ * contrast (`sharpen`, an unsharp mask), so an eye or a window frame keeps its
+ * edge when printed in coarse marks.
+ * @returns {Float32Array}
+ */
+export function toneInk(lum, w, h, dark, { sigma = 0.6, sharpen = 0.8, gamma = 1.1 } = {}) {
+    const soft = blur(lum, w, h, sigma);
+    let lo = quantile(soft, 0.01), hi = quantile(soft, 0.99);
+    // Stretched at most four times, about the middle: a plain grey photo
+    // prints as a grey, not as all ink or none.
+    if (hi - lo < 0.25) { const mid = (lo + hi) / 2; lo = mid - 0.125; hi = mid + 0.125; }
+    const span = hi - lo;
+    const out = new Float32Array(soft.length);
+    for (let i = 0; i < soft.length; i++) {
+        const t = clamp01((soft[i] - lo) / span);
+        out[i] = (dark ? t : 1 - t) ** gamma;
+    }
+    if (sharpen > 0) {
+        const wide = blur(out, w, h, 4);
+        for (let i = 0; i < out.length; i++) out[i] = clamp01(out[i] + sharpen * (out[i] - wide[i]));
+    }
+    return out;
+}
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/**
+ * Lines: an engraving, parallel lines on a slant, each as wide as the tone
+ * under it asks, so a light part is broad lines meeting and a dark one fine
+ * hairlines. `period` is the line spacing in pixels of THIS picture. On a
+ * slant, so the lines never run along the text on top of them.
  * @returns {Float32Array} the ink's opacity per pixel, 0 to 1
  */
-export function linesAlpha(lum, w, h, { sigma = 1.4, k = 1.6, tau = 0.985, phi = 120, maxInk = 0.12, minSpeck = 3e-5 } = {}) {
-    // A little smoothing first, so a photo's grain is not taken for edges.
-    const base = blur(lum, w, h, sigma * 0.6);
-    const fine = blur(base, w, h, sigma);
-    const coarse = blur(base, w, h, sigma * k);
-    const n = lum.length;
-    const edge = new Float32Array(n);
-    for (let i = 0; i < n; i++) edge[i] = fine[i] - tau * coarse[i];
-    // The threshold the ink fraction allows: the `maxInk` quantile of the edge
-    // response, never above the ordinary one (0, a plain difference).
-    const cut = Math.min(0, quantile(edge, maxInk));
-    const out = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-        const d = edge[i] - cut;
-        out[i] = d >= 0 ? 0 : -Math.tanh(phi * d);
+export function linesAlpha(lum, w, h, dark, { period = 5, angle = -35 } = {}) {
+    return engraved(toneInk(lum, w, h, dark), w, h, period, angle, null, 0);
+}
+
+/**
+ * Waves: level lines that bend with the light, each pushed up by the tone
+ * around it, as on a banknote; the bend makes the shapes stand out of the
+ * page. `period` as in lines.
+ * @returns {Float32Array}
+ */
+export function wavesAlpha(lum, w, h, dark, { period = 5, bend = 2.2 } = {}) {
+    const tone = toneInk(lum, w, h, dark);
+    return engraved(tone, w, h, period, 0, blur(tone, w, h, 1.2 * period), bend);
+}
+
+/** Parallel lines across `angle` degrees, `period` apart, `tone` of the
+ *  spacing wide; each line shifted by `bend` spacings times `push` where
+ *  given. Edges are anti-aliased over a pixel, which leaves the texture at
+ *  both ends on purpose: no tone still draws a faint hairline and a full tone
+ *  a soft seam between the lines, so a sky reads as engraved, not as a flat
+ *  fill. */
+function engraved(tone, w, h, period, angle, push, bend) {
+    const cos = Math.cos(angle * Math.PI / 180), sin = Math.sin(angle * Math.PI / 180);
+    const out = new Float32Array(w * h);
+    for (let y = 0, i = 0; y < h; y++) {
+        for (let x = 0; x < w; x++, i++) {
+            let u = (x * sin + y * cos) / period;
+            if (push) u += bend * push[i];
+            const across = Math.abs(u - Math.floor(u) - 0.5) * period;
+            out[i] = clamp01(0.5 * period * tone[i] - across + 0.5);
+        }
     }
-    wipeSpecks(out, w, h, Math.max(4, Math.round(minSpeck * n)));
+    return out;
+}
+
+/**
+ * Dots: a halftone, round dots on a 45-degree grid `cell` pixels apart, each
+ * dot's area the tone under it, as in print.
+ * @returns {Float32Array}
+ */
+export function dotsAlpha(lum, w, h, dark, { cell = 7 } = {}) {
+    const tone = toneInk(lum, w, h, dark, { sigma: cell / 3, sharpen: 0, gamma: 1 });
+    const c = Math.SQRT1_2;
+    const out = new Float32Array(w * h);
+    for (let y = 0, i = 0; y < h; y++) {
+        for (let x = 0; x < w; x++, i++) {
+            const u = (x * c + y * c) / cell, v = (y * c - x * c) / cell;
+            const du = (u - Math.round(u)) * cell, dv = (v - Math.round(v)) * cell;
+            // 1.1 over the area's radius: a full tone's dots overlap, leaving
+            // pinholes at the cell corners, so a bright part keeps its grain.
+            const r = 1.1 * cell * Math.sqrt(tone[i] / Math.PI);
+            out[i] = clamp01(r - Math.hypot(du, dv) + 0.5);
+        }
+    }
     return out;
 }
 
@@ -163,45 +219,10 @@ export function quantile(values, share) {
 }
 
 /**
- * Wipe every stroke (8-connected run of ink) smaller than `minArea` pixels.
- * A stack-based flood fill over a label array: no recursion, one pass.
- */
-function wipeSpecks(alpha, w, h, minArea) {
-    const n = alpha.length;
-    const seen = new Uint8Array(n);
-    const stack = new Int32Array(n);
-    const members = new Int32Array(n);
-    for (let start = 0; start < n; start++) {
-        if (seen[start] || alpha[start] <= 0.02) continue;
-        let top = 0, count = 0;
-        stack[top++] = start;
-        seen[start] = 1;
-        while (top > 0) {
-            const i = stack[--top];
-            members[count++] = i;
-            const x = i % w, y = (i - x) / w;
-            for (let dy = -1; dy <= 1; dy++) {
-                const yy = y + dy;
-                if (yy < 0 || yy >= h) continue;
-                for (let dx = -1; dx <= 1; dx++) {
-                    const xx = x + dx;
-                    if (xx < 0 || xx >= w) continue;
-                    const j = yy * w + xx;
-                    if (!seen[j] && alpha[j] > 0.02) { seen[j] = 1; stack[top++] = j; }
-                }
-            }
-        }
-        if (count < minArea) for (let m = 0; m < count; m++) alpha[members[m]] = 0;
-    }
-}
-
-/**
- * Tinted: how much ink each pixel takes. On a light page the photo's dark
- * parts take the ink and its light parts are the page; on a dark page the
- * light parts take the ink (a lighter shade there) and the dark ones are the
- * page, so the picture keeps its light and dark the right way round in both.
- * A gentle S-curve keeps the middle tones apart, and a slight blur keeps a
- * photo's grain from reading as a filter's speckle.
+ * Tinted: how much ink each pixel takes. On a light page the photo's dark parts
+ * take the ink; on a dark page the light parts do, so the picture keeps its
+ * light and dark the right way round in both. A gentle S-curve keeps the middle
+ * tones apart, and a slight blur keeps grain from reading as speckle.
  * @returns {Float32Array}
  */
 export function tintAlpha(lum, w, h, dark, sigma = 0.8) {

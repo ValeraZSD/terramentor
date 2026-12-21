@@ -45,8 +45,6 @@ export const REMEMBER_MAX = 200;
 /** About you's own cap (Settings, Learning; today.js USER_PROFILE_MAX_CHARS). */
 export const PROFILE_MAX = 3000;
 
-// ---- words ------------------------------------------------------------------------------
-
 const segmenter = new Intl.Segmenter('und', { granularity: 'word' });
 
 /** The words of a text, as compared: NFKC, lower case, one apostrophe. */
@@ -62,13 +60,11 @@ export function wordsOf(text) {
 const runAt = (words, at, run) => run.every((w, k) => words[at + k] === w);
 
 /**
- * The words of one learner message, in order, with `null` in place of every
- * word they did not type, so the words either side of a span never read as
- * one stretch. A span is cut as words wherever it stands, every copy of it.
- * The list holds one entry per paste, so a span pasted N times must still be
- * found N times. One found fewer times was edited after the paste, perhaps
- * typed onto ("micro" + a pasted "biology"), and where its words went cannot
- * be told: then nothing in the message counts as typed.
+ * The words of one learner message, with `null` for every word they did not
+ * type, so words either side of a span never read as one stretch. The list
+ * holds one entry per paste, so a span pasted N times must be found N times;
+ * found fewer, it was edited after the paste and nothing in the message counts
+ * as typed.
  */
 export function typedWords(content, untyped) {
     let words = wordsOf(content);
@@ -113,8 +109,6 @@ export function fromTheirWords(conversationId, sentence) {
     }
     return false;
 }
-
-// ---- the kinds code can see ---------------------------------------------------------------
 
 const MONTHS = new Set(('january february march april may june july august september october november december '
     + 'jan feb mar apr jun jul aug sep sept oct nov dec '
@@ -166,8 +160,6 @@ export function codeRefusal(sentence, { strict = false } = {}) {
     if (strict && words.some(w => SENSITIVE.has(w))) return 'sensitive';
     return null;
 }
-
-// ---- the kinds a model sorts ------------------------------------------------------------
 
 /** Kinds refused everywhere, and the ones refused on a strict copy only. */
 const ALWAYS = new Set(['number', 'contact', 'secret', 'person', 'date', 'mood']);

@@ -12,6 +12,11 @@
 
 const SAFE_PROTOCOLS = ['http:', 'https:'];
 
+/** A URL's host (with its port), or the text itself when it is not a URL. */
+export function hostOf(url: string): string {
+    try { return new URL(url).host; } catch { return url; }
+}
+
 /**
  * @returns the URL if it is safe to put in an `href`, otherwise `undefined` —
  *   which renders the link as plain text rather than a working control.

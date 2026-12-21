@@ -120,9 +120,8 @@ export function stripSendStamp(text) {
 
 /**
  * The history as the MODEL sees it: each earlier message led by the time it was
- * sent, in the learner's zone. The stored row is untouched — this is built per
- * turn from `{ role, content, created_at }` rows and never written back. A row
- * with no readable time goes through unstamped rather than with an invented one.
+ * sent, in the learner's zone. Built per turn from rows and never written back. A
+ * row with no readable time goes through unstamped.
  */
 export function stampHistory(rows, timeZone) {
     return (Array.isArray(rows) ? rows : []).map(r => {
@@ -137,11 +136,10 @@ export function stampHistory(rows, timeZone) {
 
 /**
  * Wrap a turn's `emit` so a reply that STARTS with a send-stamp never shows it.
- * Only the opening characters are ever held, and only while they could still
- * become `[sent …]`: an answer beginning with anything else (almost all of them
- * — including `[[open:…]]`) passes straight through, frame by frame. Frames
- * without a `chunk` are not touched. The stored text is cleaned separately by
- * `stripSendStamp`, so this is only about the screen while it streams.
+ * Only the opening characters are held, and only while they could still become
+ * `[sent …]`; anything else passes straight through. Frames without a `chunk`
+ * are untouched. This is only about the screen while streaming: the stored text
+ * is cleaned by `stripSendStamp`.
  */
 export function createStampFilter(emit) {
     let state = 'start';   // start → (holding) → pass
@@ -176,10 +174,6 @@ export function createStampFilter(emit) {
         return out(frame, text);
     };
 }
-
-// ---------------------------------------------------------------------------
-// Running work
-// ---------------------------------------------------------------------------
 
 /** Kind → what it is doing, in words the model can repeat. */
 const KIND_WORDS = {
@@ -301,11 +295,6 @@ export function runningWorkLines(items, { nowMs = Date.now(), cap = WORK_CAP } =
     return lines;
 }
 
-/**
- * The block appended to a chat turn's system prompt. `work` is the list of
- * registry summaries; `excludeSelf` has already been applied by the caller (the
- * turn being answered is itself a running task and is not news to it).
- */
 /** The first words of that block. Everything from here to the end of a system
  *  prompt changes every turn, so a provider that caches by explicit breakpoint
  *  (server/anthropicWire.js) puts its breakpoint just before it. */

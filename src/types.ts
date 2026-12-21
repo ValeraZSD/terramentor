@@ -151,15 +151,17 @@ export interface Project {
  *  read back as 0/1 (`Project.deadline_fixed`). */
 export type ProjectUpdate = Omit<Partial<Project>, 'deadline_fixed'> & { deadline_fixed?: boolean };
 
+/** A row of a course's outline (`GET /api/projects/:id/nodes`). It carries no
+ *  text: a topic's Overview (a note's Material) and notes are `NodeText`, read
+ *  when the topic is opened (`src/utils/nodeText.ts`). */
 export interface Node {
     id: number;
-    /** Portable global identity (RFC-4122 v4); see Project.uuid. */
-    uuid?: string;
     project_id: number;
     parent_id: number | null;
     title: string;
-    description: string;
-    notes: string;
+    /** The topic had an Overview, Material or notes when the outline was read.
+     *  A hint only: the topic panel always reads the text itself. */
+    has_text?: boolean;
     status: 'not_started' | 'in_progress' | 'completed' | 'skipped';
     is_note: number;
     /** What this node IS: something to know, or a slice of an imported deck's
@@ -194,10 +196,22 @@ export interface Node {
     scheduled_start: string | null;
     scheduled_end: string | null;
     estimated_weight: number | null;
-    completed_at: string | null;
-    created_at: string;
-    updated_at: string;
 }
+
+/** A topic's text, which the outline leaves out (`GET /api/nodes/:id/text`). */
+export interface NodeText {
+    /** The Overview, or a note's Material: public, what the feed teaches. */
+    description: string;
+    /** The learner's own notes: private. */
+    notes: string;
+}
+
+/** A row by name only (`GET /api/projects/:id/nodes?shape=titles`): what the
+ *  creation screen's tree draws. */
+export type NodeTitle = Pick<Node, 'id' | 'parent_id' | 'title' | 'is_note' | 'position'>;
+
+/** What `PUT /api/nodes/:id` takes. */
+export type NodeUpdate = Partial<Node & NodeText> & { override?: boolean };
 
 export interface TreeNode extends Node {
     children: TreeNode[];
@@ -1999,6 +2013,12 @@ export interface FeedConsumeResult {
     answer?: string;
     gradedBy?: 'local' | 'ai' | 'fallback' | 'run';
     read?: boolean;
+    /** Explain was pressed before the answer. */
+    helped?: boolean;
+    /** Half right; only beside `correct` false. */
+    partial?: boolean;
+    /** The checker declined to judge. */
+    unsure?: boolean;
 }
 
 /** Due card from any active project (GET /api/flashcards/due). */
@@ -2240,6 +2260,9 @@ export interface DrillRoundResult {
     seconds: number;
     /** Each scored item by its key (`drillItemKey`) and whether it was right, so a report can take one out later. */
     items?: { k: string; c: boolean }[];
+    /** Beside `items`, in their order: what was answered, and its answer clock (`utils/answerClock.ts`). */
+    responses?: string[];
+    timings?: ({ latencyMs: number; shownMs: number } | null)[];
 }
 
 export interface Document {
@@ -2541,6 +2564,8 @@ export interface DashboardData {
         completedNodes: number;
         progressPercent: number;
         daysUntilDeadline: number | null;
+        /** A model wrote its topics (server/itemReports.js `courseWriter`): said once, on the course page. */
+        writtenBy?: { model: string | null } | null;
     };
 }
 
@@ -2871,6 +2896,8 @@ export interface UpdateResult {
     /** Where a failed attempt stopped: wait | verify | swap | start | rollback | updater. */
     step?: string;
     reason?: string;
+    /** The system's error code when a file could not be written (ENOSPC: the disk is full). */
+    code?: string | null;
     /** A version that did not start here. */
     failed?: string;
     /** What a version that would not start reported about itself. */
@@ -3005,6 +3032,9 @@ export interface ConnectedDevice {
     lastSeenAt: string | null;
     /** The device this page is open on. */
     current: boolean;
+    /** Whether this page may remove it: with a password set, a device's key
+     *  alone removes only itself. */
+    removable: boolean;
 }
 
 /** What the lock screen may say about Tailscale (`/api/auth/status`). */

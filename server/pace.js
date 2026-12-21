@@ -1,33 +1,25 @@
 // server/pace.js — the learner's record read out of the library, for the pace
-// verdict in server/paceModel.js.
-//
-// The model is pure; this file is where the facts come from and where the
-// clock is read (once, as `now`, which every caller may pass).
+// verdict in server/paceModel.js. The model is pure; this file supplies the
+// facts and reads the clock (once, as `now`, which callers may pass).
 //
 // What counts as work closed:
 //   topics — a WORK_LEAF set completed, at its `completed_at`. Notes, sections,
-//            a deck's stages and a completion with no time do not count. A
-//            skipped topic is closed (not open work) but was not studied, so it
-//            is not pace either.
-//   cards  — a card's FIRST review, unless that review sits within 2 seconds of
-//            the review before or after it. Rows that close together are a
-//            script or a test run, not a person: on one real library 474 of 667
-//            review rows were under 2 s apart. An in-app first row that found
-//            the card already past New (`state_before` > 0: a card imported
-//            with a review count but no history) was met before this library
-//            kept a log, so it is not a card met that day. A row with no
-//            `state_before` at all (written before the column existed) is
-//            unknown, not past New, so it counts; decks.js and feed.js ask the
-//            stricter `= 0` because they pick out today's new cards.
+//   a deck's stages and a completion with no time do not count. A skipped topic
+//   is closed but not studied, so not pace.
+//   cards — a card's FIRST review, unless within 2 seconds of the review before
+//   or after it (closer rows are a script or test, not a person). A first in-app
+//   row with `state_before` > 0 (imported with a review count but no history)
+//   was met before the log existed, so it does not count. A row with no
+//   `state_before` is unknown, so it counts; decks.js and feed.js use the
+//   stricter `= 0` because they pick today's new cards.
 //
 // Each unit's record begins on its own day: topics at the oldest course with a
-// topic (or an older completion), cards at the oldest card (or an older
-// review). A learner with a deck since January and a course since last week
-// has one week of topic data, not forty-five empty ones. The card record reads
-// the cards that still exist: deleting a deck's oldest cards moves it forward.
+// topic (or an older completion), cards at the oldest card (or an older review).
+// The card record reads the cards that still exist, so deleting a deck's oldest
+// cards moves it forward.
 //
-// Days are the learner's (server/studyDay.js): a topic closed at 23:30 UTC on a
-// Monday was closed on Tuesday in Amsterdam, and lands in Tuesday's week.
+// Days are the learner's (server/studyDay.js): a topic closed late Monday UTC
+// may belong to Tuesday's week.
 
 import db from './database.js';
 import { WORK_LEAF, OPEN_WORK_LEAF } from './today.js';
@@ -83,9 +75,8 @@ function statements() {
             JOIN live_flashcards f ON f.id = r.card_id JOIN live_nodes n ON n.id = f.node_id
             WHERE ${CARD_MET} AND n.project_id = ? AND r.jd >= julianday(?) AND r.jd < julianday(?)
         `),
-        // Where each unit's record begins: single aggregates (one correlated
-        // EXISTS per project for topics), so a screen that needs only topics
-        // never pays for the review log's window query.
+        // Where each unit's record begins: single aggregates, so a screen
+        // needing only topics never pays for the review log's window query.
         firstTopicCourse: db.prepare(`
             SELECT MIN(${AS_ISO('p.created_at')}) AS at FROM live_projects p
             WHERE EXISTS (SELECT 1 FROM live_nodes n WHERE n.project_id = p.id AND ${WORK_LEAF})
@@ -220,10 +211,9 @@ export function projectVerdict(projectId, { now = Date.now(), timeZone = learner
         otherCourses,
         ...dateOwnership(project),
     });
-    // The placement check is offered only when the date misses, so it is
-    // asked only then (it walks the course's tree). It places topics; a deck
-    // has none to place. The offer is slotted in by OFFERS' order rather than
-    // judged again, which would re-run both finish-range simulations.
+    // Offered only when the date misses, since probing walks the course's tree;
+    // decks have no topics to place. Slotted in by OFFERS' order rather than
+    // re-judging, which would re-run both finish-range simulations.
     if (offers && !cards && MISSES.has(verdict.band) && probeAvailability(project.id).available === true) {
         verdict.offers = [...verdict.offers, { kind: 'check_known' }]
             .sort((a, b) => OFFERS.indexOf(a.kind) - OFFERS.indexOf(b.kind));
@@ -258,9 +248,9 @@ export function weekSoFar(projectId, verdict, { today = null, now = Date.now(), 
 
 /**
  * The course's work so far in the verdict's unit: what is done and how much
- * there is, the plan strip's fill and its "116 of 1,501 cards met". Done is
- * the whole minus the verdict's own open count, so the two never disagree.
- * Null where the strip is not drawn.
+ * there is, for the plan strip's fill and its "N of M" label. Done is the whole
+ * minus the verdict's open count, so the two never disagree. Null where the
+ * strip is not drawn.
  *
  * @param {{ band: string, unit: string, open: number }} verdict
  * @returns {{ done: number, total: number } | null}

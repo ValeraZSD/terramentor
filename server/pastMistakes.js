@@ -1,26 +1,22 @@
-// The learner's own wrong answers over the past weeks (the `past_mistakes`
-// lookup in server/aiTools.js).
+// The learner's own wrong answers over the past weeks (the `past_mistakes` lookup
+// in server/aiTools.js).
 //
-// The page the learner stands on shows the assistant the last misses on THAT
-// topic (server/pageContext.js). A habit does not stay on one topic: someone
-// who writes 7·log 150 for 7^x = 150 treats the base as a coefficient, and does
-// it again on the next exponential equation and in the decay topic of another
-// course. One mistake at a time, the assistant fixes one question at a time;
-// with the list, it can name the step that keeps going wrong.
+// The page context shows the last misses on THAT topic (server/pageContext.js),
+// but a habit spans topics. With this list the assistant can name the step that
+// keeps going wrong.
 //
-// Two records, both written by the app when the answer was graded, so this is
-// what actually happened and never what a model assumes happened:
+// Two records, both written when the answer was graded:
 //
 //   - the feed's consumed questions (`feed_items.result` = {correct, answer}).
 //     The feed keeps an answered question 30 days, and not past the end of its
 //     topic (database.js sweeps both), so the count beside the list is read
-//     from the evidence rows, which are kept: the list may be the shorter. An
-//     answer after Explain, or to a question no verifier confirmed, writes no
-//     evidence (feed.js): it is listed, and the count line says it is not in it;
+//     from the kept evidence rows: the list may be the shorter. An answer after
+//     Explain, or to a question no verifier confirmed, writes no evidence
+//     (feed.js): it is listed, and the count line says it is not in it;
 //   - a graded mastery check or quiz's kept review (server/sittingReview.js),
-//     the missed questions only, with a reported question already taken out.
+//     the missed questions only, with a reported question taken out.
 //
-// A reported question counts neither way, here as on every screen. READ-ONLY.
+// A reported question counts neither way. READ-ONLY.
 import db from './database.js';
 import { ambiguousProjectText, findProject } from './projectState.js';
 import { getSittingReview } from './sittingReview.js';

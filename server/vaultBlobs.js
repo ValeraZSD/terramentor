@@ -1,13 +1,8 @@
 // server/vaultBlobs.js — when a stored original may be deleted.
 //
-// The vault's blob store is content-addressed (vaultStorage.js): the same bytes
-// uploaded twice are ONE file, held by every row that names its hash. Four
-// tables name one — a library document, a file waiting in the New project
-// dialog, a file attached to the assistant chat, the photo of a graded paper
-// attempt — and a blob is deleted only when none of them still does.
-// Every place that drops such a row frees through here, so a further holder is
-// one line in `HOLDERS`, not another copy of the check that each of the others
-// then forgets.
+// The blob store is content-addressed (vaultStorage.js): identical bytes are one
+// file, held by every row naming its hash. A blob is deleted only when no row in
+// `HOLDERS` names it. Every place that drops such a row frees through here.
 import db from './database.js';
 import vaultStorage from './vaultStorage.js';
 
@@ -16,9 +11,8 @@ const HOLDERS = [
     ['documents', 'file_hash'],
     ['staged_documents', 'file_hash'],
     ['chat_attachments', 'file_hash'],
-    // The learner's answer photo, stored in the same vault by paper.js. The same
-    // bytes can also be a document or an attachment; deleting THAT row must not
-    // take the picture a graded attempt still shows.
+    // The answer photo (paper.js). The same bytes may also be a document;
+    // deleting that row must not take a graded attempt's picture.
     ['paper_attempts', 'image_hash'],
 ];
 

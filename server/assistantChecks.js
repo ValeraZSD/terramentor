@@ -30,7 +30,7 @@ import { generateResponse, AI_PROMPTS, TAUGHT_TEXT_CHARS } from './ai.js';
 import { lessonSourcesFor, passagesForReading, taughtLesson } from './lessonSources.js';
 import { sourceFor, languagePiece } from './promptContext.js';
 import { storedSpaceIsStale, vecTableExists } from './embeddings.js';
-import { parseObjectResponse } from './agentic.js';
+import { parseObjectOrNull } from './agentic.js';
 import { sameAnswer } from './feedQuality.js';
 import { sameOption } from './questionOptions.js';
 import { bankTitle } from './studyMaterial.js';
@@ -47,8 +47,7 @@ const LINK_READ_BYTES = 64 * 1024;
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 // Which card check a stored verdict came from: 2 reads the topic's material,
-// lessons and files. A verdict the check before it gave (on the title alone)
-// is not reused, so a right card it disputed is checked again.
+// lessons and files. A verdict from the earlier title-only check is not reused.
 const CARD_CHECK_GENERATION = 2;
 // `reading`: a stamp of what the check reads (cardReadingStamp), so a verdict
 // is reused only while the topic's text, lessons, language and the course's
@@ -125,10 +124,6 @@ function remember(key, kind, v) {
     return v;
 }
 
-function parseObject(resp, key) {
-    try { return parseObjectResponse(resp, { key }); } catch { return null; }
-}
-
 /** One check per content at a time: a preview and an Add pressed together share it. */
 const inFlight = new Map();
 const once = (key, run) => {
@@ -183,12 +178,10 @@ export async function checkCards(cards, { signal } = {}) {
 
 /**
  * What the card check reads beside the cards (promptContext.js `sourceFor`):
- * the topic's material, the lessons taught on it, and the passages of the
- * learner's files the cards' fronts match, never a linked page (nothing is
- * opened before a press). A card about the learner's own file ("When does
- * Tuesday training start?") has no answer from the subject alone, and the
- * check without the file disputed its right back. Never the backs: the check
- * answers cold.
+ * the topic's material, its lessons, and the passages of the learner's files
+ * the fronts match; never a linked page (nothing is opened before a press). A
+ * card about the learner's own file has no answer from the subject alone. Never
+ * the backs: the check answers cold.
  */
 async function cardCheckReading(nodeId, group) {
     const grounding = await lessonSourcesFor(nodeId, {
@@ -209,7 +202,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     try {
         const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card' });
-        const answers = parseObject(resp, 'answers')?.answers;
+        const answers = parseObjectOrNull(resp, 'answers')?.answers;
         if (Array.isArray(answers)) {
             cold = new Map();
             answers.forEach((a, k) => {
@@ -245,7 +238,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     try {
         const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows, { source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' });
-        const list = parseObject(resp, 'verdicts')?.verdicts;
+        const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
         if (Array.isArray(list)) looks = new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.correct || '').trim().toLowerCase()]));
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
@@ -279,17 +272,12 @@ export function pageTitle(html) {
 
 /**
  * What a link preview may say before anyone pressed anything: a URL the app
- * refuses outright, or a verdict an earlier Save already paid for — and never
- * more. It opens NO page.
+ * refuses, or a verdict an earlier Save stored. It opens NO page.
  *
- * The address in a link block is written by the model, and the model has read
- * whatever the turn read: a page, a document, the library. Opening that address
- * the moment the answer is drawn would send whatever the model put into it to
- * whoever runs that host, with nobody having pressed anything; the preview is
- * drawn for every link in every answer, re-read ones included. So the page is
- * opened by Save (`checkLink`, from POST /api/assistant/links), the press that
- * shows the learner the address it goes to, and until then the preview says it
- * was not opened yet (`unopened`).
+ * The address is written by the model, which has read the turn's content;
+ * opening it on draw would send that content to the host with nobody pressing.
+ * Save opens the page (`checkLink`, from POST /api/assistant/links), and until
+ * then the preview says `unopened`.
  */
 export function peekLink(rawUrl) {
     const checked = sanitizeUrl(rawUrl);

@@ -5,7 +5,7 @@ import { startPhotos, topicPhotos } from '../topicPhotos.js';
 import { answerPhoto, drawRound, practiceState } from '../photoPractice.js';
 import { ATTEMPT_ID_ERROR, AttemptReusedError, readAttemptId } from '../mastery.js';
 import { routeTable } from './routeTable.js';
-import { apiError, errorBody, keyed } from '../clientError.js';
+import { apiError, errorBody, keyed, sendError } from '../clientError.js';
 
 const app = routeTable('photos');
 
@@ -23,8 +23,7 @@ app.get('/api/nodes/:id/photos', (req, res) => {
     res.json(topicPhotos(node.id));
 });
 
-// Only a topic that is learned by sight has examples to look for; while a
-// run goes on for the course, the topic is searched by a run right after it.
+// Only a topic learned by sight has examples to look for.
 app.post('/api/nodes/:id/photos/find', (req, res) => {
     const node = topicOf(req.params.id);
     if (!node) return res.status(404).json(keyed('Topic not found'));
@@ -43,16 +42,10 @@ const courseOf = (raw) => {
     projectStmt ??= db.prepare('SELECT id FROM live_projects projects WHERE id = ?');
     return projectStmt.get(id)?.id ?? null;
 };
-const refuse = (res, err) => {
-    const status = Number(err?.status) || 500;
-    res.status(status).json(errorBody(err, status));
-};
 
-// A course that has none (made before photos existed, or with them turned off
-// at creation): its topics learned by sight are planned and searched as at
-// creation. An ask of the learner's own, so it runs whatever that setting
-// says, as Look again does. A run already going answers `started: false` and
-// is reported as finding.
+// For a course with no photos: its topics learned by sight are planned and
+// searched as at creation. Runs whatever the AI-photo setting says, as Look
+// again does. A run already going answers `started: false`.
 app.post('/api/projects/:id/photos/find', (req, res) => {
     const id = courseOf(req.params.id);
     if (!id) return res.status(404).json(keyed('Project not found'));
@@ -75,27 +68,27 @@ app.get('/api/projects/:id/photo-practice/round', (req, res) => {
     try {
         res.json(drawRound(id, { size }));
     } catch (err) {
-        refuse(res, err);
+        sendError(res, err);
     }
 });
 
 app.post('/api/projects/:id/photo-practice/answer', (req, res) => {
     const id = courseOf(req.params.id);
     if (!id) return res.status(404).json(keyed('Project not found'));
-    // Required: the one screen that asks sends one per photo shown, and a
-    // pick sent without one would be written again on every retry.
+    // Required: a pick sent without an attemptId would be written again on
+    // every retry.
     const attemptId = readAttemptId(req.body?.attemptId);
     if (!attemptId) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
-    // The option's key, as the round sent it: the words a photo is named by
-    // (at most 300 characters, server/photoCards.js answerKey). A longer one
-    // was never offered, so it is refused, never cut into a different key.
+    // The option's key as the round sent it (at most 300 characters,
+    // server/photoCards.js answerKey). A longer one was never offered, so it is
+    // refused, not cut.
     const raw = req.body?.picked;
     const picked = typeof raw === 'string' && raw.length <= 300 ? raw : null;
     try {
-        res.json(answerPhoto(id, { photo: req.body?.photo, picked, attemptId }));
+        res.json(answerPhoto(id, { photo: req.body?.photo, picked, attemptId, timing: req.body?.timing ?? null }));
     } catch (err) {
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
-        refuse(res, err);
+        sendError(res, err);
     }
 });
 

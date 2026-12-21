@@ -1,34 +1,26 @@
-// A topic's saved lesson: the parts written for the learner, and the one
-// place they are read from.
+// A topic's saved lesson: the parts written for the learner, and the one place
+// they are read from (`savedLessonParts`).
 //
-// A lesson part is written once by the feed's writer (feedGen.js) and read by
-// the learner in the stream. It is kept after that: on a topic the learner is
-// still on ("Show parts 1–2 again"), on a finished topic opened again (Study
-// shows the same parts, read-only), for the previous-topic link, the topic's
-// Details panel, and for the writers of the next part and the next topic.
-// Every one of those reads goes through `savedLessonParts`.
+// A part is written once by the feed's writer (feedGen.js) and kept: for a
+// topic in progress, a finished topic opened again, the previous-topic link,
+// the Details panel, and the writers of the next part and topic.
 //
-// The parts live in `lessons` (database.js), the learner's record: one row per
-// part, kept in step with the stream's rows in `feed_items` by triggers, and
-// kept when the stream's row goes. The stream's row still carries what the
-// writer works from (the request for a new version, the report flag's route).
+// The parts live in `lessons` (database.js): one row per part, kept in step
+// with the stream's `feed_items` rows by triggers, and kept when the stream's
+// row goes. The stream's row still carries what the writer works from (the
+// new-version request, the report flag's route).
 //
-// Two ways a part is written again, and both keep the text on screen until the
-// new one exists: the learner reported it and asked for a new one
-// (routes/itemReports.js), or asked for a new version of a finished topic's
-// lesson (`askNewVersion`). The writer puts the new part in the old one's
-// slot in one step (`replaceLessonPart`); the old record stays as the part's
-// one earlier version, which nothing shows.
+// A part is written again when the learner reported it (routes/itemReports.js)
+// or asked for a new version (`askNewVersion`); the old text stays on screen
+// until the new one exists. The writer puts the new part in the old one's slot
+// (`replaceLessonPart`); the old record stays as the part's one earlier
+// version, which nothing shows.
 
 import db from './database.js';
 import { SOURCES_TAIL } from './citations.js';
 import { specFencesForReading } from './specFences.js';
 import { topicSourceHash } from './topicSource.js';
-
-const parse = (text) => {
-    if (!text) return null;
-    try { return JSON.parse(text); } catch { return null; }
-};
+import { parseJsonText } from './jsonRepair.js';
 
 /**
  * A stored lesson without its sources line: what a writer or a checker is
@@ -46,20 +38,17 @@ let planStmt = null;
 
 /**
  * A topic's lesson as a model reads it, part by part: the one reader behind
- * every prompt that carries a topic's lessons (promptContext.js
- * `lessonsPiece`, the mastery check's `taughtLesson`, the card writer's
- * `lessonCardSource`, the next part's writer, the course around a topic, the
- * assistant's topic page and `read_topic`). `[{ partIndex, title, text }]` in
- * reading order: a part the learner reported is left out (`savedLessonParts`),
- * so is a part with no text; each is without its sources line, built visuals
- * read `[visual]` and drills read as their pairs (specFences.js). The title is
- * the plan's, else the one the part was written under.
+ * every prompt that carries a topic's lessons. `[{ partIndex, title, text }]`
+ * in reading order. A part the learner reported or with no text is left out;
+ * each text is without its sources line, built visuals read `[visual]` and
+ * drills read as their pairs (specFences.js). The title is the plan's, else the
+ * one the part was written under.
  *
  * `read` and `before` are `savedLessonParts`'s.
  */
 export function lessonReading(nodeId, { read = false, before = Infinity } = {}) {
     planStmt ??= db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`);
-    const planned = parse(planStmt.get(nodeId)?.content)?.parts;
+    const planned = parseJsonText(planStmt.get(nodeId)?.content)?.parts;
     const titles = Array.isArray(planned) ? planned : [];
     return savedLessonParts(nodeId, { read, before })
         .map((p) => {
@@ -99,7 +88,7 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
     for (const r of partsStmt.all(nodeId)) {
         if (read && !r.read_at) continue;
         if (!(r.part_index < before)) continue;
-        const stage = parse(r.meta)?.unresolvedFault?.stage;
+        const stage = parseJsonText(r.meta)?.unresolvedFault?.stage;
         out.push({
             lessonId: r.id,
             feedItemId: r.feed_id ?? null,
@@ -107,9 +96,8 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
             partCount: r.part_count ?? null,
             partTitle: r.part_title || null,
             readAt: r.read_at || null,
-            newVersionAsked: !!parse(r.feed_meta)?.newVersionAsked,
-            // Served after every rewrite still failed a truth check (feedGen):
-            // the card says so, as it did when the part was first shown.
+            newVersionAsked: !!parseJsonText(r.feed_meta)?.newVersionAsked,
+            // Served after every rewrite still failed a truth check (feedGen).
             ...(stage === 'math' ? { checkFault: 'math' }
                 : stage === 'fact' ? { checkFault: 'fact' }
                 : stage === 'visual-dispute' ? { checkFault: 'visual' } : {}),
@@ -150,9 +138,8 @@ export const WRITTEN_FROM_OLD_TEXT = `feed_items.consumed_at IS NULL
         WHERE part.node_id = feed_items.node_id AND part.kind = 'lesson' AND part.status = 'consumed'))
     AND NOT (feed_items.kind IN ('lesson', 'plan') AND feed_items.node_id IN (SELECT id FROM live_nodes nodes WHERE status IN ('completed', 'skipped')))`;
 
-// Every lesson row of a topic, a part reported as wrong included: a new
-// version writes those again too, so a topic whose only part was reported
-// gets a lesson from the press rather than nothing.
+// Every lesson row of a topic, a reported part included: a new version writes
+// those too.
 let lessonRowsStmt = null;
 const lessonRows = (nodeId) => {
     lessonRowsStmt ??= db.prepare("SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'lesson' ORDER BY seq");
@@ -175,7 +162,7 @@ export function askNewVersion(nodeId) {
     return db.transaction(() => {
         let marked = 0;
         for (const r of lessonRows(nodeId)) {
-            const meta = parse(r.meta) || {};
+            const meta = parseJsonText(r.meta) || {};
             if (meta.newVersionAsked) continue;
             setMetaStmt.run(JSON.stringify({ ...meta, newVersionAsked: at }), r.id);
             marked++;
@@ -186,7 +173,7 @@ export function askNewVersion(nodeId) {
 
 /** Is a new version of this topic's lesson still being written? */
 export function newVersionPending(nodeId) {
-    return lessonRows(nodeId).some(r => !!parse(r.meta)?.newVersionAsked);
+    return lessonRows(nodeId).some(r => !!parseJsonText(r.meta)?.newVersionAsked);
 }
 
 /**
@@ -201,7 +188,7 @@ export function replaceLessonPart(oldId, stillWanted, insert) {
     return db.transaction(() => {
         const row = db.prepare("SELECT * FROM feed_items WHERE id = ? AND kind = 'lesson'").get(oldId);
         if (!row || !stillWanted(row)) return false;
-        const meta = parse(row.meta) || {};
+        const meta = parseJsonText(row.meta) || {};
         const replacedAt = new Date().toISOString();
         // Before the stream's row goes: a part not read yet would take its
         // record with it (the delete trigger in database.js).
@@ -213,7 +200,7 @@ export function replaceLessonPart(oldId, stillWanted, insert) {
             partTitle: meta.partTitle ?? null,
             status: row.status,
             readAt: row.status === 'consumed' ? row.consumed_at : null,
-            result: parse(row.result),
+            result: parseJsonText(row.result),
             replacedAt,
         });
         return true;

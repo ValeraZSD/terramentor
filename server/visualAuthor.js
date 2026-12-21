@@ -12,6 +12,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
+import { drawingCensus, layoutError, layoutProblems, wordingError, wordingProblems } from './svgLayout.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 import { expandDetailsTags } from '../src/utils/details.ts';
 import { expandTimelineTags } from '../src/utils/timeline.ts';
@@ -20,45 +21,30 @@ import { fixMarkdownMathTypography } from '../src/utils/mathText.ts';
 /**
  * The specialist pass, generalised from the widget compiler.
  *
- * WHAT THIS IS FOR. Of the visual kinds this app renders, two are hard in a way
- * the others are not. ```mermaid and ```vega-lite and ```plot are declarative:
- * the model names a relationship or a formula and a library draws it, so the
- * worst it can do is a spec that fails to parse — loud, catchable, repairable.
- * ```animation and ```p5 are the opposite. The model has to hold a coordinate
- * system, a clock and a rendering engine's semantics in its head WHILE it is
- * also writing a teaching reply, and when it gets one of those wrong nothing
- * throws: an `<animate attributeName="transform">` renders a perfectly still
- * scene, an undefined `class=` renders an invisible line, a vector scaled by a
- * physical magnitude flies off-canvas. Every mechanical gate and repair hint in
- * this repo about those failures is evidence of the same thing — that the two
- * jobs interfere.
+ * ```animation and ```p5 are hard for the conversational model: it must hold a
+ * coordinate system, a clock and an engine's semantics while also writing a
+ * teaching reply, and mistakes throw nothing (a still scene, an invisible line).
+ * So the model writes a short scene brief in plain words, and this pass compiles
+ * it with a system prompt carrying the full rules for that kind, paid only when a
+ * drawing is made.
  *
- * So they are split, exactly as ```widget already is: the
- * conversational model writes a short SCENE BRIEF in plain words — what is being
- * shown, what moves, what the learner should notice — and THIS pass compiles it,
- * with a system prompt carrying the full rules for that one kind. Those rules
- * are several hundred words each and could never be paid on every chat turn;
- * here they are paid once, when a drawing is actually being made.
- *
- * BACKWARDS COMPATIBLE BY CONSTRUCTION. Whether a fence holds a brief or a
- * finished spec is decided by looking at it (`isVisualBrief`), never by a flag
- * or a version, so every animation already cached in `feed_items` and every one
- * in an old chat message still renders directly and costs nothing.
+ * Whether a fence holds a brief or a finished spec is decided by looking at it
+ * (`isVisualBrief`), never by a flag or version, so already-cached specs render
+ * directly.
  */
 
-/** Cached spec for a brief, or null. Compiled once: the feed asks it about
- *  every brief of every unread lesson on each pass (feedGen.pendingVisual). */
+/**
+ * Cached spec for a brief, or null. Prepared once; the feed asks on every pass
+ * (feedGen.pendingVisual).
+ */
 let cachedVisualStmt = null;
 export function getCachedVisual(briefHash) {
     return (cachedVisualStmt ??= db.prepare('SELECT spec, kind FROM visual_builds WHERE brief_hash = ?')).get(briefHash) || null;
 }
 
 /**
- * Bump when a change to a specialist prompt should reach briefs already
- * compiled. Same reasoning as WIDGET_CONTRACT_VERSION in widgets.js: a cache
- * does not know the rules changed underneath it.
- *
- *   1 — the original contract.
+ * Bump when a prompt change should reach briefs already compiled; a cache does
+ * not know the rules changed (same as WIDGET_CONTRACT_VERSION in widgets.js).
  */
 const VISUAL_CONTRACT_VERSION = 1;
 
@@ -69,12 +55,9 @@ export function visualBriefHash(kind, brief) {
 /**
  * Does this fence hold a brief (plain words) rather than a finished spec?
  *
- * Deliberately a POSITIVE test for the finished form, not a guess about prose:
- * an `<svg` or a `function setup(` is unambiguous, and anything ambiguous is
- * treated as a brief and compiled — the failure mode of a wrong call in that
- * direction is one model call, while the other direction would send a finished
- * scene to be rewritten. Mirrored on the client (src/components/visuals/resolveBrief.ts) so
- * the renderer and the pre-generator agree about what needs building.
+ * A positive test for the finished form (`<svg`, `function setup(`). Anything ambiguous is a
+ * brief: a wrong call costs one model call, the other way would rewrite a finished scene.
+ * Mirrored on the client (src/components/visuals/resolveBrief.ts).
  */
 export function isVisualBrief(kind, code) {
     const text = String(code || '').trim();
@@ -86,11 +69,10 @@ export function isVisualBrief(kind, code) {
 }
 
 /**
- * The fence languages the page draws as an animation or a simulation, and the
- * kind each is drawn as: src/components/visuals/registry.ts ALIASES, the two
- * kinds this pass authors (tools/draw-ahead-gates.mjs holds them equal). A
- * brief the page would draw from an ```anim fence must be found ahead under
- * that name too, and hashed under the kind the page asks for.
+ * Fence languages the page draws as an animation or simulation, and their kind
+ * (mirrors src/components/visuals/registry.ts ALIASES;
+ * tools/draw-ahead-gates.mjs holds them equal). A brief must be found ahead
+ * under any of these names, and hashed under the page's kind.
  */
 const BRIEF_FENCES = new Map([
     ['animation', 'animation'], ['animate', 'animation'], ['anim', 'animation'], ['smil', 'animation'],
@@ -101,22 +83,16 @@ const BRIEF_FENCES = new Map([
 /**
  * Every scene brief in a lesson's Markdown, in reading order: `{ kind, brief }`.
  *
- * Read by the card's own Markdown parser, or the drawing is cached under a
- * hash the card never asks for, or drawn for a picture the card never shows:
- * the card's repairs first, in its order (a visual fence the model wrapped in
- * a ```text fence is unwrapped; math typography; the <timeline> and <details>
- * tags, which get blank lines around them so a fence right after a
- * <summary> is a fence), then remark-parse with the card's remark-gfm and
- * remark-math (src/components/Markdown.tsx; its remark-breaks changes only
- * line breaks in text, never a block). Every fenced code block the parse
- * finds counts, in a list item, a quote or a table cell alike; a fence inside
- * an HTML block or a math block, or set in as indented code, is no code block
- * to the card and none here. Its language is the card's: the info string's
- * first run of letters, digits, `_` and `-`, in any case (```p5.js is p5).
- * A lesson with no visual fence name in it is not parsed at all,
- * and one that has is parsed once (BRIEFS_REMEMBERED): a parse costs about
- * 7 ms for a 4,000-character lesson, and the feed asks again on every pass.
- * The answer is frozen, since it is shared.
+ * Parsed the way the card parses, or a drawing is cached under a hash the card
+ * never asks for: the card's repairs first (unwrap wrapped visual fences, math
+ * typography, <timeline> and <details> tags), then remark-parse with remark-gfm
+ * and remark-math (src/components/Markdown.tsx). Every fenced code block counts,
+ * in a list, quote or table cell; fences inside HTML or math blocks, or indented
+ * code, do not. The language is the info string's first run of letters, digits,
+ * `_` and `-`, in any case.
+ *
+ * A lesson with no visual fence name is not parsed; one that has is parsed once
+ * (BRIEFS_REMEMBERED). The answer is frozen, since it is shared.
  */
 export function briefsIn(markdown) {
     const text = unwrapWrappedVisualFences(String(markdown || ''));
@@ -146,28 +122,22 @@ const NO_BRIEFS = Object.freeze([]);
 const BRIEFS_REMEMBERED = 500;
 const briefsByText = new Map();
 
-// The parser is built once: a processor parses any number of documents.
 let markdownParser = null;
 const parseMarkdown = (text) => (markdownParser ??= unified().use(remarkParse).use(remarkGfm).use(remarkMath)).parse(text);
 
-// A fence opener naming a visual kind somewhere in the text (a quote's `>` or a
-// list marker may sit before it). Most lessons have none and skip the parse.
-// A name written with a character reference or a backslash escape (```p&#53;,
-// ```svg\-anim) is one the parser decodes, so a first word holding either is
-// parsed too, and the parsed name decides. A marker is a whole run of its
-// character, never part of one: the first word may hold tildes too, and a
-// marker free to end anywhere in a long run made the match retry every split
-// of it (seconds for a line of 2,000 tildes).
+// A fence opener naming a visual kind (a quote's `>` or a list marker may
+// precede it). Most lessons have none and skip the parse. A first word with a
+// character reference or backslash escape (```p&#53;) is one the parser decodes,
+// so it is parsed too. A marker is a whole run of its character, never part of
+// one, or the match retries every split of a long run.
 const MAY_HOLD_A_BRIEF = new RegExp(
     `(?:(?<!\`)\`{3,}(?!\`)|(?<!~)~{3,}(?!~))[ \\t]*(?:(?:${[...BRIEF_FENCES.keys()].map(name => name.replace(/[-]/g, '\\-')).join('|')})(?![\\w-])|[^\\s\`]*[&\\\\])`, 'i');
 
 /**
  * Compile a brief into a finished spec and cache it.
  *
- * `error`/`previousSpec` drive the fix pass (the client's renderer reports what
- * failed to render or, worse, what rendered wrongly). The cache is overwritten
- * on a fix, so a broken cached spec heals rather than sticking around — the same
- * contract compileWidget keeps.
+ * `error`/`previousSpec` drive the fix pass. The cache is overwritten on a fix,
+ * so a broken spec heals (as in compileWidget).
  */
 export async function authorVisual({ kind, brief, briefHash, error = '', previousSpec = '', readerNote = '', theme = '', emit = () => { }, signal }) {
     if (!VISUAL_BRIEF_KINDS.has(kind)) {
@@ -176,29 +146,74 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
     const hash = briefHash || visualBriefHash(kind, brief);
     let raw = '';
     let thinkingChars = 0;
+    // The bar counts both passes, so a layout pass never sends it backwards.
+    let drawnBefore = 0;
     const answered = {};
-    try {
-        // `readerNote` is a person's words about the previous drawing of this
-        // brief (the "Fix this" path); `error` is a renderer's. They take
-        // different prompts, and the note wins when both are present.
-        const { system, user } = visualAuthorPrompt(kind, brief, { error, previousSpec, readerNote, theme });
+    const save = (spec) => db.prepare(`
+        INSERT INTO visual_builds (brief_hash, kind, brief, spec, model)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(brief_hash) DO UPDATE SET
+            spec = excluded.spec, model = excluded.model, created_at = CURRENT_TIMESTAMP
+    `).run(hash, kind, String(brief).trim(), spec, answered.model || getAISettings().model);
+    const draw = async (prompt) => {
+        raw = '';
+        const { system, user } = visualAuthorPrompt(kind, brief, prompt);
         for await (const part of streamResponse(user, system, [], { signal, temperature: 0.3, think: true, job: 'courses', answered, callId: 'visual.author' })) {
             if (part && part.type === 'content' && part.content) {
                 raw += part.content;
-                emit({ progress: raw.length });
+                emit({ progress: drawnBefore + raw.length });
             } else if (part && part.type === 'thinking' && part.content) {
                 thinkingChars += part.content.length;
                 emit({ thinking: thinkingChars });
             }
         }
-        if (signal?.aborted) return { cancelled: true };
-        const spec = finalizeAuthoredSpec(kind, raw);
-        db.prepare(`
-            INSERT INTO visual_builds (brief_hash, kind, brief, spec, model)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(brief_hash) DO UPDATE SET
-                spec = excluded.spec, model = excluded.model, created_at = CURRENT_TIMESTAMP
-        `).run(hash, kind, String(brief).trim(), spec, answered.model || getAISettings().model);
+        return signal?.aborted ? null : finalizeAuthoredSpec(kind, raw);
+    };
+    try {
+        // `readerNote` (a person, "Fix this") and `error` (the renderer) take
+        // different prompts; the note wins when both are present.
+        let spec = await draw({ error, previousSpec, readerNote, theme });
+        if (spec === null) return { cancelled: true };
+        save(spec);
+        // Words that collide with lines render without an error, so the
+        // drawing goes back once with where they collide, the way a reader's
+        // "Fix this" note does (server/svgLayout.js). The redraw is kept only
+        // if it collides less AND keeps its words and nearly all its shapes:
+        // deleting the label that collides is not a fix. A failed or cancelled
+        // redraw keeps the first drawing, which is already saved and is what
+        // a cancelled caller finds in the cache.
+        // A drawing the check could not judge (null) is never sent back, and a
+        // redraw it could not judge is not shown to be better, so it is not kept.
+        // Words that do not teach (letter codes, notes for captions, unnamed
+        // shapes) go back in the same pass: the redraw is kept when it has
+        // fewer problems of both kinds together and no more collisions, so a
+        // redraw that clears a collision but adds a wording problem is not.
+        const problems = kind === 'animation' ? (layoutProblems(spec) ?? []) : [];
+        const wording = kind === 'animation' ? (wordingProblems(spec) ?? []) : [];
+        if (problems.length || wording.length) {
+            drawnBefore += raw.length;
+            try {
+                const note = [problems.length ? layoutError(problems) : '', wording.length ? wordingError(wording) : ''].filter(Boolean).join('\n\n');
+                const redrawn = await draw({ readerNote: note, previousSpec: spec, theme });
+                const left = redrawn === null ? null : layoutProblems(redrawn);
+                const leftWording = redrawn === null ? null : wordingProblems(redrawn);
+                const before = drawingCensus(spec);
+                const after = left === null || leftWording === null ? null : drawingCensus(redrawn);
+                // Letter codes may go ("T", "T", "T" to "triarii"), but every
+                // other word stays, and a redraw sent back for codes writes
+                // at least one new name.
+                const named = wording.some(p => p.kind === 'code') ? 1 : 0;
+                if (before && after && left.length <= problems.length
+                    && left.length + leftWording.length < problems.length + wording.length
+                    && after.words - after.codes >= before.words - before.codes + named
+                    && after.shapes >= Math.ceil((before.shapes - before.codes) * 0.8)) {
+                    save(redrawn);
+                    spec = redrawn;
+                }
+            } catch (err) {
+                if (!signal?.aborted) console.warn(`Visual author: the redraw pass failed, keeping the first drawing: ${err.message}`);
+            }
+        }
         return { spec, briefHash: hash, kind };
     } catch (err) {
         if (signal?.aborted) return { cancelled: true };

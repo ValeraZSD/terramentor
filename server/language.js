@@ -4,24 +4,15 @@ import { LANGUAGES } from './languageCatalog.js';
 /**
  * The project's declared content language.
  *
- * Without a declared language, every authoring prompt tells the model to "write
- * in the same language as the topic and its Overview". That works, but it is
- * inference — the model decides, from
- * whatever the title happened to be written in, and nothing downstream knows
- * what it decided. Every quality gate that reads text (`feedQuality.js`, the
- * vision-refusal guard in `paper.js`) was written against English and silently
- * stops working when the model picks something else.
- *
- * So the language becomes DECLARED state on the project. Two things follow:
- * the authoring prompts get an unambiguous instruction instead of a hint, and
- * the gates get something to check AGAINST. An empty/absent value keeps the old
- * inference behaviour exactly, so existing projects are unchanged.
+ * An unset language keeps inference: the authoring prompts tell the model to
+ * follow the topic's language. A declared one gives the prompts an unambiguous
+ * instruction and the text gates (`feedQuality.js`, the vision-refusal guard in
+ * `paper.js`, written against English) something to check against.
  */
 
-// Scripts whose appearance in a lesson is leakage rather than content, unless
-// the project's declared language uses them (or its own material does — see
-// `nodeScriptReference` in feedQuality.js). Greek is deliberately absent: λ, θ,
-// Δ are ordinary notation in every subject that has notation.
+// Scripts that count as leakage in a lesson unless the declared language or the
+// material uses them (`nodeScriptReference` in feedQuality.js). Greek is absent:
+// λ, θ, Δ are ordinary notation.
 export const SCRIPTS = [
     { name: 'Han', re: /[一-鿿㐀-䶿]/ },
     { name: 'Kana', re: /[぀-ヿ]/ },
@@ -34,43 +25,30 @@ export const SCRIPTS = [
 ];
 
 /**
- * Wrap alternatives in Unicode-aware word boundaries.
- *
- * `\b` is defined against `\w`, which is ASCII — so `\bви\b` matches at every
- * position inside a Cyrillic word, and `\błatwo` can never match at all. Every
- * boundary here has to be a letter-property lookaround instead.
+ * Wrap alternatives in Unicode-aware word boundaries. `\b` follows ASCII `\w`:
+ * it matches inside Cyrillic words and never before a letter like `ł`.
  */
 const w = (src, flags = 'iu') => new RegExp(`(?<!\\p{L})(?:${src})(?!\\p{L})`, flags);
 
 /**
  * A closing sentence that certifies the learner instead of teaching them.
  *
- * `closer` is anchored at the start of the final paragraph; `learnerRef`
- * requires that paragraph to actually be ABOUT the learner, which is what keeps
- * a legitimate final paragraph that merely opens with the same words. Both must
- * hit before anything is deleted — see `stripSelfCertifyingCloser`.
+ * `closer` is anchored at the start of the final paragraph; `learnerRef` requires
+ * that paragraph to be ABOUT the learner. Both must hit before anything is
+ * deleted (`stripSelfCertifyingCloser`).
  *
- * `learnerRef` cannot be a pronoun list alone. Spanish, Italian, Portuguese,
- * Polish and Romanian are pro-drop: "Ahora puedes calcular…" is second person
- * with no pronoun anywhere in the sentence, so a pronoun-only test silently
- * never fires and the closer gate is dead for those languages. The verb forms
- * carry the person and have to be listed too.
+ * `learnerRef` cannot be a pronoun list alone: Spanish, Italian, Portuguese,
+ * Polish and Romanian are pro-drop ("Ahora puedes calcular…" has no pronoun), so
+ * the verb forms are listed too.
  *
- * A language with no patterns here is not a bug and must not be treated as one:
- * the gate declines to strip rather than guessing, because deleting real
- * teaching to enforce a style rule is far worse than leaving one closer
- * standing. Adding a language to this table is a pure improvement, never a
- * prerequisite for using it.
+ * A language with no patterns is not a bug: the gate declines to strip rather
+ * than guess, because deleting real teaching is worse than leaving a closer.
  *
- * `certify` (optional) is the SAME defect written as a subordinate clause, which
- * the anchored `closer` cannot see: "Mastering this visual scan ensures you can
- * bridge a diagram to a numerical answer" is rule-5 self-certification that
- * simply does not begin with "You can". It is tested UNANCHORED, so it is
- * narrowed hard to compensate — `stripSelfCertifyingCloser` only consults it for
- * a final paragraph of at most CERTIFY_MAX_SENTENCES sentences, on the reasoning
- * that a genuine closing argument that runs three sentences is teaching, while a
- * certification is always a flourish. Absent = that language keeps the anchored
- * check alone, which is the pre-existing behaviour.
+ * `certify` (optional) is the same defect as a subordinate clause ("Mastering
+ * this ensures you can…"), which the anchored `closer` cannot see. It is tested
+ * unanchored, so `stripSelfCertifyingCloser` consults it only for a final
+ * paragraph of at most CERTIFY_MAX_SENTENCES sentences. Absent = anchored check
+ * only.
  */
 const CLOSERS = {
     en: {
@@ -137,13 +115,11 @@ export function getLanguage(code) {
 }
 
 /**
- * Resolved language for a project, or null when it is unset ("follow the
- * material", the pre-existing behaviour).
+ * Resolved language for a project, or null when unset ("follow the material").
  *
  * Cached because it is read on every lesson, question and gate call. The cache
- * is cleared explicitly when a project is updated — unlike the script-reference
- * cache next door, this value is user-editable at any moment and a stale one
- * would keep authoring in the old language for the rest of the process's life.
+ * is cleared when a project is updated: the value is user-editable and a stale
+ * one would keep authoring in the old language.
  */
 const CACHE = new Map();
 
@@ -163,12 +139,10 @@ export function getProjectLanguage(projectId) {
 
 /**
  * The course language, carrying the language the course TEACHES as `learning`
- * (`projects.learning_language`, derived at creation, never a field the
- * learner fills — server/learningLanguage.js). Every prompt and gate already
- * receives the course language, so this is the one place the second language
- * has to reach. A copy: the catalog entries are shared. Learning the language
- * the course is written in is no learning at all, and an unset course language
- * stays unset ("follow the material" carries both languages by itself).
+ * (`projects.learning_language`, derived at creation, never filled by the
+ * learner: server/learningLanguage.js). A copy: catalog entries are shared. An
+ * unset course language stays unset, and learning the course's own language is
+ * no learning.
  */
 export function withLearning(lang, learning) {
     if (!lang || !learning || learning.code === lang.code) return lang;
@@ -176,13 +150,8 @@ export function withLearning(lang, learning) {
 }
 
 /**
- * The language the learner reads the INTERFACE in (`ui_language` setting).
- *
- * Deliberately separate from a project's `content_language`: someone can study
- * a physics course in one language while reading the app in another, and conflating the
- * two would either translate their material or leave the chrome in a language
- * they do not read. Empty/unset means English, which is what the untranslated
- * strings already are, so an install that never touches this is unaffected.
+ * The language the learner reads the INTERFACE in (`ui_language` setting). Separate from
+ * a project's `content_language`. Unset means English.
  */
 export function getUiLanguage() {
     try {
@@ -208,11 +177,8 @@ export function getNodeLanguage(nodeId) {
 }
 
 /**
- * The instruction handed to an authoring prompt.
- *
- * When the project declares a language this is an order; when it does not, it
- * is the original "follow the material" hint, kept word-for-word so unset
- * projects generate exactly what they generated before.
+ * The instruction handed to an authoring prompt: an order when the project
+ * declares a language, else the "follow the material" hint.
  */
 export function languageDirective(lang) {
     if (!lang) {
@@ -237,9 +203,8 @@ function scriptClause(l) {
 }
 
 /**
- * For the prompts that write TITLES and descriptions (the course tree, a
- * lesson plan): what the learned language does in a heading. '' for a course
- * that teaches no language, so those prompts are byte-identical to before.
+ * For the prompts that write TITLES and descriptions: what the learned language
+ * does in a heading. '' for a course that teaches no language.
  */
 export function learnedWordsRule(lang) {
     const l = lang?.learning;
@@ -263,18 +228,13 @@ export function closerPatterns(lang) {
 }
 
 /**
- * High-frequency English function words used to detect a lesson that drifted
- * back into English.
+ * High-frequency English function words that detect a lesson that drifted back
+ * into English. No other gate sees it: the text is in the SAME script, so the
+ * script check passes it.
  *
- * This is the failure mode that no other gate can see: a model asked for Polish
- * reverting to its dominant training language mid-lesson produces text in the
- * SAME script, so the script check passes it untouched, and seven of the ten
- * most-spoken European languages are Latin-script.
- *
- * Every word here was checked for collisions against the other catalog
- * languages and the colliding ones are deliberately absent: "of"/"was" (Dutch),
- * "are" (Romanian: has), "but" (French: goal), "will"/"was" (German), "is"
- * (Dutch/German), "in"/"to"/"no" (shared by most).
+ * Words that collide with other catalog languages are absent: "of"/"was"
+ * (Dutch), "are" (Romanian), "but" (French), "will" (German), "is"
+ * (Dutch/German), "in"/"to"/"no".
  */
 const ENGLISH_MARKERS = new Set([
     'the', 'and', 'that', 'with', 'this', 'which', 'from', 'when', 'for', 'you',
@@ -288,9 +248,8 @@ const MIN_DRIFT_WORDS = 60;
 const DRIFT_RATIO = 0.08;
 
 /**
- * Strip everything that is legitimately English inside a non-English lesson —
- * code, identifiers, formulas, visual specs — so only prose is measured. A
- * lesson about `useState` in Dutch is not drifting.
+ * Strip what is legitimately English in a non-English lesson (code,
+ * identifiers, formulas, visual specs) so only prose is measured.
  */
 function proseOnly(text) {
     return String(text || '')
@@ -302,9 +261,8 @@ function proseOnly(text) {
 }
 
 /**
- * Fraction of prose word tokens that are English function words. Returns 0 for
- * a sample too short to judge — a 30-word segment can be dominated by a quoted
- * English term by accident.
+ * Fraction of prose word tokens that are English function words; 0 for a sample
+ * too short to judge.
  */
 export function englishDriftRatio(text) {
     const words = proseOnly(text).toLowerCase().match(/\p{L}+/gu) || [];

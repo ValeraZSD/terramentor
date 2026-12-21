@@ -116,8 +116,8 @@ mkdirSync(cacheDir, { recursive: true });
 const bundled = join(cacheDir, 'cardmedia.mjs');
 await esbuild.build({
     entryPoints: [join(repoRoot, 'src/components/CardMedia.tsx')],
-    bundle: true, format: 'esm', platform: 'node', outfile: bundled, logLevel: 'silent',
-    external: ['react', 'react/*', 'lucide-react', 'react-i18next'],
+    bundle: true, format: 'esm', platform: 'node', outfile: bundled, logLevel: 'silent', loader: { '.css': 'empty' },
+    external: ['react', 'react/*', 'react-dom', 'react-dom/*', 'lucide-react', 'react-i18next'],
 });
 const { parseMediaList, parseCardMedia } = await import(pathToFileURL(bundled).href);
 

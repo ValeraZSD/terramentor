@@ -2,27 +2,19 @@
  * Cards written from a topic's own lesson: the words a language lesson glossed,
  * the terms and facts any other lesson taught.
  *
- * The card writer used to see only the outline (`buildNodeContext`), so a
- * lesson could teach twenty new words and its cards be about none of them.
- * Here is what it now reads instead, what counts as "already a card" across
- * the course, and when a topic's lesson cards are due. The writing itself is
+ * Covers what the card writer reads, what counts as "already a card" across the
+ * course, and when a topic's lesson cards are due. The writing is
  * `generateMaterial` (server/studyMaterial.js); the timing is feedGen's.
  */
-import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { lessonReading } from './savedLessons.js';
 import { lessonText } from './promptContext.js';
-
-const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+import { statementCache } from './statements.js';
+import { parseJsonOrNull } from './jsonRepair.js';
 
 // Statements prepared on first use and kept: `lessonPartsWritten` runs for
 // every candidate topic of every burst.
-const prepared = new Map();
-const stmt = (sql) => {
-    let s = prepared.get(sql);
-    if (!s) prepared.set(sql, s = db.prepare(sql));
-    return s;
-};
+const stmt = statementCache();
 
 /** Written ahead by the feed, at most this many cards come from one topic's lesson, however many words it glossed. */
 export const LESSON_CARDS_MAX = 12;
@@ -34,13 +26,12 @@ export const LESSON_CARD_SOURCE_TOKENS = 4000;
 const KNOWN_TERMS_MAX = 150;
 /** A listed card that names no term is shown by its question, cut to this length. */
 const KNOWN_FRONT_CHARS = 120;
-/** After this many failed writes in a row (the waits between them add up to about a day and a half) a topic's lesson cards stop being asked for. */
+/** After this many failed writes in a row a topic's lesson cards stop being asked for. */
 export const LESSON_CARD_TRIES = 8;
 /**
  * A topic finished, or given cards, this many days ago or less is RECENT: its
- * unseen cards may start on Today though the topic left the focus window.
- * Older ones stay where they are, so a course finished last year does not
- * start feeding its old cards in on the day this arrives.
+ * unseen cards may start on Today though the topic left the focus window. Older
+ * ones stay where they are.
  */
 export const RECENTLY_FINISHED_DAYS = 30;
 const RETRY_FIRST_MS = 15 * 60 * 1000;
@@ -60,7 +51,7 @@ export function lessonCardSource(nodeId) {
 
 /** Is every part the plan names written? A card set is made from the whole lesson, never half of it. */
 export function lessonPartsWritten(nodeId, planContent) {
-    const parts = safeParse(planContent)?.parts;
+    const parts = parseJsonOrNull(planContent)?.parts;
     if (!Array.isArray(parts) || !parts.length) return false;
     const have = new Set(stmt(`SELECT seq FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).all(nodeId).map(r => r.seq));
     return parts.every((_, i) => have.has(i * 2 + 1));
@@ -171,7 +162,6 @@ export function withdrawUnseenLessonCards(nodeId) {
     return ids.length;
 }
 
-/** The cards a topic's lesson made, as its end lists them. */
 export function lessonCardsOf(nodeId) {
     return stmt(`
         SELECT id, term, front, back FROM live_flashcards flashcards
@@ -179,15 +169,11 @@ export function lessonCardsOf(nodeId) {
     `).all(nodeId);
 }
 
-// ---------------------------------------------------------------------------
 // The plan's record (`meta.lessonCards`): `{ done: true, made, at }` once
-// written; `{ tries, retryAt }` after a failure. One failure is never a skip:
-// the writer is asked again after a wait that doubles from 15 minutes to a
-// day. A lesson it fails on LESSON_CARD_TRIES times running (a model that
-// cannot read it, a check that disputes every card) is recorded done with
-// `gaveUp`, so it is not asked about every day for ever; the topic's card
-// panel and the bulk dialog still write its cards on request.
-// ---------------------------------------------------------------------------
+// written; `{ tries, retryAt }` after a failure. A failure is never a skip: the
+// wait doubles up to a cap. After LESSON_CARD_TRIES failures in a row the
+// record is done with `gaveUp`; the topic's card panel and the bulk dialog
+// still write its cards on request.
 
 /** Are this topic's lesson cards still to be written, now? */
 export function lessonCardsDue(meta, now = Date.now()) {
@@ -203,11 +189,9 @@ export function lessonCardsWritten(meta, made, now = Date.now()) {
 }
 
 /**
- * The model could not be reached (busy, timed out, down): that says nothing
- * about the lesson, so it uses none of its tries, but the cards wait the
- * first wait before they are asked again. Without it the feed would ask on
- * every pass, and the topic's check, which comes after its cards, would wait
- * behind them for as long as the model stays unreachable.
+ * The model could not be reached: that says nothing about the lesson, so no try
+ * is used, but the cards wait the first wait. Otherwise the feed asks every
+ * pass and the topic's check, which comes after its cards, waits behind them.
  */
 export function lessonCardsWait(meta, now = Date.now()) {
     const tries = Number(meta?.lessonCards?.tries) || 0;

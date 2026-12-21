@@ -9,8 +9,6 @@ import { errorBody, k, keyed } from '../clientError.js';
 
 const app = routeTable('atlas');
 
-// ATLAS — the library as one space (server/atlas.js)
-
 // Never 500s on a missing topic space: an unmapped library is a legitimate
 // state (no embedding model), and the client renders `available:false` with
 // `reason` as an explanation rather than an error.
@@ -41,16 +39,9 @@ app.get('/api/atlas/naming', (req, res) => {
     }
 });
 
-// Name a region by hand.
-//
-// The map names regions after their most central topic, and a model rewrites
-// that where it can — but both are guesses about someone else's library, and
-// the learner is the one person who knows what a place on it is called. One
-// edit settles what no amount of prompt tuning can, so it exists.
-//
-// Addressed by SIGNATURE, not by index: a region has no id of its own (it is
-// derived, and renumbered on every rebuild), while its member set is exactly
-// what identifies it across builds — the same key the name cache uses.
+// Name a region by hand. Addressed by SIGNATURE, not index: a region has no id
+// of its own and is renumbered on every rebuild, while its member set
+// identifies it across builds (the name cache's key).
 app.put('/api/atlas/regions/:signature/name', (req, res) => {
     try {
         const signature = String(req.params.signature || '');
@@ -62,9 +53,8 @@ app.put('/api/atlas/regions/:signature/name', (req, res) => {
                     : k('A region name is plain text.')));
         }
         setRegionName(signature, verdict.label, Number(req.body?.size) || null);
-        // The atlas cache key reads what topics and courses draw, which a
-        // rename does not touch — without this the learner's own name would not appear until
-        // something else forced a rebuild.
+        // The atlas cache key ignores names, so invalidate or the rename does not show until
+        // a rebuild.
         invalidateAtlas();
         res.json({ label: verdict.label, labelSource: 'user' });
     } catch (err) {
@@ -106,10 +96,8 @@ app.get('/api/nodes/:id/similar', async (req, res) => {
     }
 });
 
-// Has this topic already been proven elsewhere? Returns the stored head start
-// when the sweep has already found one, and otherwise computes it live — the
-// detail panel is opened on one node at a time, so a single KNN (and, for a
-// node that isn't mapped yet, a single embedding call) is the right cost.
+// Has this topic already been proven elsewhere? Returns the stored head start,
+// else computes it live: one node at a time, so a single KNN is the right cost.
 app.get('/api/nodes/:id/transfer', async (req, res) => {
     try {
         const nodeId = Number(req.params.id);

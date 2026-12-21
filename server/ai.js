@@ -4,7 +4,7 @@ import { Ollama } from './ollamaClient.js';
 import { ollamaContextFor } from './ollamaContext.js';
 import db from './database.js';
 import { safeFetch, localEndpointFetch } from './netSafety.js';
-import { readCappedJson, readCappedText, withoutSecret } from './httpBody.js';
+import { readCappedJson, readCappedText, withoutKeyLinks, withoutSecret } from './httpBody.js';
 import { textTag } from './logText.js';
 // The keyed hosted engines. searchBackends takes nothing from here — its
 // parsers are pure and the merge below does the URL vetting — so this is a
@@ -202,6 +202,16 @@ export function servingEndpointRows(raw) {
         seen.quantization = quants.size ? [...quants].join(', ') : null;
     }
     return [...bySlug.values()];
+}
+
+/** True when AI is on and a model is chosen; false when the settings cannot be read. */
+export function aiConfigured() {
+    try {
+        const s = getAISettings();
+        return !!(s.enabled && s.model);
+    } catch {
+        return false;
+    }
 }
 
 export function getAISettings() {
@@ -516,7 +526,25 @@ export function normalizeOpenAIBaseUrl(raw) {
 /** A provider may echo the key it refused. What it said is shown to the learner
  *  and kept on the failed task, so the key is cut out where the body is read. */
 export function withoutKey(text, settings) {
-    return withoutSecret(text, settings?.apiKey);
+    return withoutKeyLinks(withoutSecret(text, settings?.apiKey));
+}
+
+/* ── an account that can afford a smaller answer ──────────────────────────
+ *
+ * A request that names no `max_tokens` is reserved credit for the model's
+ * whole output limit, and OpenRouter refuses it (402) when the key's limit or
+ * balance is below that: "You requested up to 131072 tokens, but can only
+ * afford 78309." A lesson needs a few thousand. So that refusal is asked once
+ * more with `max_tokens` just under what it can afford; below AFFORD_FLOOR the
+ * answer would be cut short, and the 402 stands. A refusal that names no
+ * number, or a request that already named a cap, is not asked again. */
+const AFFORD_FLOOR = 4096;
+export function affordableMaxTokens(status, body) {
+    if (status !== 402) return null;
+    const n = Number(/can only afford (\d+)/i.exec(String(body || ''))?.[1]);
+    if (!Number.isFinite(n)) return null;
+    const cap = Math.floor(n * 0.9);
+    return cap >= AFFORD_FLOOR ? cap : null;
 }
 
 function openAIHeaders(settings) {
@@ -791,18 +819,25 @@ function emptyReplyError(settings, shape, extra = {}) {
     );
 }
 
-async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage } = {}) {
+async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens } = {}) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     await routingReady(settings);
+    // Only when set: `undefined` would outrank a deployment's own (openAIBody).
+    const cap = maxTokens ? { max_tokens: maxTokens } : {};
     const res = await aiFetchWithRetry(`${base}/chat/completions`, {
         method: 'POST',
         headers: openAIHeaders(settings),
-        body: openAIBody({ model: settings.model, messages, stream: false, temperature, top_p }, aiRouting(settings, { operation })),
+        body: openAIBody({ model: settings.model, messages, stream: false, temperature, top_p, ...cap }, aiRouting(settings, { operation })),
         signal,
     }, { signal, label: `chat ${settings.model}`, fetchImpl: wireFetch(settings) });
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
+        const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
+        if (affordable) {
+            console.log(`[AI] chat ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
+            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens: affordable });
+        }
         throw tagAIError(
             new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
@@ -852,7 +887,7 @@ export const USAGE_WAIT = { ms: 1000 };
  *  loopback wire; nothing else writes it. */
 export const USAGE_AFTER_FINISH = new Set(['openrouter']);
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false, usageRefused = false } = {}, priorAttempts = 0) {
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false, usageRefused = false, maxTokens } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
@@ -867,6 +902,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // (AI_EXTRA_BODY): `undefined` outranks it in openAIBody and is dropped
     // from the JSON.
     if (countsTokens && usageRefused) toolFields.stream_options = undefined;
+    if (maxTokens) toolFields.max_tokens = maxTokens;
     // Retried only up to here: once the first token has been yielded it is on
     // the learner's screen and in the caller's accumulated response, so a second
     // attempt would splice two different answers together.
@@ -884,7 +920,13 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // call: asked once more without it, still reading on after the
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
+            return;
+        }
+        const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
+        if (affordable) {
+            console.log(`[AI] chat stream ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens: affordable }, attempts);
             return;
         }
         throw tagAIError(
@@ -2868,7 +2910,7 @@ You can embed live visuals with fenced code blocks — the app renders them inli
 - \`\`\`vega-lite — data charts (bar/line/scatter/area) as a Vega-Lite JSON spec.
 - \`\`\`plot — graphs of math functions: one expression per line (e.g. sin(x)), or JSON {"data":[{"fn":"x^2"}],"xAxis":{"domain":[-5,5]}}. It draws NO legend, so ONE curve per graph is the default; with two, the prose must say which is which (curves are coloured in the order you list them — blue, then orange). Three or more series that need naming belong in \`\`\`vega-lite, which draws a real legend.
 - \`\`\`smiles — chemical structures, one SMILES string per line.
-- \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself.
+- \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself. Use the lesson's own names and symbols in the brief, and let the prose around it mention only what the drawing shows. The drawer sees only the brief, so its Draw line names every part with the name your prose gives it (the left atrium and the mitral valve; the hastati, principes and triarii), never "a chamber", "three rows of blocks" or a letter code: a name the brief leaves out cannot appear on the picture. To show a threshold or a before and after, have ONE thing move through the states and name in the Moves line where it holds (the angle rises from 30° to 60°, holding at 30°, at the critical angle and at 60°), rather than drawing the cases side by side.
 - \`\`\`p5 — a live SIMULATION, RESERVED for genuinely stochastic or emergent behaviour (diffusing particles, random walks, flocking, cellular automata) — many agents following one simple rule, with the pattern emerging. Anything deterministic that merely moves (a wave, a pendulum, an orbit) is an \`\`\`animation instead. Again you write ONLY a short SCENE BRIEF in plain words; a specialist pass writes the sketch. Never write JavaScript yourself.
 - \`\`\`widget — an INTERACTIVE widget (sliders/buttons driving a live simulation or calculator). You write ONLY a short functional SPEC in plain text; a builder turns it into a running app after your reply finishes. Reserve it for concepts where the learner CHANGING a parameter and watching the outcome genuinely deepens understanding; at most ONE per reply.
 - \`\`\`drill — a PRACTICE MINI-GAME the learner plays: you supply ONLY a JSON item bank of SHORT prompt→answer pairs (a term, symbol, name, date — never a sentence-long question or a paragraph answer) and the app runs a scored, timed recognition/recall game over it. Reserve it for skills built by REPETITION — recognising symbols/characters/signs, recalling vocabulary/terms/facts/dates, matching names to things — where DOING reps beats reading about them; a conceptual how/why question belongs in prose or a quiz, not a drill. It is data, not code, so it is reliable on any model and cheap (no build step): use it freely whenever a topic is fundamentally a set of items to commit to memory. At most ONE per reply.
@@ -2887,7 +2929,7 @@ STRICT RULES (a block that breaks these renders as an error, not a visual):
 - Expression syntax (inside "calculate"/"fn" strings): sin cos tan sqrt abs exp log pow(x,2) PI — no "Math." prefix, no "**". Degrees to radians: x*PI/180.
 - vega-lite and JSON plots must be STRICT JSON: double-quote EVERY key and string, no trailing commas, no // comments, no bare arithmetic as JSON values (formulas go inside a quoted "calculate"/"fn" string).
 - Keep specs small and self-contained. Do not set "width"/"height" (the app sizes them). Prefer a single-view chart over layered specs.
-- NARROW SCREENS: most reading happens on a phone, where your visual is scaled down to roughly 320px wide. Keep every in-picture label to a word or two, and give each one room INSIDE the viewBox — a legend entry or annotation whose text runs past its own background box (or past the canvas edge) is unreadable or clipped once scaled. Long explanation belongs in the prose around the block, never as a paragraph drawn inside the picture.
+- NARROW SCREENS: most reading happens on a phone, where your visual is scaled down to roughly 320px wide. Keep every in-picture label short (the part's name in full words, never a letter code), and give each one room INSIDE the viewBox — a legend entry or annotation whose text runs past its own background box (or past the canvas edge) is unreadable or clipped once scaled. Long explanation belongs in the prose around the block, never as a paragraph drawn inside the picture.
 - vega-lite structure: use ONLY these top-level keys — "mark", "data", "transform", "encoding", "title". Put colour/scale/axis/sort INSIDE an encoding channel (e.g. "encoding":{"color":{...},"y":{"scale":{...}}}), NEVER at the top level. Each "transform" array entry has exactly ONE operation. EVERY encoding channel must carry a "field" or a constant "value" — a "y" with only "scale"/"axis" draws nothing, so a number a "calculate" produced must be placed on an axis via its "field" ("y":{"field":"abs_uncertainty","type":"quantitative"}), not merely referenced in a colour "test". Every "field" you name MUST actually exist in the data — it is either a key of your "values" objects, the sequence "as" name, or a "calculate" transform's "as" output; a "field" the data never produces makes every row empty and the chart renders blank. So NEVER build a chart around a value you have not defined: if you cannot compute a number to put on the axis from the data or a formula, the concept has no quantity to plot — use a mermaid diagram or plain prose instead of forcing an empty chart. A conditional colour's default is the key "value", not "other" ("color":{"condition":{"test":"…","value":"#ef4444"},"value":"#3b82f6"}). Write every title/axis label in PLAIN text — Vega has no math rendering, so "$x$" shows as literal dollar signs; spell it out.
 - IF THE SEGMENT TEACHES HOW TO READ SOMETHING, SHOW THE THING TO READ. When the skill being taught is recognising or interpreting a representation — a graph, a diagram, a structure, a notation, a score, a map, a table, a piece of code — the visual must BE one of those, presented for the learner to read, with the feature you are teaching them to spot actually visible in it. A flowchart of the PROCEDURE for reading it is not a substitute: "look at the boundaries → count the loops → loops equal n" teaches nothing to someone who has never seen the loops. Draw the diagram and point at it in the prose ("the pattern below crosses the axis twice, so…"). The same trap in general form: never draw a picture ABOUT the thing when the lesson needs a picture OF the thing.
 - mermaid has NO geometry — it draws boxes, arrows and hierarchies, nothing else. It cannot show a shape, a direction, a spatial arrangement or a motion, so NEVER use a mindmap/flowchart as a PICTURE of a thing (how something is laid out, how its parts move, how two directions relate): you get a box captioned "Particle motion" instead of a picture of particle motion, a box captioned "Sonata form" instead of the form. Concepts and how they relate → mermaid. A thing that has a shape or moves → \`\`\`animation.
@@ -3369,6 +3411,7 @@ HARD CONSTRAINTS (a build that breaks any of these is rejected):
 - Controls: implement EXACTLY the Inputs from the spec — each <input type="range"> has a <label> and a visible live value that updates as it moves; each <button> gets addEventListener. Initial values come from the spec's Data line. No placeholder or dead controls — everything works.
 - SLIDERS LOOK ALIKE AND LINE UP. Every range input is the browser's own slider coloured with accent-color: var(--w-accent); never restyle one (appearance: none, a custom track or thumb) and leave another native. Put all slider rows in ONE grid with three columns, label | slider | value (grid-template-columns: max-content 1fr max-content), so every track starts and ends at the same x whatever its label says; each value starts right after its track (left-aligned, never pushed to the far edge) with font-variant-numeric: tabular-nums so the track does not move as the number changes. Where 360px is too narrow for that, the label goes on its own line above its slider, never a different track width per row.
 - PHONES. Most learners use this on a phone about 360px wide, with a finger and no mouse. Handle every drag with Pointer Events (pointerdown, pointermove, pointerup, and setPointerCapture on pointerdown), never mousedown/mousemove alone: a finger sends no mouse events while it moves. Put touch-action: none on the ONE element being dragged (the canvas or the handle) and on nothing else, so a thumb anywhere else still scrolls the page. Under @media (pointer: coarse) every button, select and range input is at least 44px tall to the finger; a slider gets that height from padding or min-height, never a taller track. Everything fits 360px wide with no horizontal scroll: a row of controls wraps (flex-wrap). Nothing works on hover alone: whatever a hover reveals, a tap reveals too.
+- ANSWERS. Where the learner commits an answer inside the widget (a prediction made before running it, a value they set and then check, a step they choose), report it once per committed answer, never on every slider move: if (window.reportAttempt) window.reportAttempt({ response: <what they answered, plain JSON>, measures: { <plain numbers, e.g. error: predicted - actual> } }). A widget with nothing to answer never calls it.
 - Correct, boring JavaScript: declare every variable with const/let, no TypeScript syntax, guard divisions by zero, only touch elements that exist. The <script> sits at the end of <body>, so the DOM is already parsed — no DOMContentLoaded wrapper needed.
 - Keep it compact: aim for under 250 lines total.`;
 
@@ -3477,6 +3520,7 @@ HARD RULES (each of these is a failure that renders WITHOUT an error, which is w
 
 MOTION RULES (every one of these was learned from a drawing a reader sent back):
 - SOMETHING MUST MOVE. A scene whose only change is an opacity or colour pulse is a still picture with a blink. At least one element changes POSITION, ANGLE or SIZE — the thing the brief says moves.
+- BUILD IT UP. When the subject is a structure that does not move by itself (a building plan, the parts of a cell, a battle formation, a molecule, a sentence), the motion IS the explanation: the parts arrive one at a time in the order the brief gives, each sliding or growing into place WITH ITS NAME appearing beside it, and each holds long enough to read before the next arrives. A dot or a highlight wandering over finished, unnamed shapes teaches nothing.
 - ONE CLOCK. Every animation in the scene has the SAME dur (the length of the whole scene) and repeatCount="indefinite". Express stages with keyTimes on that one clock and hold a value by repeating it (values="0;0;200;200" keyTimes="0;0.3;0.7;1"). Animations with different durs drift apart on the second loop, and two things that must agree — a source and what it emits, a hand and what it throws, an inset graph and the object it describes — stop agreeing.
 - EMISSION. Something emitted by a MOVING source (a wave crest, a ripple, a photon, a footprint) is centred on the source's position AT THE MOMENT OF EMISSION and stays there while it grows and fades. If the source moves x = x0 + v·t, the crest emitted at t_k is centred at x0 + v·t_k and starts growing at t_k — work those numbers out before writing them. Crests drawn around the source's CURRENT position show no Doppler effect at all.
 - A STEADY PROCESS NEVER STOPS. A travelling wave, an orbit, a rotation, a flow or an oscillation runs at its own rate for the whole clock: equally spaced keyTimes, no repeated value, and the cycle's last value continues into its first so the loop has no seam. When the brief asks to "pause" on or "notice" a moment of such a process, SLOW it there (calcMode="spline" easing into and out of that moment), never hold a value: a hold reads as the animation stuttering, and for a wave as the wave stopping. Holding a value is for a thing that genuinely stops: a landing, the end of a stage.
@@ -3495,19 +3539,33 @@ MOTION RULES (every one of these was learned from a drawing a reader sent back):
 - ANIMATEMOTION ORIGIN. An object moved by <animateMotion> is drawn at (0,0) — the path supplies its position, and a shape drawn at (160,72) with a path starting at (160,72) appears at (320,144). Never combine animateMotion with a transform="translate(…)" on the same element.
 
 DESIGN RULES (what separates a drawing that teaches from one that merely renders):
-- Lay the scene out like a slide: a short TITLE (one line, at most 4 words, bold, top-left, font-size 18–20) naming what is shown; the drawing in the middle with at least 12 units of margin on every side; an optional one-line caption along the bottom.
-- TYPE SIZE IS A FRACTION OF THE FRAME, and this is the rule most scenes get wrong. The scene is mostly read on a phone, where the card is drawn about 280px wide on the narrowest phone (about 560px on a desktop), so there each of your 360 units is about three quarters of a pixel. 16 units is then 12px of real type, the smallest text the app shows anywhere. A label any smaller cannot be read there, and the app keeps it readable by making the picture wider than the screen, so the learner has to swipe sideways inside a moving scene to see the rest of it. Measured on 40 scenes drawn on the old 600-unit frame with 16-unit labels: 39 ran past the edge of a 390px phone. So: no text below 16 units, ordinary labels 16–18, the title 18–20. If that makes the scene look crowded, the answer is FEWER labels and a simpler drawing, never smaller type and never a wider frame.
-- LABELS: a word or two each, at most about six in the scene, font-size 16 or more, font-family sans-serif, text-anchor chosen so the label sits BESIDE what it names and never across a moving path. A label for a moving thing rides inside its <g> or lives in the legend. A label must fit: its x plus roughly 9 units per character at size 16 stays inside the viewBox width (360 units hold about 36 characters edge to edge, so a longer label is cut to fewer words), and a legend box is sized to its text — about 9 units per character wide and 24 per row — never a rect the words run out of.
+- Lay the scene out like a slide: a short TITLE (one line, at most 4 words, bold, top-left, font-size 18–20) naming what is shown; the drawing in the middle with at least 12 units of margin on every side; an optional caption along the bottom.
+- TYPE SIZE IS A FRACTION OF THE FRAME, and this is the rule most scenes get wrong. The scene is mostly read on a phone, where the card is drawn about 280px wide on the narrowest phone (about 560px on a desktop), so there each of your 360 units is about three quarters of a pixel. 16 units is then 12px of real type, the smallest text the app shows anywhere. A label any smaller cannot be read there, and the app keeps it readable by making the picture wider than the screen, so the learner has to swipe sideways inside a moving scene to see the rest of it. Measured on 40 scenes drawn on the old 600-unit frame with 16-unit labels: 39 ran past the edge of a 390px phone. So: no text below 16 units, ordinary labels 16–18, the title 18–20. If that makes the scene look crowded, the answer is FEWER parts and a simpler drawing (and a TALLER frame), never smaller type, never a wider frame and never names cut to codes.
+- NAME EVERY PART. Each thing the learner has to tell apart is named on the picture with the lesson's own word for it, the name the brief gives (the mitral valve, hastati, the nuclear envelope), in full words: never a letter code or abbreviation the learner has to decode ("H" for hastati, "VP" for vanishing point, "K1"), never a part left as a coloured box. A row of identical things is named once; a symbol that IS the subject's notation (θ, v, P for a point, Br, O₂) stays a symbol. A name may take two or three words; when names crowd, drop decoration, never names.
+- LABELS: font-size 16 or more, font-family sans-serif, text-anchor chosen so the label sits BESIDE what it names and never across a moving path. A label for a moving thing rides inside its <g> or lives in the legend. A label must fit: its x plus roughly 9 units per character at size 16 stays inside the viewBox width (360 units hold about 36 characters edge to edge, so a longer label is cut to fewer words), and a legend box is sized to its text — about 9 units per character wide and 24 per row — never a rect the words run out of.
+- CAPTIONS ARE PLAIN SENTENCES a learner could read aloud: "The threads coil into chromosomes and the envelope breaks apart", not "coiling; envelope breaks"; "The horizon sits at the viewer's eye level", not "horizon = eye level". So no semicolons, no "=", "→", "&" or "w/" between words, no clipped notes. A caption may take two lines (one <text> with two <tspan x="…" dy="1.2em"> lines, each within 36 characters); the frame grows taller for it, never wider.
 - A legend only when three or more hues need naming; otherwise label in place.
 - COLOUR carries meaning: at most four hues in a scene, ONE meaning each (velocity blue, force red, displacement green …), and the SAME hue for the same quantity on the arrow, in the legend and in any inset graph. Everything structural — ground, axes, outlines, guides, rest positions — is grey ink.
 - INK ON PAPER. The canvas is white paper unless you paint a full-frame backdrop <rect>. #111111 is the strongest ink, greys are weaker ink, and WHITE IS THE PAGE: a white fill vanishes wherever nothing is behind it, and on the learner's dark theme it is remapped to the page colour. To make a small thing stand out anywhere — a marker, a particle, the current point — use the strongest ink or a saturated hue, never white and never light grey. The app re-maps your colours to the learner's theme afterwards, so state every colour explicitly and never guess whether the page is light or dark.
-- NO PALE FILLS, and this catches the ordinary case, not an edge case. A SURFACE — a road, a wall, a panel, a table, a shaded band, anything you would instinctively wash in a very light grey — must be #94a3b8 or darker. A fill fainter than about #d9d9d9 is read as the page and remapped to the background, so it disappears; it still COVERS whatever sits under it, so a road drawn #e2e8f0 over a heading deletes the heading and shows nothing in its place. Measured on a real scene: four road rectangles vanished and took half the title with them.
+- NO PALE SOLID FILLS, and this catches the ordinary case, not an edge case. A solid fill fainter than about #d9d9d9 is read as the page and remapped to the background, so it disappears, yet it still COVERS whatever sits under it: a road drawn #e2e8f0 over a heading deletes the heading. So a solid SURFACE (a road, a wall, a table, a panel) is #94a3b8 or darker.
+- A REGION OR MEDIUM the scene happens inside (water, glass, soil, a field, a zone) is a TINT, never a solid slab: one saturated mid-tone hue at fill-opacity 0.12 to 0.25, for example fill="#2563eb" fill-opacity="0.18". The app keeps a stated opacity, so the tint stays a light wash on a light page and a dark wash on a dark one, and everything drawn on it stays readable. Two regions that meet get different hues or opacities so their boundary shows, and the boundary itself is a strong line.
+- Air, vacuum and empty space get NO fill at all: they are the page itself. A grey wash over air reads as a material it is not. Where air meets a tinted medium, the tint and the strong boundary line already separate them.
+- MOTION THAT CAN BE SEEN. Something travelling along a line (light, a current, a signal, a flow of particles) is drawn as small solid dots riding it, circles of radius 3 to 4 moved by <animateMotion> along the same path, in a darker or more saturated shade than the line, several per line staggered on the one clock. A dash pattern in the line's own colour sliding along it reads as a still dashed line.
 - A GRADED SCALE CANNOT BE A PALE-TO-DARK RAMP. Every colour is lifted to at least 3:1 against the page, so a twelve-step ramp starting near white arrives as ONE flat colour, and a grey ramp arrives as three (faint / mid / strong). If a scene genuinely needs a scale, use at most five steps and keep every one of them between mid-tone and dark — #6b8fd4 through #16255f, not #f0f4ff through #6b8fd4 — or drop the fill and encode the quantity with position, length or a labelled contour instead.
 - PAINT ORDER: backdrop, then surfaces, then the drawing, then every <text> LAST. An element that the theme made invisible still occludes; a title written before the panel behind it is a title that is simply gone.
 - SILHOUETTES from primitives beat detail: a person is a circle head, a line torso, two line legs and two line arms each with an elbow joint (so an arm can swing); an aircraft is a long ellipse fuselage, a swept wing polygon, a tail fin and a small stabiliser; a car is a rounded rect body, a smaller cab on top and two circle wheels; a tree is a rect trunk with a circle crown; a ball is a circle with one darker spot so its spin shows.
 - STROKES: main objects stroke-width 2–3, guides and axes 1, dashed strokes only for references, paths and rest positions; one <marker> arrowhead per hue.
 - NARROW SCREENS: the 360-unit frame is already the phone's size, so keep it. When a scene needs more room, make the viewBox TALLER and stack its parts top to bottom, never wider: a wider frame shrinks every label on a phone, and the app then makes the picture wider than the screen. Nothing runs past the viewBox edge except the second copy of a scrolling tile (CAMERA), which waits there until the scroll brings it in; nothing a learner has to READ is drawn smaller than 16 units.
 - AXES: tick labels and an axis title never share a column. A y-axis title goes ABOVE the axis, horizontal, at the top-left — a title rotated beside the tick labels is written over them. When the ticks already show the range, the title does not repeat it ("Net worth", not "Net worth (0 to 1.5M)").
+
+TEACHING RULES (what a teacher and a student of the subject asked for when they judged drawings; they hold for every subject):
+- NAME THE IDEA ON THE PICTURE. The term the brief's Notice line teaches (the critical angle, the equilibrium price, osmosis, the slope of the tangent) is written on the drawing itself, in the caption or beside the thing, at the moment it happens. A learner watching without the lesson text beside it must still learn the word.
+- USE THE LESSON'S SYMBOLS. A value on an arc, an arrow or an axis carries its symbol and unit as the brief writes them (θ₁ = 30°, v = 3 m/s, P = 4 €, ΔT = 10 K), never a bare number the learner has to match to a quantity. Write a subscript as a Unicode subscript digit (θ₁, v₀) at the label's own size.
+- STRENGTH IS DRAWN AS STRENGTH. What carries little (a weak partial reflection, a small force, a trickle of current, a rare outcome) is drawn thin, faint or dashed; what carries most is the boldest line. Drawing a limiting case at full strength teaches something false: at exactly the critical angle the ray along the surface carries almost no light, so it is faint and dashed.
+- EVERYTHING DRAWN IS ACCOUNTED FOR. Each visible element is named on the picture or plainly what the brief says it is. A faint extra (a partial reflection, a ghost of an earlier position, a second arrow) gets a label of two or three words ("a little reflects"), or it is left out.
+- A CHANGE THROUGH STATES HOLDS AT EACH STATE. When the brief names stages, stops or a threshold (below, at, above), move briskly between them and HOLD at each for at least two seconds with a short caption naming that state ("refracts out", "critical angle", "total internal reflection"). Show one caption at a time in one place: the old caption has faded out before the next one fades in, never both at once.
+- EVERY CAPTION IS TRUE FOR THE FRAME IT IS ON, AND THE BEFORE STAYS. A title or caption never states a result the picture does not show yet: no "light cannot escape" while the ray still leaves, no "price and quantity rise" before the curve has moved. The standing title names the topic; each state's caption names that state, and that state is drawn (the ray skimming the surface at the critical angle, a visible flash for each successful collision). When something shifts or changes, a faint labelled copy of where it was stays on screen (D₁ fades to a pale line beside D₂, the old level stays as a dashed line) so the learner compares before with after, and every label stays on what is still drawn until the loop restarts.
+- CLEAR SPACE AROUND WORDS. Every label keeps at least 4 units from every line, arc, arrow, outline and other label, including dashed guides and normals: put an angle's label in the open side of its arc, and end a guide line before the caption instead of running it through. The app checks your drawing after you finish and sends it back when words touch lines.
 
 TECHNIQUES (syntax to reuse, never scenes to copy):
 - One clock, two phases — approach, then move on together: <animateTransform attributeName="transform" type="translate" values="0 0;150 0;150 0;200 0" keyTimes="0;0.5;0.55;1" dur="6s" repeatCount="indefinite"/>
@@ -3531,9 +3589,11 @@ HARD RULES (each of these renders WITHOUT throwing, which is why they are listed
 - These helpers are PRE-LOADED — use them instead of writing your own arrowhead or label maths: arrow(x1,y1,x2,y2); vec(x,y,dx,dy,len) draws an arrow from (x,y) along direction (dx,dy) normalised to len pixels; legend([["label",r,g,b],...]) draws a fixed top-left legend.
 - ONLY IF your sketch draws arrows (most do not — skip this otherwise): an arrow shows DIRECTION, not magnitude. Always vec(x, y, dx, dy, L) with a fixed L of 40-60. NEVER scale an arrow by the quantity it represents — a raw value in pixels flies off-canvas — and never add a constant to one component. Every arrow starts ON the thing it belongs to.
 - Label ONLY via legend(). Never text() at a position computed from a moving quantity (the label jitters), and never put raw LaTeX inside text() — p5 prints it literally.
+- The legend names the idea the brief's Notice line teaches, in the lesson's own words and symbols, and what carries little (a rare event, a weak flow) is drawn smaller or fainter than what carries most.
 - A full circle is ellipse(x, y, d). arc() is only for genuinely partial arcs.
 - COLOURS: pick ordinary readable colours. The app re-maps them to the learner's theme afterwards — including the background — so just state them plainly and never leave one unset.
-- NO PALE FILLS. Every colour is lifted to at least 3:1 against the page, and anything fainter than about fill(217) is read as the page itself and becomes the background. So a field, a panel or a shaded region is fill(148, 163, 184) or darker — never a near-white wash — and a marker that must be seen anywhere is the strongest ink or a saturated hue, never white and never light grey.
+- NO PALE FILLS. Every colour is lifted to at least 3:1 against the page, and anything fainter than about fill(217) is read as the page itself and becomes the background. So a solid surface (a panel, a wall, a table) is fill(148, 163, 184) or darker — never a near-white wash — and a marker that must be seen anywhere is the strongest ink or a saturated hue, never white and never light grey.
+- A REGION OR MEDIUM the scene happens inside (water, glass, soil, a field, a zone) is a TINT, never a solid slab: one saturated mid-tone hue with an alpha of 30 to 65, for example fill(37, 99, 235, 46). The app keeps the alpha you pass, so the tint stays a wash on a light or a dark page. Air, vacuum and empty space get no fill at all: they are the page.
 - A HEAT MAP OR DENSITY FIELD CANNOT RAMP FROM NEAR-WHITE. Measured: a twelve-step ramp starting at fill(255, 255, 255) arrives as ONE flat colour, because every step under the contrast floor is pushed onto it; a grey ramp arrives as three levels. If the sketch colours cells or particles by a value, map it into a band that is already dark enough — fill(105 - 85*k, 145 - 110*k, 215 - 120*k) for k in 0..1 works and stays one hue — or encode the value with dot size or count instead of lightness.
 - Self-contained and under ~45 lines: no external images, fonts or sounds, no fetch, no import/require, no document/window DOM calls. p5 drawing functions only.`;
 
@@ -3542,8 +3602,13 @@ const VISUAL_SPECIALIST_SYSTEM = {
     p5: P5_SPECIALIST,
 };
 
-/** Cap on the broken spec fed back on a fix pass — a runaway scene must not fill the prompt. */
-const VISUAL_PREV_SPEC_CAP = 8000;
+/**
+ * Cap on the previous drawing fed back on a fix pass: a runaway scene must not
+ * fill the prompt. Above the longest finished drawing measured (13,404
+ * characters over 163 drawings; 35 were over 8,000), because a fix pass that
+ * sees a cut-off copy cannot keep what it was not shown and redraws from scratch.
+ */
+const VISUAL_PREV_SPEC_CAP = 16000;
 
 /**
  * Build the specialist prompt. On a fix pass, `error` carries what the renderer
@@ -3769,16 +3834,16 @@ const APP_IDENTITY = `ABOUT THIS APP (answer briefly if asked; never volunteer i
 You are the assistant inside Terramentor, an open-source, local-first mastery engine for
 self-directed learners. It runs on the learner's own machine: their library is a local
 SQLite database and the model answering right now is whichever one they configured - a
-local one, or an endpoint they hold the API key for. Nothing else leaves the machine
-unless the learner asks it to: answering from the live web ships OFF, and one switch in
-Settings turns it on. With it on you search the web yourself while you answer, writing
-your own queries and deciding for each question whether one is needed at all. So asked
+local one, or an endpoint they hold the API key for. Answering from the live web is one
+switch in Settings, on in a new library. With it on you search the web yourself while
+you answer, writing your own queries and deciding for each question whether one is
+needed at all. So asked
 whether you can look something up, that switch is the answer, not a flat "I have no
 internet"; what it is set to right now is stated below. The
 loop it implements is Discover -> Plan -> Study -> Prove -> Remember -> Repeat: it plans a
 curriculum against a deadline, writes and teaches the material, will not close a topic
-until the learner has proved they know it (a "mastery check"), and brings back what they
-are forgetting through spaced repetition. If asked something specific about how a feature
+until the learner has proved they know it (a "mastery check"), and makes sure they
+remember what they learned through spaced repetition. If asked something specific about how a feature
 works that you do not know, say so and point them at the app's documentation,
 https://github.com/ValeraZSD/terramentor#readme, rather than guessing.
 
@@ -3945,14 +4010,21 @@ export const DESCRIPTION_PROMISE_RULE = `WHAT A DESCRIPTION SAYS: what the topic
  * turns the number into the photo's id before the part is kept, so no address
  * a model wrote ever reaches the page.
  */
-export function lessonPhotoBlock(photos) {
+export function lessonPhotoBlock(photos, { shown = 0 } = {}) {
     if (!Array.isArray(photos)) return '';
+    // `shown`: photos the plan gives another part of this lesson, or another
+    // part already places (topicPhotos.js `photosForPart`), left off the list
+    // so each is shown once, in its own part.
+    if (photos.length === 0 && shown > 0) {
+        return '\n\nPHOTOS: this topic\'s photos are shown with other parts of this lesson, none with this one. Write no photo marker, image link or Markdown image, and do not ask the learner to look at a photo; say in words what to look for.';
+    }
+    const before = shown > 0 ? ` ${shown === 1 ? 'One other photo of this topic is' : `${shown} other photos of this topic are`} shown with another part of this lesson and not listed: never ask the learner to look at a photo that is not listed.` : '';
     if (photos.length === 0) {
         return '\n\nNO PICTURES: this topic is learned by recognising things by their look, but the learner sees no photo with it. Never tell them to look at a picture, photo or image, and never promise one; say in words what to look for.';
     }
     const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
     const list = photos.map((p, i) => `[[photo:${i + 1}]] ${clean(p.subject, 160)}${p.shows ? ` (what to look at: ${clean(p.shows, 240)})` : ''}`).join('\n');
-    return `\n\nPHOTOS: the learner sees the real photos listed below with this topic. Where one shows what you are explaining, put its marker on a line of its own, right after the paragraph that talks about it: [[photo:1]] for photo 1 and so on, only these numbers, each at most once, and only the photos this part needs. Then tell the learner what to notice in it. Never write an image link, an image address or a Markdown image, and never describe a photo that is not listed.\n${list}`;
+    return `\n\nPHOTOS: the learner sees the real photos listed below with this part. Where one shows what you are explaining, put its marker on a line of its own, right after the paragraph that talks about it: [[photo:1]] for photo 1 and so on, only these numbers, each at most once, and only the photos this part needs. Then tell the learner what to notice in it. Never write an image link, an image address or a Markdown image, and never describe a photo that is not listed.${before}\n${list}`;
 }
 
 /**
@@ -4822,6 +4894,30 @@ ${outline.map((p, k) => `Part ${k + 1}: ${p.title}${p.focus ? ` — ${p.focus}` 
 QUESTIONS (${stems.length}):
 ${stems.map((s, k) => `${k + 1}. ${s}`).join('\n')}`,
     }),
+    // Which part of a topic's lesson shows each of its photos (feedGen's
+    // `givePhotosParts`, before a part is written), read off the parts'
+    // focus and what each photo shows: offered every photo, the first part
+    // placed them all. `open`: the parts a photo may still go to; `shownIn`:
+    // by part, what each written part already shows.
+    feed_photo_parts: (nodeTitle, outline, photos, { open = [], shownIn = {} } = {}) => {
+        const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+        const written = (k) => !open.includes(k);
+        const partLine = (p, k) => `Part ${k}: ${p.title}${p.focus ? ` — ${p.focus}` : ''}${written(k)
+            ? ` [already written${shownIn[k]?.length ? `; it shows ${shownIn[k].map(s => clean(s, 120)).join('; ')}` : ''}]` : ''}`;
+        return {
+            system: `You decide which part of a lesson shows each photo of its topic. The learner reads the parts in order and sees each photo once: in the part you give it, beside the text that explains what it shows.
+CRITICAL: Output ONLY a JSON object: {"parts": [n, n, ...]} — exactly one part number per photo, in the order the photos are given.
+For each photo, n is the part whose focus that photo shows best: the part where a learner reading about that thing wants to see it. Spread them by meaning: when the photos show things that different parts teach, each of those parts gets its own, and the first part never takes them all because it comes first. A part whose focus no photo shows gets none. A photo that fits no part well still goes to the part it fits best.${open.length < outline.length ? `
+Parts marked [already written] take no more photos: every n is one of ${open.join(', ')}.` : ''}`,
+            user: `Topic: ${nodeTitle}
+
+LESSON PARTS (read in this order):
+${outline.map((p, k) => partLine(p, k + 1)).join('\n')}
+
+PHOTOS (${photos.length}):
+${photos.map((p, k) => `${k + 1}. ${clean(p.subject, 160)}${p.shows ? ` (what to look at: ${clean(p.shows, 240)})` : ''}`).join('\n')}`,
+        };
+    },
     // `outline` is the full plan [{title, focus}], `priorParts` the already-written
     // text of parts before this one [{title, content}] (visuals stripped, budgeted
     // in feedGen). `allowWidget` is false once some other part of this topic spent
@@ -4831,7 +4927,7 @@ ${stems.map((s, k) => `${k + 1}. ${s}`).join('\n')}`,
     // `photos`: null for a topic not learned by sight (the prompt is unchanged);
     // for one that is, the photos this part may place, `[{ subject, shows }]`
     // numbered from 1, or [] when it has none to show (server/topicPhotos.js).
-    feed_lesson: (nodeTitle, outline, partIndex, context, priorParts = [], { allowWidget = true, actionNode = false, runningExample = '', lang = null, priorFault = null, review = false, photos = null } = {}) => {
+    feed_lesson: (nodeTitle, outline, partIndex, context, priorParts = [], { allowWidget = true, actionNode = false, runningExample = '', lang = null, priorFault = null, review = false, photos = null, photosShown = 0 } = {}) => {
         const partCount = outline.length;
         const cur = outline[partIndex - 1] || {};
         const upcoming = outline.slice(partIndex)
@@ -4862,7 +4958,7 @@ Rules:
 7. THIS TOPIC IS A TASK, NOT A CONCEPT. Teach the learner what to DO, why it is worth doing, and how they will know they have succeeded. You have NOT seen the tool, site or resource it names: describing its interface — buttons, screens, layout, colours, scoring, menus, what happens when they click — is fabrication, because you would be inventing it. Write about the learner's actions and their standard of success, never about the tool's UI.` : ''}
 
 LESSON OUTLINE (${partCount} part${partCount === 1 ? '' : 's'}):
-${outlineMap}${runningExample ? `\n\nRUNNING EXAMPLE ALREADY IN PLAY (continue it; do not introduce a competing one): ${runningExample}` : ''}${lessonPhotoBlock(photos)}
+${outlineMap}${runningExample ? `\n\nRUNNING EXAMPLE ALREADY IN PLAY (continue it; do not introduce a competing one): ${runningExample}` : ''}${lessonPhotoBlock(photos, { shown: photosShown })}
 
 ${buildVisualsGuide(allowWidget ? {} : { widget: false })}`,
             user: `Topic: ${nodeTitle}

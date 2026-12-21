@@ -1,7 +1,8 @@
 // /api/devices: the devices that may open this app from elsewhere without the
 // password (server/devices.js) — the list, the QR code that adds one, and the
-// switch for the computer's own Tailscale account. Behind the gate: whoever
-// is already in may connect another device or remove one.
+// switch for the computer's own Tailscale account. Behind the gate. With no
+// password, whoever is in may connect another device or remove one; with one
+// set, a code costs the password and a device key alone removes only itself.
 import { routeTable } from './routeTable.js';
 import { wrap } from './request.js';
 import { isAuthEnabled, isLocalRequest, ownerPresent, passwordThroughThrottle } from '../auth.js';
@@ -15,9 +16,14 @@ const app = routeTable('devices');
 
 app.get('/api/devices', wrap(async (req, res) => {
     res.json({
-        devices: listDevices().map(d => ({ ...d, current: req.device?.id === d.id })),
-        // `served`: whether the app is reachable through Tailscale at all; the
-        // switch alone said "on" while no device could get to it.
+        // `removable`: whether this request may remove it (mayRemoveOthers
+        // below), so the list offers Remove only where the press would work.
+        devices: listDevices().map(d => {
+            const current = req.device?.id === d.id;
+            return { ...d, current, removable: current || mayRemoveOthers(req) };
+        }),
+        // `served`: reachable through Tailscale at all; the switch alone does
+        // not tell.
         tailscale: await (async () => {
             const login = await tailscaleOwner();
             return { login, on: tailscaleTrustOn(), served: login ? !!(await servedHere(req)) : false };
@@ -26,14 +32,12 @@ app.get('/api/devices', wrap(async (req, res) => {
 }));
 
 // A fresh one-time code and the address it opens. `url` is null when no phone
-// could reach this app (no Tailscale site and only loopback), which the panel
-// says in words instead of showing a code that leads nowhere.
-// `tailscale: true` beside a null url: Tailscale runs here but passes nothing
-// to this app yet, which one press can fix (below).
-// With no password yet, a code comes from this computer or from a device it
-// already let in. A machine reaching an app left open to the network
-// (AUTH_ALLOW_OPEN_REMOTE) gets none, from either route that makes one: the
-// key of a device it paired would outlast the opening.
+// could reach this app; `tailscale: true` beside a null url means Tailscale
+// runs here but serves nothing yet (one press fixes it, below).
+// With no password, a code comes only from this computer or a device it already
+// let in. A machine reaching an app left open to the network
+// (AUTH_ALLOW_OPEN_REMOTE) gets none: the key of a device it paired would
+// outlast the opening.
 const noCodeForStrangers = (req) => !isAuthEnabled() && !isLocalRequest(req) && !req.remoteAccess;
 
 app.post('/api/devices/pair', wrap(async (req, res) => {
@@ -80,7 +84,16 @@ function offerAt(base) {
     return { url: `${base}/#pair=${code}`, expiresAt };
 }
 
+// With a password set, a device let in by its key alone is not the owner: it
+// may end itself, but another device stays the computer's or the password's to
+// end, or a stolen key could lock the owner's phone out.
+const mayRemoveOthers = (req) => !isAuthEnabled() || ownerPresent(req);
+
 app.delete('/api/devices/:id', (req, res) => {
+    const itself = req.device != null && String(req.device.id) === req.params.id;
+    if (!mayRemoveOthers(req) && !itself) {
+        return res.status(403).json(keyed('Only on the computer itself, or with the password'));
+    }
     if (!removeDevice(req.params.id)) return res.status(404).json(keyed('No such device'));
     res.json({ ok: true });
 });

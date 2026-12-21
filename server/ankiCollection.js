@@ -2,26 +2,22 @@
 // collection file, in a process of its own.
 //
 // An .apkg's collection is a SQLite database somebody else wrote, and SQLite is
-// not a passive format: a view is a stored query that runs when its name is
-// read, a trigger is stored code, a generated column or a column default is an
-// expression evaluated on read. `readonly` stops none of that. A view called
-// `notes` that recurses forever, opened on the server's thread, froze the event
-// loop for good; one that returns a few hundred megabytes per cell ended the
-// process. A deck exported by Anki holds only tables and indexes, so:
+// not passive: a view, a trigger, a generated column or a column default runs
+// code on read, and `readonly` stops none of it. Three defences:
 //
-//  1. **Plain tables only.** Before any row is read, the schema is checked:
-//     anything but a table or an index (a view, a trigger, a virtual table) or
-//     a generated column refuses the whole file (`assertPlainCollection`).
-//  2. **No trust in the schema.** `trusted_schema` off, `query_only` on, cell
-//     sizes checked, and better-sqlite3's defensive mode left on.
-//  3. **A process of its own.** All of it runs in `ankiCollectionProcess.js`,
-//     started by `readCollectionIsolated` with a heap ceiling and a time limit
-//     (`server/isolatedProcess.js`), so what the first two miss (a default
-//     expression is still evaluated) ends that process, never the server.
+//  1. Plain tables only. Before any row is read, anything but a table or an
+//     index (a view, a trigger, a virtual table) or a generated column refuses
+//     the whole file (`assertPlainCollection`).
+//  2. No trust in the schema: `trusted_schema` off, `query_only` on, cell sizes
+//     checked, better-sqlite3's defensive mode left on.
+//  3. A process of its own (`ankiCollectionProcess.js`, started by
+//     `readCollectionIsolated` with a heap ceiling and a time limit,
+//     server/isolatedProcess.js), so what the first two miss ends that process,
+//     never the server.
 //
 // This module must never import `database.js`: the child would open the
-// learner's library. The rows become cards in the same process
-// (`notesToCards`, ankiNotes.js); the server gets the cards.
+// learner's library. The rows become cards in the same process (`notesToCards`,
+// ankiNotes.js); the server gets the cards.
 
 import Database from 'better-sqlite3';
 import { fileURLToPath } from 'node:url';
@@ -151,7 +147,6 @@ export function readCollection(path) {
         }
         const decks = readDecks(handle);
         const noteTypes = readNoteTypes(handle);
-        // Each side as the author's card template defines it (ankiTemplates.js).
         const cardTemplates = readCardTemplates(handle);
         // Card rows carry the deck, the scheduling and the deck's ORDER: on a NEW
         // card (type 0) `due` is its position in the new-card queue, the author's
@@ -192,11 +187,9 @@ export function readDeckCards(path) {
     return { noteCount: rows.noteCount, revlog: rows.revlog, ...notesToCards(rows) };
 }
 
-// The ceilings the child runs under. The collection itself is at most 512 MB
-// (`MAX_COLLECTION_BYTES`), and its rows, as JavaScript strings, plus their copy
-// on the way back, need room beyond that; a real deck of tens of thousands of
-// notes reads in seconds and a few hundred megabytes. What needs more than
-// this is not a deck.
+// The ceilings the child runs under. The collection is at most 512 MB
+// (`MAX_COLLECTION_BYTES`), and its rows as JavaScript strings plus their copy on
+// the way back need room beyond that. What needs more is not a deck.
 export const COLLECTION_READ_HEAP_MB = 2048;
 export const COLLECTION_READ_TIMEOUT_MS = 120_000;
 // The cards and history sent back are decoded on the server's thread, so they

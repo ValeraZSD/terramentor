@@ -13,10 +13,9 @@ import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartFor, reviewPlanned } from '../headStart.js';
 import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
+import { courseWriter } from '../itemReports.js';
 
 const app = routeTable('studyDashboard');
-
-// STUDY DASHBOARD
 
 app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
     const { projectId } = req.params;
@@ -39,9 +38,8 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         const todaySchedule = [];
         const overdueTopics = [];
 
-        // Only leaves are schedulable work. `allNodes` already excludes notes,
-        // so a row is a leaf iff no other row lists it as parent_id — which is
-        // the "no non-note children" rule, decided once instead of per node.
+        // Only leaves are schedulable work. `allNodes` excludes notes, so a row
+        // is a leaf iff no other row lists it as parent_id.
         const scheduleParentIds = new Set(allNodes.map(n => n.parent_id).filter(id => id != null));
 
         for (const node of allNodes) {
@@ -83,9 +81,8 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
             WHERE n.project_id = ?
         `).get(projectId);
 
-        // One deck per top-level category, counting flashcards attached to the
-        // category itself or ANY descendant (the tree nests arbitrarily deep —
-        // a fixed three-level join silently dropped cards at other depths).
+        // One deck per top-level category, counting cards on the category or
+        // any descendant (the tree nests to any depth).
         const deckRows = db.prepare(`
             WITH RECURSIVE subtree AS (
                 SELECT id, id as root_id FROM live_nodes nodes
@@ -112,13 +109,10 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         // (difficulty < 3). Null until at least one card has been reviewed, so we
         // don't imply 100% retention on a brand-new, never-reviewed deck.
         const reviewedCount = flashcardStats?.reviewedCount || 0;
-        // The same counts the card panel draws, from the same function the
-        // session is served by (server/decks.js). `dueCount` is reviews OWED,
-        // and `newAvailable` is how many unseen cards today's allowance still
-        // permits — two numbers, because they are two kinds of work. Merging
-        // them would show every unseen card as due; dropping the second one would
-        // leave a project with 600 written cards and nothing owed reading "0
-        // due" beside a disabled Review button.
+        // The same counts the card panel draws, from the function the session is
+        // served by (server/decks.js). `dueCount` is reviews owed and
+        // `newAvailable` is how many unseen cards today's allowance permits: two
+        // kinds of work that must not be merged.
         const queueCounts = deckCounts(projectId);
         const flashcardSummary = {
             totalCards: flashcardStats?.totalCards || 0,
@@ -187,18 +181,14 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         }
 
         const allProjectNodes = db.prepare('SELECT * FROM live_nodes nodes WHERE project_id = ? AND is_note = 0').all(projectId);
-        // Progress is measured over WORK LEAVES only (a topic that gets proven),
-        // never branch/category nodes and never a slice of an imported deck's
-        // card order — otherwise this "% complete" diverges from the project
-        // card and pace, which count the same set (`workLeaves`, today.js).
+        // Progress is measured over work leaves only (`workLeaves`, today.js),
+        // never branch nodes or a slice of an imported deck's card order, so it
+        // matches the project card and pace.
         const leafNodes = workLeaves(allProjectNodes);
-        // Closed = verified completed OR consciously skipped; both advance progress.
         const completedNodes = leafNodes.filter(n => n.status === 'completed' || n.status === 'skipped').length;
         const totalNodes = leafNodes.length;
-        // The COUNT stays a count of topics somebody closed; the PERCENTAGE is
-        // the shared one (server/progress.js), which also credits a topic held
-        // in cards for the cards met on it. The project card and pace read the
-        // same function, so the three cannot drift.
+        // The count stays a count of topics somebody closed; the percentage is
+        // the shared one (server/progress.js), which also credits cards met.
         const progressPercent = Math.round(projectProgress(projectId).fraction * 100);
 
         let daysUntilDeadline = null;
@@ -206,37 +196,28 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
             daysUntilDeadline = daysBetween(todayDate, project.deadline);
         }
 
-        // Oldest due date first, in the course's own stream order
-        // (`getFocusNodes`, server/feed.js: `scheduled_end, id`). `position`
-        // is a place among SIBLINGS, so the walk above put the first topic of
-        // every section ahead of the rest: "Next up" named a topic due 14 Aug
-        // while Start Studying opened the stream on one due 8 Aug.
+        // Oldest due date first, in the course's stream order (`getFocusNodes`,
+        // server/feed.js: `scheduled_end, id`). `position` is a place among
+        // siblings only.
         overdueTopics.sort((a, b) => a.scheduled_end.localeCompare(b.scheduled_end) || a.id - b.id);
 
-        // Cap overdue topics to 3 to prevent overwhelm
         const cappedOverdueTopics = overdueTopics.slice(0, 3);
         // Ranked as overdue all the same; the ones shown (and "Next up", which
         // is the first of them) say ready to prove and offer the check
         // (server/readyToProve.js). Asked after the cut, of what is drawn.
         for (const t of cappedOverdueTopics) t.readyToProve = isReadyToProve(t, todayDate, gate);
 
-        // Calculate Hero Task (The single most important thing to do right now)
         let heroTask = null;
         if (overdueTopics.length > 0) {
             heroTask = overdueTopics[0];
         } else if (todaySchedule.length > 0) {
             heroTask = todaySchedule[0];
         } else {
-            // Select the first incomplete LEAF node (child_count = 0).
-            // We cannot rely on parent_id absence alone because a parent whose
-            // children are all completed still has status != 'completed' in the DB
-            // but is NOT an actionable item the user can tick off.
-            // In the order Start Studying serves them when nothing is due (the
-            // get-ahead order of `getFocusNodes`, server/feed.js): soonest start
-            // first, then unscheduled in creation order. It was `position`, a
-            // place among SIBLINGS, so once a course's first topic closed "Next
-            // up" named the first topic of the NEXT section while the stream
-            // went on to the second topic of this one.
+            // Select the first incomplete leaf (child_count = 0): a parent whose
+            // children are all completed still has status != 'completed' but is not
+            // actionable. Ordered as Start Studying serves them when nothing is due
+            // (`getFocusNodes`, server/feed.js): soonest start first, then
+            // unscheduled in creation order.
             const allNodesForHero = db.prepare(`
         SELECT n.id, n.title, n.status, n.scheduled_start, n.scheduled_end, n.parent_id,
                (SELECT COUNT(*) FROM live_nodes c WHERE c.parent_id = n.id AND c.is_note = 0) as child_count
@@ -254,14 +235,11 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
                 heroTask = firstLeaf;
             }
         }
-        // A head start does not move "Next up": the seed is no proof, so the
-        // topic is still the work. It changes what the work IS — a short review
-        // whose mastery check is offered first — and the page has to say so, or
-        // a learner just told "64 topics start with a head start" sees the first
-        // of them named exactly like a cold one (server/headStart.js). `review`
-        // only when the plan really was written as one, as the feed's banner;
-        // `spent` (answered here since) ends the offer, as it does there.
-        // A copy: the hero is also a row of the overdue or today list.
+        // A head start does not move "Next up": the seed is no proof. It changes
+        // what the work is, a short review whose mastery check is offered first,
+        // and the page says so (server/headStart.js). `review` only when the plan
+        // was written as one; `spent` ends the offer. A copy, since the hero is
+        // also a row of another list.
         if (heroTask) {
             const headStart = headStartFor(heroTask.id);
             heroTask = {
@@ -272,27 +250,22 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
             };
         }
 
-        // Calculate Milestones (Top-level categories progress)
         const topCategories = db.prepare(`
     SELECT id, title FROM live_nodes nodes
     WHERE project_id = ? AND parent_id IS NULL AND is_note = 0
     ORDER BY position ASC
 `).all(projectId);
 
-        // A course with no phases has no phase progress to show: every row at
-        // its top is a topic (a short course, or any course whose topics all
-        // sit at the top), and listing each as a phase read "0 of 1 topic
-        // finished" four times. A course written in phases keeps its rows
-        // while it is written and after a run that stopped before its
-        // sections, the course "Continue creating" offers to finish
-        // (server/creationState.js): its phases start out empty. Mirrors
-        // `isOneLevelCourse` in src/utils/tree.ts, which the sidebar uses.
+        // A course with no phases has no phase progress: every top row is a
+        // topic. A course written in phases keeps its rows while it is written
+        // and after a run that stopped before its sections
+        // (server/creationState.js). Mirrors `isOneLevelCourse` in
+        // src/utils/tree.ts.
         const hasPhase = db.prepare(`SELECT ${hasPhaseSql('?')}`).pluck().get(projectId);
         const buildingPhases = isWrittenInPhases(project);
         const oneLevel = topCategories.length > 0 && !hasPhase && !buildingPhases;
 
         const milestones = oneLevel ? [] : topCategories.map(cat => {
-            // 1. Fetch the category and all its descendants
             const allSubNodes = db.prepare(`
         WITH RECURSIVE descendants AS (
             SELECT id, parent_id, status, is_note, role FROM live_nodes nodes WHERE id = ?
@@ -326,40 +299,32 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
                 }
             }
 
-            // Mirrors the ROLLUP half of `calcProgress` in src/utils/tree.ts:
-            // the same leaf rule and the same sums, but nothing here writes a
-            // `progress` field back onto the node or walks its note children —
-            // this only has to return the pair the milestone bar prints.
+            // Mirrors the rollup half of `calcProgress` in src/utils/tree.ts,
+            // without writing a `progress` field or walking note children; it
+            // only returns the pair the milestone bar prints.
             function calcProgress(node) {
-                // Notes contribute 0 and their children are ignored for progress
                 if (node.is_note) {
                     return { total: 0, completed: 0, done: 0, weight: 0 };
                 }
-                // So does a slice of card order: it holds cards, and nobody
-                // finishes it (server/nodeRole.js). Counting one is what kept a
-                // taught import's bar below full however much was proven.
+                // A slice of card order holds cards and nobody finishes it
+                // (server/nodeRole.js), so it counts for nothing.
                 if (isPagination(node)) {
                     return { total: 0, completed: 0, done: 0, weight: 0 };
                 }
-                // Leaf = a non-note node with no NON-NOTE children (the tree
-                // convention, mirrored by `structuralChildren` in
-                // src/utils/tree.ts). Testing `children.length` instead counted
-                // a topic that has readings hanging off it as a parent, and
-                // since every note contributes 0 its whole phase then reported
-                // 0/0 — a phase's progress bar emptied itself the moment
-                // material was added to it.
+                // Leaf = a non-note node with no non-note children (mirrored by
+                // `structuralChildren` in src/utils/tree.ts). Testing
+                // `children.length` would count a topic with readings as a
+                // parent and report 0/0.
                 const structural = structuralChildren(node);
-                // A leaf counts as 1, and is DONE by the shared rule: closed by
-                // hand, or the share of its cards met (`topicFraction`). The
-                // count of closed topics and the share done are tracked
-                // separately because the bar prints one and the caption the
-                // other — a topic 60% through its cards has not been completed.
+                // A leaf counts 1 and is done by the shared rule: closed by
+                // hand, or the share of its cards met (`topicFraction`). Closed
+                // count and share done are separate: the bar prints one, the
+                // caption the other.
                 if (structural.length === 0) {
                     const completed = (node.status === 'completed' || node.status === 'skipped') ? 1 : 0;
                     const weight = topicWeight(node);
                     return { total: 1, completed, done: topicFraction(node) * weight, weight };
                 }
-                // Parent nodes sum up their children's progress
                 let total = 0;
                 let completed = 0;
                 let done = 0;
@@ -380,14 +345,11 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
                 : { total: 0, completed: 0, done: 0, weight: 0 };
             const percentage = weight > 0 ? Math.round((done / weight) * 100) : 0;
 
-            // Collect leaf-node segments for the segmented progress bar
             const segments = [];
             const collectLeaves = (node) => {
                 if (node.is_note) return;
-                // Structural children only, like calcProgress above: testing
-                // `children.length` recursed into a topic's notes and pushed no
-                // segment for it, so the bar drew fewer segments than the leaf
-                // count printed beside it.
+                // Structural children only, like calcProgress: `children.length`
+                // would recurse into notes and push no segment for the topic.
                 const structural = structuralChildren(node);
                 if (structural.length === 0) {
                     segments.push({
@@ -425,6 +387,7 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
                 totalNodes,
                 completedNodes,
                 progressPercent,
+                writtenBy: courseWriter(projectId, allProjectNodes),
                 daysUntilDeadline,
             },
         });

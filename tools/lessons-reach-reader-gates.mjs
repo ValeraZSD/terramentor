@@ -312,7 +312,7 @@ await esbuild.build({
     entryPoints: [fileURLToPath(new URL('../src/utils/feedPlacement.ts', import.meta.url))],
     bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent',
 });
-const { READER_AT_END, deliverAhead, frontIn, placeCheckpoints, pullSlots, unseenAfterMerge } = await import(pathToFileURL(out).href);
+const { READER_AT_END, deliverAhead, frontIn, placeCheckpoints, pullSlots, streamWait, unseenAfterMerge } = await import(pathToFileURL(out).href);
 const keys = (list) => list.map(c => c.key).join(' ');
 const card = (key, kind, nodeId, projectId = 1, extra = {}) => ({ key, kind, nodeId, projectId, ...extra });
 const standIn = (nodeId, projectId = 1) => card(`read-${nodeId}`, 'lesson', nodeId, projectId, { degraded: true });
@@ -442,6 +442,50 @@ console.log('\n--- 5. new teaching goes ahead of the reader ---');
         keys(ahead(screen, fresh, atEnd)));
 }
 
+console.log('\n--- 6. a new course: the first lesson shows while the next ones are written ---');
+{
+    // A course just made: every topic stands in through its Overview, all
+    // three are being written, and the page draws the first one as "Writing
+    // the lesson" with the other two waiting under it (`streamWait`), so the
+    // reader is at the end of what is drawn. Merged as the store merges a
+    // pulled page (mergeFeedPage).
+    const merge = (cards, fresh, writes, writesAfter, front, replaced = []) => {
+        const s = pullSlots(cards, null, writes, replaced);
+        const placed = placeCheckpoints(cards, fresh, s.slots, s.replace);
+        const unshown = typeof streamWait === 'function' ? streamWait(cards, writes).hidden : new Set();
+        return deliverAhead(placed, unseenAfterMerge(fresh, cards, placed, writes, writesAfter), frontIn(cards, placed, front), unshown);
+    };
+    const writing = (...ids) => Object.fromEntries(ids.map(id => [id, { nodeId: id, state: 'writing' }]));
+    const atEnd = READER_AT_END;
+    const fresh = [standIn(1), standIn(2), standIn(3)];
+    const first = merge(fresh, [card('fi-2', 'lesson', 1), card('fi-3', 'question', 1)], writing(1, 2, 3), writing(2, 3), atEnd);
+    check('topic 1\'s lesson lands where its slot was, before the topics that waited under it',
+        keys(first) === 'fi-2 fi-3 read-2 read-3', keys(first));
+    const now = streamWait(first, writing(2, 3));
+    check('…so it is on screen, and topic 2 is the one drawn as "Writing the lesson", not topic 3',
+        !now.hidden.has('fi-2') && [...now.slots.keys()].join(' ') === 'read-2' && [...now.hidden].join(' ') === 'read-3',
+        `slots ${[...now.slots.keys()].join(' ')} hidden ${[...now.hidden].join(' ')}`);
+    const second = merge(first, [card('fi-7', 'lesson', 2), card('fi-8', 'question', 2)], writing(2, 3), writing(3), atEnd, ['read-1']);
+    check('topic 2\'s lesson then takes its own slot, and no Overview of a written topic is left',
+        keys(second) === 'fi-2 fi-3 fi-7 fi-8 read-3', keys(second));
+    // A drawn card between the waiting topics and the reader stops the walk
+    // up to the screen; the topics still waiting must not stay above the
+    // lesson, or the first of them is drawn as the slot that hides it.
+    const lesson = [card('fi-2', 'lesson', 1), card('fi-3', 'question', 1)];
+    const shows = (list, writes) => !streamWait(list, writes).hidden.has('fi-2') && list.some(c => c.key === 'fi-2');
+    const ownCard = merge([...fresh, flash('fc-1')], lesson, writing(1, 2, 3), writing(2, 3), atEnd);
+    check('with a card of the course below its topics, the lesson still shows, before the topics still written',
+        shows(ownCard, writing(2, 3)) && keys(ownCard) === 'fc-1 fi-2 fi-3 read-2 read-3', keys(ownCard));
+    const between = merge([standIn(1), flash('fc-b', 2), standIn(2), standIn(3)], lesson, writing(1, 2, 3), writing(2, 3), atEnd);
+    check('…with another course\'s card between its topics', shows(between, writing(2, 3)), keys(between));
+    const two = [standIn(1), standIn(2), standIn(3), standIn(11, 2), standIn(12, 2), standIn(13, 2)];
+    const both = writing(1, 2, 3, 11, 12, 13);
+    const after = { ...both }; delete after[1];
+    const firstOfTwo = merge(two, lesson, both, after, atEnd);
+    check('…with a second new course after it, and its topics keep their order',
+        shows(firstOfTwo, after) && /fi-2 fi-3 read-2 read-3/.test(keys(firstOfTwo)) && /read-11 read-12 read-13/.test(keys(firstOfTwo)), keys(firstOfTwo));
+}
+
 console.log('\n--- the page and the store use them ---');
 {
     const view = readFileSync(fileURLToPath(new URL('../src/components/feed/FeedView.tsx', import.meta.url)), 'utf8');
@@ -456,6 +500,8 @@ console.log('\n--- the page and the store use them ---');
     check('the store places a page with the write states it brings, from the front that survived the merge',
         /unseenAfterMerge\(fresh, saved\.cards, placed, state\.feedLessonWrites, writes\)/.test(store) && /frontIn\(saved\.cards, placed, readFeedFront\(\)\)/.test(store)
         && /mergeFeedPage\(state, fresh, writes\)[\s\S]{0,900}feedLessonWrites: writes/.test(store));
+    check('…and tells it which cards waited undrawn before the merge, on both paths',
+        (store.match(/deliverAhead\([^;]*?streamWait\((?:saved\.cards|state\.feedCards), state\.feedLessonWrites\)\.hidden\)/g) || []).length === 2);
     check('a lessons-end line still writing or failed asks again when AI settings change',
         /waitingOnWrite\.current = [^;]*courseNext[^;]*'writing'[^;]*'failed'/.test(view));
     check('Try again on the lessons-end line keeps naming the part', /retryCourseNext[\s\S]{0,900}state: 'writing', part: next\.part/.test(store));

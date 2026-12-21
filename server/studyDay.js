@@ -1,38 +1,28 @@
 // server/studyDay.js — what day it is for the learner.
 //
-// Two kinds of date live in this app, and they are read differently:
-//
-//   * A STORED date (`scheduled_start`, `deadline`, `study_time_since`, a study
-//     clock hour key) is a calendar date or a UTC hour. It is parsed as UTC
-//     midnight (`parseDate`) and all arithmetic on it stays UTC. Nothing here
-//     changes that.
-//   * The CURRENT day (which topics are due today, which are overdue, which
-//     answers, reviews and minutes were today's) is the learner's own calendar
-//     day, in the zone their device is in. Read as the UTC date, New York's
-//     study day would turn over at 19:00, counting evening work against a day
-//     that has not started, and Auckland's feed would say Tuesday until 13:00
-//     on Wednesday.
+// A STORED date (`scheduled_start`, `deadline`, `study_time_since`, a study
+// clock hour key) is a calendar date or a UTC hour. It is parsed as UTC midnight
+// (`parseDate`) and all arithmetic on it stays UTC.
+// The CURRENT day (what is due or overdue today, which answers, reviews and
+// minutes were today's) is the learner's own calendar day in their device's
+// zone. Read as the UTC date, New York's study day would turn over at 19:00.
 //
 // Where the zone comes from, first answer wins:
+//   1. The request. Every page call carries `X-Time-Zone`, the browser's IANA
+//      name (src/api.ts), and `learnerClock` runs the request inside it.
+//   2. The last zone a page sent (the `time_zone` row), for work with no request
+//      and for a request without the header.
+//   3. UTC, before any page has spoken.
 //
-//   1. The request. Every call the page makes carries `X-Time-Zone`, the
-//      browser's IANA name (src/api.ts), and `learnerClock` runs the request
-//      inside it. A phone in another zone than the desktop reads its own day.
-//   2. The last zone a page sent (the `time_zone` row), for work that has no
-//      request (a background job, a script) and for a request without the
-//      header (a page still on the build before this one).
-//   3. UTC, before any page has spoken: a fresh library and every test that
-//      sends no zone answer exactly as they did before.
+// A zone NAME, never an offset: an offset is right for one instant, and the day
+// it starts can be 23 or 25 hours long.
 //
-// A zone NAME, never an offset: an offset is right for one instant, and the
-// day it starts can be 23 or 25 hours long.
-//
-// A day is two INSTANTS: `start`, the first instant carrying the learner's
-// date, and `end`, the first carrying the next one. So a day the clocks change
-// on is exact, including in a zone whose clocks change AT midnight (that day
-// has no 00:00 and begins at 01:00). A stored timestamp belongs to the day
-// when it falls in [start, end); `IN_DAY` compares through julianday() because
-// those columns hold two shapes, `…T…Z` from JS and `YYYY-MM-DD HH:MM:SS` from
+// A day is two INSTANTS: `start`, the first instant carrying the learner's date,
+// and `end`, the first carrying the next one. So a day the clocks change on is
+// exact, including in a zone whose clocks change AT midnight (that day has no
+// 00:00 and begins at 01:00). A stored timestamp belongs to the day when it
+// falls in [start, end). `IN_DAY` compares through julianday() because those
+// columns hold two shapes, `…T…Z` from JS and `YYYY-MM-DD HH:MM:SS` from
 // CURRENT_TIMESTAMP.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -148,7 +138,6 @@ export function minuteDates(timeZone = learnerTimeZone()) {
     };
 }
 
-/** Today's date for the learner. */
 export function studyToday({ now = Date.now(), timeZone = learnerTimeZone() } = {}) {
     return localDate(now, timeZone);
 }

@@ -1,15 +1,11 @@
-// POST /api/boot-report: a page whose app never came up says so.
+// POST /api/boot-report: a page whose app never came up says so. The sender is
+// public/boot-guard.js, the first script index.html runs; its report becomes
+// one line of the server log.
 //
-// The sender is public/boot-guard.js, the first script index.html runs. A
-// blank window used to leave nothing anywhere: the server was healthy, the
-// page had no app to report with, and the browser keeps its console to
-// itself. This turns the guard's report into one line of the server log.
-//
-// Public, before the password check (server/app.js): the page that failed
-// never got far enough to hold a session, and a locked app's page fails the
-// same way. All it can do is write that one line, so the body is reduced to
-// a closed list of reasons, hex build ids, a path on this origin and a short
-// printable detail, and a flood is cut to MAX_LINES per WINDOW_MS.
+// Public, before the password check (server/app.js): the failed page never held
+// a session. The body is reduced to a closed list of reasons, hex build ids, a
+// path on this origin and a short printable detail, and a flood is cut to
+// MAX_LINES per WINDOW_MS.
 import { Router } from 'express';
 
 const REASONS = new Set(['timeout', 'load-error', 'recovered']);

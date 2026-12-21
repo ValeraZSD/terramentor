@@ -1,38 +1,30 @@
-// server/scheduleBounds.js — the server's check on a schedule a client sends.
+// The server's check on a schedule a client sends.
 //
 // The review surfaces compute a card's next schedule in the browser
-// (src/utils/srs.ts) and send the result: stability, difficulty, due date. The
-// server stored whatever arrived, which is harmless while the browser and the
-// server are one desktop and dangerous anywhere else: an old tab, a broken
-// client or a wrong device clock writes a due date ten years out or a memory
-// the card never had, and the learner never sees that card again.
+// (src/utils/srs.ts) and send stability, difficulty and due date. An old tab, a
+// broken client or a wrong device clock could write a due date ten years out or a
+// memory the card never had.
 //
-// The server cannot simply recompute and overwrite: a tab may legitimately run
-// on weights from before a fit, or on a course target changed elsewhere. So it
-// recomputes with the SAME scheduler (srs.ts, which the server already runs for
-// agent sittings) and refuses only what no honest client could have sent:
+// The server cannot just recompute and overwrite: a tab may run on weights from
+// before a fit, or on a course target changed elsewhere. So it recomputes with the
+// SAME scheduler and refuses only what no honest client could send:
 //
-//   - a value outside FSRS's own model bounds (`FSRS7_MODEL_BOUNDS`: stability
-//     0..36500 days, difficulty 1..10; state 0..3);
-//   - a review stamped more than a day after the server's clock;
-//   - a RATING whose stability, fast trace, interval or due date is more than
-//     twice what the scheduler gives for that rating at the card's own course
-//     target (`getRetention`, the one every review surface rates with; above
-//     0.90 it is judged at 0.90, the target a surface uses until the project
-//     list arrives), under the learner's fitted weights and the defaults;
-//   - any OTHER schedule write (an undo's restore, a bare set) that gives the
-//     card a stability or interval higher than it has ever had (its row and
-//     its review log), or a due date later than twice the day its memory, as
-//     written, falls to the lowest target a course can have (`MIN_RETENTION`,
-//     0.70): an undo puts back a due date written under whatever target the
-//     course had at the time of the review.
+// - a value outside FSRS's model bounds (`FSRS7_MODEL_BOUNDS`; state 0..3);
+// - a review stamped more than a day after the server's clock;
+// - a RATING whose stability, fast trace, interval or due date is more than twice
+//   what the scheduler gives for it at the card's course target (`getRetention`;
+//   above 0.90 it is judged at 0.90, the target a surface uses until the project
+//   list arrives), under the fitted weights and the defaults;
+// - any OTHER schedule write (an undo's restore, a bare set) giving a stability or
+//   interval higher than the card ever had (its row and review log), or a due date
+//   later than twice the day its memory falls to the lowest course target
+//   (`MIN_RETENTION`). An undo puts back a due date written under the target at
+//   review time.
 //
-// The slack (twice, and at least one day) is room for a client whose fitted
-// weights are a step behind the server's, not a tuning knob: an honest
-// client's write matches the server's own result (tools/schedule-bounds-gates.mjs
-// walks thousands of them). The bounds stop a broken client, a stale tab or a
-// wrong clock; a client that sets out to inflate a card can still climb about
-// twice per write, and that only hides its own learner's card.
+// The slack (twice, and at least one day) is room for fitted weights a step behind
+// the server's, not a tuning knob (tools/schedule-bounds-gates.mjs). A client set
+// on inflating a card can still climb about twice per write, which only hides its
+// own learner's card.
 
 import { FSRS7Algorithm, FSRS7_DEFAULT_WEIGHTS, FSRS7_MODEL_BOUNDS, checkFSRS7Parameters } from 'ts-fsrs/models/fsrs-7';
 import db from './database.js';
@@ -85,11 +77,10 @@ function algorithmFor(w) {
 }
 
 /**
- * The recall target a rating is judged at: the card's course target, the one
- * the client rates with (src/utils/projectRetention.ts), but never above the
- * app-wide 0.90. A surface drawn before the project list arrives rates at 0.90
- * for a moment, which in a 0.97 course gives intervals about four times
- * longer; that press is honest and is taken.
+ * The recall target a rating is judged at: the card's course target
+ * (src/utils/projectRetention.ts), never above the app-wide 0.90. A surface
+ * drawn before the project list arrives rates at 0.90; that press is honest and
+ * is taken.
  */
 function retentionOf(before) {
     const row = db.prepare('SELECT project_id FROM live_nodes WHERE id = ?').get(before.node_id);
@@ -170,9 +161,8 @@ export function checkScheduleWrite(before, body = {}, now = new Date()) {
 }
 
 /**
- * A rating: no more than twice what the scheduler gives for it at the card's
- * course target (`retentionOf`). A tab still rating at a lower target than the course now has
- * is refused, and its message says to reload, which picks up the new target.
+ * A rating: no more than twice what the scheduler gives for it at the card's course target
+ * (`retentionOf`). A tab rating at an older target is refused, and its message says to reload.
  */
 function checkRating(before, body, ratingName, at) {
     const retention = retentionOf(before);

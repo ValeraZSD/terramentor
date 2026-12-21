@@ -125,12 +125,19 @@ different cases, covered with the other limits under "What is NOT protected".
     nothing about you or your library.
   - **(d) The update check** described below, which is **off by default**, and the update
     download, which happens only when you press the update button.
-  - **(e) Web search for an ANSWER**, described under "Web search for answers", which is also
-    **off by default**.
+  - **(e) Web search for an ANSWER**, described under "Web search for answers", which is **on
+    in a new library**, whatever model or provider it uses (Settings → Web & research → "Let
+    answers use the web"). A library made by an earlier version keeps the setting it had: off,
+    unless you had turned it on.
   - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight".
+  - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
+    Models → Labs), described under "The screen teacher". While a session runs, and only then,
+    the server holds one connection to Google's Gemini Live and sends it your voice and pictures
+    of the one window or tab you shared (in the desktop app on Windows, of the one program you
+    picked and its pop-ups).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -391,8 +398,11 @@ different cases, covered with the other limits under "What is NOT protected".
     ChatGPT sign-in, pulling or deleting a local model): those stay with this computer or a password session. A connected device cannot read or change the API key, which
     needs the password. With no password, whoever is in (a connected device, the owner's
     Tailscale) may also connect or remove devices: no password means the owner trusts
-    whoever reaches the app that way. On the plain-HTTP local-network path the key crosses
-    the network in clear, like a password does, and like every cookie it is sent to any other
+    whoever reaches the app that way. With a password set, a connected device's key alone
+    removes only that device itself and cannot turn the Tailscale switch: removing another
+    device or changing the switch takes this computer or a password session, so a stolen
+    key cannot lock the owner's other devices out. On the plain-HTTP local-network path the
+    key crosses the network in clear, like a password does, and like every cookie it is sent to any other
     site on the same host name whatever its port.
   - The **computer's own Tailscale account**, **only while no password is set**:
     `tailscale serve` strips any incoming `Tailscale-User-Login` and sets the real one (none for
@@ -639,6 +649,16 @@ different cases, covered with the other limits under "What is NOT protected".
   another instrument) is listed as unsaved, with why. The checking models see what a learner would (the question,
   the options, the PNG the runner drew, a session's brief) or a rubric and answers to grade,
   never the instrument's code. Pinned by `tools/instrument-model-gates.mjs`.
+  An outside agent may build instruments too, through the MCP server's build tools
+  (`server/agentBuilds.js`, `/api/agent/build/*`, behind the same password check as every
+  `/api/agent` route). It drives the builder's own tools (`buildSession`): what it sends is code
+  and a manifest, run only in the same child process and sandbox, never evaluated by the route
+  or the MCP server; checks 5 and 6 run on the app's own Checks job under the same caps, so
+  there is no new outbound host. The model it names is self-reported and stored as such. One
+  build per topic holds against the app's own builder both ways; a build is named by a random
+  token, ends after 30 minutes idle, and at most 8 are open at once; one call's arguments are
+  600 KB at most. Pinned by `tools/agent-build-gates.mjs`; the password check on the route by
+  `tools/route-table-gates.mjs`, as for every `/api` route.
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
   multipart body is judged on its `Content-Length` before any of it is read: over the route's
   cap it is refused, and a body that declares no length at all (a chunked upload) is refused
@@ -1052,12 +1072,19 @@ on the program, or named with `--open <file>` opens in the app's window on the c
 
 ## Web search for answers
 
-The assistant can look something up while answering. It is the only thing in the
-app that sends **what you typed** rather than a title the app already holds, so it ships off
-and is described here in the same detail as the update check.
+The assistant can look something up while answering. It is the only thing in the app whose
+search terms are written from **what you typed** rather than from a title the app already
+holds, so it is described here in the same detail as the update check, and it is said where
+you set it up and under every message box while it is on.
 
-- **It ships off.** Settings → Web & research → "Let answers use the web" is one switch, and it
-  starts off. Off, no code path here opens a socket.
+- **On in a new library, one switch to turn off.** Settings → Web & research → "Let answers
+  use the web" is one switch. A library this version creates starts with it on, for every
+  model and provider: a local model and a hosted one search the same way. A library made by an
+  earlier version keeps what it had, which is off unless you turned it on, so an update
+  switches nothing on (`server/database.js` writes `off` for such a library the first time it
+  opens it, and `tools/ai-tools-gates.mjs` boots both kinds). The welcome screen says it under
+  the model step, and the Settings switch says what is sent. Off, no code path here opens a
+  socket.
 - **Who decides, once it is on.** The model does, for each question: it is asked whether
   answering needs anything looked up, and most of the time the answer is no. The switch is
   the permission; the model chooses the occasion. Each chat says under its message box
@@ -1173,7 +1200,7 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
 - **What is kept.** Only photos under CC0, public domain, CC BY or CC BY-SA, of a sensible size
   and shape, that the archive does not mark non-free or restricted. Each is stored in the
   library's media folder, so the course works offline, with the author, licence and source page
-  the archive records for it; a topic's page shows that credit, with links, under each photo.
+  the archive records for it; a press on a photo opens it full screen with that credit, with links, along the bottom.
   Where a photo is asked about (a round of "Which one is this?", a photo card's front) the
   credit waits until the answer is given, because an author or a file page often names the
   place; small previews in a card list or the card editor show none. A JSON export carries the credit, a course bundle the files as well. The credit is the
@@ -1181,9 +1208,130 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   this app.
 - **Models.** The course's model names the examples and picks among the search results by
   number. When the vision job's model is known to see images, it also looks at each photo
-  before it is kept (at most 24 a run). These calls go to your configured endpoints, like the
-  rest of course creation.
+  before it is kept (at most 24 a run). In a lesson of several parts, before a part is written
+  while photos have no part yet and more than one part could take them, the course's model is
+  sent the topic's title, the parts' titles and focuses and what each of those photos shows
+  (words only, no image), and answers which part shows each.
+  These calls go to your configured endpoints, like the rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
+
+## The screen teacher
+
+A Labs feature: a teacher that watches one window or tab you share, listens to you, talks back
+and draws marks on a copy of that window inside the app, or, in the desktop app on Windows, on
+the window itself (`server/live/`, `server/routes/live.js`, and the helper described below).
+
+- **Off by default.** Settings → AI & Models → Labs → "Screen teacher". Turning it on asks you to
+  confirm that the Gemini key you saved is on a paid plan, because Google may use what a
+  free-tier key sends to improve its products. The setting belongs to the device, never synced.
+- **Where it connects.** One WebSocket from the server (never the browser) to
+  `wss://generativelanguage.googleapis.com`, opened when you start a session and closed when you
+  pause or end it, and also on its own: a pause when nothing in the window has changed and
+  nothing has been heard for 10 minutes; a pause when nothing has been heard for 30 minutes,
+  however much the window changes ("heard" is any words transcribed from the microphone, so
+  speech it picks up from your speakers counts too); an end once no page has had the session
+  open for 30 seconds after it connected (checked every 5 seconds, so within 35); an end, within 5 seconds, when the
+  Labs switch is turned off, also while a session is still connecting. A connection still being
+  opened when you pause or end is closed as soon as it opens, before anything is sent on it. It goes
+  through `safeWebSocket` in `server/netSafety.js`: the host is vetted and its address pinned
+  like every other outbound request, and a close that does not finish within 6 seconds, whichever
+  end began it, is cut there. A long session reconnects to the same host when Google
+  asks it to; a paused one holds no connection.
+- **The key.** The Gemini key saved in Settings, and only one saved for Google's address
+  (`https://generativelanguage.googleapis.com`), read on the server through `server/secrets.js`
+  and sent in the `x-goog-api-key` header of that connection, never in an address, a log line or
+  an answer to the page.
+- **What it sends.** Your microphone, as 16 kHz audio, while a session is live; pictures of the
+  window or tab you picked, which the page sends only when something in it changed, up to
+  1600 px on the long side, and the server passes on at most one changed picture a second (it
+  refuses one over 4096 px on a side, or one whose size it cannot read); when the teacher asks
+  to look closer, an enlarged crop of the newest picture at once, followed by that picture
+  again (a picture from before a pause is neither sent nor enlarged after it); the help level
+  you chose and the teacher's own notes from this session. The app refuses a whole-screen share before anything is sent. When you
+  press Pause or the browser's own "Stop sharing", the page asks the server to pause the session,
+  again if no answer comes (three tries, 2 seconds apart), and again whenever the server reports
+  the session live while the page holds it.
+  Nothing from your library is sent.
+- **What the teacher is told to keep.** Its own notes go back into its standing instructions
+  for the rest of the session (up to 40), so they outlive its capped memory. A note is written by
+  the model and can echo text that was on the shared window, so a window built to steer the
+  teacher can leave notes that keep steering it until the session ends. The notes are shown to
+  you as they are written; the teacher stops being given them when the session ends.
+- **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
+  said and the notes live in memory. The server drops them when the session ends; the page keeps
+  what was said and the notes in its memory until you start another session or leave the page,
+  and shows the notes on the session's summary. When the activity log is on, it records one line per session: how long it ran, its
+  live minutes, marks and turns, and why it ended (such as `learner` or `labs-off`), never the
+  audio, the pictures, the words or the notes.
+- **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
+  app is the live time it was connected.
+
+### In the desktop app on Windows: the helper
+
+In the desktop app on Windows 10 version 2004 (build 19041) or later, you pick the program from
+a list instead of the browser's share dialog, and the teacher marks that program's window itself.
+A small Windows program does the watching and the drawing: `TerramentorLiveHelper.exe`, built
+from `desktop/helper/LiveHelper.cs` by the C# compiler that ships with Windows (the desktop
+package carries it; a checkout builds it on first use into `desktop/helper/.build/`). Outside the
+desktop app, or on an older Windows, the page shares a window through the browser as above.
+
+- **Who can talk to it.** Only the server that started it. It opens no port and listens on
+  nothing: the server writes lines of JSON to its standard input and reads its answers from its
+  standard output (`server/live/helperProtocol.js`). The server sends eight kinds of message and
+  takes nine. Each side refuses a line of another kind or longer than 64 KB to the helper or 4 MB
+  from it, and the server also refuses one with a field of the wrong shape; a refusal never
+  quotes the line. The window list, a session on a window, and every route of one (its events,
+  sound, help level, pause, resume, mute, another window after one closed) answer only a request
+  from this computer, and under the desktop launcher only one that carries the owner proof; a
+  request relayed by a proxy is refused before the helper hears of it. Another device that may
+  use the server learns only that a window session runs: its id, its state (connecting, live,
+  paused or ended), its help level, that it is on a window, a count that moves only when one of
+  those changes, and
+  its epoch, a count that moves at every pause and at a resume asked for while it is live, so
+  a pause between two looks shows. It does not learn which window, what the teacher noted, how long
+  it ran, whether the microphone is off, whether a password is being typed, or anything else
+  that happens in it. It may end the session, which stops the pictures and drops the session's notes
+  with it.
+- **How it runs.** Started by the server when the window list or a window session is asked for,
+  hidden, with only `SystemRoot`, `windir`, `TEMP` and `TMP` from the environment (a provider key
+  in the server's variables never reaches it). It is let go once two minutes pass with no window
+  session and no window list asked for: asked to quit, and killed if it has not within 2 seconds. It exits by itself when its
+  input closes, so it never outlives the server. It makes no network connection of its own: the
+  teacher's one connection is still the server's.
+- **What it reads of the screen.** Pictures of the window you picked and of that program's own
+  pop-ups (menus, dialogs): windows the picked one owns, pop-ups its own thread made, and dialogs
+  of that thread that name no owner (a message box, pictured although you could also pick it on
+  its own), never the desktop or the taskbar (File Explorer's windows share their process) nor
+  any other window of the program you could have picked instead. For a Store app, the app's own process and thread count as the window's. It
+  uses Windows' window capture, which draws its yellow border round the window while it runs. It
+  looks every half second and sends a picture only when something changed, up to 1600 px on the
+  long side; the server checks that each one is the size it says and applies the same limits as
+  to a page's pictures. Through UI Automation it reads the position, kind and name of the control
+  a mark is drawn on, only in the watched window and its pop-ups (checked again once the control is
+  found, by the window it or its nearest ancestor with one belongs to, as another window of the same
+  program may have come in front), never the text in a field; when a watch starts it
+  reads the kind of the watched window itself, so the first mark does not wait for that program. To place its strip it is
+  told which window comes to the front, never what is in it.
+  The window list it gives the page holds each window's title, program name and icon, and goes
+  only to the page on this computer.
+- **Passwords.** While the control with the focus in that program is a password field, and for
+  1.5 seconds after, it sends no picture; the strip and the page say so. It looks again just
+  before each picture goes. For a Store app the program is the app's own process, not the frame
+  Windows draws round it. It relies on the program saying the field holds a password: a
+  Windows password box always does; a field only UI Automation calls one (browsers, many newer
+  programs) is asked about while the program is in front, and a hold it set stays while the
+  program is behind another window. Behind another window such a field cannot be asked about,
+  so a watch that starts there sees it as a password field only once the program is in front.
+- **What it draws.** Two windows of its own: the marks, laid over the program, which clicks go
+  through, and a strip beside it with the status, the teacher's words and Pause, Mute and End.
+  Neither takes the focus, and both are left out of every screen capture (Windows'
+  `WDA_EXCLUDEFROMCAPTURE`), the teacher's and any other program's; should Windows refuse that,
+  the log says so. The teacher's own pictures never hold them either way: the capture is of the
+  picked window alone.
+- **The pause key.** While a window is watched it holds Ctrl+Alt+Shift+P, which only pauses the
+  session, from any program. When another program already holds that key, the strip shows none.
+- **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a
+  window title or the words on a window. Nothing of the window is written to disk.
 
 ## The MCP server (an agent in another app)
 
@@ -1350,6 +1498,10 @@ about ten minutes:
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   With "Let answers use the web" on (it is, in a new library), an assistant answer that looks
+   something up reaches the same search hosts, and the page or two it opens from their results,
+   for that answer only; every query it sent is listed in the answer. Pressing **Save link** on
+   a link the assistant offers opens that one page.
    Reading a link added as course material reaches that link's host (and `www.youtube.com` for
    a video, up to six requests), once per link pasted, dropped or added in the New course
    window, or per press of Create on the assistant's card. Any of
@@ -1357,6 +1509,11 @@ about ten minutes:
    each vetted like the first address (never your own machine or network, unless the server
    was started with `ALLOW_PRIVATE_FETCH=1`; cloud metadata addresses stay refused): a page link's
    redirect may reach another host, a caption request's only one on `youtube.com`.
+   With the screen teacher turned on under Labs, a session you start holds one connection to
+   `generativelanguage.googleapis.com` while it is live, and none once it is paused or ended (a
+   connection still being opened at that moment closes as soon as it opens). If the AI features
+   above also use a Gemini key, they reach the same host: check the teacher with them pointed
+   elsewhere.
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.

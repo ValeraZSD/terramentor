@@ -277,17 +277,12 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
             }
         }
 
+        // Topics by title: the outline carries no topic's text, and the
+        // library's search below matches Overviews and notes.
         for (const n of nodes) {
             if (currentProjectId && n.project_id !== currentProjectId) continue;
-            const titleMatch = tokens.every(t => n.title.toLowerCase().includes(t));
-            const descMatch = tokens.every(t => (n.description || '').toLowerCase().includes(t));
-            const notesMatch = tokens.every(t => (n.notes || '').toLowerCase().includes(t));
-            if (titleMatch || descMatch || notesMatch) {
+            if (tokens.every(t => n.title.toLowerCase().includes(t))) {
                 const project = projects.find(p => p.id === n.project_id);
-                const bestField = titleMatch ? 'title' : descMatch ? 'description' : 'notes';
-                const snippet = bestField !== 'title'
-                    ? (bestField === 'description' ? n.description : n.notes || '').slice(0, 120).replace(/\n/g, ' ')
-                    : '';
                 results.push({
                     type: 'node',
                     projectId: n.project_id,
@@ -296,10 +291,10 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
                     nodeId: n.id,
                     title: n.title,
                     status: n.status,
-                    matchField: bestField,
-                    snippet,
+                    matchField: 'title',
+                    snippet: '',
                     matchRanges: [],
-                    score: titleMatch ? 0.85 : descMatch ? 0.5 : 0.3,
+                    score: 0.85,
                 });
             }
         }

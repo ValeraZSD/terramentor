@@ -48,21 +48,22 @@ import { getSetting } from './settingsStore.js';
 import { getProjectLanguage } from './language.js';
 import { WORK_LEAF } from './today.js';
 import { syncPhotoCards } from './photoCards.js';
+import { statementCache } from './statements.js';
+import { parseJsonText } from './jsonRepair.js';
+import { rewriteAskedFor } from './itemReports.js';
 
 // Every statement compiled once: some run per topic, per photo and per lesson.
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 export const PHOTO_SETTING = 'creation_find_photos';
 export const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 const API_HOST = 'commons.wikimedia.org';
 /** The longest source address a course file may carry (curriculumSchema.js `httpsUrl`). */
 const SOURCE_MAX = 600;
-/** Where the archive serves a file: its thumbnails moved from the upload host
- *  to their own host (Nov 2026), and either may answer or redirect. */
+/**
+ * Where the archive serves a file: the upload host or the thumbnail host;
+ * either may answer or redirect.
+ */
 const FILE_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
 /** One of the thumbnail widths Wikimedia keeps rendered; any other width is
  *  a new rendering on their servers and is answered 429. */
@@ -101,11 +102,6 @@ const DRAWING_MIMES = new Set(['image/svg+xml']);
  *  thumbnail width, so anything bigger is not its rendering. */
 const DRAWING_MAX_SIDE = 2000;
 
-// ---------------------------------------------------------------------------
-// Licences and credit
-// ---------------------------------------------------------------------------
-
-/** HTML from the archive's metadata as one plain line. */
 export function plainText(html, max = 300) {
     return String(html ?? '')
         .replace(/<[^>]*>/g, ' ')
@@ -183,8 +179,8 @@ const httpsOn = (raw, hosts) => {
         // the archive's.
         if (u.protocol !== 'https:' || u.username || u.password
             || !(typeof hosts === 'string' ? u.host === hosts : hosts.has(u.host))) return null;
-        // The archive tags its addresses with campaign parameters; the file
-        // is the same without them, and the request carries less.
+        // The archive tags addresses with campaign parameters; they are
+        // stripped.
         for (const k of [...u.searchParams.keys()]) if (/^utm_/i.test(k)) u.searchParams.delete(k);
         return u.toString();
     } catch { return null; }
@@ -247,10 +243,6 @@ const candidateLabel = (c) => {
     bits.push(`${c.width}x${c.height}`);
     return bits.join(' | ').slice(0, 420);
 };
-
-// ---------------------------------------------------------------------------
-// Talking to the archive
-// ---------------------------------------------------------------------------
 
 /** Wikimedia refuses generic agents; this one names the app and where to
  *  reach its maintainers, and nothing about the person using it. */
@@ -383,10 +375,6 @@ async function downloadPhoto(candidate, { signal, stats }) {
     return { buf, type };
 }
 
-// ---------------------------------------------------------------------------
-// The model's part
-// ---------------------------------------------------------------------------
-
 const cleanLine = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 /** A model's words about an example, without any address in them: a name is
  *  shown and searched for, never followed. */
@@ -512,10 +500,6 @@ async function lookAtPhoto(buf, mime, row, { signal, drawing = false }) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The library's part
-// ---------------------------------------------------------------------------
-
 const fileNameFor = (candidate, ext) => {
     const base = candidate.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '')
         .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, '_').slice(0, 120) || 'photo';
@@ -541,18 +525,15 @@ function keepPhoto(projectId, row, candidate, buf, type, checkedBy) {
 
 const rowsOf = (nodeId) => stmt('SELECT * FROM node_photos WHERE node_id = ? ORDER BY position, id').all(nodeId);
 
-// ---------------------------------------------------------------------------
-// A run: one course, or one topic again
-// ---------------------------------------------------------------------------
-
 /** Runs in progress, by project: `{ controller, nodes: Set<nodeId> }`. */
 const running = new Map();
 let chain = Promise.resolve();
 
 export const photosRunning = (projectId) => running.has(Number(projectId));
-/** How each course's last whole-course run ended, since the server started:
- *  `{ outcome, topics, found }`. The course page tells the learner who pressed
- *  Find photos what came of it. */
+/**
+ * How each course's last whole-course run ended, since the server started: `{
+ * outcome, topics, found }`.
+ */
 const lastRuns = new Map();
 export const lastPhotoRun = (projectId) => lastRuns.get(Number(projectId)) ?? null;
 
@@ -577,7 +558,6 @@ function markLookedFor(projectId) {
 }
 const nodeRunning = (nodeId, projectId) => !!running.get(Number(projectId))?.nodes.has(Number(nodeId));
 
-/** The course's topics, in the order it is studied. */
 export function topicsInOrder(projectId) {
     return stmt(`
         WITH RECURSIVE ordered AS (
@@ -888,10 +868,6 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
 /** Is the setting on that lets course creation look for photos? (On by default.) */
 export const photosWanted = () => getSetting(PHOTO_SETTING, 'true') !== 'false';
 
-// ---------------------------------------------------------------------------
-// Reading them back
-// ---------------------------------------------------------------------------
-
 /**
  * At startup no run exists, so a row a stopped process left waiting is
  * 'none', and its topic offers Look again. Returns how many rows changed;
@@ -980,10 +956,6 @@ export async function awaitTopicPhotos(nodeId, { timeoutMs = 45_000, signal } = 
     return lessonPhotos(nodeId);
 }
 
-// ---------------------------------------------------------------------------
-// Markers in lesson text
-// ---------------------------------------------------------------------------
-
 const PHOTO_REF = /\[\[photo:(\d{1,2})\]\]/g;
 /** A marker as the app stores it: the photo's uuid, on a line of its own. */
 export const STORED_PHOTO_MARKER = /^\[\[photo:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]$/;
@@ -1011,30 +983,138 @@ export function placePhotoMarkers(text, photos) {
     return { text: out, placed };
 }
 
-/** The uuids a stored part places, in order. */
 export function placedPhotoIds(text) {
     return [...String(text ?? '').matchAll(/\[\[photo:([0-9a-f-]{36})\]\]/g)].map(m => m[1]);
+}
+
+/**
+ * A topic's lesson parts as written so far: `[{ part, content, reported,
+ * again }]`, from the stream's rows (part i at seq i * 2 - 1) and the saved
+ * ones (server/savedLessons.js), so a finished topic counts too. `reported`:
+ * the learner reported it wrong, so it is shown nowhere and its markers
+ * place nothing. `again`: a new version of it is asked for, or, reported, its
+ * rewrite is (`rewriteAskedFor`); a part reported with none asked is not
+ * written again.
+ */
+function lessonPartRows(nodeId) {
+    return stmt(`SELECT id, node_id, result, (seq + 1) / 2 AS part, content,
+            CASE WHEN json_valid(result) THEN COALESCE(json_extract(result, '$.reported'), 0) ELSE 0 END AS reported,
+            CASE WHEN json_valid(meta) AND json_extract(meta, '$.newVersionAsked') IS NOT NULL THEN 1 ELSE 0 END AS again
+        FROM feed_items WHERE node_id = ? AND kind = 'lesson'
+        UNION ALL SELECT NULL AS id, node_id, NULL AS result, part_index AS part, content, reported, 0 AS again
+        FROM lessons WHERE node_id = ? AND superseded_at IS NULL`).all(nodeId, nodeId)
+        .map(r => ({
+            part: r.part, content: r.content, reported: r.reported,
+            again: r.again || (r.reported && r.id != null && rewriteAskedFor(r) != null) ? 1 : 0,
+        }));
+}
+
+/**
+ * Which part of the lesson shows each photo, as the topic's plan records it
+ * (`photoParts.map`, photo uuid → part number; feedGen.js `givePhotosParts`),
+ * or null when it records none (a lesson of one part, a plan written before).
+ */
+export function photoPartsOf(nodeId) {
+    const meta = parseJsonText(stmt(`SELECT meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId)?.meta);
+    const map = meta?.photoParts?.map;
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : null;
+}
+
+/**
+ * What the plan has yet to decide before part `partIndex` of `partCount` is
+ * written: `{ pinned, todo, open, shownIn }`.
+ * - `pinned`: a photo a part already places that the plan gives no part (a
+ *   part written before plans gave any), to that part, so the plan agrees
+ *   with the page. This part's own count too: written again, it keeps them.
+ * - `todo`: the photos (`lessonPhotos`) no part has.
+ * - `open`: the parts `todo` may go to: this one, any not written yet, and
+ *   any whose new version is asked for. A written part is not given a photo
+ *   its text never mentions.
+ * - `shownIn`: by part, the subjects of the photos each written part places.
+ */
+export function photoPartsTodo(nodeId, photos, partIndex, partCount) {
+    const map = photoPartsOf(nodeId) || {};
+    const pinned = {};
+    const given = (u) => Object.hasOwn(map, u) || Object.hasOwn(pinned, u);
+    const subject = new Map(photos.map(p => [p.uuid, p.subject]));
+    const rows = lessonPartRows(nodeId);
+    const shownIn = {};
+    for (const r of rows) {
+        if (r.reported || r.part < 1 || r.part > partCount) continue;
+        for (const u of placedPhotoIds(r.content)) {
+            if (!subject.has(u)) continue;
+            if (!given(u)) pinned[u] = r.part;
+            if (r.part === partIndex) continue;
+            const list = (shownIn[r.part] ??= []);
+            if (!list.includes(subject.get(u))) list.push(subject.get(u));
+        }
+    }
+    const todo = photos.filter(p => !given(p.uuid));
+    // A part's saved row never carries the new-version mark its stream row does.
+    const again = new Set(rows.filter(r => r.again).map(r => r.part));
+    const written = new Set(rows.map(r => r.part));
+    const open = [];
+    for (let i = 1; i <= partCount; i++) if (i === partIndex || !written.has(i) || again.has(i)) open.push(i);
+    return { pinned, todo, open, shownIn };
+}
+
+/**
+ * `photos` given to the `open` parts in their order, as evenly as they go
+ * (uuid → part): what the plan records when no answer placed them, so the
+ * first part never takes them all.
+ */
+export function spreadPhotos(photos, open) {
+    return Object.fromEntries(photos.map((p, k) => [p.uuid, open[Math.floor(k * open.length / photos.length)]]));
+}
+
+/**
+ * The photos a lesson part may place, as `{ offer, shown }` (`shown`: how
+ * many were left out): the topic's photos (`lessonPhotos`) the plan gives
+ * this part (`photoPartsOf`), less any another part already shows. Offered
+ * every photo, part 1 of a three-part lesson placed them all and parts 2
+ * and 3 had none. The part's own earlier version does not count, so a part
+ * written again keeps its photos; a part reported wrong is shown nowhere and
+ * does not count either. With no plan record (one part), every photo no
+ * other part shows. `offer` is null for a topic not learned by sight.
+ */
+export function photosForPart(nodeId, photos, partIndex) {
+    if (!Array.isArray(photos)) return { offer: null, shown: 0 };
+    const elsewhere = new Set(lessonPartRows(nodeId).filter(r => r.part !== partIndex && !r.reported).flatMap(r => placedPhotoIds(r.content)));
+    const map = photoPartsOf(nodeId);
+    const ours = (u) => !map || !Object.hasOwn(map, u) || map[u] === partIndex;
+    const offer = photos.filter(p => !elsewhere.has(p.uuid) && ours(p.uuid));
+    return { offer, shown: photos.length - offer.length };
 }
 
 /**
  * A lesson card's photos: the ones its text places (`photos`, drawn where
  * their markers stand) and, on one part of the topic, the ones no part
  * places (`photoStrip`, drawn after the text): on the first part while no
- * part places any, else on the last. A topic with no photos adds nothing.
+ * part places any, else on the last. A photo the plan gives a part not yet
+ * written waits for that part while the topic is taught: in the strip it
+ * would be shown twice, there and then in its part. So does one the plan
+ * gives no part yet while a part is still to be written, which will be given
+ * it. A topic with no photos adds nothing.
  */
 export function lessonPhotoFields(nodeId, content, { partIndex = 1, partCount = 1 } = {}) {
     const rows = rowsOf(nodeId).filter(r => r.status === 'found' && r.hash);
     if (!rows.length) return {};
     const views = new Map(rows.map(r => [r.uuid, photoView(r)]));
     const here = [...new Set(placedPhotoIds(content))].filter(u => views.has(u));
-    // The stream's parts and the saved ones (server/savedLessons.js): a
-    // finished topic is shown from the saved parts.
-    // A part reported wrong is shown nowhere, so its markers place nothing.
-    const placedAnywhere = new Set(stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson'
-            AND CASE WHEN json_valid(result) THEN COALESCE(json_extract(result, '$.reported'), 0) ELSE 0 END = 0
-        UNION ALL SELECT content FROM lessons WHERE node_id = ? AND superseded_at IS NULL AND reported = 0`)
-        .all(nodeId, nodeId).flatMap(r => placedPhotoIds(r.content)));
-    const unplaced = rows.filter(r => !placedAnywhere.has(r.uuid)).map(r => views.get(r.uuid));
+    const parts = lessonPartRows(nodeId);
+    const placedAnywhere = new Set(parts.filter(r => !r.reported).flatMap(r => placedPhotoIds(r.content)));
+    const map = photoPartsOf(nodeId);
+    // A part written again (`again`) is still to be written: its new version places its photos.
+    const awaiting = new Set(parts.filter(r => r.again).map(r => r.part));
+    const written = new Set(parts.filter(r => !awaiting.has(r.part)).map(r => r.part));
+    // A lesson of several parts holds photos back with or without a map yet:
+    // the next part's writer gives them parts (feedGen.js `givePhotosParts`).
+    const taught = partCount > 1 && !['completed', 'skipped'].includes(stmt('SELECT status FROM live_nodes nodes WHERE id = ?').get(nodeId)?.status);
+    // A photo the plan gives no part yet goes to a part still to be written, if one is left.
+    let unwritten = false;
+    for (let i = 1; i <= partCount; i++) if (!written.has(i)) unwritten = true;
+    const waits = (u) => taught && (map && Object.hasOwn(map, u) ? !written.has(map[u]) : unwritten);
+    const unplaced = rows.filter(r => !placedAnywhere.has(r.uuid) && !waits(r.uuid)).map(r => views.get(r.uuid));
     const stripHere = placedAnywhere.size === 0 ? partIndex === 1 : partIndex === partCount;
     return {
         ...(here.length ? { photos: here.map(u => views.get(u)) } : {}),

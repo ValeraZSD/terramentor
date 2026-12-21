@@ -1,15 +1,9 @@
 // Settings rows read and written by the routes and the startup jobs.
-import db from './database.js';
 import { masteryCheckSize } from './questionLog.js';
+import { readSetting, writeSetting } from './statements.js';
 
-/** Read a single setting value with a fallback. */
 function getSetting(key, fallback) {
-    try {
-        const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-        return row && row.value != null ? row.value : fallback;
-    } catch {
-        return fallback;
-    }
+    return readSetting(key) ?? fallback;
 }
 
 /** A stored number, or the fallback when the row is missing or not a number. A 0 is kept. */
@@ -18,7 +12,6 @@ function numberSetting(key, fallback) {
     return Number.isFinite(value) ? value : fallback;
 }
 
-/** Resolved configuration for the mastery / completion gate. */
 function getGateConfig() {
     const mode = getSetting('mastery_gate_mode', 'enforced');
     return {
@@ -30,7 +23,6 @@ function getGateConfig() {
     };
 }
 
-const setSettingValue = (key, value) =>
-    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+const setSettingValue = writeSetting;
 
 export { getGateConfig, getSetting, setSettingValue };

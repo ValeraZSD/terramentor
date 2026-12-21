@@ -11,8 +11,7 @@ import { FAILURE_TEXT, REGION_KEY_HINT, SIGN_IN_FAILURE_TEXT, providerOf } from 
 import { ProviderMark } from './ProviderTile';
 import ProviderPicker from './ProviderPicker';
 import AddConnectionDialog from './AddConnectionDialog';
-
-const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
+import { hostOf } from '../../../utils/url';
 
 /**
  * Settings → AI & Models → Connections: every way this library has connected
@@ -25,11 +24,13 @@ const hostOf = (url: string) => { try { return new URL(url).host; } catch { retu
  * With nothing connected the services are offered right here, not behind a
  * button: the empty state IS the first step of the dialog.
  */
-export default function ConnectionsPanel({ onChanged, onActive }: {
+export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
     /** The connection in use (or its model) changed: re-ask the server who answers. */
     onChanged: () => void;
     /** The connection in use, each time the list is read (null: none). */
     onActive?: (c: SavedConnection | null) => void;
+    /** Whether the server sets the model itself, each time the list is read. */
+    onFixed?: (fixed: boolean) => void;
 }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -44,8 +45,12 @@ export default function ConnectionsPanel({ onChanged, onActive }: {
     const dismissed = useRef(new Set<number>());
     const activeRef = useRef(onActive);
     activeRef.current = onActive;
+    const fixedRef = useRef(onFixed);
+    fixedRef.current = onFixed;
     useEffect(() => {
-        if (data) activeRef.current?.(data.connections.find(c => c.active) ?? null);
+        if (!data) return;
+        activeRef.current?.(data.connections.find(c => c.active) ?? null);
+        fixedRef.current?.(!!data.modelFixed);
     }, [data]);
 
     // Reads overlap (a pick, a test, a switch each ask): only the newest is drawn,
@@ -168,6 +173,16 @@ export default function ConnectionsPanel({ onChanged, onActive }: {
     };
 
     if (!data) return <div className="h-24" aria-hidden="true" />;
+    // A server that sets the model itself (its extension refuses the provider
+    // setting): the model is not the learner's to connect, so it says so and
+    // offers no connection, sign-in or key.
+    if (data.modelFixed) {
+        return (
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+                {t("AI is already set up here, so there is nothing to connect.")}
+            </p>
+        );
+    }
     // The one in use first: it is the one the rest of the page is about.
     const list = [...data.connections].sort((a, b) => Number(b.active) - Number(a.active));
 

@@ -1,49 +1,40 @@
 /**
- * Keep the computer from sleeping while a course is being built.
+ * Keeps the computer from sleeping while a course is being built. Desktop app
+ * only: under Docker or `npm run dev` nothing starts.
  *
- * A course is written by this process in the background, often for many
- * minutes, and a laptop left alone (or locked) goes to sleep on its idle timer
- * and pauses it. So while at least one creation run holds a model slot, the
- * desktop app asks the system not to sleep on its own. The screen may still
- * turn off, and a closed lid or a sleep the person asks for still wins. The
- * request goes back a few seconds after the last run ends (long enough for a
- * course waiting in line to take it over), or when a run has gone quiet for
- * longer than any step of it can take.
+ * While at least one creation run holds a model slot, the app asks the system not
+ * to sleep on its own. The screen may still turn off; a closed lid or a sleep the
+ * person asks for still wins. The request goes back shortly after the last run
+ * ends, or when a run has been quiet longer than any step of it can take.
  *
- * Node has no call for this, so a small helper process holds the request, one
- * per system's own tool, and the request lasts exactly as long as the helper:
- *   - Windows: PowerShell calls SetThreadExecutionState(ES_CONTINUOUS |
- *     ES_SYSTEM_REQUIRED) through a P/Invoke defined at run time (no Add-Type,
- *     which needs a C# compiler that fails on some profile paths), then waits on
- *     its input;
- *   - macOS: caffeinate -i, which also ends when this process does (-w);
- *   - Linux: a logind idle inhibitor (systemd-inhibit --what=idle) around a
- *     `cat` that waits on its input. Never a "sleep" lock: that would refuse a
- *     suspend the person asks for.
- * On Windows and Linux the helper's input is a pipe this process holds, so if
- * the server dies the pipe closes and the helper ends with it; on macOS -w
- * watches the server's pid. No request outlives the app.
+ * Node has no call for this, so a helper process holds the request for exactly as
+ * long as it lives:
+ *   - Windows: PowerShell calls SetThreadExecutionState through a P/Invoke
+ *     defined at run time (no Add-Type: it needs a C# compiler that fails on some
+ *     profile paths), then waits on its input;
+ *   - macOS: caffeinate -i, which -w ends with this process;
+ *   - Linux: systemd-inhibit --what=idle around a `cat` that waits on its input.
+ *     Never a "sleep" lock: it would refuse a suspend the person asks for.
+ * On Windows and Linux the helper's input is a pipe this process holds, so the
+ * helper ends if the server dies.
  *
- * Desktop app only. Under Docker or `npm run dev` there is no laptop of the
- * learner's to keep awake, and nothing is started.
- *
- * On a Modern Standby laptop running on battery, Windows ends such requests a
- * few minutes after the sleep timeout, by design; plugged in they hold.
+ * On a Modern Standby laptop on battery, Windows ends such requests a few minutes
+ * after the sleep timeout, by design.
  */
 import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { isDesktop } from './desktop.js';
 
-/** How long the helper outlives the last release. A course waiting in line
- *  takes its hold only once its wait for a model slot resolves, a few ticks
- *  after the run before it let go of the slot and then of its hold; the helper
- *  still running then is taken over, so no instant between two queued courses
- *  is without a request (a computer past its idle timeout sleeps in one). */
+/**
+ * How long the helper outlives the last release, so a queued course takes it
+ * over and no instant between two courses is without a request.
+ */
 export const STOP_GRACE_MS = 5_000;
 
-/** ES_CONTINUOUS (0x80000000) | ES_SYSTEM_REQUIRED (0x00000001). Not
- *  ES_DISPLAY_REQUIRED: the screen may turn off. Prints "awake" once the call
- *  succeeded (it returns the previous state, 0 on failure). */
+/**
+ * Not ES_DISPLAY_REQUIRED: the screen may turn off. Prints "awake" once the
+ * call succeeded (0 means failure).
+ */
 export const WINDOWS_SCRIPT = [
     "$a = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'TerramentorAwake'), 'Run')",
     "$t = $a.DefineDynamicModule('TerramentorAwake').DefineType('TerramentorAwake.Power', 'Public,Class')",
@@ -52,8 +43,7 @@ export const WINDOWS_SCRIPT = [
     // previous state (0x80000000 and up) is thrown as an error.
     "$m.SetImplementationFlags($m.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)",
     '$p = $t.CreateType()',
-    // Refused: end with an error, which the server logs, instead of waiting
-    // on a request that was never made.
+    // On refusal, exit with an error the server logs.
     "if ($p::SetThreadExecutionState([UInt32]2147483649) -eq 0) { exit 1 }",
     "[Console]::Out.WriteLine('awake'); [Console]::Out.Flush()",
     '[void][Console]::In.ReadToEnd()',
@@ -80,16 +70,14 @@ export function awakeCommand(platform = process.platform, pid = process.pid, env
 }
 
 /**
- * A counted hold: `hold()` returns its own `release()`; the helper runs while
- * any hold is out, and STOP_GRACE_MS past the last. Failing to start the
- * helper never fails the caller.
+ * A counted hold: `hold()` returns its own `release()`. The helper runs while
+ * any hold is out, and STOP_GRACE_MS past the last. A failed start never fails
+ * the caller.
  *
- * `hold({ quietMs })` lapses when its owner has given no sign of life
- * (`release.touch()`) for `quietMs`: a run stuck on something that never
- * answers then stops keeping the computer awake, while the run itself goes on.
- * A touch after the lapse takes the hold again.
+ * `hold({ quietMs })` lapses when `release.touch()` is not called for
+ * `quietMs`; a later touch takes it again.
  *
- * `now`, `setTimer`, `clearTimer` and `warn` are for the gate's stand-ins.
+ * `now`, `setTimer`, `clearTimer`, `warn` are gate stand-ins.
  */
 export function createAwakeHold({
     spawnFn = spawn, platform = process.platform, enabled = isDesktop, graceMs = STOP_GRACE_MS,
@@ -99,9 +87,8 @@ export function createAwakeHold({
     let holds = 0;
     let child = null;
     let stopTimer = null;
-    // A helper that cannot start, or ends while still wanted (blocked by
-    // policy, killed, missing), is said once per cause: the next run tries
-    // again, and would otherwise say the same thing every time.
+    // Each cause of a helper that cannot start or ends while wanted is said
+    // once; the next run would repeat it.
     const said = new Set();
     const sayOnce = (why, line) => {
         if (said.has(why)) return;
@@ -109,8 +96,8 @@ export function createAwakeHold({
         warn(line);
     };
 
-    // A program that is not installed (no systemd-inhibit on a Linux without
-    // systemd) stays missing while the app runs: it is not tried again.
+    // A missing program (no systemd-inhibit without systemd) is not tried
+    // again.
     let missing = false;
     const start = () => {
         const command = awakeCommand(platform);

@@ -37,6 +37,7 @@ await esbuild.build({
     platform: 'node',
     outfile: out,
     logLevel: 'silent',
+    loader: { '.css': 'empty' },
 });
 const { closedOptionSet, buildOptions, parseDrillSpec, answersMatch, drillBarFill, drillKeyOf, FLASHCARD_DRILL_KEY, itemSeconds, normalizeDrillTimeScale, DRILL_TIME_SCALES, drillTimeSummary } = await import(pathToFileURL(out).href);
 
@@ -69,7 +70,7 @@ async function withPlayer(body) {
     const stubs = {
         'react-i18next': `export const useTranslation = () => ({ t: (k, o) => (globalThis.__drillWords?.[k] ?? k).replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')) });
             export const initReactI18next = { type: '3rdParty', init() { } };`,
-        'api': 'export const api = {};',
+        'api': 'export const api = {}; export const newAttemptId = () => "attempt";',
         'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
         'MathText': `import { createElement } from 'react'; export default function MathText({ content }) { return createElement('span', null, content); }`,
         // The "This is wrong" flag pulls in the app store and Modal; the timer
@@ -78,6 +79,7 @@ async function withPlayer(body) {
         // passes its children through.
         'ReportItem': `import { createElement, Fragment } from 'react';
             export default function ReportItem() { return null; } export const reportedLine = () => "";
+            export const FLAG_FLOAT = ""; export const FLAG_FLOAT_SM = ""; export const FLAG_FLOAT_XS = ""; export const FLAG_IN_ROW = "";
             export function ReportScope({ children }) { return createElement(Fragment, null, children); }
             export function ReportLink() { return null; }`,
         'itemReportStore': `const state = { byRef: {}, load() { return Promise.resolve(); }, setReport() { } };
@@ -466,7 +468,7 @@ section('A drill keeps its last full round');
     const launcher = readFileSync(fileURLToPath(new URL('../src/components/drills/DrillLauncher.tsx', import.meta.url)), 'utf8');
     const modal = readFileSync(fileURLToPath(new URL('../src/components/drills/DrillModal.tsx', import.meta.url)), 'utf8');
     check('the round is recorded WITH its key and its items', /drillKey: spec\.key/.test(modal) && /items: result\.items/.test(modal)
-        && /recordDrillResult\(nodeId, round\.score, round\.total, round\.drillKey, round\.items, round\.id\)/.test(modal));
+        && /recordDrillResult\(nodeId, round\.score, round\.total, round\.drillKey, round\.items, round\.id[,)]/.test(modal));
     check('the launcher reads the stored score back', /api\.getDrillScores\(spec\.nodeId\)/.test(launcher));
 }
 

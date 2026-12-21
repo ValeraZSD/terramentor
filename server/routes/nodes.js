@@ -24,59 +24,38 @@ import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartsForProject } from '../headStart.js';
 import { markLearnerEdit } from '../courseUpdate.js';
+import { lazyStatement, statementCache } from '../statements.js';
 
 const app = routeTable('nodes');
 
-// NODES
+// Query params are an API contract: an unrecognised one is rejected, not
+// ignored, because a 200 with unfiltered rows reads as a successful filter.
+const NODES_QUERY_PARAMS = ['status', 'leavesOnly', 'shape'];
+// `shape=titles`: only what draws a course's rows by name (the creation
+// screen's tree), none of the figures.
+const NODES_SHAPES = ['titles'];
 
-// Query params are an API contract: an unrecognised one means the caller
-// believes it asked for something we never did. Answering 200 with unfiltered
-// rows reads as a successful filter and silently corrupts whatever the caller
-// computes next, so reject instead of ignoring.
-const NODES_QUERY_PARAMS = ['status', 'leavesOnly'];
+// What the outline draws, and nothing it does not: a topic's Overview,
+// Material and notes stay on the server until the topic is opened
+// (`GET /api/nodes/:id/text`); `has_text` says whether there is any. The text
+// was most of a written course's payload, and the creation screen asked for
+// the whole list again each time its front moved.
+const OUTLINE_COLUMNS = `n.id, n.project_id, n.parent_id, n.title, n.status, n.is_note, n.role, n.position,
+    n.scheduled_start, n.scheduled_end, n.estimated_weight,
+    (IFNULL(LENGTH(n.description), 0) + IFNULL(LENGTH(n.notes), 0) > 0) AS has_text`;
+const TITLE_COLUMNS = 'n.id, n.parent_id, n.title, n.is_note, n.position';
 
-app.get('/api/projects/:projectId/nodes', (req, res) => {
-    const unknown = Object.keys(req.query).filter(k => !NODES_QUERY_PARAMS.includes(k));
-    if (unknown.length > 0) {
-        return res.status(400).json({
-            ...apiError(`Unknown query parameter(s): ${unknown.join(', ')}`),
-            supported: NODES_QUERY_PARAMS,
-        });
-    }
-
-    const { status, leavesOnly } = req.query;
-    if (status !== undefined && !VALID_NODE_STATUSES.includes(status)) {
-        return res.status(400).json({
-            ...apiError(`Invalid status "${status}"`),
-            valid: VALID_NODE_STATUSES,
-        });
-    }
-
-    const filters = ['n.project_id = ?'];
-    const values = [req.params.projectId];
-    if (status !== undefined) {
-        filters.push('n.status = ?');
-        values.push(status);
-    }
-    // Opt-in leaf scope: the unit of work the progress counts are based on.
-    // Lets a caller reproduce node_count/completed_count without rebuilding
-    // the tree client-side to find out which rows are section headers.
-    if (leavesOnly === 'true') filters.push(LEAF_NODE);
-
-    // The card counts ride along so the tree's own rollup can use the same
-    // progress rule the server does (`topicFraction`, server/progress.js) —
-    // without them the workspace bars would still be counting ticks while the
-    // project card counts cards, which is exactly the two-numbers-for-one-thing
-    // this app keeps having to fix. Aggregated once, not per row: a correlated
-    // subquery here runs a thousand times on the big projects. `attempts` is
-    // the learner's own answers on the node (a seeded prior has none), which
-    // is what keeps a topic at mastery 0.98 from reading "Not started"
-    // (`leafStatus`, src/utils/tree.ts; `LEAF_STATUS`, server/today.js).
-    refreshTopicDates();
-    const nodes = db.prepare(`
-        SELECT n.id, n.uuid, n.project_id, n.parent_id, n.title, n.description, n.notes, n.status,
-               n.is_note, n.role, n.position, n.scheduled_start, n.scheduled_end, n.estimated_weight,
-               n.completed_at, n.created_at, n.updated_at,
+// The card counts ride along so the tree's rollup uses the server's progress
+// rule (`topicFraction`, server/progress.js). Aggregated once, not per row:
+// a correlated subquery would run per row. The grouping reads only this
+// course's cards: SQLite does not push the outer `project_id` into it, so
+// without its own filter it grouped every card in the library. `attempts` is
+// the learner's own answers on the node (a seeded prior has none), which
+// keeps a high-mastery topic from reading "Not started" (`leafStatus`,
+// src/utils/tree.ts; `LEAF_STATUS`, server/today.js).
+export function outlineSource(filters = []) {
+    return `
+        SELECT ${OUTLINE_COLUMNS},
                COALESCE(fc.cards, 0) AS cards, COALESCE(fc.seen, 0) AS seen,
                COALESCE(fc.lesson_cards, 0) AS lesson_cards,
                COALESCE(nm.total_attempts, 0) AS attempts,
@@ -88,29 +67,81 @@ app.get('/api/projects/:projectId/nodes', (req, res) => {
                    COUNT(*) AS cards,
                    SUM(CASE WHEN f.review_count > 0 AND f.last_reviewed IS NOT NULL THEN 1 ELSE 0 END) AS seen,
                    SUM(CASE WHEN f.origin = 'lesson' THEN 1 ELSE 0 END) AS lesson_cards
-            FROM live_flashcards f GROUP BY f.node_id
+            FROM live_flashcards f
+            WHERE f.node_id IN (SELECT id FROM live_nodes WHERE project_id = @projectId)
+            GROUP BY f.node_id
         ) fc ON fc.node_id = n.id
-        WHERE ${filters.join(' AND ')} ORDER BY n.position
-    `).all(...values);
-    // `provable`: the mastery gate would pass this topic now (`canProve`,
-    // server/readyToProve.js). Asked only of open topics with evidence whose
-    // end date is today or earlier: the client's `isReadyToProve` needs it
-    // only once the end has passed, and today's topics are included so a page
-    // left open past midnight still has the answer.
+        WHERE ${['n.project_id = @projectId', ...filters].join(' AND ')} ORDER BY n.position
+    `;
+}
+const outlineStatement = statementCache();
+const titlesStmt = lazyStatement(`SELECT ${TITLE_COLUMNS} FROM live_nodes n WHERE n.project_id = ? ORDER BY n.position`);
+
+app.get('/api/projects/:projectId/nodes', (req, res) => {
+    const unknown = Object.keys(req.query).filter(k => !NODES_QUERY_PARAMS.includes(k));
+    if (unknown.length > 0) {
+        return res.status(400).json({
+            ...apiError(`Unknown query parameter(s): ${unknown.join(', ')}`),
+            supported: NODES_QUERY_PARAMS,
+        });
+    }
+
+    const { status, leavesOnly, shape } = req.query;
+    if (status !== undefined && !VALID_NODE_STATUSES.includes(status)) {
+        return res.status(400).json({
+            ...apiError(`Invalid status "${status}"`),
+            valid: VALID_NODE_STATUSES,
+        });
+    }
+    if (shape !== undefined) {
+        if (!NODES_SHAPES.includes(shape)) {
+            return res.status(400).json({ ...apiError(`Invalid shape "${shape}"`), valid: NODES_SHAPES });
+        }
+        if (status !== undefined || leavesOnly !== undefined) {
+            return res.status(400).json(apiError('shape=titles takes no filter'));
+        }
+        return res.json(titlesStmt().all(req.params.projectId));
+    }
+
+    const filters = [];
+    const values = { projectId: req.params.projectId };
+    if (status !== undefined) {
+        filters.push('n.status = @status');
+        values.status = status;
+    }
+    // Opt-in leaf scope: the unit progress counts are based on, so a caller can
+    // reproduce node_count/completed_count.
+    if (leavesOnly === 'true') filters.push(LEAF_NODE);
+
+    refreshTopicDates();
+    const nodes = outlineStatement(outlineSource(filters)).all(values);
+    // `provable`: the gate would pass this topic now (`canProve`,
+    // server/readyToProve.js). Asked only of open topics with evidence ending
+    // today or earlier; today is included so a page left open past midnight
+    // stays right.
     const gate = getGateConfig();
     const today = studyToday();
     const provable = new Set(provableTopicsStmt().all(req.params.projectId, today)
         .map(r => r.id).filter(id => canProve(id, gate)));
-    // `head_start`: which seed still stands on the topic, `placement` or
-    // `transfer` (server/headStart.js, so one the learner's own answers withdrew
-    // is gone), or null. The outline marks it: after "64 topics start with a
-    // head start" nothing on the tree said which 64.
+    // `head_start`: the seed still standing on the topic, `placement` or
+    // `transfer`, or null (server/headStart.js; one the learner's answers
+    // withdrew is gone). The outline marks it.
     const headStarts = headStartsForProject(Number(req.params.projectId));
     res.json(nodes.map(n => ({
         ...n,
+        has_text: n.has_text === 1,
         provable: provable.has(n.id),
         head_start: headStarts.get(n.id)?.source ?? null,
     })));
+});
+
+// A topic's text, read when it is opened: the Overview (or a note's
+// Material) and the learner's own notes, which the outline leaves out.
+const nodeTextStmt = lazyStatement('SELECT id, description, notes FROM live_nodes WHERE id = ?');
+app.get('/api/nodes/:id/text', (req, res) => {
+    const row = nodeTextStmt().get(req.params.id);
+    if (!row) return res.status(404).json(keyed('Node not found'));
+    res.json({ id: row.id, description: row.description ?? '', notes: row.notes ?? '' });
 });
 
 let provableTopics = null;
@@ -121,8 +152,7 @@ const provableTopicsStmt = () => (provableTopics ??= db.prepare(`
       AND n.id IN (SELECT node_id FROM mastery_evidence)
 `));
 
-// Hoisted: a reorder carries a whole sibling list, so preparing inside the loop
-// re-compiles the same statement once per node on every drag.
+// Prepared once: a reorder carries a whole sibling list.
 const nodeProjectStmt = db.prepare('SELECT id, project_id FROM live_nodes nodes WHERE id = ?');
 const nodeRepositionStmt = db.prepare('UPDATE nodes SET position = ?, parent_id = ? WHERE id = ?');
 const nodePositionStmt = db.prepare('UPDATE nodes SET position = ? WHERE id = ?');
@@ -130,19 +160,17 @@ const nodeParentStmt = db.prepare('SELECT parent_id, uuid, is_note FROM live_nod
 const firstChildStmt = db.prepare('SELECT * FROM live_nodes nodes WHERE parent_id = ? ORDER BY position LIMIT 1');
 const nodeAuthoredStmt = db.prepare('SELECT title, description, is_note FROM live_nodes nodes WHERE id = ?');
 const siblingGroupStmt = db.prepare('SELECT id, position FROM live_nodes nodes WHERE project_id = ? AND parent_id IS ? ORDER BY position, id');
-const projectNodesStmt = db.prepare('SELECT * FROM live_nodes nodes WHERE project_id = ? ORDER BY position');
+// The course's rows after a move, in the outline's columns (no text).
+const projectNodesStmt = db.prepare(`SELECT ${OUTLINE_COLUMNS} FROM live_nodes n WHERE n.project_id = ? ORDER BY n.position`);
+const projectOutline = (projectId) => projectNodesStmt.all(projectId).map(n => ({ ...n, has_text: n.has_text === 1 }));
 const nodeNoteStmt = db.prepare('SELECT is_note FROM live_nodes nodes WHERE id = ?');
 
-// A phase or section a move emptied goes with the move: left in place it is a
-// childless row the leaf rule counts, plans and teaches as a topic. Only one
-// that holds nothing of its own (server/topicWork.js), and as the app's own
-// delete, so Recently deleted never offers an empty phase back; the move's Undo
-// (`POST /api/nodes/:id/undo-move`) brings it back with its id, place and name.
-// `parents` are the rows that topics or sections left: a note leaving its topic
-// empties nothing, as the topic was never a phase. Runs inside the move's
-// transaction, after the move. `movedFrom(parentId)` names the rows that left
-// that parent, so the Undo of THEIR move is the only one that may bring the
-// removed row back. Returns what it removed.
+// A phase or section a move emptied is removed with it: a childless row would
+// count and teach as a topic. Only one holding nothing of its own
+// (server/topicWork.js). `parents` are the rows topics or sections left; a note
+// leaving empties nothing. Call in the move's transaction, after the move.
+// `movedFrom(parentId)` names the rows that left that parent, so only their
+// move's Undo (`undo-move`) may restore it. Returns what it removed.
 function removeEmptied(parents, movedFrom) {
     const removed = [];
     for (const parentId of parents) {
@@ -157,24 +185,22 @@ function removeEmptied(parents, movedFrom) {
     return removed;
 }
 
-// A row a move removed -> the rows whose move removed it. In memory: the Undo
-// lives in a toast for seconds, and after a restart it is refused, never
-// pointed at a row another move removed.
+// Removed row -> the rows whose move removed it. In memory: after a restart
+// Undo is refused, never pointed at another move's row.
 const removedByMove = new Map();
 
 app.put('/api/nodes/reorder', (req, res) => {
     const { nodeIds, parentId } = req.body;
     if (!Array.isArray(nodeIds)) return res.status(400).json(apiError('nodeIds must be an array'));
-    // A missing parentId bound as NULL and moved every listed node to the top
-    // level. The top level is `null`, said on purpose.
+    // A missing parentId would bind as NULL: the top level must be an explicit
+    // `null`.
     if (parentId === undefined) return res.status(400).json(apiError('parentId is required (null for the top level)'));
     if (parentId !== null && !isId(parentId)) return res.status(400).json(apiError('parentId must be a node id or null'));
     if (!nodeIds.every(isId)) return res.status(400).json(apiError('nodeIds must be node ids'));
     if (new Set(nodeIds).size !== nodeIds.length) return res.status(400).json(apiError('nodeIds names a node twice'));
 
-    // This path re-parents too, so it owes the same guard as /move and /:id:
-    // a cycle in parent_id makes buildTree drop the loop from every view and
-    // never terminates the recursive CTE in DELETE /api/nodes/:id. It had none.
+    // Re-parenting needs the same cycle guard as /move and /:id: a parent_id
+    // cycle hangs the recursive CTE in DELETE.
     const rows = nodeIds.map(id => nodeProjectStmt.get(id));
     for (let i = 0; i < nodeIds.length; i++) {
         if (!rows[i]) return res.status(400).json(keyed('Node not found'));
@@ -184,9 +210,8 @@ app.put('/api/nodes/reorder', (req, res) => {
         const bad = reparentError(nodeIds[i], parentId ?? null);
         if (bad) return res.status(400).json(keyed(bad));
     }
-    // reparentError only checks the parent against the node it is given, so a
-    // null parentId (a move to the root) still needs the batch pinned to one
-    // project — otherwise a mixed batch silently adopts rows from elsewhere.
+    // reparentError checks the parent against one node only, so the parent must
+    // also share the batch's project.
     if (parentId != null) {
         const parent = nodeProjectStmt.get(parentId);
         if (!parent) return res.status(400).json(keyed('Parent node not found'));
@@ -206,10 +231,9 @@ app.put('/api/nodes/reorder', (req, res) => {
     const movedOut = nodeIds.map(id => ({ id, ...nodeParentStmt.get(id) })).filter(n => n.parent_id !== (parentId ?? null));
     const removed = db.transaction(() => {
         nodeIds.forEach((id, index) => nodeRepositionStmt.run(index, parentId, id));
-        // A list that is not the whole group (a tab that loaded before another
-        // device added a row) left the rows it did not name on their old
-        // numbers, tied with the listed ones, in an order nothing decides. The
-        // group is renumbered as one: by position, a listed row first on a tie.
+        // A list may not be the whole group (a stale tab), leaving unnamed rows
+        // tied on old numbers. Renumber the group as one: by position, a listed
+        // row first on a tie.
         const group = siblingGroupStmt.all(projectId, parentId)
             .sort((a, b) => a.position - b.position || Number(!listed.has(a.id)) - Number(!listed.has(b.id)));
         group.forEach((n, index) => { if (n.position !== index) nodePositionStmt.run(index, n.id); });
@@ -219,17 +243,13 @@ app.put('/api/nodes/reorder', (req, res) => {
     })();
     for (const n of movedOut) markLearnerEdit('node', n.uuid, ['parent']);
     if (removed.length) scheduleNodeSync();
-    res.json({ success: true, nodes: projectNodesStmt.all(projectId), removed });
+    res.json({ success: true, nodes: projectOutline(projectId), removed });
 });
 
-// Where a NEW node may hang: an existing project, and either the root or a
-// node that already exists in that same project. The foreign key alone checks
-// neither the project nor that the parent is a different row — a parent from
-// another project was accepted (deleting it then cascaded into this one), and
-// so was the id the insert itself was about to take, a node that is its own
-// parent. Every route that creates a node under a caller-named parent asks
-// this; the other writers derive their parent from rows they just read.
-// Returns `{ status, error }` or null.
+// Where a new node may hang: an existing project, and either the root or a node
+// in that same project (the foreign key checks neither, and would accept the
+// row's own id as parent). Every route creating a node under a caller-named
+// parent asks this. Returns `{ status, error }` or null.
 function newNodePlacementError(projectId, parentId, isNote = 0) {
     const project = db.prepare('SELECT id FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) return { status: 404, ...keyed('Project not found') };
@@ -241,23 +261,17 @@ function newNodePlacementError(projectId, parentId, isNote = 0) {
     return null;
 }
 
-// Notes are material attached to a topic, not containers. A topic filed under
-// a note was counted as work by the server's leaf rule (LEAF_NODE reads a
-// node's own children only) and as nothing by the client's tree, which stops
-// at a note, so the project card and the tree on screen disagreed; and
-// replacing a topic's material deletes its notes, which cascaded into any topic
-// under them. Every door that re-parents a node or flips its note flag asks.
+// Notes are material, not containers: the server's leaf rule counts a topic
+// under a note, the client tree stops at the note, and replacing material
+// deletes notes and their topics. Every door that re-parents or flips the note
+// flag asks.
 const TOPIC_UNDER_NOTE = k('A topic cannot go under a note: notes are material, not containers.');
 const NOTE_HOLDING_TOPICS = k('This has topics under it, so it cannot become a note. Move them out first.');
 
-// The mastery gate on marking a node `completed`, for every route that can.
-// `override` lets the learner consciously mark a topic done without proving
-// mastery (the "mark done anyway" path). 'skipped' never gates.
-//
-// Only a TOPIC is gated (a section, or a deck's stage, has no check to take). Gate mode 'off' and override bypass it. In 'advisory'
-// mode we still return the gate response (so the UI can offer a mastery
-// check) but flag it advisory — the learner can override. Returns the 400
-// body, or null when the node may be completed.
+// The mastery gate on marking a node `completed`, for every route that can. Only a topic is gated
+// (sections and deck stages have no check); 'skipped' never gates. Mode 'off' and `override` bypass
+// it. In 'advisory' mode the refusal is still returned, flagged advisory, and the learner can
+// override. Returns the 400 body, or null when completion is allowed.
 function completionGateRefusal(nodeId, override) {
     const gate = getGateConfig();
     if (override || gate.mode === 'off') return null;
@@ -265,9 +279,8 @@ function completionGateRefusal(nodeId, override) {
     if (!node?.work) return null;
     const eligibility = checkMasteryEligibility(nodeId, gate.threshold, gate.checkPass);
     if (eligibility.eligible) return null;
-    // Worded on `shown_score` (what the gate READ, raised by practice only up
-    // to a ceiling under the line): "best mastery 99% (need 85%)" would
-    // be a refusal that contradicts itself.
+    // Worded on `shown_score`, what the gate read, so the refusal cannot
+    // contradict itself.
     return {
         ...(eligibility.own_answers > 0
             ? keyed('Not proven yet — best mastery {{score}}% (need {{threshold}}%, or pass a mastery check).',
@@ -277,32 +290,25 @@ function completionGateRefusal(nodeId, override) {
                 : keyed('Not proven yet. Take a quiz or mastery check to verify mastery.')),
         mastery_gate: true,
         advisory: gate.mode === 'advisory',
-        // The number the end card prints (`shown_score`), so the two never
-        // disagree; practice alone keeps it under the line.
+        // The number the end card prints (`shown_score`).
         mastery_score: eligibility.shown_score,
         threshold: eligibility.threshold,
         evidence_count: eligibility.evidence_count,
     };
 }
 
-// The fields SQLite would otherwise store as sent: a column's type does not
-// stop `"yes"` landing in `is_note` or `"abc"` in `position` (which then sorts
-// after every number), and a JSON boolean fails the bind with a 500. Each
-// returns the value to store, or undefined when it must be refused.
+// SQLite stores these as sent and a JSON boolean fails the bind, so each
+// validator returns the value to store, or undefined when refused.
 const NOTE_FLAGS = new Map([[0, 0], [1, 1], [false, 0], [true, 1]]);
 const noteFlag = (v) => NOTE_FLAGS.get(v);
 const isPosition = (v) => Number.isSafeInteger(v) && v >= 0;
-// An id named in a body. An object reached better-sqlite3 as named bindings
-// and a boolean failed the bind: both were 500s.
+// An id named in a body: objects and booleans must not reach the bind.
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
 
-// A topic's title is what every surface prints, and the column is NOT NULL: a
-// missing title was a 500, a blank one a nameless row in the tree, a number was
-// stored as "123.0" (a REAL bound to a TEXT column) and an object or null a
-// 500. Description and notes are text, or null for empty. Returns the
-// refusal's body, or null; `creating` makes the title required. A blank title
-// is the learner's (keyed); text sent as another type only a program sends
-// (apiError).
+// The title is NOT NULL and printed everywhere, so it must be a non-blank
+// string; description and notes are text or null. Returns the refusal's body, or
+// null; `creating` makes the title required. A blank title is the learner's
+// (keyed); a wrong type only a program sends (apiError).
 function nodeTextError({ title, description, notes }, creating) {
     if ((creating || title !== undefined) && (typeof title !== 'string' || !title.trim())) return keyed('A topic needs a title.');
     if (description != null && typeof description !== 'string') return apiError('description must be text.');
@@ -329,9 +335,8 @@ app.post('/api/nodes', (req, res) => {
     }
     const note = noteFlag(is_note ?? 0);
     if (note === undefined) return res.status(400).json(apiError('is_note must be 0 or 1.'));
-    // A phase (or a section) is made with its first topic, in one write: a row
-    // made empty and filled by a second request is a topic to every reader in
-    // between, and stays one when the second request never comes.
+    // A phase is made with its first topic in one write: an empty row between
+    // two requests would read as a topic.
     if (first_topic !== undefined) {
         if (typeof first_topic !== 'string' || !first_topic.trim()) return res.status(400).json(keyed('A phase needs its first topic.'));
         if (note || (status !== undefined && status !== 'not_started')) {
@@ -342,9 +347,8 @@ app.post('/api/nodes', (req, res) => {
     if (bad) return res.status(bad.status).json(errorFields(bad));
     const nesting = nestRefusal(parent_id || null, note);
     if (nesting) return res.status(409).json(nesting);
-    // A node created `completed` meets the same gate as one marked completed
-    // later, and gets its completed_at the same way. The gate is asked of the
-    // inserted row, so the insert is undone when it refuses.
+    // A node created `completed` meets the same gate; it is asked of the
+    // inserted row, so a refusal undoes the insert.
     const create = db.transaction(() => {
         const maxPos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 as pos FROM live_nodes nodes WHERE project_id = ? AND parent_id IS ?')
             .get(project_id, parent_id || null);
@@ -370,8 +374,7 @@ app.post('/api/nodes', (req, res) => {
     }
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(id);
     scheduleNodeSync();
-    // A course built by hand has no search words until a sweep runs, and
-    // otherwise only a start, an import or a model change runs one.
+    // A hand-built course has no search words until a sweep runs.
     scheduleSearchWords();
     if (first_topic === undefined) return res.json(node);
     res.json({ ...node, first_topic: firstChildStmt.get(id) });
@@ -388,8 +391,8 @@ const insertTopic = (projectId, parentId, title, position) => Number(
 
 app.put('/api/nodes/:id', (req, res) => {
     const { title, description, notes, status, position, parent_id, is_note, estimated_weight } = req.body;
-    // Asked first: a missing id ran the UPDATE and answered 200 with no body,
-    // and a `completed` one reached the mastery gate's foreign key as a 500.
+    // Checked first: a missing id must 404, not run the UPDATE or reach the
+    // gate's foreign key.
     const current = nodeExistsStmt.get(req.params.id);
     if (!current) return res.status(404).json(keyed('Node not found'));
     const textError = nodeTextError(req.body, false);
@@ -437,8 +440,8 @@ app.put('/api/nodes/:id', (req, res) => {
             if (nesting) return res.status(409).json(nesting);
         }
         setClauses.push('parent_id = ?'); values.push(parent_id);
-        // A node moved under another parent kept its old number among its new
-        // siblings, tied with one of them. With no position given it goes last.
+        // Moved under a new parent with no position, it goes last, not tied on
+        // its old number.
         if (position === undefined && parent_id !== current.parent_id) {
             setClauses.push('position = ?');
             values.push(nextPositionStmt.get(current.project_id, parent_id, current.id).pos);
@@ -477,31 +480,28 @@ app.put('/api/nodes/:id', (req, res) => {
         return moved && !before.is_note ? removeEmptied([current.parent_id], () => [current.id]) : [];
     })();
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
-    // The editor is a person's hand: a course update that also changes one of
-    // these fields asks before it overwrites it (server/courseUpdate.js). Only
-    // a field this save CHANGED counts: an editor sends every field it shows.
+    // Learner edits: a course update touching these fields asks first
+    // (server/courseUpdate.js). Only fields this save changed count; an editor
+    // sends every field.
     const changed = (k) => (before[k] ?? null) !== (node[k] ?? null);
     markLearnerEdit('node', node.uuid, [
         title !== undefined && changed('title') && 'title', description !== undefined && changed('description') && 'description',
         note !== undefined && changed('is_note') && 'is_note',
         parent_id !== undefined && parent_id !== current.parent_id && 'parent',
     ]);
-    // Only the fields that make up a topic's embedded text are worth a sweep —
-    // `parent_id` counts because the parent's title is part of it. A status
-    // change is deliberately excluded: the feed writes those constantly and
-    // none of them can move a topic in the semantic space.
+    // Only fields in a topic's embedded text warrant a sweep (`parent_id`
+    // counts: the parent's title is part of it). Status changes are excluded:
+    // they cannot move a topic in the semantic space.
     if (title !== undefined || description !== undefined || is_note !== undefined || parent_id !== undefined) {
         scheduleNodeSync();
     }
-    // A phase the move emptied went with it, hidden from Recently deleted as
-    // the app's own removal: the answer names it, as /move does, so the
-    // caller can offer undo-move.
+    // A phase the move emptied goes with it; the answer names it so the caller
+    // can offer undo-move.
     res.json(removed.length ? { ...node, removed } : node);
 });
 
-// The phase or section a delete of this node would leave with nothing in it
-// (server/topicWork.js), which the delete then takes too. A note leaves no
-// phase empty: material is not a topic.
+// The phase or section a delete would leave empty (server/topicWork.js), which
+// the delete takes too. A note empties nothing.
 function deleteTakes(node) {
     return node && !node.is_note ? emptiedAbove(node.parent_id, node.id) : null;
 }
@@ -515,11 +515,10 @@ app.get('/api/nodes/:id/delete-effect', (req, res) => {
 });
 
 app.delete('/api/nodes/:id', (req, res) => {
-    // Marked deleted with its subtree; its documents and their files stay until
-    // the topic is removed for good (server/softDelete.js). A phase or section
-    // left with nothing in it goes too: the delete is of THAT row, which takes
-    // this one with it, so Recently deleted lists one entry and its Restore (the
-    // toast's Undo) brings both back with their ids, places and names.
+    // Marked deleted with its subtree; documents and files stay until removed for
+    // good (server/softDelete.js). A phase or section left empty goes too: the
+    // delete is of that row, so Recently deleted lists one entry and its Restore
+    // brings both back.
     const removed = db.transaction(() => {
         const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
         if (!node) return undefined;
@@ -532,15 +531,11 @@ app.delete('/api/nodes/:id', (req, res) => {
     res.json({ success: true, removed });
 });
 
-// A node may be re-parented only within its own project, and never under
-// itself or one of its descendants. The client (`isDescendantTarget` in the
-// sidebar) already refuses such drops, but the API is the boundary that has to:
-// a cycle in `parent_id` makes `buildTree` silently drop the loop from every
-// view, and the `UNION ALL` recursive CTE in DELETE /api/nodes/:id never
-// terminates — a hung server from one bad request. Returns an error string or
-// null. A visited set guards the walk against a cycle that already exists.
-// `isNote` is the node's note flag after the write, when the same request
-// changes it; otherwise the stored one counts.
+// Re-parenting stays within the project and never under the node itself or a
+// descendant: a `parent_id` cycle makes `buildTree` drop the loop and hangs the
+// recursive CTE in DELETE /api/nodes/:id. Returns an error string or null; a
+// visited set guards against an existing cycle. `isNote` is the note flag after
+// the write when the same request changes it, else the stored one.
 function reparentError(nodeId, parentId, { isNote } = {}) {
     if (parentId == null) return null;
     const child = db.prepare('SELECT id, project_id, is_note FROM live_nodes nodes WHERE id = ?').get(nodeId);
@@ -565,9 +560,8 @@ app.put('/api/nodes/:id/move', (req, res) => {
     const { parent_id, position } = req.body;
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
     if (!node) return res.status(404).json(keyed('Node not found'));
-    // A missing parent_id bound as NULL and moved the node to the top level;
-    // the top level is `null`, said on purpose. A position past the end is the
-    // end; none at all is the end too (it was the start).
+    // The top level is an explicit `null`. A position past the end, or none,
+    // means the end.
     if (parent_id === undefined) return res.status(400).json(apiError('parent_id is required (null for the top level)'));
     if (parent_id !== null && !isId(parent_id)) return res.status(400).json(apiError('parent_id must be a node id or null'));
     if (position !== undefined && !isPosition(position)) {
@@ -587,7 +581,7 @@ app.put('/api/nodes/:id/move', (req, res) => {
         markLearnerEdit('node', node.uuid, ['parent']);
         scheduleNodeSync();
     }
-    res.json(projectNodesStmt.all(node.project_id));
+    res.json(projectOutline(node.project_id));
 });
 
 const moveNodeStmt = db.prepare('UPDATE nodes SET parent_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
@@ -602,17 +596,15 @@ function placeNode(node, parentId, position) {
 }
 
 /**
- * Put a topic in a new phase (at the top) or section (below it), keeping the
- * topic: its id, its lessons, cards, answers and progress stay where they are,
- * on the same row. The new row takes the topic's place among its siblings and
- * the topic becomes its first row. It is the way to go deeper under a topic
- * the learner has studied, which the doors above refuse to nest silently.
+ * Put a topic in a new phase (at the top) or section (below it), keeping its
+ * row (id, lessons, cards, answers, progress). The new row takes the topic's
+ * place and the topic becomes its first row: the way to go deeper under a
+ * studied topic.
  *
  *   body: { title, add?, move? }
- *     title  the new phase's or section's name
- *     add    a topic to make in it after the wrapped one (the add door)
- *     move   a row to move in after it (the drop door); a phase or section it
- *            leaves empty goes, as with any move
+ *     title  the new container's name
+ *     add    a topic to make in it after the wrapped one
+ *     move   a row to move in after it (a phase it empties goes)
  *   200: { container, nodes, removed }
  */
 app.post('/api/nodes/:id/wrap', (req, res) => {
@@ -635,9 +627,8 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
         if (lineOf(node.id).has(moving.id)) return res.status(400).json(keyed('A node cannot be moved under one of its own descendants'));
     }
     const { container, removed } = db.transaction(() => {
-        // The group as it reads now, so the new row takes the topic's exact
-        // place even beside a sibling on the same number (ties read by id, and
-        // the new row's id is the highest).
+        // The group as it reads now (ties by id; the new row's id is highest),
+        // so the new row takes the topic's exact place.
         const group = siblingGroupStmt.all(node.project_id, node.parent_id);
         const id = Number(db.prepare(`
             INSERT INTO nodes (project_id, parent_id, title, description, notes, status, is_note, position)
@@ -651,8 +642,7 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
         if (add !== undefined) insertTopic(node.project_id, id, add.trim(), 1);
         if (moving) {
             placeNode(moving, id, 1);
-            // The group it left is numbered again: the move route leaves a gap
-            // there, and the wrap's own group lost the wrapped topic too.
+            // Renumber the group it left; moving leaves a gap there.
             siblingGroupStmt.all(node.project_id, moving.parent_id)
                 .forEach((s, idx) => { if (s.position !== idx) nodePositionStmt.run(idx, s.id); });
             if (!moving.is_note) removed = removeEmptied([moving.parent_id], () => [moving.id]);
@@ -663,20 +653,18 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
     if (moving && moving.parent_id !== container.id) markLearnerEdit('node', moving.uuid, ['parent']);
     scheduleNodeSync();
     scheduleSearchWords();
-    res.json({ container, nodes: projectNodesStmt.all(node.project_id), removed });
+    res.json({ container, nodes: projectOutline(node.project_id), removed });
 });
 
 /**
- * Undo a move that emptied a phase or section: bring back the row the app
- * removed (`restore`, with its id, place and name) and put the moved row back
- * in it. Only while the moved row is still where that move put it (`from`):
- * once it has moved on, its way back could empty another phase, so the undo
- * is refused instead. `parent_id` must lie in what `restore` brings back.
+ * Undo a move that emptied a phase or section: restore the removed row and put
+ * the moved row back. Only while the moved row still stands where that move put
+ * it (`from`); `parent_id` must lie in what `restore` brings back.
  *
  *   body: { parent_id, position, restore, from }
- *     restore  the phase or section the move removed (the highest one)
- *     from     where the move put the row: its parent's id, null at the top
- *   200: the course's rows, as /move answers
+ *     restore  the removed phase or section (the highest)
+ *     from     where the move put the row: its parent's id, null at top
+ *   200: the course's rows, as /move
  */
 app.post('/api/nodes/:id/undo-move', (req, res) => {
     const { parent_id, position, restore: removedId, from } = req.body ?? {};
@@ -687,8 +675,7 @@ app.post('/api/nodes/:id/undo-move', (req, res) => {
     if (position !== undefined && !isPosition(position)) return res.status(400).json(keyed('Position must be a whole number, 0 or more.'));
     const notUndoable = { ...keyed('That can no longer be undone.'), code: 'not_undoable' };
     const removedRow = db.prepare('SELECT project_id, deleted_by FROM nodes WHERE id = ? /* with deleted */').get(removedId);
-    // Only the row THIS node's move removed: a phase another move emptied is
-    // not this Undo's to bring back.
+    // Only the row this node's move removed, not one another move emptied.
     if (!removedRow || removedRow.project_id !== node.project_id || removedRow.deleted_by !== BY_APP || node.parent_id !== from
         || !removedByMove.get(removedId)?.has(node.id)) {
         return res.status(409).json(notUndoable);
@@ -715,11 +702,11 @@ app.post('/api/nodes/:id/undo-move', (req, res) => {
     removedByMove.delete(removedId);
     markLearnerEdit('node', node.uuid, ['parent']);
     scheduleNodeSync();
-    res.json(projectNodesStmt.all(node.project_id));
+    res.json(projectOutline(node.project_id));
 });
 
-// A restored row back at its place: before the first sibling numbered at or
-// after it, as its siblings may have been numbered again since it went.
+// Put a restored row before the first sibling numbered at or after it; siblings
+// may have been renumbered.
 function placeBack(id) {
     const row = db.prepare('SELECT id, project_id, parent_id, position FROM live_nodes nodes WHERE id = ?').get(id);
     const siblings = siblingGroupStmt.all(row.project_id, row.parent_id).filter(s => s.id !== id);
@@ -732,16 +719,12 @@ class UndoRefused extends Error {
     constructor(refusal) { super('undo refused'); this.refusal = refusal; }
 }
 
-// RESOURCES
-
 app.get('/api/nodes/:nodeId/resources', (req, res) => {
     const resources = db.prepare('SELECT * FROM live_resources resources WHERE node_id = ? ORDER BY position').all(req.params.nodeId);
     res.json(resources);
 });
 
-// Registered BEFORE the parameterized routes below: Express matches in
-// registration order, so '/api/resources/reorder' after '/api/resources/:id'
-// would be captured by the :id route (id="reorder") and always fail.
+// Register before `/api/resources/:id`, or 'reorder' is captured as the id.
 app.put('/api/resources/reorder', (req, res) => {
     const { resourceIds } = req.body;
     if (!Array.isArray(resourceIds)) return res.status(400).json(apiError('resourceIds must be an array'));
@@ -757,8 +740,8 @@ app.post('/api/resources', (req, res) => {
     if (node_id == null) return res.status(400).json(apiError('node_id is required'));
     if (typeof title !== 'string') return res.status(400).json(keyed('A resource needs a title'));
     if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(node_id)) return res.status(404).json(keyed('Node not found'));
-    // A resource URL is rendered as an href, so the scheme is checked at every
-    // write path, not just on import (see server/urlSafety.js).
+    // The URL is rendered as an href, so every write path checks its scheme
+    // (server/urlSafety.js).
     const checked = sanitizeUrl(url);
     if (!checked.ok) return res.status(400).json(keyed(checked.messageKey, checked.params));
     const maxPos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 as pos FROM live_resources resources WHERE node_id = ?').get(node_id);
@@ -768,8 +751,7 @@ app.post('/api/resources', (req, res) => {
     res.json(resource);
 });
 
-// A saved link's done flag is 0 or 1: a JSON boolean failed the bind as a 500,
-// and "yes" was stored as sent.
+// A link's done flag is 0 or 1; booleans are mapped, anything else refused.
 const RESOURCE_DONE = new Map([[0, 0], [1, 1], [false, 0], [true, 1]]);
 const resourcePositionStmt = db.prepare('UPDATE resources SET position = ? WHERE id = ?');
 
@@ -778,8 +760,8 @@ app.put('/api/resources/:id', (req, res) => {
     if (!db.prepare('SELECT 1 FROM live_resources resources WHERE id = ?').get(req.params.id)) return res.status(404).json(keyed('Resource not found'));
     if (title != null && typeof title !== 'string') return res.status(400).json(keyed('A resource title is text'));
     if (completed != null && !RESOURCE_DONE.has(completed)) return res.status(400).json(apiError('completed must be 0 or 1'));
-    // COALESCE means undefined leaves the stored URL alone; only a supplied one
-    // is checked (and normalized — "example.com/x" becomes an https URL).
+    // COALESCE leaves an absent URL alone; a supplied one is checked and
+    // normalized.
     let nextUrl = url;
     if (url !== undefined && url !== null) {
         const checked = sanitizeUrl(url);
@@ -807,23 +789,16 @@ app.delete('/api/resources/:id', (req, res) => {
 
 export const nodeRoutes = app.takeRoutes();
 
-// Resolve node ids → real titles, for the global planner's `[[open:…]]`
-// markers. The model proposes an id; this decides whether it exists and what it
-// is actually called, so the app never renders a topic name the model invented.
-//
-// It also says what the id IS (`nodeLabels`, today.js), because the
-// assistant's prepared writes depend on it.
+// Resolve node ids to real titles for the planner's `[[open:…]]` markers, so the
+// app never renders a topic name the model invented. Also says what the id is
+// (`nodeLabels`, today.js), which the assistant's prepared writes depend on.
 app.post('/api/nodes/labels', (req, res) => {
     res.json(nodeLabels(req.body?.ids));
 });
 
-// Curate resources for ONE topic, on demand.
-//
-// The counterpart to `creation_find_resources`: with per-leaf curation off at
-// creation time (the pipeline's most expensive phase), this is how a topic gets
-// its links — when the learner actually opens it, not for all 700 leaves up
-// front. Also useful with curation ON, to top up a topic whose search came back
-// thin. Appends; never removes what is already there.
+// Curate resources for one topic on demand, the counterpart to
+// `creation_find_resources`: needed when per-leaf curation is off at creation,
+// or to top up a thin search. Appends; never removes.
 app.post('/api/ai/nodes/:id/find-resources', async (req, res) => {
     const nodeId = Number(req.params.id);
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(nodeId);
@@ -831,8 +806,7 @@ app.post('/api/ai/nodes/:id/find-resources', async (req, res) => {
 
     const project = db.prepare('SELECT name, summary FROM live_projects projects WHERE id = ?').get(node.project_id);
 
-    // Walk up for the phase/topic titles the curator uses to disambiguate a
-    // generic leaf title ("Basics" means nothing without its ancestors).
+    // Ancestor titles disambiguate a generic leaf title for the curator.
     const ancestors = [];
     let cursor = node.parent_id;
     for (let depth = 0; cursor && depth < 10; depth++) {

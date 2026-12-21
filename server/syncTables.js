@@ -1,16 +1,11 @@
-// What every table in a library IS, for anything that will move rows between
-// two copies of one library, and how a row is named so both copies agree.
+// Declares what every table is (its class) and how its rows are named across
+// copies of one library: a `uuid` column, or a natural key holding no integer id
+// (`settings.key`, `search_providers.id`). tools/sync-identity-gates.mjs fails on
+// an unlisted table, a synced table without its uuid column, or a row without a
+// uuid.
 //
-// Integer primary keys stay the key inside one library: every join, foreign
-// key and URL uses them. A row that may leave the library needs a name that
-// means the same row everywhere: a `uuid` column, or a natural key that holds
-// no integer id (`settings.key`, `search_providers.id`). This file declares, for
-// every table, which kind of data it holds and which of the two it uses;
-// tools/sync-identity-gates.mjs fails on a table it does not list, on a synced
-// table without its uuid column, and on a row without a uuid.
-//
-// No database import: database.js reads this while it opens the library, and
-// the gates read it without opening one.
+// No database import: database.js reads this while it opens the library, and the
+// gates read it without opening one.
 
 import { createHash } from 'node:crypto';
 
@@ -21,12 +16,15 @@ import { createHash } from 'node:crypto';
  *   counter   per-device amounts whose total is the sum of every device's row
  *   settings  the preferences table; which rows travel is settingScope()'s answer
  *   config    which model or search service a job uses (never the credentials)
+ *   estimate  a topic's estimate: the sync master folds the history it
+ *             receives into it and sends it down; a desktop sends up only
+ *             its head-start columns (server/syncMastery.js)
  *   derived   numbers recomputed from history on every device
  *   cache     work that can be done again (some of it costs model money)
  *   index     rebuilt from content on every device
  *   device    this computer's own state: sessions, logs, failures, drafts
  */
-export const SYNCED_CLASSES = new Set(['content', 'history', 'counter', 'settings', 'config']);
+export const SYNCED_CLASSES = new Set(['content', 'history', 'counter', 'settings', 'estimate', 'config']);
 
 // `derive`: how a row that existed before it had a uuid is named, so that two
 // copies of one library name the same row the same way (see derivedUuid).
@@ -36,12 +34,14 @@ export const SYNCED_CLASSES = new Set(['content', 'history', 'counter', 'setting
 // Order matters: a table comes after every table its parents name, because a
 // parent's uuid must exist before a child's can be derived from it.
 const D = (parents, at, kind = []) => ({ parents, at, kind });
+// `sameAs: [column, table]`: a table with at most one row per row of `table`
+// names each row by that row's uuid, which `column` points at. No other copy
+// can name it otherwise, so it needs no derived name.
 
-/** @type {Array<[string, { class: string, uuid?: boolean, natural?: string, derive?: ReturnType<typeof D>, legacy?: boolean }]>} */
+/** @type {Array<[string, { class: string, uuid?: boolean, natural?: string, derive?: ReturnType<typeof D>, sameAs?: [string, string], legacy?: boolean }]>} */
 const TABLE_LIST = [
-    // ---- content -----------------------------------------------------------------
-    // The first four were given uuids before this list existed (database.js);
-    // their rows already carry the same uuid in every copy made since.
+    // The first four carry uuids assigned in database.js; their rows are never
+    // derived.
     ['projects', { class: 'content', uuid: true }],
     ['nodes', { class: 'content', uuid: true }],
     ['resources', { class: 'content', uuid: true }],
@@ -67,7 +67,6 @@ const TABLE_LIST = [
     // version is the hash of its content, so it names the row with the course.
     ['instruments', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at', ['version']) }],
 
-    // ---- history ---------------------------------------------------------------------
     ['review_log', { class: 'history', uuid: true, derive: D([['card_id', 'flashcards']], 'reviewed_at', ['rating', 'source', 'external_id']) }],
     ['mastery_evidence', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['evidence_type']) }],
     ['quiz_attempts', { class: 'history', uuid: true, derive: D([['quiz_id', 'quizzes']], 'created_at') }],
@@ -82,6 +81,8 @@ const TABLE_LIST = [
     ['item_reports', { class: 'history', uuid: true, derive: D([['node_id', 'nodes'], ['project_id', 'projects']], 'created_at', ['kind', 'reason']) }],
     ['mastery_claims', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['source']) }],
     ['answer_attempts', { class: 'history', uuid: true, derive: D([], 'created_at', ['surface', 'attempt_id']) }],
+    // Every answer as given (server/answerLog.js).
+    ['answer_log', { class: 'history', uuid: true, derive: D([['node_id', 'nodes'], ['evidence_id', 'mastery_evidence']], 'created_at', ['surface', 'attempt_id', 'answer_index']) }],
     // Answers that are not evidence (server/lessonPrompts.js).
     ['pre_questions', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at') }],
     ['explain_backs', { class: 'history', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['part_index']) }],
@@ -91,22 +92,25 @@ const TABLE_LIST = [
     // A card schedule change that is not a review (server/softDelete.js).
     ['schedule_events', { class: 'history', uuid: true, derive: D([['card_id', 'flashcards']], 'created_at', ['kind']) }],
 
+    // A topic's estimate, one row per topic, named by its topic's uuid (the
+    // insert trigger in database.js copies it), so every copy names one
+    // topic's row the same way however it came to have one. After the
+    // history it is folded from: a push sends its evidence first.
+    ['node_mastery', { class: 'estimate', uuid: true, sameAs: ['node_id', 'nodes'] }],
+
     // ---- counters ----------------------------------------------------------------------
     // Keyed by (topic, hour, activity, device): each device adds to its own row.
     ['study_time', { class: 'counter', uuid: true, derive: D([['node_id', 'nodes']], null, ['hour', 'activity', 'device']) }],
 
-    // ---- settings and configuration -------------------------------------------------------
-    // A setting is named by its key; two devices that set one key set the same
-    // row, which a uuid per row would hide. Keys that named a project by its
-    // integer id are re-keyed by its uuid (settingsSchema.js PROJECT_SETTING_PREFIXES).
+    // Named by its key: two devices that set one key set the same row, which a per-row uuid
+    // would hide. Project-specific keys are re-keyed by uuid (settingsSchema.js
+    // PROJECT_SETTING_PREFIXES).
     ['settings', { class: 'settings', natural: 'key' }],
     ['ai_connections', { class: 'config', uuid: true, derive: D([], 'created_at', ['kind']) }],
     ['ai_job_routes', { class: 'config', uuid: true, derive: D([], null, ['job', 'position']) }],
     // Named by the provider's own id ('wikipedia', or the id in an added manifest).
     ['search_providers', { class: 'config', natural: 'id' }],
 
-    // ---- derived, caches, indexes ---------------------------------------------------------
-    ['node_mastery', { class: 'derived' }],
     ['feed_items', { class: 'cache' }],
     ['visual_builds', { class: 'cache' }],
     ['widget_builds', { class: 'cache' }],
@@ -123,7 +127,6 @@ const TABLE_LIST = [
     ['vec_chunks', { class: 'index' }],
     ['vec_nodes', { class: 'index' }],
 
-    // ---- this computer only ---------------------------------------------------------------
     ['activity_log', { class: 'device' }],
     ['auth_devices', { class: 'device' }],
     ['auth_sessions', { class: 'device' }],
@@ -132,9 +135,8 @@ const TABLE_LIST = [
     ['visual_build_failures', { class: 'device' }],
     ['region_name_failures', { class: 'device' }],
     ['ai_job_fallbacks', { class: 'device' }],
-    // The AI tasks this process was running, so the next one can say they stopped (taskStore.js).
-    // Listed because every table is (tools/sync-identity-gates.mjs fails on one it does not
-    // know); `device` is a class isSyncedTable() refuses, so its rows never leave this library.
+    // The AI tasks this process was running (taskStore.js). `device` is a class isSyncedTable()
+    // refuses, so its rows never leave this library.
     ['ai_tasks', { class: 'device' }],
     // Which schema steps ran on THIS file (database.js): another copy has its own.
     ['schema_ledger', { class: 'device' }],
@@ -143,9 +145,26 @@ const TABLE_LIST = [
     // re-key them by the project's uuid before they could travel.
     ['course_base', { class: 'device' }],
     ['course_upstream', { class: 'device' }],
-    // Left behind in libraries made by older builds; nothing creates them now.
+    // Legacy tables; nothing creates them.
     ['generation_state', { class: 'device', legacy: true }],
     ['resource_cache', { class: 'device', legacy: true }],
+    // The change list and what goes with it (server/syncChanges.js); made only
+    // when sync is turned on.
+    ['sync_changes', { class: 'device' }],
+    ['sync_rows', { class: 'device' }],
+    ['sync_meta', { class: 'device' }],
+    ['sync_quiet', { class: 'device' }],
+    // A round's own state (server/syncDevice.js): rows pulled and not yet
+    // written, and versions this copy gave up, kept for the learner to open.
+    ['sync_inbox', { class: 'device' }],
+    ['sync_kept', { class: 'device' }],
+    // Which stored files the master holds too, and which stay on this
+    // computer (server/syncFiles.js).
+    ['sync_files', { class: 'device' }],
+    // The master's numbered changes and each row's newest number
+    // (server/syncMaster.js); made only on the copy that is the master.
+    ['sync_log', { class: 'device' }],
+    ['sync_heads', { class: 'device' }],
 ];
 
 export const SYNC_TABLES = Object.freeze(Object.fromEntries(TABLE_LIST));
@@ -164,6 +183,96 @@ export const CONTENT_TABLES = ['projects', 'nodes', 'resources', 'flashcards', '
 
 /** Whether rows of `table` may leave this library. Unknown tables never do. */
 export const isSyncedTable = (table) => SYNCED_CLASSES.has(SYNC_TABLES[table]?.class);
+
+/**
+ * The tables whose changes the change list records (server/syncChanges.js),
+ * parents first. `config` is left out: a library that could re-point another
+ * copy's model requests could collect that copy's key, so each copy keeps its
+ * own model set-up.
+ */
+export const TRAVELLING_TABLES = TABLE_LIST
+    .filter(([, t]) => ['content', 'history', 'counter', 'settings', 'estimate'].includes(t.class))
+    .map(([name]) => name);
+
+/**
+ * Which columns change together, per table. A change list line names a row and
+ * one group; two copies that changed different groups of one row both keep
+ * their change. Columns that must never be written apart share a group (a
+ * card's schedule: `stability` and `stability_fast` are one memory state,
+ * server/cardWrite.js). Every column not named here is in DEFAULT_GROUP, and
+ * the soft-delete mark of a CONTENT_TABLES row is in 'deleted'.
+ *
+ * `updated_at` is a group of its own ('edited'): it is bumped with most real
+ * edits, and also by writes that leave every other column as it was. Left
+ * unrecorded, such a bump would never travel and two copies would differ in it
+ * for good; in DEFAULT_GROUP it would make a move and a rename collide.
+ */
+export const CHANGE_GROUPS = Object.freeze({
+    projects: { place: ['position'], edited: ['updated_at'] },
+    nodes: { place: ['project_id', 'parent_id', 'position'], progress: ['status', 'completed_at'], edited: ['updated_at'] },
+    resources: { place: ['node_id', 'position'], progress: ['completed'] },
+    flashcards: {
+        place: ['node_id'],
+        schedule: ['difficulty', 'last_reviewed', 'next_review', 'review_count', 'ease_factor', 'last_interval',
+            'stability', 'stability_fast', 'fsrs_difficulty', 'state', 'lapses', 'learning_steps'],
+    },
+    quizzes: { place: ['node_id'] },
+    // A head start (mastery.js SEED_COLUMNS) is the one part a desktop sends,
+    // a line per kind, so a kind this copy never touched never goes up with it;
+    // the rest is the master's fold (server/syncMastery.js).
+    node_mastery: {
+        transfer: ['transferred_prior', 'transfer_sources', 'transfer_at'],
+        placement: ['placement_prior', 'placement_sources', 'placement_at'],
+    },
+    chat_conversations: { edited: ['updated_at'] },
+});
+
+/**
+ * Columns whose change alone is no edit, so it writes no line: this process's
+ * own state (`ai_generating`, a topic's unsent chat draft, a file's place in
+ * this computer's search index). None of them travels.
+ */
+export const UNRECORDED_COLUMNS = Object.freeze({
+    projects: ['ai_generating'],
+    nodes: ['chat_draft'],
+    documents: ['embedding_status'],
+});
+
+/**
+ * Columns that hold another row's id with no foreign key behind them, so the
+ * schema does not say they point; the plain id columns a derived name reads
+ * (`derive.parents`) are pointers already. A string names the table; `by`
+ * names the column whose value picks it (assistantEdits.js, outlineEdits.js).
+ */
+export const LOOSE_POINTERS = Object.freeze({
+    exam_paper_parts: { quiz_id: 'quizzes' },
+    review_log: { reclaimed_from: 'flashcards' },
+    answer_log: { instrument_id: 'instruments' },
+    assistant_edits: {
+        target_id: { by: 'kind', tables: { project: 'projects', outline: 'projects', topic: 'nodes', link: 'nodes', attachment: 'chat_attachments' } },
+    },
+});
+
+export const DEFAULT_GROUP = 'row';
+/** The group of a line for a row that is new to the list's last trade, and of a gravestone. */
+export const NEW_LINE = 'new';
+export const GONE_LINE = 'gone';
+
+/**
+ * The group a change to `table.column` is recorded under, or null when the
+ * column records nothing (the row's own id and uuid, a settings row's key, an
+ * unrecorded column). A uuid that is set or changed is recorded as a new row.
+ */
+export function changeGroupOf(table, column) {
+    if (!TRAVELLING_TABLES.includes(table)) return null;
+    if (column === 'id' || column === 'uuid' || (table === 'settings' && column === 'key')) return null;
+    if (UNRECORDED_COLUMNS[table]?.includes(column)) return null;
+    if (CONTENT_TABLES.includes(table) && (column === 'deleted_at' || column === 'deleted_by')) return 'deleted';
+    for (const [group, cols] of Object.entries(CHANGE_GROUPS[table] || {})) {
+        if (cols.includes(column)) return group;
+    }
+    return DEFAULT_GROUP;
+}
 
 /** What `study_time.device` holds for time measured here before devices had ids. */
 export const LOCAL_DEVICE = 'local';
@@ -202,16 +311,13 @@ export function derivedUuid(parts) {
  * Give every row of `table` that has no uuid a derived one.
  *
  * Inputs: the table's name, each parent's uuid, the row's time and its `kind`
- * columns — never an integer id, which two unrelated libraries share. Two rows
- * with identical inputs (the same card reviewed twice in one millisecond with
- * the same rating) are told apart by their order of insertion: the first takes
- * the plain name, the n-th adds `#n`. Two copies of one library inserted those
- * rows in the same order, so they still agree. A name already taken in the
- * table moves on to the next ordinal, so the UNIQUE index can never refuse it.
+ * columns, never an integer id. Rows with identical inputs are told apart by
+ * insertion order: the first takes the plain name, the n-th adds `#n`. A name
+ * already taken moves on to the next ordinal, so the UNIQUE index never refuses
+ * it.
  *
- * Only rows that existed before their table had a uuid column are named this
- * way. A row inserted later is one event on one machine and gets a random uuid
- * from the table's trigger.
+ * Only rows that predate their table's uuid column are named this way; later
+ * rows get a random uuid from the table's trigger.
  *
  * @returns {number} rows named
  */

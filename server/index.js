@@ -5,6 +5,7 @@
 // its owner only (server/ownerOnlyUmask.js says why it is a module of its own).
 import './ownerOnlyUmask.js';
 import { closeDatabase, DB_PATH } from './database.js';
+import { stopWithin } from './shutdown.js';
 import { announceSetupCode, isAuthEnabled } from './auth.js';
 import { extension, loadExtension } from './extension.js';
 import { syncBuiltinProviders } from './searchProviders.js';
@@ -39,25 +40,18 @@ import { sweepStaged } from './stagedDocuments.js';
 // For the desktop launcher, the one caller that can start the updater.
 export { setUpdateInstaller } from './appUpdate.js';
 
-// Every module above has run its top level by now.
 bootMark('modules run');
 
-// Process-level error handlers
-// Unhandled rejections are logged but NOT fatal — they typically
-// come from async route handlers (SSE streams, AI calls, etc.)
-// that Express 4.x cannot catch.  Killing the process here causes
-// a cascade where Express tries to clean up mid-shutdown and
-// triggers "Cannot read properties of undefined (reading 'method')".
+// Process-level error handlers.
+// Unhandled rejections are logged, not fatal: they come from async route
+// handlers (SSE streams, AI calls) that Express cannot catch, and exiting
+// mid-request cascades into errors during shutdown.
 
 process.on('unhandledRejection', (err) => {
     console.error('[ERROR] Unhandled Rejection (non-fatal):', err);
-    // Individual request errors should be handled by Express error
-    // middleware and route-level try/catch.
 });
 
 process.on('uncaughtException', (err) => {
-    // Truly unexpected synchronous errors are still fatal,
-    // but we log extra context to aid debugging.
     console.error('[FATAL] Uncaught Exception:', err);
     console.error('[FATAL] This is likely caused by a bug in Express or a native module.');
     console.error('[FATAL] Try: rm -rf node_modules && npm install');
@@ -81,10 +75,9 @@ const app = createApp({ port: () => boundPort, onShutdown: shutdownProcess });
 
 const PORT = Number(process.env.PORT) || 3001;
 
-// In standalone mode, serve over HTTPS when locally-trusted certs exist in ./.certs
-// (mkcert) — a secure context is required for the PWA to install from a phone on the
-// LAN. We only do this when serving the SPA: in dev, Express must stay plain http so
-// Vite's proxy (target http://localhost:3001) keeps working.
+// Serve over HTTPS when mkcert certs exist in ./.certs: a secure context is required
+// for the PWA to install from a LAN phone. Only when serving the SPA: in dev Express
+// stays plain http for Vite's proxy.
 const certDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.certs');
 const keyPath = path.join(certDir, 'key.pem');
 const certPath = path.join(certDir, 'cert.pem');
@@ -95,11 +88,10 @@ const httpsOpts = servingSPA && !LISTEN_PATH && fs.existsSync(keyPath) && fs.exi
     ? { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }
     : null;
 
-// Bind to loopback by default so the server is NOT directly reachable from the
-// LAN or internet — remote access should go through an authenticated tunnel
-// (e.g. `tailscale serve`, which proxies to localhost). Override with HOST=0.0.0.0
-// only if you explicitly want to expose it on all interfaces (and then a password
-// via the security settings is strongly recommended).
+// Bind to loopback by default so the server is not reachable from the LAN; remote
+// access goes through an authenticated tunnel (e.g. `tailscale serve`).
+// HOST=0.0.0.0 exposes every interface, and then a password is strongly
+// recommended.
 const HOST = process.env.HOST || '127.0.0.1';
 
 // An extension's own reason not to start (server/extension.js), asked before
@@ -114,34 +106,28 @@ const HOST = process.env.HOST || '127.0.0.1';
     }
 }
 
-// Refresh the shipped add-on manifests before serving. The user's enabled/
-// disabled choices survive; only the manifests themselves are updated, so a
-// corrected URL template reaches existing installs.
+// Refresh the shipped add-on manifests before serving. The user's
+// enabled/disabled choices survive.
 try { syncBuiltinProviders(); } catch (e) { console.warn('[SearchProviders] Built-in sync failed:', e.message); }
 
 const server = httpsOpts ? https.createServer(httpsOpts, app) : http.createServer(app);
 // Socket timeouts. Nothing here may bound a RESPONSE: SSE streams stay open as
-// long as what they stream takes, and the long-lived paths decide this per
-// connection themselves — startSseResponse and startAiStream both re-zero their
-// own socket timeouts and send keepalive comments, so a thinking model's silent
-// minutes are safe without a global free pass. What the defaults below restore
-// is the REQUEST half: headers and body must arrive within bounded time, or a
-// slow-drip socket parks a connection (and, with memoryStorage uploads, its
-// bytes) indefinitely. requestTimeout is raised above Node's 5-minute default
-// because a 500 MB deck on a slow link is a real upload here, not an attack.
+// long as they need, and startSseResponse and startAiStream re-zero their own
+// socket timeouts and send keepalives. The defaults below restore the REQUEST
+// half: headers and body must arrive in bounded time, or a slow-drip socket
+// parks a connection (and its memoryStorage upload). requestTimeout is above
+// Node's 5-minute default because a large deck on a slow link is a real upload.
 server.timeout = 0;               // Node default — no socket-inactivity kill (SSE)
 server.headersTimeout = 60_000;   // Node default — the slowloris bound
 server.keepAliveTimeout = 5_000;  // Node default — idle keep-alive sockets close
 server.requestTimeout = 900_000;  // 15 min to RECEIVE a request; Node default is 5 min
 
 /**
- * Listen, and when the port is taken, try the next ones — but only when asked
- * (PORT_FALLBACK=1, which the desktop launcher sets). A developer who starts a
- * second server by mistake wants EADDRINUSE, loudly, on the port they named:
- * silently moving means the Vite proxy keeps talking to the OLD process, with
- * whatever database IT was started against. A desktop user who happens to run
- * something else on 3001 wants the app to open, and the launcher learns the
- * real port from the promise below rather than assuming one.
+ * Listen, and when the port is taken try the next ones, only when asked
+ * (PORT_FALLBACK=1, set by the desktop launcher). A developer who starts a
+ * second server by mistake wants EADDRINUSE: moving silently leaves the Vite
+ * proxy on the old process and its database. The launcher learns the real port
+ * from the promise below.
  */
 const PORT_ATTEMPTS = process.env.PORT_FALLBACK === '1' ? 10 : 1;
 
@@ -204,11 +190,9 @@ export const serverReady = listenWithFallback(PORT, PORT_ATTEMPTS).then((port) =
     console.log(`Data: ${DB_PATH}`);
     bootMark('listen');
     console.log(bootLine());
-    // A restart is the boundary between two runs, and half of reading a log is
-    // knowing which run a line belongs to. No path here: `DB_PATH` is a place on
-    // someone's disk, which is exactly the kind of fact the export must not carry.
-    // The version, install kind, channel and commit say which code wrote the
-    // lines after it, so a report can be read against that release.
+    // A restart is the boundary between two runs. No path here: `DB_PATH` is a
+    // place on someone's disk, which the export must not carry. The version,
+    // install kind, channel and commit say which code wrote the lines after it.
     const me = appVersion();
     logActivity({
         area: 'server',
@@ -230,26 +214,19 @@ serverReady.catch((err) => {
 });
 
 /**
- * Stop cleanly: no new connections, the WAL folded into the database file, and
- * the process gone. Used by the desktop lifecycle and by SIGINT/SIGTERM under
- * the launcher. A hard deadline covers a connection that never closes (an SSE
- * stream a browser forgot about) — `server.close` waits for those forever.
+ * Stop cleanly: no new connections, the WAL folded into the database file, the
+ * process gone. Used by the desktop lifecycle and by SIGINT/SIGTERM under the
+ * launcher. A hard deadline covers a connection that never closes
+ * (`server.close` waits for SSE streams forever).
  *
- * EXPORTED for one caller: the desktop launcher, which under a Windows tray
- * icon is asked to stop by having its standard input closed. Windows has no
- * SIGTERM to send a child, and the HTTP quit endpoint is behind the password
- * gate — which is right, because that gate is what stops someone on the tailnet
- * shutting the app down, and a tray menu must not need an exception to it.
+ * EXPORTED for the desktop launcher, which under a Windows tray icon is asked to
+ * stop by closing its standard input: Windows has no SIGTERM for a child, and
+ * the HTTP quit endpoint is behind the password gate, which must have no
+ * exception.
  */
 export function shutdownProcess(reason = 'signal') {
     console.log(`[server] Shutting down (${reason})`);
-    const deadline = setTimeout(() => process.exit(0), 3_000);
-    deadline.unref();
-    try { server.closeAllConnections?.(); } catch { /* older Node */ }
-    server.close(() => {
-        closeDatabase();
-        process.exit(0);
-    });
+    stopWithin(server, { closeDatabase });
 }
 if (isDesktop() || hooks.stopOnSignals === true) {
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => shutdownProcess(sig));
@@ -295,12 +272,10 @@ if (startsModelWork) startUpdatePoll();
 // this process began is from an earlier run (server/appUpdate.js).
 try { expireResult(); } catch (e) { console.error('[Update] could not clear the last result (non-fatal):', e.message); }
 
-// Reconcile the topic space. Nodes can change while the server is down (a
-// restored backup, a hand-edited DB, an upgrade that adds this feature to a
-// library built over months), and the sweep is a no-op when nothing drifted —
-// so startup is the one place that guarantees the map is never permanently
-// behind the curriculum. Deferred well past boot: it wants the model, and the
-// feed buffer asked first.
+// Reconcile the topic space: nodes can change while the server is down (a
+// restored backup, a hand-edited DB), and the sweep is a no-op when nothing
+// drifted. Deferred well past boot: it wants the model, and the feed buffer
+// asked first.
 if (startsModelWork) scheduleNodeSync({ delay: 20000 });
 
 // ...and the head starts that ride on it. Behind the embedding sweep, because a
@@ -320,28 +295,24 @@ if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /*
 // (server/topicPhotos.js), so they read as none and offer Look again.
 try { settleStalePhotos(); } catch { /* never fatal */ }
 
-// Card media the database no longer points at. A staged import holds its blobs
-// in memory-free storage rather than in memory, so a crash or a restart between
-// inspect and commit strands them; startup is the only place that is guaranteed
-// to run afterwards. Deferred past boot because it walks the media directory.
+// Card media the database no longer points at: a crash or restart between
+// inspect and commit of a staged import strands them. Deferred past boot because
+// it walks the media directory.
 setTimeout(() => {
     const { removed, bytes } = sweepOrphanMedia();
     if (removed) console.log(`[Media] swept ${removed} unreferenced file(s), ${(bytes / 1048576).toFixed(1)} MB`);
 }, 12000);
-// Staged sources past their day. Staging a file sweeps too, but a read the
-// learner cancelled before its id came back cannot be discarded by the page,
-// and without another file staged it would stay; so the sweep also runs at
-// startup and hourly.
+// Staged sources past their day. A read cancelled before its id came back
+// cannot be discarded by the page, so the sweep also runs at startup and
+// hourly.
 const sweepStagedQuietly = () => { try { sweepStaged(); } catch (e) { console.error('[Staged] sweep failed (non-fatal):', e.message); } };
 setTimeout(sweepStagedQuietly, 14000);
 setInterval(sweepStagedQuietly, 60 * 60 * 1000).unref();
-// Draw the atlas before anyone asks for it. Building it from cold takes
-// seconds on a large library and milliseconds once the cache behind
-// `buildAtlas` is warm — so the only person who waits is whoever opens the map
-// first after a restart. It reads vectors that are already on disk and
-// calls no model, so warming costs nothing but the CPU it would have spent
-// anyway; a library with no embeddings resolves immediately with
-// `available:false`. Behind the embedding sweep, which may change the answer.
+// Draw the atlas before anyone asks: a cold build takes seconds on a large
+// library, so otherwise whoever opens the map first after a restart waits. It
+// reads vectors already on disk and calls no model; a library with no
+// embeddings resolves with `available:false`. Behind the embedding sweep, which
+// may change the answer.
 setTimeout(() => {
     buildAtlas().catch(() => { /* nothing has asked yet: a failure is not news */ });
 }, 25000);
@@ -351,7 +322,6 @@ setTimeout(() => {
 // call per course, once; behind the embedding sweep on the shared chain.
 if (startsModelWork) scheduleSearchWords({ delay: 35000 });
 
-// Started last, and after the warm-up timers above, so the sweeps this file
-// schedules on purpose are not reported as if they were the problem. Silent
-// until the one thread actually stops answering. See server/slowLog.js.
+// Started last, so the sweeps this file schedules are not reported as stalls.
+// Silent until the thread stops answering (server/slowLog.js).
 startEventLoopMonitor();

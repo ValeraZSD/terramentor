@@ -1,38 +1,30 @@
 // Cards made from a topic's photos: the photo on the front, what it IS on the
-// back (its answer: the style, species or kind the practice round names it by,
-// server/photoPractice.js; else its topic), with the example's name and what
-// to look at under it (server/topicPhotos.js keeps the photos and their
-// credit). The answer is the kind, not the building: the skill is telling the
-// course's kinds apart, and a card that asked for one building's name would
-// train one picture. Where the example IS the kind (a species), it is both.
+// back (its answer: the kind the practice round names it by,
+// server/photoPractice.js; else its topic), with the example's name and what to
+// look at under it (server/topicPhotos.js keeps the photos and their credit).
+// The answer is the kind, not the building: the skill is telling the course's
+// kinds apart. Where the example IS the kind (a species), it is both.
 //
-// A card is made ONCE per photo and is then the learner's like any other
-// card: scheduled by FSRS, edited, deleted. So the pass below only ever adds a
-// card for a photo that has never had one (a deleted or reported card counts
-// as had). It never deletes one and never writes its words. A kept photo never
-// changes its picture ("Look again" searches only the examples with none), so
-// neither does its card.
+// A card is made ONCE per photo and is then the learner's like any other:
+// scheduled by FSRS, edited, deleted. The pass only adds a card for a photo
+// that never had one (a deleted or reported card counts as had). It never
+// deletes one and never writes its words. A kept photo never changes its
+// picture, so neither does its card.
 //
-// The FRONT's picture is marked `prompt`: it is the thing asked about, so no
-// screen reader or tooltip may describe it from the file's stored description,
-// which names the answer (src/components/cardImageAlt.ts). Its credit is on
-// the BACK, under the same photo, where the name is no longer a secret: the
-// author and the file's page often name the place.
+// The FRONT's picture is marked `prompt`: no screen reader or tooltip may
+// describe it from the stored description, which names the answer
+// (src/components/cardImageAlt.ts). Its credit is on the BACK, where the name
+// is no longer a secret.
 //
-// Course files leave these cards out (server/courseFiles.js): they are made
-// from the photos, which travel, and the importing library makes them again,
-// with the model the file names for the photo's words.
+// Course files leave these cards out (server/courseFiles.js): the importing
+// library makes them again from the photos.
 
 import db, { NOW_ISO } from './database.js';
 import { standingRefs } from './itemReports.js';
 import { derivedUuid } from './syncTables.js';
+import { statementCache } from './statements.js';
 
-const statements = new Map();
-const stmt = (sql) => {
-    let s = statements.get(sql);
-    if (!s) { s = db.prepare(sql); statements.set(sql, s); }
-    return s;
-};
+const stmt = statementCache();
 
 /** The two sides' pictures for one photo row. */
 export function photoCardMedia(photo) {
@@ -119,7 +111,7 @@ export function syncPhotoCards(projectId) {
     return { added };
 }
 
-/** Every course with a found photo, at startup: a library from before cards were made gets them. */
+/** Every course with a found photo, at startup. */
 export function syncAllPhotoCards() {
     const ids = stmt(`
         SELECT DISTINCT n.project_id AS id FROM node_photos p JOIN live_nodes n ON n.id = p.node_id

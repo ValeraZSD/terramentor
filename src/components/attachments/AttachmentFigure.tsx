@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import type { ChatAttachment } from '../../types';
 import type { ImageMarker } from '../../utils/attachments';
-import ImageViewer from './ImageViewer';
+import ImageViewer, { attachmentPictures } from './ImageViewer';
 import MarkedImage from './MarkedImage';
 import OwnLine from '../ui/OwnLine';
 
@@ -46,7 +46,8 @@ export default function AttachmentFigure({ marker, attachment }: { marker: Image
             </button>
             <figcaption className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate"><OwnLine>{attachment.name}</OwnLine></figcaption>
             <ImageViewer
-                attachment={open ? attachment : null}
+                items={attachmentPictures([attachment])}
+                index={open ? 0 : null}
                 box={marker.box}
                 label={marker.label}
                 onClose={() => setOpen(false)}

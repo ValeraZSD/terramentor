@@ -29,6 +29,7 @@ import { BY_APP, logScheduleEvent, restore, softDelete } from './softDelete.js';
 import { KeyedError } from './clientError.js';
 import { syncPhotoCards } from './photoCards.js';
 import { comparingTopics } from './comparisonTopics.js';
+import { unvoidAnswers, voidAnswers } from './answerLog.js';
 
 export const REPORT_REASONS = ['wrong', 'unclear', 'off_topic', 'other'];
 export const REPORT_NOTE_MAX = 1000;
@@ -116,8 +117,6 @@ export function canonicalRef(ref) {
 
 const projectOf = (nodeId) => stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId)?.project_id ?? null;
 
-// ---- resolving --------------------------------------------------------------
-
 /** Every bank row holding this question: its own copy and review copies elsewhere. */
 function banksHolding(uuid) {
     const rows = stmt(`SELECT id, node_id, questions, generated_by FROM live_quizzes quizzes WHERE instr(questions, ?) > 0 ORDER BY id`).all(uuid);
@@ -159,11 +158,44 @@ function stampModel(stamp) {
     return typeof model === 'string' && model.trim() ? model.trim() : null;
 }
 
+/** A stamp that is a file's claim (`"via":"import"`): the learner brought the
+ *  row in, whichever model the file says wrote it, so it is theirs, not the app's. */
+function importedStamp(stamp) {
+    const v = typeof stamp === 'string' && stamp.trim().startsWith('{') ? safeParse(stamp) : stamp;
+    return !!v && typeof v === 'object' && v.via === 'import';
+}
+
 /** A row's `generated_by` as who wrote it: `{ model }`, or null when no model did (NULL = none). */
 const stampWriter = (stamp) => {
     const model = stampModel(stamp);
     return model ? { model } : null;
 };
+
+/**
+ * Who wrote a course, said once on its page (each item no longer says it): a
+ * model that wrote any of what it teaches or tests. Read as `writtenBy` reads
+ * each item: a topic's or a bank's or card's stamp, and any feed lesson,
+ * question or practice row (only feedGen writes those). A hand-typed outline
+ * the feed teaches is still a model's text where the learner reads it. Null
+ * when nothing in the course is a model's. `nodes`: the course's topics the
+ * caller already holds.
+ */
+export function courseWriter(projectId, nodes = []) {
+    for (const n of nodes) {
+        const w = stampWriter(n.generated_by);
+        if (w) return w;
+    }
+    const inCourse = 'node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)';
+    const row = stmt(`SELECT meta FROM feed_items WHERE ${inCourse} AND kind IN ('lesson', 'question', 'practice') LIMIT 1`).get(projectId);
+    if (row) return { model: stampModel(safeParse(row.meta, {})) };
+    for (const table of ['live_quizzes quizzes', 'live_flashcards flashcards']) {
+        for (const r of stmt(`SELECT generated_by FROM ${table} WHERE ${inCourse} AND generated_by IS NOT NULL`).iterate(projectId)) {
+            const w = stampWriter(r.generated_by);
+            if (w) return w;
+        }
+    }
+    return null;
+}
 
 /**
  * Text of a drill's home, each with who wrote it: the topic's Overview and its
@@ -377,7 +409,9 @@ function liveTarget(p) {
         if (!card) return null;
         return {
             ref: `card:${card.id}`, kind: 'card', nodeId: card.node_id, projectId: projectOf(card.node_id),
-            item: { front: card.front, back: card.back }, modelWritten: card.generated_by != null, parsed: p,
+            // An imported card is parked like the learner's own, never deleted
+            // as the app's: the deck or course file they chose is its source.
+            item: { front: card.front, back: card.back }, modelWritten: card.generated_by != null && !importedStamp(card.generated_by), parsed: p,
         };
     }
     if (p.type === 'probe') {
@@ -413,8 +447,6 @@ function liveTarget(p) {
     }
     return null;
 }
-
-// ---- evidence ---------------------------------------------------------------
 
 const evidenceRow = (id) => stmt('SELECT * FROM mastery_evidence WHERE id = ?').get(id);
 
@@ -484,17 +516,14 @@ function takenFromRow(row) {
         .reduce((n, e) => n + (Number(e.share?.dt) || 0), 0);
 }
 
-// ---- per kind ---------------------------------------------------------------
-
 function reportBankQuestion(undo, target) {
     const { uuid } = target.parsed;
     const holders = banksHolding(uuid);
     const home = questionHome(holders);
     const stem = typeof home?.question?.question === 'string' ? home.question.question : null;
-    // Review copies made before copies kept their source's uuid: the same stem
-    // and key asked as a review of the same topic (`askedAs`: a copy of a twin
-    // with the same stem is that twin's). Looked for as it is written inside
-    // the stored JSON (quotes and newlines escaped).
+    // Review copies that do not carry their source's uuid: the same stem and
+    // key asked as a review of the same topic (`askedAs`). Looked for as
+    // written inside the stored JSON (quotes and newlines escaped).
     const needle = stem ? JSON.stringify(stem).slice(1, -1) : null;
     const ghostCopies = (needle ? stmt(`SELECT id, questions FROM live_quizzes quizzes WHERE instr(questions, ?) > 0`).all(needle) : [])
         .flatMap(r => {
@@ -525,13 +554,11 @@ function reportBankQuestion(undo, target) {
         const byPlace = ref && positions.some(p => p.quizId === ref.quizId && p.index === ref.index);
         if (byUuid || byPlace) shrinkEvidence(undo, row, { ds: row.score, dt: row.total });
     }
-    // A sitting recorded before evidence named its items (an older version):
-    // its kept record (`sitting_reviews`) says which questions it asked and
-    // how each went. Only a complete record, one entry per counted answer,
-    // is matched, by the stem and the key (`askedAs`: a twin with the same
-    // stem keeps its answer). The record is never shortened, so the answers
-    // earlier reports already took out of the row are counted back first:
-    // after one report the row holds one answer fewer than its record lists.
+    // A sitting whose evidence does not name its items: its kept record
+    // (`sitting_reviews`) says which questions it asked and how each went. Only
+    // a complete record, one entry per counted answer, is matched, by stem and
+    // key (`askedAs`). The record is never shortened, so answers earlier
+    // reports took out of the row are counted back first.
     if (stem) {
         for (const row of rows) {
             if (undo.evidence.some(x => x.before.id === row.id)) continue;
@@ -566,6 +593,7 @@ function reportBankQuestion(undo, target) {
         // The bank's stamp goes with it: a bank deleted later would take its writer along.
         undo.banks.push({ quizId, stamp: row.generated_by ?? null, taken: taken.reverse() });
     }
+    return [...uuids].map(u => `q:${u}`);
 }
 
 function reportFeedRow(undo, target) {
@@ -596,9 +624,11 @@ function reportFeedRow(undo, target) {
     }
 }
 
-/** A card's ratings inside the card-evidence rows that folded them in, and in the card drill. */
+/** The ref a card's answers in a drill of the topic's cards were logged under (server/routes/mastery.js). */
+const cardDrillRef = (card) => `drill:${card.node_id}:cards:c${card.id}`;
+
 function voidCardEvidence(undo, card) {
-    const ratings = stmt(`SELECT id, rating FROM review_log WHERE card_id = ? AND source = 'app' ORDER BY id`).all(card.id);
+    const ratings = stmt(`SELECT id, uuid, rating FROM review_log WHERE card_id = ? AND source = 'app' ORDER BY id`).all(card.id);
     undo.reviewsThrough = ratings.at(-1)?.id ?? 0;
     // An earlier report on this card, settled by an edit, already took the
     // ratings up to its `reviewsThrough` out of these rows (the evidence keeps
@@ -608,9 +638,11 @@ function voidCardEvidence(undo, card) {
     const rows = stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard' ORDER BY id`).all(card.node_id);
     for (const r of rows) {
         const meta = safeParse(r.metadata, null);
+        // An observation names its reviews by uuid (cardEvidence.js); one from before uuids by its row span.
+        const named = Array.isArray(meta?.reviews) ? new Set(meta.reviews) : null;
         const from = Number(meta?.from), through = Number(meta?.through);
-        if (!Number.isInteger(from) || !Number.isInteger(through)) continue;
-        const inside = ratings.filter(x => x.id > taken && x.id >= from && x.id <= through);
+        if (!named && (!Number.isInteger(from) || !Number.isInteger(through))) continue;
+        const inside = ratings.filter(x => x.id > taken && (named ? named.has(x.uuid) : x.id >= from && x.id <= through));
         if (inside.length) shrinkEvidence(undo, r, { ds: inside.filter(x => cardAnswerIsCorrect(x.rating)).length, dt: inside.length });
     }
     const drills = stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'drill' ORDER BY id`).all(card.node_id)
@@ -634,6 +666,7 @@ function reportCard(undo, target) {
         stmt('UPDATE flashcards SET next_review = ? WHERE id = ?').run(PARKED_UNTIL, card.id);
         logScheduleEvent(card.id, 'park', { schedule: { next_review: PARKED_UNTIL } });
     }
+    return [target.ref, cardDrillRef(card)];
 }
 
 function reportDrillItem(undo, target) {
@@ -659,6 +692,7 @@ function reportPhoto(undo, target) {
         undo.card = card;
         softDelete('flashcards', card.id, { by: BY_APP });
     }
+    return card ? [target.ref, cardDrillRef(card)] : [target.ref];
 }
 
 function reportProbeQuestion(undo, target) {
@@ -682,17 +716,12 @@ function reportProbeQuestion(undo, target) {
     }
 }
 
-// ---- the record --------------------------------------------------------------
-
 /**
  * A question in a course mock that is still being answered leaves the server
- * without its key (server/mockExams.js): the report's preview and the report
- * itself keep that until the mock is finished. What is STORED stays whole, so
- * the report shows the key once the mock is over. These previews never draw a
- * question's key on any screen (`ItemQuote` shows its stem), so withholding it
- * here costs another surface nothing. The assistant's page context withholds
- * it only for items the mock itself lists (server/pageContext.js), so the
- * same question in a quiz keeps its key there.
+ * without its key (server/mockExams.js): the report's preview keeps that until
+ * the mock is finished. What is STORED stays whole. The assistant's page
+ * context withholds the key only for items the mock itself lists
+ * (server/pageContext.js), so the same question in a quiz keeps its key there.
  */
 export function isOpenMockRef(ref) {
     if (typeof ref !== 'string' || !ref.startsWith('q:')) return false;
@@ -785,12 +814,17 @@ const reportTx = db.transaction(({ ref, reason, note, surface }) => {
     // topic is where every row lives — snapshot it before anything moves.
     const nodesBefore = new Map([...touched].map(n => [n, masteryNow(n)]));
 
-    if (target.parsed.type === 'q') reportBankQuestion(undo, target);
+    // Each handler returns the refs its item's answers were logged under
+    // (server/answerLog.js): its own, and any copy it reported with it.
+    let answerRefs = [target.ref];
+    if (target.parsed.type === 'q') answerRefs = reportBankQuestion(undo, target);
     else if (target.parsed.type === 'fi') reportFeedRow(undo, target);
-    else if (target.parsed.type === 'card') reportCard(undo, target);
+    else if (target.parsed.type === 'card') answerRefs = reportCard(undo, target);
     else if (target.parsed.type === 'drill') reportDrillItem(undo, target);
     else if (target.parsed.type === 'probe') reportProbeQuestion(undo, target);
-    else if (target.parsed.type === 'photo') reportPhoto(undo, target);
+    else if (target.parsed.type === 'photo') answerRefs = reportPhoto(undo, target);
+    // Their answers stop counting with the item; the undo gives back exactly these.
+    undo.answers = voidAnswers(answerRefs);
 
     if (target.parsed.type === 'probe') {
         const probe = getProbeById(target.parsed.probeId);
@@ -1010,6 +1044,9 @@ const undoTx = db.transaction((id) => {
             rescoreNode(nodeId, { score: moved.score, total: moved.total });
         }
     }
+
+    // The answers the report voided count again; rows voided by another report stay voided.
+    unvoidAnswers(undo.answers);
 
     stmt(`UPDATE item_reports SET undone_at = ${NOW_ISO} WHERE id = ?`).run(id);
     return { report: publicReport(reportById(id)), undid: true };

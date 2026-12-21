@@ -24,7 +24,8 @@
 //
 // It also registers the locale files' merge driver (`tools/locale-merge.mjs`)
 // in the repository's config, which every worktree shares; a second run finds
-// it set and leaves it. Then `npm ci`, at idle CPU priority, timed. A `.env` someone wrote by hand is
+// it set and leaves it. Then `npm ci --ignore-scripts` and `npm rebuild` of the
+// packages the lockfile says have an install script, at idle CPU priority, timed. A `.env` someone wrote by hand is
 // never touched; one this script wrote says so on its first line and keeps its
 // ports on a re-run (a running dev server holds them). --refresh picks new
 // ports, keeping any line added below the generated ones, and copies the listed
@@ -190,20 +191,74 @@ function portsIn(text) {
     return { api: Number(env.PORT) || null, web: Number(env.VITE_PORT) || null, dataDir: env.DATA_DIR || null };
 }
 
+// The lockfile's `os` list, as npm reads it: `!x` excludes, `any` matches all.
+const runsOn = (os, platform) => {
+    if (!Array.isArray(os) || os.length === 0) return true;
+    if (os.includes(`!${platform}`)) return false;
+    const allowed = os.filter((o) => !o.startsWith('!'));
+    return allowed.length === 0 || allowed.includes(platform) || allowed.includes('any');
+};
+
+// A registry name that is safe on a command line: it starts with a letter or
+// digit (never `-`, `~`, `.` or `_`, which a shell or npm would read as
+// something else).
+const SAFE_NAME = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i;
+
+/** The packages the lockfile marks as having their own install script, for
+ *  this platform, by name, split into required and optional (an optional one
+ *  that fails to build is dropped, as npm ci itself does). Only installed
+ *  packages count (keys under `node_modules/`), not workspace folders. better-
+ *  sqlite3 13 is not among them: it ships its binaries in `prebuilds/` and
+ *  declares `"gypfile": false`, yet npm 10 still runs an implicit `node-gyp
+ *  rebuild` for it, which fails on a machine without Visual Studio after npm ci
+ *  has already emptied node_modules. */
+export function scriptedPackages(lock, platform = process.platform) {
+    const required = new Set();
+    const optional = new Set();
+    for (const [path, pkg] of Object.entries(lock?.packages ?? {})) {
+        if (!pkg?.hasInstallScript || !runsOn(pkg.os, platform)) continue;
+        // Split only at a whole `node_modules/` path segment, so a scope or
+        // name that merely contains the text (`@x-node_modules/y`) stays whole.
+        const parts = path.split(/(?:^|\/)node_modules\//);
+        if (parts.length < 2) continue;
+        const name = parts[parts.length - 1];
+        if (!SAFE_NAME.test(name)) continue;
+        (pkg.optional ? optional : required).add(name);
+    }
+    for (const name of required) optional.delete(name);
+    return { required: [...required].sort(), optional: [...optional].sort() };
+}
+
 /** `npm ci` at idle priority, timed. Never over a node_modules that is a link:
  *  npm ci empties node_modules first, and through a junction that is ANOTHER
- *  checkout's packages. */
-export function install(root) {
+ *  checkout's packages. Install scripts run only for the packages the lockfile
+ *  says have one (`scriptedPackages`), through `npm rebuild`. `run` is for the
+ *  gates: it takes a command string and returns true when it exited 0. */
+export function install(root, { run: runCommand } = {}) {
     const nm = join(root, 'node_modules');
     if (existsSync(nm) && lstatSync(nm).isSymbolicLink()) {
         return { ran: false, reason: 'node_modules is a link to another checkout; not touched' };
     }
     try { setPriority(osConstants.priority.PRIORITY_LOW); } catch { /* not permitted: run at normal priority */ }
     const started = Date.now();
+    const seconds = () => Math.round((Date.now() - started) / 1000);
     // One command string: npm is a .cmd on Windows, which only a shell starts,
     // and a shell given an argument list just concatenates it (DEP0190).
-    const r = spawnSync('npm ci --prefer-offline --no-audit --no-fund', { cwd: root, stdio: 'inherit', shell: true });
-    return { ran: true, ok: r.status === 0, seconds: Math.round((Date.now() - started) / 1000) };
+    const run = runCommand ?? ((cmd) => spawnSync(cmd, { cwd: root, stdio: 'inherit', shell: true }).status === 0);
+    if (!run('npm ci --prefer-offline --no-audit --no-fund --ignore-scripts')) return { ran: true, ok: false, seconds: seconds(), failed: 'npm ci' };
+    let scripted;
+    try {
+        scripted = scriptedPackages(JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8').replace(/^\uFEFF/, '')));
+    } catch (err) {
+        return { ran: true, ok: false, seconds: seconds(), failed: `reading package-lock.json: ${err.message}` };
+    }
+    if (scripted.required.length > 0 && !run(`npm rebuild -- ${scripted.required.join(' ')}`)) {
+        return { ran: true, ok: false, seconds: seconds(), failed: `npm rebuild ${scripted.required.join(' ')}` };
+    }
+    // One at a time, so one optional package that cannot build drops only itself.
+    const optionalFailed = scripted.optional.filter((name) => !run(`npm rebuild -- ${name}`));
+    const rebuilt = [...scripted.required, ...scripted.optional.filter((name) => !optionalFailed.includes(name))];
+    return { ran: true, ok: true, seconds: seconds(), rebuilt, optionalFailed };
 }
 
 export async function setupWorktree({ root, refresh = false, installDeps = true, isFree, platform } = {}) {
@@ -250,7 +305,10 @@ if (process.argv[1] && real(resolve(process.argv[1])).toLowerCase() === self) {
         console.log(r.mergeDriver.error
             ? `merge     locale merge driver NOT registered (${r.mergeDriver.error}); git merges locale files by line`
             : `merge     locale files merge by key (merge.locale-json.driver ${r.mergeDriver.changed ? 'registered' : 'already registered'})`);
-        console.log(`install   ${r.deps.ran ? `npm ci ${r.deps.ok ? 'done' : 'FAILED'} in ${minutes(r.deps.seconds)}` : r.deps.reason}`);
+        const d = r.deps;
+        console.log(`install   ${!d.ran ? d.reason
+            : d.ok ? `done in ${minutes(d.seconds)}${d.rebuilt?.length ? `; built ${d.rebuilt.join(', ')}` : ''}${d.optionalFailed?.length ? `; optional, could not build: ${d.optionalFailed.join(', ')}` : ''}`
+            : `FAILED at ${d.failed} after ${minutes(d.seconds)}`}`);
         console.log(`\nnpm run dev, then http://localhost:${r.env.web}`);
         if (r.deps.ran && !r.deps.ok) process.exit(1);
     } catch (err) {

@@ -25,11 +25,14 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
 const scratch = mkdtempSync(join(tmpdir(), 'plot-scaling-gates-'));
+// The registry's renderers are imported lazily and none is run here: they
+// stay outside the bundle (renderPlot's panel brings React and KaTeX's CSS).
+const noLazy = { name: 'no-lazy', setup(b) { b.onResolve({ filter: /.*/ }, a => (a.kind === 'dynamic-import' ? { path: a.path, external: true } : undefined)); } };
 const load = async (name) => {
     const outfile = join(scratch, `${name}.mjs`);
     await esbuild.build({
         entryPoints: [fileURLToPath(new URL(`../src/components/visuals/${name}.ts`, import.meta.url))],
-        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent',
+        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', plugins: [noLazy],
     });
     return import(pathToFileURL(outfile).href);
 };
@@ -38,6 +41,10 @@ const { readCurve } = await load('validatePlot');
 const { rewritePow, normalizePlotOptions } = await load('sanitizePlot');
 const { planLogScales, applyLogScales } = await load('vegaScales');
 const { functionPlotParts } = await load('functionPlotModule');
+const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
+const { formulaTex } = await load('plotFormula');
+const { valueAt, xsAt, slopeAt, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, keyCurves } = await load('plotReadouts');
+const { isQuestionSurface } = await load('registry');
 rmSync(scratch, { recursive: true, force: true });
 
 let pass = 0, fail = 0;
@@ -201,6 +208,304 @@ section('function-plot loads whichever module shape the bundler gives');
     check('renderPlot reads nothing straight off the import (`mod.default`, `mod.EvalBuiltIn`)',
         !/\bmod\.(default|EvalBuiltIn)\b/.test(src.replace(/typeof mod\.\w+/g, '')));
     check('renderPlot never destructures default straight off the import', !/const\s*\{\s*default\s*:\s*functionPlot/.test(src));
+}
+
+section('plot — the points a graph is read for are computed, not read off the cursor');
+{
+    // The lesson that asked for this: 2^x meets 10 at log2(10). A cursor tip
+    // stopped near it said (3.322, 9.998); the point is (3.3219…, 10).
+    const at = (pts, kind) => pts.filter(p => p.kinds.includes(kind));
+    const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
+    // The evaluator the graph itself draws with, not the stand-in above.
+    const evaluate = require('function-plot').EvalBuiltIn;
+    const exp = findKeyPoints([{ fn: '2^x' }, { fn: '10' }], [0, 5], evaluate);
+    const cross = at(exp, 'intersection');
+    check('2^x and 10 cross once, at (log2 10, 10) to 1e-9', cross.length === 1 && near(cross[0].x, Math.log2(10)) && near(cross[0].y, 10), JSON.stringify(cross));
+    check('…and it reads (3.322, 10), not 9.999999999999998', coordinateText(cross[0].x, cross[0].y, 5, 20, (v, d) => v.toFixed(d)) === '(3.322, 10)');
+    check('a level line has no point of its own: no y-intercept dot on y = 10', !exp.some(p => p.kinds.includes('yIntercept') && near(p.y, 10)), JSON.stringify(exp));
+
+    const pair = findKeyPoints([{ fn: 'x^2-4' }, { fn: '2*x+1' }], [-4, 4], evaluate);
+    const meets = at(pair, 'intersection');
+    check('a parabola and a line cross at 1 ± √6', meets.length === 2 && near(meets[0].x, 1 - Math.sqrt(6)) && near(meets[1].x, 1 + Math.sqrt(6)), JSON.stringify(meets));
+    check('…the roots are -2, -0.5 and 2', [-2, -0.5, 2].every(x => at(pair, 'root').some(p => near(p.x, x))) && at(pair, 'root').length === 3, JSON.stringify(at(pair, 'root')));
+    const vertex = pair.find(p => p.kinds.includes('min'));
+    check('…the vertex (0, -4) is one dot that is a minimum AND the y-intercept', vertex && near(vertex.x, 0, 1e-6) && near(vertex.y, -4, 1e-9) && vertex.kinds.includes('yIntercept'), JSON.stringify(vertex));
+
+    check('an asymptote is not a root: 1/x has none', at(findKeyPoints([{ fn: '1/x' }], [-3, 3.1], evaluate), 'root').length === 0);
+    check('…nor a turn: 1/x² has no maximum at 0', findKeyPoints([{ fn: '1/(x*x)' }], [-3, 3.1], evaluate).length === 0);
+    const tan = findKeyPoints([{ fn: 'tan(x)' }], [-3, 3], evaluate);
+    check('tan x on [-3, 3] has its one root at 0, none at ±π/2', at(tan, 'root').length === 1 && near(at(tan, 'root')[0].x, 0), JSON.stringify(tan));
+    const touch = findKeyPoints([{ fn: '(x-1)^2' }], [-3, 3], evaluate);
+    check('a curve that touches the axis without crossing it still has its root (x = 1)', at(touch, 'root').some(p => near(p.x, 1, 1e-6)), JSON.stringify(touch));
+    const cubic = findKeyPoints([{ fn: '(x-1)*(x-2)*(x-4)' }, { fn: '0' }], [-1, 5], evaluate);
+    check('a "y = 0" curve is the x axis: its meetings are x-intercepts, not intersections', at(cubic, 'intersection').length === 0 && at(cubic, 'root').length === 3, JSON.stringify(cubic));
+    const sine = findKeyPoints([{ fn: 'sin(x)' }], [-50, 50], evaluate);
+    check('twenty periods of a sine are a pattern, not forty dots: only its y-intercept is named', sine.length === 1 && sine[0].kinds.join() === 'yIntercept', JSON.stringify(sine));
+    // The jump test is measured against the change across the step, not an
+    // absolute size: a large curve keeps its roots, a tiny pole gains none.
+    const big = findKeyPoints([{ fn: '100000*sin(x)' }], [2, 4], evaluate);
+    check('a curve in the hundred-thousands keeps its root (100000·sin x at π)', at(big, 'root').length === 1 && near(at(big, 'root')[0].x, Math.PI, 1e-9), JSON.stringify(big));
+    check('…and a pole a millionth of a millionth tall is still not a root (1e-15/x)', at(findKeyPoints([{ fn: '1e-15/x' }], [-3, 3.1], evaluate), 'root').length === 0);
+    // Past the cap, crossings outrank intercepts wherever they are on the window.
+    // Two waves on the left give over 24 turns and intercepts; the line y = x
+    // crosses the levels 1…5 on the right. Cut by x, the crossings would go.
+    const crowded = findKeyPoints([
+        { fn: 'cos(4*x)', range: [-6, 0] }, { fn: 'sin(4*x)+3', range: [-6, 0] }, { fn: 'x' },
+        ...[1, 2, 3, 4, 5].map(v => ({ fn: String(v), range: [0.5, 6] })),
+    ], [-6, 6], evaluate);
+    check('past the total cap the dropped points are the least telling, not the right-hand ones',
+        crowded.length === 24 && [1, 2, 3, 4, 5].every(v => crowded.some(p => near(p.x, v, 1e-9) && p.kinds.includes('intersection'))),
+        JSON.stringify(crowded.map(p => [p.x.toFixed(2), p.kinds.join('+')])));
+    // Two curves that touch without crossing: the difference never changes
+    // sign, so only the turn search on it finds the meeting.
+    const tangent = at(findKeyPoints([{ fn: 'x^2' }, { fn: '2*x-1' }], [-3, 3.1], evaluate), 'intersection');
+    check('a line tangent to a parabola still meets it, at (1, 1)', tangent.length === 1 && near(tangent[0].x, 1, 1e-6) && near(tangent[0].y, 1, 1e-6), JSON.stringify(tangent));
+    // A pan finds the points again for each window it rests on. Six waves make
+    // fifteen pairs, each turning dozens of times; refining every turn of every
+    // pair's difference took about 120,000 evaluations, only those that could
+    // sit on zero take about 62,000.
+    let calls = 0;
+    const counted = (d, prop, vars) => { calls++; return evaluate(d, prop, vars); };
+    findKeyPoints([1, 2, 3, 4, 5, 6].map(k => ({ fn: `sin(${k}*x)` })), [-10, 10], counted);
+    check('six waves are searched in under 80,000 evaluations, not every turn of every pair', calls < 80000, `${calls} calls`);
+    check('a curve drawn twice does not "intersect" itself everywhere', at(findKeyPoints([{ fn: 'x' }, { fn: 'x' }], [-2, 2], evaluate), 'intersection').length === 0);
+    // 1 written as sin²x + cos²x is 1e-16 off at some x: up to x = 1 it lies
+    // on max(1, x), and they part there, one meeting point, not a crowd.
+    const parting = at(findKeyPoints([{ fn: 'sin(x)^2+cos(x)^2' }, { fn: 'max(1,x)' }], [-5, 5], evaluate), 'intersection');
+    check('two curves equal but for rounding meet once, where they part (1, 1)', parting.length === 1 && near(parting[0].x, 1, 1e-6) && near(parting[0].y, 1, 1e-6),
+        JSON.stringify(parting.map(p => [p.x, p.y])));
+    const relu = at(findKeyPoints([{ fn: 'max(0,x)' }], [-1, 3], evaluate), 'root');
+    check('max(0, x) meets the x-axis once, where it leaves it, not at every sample along it', relu.length === 1 && Math.abs(relu[0].x) < 1e-9, JSON.stringify(relu));
+    check('points and parametric curves are left alone', findKeyPoints([{ fnType: 'points', points: [[1, 2]] }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }], [-3, 3], evaluate).length === 0);
+    check('an expression that throws contributes nothing and throws nothing', findKeyPoints([{ fn: 'nope(' }], [-1, 1], evaluate).length === 0);
+    // A touch leaves only the rounding of the arithmetic behind, however wide
+    // the window: x² + 11 stays 1 above y = 10, and no zoom makes that a meeting.
+    for (const w of [1e5, 1e6, 1e8]) {
+        const gap = at(findKeyPoints([{ fn: 'x^2+11' }, { fn: '10' }], [-w, w], evaluate), 'intersection');
+        check(`a gap of 1 is no tangency on [−${w}, ${w}]: x² + 11 never meets 10`, gap.length === 0, JSON.stringify(gap));
+        const lifted = at(findKeyPoints([{ fn: 'x^2+1' }], [-w, w], evaluate), 'root');
+        check(`…nor does x² + 1 touch the axis there`, lifted.length === 0, JSON.stringify(lifted));
+    }
+    // A double root written out keeps its rounding: x² − 2x + 1 and
+    // x² − 2000x + 1000000 still touch the axis.
+    check('x² − 2x + 1 touches the axis at 1', at(findKeyPoints([{ fn: 'x^2-2*x+1' }], [-3, 3], evaluate), 'root').some(p => near(p.x, 1, 1e-6)));
+    check('x² − 2000x + 1000000 touches the axis at 1000', at(findKeyPoints([{ fn: 'x^2-2000*x+1000000' }], [990, 1010], evaluate), 'root').some(p => near(p.x, 1000, 1e-4)));
+    const high = at(findKeyPoints([{ fn: 'x^2+1000000' }, { fn: '2*x+999999' }], [-3, 3.1], evaluate), 'intersection');
+    check('…while a tangency up at a million still meets, at (1, 1000001)', high.length === 1 && near(high[0].x, 1, 1e-4) && near(high[0].y, 1000001, 1e-3), JSON.stringify(high));
+    // The allowance of a millionth of a millionth of the height is what keeps
+    // this one: e^x leaves its search a hair off the touch, past the floats'
+    // own wobble there.
+    const expTouch = at(findKeyPoints([{ fn: 'exp(x)' }, { fn: 'x+1' }], [-1, 1], evaluate), 'intersection');
+    check('…and e^x touches its tangent x + 1 at 0', expTouch.length === 1 && near(expTouch[0].x, 0, 1e-6), JSON.stringify(expTouch));
+    // A curve drawn over a sliver of the window (a range) is searched over its
+    // sliver: a window-wide grid can put no sample inside it.
+    const sliver = at(findKeyPoints([{ fn: '10000*(x-1.001)', range: [1, 1.002] }], [-3, 3], evaluate), 'root');
+    check('a curve drawn on [1, 1.002] keeps its root at 1.001', sliver.length === 1 && near(sliver[0].x, 1.001, 1e-9), JSON.stringify(sliver));
+    const sliverMeet = at(findKeyPoints([{ fn: 'x', range: [1, 1.002] }, { fn: '2*x-1.001' }], [-3, 3], evaluate), 'intersection');
+    check('…and meets a line where they share it, at (1.001, 1.001)', sliverMeet.length === 1 && near(sliverMeet[0].x, 1.001, 1e-9), JSON.stringify(sliverMeet));
+    // "The same place" is judged on the curves a point lies on: a level line
+    // up at ten billion must not fold the y-intercepts (0, 0) and (0, 1) into one.
+    const apart = at(findKeyPoints([{ fn: 'x' }, { fn: 'x+1' }, { fn: '10000000000' }], [-3, 3], evaluate), 'yIntercept');
+    check('a far-off curve leaves (0, 0) and (0, 1) two points', apart.length === 2 && apart.some(p => p.y === 0) && apart.some(p => p.y === 1), JSON.stringify(apart));
+    const steepApart = at(findKeyPoints([{ fn: 'x' }, { fn: '10000000*x+1' }], [-3, 3], evaluate), 'yIntercept');
+    check('…and so does a steep line through (0, 1) beside y = x', steepApart.length === 2 && steepApart.some(p => near(p.y, 0, 1e-6)) && steepApart.some(p => p.y === 1), JSON.stringify(steepApart));
+    // Two steep lines crossing on the axis are still one dot that is all three.
+    const steep = findKeyPoints([{ fn: '1000000*(x-1000)' }, { fn: '-1000000*(x-1000)' }], [990, 1010], evaluate);
+    check('…while steep lines crossing on the axis stay one point', steep.length === 1 && steep[0].kinds.join() === 'intersection,root', JSON.stringify(steep));
+
+    const comma = (v, d) => v.toFixed(d).replace('.', ',');
+    check('a decimal-comma style writes (3,322; 10)', coordinateText(Math.log2(10), 10, 5, 20, comma) === '(3,322; 10)');
+    // 1−√6 on x² − 4 = 2x + 1: x reads to 3 decimals over 8 units, y to 2 over
+    // 50; the pair shares one, so y is −1.899, not a "−1.9" beside −1.449.
+    check('both coordinates share one precision: (−1.449, −1.899)', coordinateText(1 - Math.sqrt(6), 3 - 2 * Math.sqrt(6), 8, 50, (v, d) => v.toFixed(d)) === '(−1.449, −1.899)');
+    // Zoomed out to 120 units, the span alone allows one decimal: (−1.4, −1.9)
+    // fails 2x + 1. A named point keeps two: (−1.45, −1.9) checks out.
+    check('a named point keeps two decimals when zoomed out: (−1.45, −1.9)', coordinateText(1 - Math.sqrt(6), 3 - 2 * Math.sqrt(6), 120, 300, (v, d) => v.toFixed(d), { minDecimals: 2 }) === '(−1.45, −1.9)');
+    check('a negative coordinate takes the axis\'s minus sign (U+2212), not a hyphen', coordinateText(-2, -1.5, 8, 20, (v, d) => v.toFixed(d)) === '(−2, −1.5)');
+    // On a log x axis over 1…10⁶ the span would allow no decimals at all: a
+    // root at 3.7 would read 4. Each value keeps three significant digits.
+    check('a log axis reads each value to its own size: (3.7, 0), not (4, 0)', coordinateText(3.7, 0, 1e6, 10, (v, d) => v.toFixed(d), { xLog: true }) === '(3.7, 0)');
+    // A log axis down to 10⁻¹⁴ (a concentration) holds values eight decimals
+    // cannot write: those are written as a power of ten, never as 0.
+    check('a tiny value on a log axis is not 0: (2.5 × 10⁻¹⁰, 3)', coordinateText(2.5e-10, 3, 1e-6, 10, (v, d) => v.toFixed(d), { xLog: true }) === '(2.5 × 10⁻¹⁰, 3)');
+    check('…nor does it drag the other coordinate to its precision', coordinateText(1e-10, 2.3456789, 1e-6, 10, (v, d) => v.toFixed(d), { xLog: true }) === '(1 × 10⁻¹⁰, 2.35)');
+    check('…while float noise on a linear axis still reads 0', coordinateText(3e-17, 1, 6, 10, (v, d) => v.toFixed(d)) === '(0, 1)');
+    const grouped = (v, d) => v.toFixed(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    check('a grouping comma never doubles as the separator: (1,234; 5), not (1,234, 5)', coordinateText(1234, 5, 5000, 10, grouped) === '(1,234; 5)');
+
+    check('a graph in a question the learner is answering names no exact points', ['quiz', 'mock', 'feed-question', 'mastery-check', 'drill'].every(isQuestionSurface));
+    check('…a lesson, a chat reply and a worked solution do', !['feed-lesson', 'assistant', 'lesson', 'paper-solution', undefined].some(isQuestionSurface));
+    // The list above only matters while it reaches the layer.
+    const { readFileSync } = await import('node:fs');
+    const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+    check('VisualBlock tells the plot whether it sits in a question',
+        /inQuestion:\s*isQuestionSurface\(surface\)/.test(read('../src/components/visuals/VisualBlock.tsx')));
+    const plotSrc = read('../src/components/visuals/renderPlot.ts');
+    const guard = plotSrc.indexOf('if (ctx.inQuestion || ctx.thumbnail) return;');
+    check('…and renderPlot attaches no key points, key or readouts there',
+        guard > 0 && plotSrc.indexOf('attachKeyPoints(') > guard && plotSrc.indexOf('attachReadouts(') > guard);
+    // Settings' sample graph is inert: a layer there only left its live region
+    // outside the panel's scroller, and the desktop page grew a scroll of its own.
+    check('…nor in Settings\' sample graph, which is a thumbnail',
+        /thumbnail: true/.test(read('../src/components/settings/VisualKindsPanel.tsx')));
+    const layerSrc = read('../src/components/visuals/plotKeyPointLayer.ts');
+    // The dots are hidden by page CSS, which a saved PNG loses (svgFrames.cloneForFile).
+    check('the key-point layer is marked screen-only, so an export leaves it out', /layer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
+    // A re-render into the same stage must not stack a second label or keep the snapped cursor.
+    const cleanup = layerSrc.slice(layerSrc.lastIndexOf('const detach = () => {'));
+    check('disposing the layer removes its label, live region and snapped class from the stage',
+        /label\.remove\(\)/.test(cleanup) && /live\.remove\(\)/.test(cleanup) && /classList\.remove\('vb-kp-snapped'\)/.test(cleanup));
+    // Crowded dots are thinned for the eye; the keys still reach every one.
+    check('the arrow keys step through every point in the window, not only the drawn ones',
+        /active = reachable\[next\]\.p/.test(layerSrc) && /reachable = inWindow;/.test(layerSrc));
+}
+
+section('plot — the key writes each curve as a textbook prints it');
+{
+    // Read with the parser the graph draws with: what the key names is what is
+    // drawn. Only the forms where a slip would name another function.
+    const cases = [
+        ['((2)^(x))', 'y = 2^{x}'],                       // what sanitizePlot makes of pow(2,x)
+        ['log(x)/log(2)', 'y = \\frac{\\ln x}{\\ln 2}'],    // function-plot's log is ln
+        ['sin(x)^2', 'y = \\left(\\sin x\\right)^{2}'],
+        ['exp(-x/5)', 'y = e^{\\frac{-x}{5}}'],            // the parser binds the minus first: (−x)/5
+        ['x - (x - 1)', 'y = x - \\left(x - 1\\right)'],
+        ['2*(1/x)', 'y = 2 \\cdot \\frac{1}{x}'],          // never a mixed number
+        ['sin(x)*x', 'y = \\sin x \\cdot x'],               // not "sin x x"
+        ['(3.141592653589793)*x', 'y = \\pi x'],          // sanitizePlot's π
+    ];
+    for (const [fn, want] of cases) {
+        const got = formulaTex(fn);
+        check(`${fn} reads ${want}`, got === want, got);
+    }
+    check('a decimal-comma reader gets 0{,}5 (a bare comma is punctuation in TeX)', formulaTex('0.5*x', { decimalComma: true }) === 'y = 0{,}5 x');
+    check('an expression the walk does not know is shown as written, not guessed at', formulaTex('x > 0 ? x : -x') === null && formulaTex('nope(') === null);
+    // Which curves the key names, and by what.
+    const keyed = keyCurves([
+        { fn: 'x^2', color: '#111', legend: ' Quadratic ' },
+        { points: [[1, 2]], fnType: 'points', graphType: 'scatter' },
+        { fn: '2*x', label: 'Line' },
+        { x: 'cos(t)', y: 'sin(t)', fnType: 'parametric' },
+        { fn: 'x', graphType: 'text', text: 'hi' },
+        { fn: 'sin(x)', title: '' },
+        null,
+    ]);
+    check('the key names the function curves only, by their place in data (not points, parametric or text)',
+        keyed.map(c => c.index).join() === '0,2,5', keyed.map(c => c.index).join());
+    check('…with the name the spec gave (legend, label), trimmed, and none for an empty one',
+        keyed[0].name === 'Quadratic' && keyed[1].name === 'Line' && keyed[2].name === null);
+    check('…in the colour the curve is drawn in', keyed[0].color === '#111');
+}
+
+section('plot — a typed number is answered on every curve');
+{
+    const evaluate = require('function-plot').EvalBuiltIn;
+    const near = (a, b, tol = 1e-9) => a !== null && Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+    // x to y
+    check('y at x = 3 on 2^x is 8', near(valueAt({ fn: '2^x' }, 3, evaluate), 8));
+    check('…and nothing where the curve is not drawn (sqrt at −1; outside its range)',
+        valueAt({ fn: 'sqrt(x)' }, -1, evaluate) === null && valueAt({ fn: 'x', range: [0, 2] }, 3, evaluate) === null);
+    // y to every x
+    const ten = xsAt({ fn: '2^x' }, 10, [0, 5], evaluate);
+    check('2^x reaches 10 at log2(10), in view', ten.xs.length === 1 && near(ten.xs[0], Math.log2(10)) && !ten.outside, JSON.stringify(ten));
+    const hundred = xsAt({ fn: '2^x' }, 100, [0, 5], evaluate);
+    check('…and 100 past the window, said to be off the graph, not impossible', hundred.xs.length === 1 && near(hundred.xs[0], Math.log2(100)) && hundred.outside, JSON.stringify(hundred));
+    check('a parabola reaches 5 twice, left to right', (() => { const h = xsAt({ fn: 'x^2-4' }, 5, [-4, 4], evaluate); return h.xs.length === 2 && near(h.xs[0], -3) && near(h.xs[1], 3); })());
+    check('a level it only touches still counts (x² at 0)', (() => { const h = xsAt({ fn: 'x^2' }, 0, [-3, 3.1], evaluate); return h.xs.length === 1 && Math.abs(h.xs[0]) < 1e-6; })());
+    check('y = 10 asked for 10 is every x', xsAt({ fn: '10' }, 10, [0, 5], evaluate).every);
+    check('…and so is sin²x + cos²x asked for 1, though rounding leaves it 1e-16 off at some x', xsAt({ fn: 'sin(x)^2+cos(x)^2' }, 1, [-5, 5], evaluate).every);
+    // x⁹ + 1 rounds to exactly 1 for |x| under 0.02: it touches 1 at a point
+    // there, while max(1, |x|) does lie on 1 from −1 to 1.
+    const flatTouch = xsAt({ fn: '1+x^9' }, 1, [-1, 1], evaluate), onIt = xsAt({ fn: 'max(1,abs(x))' }, 1, [-3, 3], evaluate);
+    check('a curve that only flattens onto a level touches it at one point; one lying on it is a stretch',
+        flatTouch.xs.length === 1 && Math.abs(flatTouch.xs[0]) < 1e-3 && !flatTouch.stretches.length
+        && onIt.stretches.length === 1 && near(onIt.stretches[0][0], -1) && near(onIt.stretches[0][1], 1), JSON.stringify([flatTouch, onIt]));
+    check('sin x never reaches 2, however far it looks', xsAt({ fn: 'sin(x)' }, 2, [-7, 7], evaluate).xs.length === 0);
+    const many = xsAt({ fn: 'sin(x)' }, 0.5, [-50, 50], evaluate);
+    check('a wave over many periods lists the first eight and says there are more', many.xs.length === 8 && many.more, JSON.stringify(many));
+    check('a pole is not a crossing (1/x never reaches 0)', xsAt({ fn: '1/x' }, 0, [-3, 3.1], evaluate).xs.length === 0);
+    // A curve lying on the level over most of the window or a little of it is
+    // neither "every x" nor a run of sample points.
+    const flat = [[-3, 1], [-1, 3]].map(w => xsAt({ fn: 'max(0,x)' }, 0, w, evaluate));
+    check('max(0, x) at 0 is a stretch, from the window\'s edge to 0', flat.every((h, i) => !h.every && !h.xs.length && h.stretches.length === 1
+        && h.stretches[0][0] === [-3, -1][i] && Math.abs(h.stretches[0][1]) < 1e-9), JSON.stringify(flat));
+    // The area is cut where the curve lies along the axis too: −0.5, then 0, then 0.5.
+    const both = areaUnder({ fn: 'min(0,x+1)+max(0,x-1)' }, -2, 2, evaluate);
+    check('a curve below, along, then above the axis: area 1, integral 0', both && near(both.area, 1, 1e-8) && Math.abs(both.integral) < 1e-9, JSON.stringify(both));
+    // slope
+    check('slope of 2^x at 3 is 8 ln 2', near(slopeAt({ fn: '2^x' }, 3, evaluate), 8 * Math.LN2, 1e-7));
+    check('slope of x² at −1.5 is −3', near(slopeAt({ fn: 'x^2' }, -1.5, evaluate), -3, 1e-7));
+    check('|x| has no slope at its corner, and one beside it', slopeAt({ fn: 'abs(x)' }, 0, evaluate) === null && near(slopeAt({ fn: 'abs(x)' }, 1, evaluate), 1, 1e-7));
+    check('1/x has no slope at its pole', slopeAt({ fn: '1/x' }, 0, evaluate) === null);
+    check('a steep smooth curve is not a corner (e^(5x) at 2)', near(slopeAt({ fn: 'exp(5*x)' }, 2, evaluate), 5 * Math.exp(10), 1e-6));
+    // area
+    check('area under x² from 0 to 3 is 9', near(areaBetween({ fn: 'x^2' }, 0, 3, evaluate), 9));
+    check('…from 3 to 0 it is −9', near(areaBetween({ fn: 'x^2' }, 3, 0, evaluate), -9));
+    check('area under 2^x from 0 to 3 is 7/ln 2', near(areaBetween({ fn: '2^x' }, 0, 3, evaluate), 7 / Math.LN2));
+    check('sin x over a whole period is 0 (the part under the axis counts as negative)', Math.abs(areaBetween({ fn: 'sin(x)' }, 0, 2 * Math.PI, evaluate)) < 1e-9);
+    check('sqrt x from 0 to 1 is 2/3 (steep at an end)', near(areaBetween({ fn: 'sqrt(x)' }, 0, 1, evaluate), 2 / 3, 1e-7));
+    check('ln x from 0 to 1 is −1: an end the curve is undefined at is approached', near(areaBetween({ fn: 'log(x)' }, 0, 1, evaluate), -1, 1e-6));
+    check('1/x across its pole has no area (both a sample on 0 and one that misses it)',
+        areaBetween({ fn: '1/x' }, -1, 1, evaluate) === null && areaBetween({ fn: '1/x' }, -1, 1.1, evaluate) === null);
+    check('a curve that stops inside the interval has no area there', areaBetween({ fn: 'x', range: [0, 2] }, 0, 3, evaluate) === null);
+    // The area the key shows counts every part: what is shaded is what is summed.
+    const wave = areaUnder({ fn: 'sin(x)' }, 0, 2 * Math.PI, evaluate);
+    check('the area under sin x over a period is 4, its integral 0', wave && near(wave.area, 4, 1e-8) && Math.abs(wave.integral) < 1e-9, JSON.stringify(wave));
+    const line = areaUnder({ fn: 'x' }, -1, 2, evaluate);
+    check('y = x from −1 to 2: area 0.5 + 2 = 2.5, integral 1.5', line && near(line.area, 2.5, 1e-9) && near(line.integral, 1.5, 1e-9), JSON.stringify(line));
+    const back = areaUnder({ fn: 'x^2' }, 3, 0, evaluate);
+    check('an area typed right to left is still an area (9), the integral turns (−9)', back && near(back.area, 9) && near(back.integral, -9), JSON.stringify(back));
+    check('…and across a pole there is neither', areaUnder({ fn: '1/x' }, -1, 1, evaluate) === null);
+    // typing
+    const typed = {
+        '3': 3, '−2': -2, '.25': 0.25, 'pi/2': Math.PI / 2, '3pi/2': 3 * Math.PI / 2, '2π': 2 * Math.PI, 'sqrt(2)': Math.SQRT2, '2e': 2 * Math.E, '2e5/2': 1e5, '1.5×10⁻⁷': 1.5e-7,
+        // Either decimal mark from everyone, as an answer box reads it (parseNumber).
+        '3,5': 3.5, '0,125': 0.125, '1.234,5': 1234.5, '1 234,5': 1234.5, '3,5/2': 1.75, '１．５': 1.5,
+        // …except inside max(…), where a comma parts the numbers.
+        'max(1,2)': 2,
+    };
+    const misread = Object.entries(typed).filter(([text, v]) => !near(readTyped(text, evaluate), v));
+    check('typed numbers: π beside a number, the graph\'s own powers, both decimal marks, full-width digits', misread.length === 0, JSON.stringify(misread.map(([text]) => [text, readTyped(text, evaluate)])));
+    check('an empty field is no question; words and variables are not numbers',
+        readTyped('  ', evaluate) === null && Number.isNaN(readTyped('abc', evaluate)) && Number.isNaN(readTyped('2x', evaluate)));
+    check('…nor a slip in the marks: 1..5, 1 .5 and 5 e3 are not 15, 1 and 5',
+        ['1..5', '1 .5', '5 e3'].every(text => Number.isNaN(readTyped(text, evaluate))), JSON.stringify(['1..5', '1 .5', '5 e3'].map(text => readTyped(text, evaluate))));
+    // writing the answers
+    const dot = (v, d) => v.toFixed(d);
+    check('a coordinate keeps two decimals at least and its axis\'s precision: 3.322, 8, −0.5, 1.23 on a wide axis',
+        coordinateValue(Math.log2(10), 5, dot) === '3.322' && coordinateValue(8, 20, dot) === '8' && coordinateValue(-0.5, 20, dot) === '−0.5'
+        && coordinateValue(1.2345, 200, dot) === '1.23', coordinateValue(1.2345, 200, dot));
+    check('a tiny value on a log axis reads as a point\'s label does, never 0: 3.16 × 10⁻⁸; a straight axis keeps its decimals',
+        coordinateValue(3.162e-8, 1e-6, dot, true) === '3.16 × 10⁻⁸' && coordinateValue(-2.5e-10, 1, dot, true) === '−2.5 × 10⁻¹⁰'
+        && coordinateValue(0.004, 0.01, dot, true) === '0.004' && coordinateValue(3e-8, 1e-6, dot) === '0.00000003', `${coordinateValue(3.162e-8, 1e-6, dot, true)} | ${coordinateValue(3e-8, 1e-6, dot)}`);
+    check('a slope or an area keeps four significant digits: 5.545, 10.1, 0.0001235',
+        measureValue(8 * Math.LN2, dot) === '5.545' && measureValue(7 / Math.LN2, dot) === '10.1' && measureValue(0.00012345, dot) === '0.0001235', measureValue(0.00012345, dot));
+    check('…and one past ten decimals as a power of ten, never 0: a slope of 10⁻¹² is 1 × 10⁻¹²',
+        measureValue(1e-12, dot) === '1 × 10⁻¹²' && measureValue(-2.5e-9, dot) === '−2.5 × 10⁻⁹', `${measureValue(1e-12, dot)} | ${measureValue(-2.5e-9, dot)}`);
+    // "every x" is said only where it holds past the window
+    const rootPan = xsAt({ fn: 'sqrt(x)' }, 0, [-1, 0], evaluate);
+    check('√x panned to [−1, 0] reaches 0 at 0 only, not "every x" (undefined is not on the level)', !rootPan.every && rootPan.xs.length === 1 && Math.abs(rootPan.xs[0]) < 1e-9 && !rootPan.outside, JSON.stringify(rootPan));
+    const rangedTen = xsAt({ fn: '10', range: [1, 2] }, 10, [0, 5], evaluate);
+    check('y = 10 drawn from 1 to 2 lies on 10 from 1 to 2, not every x', !rangedTen.every && rangedTen.stretches.length === 1 && near(rangedTen.stretches[0][0], 1) && near(rangedTen.stretches[0][1], 2), JSON.stringify(rangedTen));
+    const rangedTwo = xsAt({ fn: '2', range: [-2, 2] }, 2, [-1, 1], evaluate);
+    check('…and y = 2 drawn from −2 to 2, seen through [−1, 1], from −2 to 2, in view', !rangedTwo.every && rangedTwo.stretches.length === 1 && near(rangedTwo.stretches[0][0], -2) && near(rangedTwo.stretches[0][1], 2) && !rangedTwo.outside, JSON.stringify(rangedTwo));
+    const leftOfZero = xsAt({ fn: 'max(0,x)' }, 0, [-4, -1], evaluate);
+    check('max(0, x) panned to [−4, −1] lies on 0 up to 0, not every x', !leftOfZero.every && leftOfZero.stretches.some(s => near(s[1], 0)), JSON.stringify(leftOfZero));
+    check('…while y = 2 asked for 2 is still every x', xsAt({ fn: '2' }, 2, [-1, 1], evaluate).every);
+    const tooFar = xsAt({ fn: 'x^2' }, 10000, [-1, 1], evaluate);
+    check('x² = 10000 seen through [−1, 1]: nothing found, and the search says where it looked (never "no solution")',
+        tooFar.xs.length === 0 && !tooFar.every && tooFar.searched && near(tooFar.searched[0], -64) && near(tooFar.searched[1], 64), JSON.stringify(tooFar));
+    const zoomedOut = xsAt({ fn: 'max(0,abs(x-0.5)-0.5)' }, 0, [-299, 300], evaluate);
+    check('zoomed out, max(0, |x − ½| − ½) still lies on 0 from 0 to 1, not at one point', zoomedOut.stretches.length === 1 && Math.abs(zoomedOut.stretches[0][0]) < 1e-6 && Math.abs(zoomedOut.stretches[0][1] - 1) < 1e-6, JSON.stringify(zoomedOut));
+    // slopes, integrals, typing, formulas
+    check('∛x has no slope at 0 (vertical tangent), and ⅓ at 1', slopeAt({ fn: 'cbrt(x)' }, 0, evaluate) === null && near(slopeAt({ fn: 'cbrt(x)' }, 1, evaluate), 1 / 3), String(slopeAt({ fn: 'cbrt(x)' }, 0, evaluate)));
+    const aliased = areaBetween({ fn: 'cos(128*PI*x)' }, 0, 1, evaluate);
+    // 64 waves converge to 0 only past the evaluations a pole is told by: no number then, never the wrong one.
+    check('cos 128πx from 0 to 1 is 0 or no number, never the 1 an even grid samples', aliased === null || Math.abs(aliased) < 1e-6, String(aliased));
+    check('…and cos 2πx over [0, 1] still integrates to 0', Math.abs(areaBetween({ fn: 'cos(2*PI*x)' }, 0, 1, evaluate) ?? 1) < 1e-9);
+    const pasted = '1'.repeat(16000) + 'q', t0 = performance.now(), pastedRead = readTyped(pasted, evaluate), took = performance.now() - t0;
+    check(`a pasted wall of digits is no number, read at once (${took.toFixed(1)} ms)`, Number.isNaN(pastedRead) && took < 20);
+    check('(x!)! keeps its brackets: x!! is the double factorial', /\\left\(x!\\right\)!/.test(formulaTex('(x!)!') ?? '') && /x!$/.test(formulaTex('x!') ?? ''), `${formulaTex('(x!)!')} | ${formulaTex('x!')}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

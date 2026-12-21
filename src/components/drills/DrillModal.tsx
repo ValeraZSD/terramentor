@@ -47,13 +47,15 @@ export default function DrillModal({ spec, onClose, onRound }: Props) {
             const round = {
                 kind: 'drill' as const, id: newAttemptId(), nodeId, score: result.correct, total: result.total,
                 ...(spec.key ? { drillKey: spec.key } : {}), ...(result.items?.length ? { items: result.items } : {}),
+                ...(result.items?.length && result.responses ? { responses: result.responses } : {}),
+                ...(result.items?.length && result.timings ? { timings: result.timings } : {}),
             };
             // Once written, the topic's end card (if one is mounted) re-reads
             // its numbers: the drill moved the estimate it shows. A round whose
             // save got no answer is kept on this device and sent again with its
             // id (`utils/keptAnswers.ts`): when the computer answers again, or
             // at once when only this request was lost.
-            api.recordDrillResult(nodeId, round.score, round.total, round.drillKey, round.items, round.id)
+            api.recordDrillResult(nodeId, round.score, round.total, round.drillKey, round.items, round.id, { responses: round.responses, timings: round.timings })
                 .then(() => noteAnswerSaved(nodeId))
                 .catch((err: unknown) => {
                     const noReply = isUnreached(err) || (err as { timedOut?: unknown } | null)?.timedOut === true;

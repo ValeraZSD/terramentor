@@ -81,11 +81,18 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
     // The handler takes metaKey OR ctrlKey; only the label was platform-bound.
     const saveCombo = `${MOD_KEY}+Enter`;
 
-    // Sync when the external value changes (node selection, etc.)
+    // Take the text handed in when it changes (another topic, the same one
+    // read again). A draft typed for this topic stays: the text read again is
+    // what it was written over, and Save or Cancel decides between them.
+    const isDirtyRef = useRef(false);
+    isDirtyRef.current = isDirty;
+    const syncedFor = useRef(nodeId);
     useEffect(() => {
+        if (isDirtyRef.current && syncedFor.current === nodeId) return;
+        syncedFor.current = nodeId;
         setLocalValue(value);
         setIsDirty(false);
-    }, [value]);
+    }, [value, nodeId]);
 
     // Another topic in the same editor: whatever was open belonged to the last one.
     useEffect(() => {

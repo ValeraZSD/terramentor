@@ -5,35 +5,27 @@ import { isUnavailable } from './embeddings.js';
 import { httpStatusOf } from './failureFacts.js';
 
 /**
- * When may a widget, an animation or a simulation be BUILT without anyone
- * pressing a button — and what stops it being built again after it failed.
+ * When may a widget, animation or simulation be built without anyone pressing a
+ * button, and what stops a rebuild after failure.
  *
- * The three hard visual kinds cost a model call to draw (widgets.js compiles a
- * spec into an app, visualAuthor.js draws a scene brief), so the renderer needs
- * consent before it spends one. A reply the learner has just watched arrive
- * gives it: the tutor said "try the slider below", and a button between the
- * learner and the slider is a chore. Everything else — a message re-read from
- * history, a second device, a feed card — asks.
+ * These cost a model call, so the renderer needs consent. A reply the learner
+ * just watched arrive gives it; anything else (history, another device, a feed
+ * card) asks. Limits:
+ *   - a kind switched off in Settings (`visual_kinds_off`), or one the tier gate
+ *     (`visual_tier`) does not trust this model with, is never built unasked;
+ *   - a build the model failed is recorded, so the unattended path offers a
+ *     button instead of repeating the failure. An endpoint that was down, busy
+ *     or aborted records nothing. A failure is keyed by model: switching models
+ *     clears the way.
  *
- * That consent is not a blank cheque, and this module is the rest of it:
- *   - a kind switched off in Settings (`visual_kinds_off`), or one the model
- *     tier gate does not trust this model with (`visual_tier`), is never built
- *     unasked. The gate decides what the model is TOLD about, and a model that
- *     wrote the fence anyway has not changed what the learner chose;
- *   - a build the MODEL failed is recorded, so the unattended path offers a
- *     button next time instead of spending the same failure again on every
- *     re-render, reload and device. An endpoint that was down, busy or aborted
- *     says nothing about the spec and records nothing — one outage must not
- *     become a permanent verdict (the rule feedGen's pre-build already keeps).
- *     A failure is keyed by model too: switching models clears the way.
- *
- * A person pressing Build is never refused by any of this.
+ * A person pressing Build is never refused.
  */
 
 const BUILD_KINDS = new Set(['widget', 'animation', 'p5']);
 
-/** The recorded failure for this build, whatever model it was recorded under.
- *  Compiled once: the feed asks it about every undrawn brief on each pass. */
+/**
+ * The recorded failure for this build, under any model.
+ */
 let buildFailureStmt = null;
 export function buildFailure(hash) {
     if (!hash) return null;
@@ -45,9 +37,9 @@ export function buildFailure(hash) {
 }
 
 /**
- * Name, on a build's error, the model whose answer it was (`answered`, filled
- * at the stream's first token), so `recordBuildFailure` keys the failure on
- * it. An error the call itself threw already names its model (`failedOn`).
+ * Name the answering model (`answered`) on a build's error so
+ * `recordBuildFailure` keys on it. A call's own error already names it
+ * (`failedOn`).
  */
 export function builtBy(err, answered) {
     if (err && typeof err === 'object' && !err.failedOn && answered?.model) {
@@ -69,8 +61,8 @@ export function recordBuildFailure({ hash, kind, error, model = null, fromRender
     if (!hash || !BUILD_KINDS.has(kind)) return false;
     if (!fromRenderer && (isUnavailable(error) || refusedTheAccount(error) || rateLimited(error))) return false;
     const reason = String(error?.message || error || 'the build failed').replace(/\s+/g, ' ').slice(0, 300);
-    // The model that failed: the one the call stopped on (a backup, after the
-    // first choice fell over), or the one whose answer did not build.
+    // The model that failed: the one the call stopped on, or the one whose
+    // answer did not build.
     const who = model ?? error?.failedOn?.model ?? error?.builtBy ?? safeModel();
     try {
         db.prepare(`
@@ -115,38 +107,29 @@ export function rateLimited(err) {
     return RATE_LIMIT_WORDS.test(String(err?.message || '').toLowerCase().replace(/[a-z][a-z0-9+.-]*:\/\/\S*/g, ' '));
 }
 
-/** A build that succeeded is no longer a failure. */
 export function clearBuildFailure(hash) {
     if (!hash) return;
     try { db.prepare('DELETE FROM visual_build_failures WHERE hash = ?').run(hash); } catch { /* best effort */ }
 }
 
-// Builds run as the courses job (widgets.js, visualAuthor.js): its first model
-// is the one a build is asked of next, so the tier and a past failure are
-// judged on it, not on the model in use.
+// Builds run as the courses job; its first model is the next one asked, so tier
+// and past failure are judged on it.
 function safeModel() {
     try { return firstChoice('courses').model || null; } catch { return null; }
 }
 
 /**
- * How many builds may start unasked: per message, and per hour across all of
- * them. The model decides how many briefs an answer holds, and each unasked
- * build is a reasoning call plus a fix pass on the learner's own key — so an
- * answer carrying twenty briefs (a model steered by a page it read, or simply
- * carried away) would otherwise be twenty of those, unpressed. Past a cap a
- * brief is offered behind its Build button like any other unbuilt one; a press
- * is never counted and never refused. The feed's drawing ahead
- * (feedGen.drawAheadStep) spends the same hour, with no message.
+ * How many builds may start unasked: per message, and per hour across all. The
+ * model decides how many briefs an answer holds, and each unasked build is a
+ * reasoning call plus a fix pass on the learner's key. Past a cap a brief is
+ * offered behind its Build button; a press is never counted or refused. The
+ * feed's drawing ahead (feedGen.drawAheadStep) spends the same hour.
  *
- * A message's allowance is counted in BRIEFS: building the same brief again
- * (a re-render after a failed attempt) keeps its slot, so a failure never
- * makes the next brief of that answer wait. Every attempt still counts against
- * the hour, which is what bounds the retries.
+ * A message's allowance is counted in briefs: rebuilding the same brief keeps
+ * its slot. Every attempt still counts against the hour, which bounds retries.
  *
- * Kept in memory: a cap on spending, not a record of it. A restart forgets
- * the counts, which costs at most one more message's worth. A message keeps
- * its slots for as long as it is remembered (the newest MESSAGES_REMEMBERED),
- * not for an hour, since its answer can still be on screen asking.
+ * In memory: a cap on spending, not a record; a restart forgets the counts. A
+ * message keeps its slots while it is remembered (newest MESSAGES_REMEMBERED).
  */
 export const UNASKED_BUILDS_PER_MESSAGE = 2;
 export const UNASKED_BUILDS_PER_HOUR = 12;
@@ -157,10 +140,9 @@ let unaskedTimes = [];
 
 /**
  * Take one unasked build for this message's brief. Returns null when it may
- * start, or why not: `cap` (the message's allowance is spent on other briefs)
- * or `cap-hour` (the hour's). Called only once the build is otherwise allowed
- * (`autoBuildVerdict`) and is about to start: a cached answer or a joined
- * build spends nothing.
+ * start, else `cap` (message) or `cap-hour`. Call once the build is allowed
+ * (`autoBuildVerdict`) and about to start; a cached or joined build spends
+ * nothing.
  */
 export function claimUnaskedBuild({ messageId = null, hash = null, now = Date.now() } = {}) {
     unaskedTimes = unaskedTimes.filter(t => now - t < HOUR_MS);
@@ -199,9 +181,7 @@ export function resetUnaskedBuildsForTest() {
  *   { build: false, reason: 'tier' }     the model gate does not offer it to this model
  *   { build: false, reason: 'failed', error }   this model already failed this build
  *
- * The reason travels to the client as a code, and the client says it in the
- * reader's language; `error` is the recorded message, shown beside the offer so
- * the learner can judge whether pressing again is worth a model call.
+ * `error` is the recorded message, shown beside the offer.
  */
 export function autoBuildVerdict({ kind, hash, model = safeModel() }) {
     if (!BUILD_KINDS.has(kind)) return { build: false, reason: 'off' };

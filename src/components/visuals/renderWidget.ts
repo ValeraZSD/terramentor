@@ -9,6 +9,8 @@ import { SANDBOX_LOCKDOWN_JS } from './sandboxLockdown';
 import { showInSandbox } from './sandboxFrame';
 import { useStore, themeKeyOf } from '../../store';
 import { api } from '../../api';
+import { createAnswerClock } from '../../utils/answerClock';
+import { newAttemptId } from '../../utils/attemptId';
 import i18n from '../../i18n';
 import { num } from '../../utils/numberFormat';
 import { reportFrameActivity } from '../../utils/frameActivity';
@@ -124,6 +126,16 @@ export function buildWidgetDoc(html: string, token: string, opts: { probe: boole
     var lastActive=0;
     function active(){var n=Date.now();if(n-lastActive<1000)return;lastActive=n;send('active');}
     ['pointerdown','pointermove','keydown','wheel','input','touchstart'].forEach(function(t){window.addEventListener(t,active,{capture:true,passive:true});});`;
+    // An answer the learner gave inside the widget (a prediction, a value
+    // set, a step taken), posted by the build as reportAttempt({ response,
+    // measures }). Plain data only; the host caps how often and how many.
+    // The probe gets a silent one, so a build that calls it verifies.
+    const attempts = opts.probe ? 'window.reportAttempt=function(){};' : `
+    window.reportAttempt=function(a){
+        if(!a||typeof a!=='object')return;
+        try{send('attempt',{response:a.response===undefined?null:JSON.parse(JSON.stringify(a.response)),
+            measures:a.measures&&typeof a.measures==='object'&&!Array.isArray(a.measures)?JSON.parse(JSON.stringify(a.measures)):null});}catch(e){}
+    };`;
     const harness = `(function(){
     var TOKEN=${JSON.stringify(token)};
     var reported=false;
@@ -131,7 +143,7 @@ export function buildWidgetDoc(html: string, token: string, opts: { probe: boole
     function fail(msg){if(!reported){reported=true;send('error',{message:String(msg)});}}
     window.onerror=function(msg){fail(msg);return ${opts.probe ? 'true' : 'false'};};
     window.addEventListener('unhandledrejection',function(e){fail(e.reason&&e.reason.message?e.reason.message:String(e.reason));});
-    ${raf}${retheme}${activity}
+    ${raf}${retheme}${activity}${attempts}
     window.addEventListener('load',function(){${onLoad}});
 })();`;
     // The touch half goes after the harness, whose own listeners it must not
@@ -162,7 +174,18 @@ export function buildWidgetDoc(html: string, token: string, opts: { probe: boole
     return `<!doctype html><html><head>${inject}</head>${html.replace(/^﻿/, '')}${tail}`;
 }
 
-type SandboxMessage = { __widget?: string; type?: string; message?: string; h?: number };
+type SandboxMessage = { __widget?: string; type?: string; message?: string; h?: number; response?: unknown; measures?: Record<string, unknown> | null };
+
+/** A widget's attempts sent on per mount, and the least time between two (ms): a build that posts in a loop is cut off. */
+const ATTEMPTS_PER_MOUNT = 50;
+const ATTEMPT_GAP_MS = 1000;
+
+/** A short hash of the build (FNV-1a, 8 hex), so an attempt names which build it came from. */
+function buildHash(html: string): string {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < html.length; i++) { h ^= html.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(16).padStart(8, '0');
+}
 
 /** Execute the build in a hidden probe iframe until it reports ok/error or times out. */
 function probeWidget(doc: string, token: string): Promise<{ h: number }> {
@@ -317,12 +340,32 @@ function mountWidget(
     const builtKey = widgetThemeKey(useStore.getState());
     const stopShowing = showInSandbox(frame, buildWidgetDoc(html, token, { probe: false, palette: currentPalette() }));
     let running = false;
+    const nodeId = ctx.origin?.nodeId ?? null;
+    const build = buildHash(html);
+    let sentAttempts = 0;
+    let lastAttempt = 0;
+    // Time since the widget was shown, or since its last attempt.
+    let clock = createAnswerClock();
 
     const onMessage = (e: MessageEvent<SandboxMessage>) => {
         if (!e.data || e.data.__widget !== token || e.source !== frame.contentWindow) return;
         // The learner is using the widget: the study clock hears it from here,
         // after the checks above, and from nowhere else.
         if (e.data.type === 'active') reportFrameActivity();
+        // An answer given in the widget: practice, kept in the answer record
+        // and never evidence (server/answerLog.js). Only where a topic is read.
+        if (e.data.type === 'attempt' && nodeId != null) {
+            const now = Date.now();
+            if (sentAttempts >= ATTEMPTS_PER_MOUNT || now - lastAttempt < ATTEMPT_GAP_MS) return;
+            sentAttempts++;
+            lastAttempt = now;
+            const timing = clock.read();
+            clock = createAnswerClock();
+            api.recordWidgetAttempt({
+                nodeId, attemptId: newAttemptId(), build, timing,
+                response: e.data.response ?? null, measures: e.data.measures ?? null,
+            }).catch(() => { });
+        }
         if (e.data.type === 'size' && e.data.h) {
             frame.style.height = `${Math.max(MIN_HEIGHT, Math.min(e.data.h, MAX_HEIGHT))}px`;
         }

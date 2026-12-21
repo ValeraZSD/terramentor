@@ -212,7 +212,9 @@ const STROKE_TAGS = new Set(['path', 'line', 'polyline', 'polygon', 'circle', 'e
 function hasSolidStroke(el: Element): boolean {
     if (!STROKE_TAGS.has(el.tagName.toLowerCase())) return false;
     if (el.classList.contains('edge-pattern-dotted') || el.classList.contains('edge-pattern-dashed')) return false;
-    const solid = (v: string | null | undefined) => !v || /^(none|0(px)?(\s*,?\s*0(px)?)*)$/.test(v.trim());
+    // Spaces, then a comma with the spaces after it: each space has one place
+    // to go, so a long value that fails is read once, never backtracked over.
+    const solid = (v: string | null | undefined) => !v || /^(none|0(px)?(\s*(,\s*)?0(px)?)*)$/.test(v.trim());
     if (!solid(el.getAttribute('stroke-dasharray'))) return false;
     const style = el.getAttribute('style') || '';
     const inline = /stroke-dasharray\s*:\s*([^;]+)/i.exec(style);

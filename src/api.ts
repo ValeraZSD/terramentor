@@ -1,6 +1,8 @@
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
+import type { AnswerTiming } from './utils/answerClock';
+import { newAttemptId } from './utils/attemptId';
 import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
 import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
@@ -11,10 +13,11 @@ import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
+import type { LiveEvent, LiveHelpLevel, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
@@ -332,6 +335,9 @@ export interface ConnectionsResponse {
     activeId: number | null;
     connections: SavedConnection[];
     kinds?: Record<ConnectionKind, ConnectionKindRules>;
+    /** The server sets the model itself and refuses a connection
+     *  (server/extension.js `modelFixed`): nothing is offered to connect. */
+    modelFixed?: boolean;
 }
 
 /** What one kind fixes (server/aiConnections.js `CONNECTION_KINDS`). */
@@ -664,6 +670,9 @@ interface ChatStreamHandlers {
  * state, never the state itself.
  */
 export const SSE_STALE_MS = 50_000;
+/** The screen teacher's stream (server keep-alive every 15 s) is given up sooner: a page that cannot
+ *  hear its session must stop sending within its 35-second limit (useLiveTeacher). */
+export const LIVE_STALE_MS = 20_000;
 
 /**
  * The filename a download should be saved under, read off `Content-Disposition`.
@@ -780,7 +789,7 @@ async function* streamChatSse(
         // died under a running turn, which it would follow again.
         // `noModel`: the refusal is "no AI model is connected"
         // (the failure record's own flag, server/tasks.js).
-        if (json.error) throw Object.assign(new Error(serverText(json) ?? String(json.error)), { turnEnded: true, noModel: json.failure?.noModel === true });
+        if (json.error) throw Object.assign(new Error(serverText(json) ?? String(json.error)), { turnEnded: true, noModel: json.failure?.noModel === true, failure: json.failure ?? null });
         if (json.done || json.cancelled) {
             // On cancel the server already persisted the partial
             // turn (with reasoning) — same finalize path as done.
@@ -877,17 +886,8 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
     }
 }
 
-/**
- * A name for ONE presentation of an answer (a feed card, a quiz sitting, a
- * mastery check), sent with the submission and sent again unchanged when the
- * same answer is retried, so the server records it once. A new sitting gets a
- * new one. `getRandomValues`, not `randomUUID`: the second exists only in a
- * secure context, and a phone reaching this over plain http is not one.
- */
-export function newAttemptId(): string {
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-}
+// One presentation of an answer's id (`utils/attemptId.ts`), named here for every caller.
+export { newAttemptId };
 
 /** This window's name on the task feed: a message it rewrote comes back
  *  announced with it, and `streamTaskList` drops that echo here. */
@@ -969,10 +969,14 @@ export const api = {
 
     // Nodes
     getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
+    /** The rows by name only, for the creation screen's tree. */
+    getNodeTitles: (projectId: number) => request<NodeTitle[]>(`/projects/${projectId}/nodes?shape=titles`),
+    /** A topic's Overview (a note's Material) and notes, which the outline leaves out. */
+    getNodeText: (id: number) => request<NodeText & { id: number }>(`/nodes/${id}/text`),
     // `first_topic` makes a phase together with its first topic, in one write.
     createNode: (nodeData: Partial<Node> & { first_topic?: string }) =>
         request<Node & { first_topic?: Node }>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
-    updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
+    updateNode: (id: number, updates: NodeUpdate) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
     // `removed`: the phase or section that went with it, having held nothing else.
     deleteNode: (id: number) => request<{ success: boolean; removed?: EmptiedRow | null }>(`/nodes/${id}`, { method: 'DELETE' }),
     deleteEffect: (id: number) => request<{ removes: EmptiedRow | null }>(`/nodes/${id}/delete-effect`),
@@ -1007,7 +1011,7 @@ export const api = {
     // Desktop copies only (server/appUpdate.js): fetch the release the last
     // check found, then hand over to the launcher to install it.
     downloadUpdate: () => request<UpdateStatus>('/updates/download', { method: 'POST' }),
-    restartToUpdate: () => request<{ restarting: boolean; version: string }>('/updates/restart', { method: 'POST' }),
+    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST' }),
     dismissUpdateResult: () => request<UpdateStatus>('/updates/result/dismiss', { method: 'POST' }),
     cancelUpdateDownload: () => request<UpdateStatus>('/updates/cancel', { method: 'POST' }),
 
@@ -1029,6 +1033,39 @@ export const api = {
     // A plain link sends no X-Time-Zone header, so the zone rides in the URL:
     // the summary's days are this device's days (server/routes/settings.js).
     activityExportUrl: () => { const zone = clientTimeZone(); return `${BASE}/activity/export${zone ? `?tz=${encodeURIComponent(zone)}` : ''}`; },
+
+    /** The screen teacher (Labs): its switch, whether a Gemini key is saved, the session running. */
+    liveStatus: () => request<LiveStatus>('/live'),
+    /** The windows the desktop helper could watch, and its pause key (the desktop app on Windows only). */
+    liveWindows: () => request<{ windows: LiveWindow[]; key: string | null }>('/live/windows', { timeout: 15000 }),
+    /** Waits for the engine to be ready, so longer than a plain call. On `window` the desktop helper
+     *  watches that window, with the strip beside it in the page's words (`labels`) and look. */
+    liveStart: (helpLevel: LiveHelpLevel, onWindow?: { window: string; labels: Record<string, string>; look: { theme: 'light' | 'dark'; accent: string; dir: 'ltr' | 'rtl' } }) =>
+        request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel, ...onWindow }), timeout: 45000 }),
+    /** Another window for a window session whose window was closed. */
+    liveWindow: (id: string, window: string) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/window`, { method: 'POST', body: JSON.stringify({ window }), timeout: 15000 }),
+    liveMute: (id: string, on: boolean, press?: string, seen?: number) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/mute`, { method: 'POST', body: JSON.stringify({ on, press, seen }) }),
+    liveHelp: (id: string, level: LiveHelpLevel) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/help`, { method: 'POST', body: JSON.stringify({ level }) }),
+    liveControl: (id: string, action: 'pause' | 'resume' | 'end', body: { press?: string; after?: string; seen?: number } = {}) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) }),
+    /** Microphone audio (16 kHz 16-bit) or one JPEG frame, as raw bytes. A lost one is not sent again: the next is newer.
+     *  `epoch` is the session's epoch it was captured in and `n` a picture's number (both checked by the server:
+     *  409 `stale` for media from before a pause or a picture overtaken by a newer one). */
+    liveSend: (id: string, kind: 'audio' | 'frame', body: ArrayBuffer | Blob, at: { epoch: number; n?: number; signal?: AbortSignal }) => {
+        const q = new URLSearchParams({ e: String(at.epoch) });
+        if (at.n !== undefined) q.set('n', String(at.n));
+        return apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/${kind}?${q}`, {
+            method: 'POST', body, signal: at.signal, headers: { 'Content-Type': kind === 'audio' ? 'application/octet-stream' : 'image/jpeg' },
+        }, true);
+    },
+    /** The session's events, until it ends, `signal` fires or the stream goes silent past
+     *  LIVE_STALE_MS; `onBytes` runs on everything it brings (keep-alives too), and only that
+     *  says the stream is alive: headers with no body after them do not. A refusal throws with
+     *  its `status` (404: no such session is running). */
+    liveEvents: async function* (id: string, signal: AbortSignal, { onBytes }: { onBytes?: () => void } = {}): AsyncGenerator<LiveEvent> {
+        const res = await apiFetch(`${BASE}/live/sessions/${encodeURIComponent(id)}/events`, { signal }, true);
+        if (!res.ok || !res.body) throw Object.assign(new Error(`API error: ${res.status}`), { status: res.status });
+        for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as LiveEvent;
+    },
 
     getSettings: () => request<Record<string, string>>('/settings'),
     /** `keepalive`: a write sent as the page goes away outlives the page. */
@@ -1810,10 +1847,16 @@ export const api = {
     // taken out of this round again.
     // `attemptId`: one per round, the same on a resend (a round kept on the
     // device while the computer was gone), so the round is written once.
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string) =>
+    // `answers`: beside `items`, what each was answered and its answer clock (the answer record).
+    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string,
+        answers?: { responses?: string[]; timings?: (AnswerTiming | null)[] }) =>
         request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
             method: 'POST',
-            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}) }),
+            body: JSON.stringify({
+                score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}),
+                ...(items?.length && answers?.responses ? { responses: answers.responses } : {}),
+                ...(items?.length && answers?.timings ? { timings: answers.timings } : {}),
+            }),
         }),
 
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.
@@ -2236,7 +2279,7 @@ export const api = {
      * One save, written once per `attemptId` (resent unchanged on a retry).
      * `keepalive`: the save sent as the page goes away outlives the page.
      */
-    saveMockAnswer: (id: number, save: { partId: number; answer?: string; later?: boolean; attemptId: string }, keepalive = false) =>
+    saveMockAnswer: (id: number, save: { partId: number; answer?: string; later?: boolean; attemptId: string; timing?: AnswerTiming }, keepalive = false) =>
         request<{ duplicate: boolean; answered: number; left: number; later: number }>(`/mock-sittings/${id}/answers`, { method: 'PUT', body: JSON.stringify(save), keepalive }),
     mockClock: (id: number, action: 'pause' | 'resume' | 'stop') =>
         request<{ sitting: MockSitting }>(`/mock-sittings/${id}/${action}`, { method: 'POST' }),
@@ -2389,10 +2432,13 @@ export const api = {
     getEvidenceTrail: (nodeId: number) =>
         request<EvidenceTrail>(`/nodes/${nodeId}/evidence`),
 
-    submitMasteryCheck: (projectId: number, nodeId: number, score: number, total: number, questions?: any[], asked?: AskedQuestion[], attemptId?: string, review?: SittingReviewItem[]) =>
+    // `unscored`: the answers the check left out (given after Explain, never
+    // marked), sent for the answer record only (server/answerLog.js).
+    submitMasteryCheck: (projectId: number, nodeId: number, score: number, total: number, questions?: any[], asked?: AskedQuestion[], attemptId?: string,
+        review?: (SittingReviewItem & { timing?: AnswerTiming })[], unscored?: (SittingReviewItem & { reason: 'helped' | 'unmarked'; timing?: AnswerTiming })[]) =>
         request<any>(`/projects/${projectId}/mastery/mastery-check`, {
             method: 'POST',
-            body: JSON.stringify({ nodeId, score, total, questions, asked, attemptId, review }),
+            body: JSON.stringify({ nodeId, score, total, questions, asked, attemptId, review, ...(unscored?.length ? { unscored } : {}) }),
         }),
 
     getGhostQuestions: (projectId: number, max?: number) =>
@@ -2473,7 +2519,10 @@ export const api = {
         request<PhotoPracticeState & { started: boolean }>(`/projects/${projectId}/photos/find`, { method: 'POST' }),
     drawPhotoRound: (projectId: number, size?: number) =>
         request<{ items: PhotoRoundItem[] }>(`/projects/${projectId}/photo-practice/round${size ? `?size=${size}` : ''}`),
-    answerPhoto: (projectId: number, body: { photo: string; picked: string; attemptId: string }) =>
+    /** An answer given inside an interactive widget: practice for the answer record, never evidence. */
+    recordWidgetAttempt: (body: { nodeId: number; attemptId: string; build: string; response: unknown; measures: Record<string, unknown> | null; timing?: AnswerTiming }) =>
+        request<{ ok: boolean; duplicate?: boolean }>('/answer-log/widget', { method: 'POST', body: JSON.stringify(body) }),
+    answerPhoto: (projectId: number, body: { photo: string; picked: string; attemptId: string; timing?: AnswerTiming }) =>
         request<PhotoVerdict>(`/projects/${projectId}/photo-practice/answer`, { method: 'POST', body: JSON.stringify(body) }),
 
     // The topic a course's Study opens on, and whether its lesson is written
@@ -2533,6 +2582,8 @@ export const api = {
         attemptId?: string;
         /** A bank question's uuid: its key's position moves when the bank does. */
         uuid?: string;
+        /** The answer clock, read when the answer was given. */
+        timing?: AnswerTiming;
     }) => request<{ ok: boolean; duplicate?: boolean; stats: FeedStats }>('/feed/consume', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -2554,8 +2605,10 @@ export const api = {
     // its own boundary). The timeout is generous because this is two model calls
     // back to back — a vision transcription then a grading pass — and on a local
     // stack that is minutes, not seconds.
-    gradePaperAttempt: async (feedItemId: number, image: Blob): Promise<PaperGradeResponse> => {
+    gradePaperAttempt: async (feedItemId: number, image: Blob, timing?: AnswerTiming): Promise<PaperGradeResponse> => {
         const form = new FormData();
+        // Before the image, so the server has it as the file arrives.
+        if (timing) form.append('timing', JSON.stringify(timing));
         form.append('image', image, 'scan.jpg');
         const res = await apiFetch(`${BASE}/paper/${feedItemId}/grade`, { method: 'POST', body: form });
         if (!res.ok) {
@@ -2568,13 +2621,13 @@ export const api = {
         return graded;
     },
 
-    selfGradePaperAttempt: (feedItemId: number, metCount: number) =>
+    selfGradePaperAttempt: (feedItemId: number, metCount: number, timing?: AnswerTiming) =>
         request<
             | { status: 'graded'; attemptId: number; score: number; total: number; selfGraded: true; unproven?: true }
             | { status: 'error'; error: string }
         >(
             `/paper/${feedItemId}/self-grade`,
-            { method: 'POST', body: JSON.stringify({ metCount }) },
+            { method: 'POST', body: JSON.stringify({ metCount, ...(timing ? { timing } : {}) }) },
         ),
 
     getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due'),
@@ -2723,10 +2776,10 @@ export const api = {
         throw new Error('The placement stream ended without finishing.');
     },
 
-    answerPlacement: (probeId: number, questionIndex: number, answer: string, helped = false) =>
+    answerPlacement: (probeId: number, questionIndex: number, answer: string, helped = false, timing?: AnswerTiming) =>
         request<PlacementAnswerResult>(`/placement/probe/${probeId}/answer`, {
             method: 'POST',
-            body: JSON.stringify({ questionIndex, answer, ...(helped ? { helped: true } : {}) }),
+            body: JSON.stringify({ questionIndex, answer, ...(helped ? { helped: true } : {}), ...(timing ? { timing } : {}) }),
             // An open answer is graded by the model, which on a cold local model
             // can outlast the default timeout.
             timeout: 120000,

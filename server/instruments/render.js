@@ -1,18 +1,11 @@
-// server/instruments/render.js — draws a parsed picture (svg.js) with the
-// canvas, and measures it.
-//
-// Our own renderer rather than the canvas library's SVG loader: the tree is
-// already plain values, so the library never parses text a model wrote; and
-// drawing element by element is what lets the checks take one element's
-// pixels alone (a mask) to measure a claim, a colour or a text box.
-//
-// Paint follows SVG: fill, stroke and the text properties inherit, opacity
-// multiplies down the tree (per element: a translucent group is drawn as its
-// elements, each translucent), an element with no fill is filled with the
-// theme's text colour (`fg`) where SVG would use black. Text is drawn by its
-// fill alone: a stroke on text (its own or inherited from a group) is not
-// drawn, and a text with no fill shows nothing, which check 4 reports as a
-// text with no contrast.
+// Draws a parsed picture (svg.js) with the canvas, and measures it.
+// Own renderer, not the canvas library's SVG loader: the tree is plain values,
+// so no model-written text is parsed, and drawing element by element lets
+// checks take one element's pixels alone (a mask).
+// Fill, stroke and text properties inherit; opacity multiplies down the tree,
+// per element. No fill means the theme's text colour (`fg`), where SVG uses
+// black. Text is drawn by its fill alone: its stroke is not drawn, and a text
+// with no fill shows nothing, which check 4 reports as no contrast.
 
 import { createCanvas, Path2D } from '@napi-rs/canvas';
 import { FONT_FAMILY } from './font.js';
@@ -21,11 +14,9 @@ import { resolveColour, blend, contrastOf, channels } from './palette.js';
 import { CHECK } from './contract.js';
 
 /**
- * Yield to the event loop. The canvas library frees a pixel buffer it handed
- * out (getImageData) only when its finalizer runs, and Node runs those on a
- * later turn: a run that never yields keeps every buffer until it ends (1.1 GB
- * for 300 reads of a 960 px canvas, measured, against about 0.3 GB when it
- * yields). Everything below that reads pixels yields after each read.
+ * Yield to the event loop. The canvas library frees a pixel buffer from
+ * getImageData only when its finalizer runs on a later turn, so everything that
+ * reads pixels yields after each read.
  */
 export const breathe = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -168,10 +159,8 @@ function paint(ctx, d, palette, mask) {
 }
 
 // A canvas's pixels live outside the JavaScript heap, where the garbage
-// collector does not see them: a check run that made a new canvas for every
-// mask held over a gigabyte (measured) before any was freed. The measuring
-// below draws on scratch canvases instead, one per size, and reads each out
-// before the next drawing.
+// collector does not see them, so the measuring below draws on scratch
+// canvases, one per size, and reads each out before the next drawing.
 const scratch = new Map();
 function scratchCanvas(w, h) {
     const key = `${w}x${h}`;
@@ -339,10 +328,9 @@ export function boundsOf(d) {
 }
 
 /**
- * How wide a stroke is drawn across itself on the canvas, in pixels: the
- * widest over its segments, each by how the transform stretches the
- * direction across it (a line drawn upright under scale(10 0.1) is ten times
- * its width, one drawn flat a tenth).
+ * How wide a stroke is drawn across itself on the canvas, in pixels: the widest
+ * over its segments, each by how the transform stretches the direction across
+ * it.
  */
 function strokeAcrossPx(d) {
     const m = d.ctm;
@@ -363,8 +351,6 @@ function strokeAcrossPx(d) {
     }
     return segments ? widest : width * Math.sqrt(det);
 }
-
-// ---- claims ---------------------------------------------------------------------
 
 /**
  * Measure each claim on the picture. `range` ({ min, max }) turns a share or
@@ -450,7 +436,46 @@ export async function measureClaims(tree, claims, { widthPx, margin = 0.25, rang
     }
 }
 
-// ---- what a learner would see -------------------------------------------------------
+/**
+ * Marks on a position claim's scale that no claim names: ticks, gridlines, a
+ * start mark (exported for the gate). A shape counts when it is small (reach at
+ * most CHECK.scaleMarkSize of the picture's longer side) and some outline point
+ * comes within the scale's half stroke plus CHECK.scaleMarkGap of its line.
+ * Text is a label, not a mark. Returns one `{ scale, count }` per scale.
+ */
+export function scaleMarks(tree, claims, { widthPx, margin = 0.25 }) {
+    const L = layout(tree, widthPx, margin);
+    const all = drawables(tree, L.base);
+    // A scale's own name does not hide a mark: ticks drawn inside the scale's
+    // group are still ticks. Names other claims measure do.
+    const scales = new Set(claims.filter((c) => c.type === 'position').map((c) => c.scale));
+    const claimed = new Set(claims.flatMap((c) => [c.part, c.whole, c.mark, c.scale, c.name]).filter((n) => typeof n === 'string' && !scales.has(n)));
+    const side = Math.max(L.w, L.h);
+    // Points along each segment, not only its ends: a tick centred on the
+    // line has both ends off it.
+    const along = (l) => l.flatMap(([x, y], i) => (i ? [0.25, 0.5, 0.75, 1].map((t) => [l[i - 1][0] + (x - l[i - 1][0]) * t, l[i - 1][1] + (y - l[i - 1][1]) * t]) : [[x, y]]));
+    const out = [];
+    for (const name of new Set(claims.filter((c) => c.type === 'position').map((c) => c.scale))) {
+        const scale = all.find((d) => d.names.includes(name));
+        if (!scale) continue;
+        const line = outlineOf(scale.node).map((l) => l.map(([x, y]) => apply(scale.ctm, x, y)))
+            .find((l) => l.some(([x, y], i) => i && (x !== l[i - 1][0] || y !== l[i - 1][1])));
+        if (!line) continue;
+        const m = scale.ctm;
+        const half = hasStroke(scale) ? (scale.style['stroke-width'] / 2) * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) : 0;
+        const near = half + CHECK.scaleMarkGap * side;
+        let count = 0;
+        for (const d of all) {
+            if (d === scale || d.node.name === 'text' || d.names.some((n) => claimed.has(n))) continue;
+            const b = boundsOf(d);
+            if (!b || Math.hypot(b[2] - b[0], b[3] - b[1]) > CHECK.scaleMarkSize * side) continue;
+            const points = outlineOf(d.node).flatMap((l) => along(l.map(([x, y]) => apply(d.ctm, x, y))));
+            if (points.some((p) => positionAlong(line, p).distance <= near)) count++;
+        }
+        out.push({ scale: name, count });
+    }
+    return out;
+}
 
 // The paints an element shows: colour, opacity, and whether it is a fill. A
 // paint nobody sees is left out: a stroke under one pixel wide on the judged

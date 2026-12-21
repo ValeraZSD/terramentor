@@ -28,7 +28,9 @@ lessons, more slowly. For most people a hosted model is the quicker start.
 
 A new library opens on four short steps before anything else:
 
-1. **Language and theme.**
+1. **Language and theme.** Later, Settings → General → Appearance → *Background* puts a pattern
+   behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
+   own (*Your photo*).
 2. **About you**: what the app should call you, what you do, what you already know and where
    you are weaker, and how you like things explained. Every question is optional. The answers
    are stored on your computer and sent with each request to the model provider you connect, so
@@ -38,7 +40,8 @@ A new library opens on four short steps before anything else:
    (you can cap or revoke it there); or paste a key for OpenAI or another OpenAI-compatible
    service; or point it at a server on your own computer (Ollama, LM Studio, llama.cpp), which
    teaches well with 24 GB of video memory or more. Then pick a model from the list: a recent one from
-   a major lab, and a fast, low-cost one is enough for most subjects.
+   a major lab, and a fast, low-cost one is enough for most subjects. On a server whose owner
+   has already chosen the model, this step is left out.
 4. **You're set up**, and on to your first project. In the desktop app this step also offers **Start when I
    sign in**, off unless you tick it. On Windows the app then runs in the background from sign-in,
    so your phone can reach it; on macOS and Linux it opens its window, and stays reachable after
@@ -48,9 +51,14 @@ A new library opens on four short steps before anything else:
 Every step can be skipped, and Settings changes any of it later. Skipping the model step means
 the app opens your courses, lessons and flashcards but writes nothing new until a model is
 connected. Until your first lesson is written, Today shows a **Start here** card with the one
-next step: with no course yet, its button opens the New course form. After that, the *Getting
-started* checklist at the top of the feed is the short version of this page: five steps, each
-ticked by doing the thing.
+next step: with no course yet, its button opens the New course form. When no model can write a
+course (none connected, AI switched off, or the chosen model not answering), the card's main
+button is **Open the sample course**, beside **Create a course**: a short course on how memory works, with lessons, questions
+and flashcards that all work without a model. After that, the *Getting started* checklist at
+the top of the feed is the short version of this page: five steps, each ticked by doing the
+thing, and a step whose place is on Today has the button that takes you there (**New course**,
+**Choose a date**, **Go to the lesson**, **Go to the question**, and **Go to the check** or
+**Take the check** once a lesson is read).
 
 ## The feed
 
@@ -62,11 +70,13 @@ course once this one's share of the day is done.
 Cards come in a few kinds:
 
 - **Lesson**: a short piece of teaching for the topic you are due to study. Long topics arrive as
-  several parts, in order.
+  several parts, in order. Under a part, *Explain it back in your own words* asks you to say what
+  it is about and why it works; the model marks it, and an unclear explanation gets a question
+  back before its verdict, as a short chat.
 - **Question**: a check right after the lesson. Answer it; being wrong is useful information, not
   a penalty.
 - **Flashcard**: a spaced-repetition review of something you learned earlier.
-- **Recall**: a question from a topic you did well on earlier, resurfaced before you forget it.
+- **Recall**: a question from a topic you did well on earlier, brought back so you remember it.
 - **Paper practice**: near the end of a topic, an exercise to work by hand. Photograph the page and
   it is marked against a rubric, or mark it yourself. It can be switched off in Settings →
   Learning.
@@ -74,6 +84,12 @@ Cards come in a few kinds:
 
 Overdue work is served first. That is the whole catch-up mechanism: no nagging banner, the feed
 gives you what you are behind on.
+
+A topic learned by looking (a style of building, a bird, a painter's work) comes with real photos
+from Wikimedia Commons, each with its author and licence, shown in its lessons. The course's
+**Tell them apart** tool practises naming what each photo shows, and the photos become
+flashcards. A course made
+before photos existed offers **Find photos** among its tools.
 
 ## Projects and the tree
 
@@ -259,7 +275,7 @@ The words the app and these documents use, each in one place.
 - **Proven, done, skipped**: proven means passed a mastery check (or the evidence reached the
   same bar); done means closed; skipped means closed without proof, and stays visibly different.
 - **Recall question** (a *Recall* card in the feed): a question from a topic you did well on and
-  have not practised for a while, brought back before you forget it. The code and the
+  have not practised for a while, brought back so you remember it. The code and the
   technical documents call them *ghost questions*.
 - **Flashcard**: a card reviewed on the FSRS-7 schedule; "Again" brings it back in minutes.
 - **Head start**: a topic the placement check or another project suggests you already know. It

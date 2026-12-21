@@ -1,20 +1,15 @@
-/* A sign-in that takes the app's own window to another site.
+/*
+ * A sign-in that takes the app's own window to another site (chatgptAuth.js,
+ * routes/providers.js).
  *
- * "Continue with ChatGPT" (chatgptAuth.js) and "Connect OpenRouter"
- * (routes/providers.js) send the window to the provider and back. While it is
- * away the page is gone: its heartbeat stops and its `pagehide` says goodbye
- * (src/hooks/useDesktop.ts). Where no tray icon keeps the process up (Linux,
- * macOS) the desktop shutdown rule in desktop.js read that as the last window
- * closing, and stopped the server a few seconds into the sign-in, taking the
- * callback the provider returns to with it, while the launcher closed the
- * window.
+ * While the window is away, the page's heartbeat stops and its `pagehide` says
+ * goodbye (src/hooks/useDesktop.ts). Where no tray icon keeps the process up
+ * (Linux, macOS), the desktop shutdown rule in desktop.js reads that as the last
+ * window closing and stops the server before the provider's callback arrives.
  *
- * So each flow holds the server open while its attempt is pending, for as long
- * as the attempt can live, and lets go when the attempt ends, however it ends.
- * desktop.js counts the end of a hold as the last sign of life, so the page that
- * comes back has the whole idle limit to ping. A person who closed the window
- * on the provider's page leaves a server that stops once the attempt lapses and
- * that limit has passed.
+ * So each flow holds the server open while its attempt is pending, and lets go
+ * when the attempt ends. desktop.js counts the end of a hold as the last sign of
+ * life, so the returning page has the whole idle limit to ping.
  */
 const holds = new Map();   // flow → the moment its hold ends (ms since the epoch)
 let clock = Date.now;

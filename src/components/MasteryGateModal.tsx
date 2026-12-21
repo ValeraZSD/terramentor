@@ -20,7 +20,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DialogFooter } from './ui/Dialog';
-import ReportItem, { reportedLine } from './ui/ReportItem';
+import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
 import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
@@ -30,6 +30,8 @@ import { useItemReports } from '../utils/itemReportStore';
 import { explainRegion } from '../utils/lessonSelection';
 import { questionTopic } from '../utils/questionTopic';
 import { useExplainHelp } from '../hooks/useExplainHelp';
+import { useAnswerClocks } from '../hooks/useAnswerClock';
+import type { AnswerTiming } from '../utils/answerClock';
 
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
 /** `helped`: Explain was pressed on the question before Submit; marked and
@@ -164,7 +166,7 @@ export default function MasteryGateModal({
     // and reports, how they were graded, and its attempt id. `mayBeStored`:
     // a send of it got no answer in time, so it may be on the server; it
     // sticks, so a later refusal of the same sitting is not read as "not saved".
-    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; mayBeStored?: boolean } | null>(null);
+    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; timings: AnswerTiming[]; mayBeStored?: boolean } | null>(null);
     // A send of the check on screen got no reply: it may have landed, so
     // until a reply comes the answers stay as they were sent, and Submit
     // sends that same sitting again (an edit would be a new sitting under a
@@ -457,9 +459,14 @@ export default function MasteryGateModal({
         };
     }, [isOpen, nodeId, drawSeq]);
 
+    // Each question's time on screen and to answer, over every visit to it
+    // (`utils/answerClock.ts`); a new draw starts new clocks.
+    const clocks = useAnswerClocks<number>(isOpen && questions.length ? currentQ : null, questions);
+
     const handleAnswer = useCallback((questionIndex: number, answer: string) => {
+        clocks.input();
         setAnswers(prev => ({ ...prev, [questionIndex]: answer }));
-    }, []);
+    }, [clocks]);
 
     // A question the learner reports as wrong is out of the check: not graded,
     // not scored, not recorded as asked. It stays where it was, saying
@@ -548,7 +555,8 @@ export default function MasteryGateModal({
             const asked = questions
                 .flatMap((q, i) => (left(i) ? [] : [askedEntry(q, !!results[i]?.correct)]))
                 .filter(a => a.quizId != null);
-            if (!resend) sentRef.current = { questions, answers: answerKey, results, correct, id: newAttemptId() };
+            if (!resend) sentRef.current = { questions, answers: answerKey, results, correct, id: newAttemptId(), timings: questions.map((_, i) => clocks.read(i)) };
+            const timings = sentRef.current!.timings;
             const attemptId = sentRef.current!.id;
             // What this sitting showed and how each went, kept so it can be
             // opened again from the day's ledger (server/sittingReview.js).
@@ -558,9 +566,19 @@ export default function MasteryGateModal({
                 correct: !!results[i]?.correct,
                 ...(results[i]?.partial ? { partial: true } : {}),
                 ...(results[i]?.explanation ? { explanation: results[i].explanation } : {}),
+                timing: timings[i],
+            }]));
+            // The answers it leaves out, for the answer record only: given
+            // after Explain, or never marked. A reported one is not sent.
+            const unscored = questions.flatMap((q, i) => (out.has(i) || !(unmarked.has(i) || helpedOut.has(i)) ? [] : [{
+                question: q,
+                answer: answers[i] || defaultAnswer(q),
+                correct: !!results[i]?.correct,
+                reason: unmarked.has(i) ? 'unmarked' as const : 'helped' as const,
+                timing: timings[i],
             }]));
             saving = true;
-            const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptId, review);
+            const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptId, review, unscored);
             setAwaitingReply(false);
             setUnreached(false);
 
@@ -615,7 +633,7 @@ export default function MasteryGateModal({
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, helped, nodeId, projectId, onPassed, t, isReported, minQ]);
+    }, [questions, answers, helped, nodeId, projectId, onPassed, t, isReported, minQ, clocks]);
 
     // Counted among the questions still in the check: a reported one is
     // neither answered nor waiting for an answer.
@@ -750,13 +768,26 @@ export default function MasteryGateModal({
                     stays put while a long question scrolls underneath it. */}
                 {questionPhase && (
                     <div className="flex-shrink-0 px-6 pt-4 pb-3 border-b border-slate-200 dark:border-slate-700">
-                        <div className="flex justify-between text-sm text-slate-500 dark:text-slate-400 mb-1">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-slate-500 dark:text-slate-400 mb-1">
                             <span>{t("Question {{n}} of {{total}}", { n: currentQ + 1, total: questions.length })}</span>
-                            {/* The reported ones named beside the answered count, so the
-                                two add up to the "of N" on the left. */}
-                            <span>
-                                {t("{{answeredCount}}/{{length}} answered", { answeredCount, length: keptCount })}
-                                {keptCount < questions.length && <> · {t('Reported: {{n}}', { n: questions.length - keptCount })}</>}
+                            <span className="ms-auto flex items-center gap-2">
+                                {/* The reported ones named beside the answered count, so the
+                                    two add up to the "of N" on the left. */}
+                                <span>
+                                    {t("{{answeredCount}}/{{length}} answered", { answeredCount, length: keptCount })}
+                                    {keptCount < questions.length && <> · {t('Reported: {{n}}', { n: questions.length - keptCount })}</>}
+                                </span>
+                                {/* The question's flag ends the line that names it:
+                                    in the stem's corner it read as part of the
+                                    question. inert while grading, as the answers are. */}
+                                <span inert={submitting} className={FLAG_IN_ROW}>
+                                    <ReportItem
+                                        key={questionRef(questions[currentQ]) ?? currentQ}
+                                        itemRef={questionRef(questions[currentQ])}
+                                        surface="mastery_check"
+                                        shown={answers[currentQ] ? { answer: answers[currentQ] } : undefined}
+                                    />
+                                </span>
                             </span>
                         </div>
                         <ProgressBar value={keptCount ? (answeredCount / keptCount) * 100 : 100} decorative />
@@ -850,23 +881,16 @@ export default function MasteryGateModal({
                         <div>
                             {(() => {
                                 const q = questions[currentQ];
-                                const ref = questionRef(q);
                                 return (
                                     // Explain on the question's words before Submit
                                     // too (`SelectionExplain`): it never answers it,
                                     // and the answer is left out of the score.
                                     <div ref={answerArea} {...(() => { const at = questionTopic(q, { nodeId, nodeTitle }); return explainRegion(at.nodeId, at.nodeTitle, 'question', { unanswered: true, uncounted: !awaitingReply, item: currentQ }); })()} data-explainable="">
-                                        <div className="flex items-start gap-2 mb-4">
-                                            <div className="min-w-0 flex-1 text-slate-800 dark:text-slate-100 font-medium">
+                                        {/* The flag is on the counter line above. */}
+                                        <div className="flow-root mb-4">
+                                            <div className="text-slate-800 dark:text-slate-100 font-medium">
                                                 <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />
                                             </div>
-                                            <ReportItem
-                                                key={ref ?? currentQ}
-                                                itemRef={ref}
-                                                surface="mastery_check"
-                                                shown={answers[currentQ] ? { answer: answers[currentQ] } : undefined}
-                                                className="-mt-1.5 -me-1.5"
-                                            />
                                         </div>
 
                                         {/* Keyed on the question so moving on remounts the

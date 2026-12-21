@@ -3,7 +3,8 @@
  * The release workflows' decisions and files, as one script the gates can run.
  *
  *   node tools/release.mjs plan [--force] [--now ISO]      should the schedule publish main now, and as what
- *   node tools/release.mjs promote --nightly TAG           the stable release that nightly (and its release/X.Y) becomes
+ *   node tools/release.mjs promote --nightly TAG           the stable release that nightly (and its release/X.Y) becomes,
+ *                                                          once its release review is in (tools/lib/releaseReview.mjs)
  *   node tools/release.mjs resolve                         what release.yml builds (event + inputs from env)
  *   node tools/release.mjs gates-passed --sha SHA          did the Gates workflow already pass this commit's push
  *   node tools/release.mjs check-version --channel C --version V
@@ -34,6 +35,7 @@ import {
     nightlyNotes, nightlyVersion, promotion, releaseBody, releasePlan, sha256sums, stampedPackage, utcDate, assetPlatform, installerAsset,
     draftProblems, lookUpGates,
 } from './lib/releaseChannel.mjs';
+import { gatherReview, reviewCheck, reviewPath } from './lib/releaseReview.mjs';
 import { repoSlug } from '../server/version.js';
 import { MAC_APP_IN_BUNDLE } from '../server/appPlacement.js';
 import {
@@ -147,7 +149,7 @@ function mainRef() {
 
 /** The files a promotion runs from two commits at once: release.yml from main,
  *  the script it calls from the commit being built. */
-const PIPELINE_FILES = ['.github/workflows/release.yml', 'tools/release.mjs', 'tools/lib/releaseChannel.mjs'];
+const PIPELINE_FILES = ['.github/workflows/release.yml', 'tools/release.mjs', 'tools/lib/releaseChannel.mjs', 'tools/lib/releaseReview.mjs'];
 
 /** Print the answers, and hand them to the workflow when there is one. */
 function answer(values, summary) {
@@ -170,7 +172,11 @@ async function plan() {
     }
     const failedOnHead = args.force ? null : await failedRunOn(headSha);
     const decision = nightlyDecision({ last, headSha, lastIsAncestor, now, force: !!args.force, failedOnHead });
-    const version = nightlyVersion({ base: nightlyBase({ packageVersion, tags }), date: utcDate(now), tags });
+    // The release branches on the remote (origin/release/X.Y): a cut one moves
+    // main's nightlies on to the next minor (nightlyBase).
+    const lines = (gitTry('for-each-ref', '--format=%(refname)', 'refs/remotes/origin/release/') || '')
+        .split('\n').filter(Boolean).map((r) => r.replace(/^refs\/remotes\/origin\//, ''));
+    const version = nightlyVersion({ base: nightlyBase({ packageVersion, tags, lines }), date: utcDate(now), tags });
     const stable = highestStable(tags);
     const previous = last?.tag || (stable ? `v${stable}` : '');
     answer(
@@ -187,7 +193,7 @@ async function promote() {
     const tags = tagsHere();
     const requested = typeof args.nightly === 'string' ? args.nightly.trim() : '';
     const found = requested ? await nightlyRelease(requested) : null;
-    const nightly = found ? { tag: found.tag, sha: commitOf(found.tag) } : null;
+    const nightly = found ? { tag: found.tag, sha: commitOf(found.tag), publishedAt: found.publishedAt } : null;
     const main = mainRef();
     const onMain = !!nightly && gitOk('merge-base', '--is-ancestor', nightly.sha, main);
     const show = (sha, file) => gitTry('show', `${sha}:${file}`);
@@ -227,7 +233,14 @@ async function promote() {
         tags,
         changelog: (built && show(built, 'CHANGELOG.md')) || '',
         pipelineChanged: changed.split('\n').filter(Boolean),
+        now: args.now ? Date.parse(args.now) : Date.now(),
     });
+    // The release review (tools/lib/releaseReview.mjs): the code since the last
+    // stable release was read as a whole, and nothing changed after that but
+    // the record itself.
+    const review = reviewCheck(gatherReview({ git, gitOk, gitTry, built: p.sha, version: p.version, tags }));
+    const reviewed = `\n\nReviewed: everything from ${review.from === 'none' ? 'the first commit' : review.from} to `
+        + `\`${review.swept.slice(0, 7)}\` (\`${reviewPath(p.version)}\`), and nothing changed after it but the record.\n`;
     const from = p.line ? `${p.from} through ${p.line}` : p.from;
     const fixes = p.fixes.length
         ? `\n\n${p.line} adds ${p.fixes.length} commit${p.fixes.length === 1 ? '' : 's'} after ${p.from}:\n\n${p.fixes.map((c) => `- \`${c.sha.slice(0, 7)}\` ${c.subject}`).join('\n')}\n`
@@ -238,7 +251,7 @@ async function promote() {
         : '';
     answer(
         { publish: true, version: p.version, ref: p.sha, previous: p.from, reason: `Promoting ${from} (${p.sha}) as ${p.tag}.` },
-        `### Stable\n\nPromoting **${p.from}**${p.line ? ` through **${p.line}**` : ''} (\`${p.sha.slice(0, 7)}\`) as **${p.tag}**.${fixes}${differ}\n`,
+        `### Stable\n\nPromoting **${p.from}**${p.line ? ` through **${p.line}**` : ''} (\`${p.sha.slice(0, 7)}\`) as **${p.tag}**.${fixes}${reviewed}${differ}\n`,
     );
 }
 
@@ -263,6 +276,11 @@ function resolve() {
         onMain: !!candidate && !!main && gitOk('merge-base', '--is-ancestor', candidate, main),
         onLine,
     });
+    // Every path to a stable release passes the review check, a tag pushed by
+    // hand too; a prerelease tag (v1.3.0-rc.1) moves nothing and needs none.
+    if (plan.publish && plan.channel === 'stable' && !plan.prerelease) {
+        reviewCheck(gatherReview({ git, gitOk, gitTry, built: plan.ref, version: plan.version, tags: tagsHere() }));
+    }
     answer({ ...plan, moving_tags: movingTags.join(' '), built_at: git('show', '-s', '--format=%cI', plan.ref) });
 }
 

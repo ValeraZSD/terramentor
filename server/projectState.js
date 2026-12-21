@@ -1,17 +1,12 @@
 /**
  * ONE project in depth, for the assistant's `project_state` tool.
  *
- * The assistant's snapshot (`buildTodayBriefingContext`) is a triage summary:
- * the six most urgent projects, three topic titles per list, the other active
- * projects by name and id only (on a turn holding this tool), and no mastery or test scores at all. That is the right shape for "what
- * should I do today" and the wrong one for anything about a single course —
- * "am I ready for the exam", "what should I cut", "which topics are weak" — and
- * the assistant said so itself when asked what it needed: every control it
- * could be given acts on numbers it cannot see.
+ * The assistant's snapshot (`buildTodayBriefingContext`) is a triage summary with no mastery or
+ * test scores: the wrong shape for questions about a single course.
  *
- * READ-ONLY, like every tool a turn holds. The ids it prints are the ones the
- * assistant's markers (`[[open:…]]`, `[[check:…]]`, a card's topic line) need,
- * so a proposal can point at a topic that is not in the snapshot.
+ * READ-ONLY, like every tool a turn holds. The ids it prints are the ones the assistant's markers
+ * (`[[open:…]]`, `[[check:…]]`, a card's topic line) need, so a proposal can point at a topic that
+ * is not in the snapshot.
  */
 import db from './database.js';
 import { readProjectSetting } from './projectSettings.js';
@@ -48,19 +43,14 @@ const AMBIGUOUS_LISTED = 8;
 const NAME_CHARS = 120;
 
 /**
- * The project a query names: an id, an exact name, a name that contains it,
- * or the name sharing the most whole words with it. Archived projects are found too — a
- * learner asking about one is asking about it.
+ * The project a query names: an id, an exact name, a name that contains it, or the name
+ * sharing the most whole words with it. Archived projects are found too.
  *
- * Where a step fits SEVERAL projects equally, none is picked: `project` is null
- * and `candidates` holds them, because the shortest-name tie-break read the
- * wrong one of two near-identical courses (two names differing only by "and"
- * against "&") with nothing to say it had chosen. The one exception is a tie
- * with exactly ONE active project in it — a restarted course beside its
- * archived predecessor — which that active one wins.
+ * Where a step fits SEVERAL projects equally, none is picked: `project` is null and
+ * `candidates` holds them. The exception is a tie with exactly ONE active project in it,
+ * which wins.
  *
- * Matching is done here rather than in SQL: SQLite's `lower()` and `LIKE` fold
- * ASCII only, so "математика" found "Математика" only by the word step.
+ * Matching is done here, not in SQL: SQLite's `lower()` and `LIKE` fold ASCII only.
  *
  * @returns {{project: object|null, candidates: object[]}}
  */
@@ -111,14 +101,13 @@ export function ambiguousProjectText(query, candidates) {
         + 'Ask again with the id of the one meant. If nothing in the conversation says which, ask the learner — never pick one.';
 }
 
-const pct = (x) => `${Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100)}%`;
+export const pct = (x) => `${Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100)}%`;
 
 /**
- * How the project's cards are going, for triage: of the reviews in the last
- * CARD_STATS_DAYS days, how many were remembered (any rating but Again), and
- * the cards forgotten most often after they were learned (`lapses`), which are
- * the ones a rewrite or a split helps more than another review. Read from the
- * review log and the cards themselves; nothing here is estimated.
+ * How the project's cards are going: of the reviews in the last CARD_STATS_DAYS
+ * days, how many were remembered (any rating but Again), and the cards
+ * forgotten most often (`lapses`), which a rewrite or a split helps more than
+ * another review.
  */
 function cardStatsLines(projectId) {
     const since = new Date(Date.now() - CARD_STATS_DAYS * 86400_000).toISOString();
@@ -174,8 +163,7 @@ export function projectStateText(projectId, { markers = true } = {}) {
     // Course order is the tree walked depth-first — `position` only orders
     // siblings, so sorting on it interleaves every section's first topic.
     const tree = db.prepare('SELECT id, parent_id, title, position FROM live_nodes nodes WHERE project_id = ? AND is_note = 0 ORDER BY position, id').all(p.id);
-    // A topic's section, named on its line: asked for "the whole Sound
-    // section", the model read a flat list and said the project had none.
+    // A topic's section is named on its line, since the list is otherwise flat.
     const byNode = new Map(tree.map(n => [n.id, n]));
     const sectionOf = (t) => { const parent = byNode.get(byNode.get(t.id)?.parent_id); return parent ? ` (in ${parent.title}, id ${parent.id})` : ''; };
     const kids = new Map();
@@ -229,10 +217,8 @@ export function projectStateText(projectId, { markers = true } = {}) {
         let pace = null;
         try { pace = calculatePace(p.id); } catch { /* an unreadable schedule is no pace, not a failure */ }
         if (pace?.hasSchedule) {
-            // calculatePace's two progress figures are whole percents, not fractions.
-            // Days behind only for a pace that IS behind: on_track allows a
-            // small drift, and "on_track, 2 study days behind" read as a
-            // contradiction (the screens say "On track" alone).
+            // calculatePace's progress figures are whole percents, not fractions. Days
+            // behind only for a pace that IS behind: on_track allows a small drift.
             const behind = (pace.paceStatus === 'falling_behind' || pace.paceStatus === 'critical') && pace.studyDaysBehind > 0;
             lines.push(`Pace: ${pace.paceStatus}${behind ? `, ${pace.studyDaysBehind} study day${pace.studyDaysBehind === 1 ? '' : 's'} behind` : ''} (the plan expects ${pct(pace.expectedProgress / 100)}, done ${pct(pace.actualProgress / 100)}).`);
         }

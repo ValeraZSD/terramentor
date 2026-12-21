@@ -269,6 +269,9 @@ const READ_TOOLS = ['project_state', 'find_in_library', 'get_due', 'topic_materi
 const PROPOSE_TOOLS = ['record_claim'];
 // Open a check or a review the learner takes in the host's window; plain text where a host draws no views.
 const VIEW_TOOLS = ['mastery_check', 'review_cards'];
+// Build practice instruments the app runs, checks and saves (tools/agent-build-gates.mjs drives them); the first five change nothing.
+const BUILD_LOOK_TOOLS = ['build_run', 'build_render', 'build_check', 'build_list', 'build_read'];
+const BUILD_TOOLS = [...BUILD_LOOK_TOOLS, 'build_start', 'build_write', 'build_edit', 'build_submit', 'build_finish'];
 // What the views call: listed only to a host that draws views, and to the view alone.
 const APP_TOOLS = ['check_questions', 'check_submit', 'check_complete', 'review_next', 'review_reveal', 'review_rate', 'review_undo'];
 
@@ -287,9 +290,9 @@ try {
     done();
 }
 const names = tools.map(t => t.name).sort();
-ok('the tools are exactly the v1 set and the two view tools', JSON.stringify(names) === JSON.stringify([...READ_TOOLS, ...PROPOSE_TOOLS, ...VIEW_TOOLS].sort()), names.join(', '));
+ok('the tools are exactly the v1 set, the two view tools and the build tools', JSON.stringify(names) === JSON.stringify([...READ_TOOLS, ...PROPOSE_TOOLS, ...VIEW_TOOLS, ...BUILD_TOOLS].sort()), names.join(', '));
 for (const t of tools) {
-    const readOnly = READ_TOOLS.includes(t.name);
+    const readOnly = READ_TOOLS.includes(t.name) || BUILD_LOOK_TOOLS.includes(t.name);
     ok(`${t.name} is marked ${readOnly ? 'read-only' : 'as a write'}`, t.annotations?.readOnlyHint === readOnly);
     ok(`${t.name} says what it is for and takes an object`, String(t.description || '').length > 40 && t.inputSchema?.type === 'object');
 }
@@ -534,6 +537,16 @@ console.log('\n--- a right claim lifts the estimate a little, and never the gate
     const rearmed = await call('record_claim', { topic: String(held), correct: true, attempt_id: 'held-after-quiz' });
     ok('…until the app records an answer of its own there', effectOf(rearmed) === 'raised' && scoreOf(held) > afterOwn,
         `${afterOwn} → ${scoreOf(held)} (${effectOf(rearmed)})`);
+    // Both sides pinned: the topic's own answers at a fixed time, the arriving one before it.
+    db.prepare("UPDATE mastery_evidence SET created_at = '2026-01-01 00:00:00' WHERE node_id = ?").run(held);
+    // With sync an older answer can arrive from another computer after the
+    // claim, taking a higher row number: it is no NEW answer, so the claim
+    // stays held. The mark is the newest answer by its time, not by row number.
+    const lowered2 = await call('record_claim', { topic: String(held), correct: false, attempt_id: 'held-w-synced' });
+    db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total, created_at) VALUES (?, 'quiz', 3, 4, '2020-01-01 00:00:00')").run(held);
+    const afterArrived = await call('record_claim', { topic: String(held), correct: true, attempt_id: 'held-r-synced' });
+    ok('…and an older answer arriving from another computer does not count as a new one',
+        effectOf(lowered2) === 'lowered' && effectOf(afterArrived) === 'held', `${effectOf(lowered2)} then ${effectOf(afterArrived)}`);
 
     // A head start at the cap: claims and seeds combine by MAX, so nothing to add.
     const headStart = addNode('Superposition', section, { position: 14 });
@@ -1973,7 +1986,7 @@ console.log('\n--- a library made before evidence_mark gains it ---');
     const open = (then) => spawnSync(process.execPath, ['--input-type=module', '-e',
         `const { default: db } = await import(${JSON.stringify(B + 'database.js')}); ${then} console.log('column=' + db.prepare(${JSON.stringify(COLUMN)}).get().n); db.close(); process.exit(0);`],
     { env, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
-    const dropped = open("db.exec('ALTER TABLE mastery_claims DROP COLUMN evidence_mark');");
+    const dropped = open("db.exec('DROP TRIGGER mastery_evidence_mark_ad; ALTER TABLE mastery_claims DROP COLUMN evidence_mark');");
     const reopened = open('');
     ok('an older library gains mastery_claims.evidence_mark when it is opened', /column=0/.test(dropped.stdout) && /column=1/.test(reopened.stdout),
         `${dropped.stdout.trim().split('\n').pop()} → ${reopened.stdout.trim().split('\n').pop()} ${String(reopened.stderr).slice(-200)}`);

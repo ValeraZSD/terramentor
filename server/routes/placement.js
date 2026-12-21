@@ -14,20 +14,9 @@ const app = routeTable('placement');
 // A deleted course's probe is out of reach until its Restore.
 const liveCourse = (projectId) => !!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId);
 
-// GLOBAL "TODAY" HUB — cross-project aggregation
-
-// ---- Placement probe --------------------------------------------------------
-//
-// "What do you already know?", asked once, before the feed starts teaching.
-// The engine and its boundary live in server/placement.js; these endpoints only
-// decide who may ask and what the client is allowed to see.
-//
-// The one rule enforced HERE rather than there: a question leaves the server
-// without its answer key. Same contract as the paper loop's reference solution
-// and `AnswerHelp` — the key and the explanation arrive on the way out, in the
-// answer response, never with the question. A probe that shipped its own key in
-// the payload would measure nothing at all, and the network tab is not a
-// difficult place to look.
+// The engine lives in server/placement.js. The rule enforced here: a question
+// leaves the server without its answer key; key and explanation arrive only in
+// the answer response.
 function publicProbeQuestion(q, index) {
     return {
         index,
@@ -87,11 +76,8 @@ app.put('/api/placement/:projectId/dismissed', (req, res) => {
     res.json({ dismissed: req.body.dismissed });
 });
 
-// Authoring runs as a background task for the same reason quiz generation does:
-// it is a minute of model calls, and a learner who navigates away or reloads
-// must come back to a probe rather than to nothing. Deduped on the project, so
-// reopening the modal reattaches to the run in progress instead of starting a
-// second one.
+// Authoring is a background task (a minute of model calls), so a reload comes
+// back to a probe. Deduped on the project: reopening reattaches to the run.
 app.post('/api/placement/:projectId/start', (req, res) => {
     const projectId = Number(req.params.projectId);
     if (!Number.isFinite(projectId)) return res.status(400).json(keyed('Invalid project id'));
@@ -101,8 +87,8 @@ app.post('/api/placement/:projectId/start', (req, res) => {
     let probe;
     try {
         const existing = getProbe(projectId);
-        // A probe already generated is resumed, not rebuilt — regenerating
-        // would throw away answers the learner has already given.
+        // A probe already generated is resumed: regenerating would discard
+        // answers.
         probe = existing && existing.state !== 'failed' && existing.state !== 'done'
             ? existing
             : createProbe(projectId, { limit: Number(req.body?.limit) || undefined });
@@ -143,7 +129,7 @@ app.post('/api/placement/probe/:probeId/answer', async (req, res) => {
     try {
         // `helped`: Explain was pressed on the question before this answer
         // (src/hooks/useExplainHelp.ts). It can only take a seed away.
-        const result = await answerProbeQuestion(probeId, Number(questionIndex), answer, { helped: req.body?.helped === true });
+        const result = await answerProbeQuestion(probeId, Number(questionIndex), answer, { helped: req.body?.helped === true, timing: req.body?.timing ?? null });
         const probe = getProbeById(probeId);
         res.json({ ...result, probe: publicProbe(probe) });
     } catch (error) {
@@ -165,9 +151,7 @@ app.post('/api/placement/probe/:probeId/finish', (req, res) => {
     }
 });
 
-// The escape hatch. A learner who disagrees with what the probe concluded must
-// be able to undo all of it — otherwise taking the probe carries a risk that
-// skipping it does not, and the honest move becomes the costly one.
+// Escape hatch: the learner can undo everything the probe concluded.
 app.delete('/api/placement/:projectId', (req, res) => {
     const projectId = Number(req.params.projectId);
     if (!Number.isFinite(projectId)) return res.status(400).json(keyed('Invalid project id'));

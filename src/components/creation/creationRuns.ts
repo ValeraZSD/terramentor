@@ -443,7 +443,7 @@ export async function continueCreationRun(key: string) {
         return now?.status === 'starting' && now.attempt === attempt;
     };
     try {
-        const tree = resumeTreeFromDB(await api.getNodes(projectId) as any);
+        const tree = resumeTreeFromDB(await api.getNodeTitles(projectId));
         if (current()) patch(key, () => ({ tree }));
     } catch { /* the outline the run drew is the next best thing */ }
     if (!current()) return;
@@ -652,15 +652,16 @@ function applySnapshot(key: string, g: Snapshot) {
         thinkingVersion.set(key, g.thinkingVersion);
         patch(key, () => ({ thinking: g.thinking || '' }));
     }
-    // Rebuild the tree from the database only when the activity front moved.
+    // Rebuild the tree from the database only when the activity front moved,
+    // from the rows by name only: this runs at every step of a long course.
     const sig = [g.phase, g.currentCategoryIndex, g.currentElementIndex, g.currentSubElementIndex, g.resourceTotal].join('|');
     if (g.projectId && sig !== treeSig.get(key)) {
         treeSig.set(key, sig);
         const projectId = g.projectId;
         const load = (triesLeft: number) => {
-            api.getNodes(projectId).then(nodes => {
+            api.getNodeTitles(projectId).then(nodes => {
                 if (treeSig.get(key) !== sig) return; // a newer tick won
-                const built = buildLiveTreeFromDB(nodes as any, g);
+                const built = buildLiveTreeFromDB(nodes, g);
                 // A short course's top-level rows are topics, drawn as on its stream.
                 const tree = g.shape === 'short' ? built.map(node => ({ ...node, depth: 1 })) : built;
                 patch(key, () => ({ tree: g.outcome === 'complete' ? markAllCreated(tree) : tree }));

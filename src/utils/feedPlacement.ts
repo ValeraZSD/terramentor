@@ -189,15 +189,22 @@ export const READER_AT_END = '#reader-at-end';
  * - Another course's new teaching that landed above them goes to the end of
  *   the stream, never into this course's cards; one further down stays.
  * - Nothing else moves: not a card they have seen, not a flashcard.
+ * `unshown`: the cards the page did not draw before this merge, waiting under
+ * a topic's "Writing the lesson" (`streamWait`). They were never on screen,
+ * so they are below the reader too, even with no card drawn after them, and
+ * the ones after a course's new teaching move with it, in the course's order.
  */
-export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, front: string | null): FeedCard[] {
+export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, front: string | null, unshown: ReadonlySet<string> = new Set()): FeedCard[] {
     if (front == null || !unseen.size) return cards;
     const f = front === READER_AT_END ? cards.length : cards.findIndex(c => c.key === front);
     if (f < 0) return cards;
     // The first slot below the screen: unseen cards placed between the last
-    // card the reader had on screen and `front` are below it already.
+    // card the reader had on screen and `front` are below it already, and so
+    // are the cards that waited undrawn there. Without these a new course's
+    // first lesson went below its next topics, and the last of them became
+    // the "Writing the lesson" that hid it.
     let below = f;
-    while (below > 0 && unseen.has(cards[below - 1].key)) below--;
+    while (below > 0 && (unseen.has(cards[below - 1].key) || unshown.has(cards[below - 1].key))) below--;
     const course = (below > 0 ? anyCourseOf(cards[below - 1]) : null) ?? (f < cards.length ? anyCourseOf(cards[f]) : null);
     const teaches = (c: FeedCard) => course != null && chapterTopicOf(c) != null && courseOf(c) === course;
     // The course's block from `from` on: up to another course's card (a
@@ -212,14 +219,33 @@ export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, fro
     const marker = cards.findIndex(c => c.key === `reviews-${course}`);
     const end = blockEnd(cards, below);
     const keepEnd = marker < 0 ? end : marker < below ? below : Math.min(marker, end);
+    // A course's undrawn topics after its new teaching go with it: left
+    // behind above it, the first still waiting became the "Writing the
+    // lesson" that hid the lesson (a drawn card between them and the screen
+    // stops the walk above). Never drawn, so moving them moves nothing the
+    // reader saw.
+    const firstNew = new Map<number | null, number>();
+    cards.forEach((c, i) => {
+        if (unseen.has(c.key) && chapterTopicOf(c) != null && !firstNew.has(courseOf(c))) firstNew.set(courseOf(c), i);
+    });
+    const carried = (c: FeedCard, i: number) => unshown.has(c.key) && i > (firstNew.get(courseOf(c)) ?? Infinity);
+    const isNew = (c: FeedCard, i: number) => unseen.has(c.key) || carried(c, i);
     const ahead: FeedCard[] = [];
     const toEnd: FeedCard[] = [];
     cards.forEach((c, i) => {
-        if (!unseen.has(c.key) || chapterTopicOf(c) == null) return;
+        if (!isNew(c, i) || chapterTopicOf(c) == null) return;
         if (teaches(c)) {
             if (i < below || i >= keepEnd) ahead.push(c);
-        } else if (i < below) toEnd.push(c);
+        } else if (i < below && unseen.has(c.key)) toEnd.push(c);
     });
+    // Another course's teaching sent to the end takes all its undrawn topics
+    // along, below the screen too, in the course's order.
+    const sent = new Set(toEnd.map(courseOf));
+    if (sent.size) {
+        const going = new Set(toEnd);
+        toEnd.splice(0, toEnd.length, ...cards.filter((c, i) => going.has(c)
+            || (!teaches(c) && carried(c, i) && chapterTopicOf(c) != null && sent.has(courseOf(c)))));
+    }
     if (!ahead.length && !toEnd.length) return cards;
     const moving = new Set([...ahead, ...toEnd]);
     const out = cards.filter(c => !moving.has(c));
@@ -241,7 +267,7 @@ export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, fro
     const run: FeedCard[] = [];
     let k = 0;
     for (const c of out.slice(fo, at)) {
-        if (unseen.has(c.key) && teaches(c)) {
+        if (isNew(c, order.get(c)!) && teaches(c)) {
             while (k < ahead.length && order.get(ahead[k])! < order.get(c)!) run.push(ahead[k++]);
         }
         run.push(c);

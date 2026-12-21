@@ -1,32 +1,28 @@
 // server/studyTime.js — the record of time actually spent studying.
 //
-// The page counts it (src/utils/studyTime.ts, the rule is there) and sends it
-// here every half minute and when the learner leaves, as entries of
-// "this topic, this activity, this UTC hour, this many milliseconds". This
-// module keeps them in `study_time`, one row per (topic, hour, activity), and
-// answers the questions the screens ask: how long on this topic, on this
-// project, on this day.
+// The page counts it (src/utils/studyTime.ts, the rule is there) and sends
+// entries of "this topic, this activity, this UTC hour, this many milliseconds"
+// every half minute and when the learner leaves. This module keeps them in
+// `study_time`, one row per (topic, hour, activity), and answers how long on a
+// topic, a project or a day.
 //
-// **By the hour, not the day.** A day is a time-zone question; an hour can be
-// put into whichever local day a reader is in, a day cannot be split again.
-// Readings here bucket by the learner's own day (server/studyDay.js), like the
-// feed and the day's ledger, so a day's minutes and the same day's ledger
-// agree. An hour counts on the day that holds most of it: the same day as
-// every minute in it wherever the offset is whole hours, the later one for
-// 23:30–00:30 in India.
+// **By the hour, not the day.** An hour can be put into whichever local day a
+// reader is in; a day cannot be split again. Readings bucket by the learner's
+// own day (server/studyDay.js), and an hour counts on the day that holds its
+// middle.
 //
 // **A flush is written once.** The page names each flush and resends a failed
-// one under the same name; the name is remembered for a few days
-// (`study_time_flushes`) and a replay writes nothing — a lost response must not
-// count the same half hour twice.
+// one under the same name; the name is remembered (`study_time_flushes`) and a
+// replay writes nothing.
 //
-// **Bounded, never trusted.** An entry is refused (and counted) unless its
-// topic exists, its activity is one of five, its hour is a real hour no later
-// than the next one and no older than a week, and its milliseconds are whole
-// and fit in an hour. A row is capped at the hour it is in.
+// **Bounded, never trusted.** An entry is refused (and counted) unless its topic
+// exists, its activity is in STUDY_ACTIVITIES, its hour is real, no later than
+// the next one and no older than OLDEST_MS, and its milliseconds are whole and
+// fit in an hour. A row is capped at the hour it is in.
 
 import db from './database.js';
 import { dayBounds, learnerTimeZone, localDate, studyDay, studyToday } from './studyDay.js';
+import { studyTimeDevice } from './syncChanges.js';
 
 export const STUDY_ACTIVITIES = ['reading', 'questions', 'cards', 'checks', 'paper'];
 
@@ -87,8 +83,9 @@ function statements() {
         rememberFlush: db.prepare('INSERT OR IGNORE INTO study_time_flushes (id, at) VALUES (?, ?)'),
         forgetFlushes: db.prepare('DELETE FROM study_time_flushes WHERE at < ?'),
         nodeExists: db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?'),
+        deviceHour: db.prepare('SELECT COALESCE(SUM(active_ms), 0) FROM study_time WHERE device = ? AND hour = ?').pluck(),
         add: db.prepare(`
-            INSERT INTO study_time (node_id, hour, activity, active_ms) VALUES (?, ?, ?, ?)
+            INSERT INTO study_time (node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (node_id, hour, activity, device)
             DO UPDATE SET active_ms = MIN(active_ms + excluded.active_ms, ${MAX_ROW_MS})
         `),
@@ -193,10 +190,17 @@ export function recordStudyTime(body, { now = Date.now() } = {}) {
             return { duplicate: true, written: 0, dropped: 0 };
         }
         let written = 0, dropped = 0;
+        // Each device adds to its own row: this one's id while sync is on.
+        const device = studyTimeDevice(db);
         for (const raw of entries) {
             const e = validEntry(raw, now);
             if (!e || !s.nodeExists.get(e.nodeId)) { dropped++; continue; }
-            s.add.run(e.nodeId, e.hour, e.activity, e.ms);
+            // One device studies at most an hour in an hour, over every topic
+            // and activity (two pages open at once count once); a synced copy
+            // holds every device to the same (syncWire.js).
+            const ms = Math.min(e.ms, HOUR_MS - s.deviceHour.get(device, e.hour));
+            if (ms <= 0) { dropped++; continue; }
+            s.add.run(e.nodeId, e.hour, e.activity, ms, device);
             written++;
         }
         return { duplicate: false, written, dropped };
@@ -228,9 +232,8 @@ export function recentDays(endDay, n) {
 
 /**
  * One of the learner's days across the library: the total, what it was spent doing, and
- * every topic it went to. The split is what answers "59 minutes, and nothing
- * done?" on a day spent reading — the day's counters only count what was
- * FINISHED.
+ * every topic it went to. The split matters because the day's counters only count what
+ * was finished.
  */
 export function dayStudyTime(day) {
     const [from, to] = dayRange(day);

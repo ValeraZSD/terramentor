@@ -1,34 +1,17 @@
-// The app's icon at RUNTIME: whatever the learner chose, in every file a
-// browser, a phone or a desktop asks the server for.
+// The app's icon at runtime. Three of the mark's files depend on three settings
+// rows (which cut, tile colour, roundness), so they are rendered when asked for.
 //
-// Three of the mark's files are a function of three settings rows (which cut
-// of the mark, what colour the tile is, how round it is), so the files a
-// browser fetches have to be rendered when they are asked for rather than when
-// the project was built.
+//   /manifest.webmanifest what an install reads. The static file on disk stays the
+//   source for name and description; only the icons and background colour are
+//   overridden here.
+//   /api/icon/<name> the pictures. Under `/api` on purpose: the service worker
+//   bypasses that prefix (`isBypassed` in `src/sw-template.js`) and caches
+//   everything else same-origin first, so a cached icon would outlive the setting.
 //
-// Two doors, and the split matters:
+// Rendered icons are cached in memory by hash; the cap drops the oldest.
 //
-//   /manifest.webmanifest   what an install reads. The STATIC file on disk is
-//                           still the source for the name, the description and
-//                           the rest — only the icons and the background colour
-//                           are overridden here, so there is one place a name is
-//                           written and it is not this module.
-//   /api/icon/<name>        the pictures themselves. Under `/api` on purpose:
-//                           the service worker bypasses that prefix entirely
-//                           (`isBypassed` in `src/sw-template.js`), and
-//                           everything else same-origin it caches FIRST — a
-//                           cached icon would outlive the setting that changed
-//                           it, for the life of the build.
-//
-// Rendering is cheap (a few ms) and cached in memory by the icon's hash, so the
-// second request for a 512px tile is a Buffer that already exists. The cache is
-// keyed by hash, not cleared on change: a learner flicking through colours fills
-// it with a handful of entries and the cap drops the oldest.
-//
-// Nothing here fails hard. A rasteriser that throws hands the caller the SHIPPED
-// icon instead (the default, sitting in `public/icons/`), because an app with the
-// wrong icon is a cosmetic problem and an app whose manifest 500s is not
-// installable at all.
+// Nothing here fails hard: a rasteriser that throws hands back the SHIPPED icon
+// (`public/icons/`), because a manifest that 500s is not installable at all.
 
 import { Router } from 'express';
 import fs from 'node:fs';
@@ -112,25 +95,17 @@ function readBaseManifest() {
 export const iconUrl = (name, hash) => `/api/icon/${name}?v=${hash}`;
 
 /**
- * THE TWO COLOURS AN INSTALL PAINTS BEFORE THE APP HAS DRAWN ANYTHING.
+ * The two colours an install paints before the app has drawn anything.
  *
- * `background_color` fills the splash an installed app shows while it starts,
- * and `theme_color` is the strip above it. Both are the app's own PAGE and
- * HEADER — neither the icon's tile nor a colour written into the static file:
- * a splash in any other colour is a field the mark never sits on, repainted a
- * second later into the app the person actually has.
+ * `background_color` fills the splash and `theme_color` is the strip above it.
+ * Both are the app's own PAGE and HEADER, so the splash is not repainted a
+ * second later.
  *
- * The pair is generated from the mode and the tint
- * (`src/utils/themeRamp.ts`). That arithmetic belongs to the frontend
- * and the container ships `server`, `dist` and `public` and nothing else — so
- * rather than a second copy of it here, free to drift, the client writes the
- * pair it has just painted into `theme_surfaces` and this reads it back.
- *
- * A CACHE THAT CANNOT BE STALE: the row carries the mode and the tint it was
- * computed for, and it is used only while both still match the settings that
- * decide the theme. A theme changed by another door, a ramp that has moved
- * since, a library nobody has opened yet — all fall back to the untinted page
- * for that mode, which is a colour the app really does paint.
+ * The pair comes from the mode and tint (`src/utils/themeRamp.ts`), and the
+ * container ships no frontend. So the client writes the pair it painted into
+ * `theme_surfaces` and this reads it back. The row carries its mode and tint
+ * and is used only while both match the settings; otherwise the untinted page
+ * for that mode applies.
  */
 export const DEFAULT_SURFACES = {
     light: { background: '#f4f4f4', theme: '#ffffff' },
@@ -142,11 +117,10 @@ const DEFAULT_TINT = '#ffffff';
 const hex6 = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
 
 /**
- * The four named themes a `theme` row can still hold, read the way the client
- * reads them (`LEGACY_THEMES` in src/store.ts). Nothing rewrites that row on
- * upgrade, so a library last set to Black still says `black` — and read as
- * "not dark, so light" it matched no row the client ever wrote and started an
- * installed Black app on a near-white splash.
+ * The four named themes a `theme` row can still hold, read as the client reads
+ * them (`LEGACY_THEMES` in src/store.ts). Nothing rewrites that row on upgrade,
+ * and reading `black` as "not dark" would start an installed Black app on a
+ * near-white splash.
  */
 const LEGACY_THEMES = {
     light: { mode: 'light', tint: DEFAULT_TINT },
@@ -179,9 +153,8 @@ export function manifestColors(stored = {}) {
 }
 
 /**
- * The manifest for a chosen icon and the theme the app is wearing. Pure —
- * `tools/icon-gates.mjs` drives it directly, and the route below is three lines
- * around it.
+ * The manifest for a chosen icon and the theme the app is wearing. Pure:
+ * `tools/icon-gates.mjs` drives it directly.
  */
 export function manifestFor(icon, colors = DEFAULT_SURFACES.light, base = readBaseManifest()) {
     const chosen = normalizeAppIcon(icon);

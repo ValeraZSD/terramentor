@@ -1,19 +1,12 @@
 // How much context the app asks Ollama for, as `options.num_ctx` on every chat.
 //
-// Ollama gives a model 4,096 tokens of context on a card under 24 GiB unless a
-// request asks for more (docs.ollama.com/context-length), and it cuts a longer
-// prompt to fit. A lesson prompt is about 10,800 tokens and an assistant turn
-// about 21,000, so on an 8 GB card every lesson came back empty: Ollama logged
-// "truncating input prompt limit=2050 prompt=7215".
+// Ollama gives a model a small default context unless a request asks for more,
+// and cuts a longer prompt to fit, so lesson prompts came back empty.
 //
 // The size follows the work, in steps, and never shrinks for a model: Ollama
-// reloads a model whenever num_ctx changes, so a feed that alternates lessons
-// and quizzes would otherwise reload it on every switch. A bigger step costs
-// memory on the card, which is why short work does not start at the top one,
-// and long work still gets a step that holds it (a card that cannot keep it
-// all runs part of the model on the processor: slower, but the prompt is
-// whole). A model trained on less than the step gets its own length; Ollama
-// clamps it.
+// reloads a model whenever num_ctx changes. A bigger step costs card memory, so
+// short work starts low; long work gets a step that holds it. A model trained on
+// less than the step gets its own length; Ollama clamps it.
 
 export const CONTEXT_STEPS = [8192, 16384, 32768, 65536, 131072];
 /** Room left for the answer after the prompt. */
@@ -30,10 +23,8 @@ function textOf(content) {
 }
 
 /**
- * Tokens a text takes, counted on the safe side: three ASCII characters a
- * token, two for other alphabets (Cyrillic, Greek, accented Latin), one for
- * Chinese, Japanese and Korean, whose tokenizers spend a token or more on
- * most characters.
+ * Tokens a text takes, counted on the safe side: ASCII 3 characters per token,
+ * other alphabets 2, CJK 1.
  */
 export function tokensOf(text) {
     let ascii = 0, other = 0, cjk = 0;

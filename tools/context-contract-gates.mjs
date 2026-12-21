@@ -383,6 +383,7 @@ const NOT_DRIVEN = {
     'short.build': 'course creation',
     'wordlist.batch': 'a word-list deck: no topic context',
     'feed.bank_map': 'runs only when a topic has a question bank to place',
+    'feed.photo_parts': 'runs only when a topic learned by sight has photos and a lesson of several parts: part titles and photo names, covered by tools/topic-photos-gates.mjs',
     'verify.visual': 'runs only on a lesson part with a finished visual, and reads only the prose around it',
     'quiz.stream': 'the background-task form of quiz.write: the same prompt builder',
     'cards.stream': 'the background-task form of cards.write: the same prompt builder',
@@ -406,6 +407,7 @@ const NOT_DRIVEN = {
     'instrument.verify': 'checks one item of an instrument from what a learner sees: no topic context',
     'instrument.verify_blind': 'the same item without its picture',
     'instrument.brief_check': 'reads one session brief: no topic context',
+    'instrument.rubric_review': 'reads a rubric against one brief: no topic context',
     'instrument.cross_anchors': 'writes answers to a brief at stated levels: no topic context',
     'instrument.grade': 'grades an answer against the rubric of an instrument: no topic context',
 };

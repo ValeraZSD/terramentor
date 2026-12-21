@@ -5,7 +5,7 @@
 //   node tools/perf-budget-gates.mjs --dist <dir>     the byte budgets of another build only
 //   node tools/perf-budget-gates.mjs --package <zip>…  release zips against their budgets only
 //   node tools/perf-budget-gates.mjs --browser <p>    a Chromium-based browser (default: Edge or Chrome)
-//   node tools/perf-budget-gates.mjs --only <part>    bytes | server | screen | self
+//   node tools/perf-budget-gates.mjs --only <part>    bytes | server | search | screen | self
 //   node tools/perf-budget-gates.mjs --enforce-times  hold the times to their budgets off CI too
 //
 // Bytes are held to their budgets everywhere. Times are held in CI (`CI` set);
@@ -27,6 +27,11 @@
 //   * SERVER START: a new process to its "Server running at" line, on a new
 //     scratch library (first start, the schema written) and again on the same
 //     library (a restart). The median of five runs each, after one warm-up run.
+//   * LIBRARY SEARCH: `searchAll` as the top bar asks, on a scratch library of
+//     3,000 topics with ~1,500 characters of text each, in a process of its
+//     own (tools/lib/searchTiming.mjs): the median search with the text kept
+//     from the one before, and right after a write. Before the kept text
+//     (15 Dec 2026) both were ~300 ms on a fast desktop.
 //   * FIRST SCREEN, in a headless browser with an empty cache: from navigation
 //     to the welcome screen's heading on a new library, and to the home screen
 //     once the welcome is done. Twice: a desktop window on loopback, and a
@@ -258,6 +263,24 @@ async function checkServerStart(scratchRoot) {
     against('serverRestart', median(again));
 }
 
+// The library search, in a process of its own on a scratch library of 3,000
+// topics (tools/lib/searchTiming.mjs): one search as the top bar asks for it,
+// with the text kept from the search before, and right after a write.
+function checkSearch(scratchRoot) {
+    console.log('\nLibrary search (3,000 topics of ~1,500 characters, median per search)');
+    const dir = join(scratchRoot, 'search');
+    mkdirSync(join(dir, 'vault'), { recursive: true });
+    const run = spawnSync(process.execPath, [join(ROOT, 'tools', 'lib', 'searchTiming.mjs')], {
+        cwd: ROOT, encoding: 'utf8', timeout: 300_000,
+        env: { ...process.env, DATA_DIR: dir, DB_PATH: join(dir, 'library.db'), VAULT_ROOT: join(dir, 'vault'), SECRETS_PATH: join(dir, 'library.secrets.json') },
+    });
+    let times = null;
+    try { times = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
+    if (run.status !== 0 || !times) { check('the search could be timed', false, `exit ${run.status}: ${(run.stderr || run.stdout || '').slice(-600)}`); return; }
+    against('searchWarm', times.warm);
+    against('searchAfterWrite', times.afterWrite);
+}
+
 // ---------------------------------------------------------------------------
 // The first screen, timed inside the page.
 // ---------------------------------------------------------------------------
@@ -464,7 +487,7 @@ if (args.includes('--dist')) {
 delete process.env.__COMPAT_LAYER;
 
 const only = value('--only');
-if (only && !['bytes', 'server', 'screen', 'self'].includes(only)) { check(`--only ${only}`, false, 'one of bytes, server, screen, self'); done(); }
+if (only && !['bytes', 'server', 'search', 'screen', 'self'].includes(only)) { check(`--only ${only}`, false, 'one of bytes, server, search, screen, self'); done(); }
 const part = (name) => !only || only === name;
 
 const scratch = mkdtempSync(join(tmpdir(), 'perf-budget-gates-'));
@@ -472,6 +495,7 @@ try {
     if ((part('bytes') || part('screen')) && !ensureDist()) throw new Error('no build to measure');
     if (part('bytes')) checkBytes(join(ROOT, 'dist'));
     if (part('server')) await checkServerStart(scratch);
+    if (part('search')) checkSearch(scratch);
     if (part('screen')) {
         let browserPath = null;
         try { browserPath = findBrowser(value('--browser')); } catch { /* none */ }

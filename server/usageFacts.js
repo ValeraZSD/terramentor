@@ -18,9 +18,8 @@ function dollars(cost) {
 /**
  * `1500 in · 230 out · USD 0.0123` from an OpenAI-shaped usage block, or ''.
  *
- * Tokens from any endpoint that sends them. A cost only from a wire listed in
- * COST_IN_USD, and only a number the provider sent: the app keeps no price
- * table, so a call it was not told the price of carries no price.
+ * A cost only from a wire in COST_IN_USD, and only if the provider sent it: the
+ * app keeps no price table.
  *
  * @param {object|null} usage the response's `usage`
  * @param {string} wire       aiWire.js `wireOf(settings)`

@@ -116,6 +116,7 @@
           "Topics under {{title}} · middle-left",
           "Topics under {{title}} · top-left",
           "Vault · top-left",
+          "Written by AI · top-centre",
           "Young · bottom-centre",
           "new today · middle-left",
           "to review · middle-left",
@@ -216,7 +217,6 @@
           "The mastery check is a short test on this topic. Pass it to finish the topic. · bottom-centre",
           "This is wrong · top-right",
           "Vault · top-left",
-          "Written by AI · top-right",
           "{{count}} days to the project deadline · bottom-centre"
         ]
       }
@@ -281,6 +281,7 @@
         "Topics under {{title}} · middle-left",
         "Topics under {{title}} · top-left",
         "Vault · top-left",
+        "Written by AI · top-centre",
         "Young · middle-centre",
         "Your date · middle-right",
         "new today · middle-left",
@@ -296,6 +297,9 @@
     {
       "file": "study.webp",
       "state": "study-lesson",
+      "animated": {
+        "fps": 25
+      },
       "screen": [
         "Animation · middle-centre",
         "Animation · top-left",
@@ -349,9 +353,7 @@
         "Completed · middle-right",
         "Continue · bottom-right",
         "Correct answer: · middle-centre",
-        "Correct · bottom-left",
         "Correct · middle-left",
-        "Correct · top-left",
         "Cycle status of {{title}} · bottom-left",
         "Cycle status of {{title}} · middle-left",
         "Dashboard · top-left",
@@ -368,6 +370,7 @@
         "Go back · top-left",
         "In progress · middle-right",
         "Learning your pace · top-right",
+        "Mastery check passed · top-centre",
         "Mastery check · top-centre",
         "My notes · bottom-right",
         "Navigation · top-left",
@@ -385,7 +388,8 @@
         "Proven · middle-right",
         "Questions and cards · top-right",
         "Reference material (doesn't affect progress) · middle-right",
-        "Report it · middle-centre",
+        "Report it · bottom-centre",
+        "Review Answers · middle-left",
         "Schedule · bottom-right",
         "Search… · top-centre",
         "See the evidence ({{n}}) · bottom-right",
@@ -398,31 +402,31 @@
         "Study this topic now · top-right",
         "Study · top-left",
         "Study · top-right",
-        "Teach me this · middle-centre",
+        "Teach me this · bottom-centre",
         "The app is {{pct}}% sure you know it · bottom-right",
-        "Think the app got this one wrong? · middle-centre",
-        "This is wrong · bottom-right",
+        "Think the app got this one wrong? · bottom-centre",
         "This is wrong · middle-right",
-        "This is wrong · top-right",
         "Toggle all · top-left",
         "Topics under {{title}} · middle-left",
         "Topics under {{title}} · top-left",
         "Vault · top-left",
-        "Watch on YouTube · middle-centre",
+        "Watch on YouTube · bottom-centre",
         "Watch on YouTube · top-right",
         "What the app thinks you know · middle-right",
         "Wrong · middle-left",
+        "You proved it — this topic is marked completed. · middle-centre",
+        "You scored {{score}}/{{total}} ({{round}}%) · top-centre",
         "Your answer: · middle-left",
-        "Your answer: · top-left",
         "Your answers here cleared the bar. · bottom-right",
         "completed · middle-left",
         "completed · top-left",
         "{{bar}}% counts as proven · bottom-right",
         "{{count}} words · top-right",
         "{{pointerVerb}} to edit · middle-right",
-        "{{provider}} — \"{{title}}\" (opens in a new tab) · middle-centre",
+        "{{provider}} — \"{{title}}\" (opens in a new tab) · bottom-centre",
         "{{provider}} — \"{{title}}\" (opens in a new tab) · top-right",
-        "{{title}} — {{pointerVerb}} to rename · top-right"
+        "{{title}} — {{pointerVerb}} to rename · top-right",
+        "· {{wrongCount}} to revisit · middle-centre"
       ]
     },
     {
@@ -478,6 +482,7 @@
         "Undo the last rating · top-right",
         "Undo · top-right",
         "Vault · top-left",
+        "Written by AI · top-centre",
         "Young · bottom-centre",
         "flip · top-centre",
         "new today · middle-left",
@@ -532,7 +537,6 @@
         "Where the map’s colour comes from · top-left",
         "Zoom in · bottom-right",
         "Zoom out · bottom-right",
-        "{{proven}} of {{count}} topics proven · bottom-left",
         "{{proven}} of {{count}} topics proven · middle-left",
         "{{proven}} proven · {{learning}} in progress · {{untouched}} not started · top-left"
       ]

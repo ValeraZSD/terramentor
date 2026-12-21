@@ -1,13 +1,9 @@
-// The tools an agent harness sees, each a thin call to the running app
-// (mcp/app.js → server/routes/agent.js). Five READ the library; one PROPOSES:
-// a claim that the learner answered something; two OPEN a view the host draws
-// (mcp/views.js): the app's own mastery check and card review, which the
-// learner takes in the host's window. A host that draws no views but asks its
-// user for input gets the check as one form (mcp/checkForm.js). Nothing the
-// model sends can prove a topic: the mastery gate is cleared only by the app's
-// own mastery check, quizzes and paper exercises (server/claims.js says what a
-// claim may and may not move), and a check in a view or a form is the app's
-// check, with the learner's answers. tools/mcp-gates.mjs pins the list, the
+// The tools an agent harness sees, each a call to the running app (mcp/app.js →
+// server/routes/agent.js): five read the library, one proposes a claim, two
+// open a view the host draws (mcp/views.js) or, for a host that takes input, a
+// form (mcp/checkForm.js). Nothing the model sends can prove a topic: the
+// mastery gate is cleared only by the app's own check, quizzes and paper
+// exercises (server/claims.js). tools/mcp-gates.mjs pins the list, the
 // annotations and that boundary.
 
 import * as z from 'zod';
@@ -15,6 +11,7 @@ import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, inputResponse }
 import { AppError, AppTimeout } from './app.js';
 import { formAnswers, formMessage, formSchema, takesForm } from './checkForm.js';
 import { VIEWS, VIEW_MIME, viewHtml } from './views.js';
+import { registerBuildTools } from './buildTools.js';
 
 export const SERVER_NAME = 'terramentor';
 
@@ -30,6 +27,8 @@ const INSTRUCTIONS = [
     'Terramentor\'s own check right here. Its questions are not shown to you while it is open; once it is graded you get the',
     'score and each question the learner missed, with their answer and the right one, to teach from. Never answer it or quiz',
     'them on it in its place. review_cards opens their due cards the same way.',
+    'To build practice for a topic (small programs that make practice questions), call build_start: you write the instruments,',
+    'and Terramentor runs, checks and saves them.',
 ].join(' ');
 
 /** The MCP Apps extension (spec 2026-01-26): a host that draws views says so in its capabilities. */
@@ -39,10 +38,9 @@ const SITTING = 'terramentor/sitting';
 const LANGUAGE = 'terramentor/language';
 const NOTHING = 'terramentor/nothing';
 /**
- * How long check_submit waits on the grading before it answers "still grading". Open answers
- * go to the answer checker one at a time, so it can take longer; it stays under the 60 s that
- * the MCP SDK's client, and so many hosts, allow a tool call, or the host's own timeout would
- * reach the view first. The grading carries on, and the next Submit waits on the same grading.
+ * How long check_submit waits on grading before answering "still grading". Kept under the 60 s
+ * many hosts allow a tool call. The grading carries on; the next Submit waits on the same
+ * grading.
  */
 const SUBMIT_TIMEOUT_MS = 50_000;
 
@@ -66,8 +64,8 @@ async function guarded(body) {
 }
 
 /**
- * A topic named by nodeId or title. A number is taken too: models and the
- * Inspector both send an id as one, and refusing `3` for `"3"` helps nobody.
+ * A topic named by nodeId or title. A number is accepted too: models and the
+ * Inspector send an id as one.
  */
 const topicRef = z.union([z.string().min(1).max(200), z.number().int().positive()]);
 
@@ -274,6 +272,7 @@ export function buildServer({ version, appFor }) {
     }));
 
     registerViews(server, appFor);
+    registerBuildTools(server, appFor);
     return server;
 }
 
@@ -325,8 +324,8 @@ function registerViews(server, appFor) {
         _meta: opensView(VIEWS.check.uri),
     }, ({ topic }, ctx) => guarded(async () => {
         const app = appFor();
-        // The form's answers: the round below came back with the learner's
-        // input (2026-07-28: the client's retry; before it, the SDK's own).
+        // The form's answers: the round below returned with the learner's
+        // input.
         const sitting = ctx?.mcpReq?.requestState?.();
         if (sitting) return finishFormCheck(app, sitting, ctx.mcpReq.inputResponses);
         if (!drawsViews()) {

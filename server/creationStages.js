@@ -1,17 +1,12 @@
-// The stages of an AI course creation, each one able to run against a project
-// that already exists: plan the phases, write a phase's sections, write a
-// section's topics (one batched call per phase, or one call per section), and
-// hunt a topic's links. A fresh run (POST /api/ai/create-project) calls them
-// in order over an empty project; a continued one (POST
-// /api/ai/continue-creation) calls only the ones whose level is missing.
-//
-// Every stage talks to its run through one context object (`ctx`, built by
-// routes/createProject.js): the frame sender, the abort signal, the timing
-// tracker, the project, the language and the learner's files, and the counts
-// the progress bar and the final `stats` are made of. The frames a stage sends
-// are the ones the run screen has always drawn; their indices are the
-// positions the nodes are written at, which is also how a reloaded page
-// rebuilds the tree (src/components/creation/liveTree.ts).
+// The stages of an AI course creation, each able to run against an existing
+// project: plan the phases, write a phase's sections, write a section's topics
+// (batched per phase, or per section), hunt a topic's links. A fresh run calls
+// them in order; a continued one (POST /api/ai/continue-creation) calls only
+// those whose level is missing.
+// Every stage talks to its run through `ctx` (built by
+// routes/createProject.js). Frame indices are the positions nodes are written
+// at; a reloaded page rebuilds the tree from them
+// (src/components/creation/liveTree.ts).
 import db from './database.js';
 import { AI_PROMPTS, aiProvenance } from './ai.js';
 import { parseCreationJson } from './agentic.js';
@@ -42,8 +37,6 @@ export function setLinkSearchForTest(find, plan = null) {
 
 /** Work units per node of each level and per link: the progress bar's weights. */
 export const WORK = { CAT: 10, EL: 5, SE: 3, RES: 1 };
-
-// ---- reading the model's answers --------------------------------------------------
 
 const normalizeWhitespace = (text = '') =>
     String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -83,19 +76,17 @@ function validateCategories(data) {
         .map(c => ({
             title: String(c.title).slice(0, 500),
             description: String(c.description || '').slice(0, 10000),
-            // The § numbers of the learner's files this part covers, as the
-            // model gave them; cleaned against the files by sectionRefs.
+            // The § numbers as the model gave them; sectionRefs cleans them
+            // against the files.
             sections: c.sections ?? null,
         }));
-    // The parts the model judged front or back matter (sourceMaterial.js
-    // planBlock), riding on the list so generateStructure hands it back.
+    // Parts the model judged front or back matter (planBlock); rides on the
+    // list through generateStructure.
     out.skip = Array.isArray(data) ? null : (data.skip ?? null);
     // How big the plan judged the course (server/courseSize.js).
     out.size = Array.isArray(data) ? null : (data.size ?? null);
     return out;
 }
-
-// ---- the size and what is already written -----------------------------------------
 
 /** The ranges this run's course keeps to (server/courseSize.js). */
 const shapeOf = (ctx) => COURSE_SIZES[ctx.size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
@@ -119,12 +110,10 @@ function earlierSections(ctx, catIdx) {
 }
 
 /**
- * `kept` (a cut of `all`), with the parts of the learner's files that the
- * items left out had cited added to a kept one (the same title, else the
- * neighbour before the cut), so a part the model
- * placed is still some node's source after the cut. Before `sectionRefs`
- * cleans them, a level's refs are whatever the model wrote; they are only
- * concatenated here. Nothing changes without files.
+ * `kept` (a cut of `all`), with the § refs of the dropped items added to a kept
+ * one (same title, else the neighbour before the cut), so a placed part still
+ * has a source after the cut. Refs are only concatenated here; sectionRefs
+ * cleans them later. No-op without files.
  */
 export function keepFiled(src, all, kept) {
     if (!hasSources(src) || !kept.length) return kept;
@@ -143,10 +132,9 @@ export function keepFiled(src, all, kept) {
 }
 
 /**
- * Tell the run about parts of the outline it did not write itself: a continued
- * creation's phases that already have sections, and their topics. The prompts
- * of the phases after them list those sections, and a new section or topic
- * with one of their titles is a repeat.
+ * Records outline parts the run did not write itself (a continued creation's
+ * existing sections and topics), so a new section or topic with one of their
+ * titles counts as a repeat.
  */
 export function rememberWritten(ctx, catIdx, category, sections, topicsOf = () => []) {
     const memory = soFar(ctx);
@@ -189,9 +177,8 @@ function validateSubElements(data) {
         }));
 }
 
-// The § marks of the source block out of every title and description a model
-// wrote (sourceMaterial.js withoutSourceRefs); a title left empty keeps its
-// original rather than becoming a blank node. Nothing changes without files.
+// Strips § marks from titles and descriptions (withoutSourceRefs); a title left
+// empty keeps its original. No-op without files.
 function cleanSourceRefs(items, src) {
     if (!hasSources(src)) return;
     for (const it of items) {
@@ -203,15 +190,12 @@ function cleanSourceRefs(items, src) {
 const normalizeTitle = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 /**
- * Validate one BATCHED sub-element response — every topic of a phase expanded in
- * a single call — into `Map<elementIndex, subElements[]>`.
- *
- * Matching is by normalized title first; whatever is left over is assigned to
- * still-unmatched elements in order, because a model that lightly rewords a
- * title ("Ohm's Law" → "Ohms law basics") still emitted the groups in the order
- * it was given. Anything that can't be placed is simply dropped — the caller
- * falls back to the per-element prompt for elements that came back empty, so a
- * partial batch is a partial saving, never a hole in the tree.
+ * Validate one BATCHED sub-element response into `Map<elementIndex,
+ * subElements[]>`.
+ * Matches by normalized title first; leftovers go to unmatched elements in order,
+ * since a model that rewords a title still kept the order it was given.
+ * Unplaceable groups are dropped; the caller falls back to the per-element prompt
+ * for elements that came back empty.
  */
 function validateSubElementBatch(data, elements) {
     const out = new Map();
@@ -239,18 +223,11 @@ function validateSubElementBatch(data, elements) {
 
 const STRUCTURE_ATTEMPTS = 3;
 
-// Generate → parse → validate one structure phase (categories / elements /
-// sub-elements), retrying a couple of times when the model returns unusable
-// JSON. Previously each phase was a single shot: a garbled response made the
-// matching validate*() return [], silently leaving a category or element with
-// no children. A cheap retry (with the temperature nudged up each attempt to
-// escape a deterministic bad output) recovers most of those. The common case is
-// unchanged — a valid first response returns immediately without extra calls.
-// A call that does not answer in time is asked again inside `structureCall`
-// (server/creationCalls.js) rather than ending the run. `answered` is filled
-// with the model that answered (ai.js), for the stamp on the nodes this call
-// writes: with backups on the courses job, one run can be answered by more
-// than one model.
+// Generate → parse → validate one structure phase, retrying with the temperature
+// nudged up each attempt when the JSON is unusable. A call that times out is
+// asked again inside `structureCall` (creationCalls.js). `answered` is filled
+// with the model that answered, for the stamp on the nodes this call writes:
+// with backups on the courses job, one run can be answered by several models.
 async function generateStructure(promptPair, validate, { signal, minItems = 1, label, answered, callId } = {}) {
     let best = [];
     let lastAnswer = '';
@@ -270,11 +247,10 @@ async function generateStructure(promptPair, validate, { signal, minItems = 1, l
     return best;
 }
 
-// A level of the outline that no answer filled. Ending the run in an error,
-// rather than with `complete`, is what keeps "Project fully created!" off a
-// course the model never wrote. The nodes already written stay, and the error
-// path gives the project its "AI generation failed" note. The model's last
-// answer goes in the failure record (describeFailure's rawResponse).
+// A level of the outline that no answer filled ends the run in an error, not
+// `complete`, so "Project fully created!" stays off a course the model never
+// wrote. Written nodes stay. The last answer goes in the failure record
+// (describeFailure's rawResponse).
 function outlineError(message, lastAnswer) {
     const err = learnerError(message);
     if (lastAnswer) err.rawResponse = lastAnswer;
@@ -282,10 +258,9 @@ function outlineError(message, lastAnswer) {
 }
 
 /**
- * The parts this run left empty (`ctx.gaps`, filled by `writeSections` and
- * `writeTopics`), named; the first few by title so the sentence stays short.
- * The build goes on around a gap, so one bad answer costs one part, not the
- * rest of the course; the run then ends in this error rather than `complete`.
+ * The parts this run left empty (`ctx.gaps`), named; the first four by title.
+ * The build goes on around a gap, then the run ends in this error rather than
+ * `complete`.
  */
 export function outlineGapsError(gaps) {
     const named = gaps.slice(0, 4).map(g => g.what).join('; ');
@@ -296,27 +271,19 @@ export function outlineGapsError(gaps) {
     );
 }
 
-// ---- the learner's files, for a run that continues ----------------------------------
-
 /**
- * The files a project was built from, read again for a run that carries it on.
+ * The files a project was built from, read again for a run that continues it.
  *
- * A fresh run holds its files as staged rows with the map read when they were
- * dropped (PDF bookmarks included); once claimed they are the project's
- * documents, and the map is not kept. So the map is built again from the
- * stored text (printed contents or headings, never the bookmarks, which only
- * the original file had), and a node's parts are read back from the page or
- * character ranges its `node_sources` rows recorded: every section that
- * starts inside one, without the ones already under a section taken. The §
- * numbers differ from the first run's, which nothing outside this run ever
- * saw. A project with no documents gets no source blocks, the prompts a run
- * without files sends.
+ * Once claimed, files are the project's documents and the staged map is gone,
+ * so the map is rebuilt from the stored text (printed contents or headings,
+ * never PDF bookmarks). A node's parts are read back from the page or character
+ * ranges in its `node_sources` rows: every section that starts inside one,
+ * minus those already under a section taken. § numbers may differ from the
+ * first run's. No documents means no source blocks.
  *
- * Which documents: the ones some node's source rows point at, because a file
- * the learner added to the project later never shaped its outline. Only a run
- * that stopped before it wrote any phase (`beforeOutline`) has no rows to go
- * by; then the project's files are the ones it claimed, nothing else having
- * had the time to arrive.
+ * Documents: those some node's source rows point at (a file added later never
+ * shaped the outline). A run that stopped `beforeOutline` has no rows, so it
+ * uses all the project's files.
  */
 export function projectSources(projectId, { beforeOutline = false } = {}) {
     const docs = db.prepare(`
@@ -363,8 +330,6 @@ export function projectSources(projectId, { beforeOutline = false } = {}) {
     return { src, documentIdOf, sectionsOf };
 }
 
-// ---- writing ----------------------------------------------------------------------
-
 const insertNodeStmt = db.prepare(`
     INSERT INTO nodes (project_id, parent_id, title, description, notes, status, is_note, position, generated_by)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -387,9 +352,8 @@ function insertLevel(ctx, parentId, items, provenance = ctx.provenance) {
             it.id = result.lastInsertRowid;
             if (hasSources(ctx.src)) ctx.recordSources(it.id, it.sections);
         });
-        // NOTE: sibling order is captured by `position` and nothing else.
-        // Hard dependency edges between siblings would silently lock topics
-        // the learner may already know.
+        // Sibling order is `position` only; hard dependency edges would lock
+        // topics the learner may already know.
     })();
 }
 
@@ -398,10 +362,9 @@ const progressOf = (ctx) => Math.round((ctx.work.done / ctx.work.total) * 100);
 const checkCancelled = (ctx) => { if (ctx.isCancelled()) throw new Error('Cancelled'); };
 
 /**
- * The phase list, planned in one call. Returns the phases, not yet written:
- * with files, each carries the § numbers it covers, every top-level part that
- * teaches the subject in some phase (one the model left out goes to the phase
- * beside it, one it called front or back matter goes nowhere).
+ * Plans the phases in one call; returns them unwritten. With files, each
+ * carries its § numbers: every teaching top-level part lands in a phase (a
+ * left-out one goes to the neighbouring phase, front or back matter nowhere).
  */
 export async function planPhases(ctx, { thinkingText = '' } = {}) {
     const { send, src } = ctx;
@@ -427,10 +390,9 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     // The phases and every link of the run carry the model that planned them;
     // sections and topics are stamped by the call that wrote each.
     ctx.provenance = aiProvenance({ job: 'courses', answered });
-    // The size the plan judged holds for the whole run; a plan over its own
-    // range keeps its first phases (with files, coverTopLevel below places the
-    // parts the dropped ones claimed beside their neighbours). A size the
-    // learner picked in the form holds over the plan's (courseSize.js).
+    // The plan's size holds for the whole run; a plan over its range keeps its
+    // first phases (coverTopLevel re-homes the dropped ones' parts). A size
+    // picked in the form wins (courseSize.js).
     ctx.size = sizeFromChoice(ctx.sizeChoice, readCourseSize(categories.size));
     const skipped = categories.skip;
     // Titles lose their part numbers first, so "X §3" and "X §4" are one title.
@@ -508,14 +470,11 @@ export async function writeSections(ctx, catIdx, category) {
 }
 
 /**
- * The topics of several sections of one phase in ONE call, as
- * `Map<index in sections, topics[]>`. A call per section would pay a full round
- * trip (prefill + a possible model warm-up) each, the single biggest fixed cost
- * in the pipeline; a 5-section phase costs one request instead of five. Not
- * tried for one section (nothing to batch) or an unusually wide phase (the
- * answer would risk truncation), and any section it misses gets its own call
- * in `writeTopics`, so quality never depends on the batch landing. Null when
- * not tried; an empty map when tried and nothing could be placed.
+ * The topics of several sections of one phase in ONE call, as `Map<index in
+ * sections, topics[]>`, saving a round trip per section. Not tried for one
+ * section or an unusually wide phase (truncation risk); any section it misses
+ * gets its own call in `writeTopics`. Null when not tried; an empty map when
+ * nothing could be placed.
  */
 export async function batchTopics(ctx, catIdx, category, elements) {
     if (elements.length < BATCH_MIN || elements.length > BATCH_MAX) return null;
@@ -538,9 +497,8 @@ export async function batchTopics(ctx, catIdx, category, elements) {
             { lang: ctx.lang, sources: topicsBlock(src, elements), size: ctx.size, earlier: earlierSections(ctx, catIdx) }
         );
         ctx.startCall('topics_batch');
-        // A timeout is asked again before the per-topic fallback: one call
-        // per topic is several times the wait, and one slow answer is no
-        // reason to pay it.
+        // A timeout is asked again before the per-topic fallback, which costs
+        // several times the wait.
         const answered = {};
         const raw = await structureCall(batchPrompt, { signal, label: 'Batched sub-elements', answered, callId: 'create.topics_batch' });
         ctx.endCall('topics_batch');
@@ -554,9 +512,8 @@ export async function batchTopics(ctx, catIdx, category, elements) {
         if (signal.aborted) throw batchErr;
         console.log('[AI] Batched sub-elements failed, falling back per topic:', batchErr.message);
     }
-    // Close the step the client opened above: without it the batch is logged
-    // as started and never as finished, and the activity log keeps a spinner
-    // running for the rest of the build.
+    // Close the step the client opened above, so the activity log does not keep
+    // a spinner running.
     ctx.tracker.batchTried(catIdx);
     return batchedSubs;
 }
@@ -609,8 +566,8 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
         if (subElements.length === 0) ctx.gaps.push({ what: `topics for "${element.title}"`, lastAnswer: subElements.lastAnswer });
     }
     // A topic the course already has is dropped, and a section keeps at most
-    // its range's top: the per-section prompt is told the range too, but a
-    // count in a prompt is a request, and this is the size held.
+    // its range's top: a count in a prompt is only a request, this holds the
+    // size.
     cleanSourceRefs(subElements, src);
     subElements = keepFiled(src, subElements, keepNew(subElements, soFar(ctx).topics, shapeOf(ctx).topics[1]));
     subElements.forEach(s => { s.sections = sectionRefs(s.sections, src); });
@@ -646,14 +603,11 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
 }
 
 /**
- * Ask for the lessons of the topics the course's Study starts on
- * (feedGen.js `askFirstLessons`), as soon as there are any. A continuation
- * calls it before it writes anything, for a course whose topics exist already.
- * Called after every section: once the topics are picked, each call asks for
- * the same ones again, because a request lapses after 30 minutes and on a
- * one-slot local model, shared with the creation, two topics' lessons can take
- * longer. Asking again for a topic already taught costs no call: the writer
- * skips it while the creation runs.
+ * Asks for the lessons of the topics Study starts on (feedGen.js
+ * `askFirstLessons`), as soon as there are any. Called after every section, and
+ * by a continuation before it writes anything. Asked again each time because a
+ * request lapses after 30 minutes, which two lessons on a one-slot local model
+ * shared with the creation can exceed. A topic already taught costs no call.
  */
 export function firstLessons(ctx) {
     if (ctx.firstLessonIds) {
@@ -668,19 +622,15 @@ export function firstLessons(ctx) {
 /**
  * One topic's links, and the frame that marks it done in the run's tree.
  *
- * The most expensive stage by far: a web search plus a curation call PER
- * topic, so a 700-topic curriculum spends 700 model round trips on links
- * before the learner has read a word. With `creation_find_resources` off
- * (`ctx.curate`) no search runs and resources are fetched on demand from the
- * node itself (POST /api/ai/nodes/:id/find-resources), paying only for the
- * topic actually studied; the frame is still sent, because it is what moves
- * the tree on.
+ * The costliest stage: a web search plus a curation call per topic. With
+ * `creation_find_resources` off (`ctx.curate`) no search runs and links are
+ * fetched on demand (POST /api/ai/nodes/:id/find-resources); the frame is still
+ * sent because it moves the tree on.
  *
- * The search queries of a section's topics are planned in one call, made
- * inside the first topic's timed window so the links average (and the time
- * left) includes it. `plan` is that section's: `{ topics, queries }`, where
- * `queries` stays undefined until the first topic plans it and is null when
- * planning failed (each topic then plans its own).
+ * A section's search queries are planned in one call, inside the first topic's
+ * timed window. `plan` is `{ topics, queries }`: `queries` is undefined until
+ * the first topic plans it, and null when planning failed (each topic then
+ * plans its own).
  */
 export async function linkTopic(ctx, { catIdx, elIdx, seIdx, category, element }, topic, plan) {
     const { send, signal, curate } = ctx;
@@ -746,9 +696,8 @@ export async function linkTopic(ctx, { catIdx, elIdx, seIdx, category, element }
     ctx.pendingLinks.delete(topic.id);
     ctx.savePending();
 
-    // The client keys its live tree off these coordinates — without them a
-    // leaf never leaves "pending", so the finished project reported "4 / 94
-    // cards" (only the phases) no matter how much had really been written.
+    // The client keys its live tree off these coordinates; without them a leaf
+    // never leaves "pending".
     send({
         phase: 'resources_saved',
         nodeId: topic.id,
@@ -759,9 +708,8 @@ export async function linkTopic(ctx, { catIdx, elIdx, seIdx, category, element }
         currentCategory: category.title,
         currentElement: element.title,
         currentSubElement: topic.title,
-        // With resource hunting off no search ran, so this event exists only
-        // to advance the tree — the client must not log a "resources
-        // checked" row per leaf.
+        // With resource hunting off no search ran; the client must not log a
+        // "resources checked" row per leaf.
         curated: curate,
         resourceCount: resources.length,
         totalResources: ctx.counts.resources,

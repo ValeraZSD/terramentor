@@ -176,6 +176,31 @@ const linked = new Set(DOCS.flatMap((rel) => [...read(rel).matchAll(/(?:^|[("'\s
     .map((m) => basename(m[1]))));
 const files = readdirSync(SHOTS).filter((f) => f !== 'manifest.json');
 const entries = new Map(manifest.shots.map((s) => [basename(s.file), s]));
+/** The frames of a WebP: its ANMF chunks, 1 for a still, 0 for a file that is not a whole WebP. */
+function webpFrames(buf) {
+    if (buf.length < 12 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WEBP') return 0;
+    if (buf.readUInt32LE(4) + 8 !== buf.length) return 0;
+    let n = 0;
+    let at = 12;
+    for (; at + 8 <= buf.length;) {
+        const size = buf.readUInt32LE(at + 4);
+        if (buf.toString('latin1', at, at + 4) === 'ANMF') n++;
+        at += 8 + size + (size & 1);
+    }
+    return at === buf.length ? n || 1 : 0;
+}
+{
+    const chunk = (tag, size) => Buffer.concat([Buffer.from(tag), Buffer.from([size, 0, 0, 0]), Buffer.alloc(size + (size & 1))]);
+    const riff = (...chunks) => {
+        const body = Buffer.concat([Buffer.from('WEBP'), ...chunks]);
+        const head = Buffer.from('RIFF\0\0\0\0');
+        head.writeUInt32LE(body.length, 4);
+        return Buffer.concat([head, body]);
+    };
+    const two = riff(chunk('ANIM', 6), chunk('ANMF', 3), chunk('ANMF', 2));
+    ok('a still WebP counts one frame, an animated one each of its frames, and a cut one none',
+        webpFrames(riff(chunk('VP8 ', 2))) === 1 && webpFrames(two) === 2 && webpFrames(two.subarray(0, two.length - 4)) === 0);
+}
 
 ok('docs-shots.mjs has states to check', STATES.size >= 5, [...STATES].join(', '));
 for (const f of files) ok(`${f} has an entry in manifest.json`, entries.has(f));
@@ -184,6 +209,12 @@ for (const [f, s] of entries) {
     ok(`${f} is shown somewhere in the docs`, linked.has(f));
     const screens = s.clip ? Object.entries(s.scenes ?? {}) : [[s.state, s.screen]];
     ok(`${f} names at least one screen`, screens.length > 0);
+    // One frame in a picture marked animated means a still was saved over the film.
+    if (s.animated) {
+        ok(`${f}: "animated" names a frame rate docs-shots can film and no crop`, Number.isInteger(s.animated.fps) && s.animated.fps >= 1 && s.animated.fps <= 60 && !s.crop);
+        ok(`${f} is marked animated and has more than one frame`, files.includes(f) && webpFrames(readFileSync(join(SHOTS, f))) > 1,
+            'film it again: node tools/docs-shots.mjs --library <dir> --only ' + basename(f).replace(/\.[^.]+$/, ''));
+    }
     for (const [state, screen] of screens) {
         const what = s.clip ? `${f}, scene "${state}"` : f;
         ok(`${what}: the state "${state}" is in docs-shots.mjs`, STATES.has(state));

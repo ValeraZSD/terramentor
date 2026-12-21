@@ -1,35 +1,19 @@
 /**
- * Anki export — the exit door.
+ * Anki export: the exit door of ankiImport.js. Cards leave in the format the
+ * rest of the world reads.
  *
- * `ankiImport.js` is the front door: someone arriving with a deck they have
- * built for years has content on day one. This is the other half of the same
- * promise, and it is a trust feature before it is a convenience one. An app
- * that can only absorb collections is a roach motel for the learner's work; a
- * local-first app that says "your data is yours" and then owns the only reader
- * of it has not actually said anything. The cards can leave, in the format the
- * rest of the world already reads.
+ * WHAT IS EXPORTED: notes, cards, their scheduling state and their media. Not
+ * BKT mastery, placement priors, feed history, quizzes or curriculum prose; Anki
+ * has nowhere to put them. The curriculum leaves through `.studyvault` / the
+ * JSON exporter.
  *
- * WHAT IS EXPORTED, and what deliberately is not. A `.apkg` carries notes,
- * cards, their scheduling state and their media. It does NOT carry BKT mastery,
- * placement priors, feed history, quizzes or the curriculum's prose — Anki has
- * nowhere to put any of that, and inventing a sidecar nobody reads would be
- * decoration. The curriculum leaves through `.studyvault` / the JSON exporter,
- * which is the artifact built for it. What this guarantees is that every
- * flashcard, its media, and the interval it has earned survive the trip.
+ * WHY SCHEMA 11, NOT 18. Schema 11 (`collection.anki2`, one `col` row of JSON
+ * blobs) is read by every Anki version, including old AnkiDroid and AnkiMobile;
+ * schema 18 only by 2.1.28+. Nothing here needs an 18-only feature. Zip entries
+ * are uncompressed and the `media` index is legacy JSON for the same reason.
  *
- * WHY SCHEMA 11 AND NOT 18. The importer has to read both because exports in
- * the wild are both. An exporter chooses, and the
- * choice is the older one: schema 11 (`collection.anki2`, one `col` row with
- * JSON blobs) is read by every Anki version ever shipped, including AnkiDroid
- * and AnkiMobile builds years old, while schema 18 is read only by 2.1.28+.
- * A newer container buys nothing here — we are writing a handful of tables, not
- * using any 18-only feature — and costs compatibility with exactly the
- * long-time users most likely to want an export. Deliberately uncompressed zip
- * entries and a legacy JSON `media` index for the same reason.
- *
- * NO NEW DEPENDENCIES. JSZip and better-sqlite3 are already here for the import
- * path; an .apkg is a zip holding a SQLite file, so the export needs neither a
- * zstd writer nor a protobuf encoder.
+ * NO NEW DEPENDENCIES. JSZip and better-sqlite3 are already here; an .apkg is a
+ * zip holding a SQLite file, so no zstd writer or protobuf encoder is needed.
  */
 
 import JSZip from 'jszip';
@@ -40,11 +24,6 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { aiWrittenTag } from './ankiAiTag.js';
 import { parseStamp } from './stamp.js';
-
-// --------------------------------------------------------------------------
-// Anki constants. Named rather than inlined because several of them are magic
-// numbers whose meaning is not recoverable from the value.
-// --------------------------------------------------------------------------
 
 /** Schema version written into `col.ver`. See the header for why 11. */
 export const SCHEMA_VERSION = 11;
@@ -73,43 +52,27 @@ export const MAX_INTERVAL_DAYS = 36500;
 
 const DAY_MS = 86400000;
 
-// --------------------------------------------------------------------------
-// Pure text helpers — no DB, no zip, so `tools/anki-export-gates.mjs` can drive
-// every one of them directly.
-// --------------------------------------------------------------------------
-
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
 
 /**
- * Our card columns are PLAIN TEXT on purpose: an
- * imported deck is untrusted input and the shared sanitizer exists to keep
- * other people's tags out of the DOM. Anki's fields, by contrast, are HTML.
- * So the conversion happens HERE, at the boundary, and it is deliberately
- * minimal: escape what would otherwise become markup, turn the two conventions
- * this app does parse into their Anki equivalents, and leave everything else
- * exactly as the learner wrote it.
- *
- * `**bold**` becomes `<b>` because that is what it MEANT — it is the target
- * word inside an example sentence, and Anki's own templates bold it. Furigana
- * brackets are left untouched: `好[す]き` is already Anki's own ruby syntax, so
- * "converting" it would be translating a thing into itself.
+ * Our card columns are plain text: an imported deck is untrusted and the shared
+ * sanitizer keeps other people's tags out of the DOM. Anki's fields are HTML,
+ * so the conversion happens here, minimally: escape markup, turn `**bold**`
+ * into `<b>` (the target word in an example sentence), and leave furigana
+ * brackets alone (`好[す]き` is already Anki's ruby syntax).
  */
 export function textToAnkiHtml(text) {
     let s = String(text ?? '');
     s = s.replace(/[&<>]/g, (c) => HTML_ESCAPES[c]);
-    // Emphasis. Non-greedy, no nesting, and it must not span a line break —
-    // a stray asterisk two paragraphs down should not bold everything between.
+    // Emphasis: non-greedy, no nesting, never spans a line break.
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
     s = s.replace(/\r\n|\r|\n/g, '<br>');
     return s;
 }
 
 /**
- * The reference direction: what Anki would give us back. Used by the gates to
- * assert a round trip, and it is intentionally NOT the importer's
- * `stripAnkiHtml` — that one is lossy by design (it throws emphasis away),
- * which is the right call when reading somebody else's deck and the wrong one
- * when checking our own writer.
+ * The reference direction, used by gates to assert a round trip. Not the
+ * importer's `stripAnkiHtml`, which is lossy by design (it drops emphasis).
  */
 export function ankiHtmlToText(html) {
     let s = String(html ?? '');
@@ -121,9 +84,8 @@ export function ankiHtmlToText(html) {
 
 /**
  * Anki's note checksum: the first 8 hex digits of the SHA-1 of the sort field,
- * as an integer. It backs duplicate detection in the browser, and a wrong value
- * is invisible until someone runs "Find Duplicates" and gets nonsense — which
- * is precisely the kind of defect an export must not introduce silently.
+ * as an integer. It backs duplicate detection, and a wrong value only shows in
+ * 'Find Duplicates'.
  */
 export function fieldChecksum(text) {
     const stripped = String(text ?? '').replace(/<[^>]+>/g, '');
@@ -131,11 +93,10 @@ export function fieldChecksum(text) {
 }
 
 /**
- * A deck name Anki can hold. `::` is structural, so a topic whose own title
- * contains it would silently fork into extra subdecks; the same is true of the
- * schema-18 separator, which is why a control byte is stripped rather than
- * escaped. Empty segments are dropped because Anki renders `A::::B` as a deck
- * with a nameless parent.
+ * A deck name Anki can hold. `::` is structural, so a title containing it would
+ * fork into subdecks; the schema-18 separator is a control byte and is
+ * stripped. Empty segments are dropped because `A::::B` renders a nameless
+ * parent.
  */
 export function sanitizeDeckSegment(title) {
     return String(title ?? '')
@@ -147,15 +108,10 @@ export function sanitizeDeckSegment(title) {
 }
 
 /**
- * Join ancestry into a deck path, dropping segments that sanitize to nothing
- * and COLLAPSING a segment that merely repeats its parent.
- *
- * The repeat is not hypothetical: an imported deck becomes a project named
- * after the deck, holding a root node also named after the deck, so it would
- * export as `Core Vocabulary::Core Vocabulary::Core` — a deck nested inside a
- * deck of the same name, which in Anki's sidebar reads as a bug in the
- * exporter. Compared after sanitizing and case-insensitively, since the two copies of the
- * name come from different tables and need not match byte for byte.
+ * Join ancestry into a deck path, dropping segments that sanitize to nothing and
+ * collapsing one that repeats its parent. An imported deck becomes a project and a root
+ * node of the same name, which would nest a deck in a deck of the same name. Compared
+ * after sanitizing and case-insensitively, since the two names come from different tables.
  */
 export function deckPath(segments) {
     const clean = [];
@@ -169,11 +125,10 @@ export function deckPath(segments) {
 }
 
 /**
- * Media references become Anki's own inline syntax. Pictures are `<img src>`
- * and sounds are `[sound:...]`, and the ORDER matters for the same reason
- * `CardMedia` plays clips above pictures: the audio belongs to the words it
- * follows. Filenames are the stored name, not the content hash — a learner
- * opening the media folder in Anki should see the names their deck used.
+ * Media references become Anki's inline syntax: `<img src>` and `[sound:...]`.
+ * Sounds come first, since the audio belongs to the words it follows (as
+ * `CardMedia` plays clips above pictures). Filenames are the stored name, not
+ * the content hash.
  */
 export function mediaTags(entries, nameFor = ankiMediaName) {
     const list = Array.isArray(entries) ? entries : [];
@@ -211,16 +166,14 @@ function fitMediaName(stem, suffix, ext) {
 /**
  * The file name a stored media entry is exported under.
  *
- * The stored name is the one the IMPORTED deck declared, so it is somebody
- * else's text: it goes into `[sound:…]` and `<img src="…">` in a field Anki
- * renders as HTML, and into the archive's media map. A `]` in it closes the
- * sound tag and turns the rest of the name into live markup; a separator names
- * a path. A plain name passes through unchanged. A name that needed cleaning
- * gets the first characters of its hash, so two names that clean to the same
- * string stay two files. A lone surrogate becomes U+FFFD (the media map is
- * JSON, and a strict reader refuses one), a name that is only an extension
- * keeps it, since Anki picks a player by extension, and a name past
- * `MEDIA_NAME_MAX_BYTES` is shortened the same way, between code points.
+ * The stored name came from an imported deck, so it is somebody else's text. It
+ * goes into `[sound:…]`, `<img src>` (rendered as HTML) and the archive's media
+ * map: a `]` would close the sound tag, a separator names a path. A plain name
+ * passes unchanged. A cleaned name gets the first characters of its hash, so
+ * two names that clean to the same string stay two files. A lone surrogate
+ * becomes U+FFFD (the media map is JSON). A name that is only an extension
+ * keeps it. A name past `MEDIA_NAME_MAX_BYTES` is shortened between code
+ * points.
  */
 export function ankiMediaName(entry) {
     const raw = String(entry?.name ?? '');
@@ -275,15 +228,11 @@ export function parseCardMedia(raw) {
 }
 
 /**
- * Our three text columns become Anki's three fields. `extra` is its own field
- * rather than glued onto the back for the same reason it is its own column: the
- * answer is what the learner is asked to produce and the rest is context.
+ * Our three text columns become Anki's three fields.
  *
- * THE THIRD FIELD IS CALLED "Notes", NOT "Extra", and that is not cosmetic.
- * Deck tools read field NAMES to decide what a field holds — ours does
- * (`fieldRole` in `ankiFields.js`), and so does every other importer worth
- * using. "Extra" matches no role anywhere, so a field named that is carried as
- * an unlabelled string and, on a re-import, silently dropped.
+ * THE THIRD FIELD IS CALLED "Notes", NOT "Extra". Deck tools read field names to
+ * decide what a field holds (`fieldRole` in ankiFields.js). "Extra" matches no
+ * role, so it would be carried as an unlabelled string and dropped on re-import.
  */
 export const FIELD_NAMES = ['Front', 'Back', 'Notes'];
 
@@ -303,23 +252,16 @@ function localDayNumber(ms) {
 }
 
 /**
- * Scheduling state, ours to Anki's.
+ * Scheduling state, ours to Anki's. A mature card sent as new loses its
+ * intervals; a new card sent as mature is never seen.
  *
- * This is where an export is either honest or a lie, and the failure is silent
- * both ways: send a mature card over as new and the learner re-earns three
- * years of intervals; send a new card over as mature and they never see it.
+ * We hold FSRS state and the SM-2 columns Anki speaks. Anki's own scheduler runs
+ * the cards afterwards, so the SM-2 pair is sent: `ivl` is the interval earned,
+ * `factor` its ease. FSRS parameters are not translated: Anki fits its own and
+ * cannot interpret a foreign stability.
  *
- * We hold FSRS state (stability/difficulty) AND the SM-2 columns Anki speaks,
- * because the FSRS migration deliberately kept them.
- * Anki's own scheduler is what will run these cards after the export, so the
- * SM-2 pair is the honest thing to send: `ivl` is the interval the card earned
- * and `factor` its ease. FSRS parameters are NOT translated — Anki fits its own
- * from the review log, and a foreign stability number written into its DB would
- * be a value it never produced and cannot interpret.
- *
- * `due` for a review card is measured in DAYS SINCE THE COLLECTION WAS CREATED,
- * not a timestamp — the single most common way a hand-written .apkg lands every
- * card in "due today" or fifty years out.
+ * `due` for a review card is in days since the collection was created, not a
+ * timestamp.
  */
 export function schedulingForCard(card, { crtSec, nowMs = Date.now(), newPos = 1 } = {}) {
     const reviewed = card?.last_reviewed && card?.next_review;
@@ -337,10 +279,9 @@ export function schedulingForCard(card, { crtSec, nowMs = Date.now(), newPos = 1
     }
 
     const dueMs = parseStamp(card.next_review);
-    // Anki counts whole days from the collection's creation day. `next_review`
-    // is a time of day too, so count calendar dates, not hours: rounding hours
-    // put a card due in the afternoon on the next day, and a clock change in
-    // between would shift a plain floor by one.
+    // Whole days from the collection's creation day, counted as calendar dates:
+    // rounding hours moves an afternoon due to the next day, and a clock change
+    // shifts a plain floor by one.
     const dueDay = localDayNumber(Number.isFinite(dueMs) ? dueMs : nowMs) - localDayNumber(crtSec * 1000);
 
     const easeRaw = Number(card?.ease_factor);
@@ -360,10 +301,6 @@ export function schedulingForCard(card, { crtSec, nowMs = Date.now(), newPos = 1
     };
 }
 
-// --------------------------------------------------------------------------
-// The collection blobs. Anki reads these as JSON out of the single `col` row.
-// --------------------------------------------------------------------------
-
 const CARD_CSS = `.card {
   font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 22px;
@@ -376,14 +313,12 @@ const CARD_CSS = `.card {
 .nightMode .extra { color: #94a3b8; }`;
 
 /**
- * One note type with three fields. Deliberately one, not one per source deck:
- * a learner re-importing this into the Anki collection it came from should get
- * their cards back under a predictable name, and N note types differing only in
- * cosmetics is the mess that makes people give up on merging decks.
+ * One note type with three fields, not one per source deck: a re-import gets its
+ * cards back under a predictable name.
  *
- * `req` tells Anki which fields must be non-empty for the card to generate. It
- * is `[[0, 'any', [0]]]` — card 1 exists when field 0 (Front) has content. Get
- * this wrong and Anki silently generates zero cards from perfectly good notes.
+ * `req` tells Anki which fields must be non-empty for the card to generate.
+ * `[[0, 'any', [0]]]` means card 1 exists when Front has content. Get it wrong
+ * and Anki generates zero cards from good notes.
  */
 export function buildModel(id, name = 'Terramentor') {
     return {
@@ -472,10 +407,8 @@ CREATE INDEX ix_notes_csum ON notes (csum);
 `;
 
 /**
- * Build the collection SQLite file in a temp directory and return its bytes.
- *
- * Written to disk rather than to an in-memory database because better-sqlite3
- * has no serialize-to-buffer, and the .apkg needs the file's actual bytes.
+ * Build the collection SQLite file in a temp directory and return its bytes. It
+ * goes to disk because better-sqlite3 cannot serialize to a buffer.
  */
 export function buildCollectionBuffer({ decks, notes, crtSec, modelId }) {
     const dir = mkdtempSync(join(tmpdir(), 'mnem-apkg-'));
@@ -527,10 +460,8 @@ export function buildCollectionBuffer({ decks, notes, crtSec, modelId }) {
  * Assemble the .apkg zip.
  *
  * `media` maps the numeric entry name Anki looks for to the real filename, and
- * the bytes go in under the NUMBER. Getting this backwards produces an archive
- * that imports cleanly and shows a broken-image icon on every card — the exact
- * shape of failure the import side documents as trap 5, arriving from the other
- * direction.
+ * the bytes go in under the NUMBER. Reversed, the archive imports cleanly and
+ * shows a broken image on every card.
  */
 export function buildApkgZip({ collection, mediaFiles = [] }) {
     const zip = new JSZip();
@@ -538,10 +469,9 @@ export function buildApkgZip({ collection, mediaFiles = [] }) {
     const index = {};
     mediaFiles.forEach((m, i) => {
         index[String(i)] = m.name;
-        // `path` means "read this lazily"; `data` is bytes we already hold. The
-        // media half of a deck is often orders of magnitude bigger than the
-        // collection (audio and pictures against rows), so holding all of it as
-        // Buffers is the whole memory problem.
+        // `path` means read lazily; `data` is bytes already held. Media is often
+        // far bigger than the collection, so holding it all as Buffers is the
+        // memory problem.
         zip.file(String(i), m.path ? createReadStream(m.path) : m.data);
     });
     zip.file('media', JSON.stringify(index));
@@ -551,17 +481,13 @@ export function buildApkgZip({ collection, mediaFiles = [] }) {
 /**
  * Turn a list of our cards into the note/card rows an .apkg holds.
  *
- * Ids are milliseconds-since-epoch and MUST be unique — Anki uses the note id
- * as its creation time and the card id as a primary key, so a collision drops a
- * card silently. A counter guarantees uniqueness without depending on the clock
- * ticking between two rows of the same loop.
+ * Ids are milliseconds-since-epoch and must be unique: Anki uses the note id as
+ * its creation time and the card id as a primary key, so a collision drops a
+ * card silently. A counter guarantees that without relying on the clock ticking.
  *
- * `guid` is a fresh uuid per note rather than anything derived from our row id.
- * Anki dedupes on guid across imports: a stable guid means re-importing an
- * updated export UPDATES the learner's existing note, and an accidental
- * collision with an unrelated note in their collection would overwrite it.
- * Since our ids are per-database integers with no global meaning, deriving a
- * guid from one would be manufacturing exactly that collision.
+ * `guid` is a fresh uuid per note. Anki dedupes on guid across imports, and our
+ * ids are per-database integers with no global meaning, so deriving a guid from
+ * one would invite a collision that overwrites an unrelated note.
  */
 export function buildNoteRows(cards, { deckIdFor, crtSec, baseId = Date.now(), mediaName }) {
     const rows = [];
@@ -598,20 +524,11 @@ export function collectionCreationSec(now = new Date()) {
     return Math.floor(d.getTime() / 1000);
 }
 
-// --------------------------------------------------------------------------
-// The DB-facing half. Everything above is pure so the gate suite can drive it
-// with literals; everything below reads the learner's actual library.
-// --------------------------------------------------------------------------
-
 /**
- * Build the deck path for every node in a project, once.
- *
- * A card lives on a node, and the node's ancestry is the deck path — so an
- * imported deck that became `Project > Stage 3` exports back as
- * `Project::Stage 3`, and a curriculum exports with its real structure instead
- * of a flat pile. Notes (`is_note = 1`) are skipped as path segments: they are
- * material attached to a topic, not a level of it, which is the same definition
- * `LEAF_NODE` and `structuralChildren` use.
+ * Build the deck path for every node in a project, once. A node's ancestry is
+ * its deck path, so structure survives the trip. Notes (`is_note = 1`) are
+ * skipped as segments: they are material attached to a topic, not a level of it
+ * (the same definition as `LEAF_NODE` and `structuralChildren`).
  */
 export function buildDeckPaths(rows, projectName) {
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -634,17 +551,11 @@ export function buildDeckPaths(rows, projectName) {
 /**
  * Build one project's .apkg as a JSZip ready to be generated.
  *
- * Media bytes are read from the content-addressed store and given their stored
- * FILENAME in the archive. Two cards referencing the same clip therefore ship
- * one copy — the store deduped it and the export must not undo that — and a
- * blob that has gone missing is REPORTED rather than silently omitted, because
- * a card arriving in Anki with a dead `<img src>` looks like Anki's fault.
+ * Media bytes come from the content-addressed store under their stored filename, so a clip used by
+ * two cards ships once. A blob gone missing is reported, not silently omitted.
  *
- * It returns the ZIP rather than the finished bytes because a large deck's
- * archive (thousands of media files, 100 MB or more) is bigger than a
- * long-running server has spare heap for: materialising it as one Buffer, on
- * top of the media Buffers feeding it, can kill the process. The caller decides: the endpoint streams it out, `exportProjectApkg`
- * below buffers it for the gate suite, where the fixtures are tiny.
+ * Returns the ZIP rather than bytes: a large deck's archive can exceed the spare heap as one
+ * Buffer. The endpoint streams it; `exportProjectApkg` buffers it for the gate suite.
  */
 export async function buildProjectApkg(deps, projectId) {
     const { db, mediaStorage } = deps;
@@ -698,10 +609,9 @@ export async function buildProjectApkg(deps, projectId) {
             if (!entry.hash) { reportMissing(entry.name); continue; }
             const name = mediaName(entry);
             if (seen.has(name)) continue;
-            // Record the PATH, not the bytes. `pathFor` throws on a blob the
-            // registry knows about but the disk no longer holds, which is the
-            // one case `missingMedia` exists to report — so the existence check
-            // still happens here, up front, and the stats stay honest.
+            // Record the path, not the bytes. `pathFor` throws on a blob the
+            // registry knows but the disk no longer holds, which `missingMedia`
+            // reports, so the existence check stays here.
             try {
                 seen.set(name, { name, path: mediaStorage.pathFor(entry.hash) });
             } catch {

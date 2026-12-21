@@ -40,6 +40,7 @@ import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
 import { Locate, Maximize2, Minimize2, Minus, Plus, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { motionReduced } from '../../utils/accessibility';
+import { clamp } from '../../utils/clamp';
 
 /**
  * The atlas: the library as a planet, drawn as a globe (Terra) or unrolled
@@ -341,7 +342,6 @@ const LIFT_OMEGA = 6;
  */
 const FOLLOW_FILL = 0.62;
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 /** A smooth 0→1 over [edge0, edge1] — the limb fade, and the zoom ramps. */
 const ramped = (v: number, edge0: number, edge1: number) => {
     const t = clamp((v - edge0) / (edge1 - edge0), 0, 1);

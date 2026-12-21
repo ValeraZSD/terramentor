@@ -23,6 +23,7 @@ import MessageAttachments from './attachments/MessageAttachments';
 import AttachmentFigure from './attachments/AttachmentFigure';
 import { useComposerAttachments, type ComposerFile } from '../hooks/useComposerAttachments';
 import { ATTACH_MAX_FILES, isFileDrag, nextDragDepth, pastedFiles, splitImageMarkers } from '../utils/attachments';
+import { hasPhysicalKeyboard } from '../utils/platform';
 import { stripCitationMarkers } from '../utils/citations';
 import { failureText } from '../utils/failureText';
 import { readableAnswer } from '../utils/answerText';
@@ -57,6 +58,7 @@ import { TextInput } from './ui/Field';
 import { searchFieldEscape } from '../utils/escapeKey';
 import { canMarkFoundWords, drawFoundBoxes, firstShown, FOUND_MAX, foundRanges, onlyFoundMarks, queryParts } from '../utils/foundWords';
 import type { TFunction } from 'i18next';
+import type { FailureFacts } from '../utils/failureCause';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
 import { serverText, storedError } from '../utils/serverText';
@@ -769,7 +771,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // never went back to the composer, so Try again sends them again.
     // `stopped`: the card of a turn the app stopped under (a kept record), raised
     // only while its question is the conversation's unanswered last message.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean; untyped?: string[]; unreached?: boolean } | null>(null);
+    const [turnError, setTurnError] = useState<{ message: string; failure?: FailureFacts | null; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean; untyped?: string[]; unreached?: boolean } | null>(null);
     // For a history load, which replaces the log: the question kept beside
     // this card has no stored row, so the load puts it back under the rows.
     const turnErrorRef = useRef(turnError);
@@ -1407,6 +1409,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // that failed has to say so in THIS panel, not only in the dock.
         let failed: string | null = null;
         let failedNoModel = false;
+        let failedRecord: FailureFacts | null = null;
         let terminal = false;
         // The terminal frame's STORED answer and the rows measured in it — a
         // pair: the streamed text and the stored one differ by the resolved
@@ -1440,6 +1443,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 if (evt.error) {
                     failed = serverText(evt) || evt.error;
                     failedNoModel = evt.failure?.noModel === true;
+                    failedRecord = evt.failure ?? null;
                     throw new Error(evt.error);
                 }
             }
@@ -1518,7 +1522,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             created_at: new Date().toISOString(),
                         } as ChatMessage]);
                     }
-                    setTurnError({ message: failed, text: question, keptIn: 'chat', picked: !!taskMeta?.picked, noModel: failedNoModel });
+                    setTurnError({ message: failed, failure: failedRecord, text: question, keptIn: 'chat', picked: !!taskMeta?.picked, noModel: failedNoModel });
                 }
             }
         }
@@ -1646,7 +1650,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         created_at: new Date().toISOString(),
                     } as ChatMessage]);
                 }
-                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked, stopped: failed.failure?.interrupted === true, noModel: failed.failure?.noModel === true });
+                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), failure: failed.failure ?? null, text: question, keptIn: 'chat', picked: !!failed.meta?.picked, stopped: failed.failure?.interrupted === true, noModel: failed.failure?.noModel === true });
             });
     }, [open, streaming, aiTasks, loadHistory, conversationId, tr]);
 
@@ -1742,6 +1746,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let full = '';
         let failed = '';
         let failedNoModel = false;
+        let failedRecord: FailureFacts | null = null;
         // The computer gave no answer: the card says so in the connection
         // line's own calm tone, not as an error of the assistant's.
         let failedUnreached = false;
@@ -1817,6 +1822,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     ? tr("Couldn't reach your computer, so this wasn't sent.")
                     : failureText(e, tr("The request failed."));
                 failedNoModel = e?.noModel === true;
+                failedRecord = failedUnreached ? null : e?.failure ?? null;
                 missing = Array.isArray(e?.data?.missing) ? e.data.missing.map(Number) : [];
             }
         } finally {
@@ -1948,7 +1954,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // Send and the suggestions are greyed out until it can answer,
                 // as every other control that needs the computer is.
                 if (failedUnreached && (inBox || keepComposer)) setTurnError(turnErrorRef.current = null);
-                else setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, untyped: sentUntyped, unreached: failedUnreached, noModel: failedNoModel });
+                else setTurnError(turnErrorRef.current = { message: failed, failure: failedRecord, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, untyped: sentUntyped, unreached: failedUnreached, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question
@@ -2703,6 +2709,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             buttons below, so it says the fact alone, not the
                             way to Settings beside a button that goes there. */
                         message={noModelCard ? tr("No AI model is connected.") : turnError.message}
+                        failure={noModelCard ? null : turnError.failure}
                         unreached={!noModelCard && !!turnError.unreached}
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
@@ -2830,6 +2837,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         (components/attachments/AttachMenu.tsx). */}
                     <AttachMenu
                         onFiles={composer.add}
+                        // A drawing is added to say something about it: the
+                        // field is where the question goes. Not on a touch
+                        // screen, where focusing it opens the keyboard over
+                        // the chip that just arrived.
+                        onDrawn={() => { if (hasPhysicalKeyboard()) inputRef.current?.focus({ preventScroll: true }); }}
                         full={composer.files.filter(f => f.state !== 'failed').length >= ATTACH_MAX_FILES}
                     />
                     {/* `select-text` on the field re-arms what the wrapper's

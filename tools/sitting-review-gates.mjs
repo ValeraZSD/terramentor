@@ -153,7 +153,7 @@ console.log('\n--- the sitting opens, and goes with its evidence ---');
 console.log('\n--- the screens send it ---');
 {
     const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), 'utf8');
-    check('the mastery check sends its review', /submitMasteryCheck\([^)]*review\)/.test(src('MasteryGateModal.tsx')));
+    check('the mastery check sends its review', /submitMasteryCheck\([^)]*review[,)]/.test(src('MasteryGateModal.tsx')));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

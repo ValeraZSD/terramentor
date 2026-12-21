@@ -30,7 +30,7 @@ import CreationRunHost from './creation/CreationRunHost';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { usePhysicalKeyboard } from '../utils/platform';
 import { appMayTakeShortcut, shortcutLetter } from '../utils/escapeKey';
-import { offerAppBack } from '../utils/appBack';
+import { hasPageBehind, offerAppBack } from '../utils/appBack';
 import { scrolledFromStart } from '../utils/direction';
 import { scrollRailTo } from '../utils/scrollWithin';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -276,8 +276,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         if (offerAppBack()) return;
         // Other non-global surfaces (Settings): mirror the browser back button
         // when there's an in-app entry to return to, else fall home to Today.
-        const idx = (window.history.state?.idx ?? 0) as number;
-        if (idx > 0) navigate(-1);
+        if (hasPageBehind()) navigate(-1);
         else setView('today');
     };
 
@@ -296,7 +295,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     // the page's h1 where no screen draws one of its own.
     const place = view === 'workspace' ? currentProject?.name
         : view === 'settings' ? t("Settings")
-            : globalTabs.find((g) => g.key === view)?.label;
+            : view === 'teacher' ? t("Screen teacher")
+                : globalTabs.find((g) => g.key === view)?.label;
     const mainRef = useRef<HTMLElement | null>(null);
     // A new page says where it is: the tab title, one polite announcement (a
     // client-side route change is silent to a screen reader otherwise), and

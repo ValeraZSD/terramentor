@@ -1,39 +1,17 @@
 // server/fsrsOptimizer.js — fit FSRS-7 parameters to ONE learner's review log.
-//
-// The scheduler (src/utils/srs.ts) runs FSRS-7 with the published default
-// 34-parameter vector, which is a population average: the benchmark that ships
-// it reports a lower loss once the parameters are fitted per collection. This
-// module is the "per-user" half, built here rather than taken from npm for one
-// reason that matters to this project: the forward model (what a rating does to
-// a card's memory state, and what the recall probability is after t days) is
-// deliberately NOT re-implemented — it is `ts-fsrs`'s own `FSRS7Algorithm`, the
-// same MIT-licensed code the scheduler already depends on, so the fit can never
-// drift from what the scheduler will then do with the result. Only the fitting
-// is ours: a log-loss objective over the learner's own reviews, minimised by
-// Adam on a numeric gradient, shrunk toward the defaults, and ACCEPTED only when
-// it beats the defaults on reviews it was not fitted on.
-//
-// What is fitted on: every review moves the card's state, same-day steps
-// included (`elapsed` is fractional days), and the loss is scored on the FIRST
-// review of each UTC day that has a review before it — the day-level
-// observations of forgetting (server/reviewLog.js says why).
-//
-// Why numeric gradients: 34 parameters and a few thousand reviews. A central
-// difference costs 68 forward passes per step — and it stays correct when
-// ts-fsrs changes a formula, which an analytic gradient written here would not.
-//
-// Why shrinkage: one learner has hundreds of reviews, not the hundreds of
-// thousands the reference optimiser sees. An L2 penalty toward the published
-// vector, scaled by 1/N, lets a small log move the parameters it has evidence
-// about and leaves the rest where the population put them. It vanishes as the
-// log grows.
-//
-// Why a hold-out: on small collections the defaults sometimes WIN, because the
-// fit generalises badly. So the last 20% of scored reviews by date are never
-// fitted on, and a result that does not beat the defaults there is reported and
-// NOT applied — the learner keeps the defaults and is told why. Pure
-// computation, no model calls, no database: the caller hands over sequences
-// (server/reviewLog.js) and stores what comes back.
+// The forward model is ts-fsrs's own `FSRS7Algorithm`, so a fit cannot drift from
+// what the scheduler does with it. Only the fitting lives here: log-loss,
+// minimised by Adam on a numeric gradient, shrunk toward the defaults, and
+// ACCEPTED only when it beats the defaults on held-out reviews.
+// Every review moves the card's state (`elapsed` is fractional days). The loss
+// scores the FIRST review of each UTC day that has a review before it
+// (server/reviewLog.js says why).
+// Numeric gradients stay correct when ts-fsrs changes a formula. An L2 penalty
+// toward the published vector, scaled by 1/N, lets a small log move only the
+// parameters it has evidence about.
+// The last 20% of scored reviews by date are never fitted on. A fit that does not
+// beat the defaults there is reported, not applied.
+// Pure computation: no model calls, no database.
 
 import {
     FSRS7Algorithm, FSRS7_DEFAULT_WEIGHTS, FSRS7_MODEL_BOUNDS, clipFSRS7Parameters,
@@ -46,10 +24,9 @@ export const MIN_FIT_REVIEWS = 100;
 /** Share of scored reviews, latest by date, kept back for validation. */
 export const HOLDOUT_SHARE = 0.2;
 /**
- * How long a fit may run before it stops at its best step so far. A step costs
- * about 59 µs per review (measured 1 Nov 2026: 0.66 s at 11k reviews, 5.9 s at
- * 101k), so a large Anki history would need ~20 minutes for 200 steps, past the
- * Settings button's 10-minute wait. The held-out test still decides.
+ * How long a fit may run before it stops at its best step so far. A large
+ * history would otherwise outlast the Settings button's 10-minute wait. The
+ * held-out test still decides.
  */
 export const FIT_BUDGET_MS = 8 * 60_000;
 
@@ -73,16 +50,14 @@ export function isValidW(w) {
         && clipW(w).every((v, i) => v === w[i]);
 }
 
-/** How many weights an FSRS-6 fit has (what this optimiser stored before FSRS-7). */
+/** How many weights an FSRS-6 fit has. */
 export const FSRS6_PARAM_COUNT = 21;
 
 /**
- * The stored `fsrs_params` row, read: `params` when it is a usable FSRS-7
- * vector, and `stale` when it is a fit this library made under FSRS-6, the only
- * model the optimiser fitted before this one (21 weights). Such a fit cannot be
- * converted, since the two models do not share parameters, so the scheduler runs
- * on the defaults and the panel says why. Any other unusable row is not called
- * stale: it was never an FSRS-6 fit.
+ * The stored `fsrs_params` row, read: `params` when it is a usable FSRS-7 vector,
+ * `stale` when it is a 21-weight FSRS-6 fit. Such a fit cannot be converted, so
+ * the scheduler runs on the defaults and the panel says why. Any other unusable
+ * row is not stale.
  */
 export function readStoredFit(raw) {
     let w = null;
@@ -141,11 +116,10 @@ export function predictReviews(w, sequences) {
 }
 
 /**
- * Observed retention against predicted recall, binned by prediction — the
- * calibration readout. `observed` is the share of scored reviews answered
- * correctly (rating > Again), which IS retention; `expected` is what the
- * scheduler thought it would be. A bin whose observed rate sits well under
- * its predicted centre is the scheduler over-promising at that recall level.
+ * Observed retention against predicted recall, binned by prediction. `observed`
+ * is the share of scored reviews rated above Again; `expected` is what the
+ * scheduler predicted. A bin observed well under its predicted centre is the
+ * scheduler over-promising.
  */
 export function retentionReport(w, sequences, binCount = 10) {
     const preds = predictReviews(w, sequences);
@@ -214,9 +188,8 @@ export function fit(sequences, {
         ms: 0,
         stoppedBy: null,
     };
-    // The same count the route and the Settings panel test (`scoredReviewCount`),
-    // so a button they enable never meets this refusal. It fits on the earlier
-    // 80% of them.
+    // The count the route and Settings panel test (`scoredReviewCount`), so a
+    // button they enable never meets this refusal.
     if (stats.predicted < minReviews || base.n === 0) {
         stats.ms = clock() - started;
         return {
@@ -225,9 +198,8 @@ export function fit(sequences, {
         };
     }
 
-    // Per-parameter scale: the vector spans four orders of magnitude, so both
-    // the step size and the finite-difference width follow each parameter's
-    // own magnitude rather than one global number.
+    // Per-parameter scale: the vector spans four orders of magnitude, so step
+    // size and difference width follow each parameter's own magnitude.
     const scale = w0.map(v => Math.max(Math.abs(v), 0.05));
     const lambda = 2 / base.n;
     const objective = (w) => {
@@ -248,7 +220,7 @@ export function fit(sequences, {
         const grad = new Array(w.length);
         for (let i = 0; i < w.length; i++) {
             // Checked per weight, not per step: a step replays the log 69
-            // times, which on a million-review history is a minute.
+            // times.
             if (clock() - started >= budgetMs) { stats.stoppedBy = 'time'; break fitting; }
             const h = 1e-3 * scale[i];
             const up = [...w]; up[i] += h;

@@ -16,6 +16,13 @@ import { useEffect, useRef } from 'react';
  */
 const APP_BACK = 'terramentor:app-back';
 
+/** True when this tab holds an in-app page behind the current one: the
+ *  header's arrow and a page's own "Done" step back to it, and go home to
+ *  Today when the tab was opened straight at this address. */
+export function hasPageBehind(): boolean {
+    return ((window.history.state?.idx ?? 0) as number) > 0;
+}
+
 /** True when a page handled the press. */
 export function offerAppBack(): boolean {
     const e = new Event(APP_BACK, { cancelable: true });

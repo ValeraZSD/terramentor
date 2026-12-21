@@ -19,9 +19,9 @@
  *    straight: `screenY = cy − v.y · R`.
  */
 
-export type Vec3 = [number, number, number];
+import { clamp } from '../../utils/clamp';
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+export type Vec3 = [number, number, number];
 
 export const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 

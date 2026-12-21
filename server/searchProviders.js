@@ -2,36 +2,14 @@ import db from './database.js';
 import { apiError, k, keyed } from './clientError.js';
 
 /**
- * Search providers — "look this topic up somewhere else".
- *
- * This is NOT an add-on system and must not be described as one. A provider is
- * a bookmark with a hole in it: a name, an icon and an https URL template that
- * the host fills with the topic title when the learner clicks. A single
- * hardcoded YouTube button is one opinion about where to go when you want a
- * topic explained out loud — a law student wants a case database, a chemist
- * wants PubChem, someone whose network does not reach YouTube wants neither.
- *
- * Nothing here extends the app; a provider points out of it. A real add-on
- * would change how the app BEHAVES — scheduling, card rendering, generation.
- * `docs/SEARCH_PROVIDERS.md` documents what is here.
- *
- * The security argument is why this stays declarative: this app's promise is that a learner's data
- * never leaves their machine, and `SECURITY.md` makes that falsifiable with a
- * packet capture. A provider is pure JSON, executes nothing, and requests
- * nothing until the learner clicks a link they can read.
+ * Search providers: a name, an icon and an https URL template that the host fills with the topic
+ * title when the learner clicks.
+ * Declarative on purpose: a provider is pure JSON, executes nothing and requests nothing until a
+ * link is clicked, so a learner's data never leaves their machine (see SECURITY.md).
  */
 
-// ---------------------------------------------------------------------------
-// Kinds
-// ---------------------------------------------------------------------------
-
 /**
- * `search_provider` — an outbound "look this up elsewhere" link.
- *
- * A lookup link is a row, not a hardcoded button: "look it up on YouTube" is
- * one opinion about where to go when you want someone to explain a topic out
- * loud; a law student wants a case database, a chemist wants PubChem, someone
- * behind the Great Firewall wants neither.
+ * `search_provider`: an outbound "look this up elsewhere" link.
  */
 export const KIND_SEARCH_PROVIDER = 'search_provider';
 
@@ -47,10 +25,6 @@ export const PROVIDER_ICONS = [
 /** Where a search provider may be offered. The host decides what these mean. */
 export const PROVIDER_SURFACES = ['topic', 'missed_answer'];
 
-// ---------------------------------------------------------------------------
-// Validation — the security boundary for Tier 0
-// ---------------------------------------------------------------------------
-
 const ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const PLACEHOLDER_RE = /\{([a-z_]+)\}/g;
 const ALLOWED_PLACEHOLDERS = new Set(['query', 'lang']);
@@ -61,9 +35,8 @@ const MAX_URL_TEMPLATE = 500;
 const MAX_DESCRIPTION = 300;
 
 /**
- * Validate a manifest. Returns { ok: true, manifest } or { ok: false, error }.
- *
- * Never throws — this runs on untrusted input from an install endpoint.
+ * Returns { ok: true, manifest } or { ok: false, error }. Never throws: it runs
+ * on untrusted input.
  */
 export function validateManifest(raw) {
     const err = (key, params) => ({ ok: false, ...keyed(key, params) });
@@ -80,12 +53,8 @@ export function validateManifest(raw) {
     const label = String(raw.label || '').trim();
     if (!label || label.length > MAX_LABEL) return err(k('label is required and must be at most {{max}} characters'), { max: MAX_LABEL });
 
-    // `label` is what a LINK says where the learner is studying ("Watch on
-    // YouTube"); `name` is what the DESTINATION is called ("YouTube"), which is
-    // all a card in Settings has room for and all the reader needs there. One
-    // field could not be both: "YouTube" is a poor link and "Watch on YouTube"
-    // is a poor card title. Optional — a provider that gives only a label shows
-    // that label everywhere, exactly as before.
+    // `label` is the link text ("Watch on YouTube"); `name` is the destination
+    // ("YouTube") shown on a Settings card. `name` is optional.
     const name = String(raw.name || '').trim();
     if (name.length > MAX_NAME) return err(k('name must be at most {{max}} characters'), { max: MAX_NAME });
 
@@ -118,24 +87,13 @@ export function validateManifest(raw) {
 }
 
 /**
- * The one piece of real attack surface in a declarative provider, so it is
- * checked hard rather than trusted.
- *
- * What is being prevented, in order of seriousness:
- *  - `javascript:` / `data:` / `vbscript:` templates. This link ends up in an
- *    href; a javascript: URL there is script execution in the app's own origin,
- *    which is exactly the thing the whole tier exists to make impossible.
- *  - `http:` — a plaintext outbound request carrying the topic the learner is
- *    studying. https or nothing.
- *  - Embedded credentials (`https://user:pass@host/`), which browsers still
- *    honour and which make a hostile URL look like a familiar one.
- *  - Unknown placeholders, so a template can never smuggle in a field the host
- *    did not intend to expose. Only {query} and {lang} exist.
- *
- * Note what is NOT prevented and does not need to be: pointing at an arbitrary
- * https host. The link is inert until the learner clicks it, the destination is
- * visible, and it opens in a new tab with rel="noopener". A search provider is a
- * bookmark, not a channel.
+ * Checked hard: this is the real attack surface of a declarative provider.
+ * Refuses `javascript:`/`data:`/`vbscript:` (the link ends up in an href, so
+ * script would run in the app's origin), `http:` (a plaintext request carrying
+ * the topic), embedded credentials, and any placeholder except {query} and
+ * {lang}.
+ * Any https host is allowed: the link is inert until clicked and opens with
+ * rel="noopener".
  */
 export function validateUrlTemplate(value) {
     const err = (key, params) => ({ ok: false, ...keyed(key, params) });
@@ -167,9 +125,8 @@ export function validateUrlTemplate(value) {
 }
 
 /**
- * Fill a template. Mirrored on the client (src/utils/searchProviders.ts) so a button can
- * be rendered without a round trip; kept here too because the server is the
- * side that must never trust a stored manifest blindly.
+ * Fill a template. Mirrored on the client (src/utils/searchProviders.ts); kept here
+ * because the server must not trust a stored manifest.
  */
 export function buildProviderUrl(manifest, { query, lang = '' }) {
     return String(manifest.urlTemplate).replace(PLACEHOLDER_RE, (_, name) => {
@@ -181,19 +138,10 @@ export function buildProviderUrl(manifest, { query, lang = '' }) {
     });
 }
 
-// ---------------------------------------------------------------------------
-// Built-ins
-// ---------------------------------------------------------------------------
-
 /**
- * Shipped providers. These are ordinary manifests with no privileges of any kind
- * that a user-added one lacks — the built-in flag only means "ships with the
- * app and cannot be deleted, only disabled". Keeping the first-party providers
- * on exactly the same rails as third-party ones is what keeps those rails
- * honest: if YouTube needed an escape hatch, the design would be wrong.
- *
- * `defaultEnabled` reproduces the previous hardcoded behaviour — YouTube on,
- * everything else available but off — so upgrading changes nothing on screen.
+ * Shipped providers: ordinary manifests with no privileges a user-added one
+ * lacks. `builtin` only means they cannot be deleted, only disabled.
+ * `defaultEnabled` is the initial state.
  */
 export const BUILTIN_PROVIDERS = [
     {
@@ -248,9 +196,8 @@ export const BUILTIN_PROVIDERS = [
             id: 'arxiv', kind: KIND_SEARCH_PROVIDER, label: 'Find papers on arXiv', icon: 'file-text',
             name: 'arXiv',
             description: 'Preprints, for research-level topics.',
-            // `/search/`, NOT `/abs/`. `/abs/` resolves an article IDENTIFIER
-            // (`2401.01234`) and answers "Invalid article identifier" for any
-            // free text, however correct the query string beside it.
+            // `/search/`, not `/abs/`: `/abs/` takes an article identifier and
+            // rejects free text.
             urlTemplate: 'https://arxiv.org/search/?searchtype=all&query={query}',
             surfaces: ['topic'],
         },
@@ -259,32 +206,15 @@ export const BUILTIN_PROVIDERS = [
 ];
 
 /**
- * Built-in ids that are no longer shipped. `syncBuiltinProviders` deletes them,
- * so a provider that is broken stops appearing in installs that already have
- * its row — without which "remove a built-in" is not something this app can
- * actually do.
- *
- * `wolframalpha` (`https://www.wolframalpha.com/input?i={query}`) is retired
- * because the URL is not the problem: Wolfram|Alpha takes a *computable
- * question*, and the only thing a Tier 0 provider can be handed is a curriculum
- * topic title. "Standing Waves in Strings and Pipes" returns Wolfram's own
- * "we could not interpret" page, whose advice is literally that it answers
- * specific questions rather than explaining general topics. Nothing in the
- * manifest can bridge that — turning a topic title into a computable input is a
- * model call, and a provider runs no code by design. A
- * bookmark that lands on an error page for ordinary input should not ship, so
- * the slot points at MathWorld, which does take a term.
+ * Built-in ids no longer shipped; `syncBuiltinProviders` deletes their rows.
+ * `wolframalpha` is retired: it needs a computable question, not a topic title,
+ * and a provider runs no code to turn one into the other.
  */
 export const RETIRED_BUILTIN_IDS = ['wolframalpha'];
 
-// ---------------------------------------------------------------------------
-// Storage
-// ---------------------------------------------------------------------------
-
 /**
- * Seed/refresh built-ins. Runs at startup: the shipped manifest always wins (so
- * a fixed URL template reaches existing libraries), but the user's enabled/
- * disabled choice is never overwritten.
+ * Seed and refresh built-ins at startup: the shipped manifest wins, the user's
+ * enabled/disabled choice is kept.
  */
 export function syncBuiltinProviders() {
     const existing = new Map(
@@ -296,12 +226,10 @@ export function syncBuiltinProviders() {
         ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, manifest = excluded.manifest
         WHERE builtin = 1
     `);
-    // (A row the learner added under an id a later release ships stays theirs:
-    // the WHERE leaves it alone, so their link is not repointed at ours.)
-    // Withdrawn built-ins are deleted, not left behind. Enabled/disabled is the
-    // user's choice and is preserved above; whether a built-in EXISTS is not,
-    // and a row nobody ships any more is a broken link the learner cannot get
-    // rid of (built-ins refuse `deleteProvider` by design).
+    // A row the learner added under an id a later release ships stays theirs
+    // (the WHERE skips it).
+    // Withdrawn built-ins are deleted: built-ins refuse `deleteProvider`, so a
+    // broken one could not be removed otherwise.
     const retire = db.prepare('DELETE FROM search_providers WHERE id = ? AND builtin = 1');
     const tx = db.transaction(() => {
         for (const { manifest, defaultEnabled } of BUILTIN_PROVIDERS) {
@@ -341,12 +269,10 @@ export function setProviderEnabled(id, enabled) {
 }
 
 /**
- * Save (or replace) a user provider from a manifest. Returns the same
- * { ok, error } shape as validation, because a bad manifest is a 400 and not an
- * exception.
- *
- * A built-in id cannot be shadowed: allowing a third-party manifest to take over
- * "youtube" would silently repoint a link the learner already trusts.
+ * Save or replace a user provider. Returns the validation's { ok, error } shape,
+ * because a bad manifest is a 400, not an exception.
+ * A built-in id cannot be shadowed: that would repoint a link the learner already
+ * trusts.
  */
 export function saveProvider(raw) {
     const result = validateManifest(raw);

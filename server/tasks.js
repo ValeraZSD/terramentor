@@ -1,30 +1,21 @@
-// Background AI task registry + queue.
+// Background AI task registry and queue.
 //
-// Every long-running AI generation (tutor chat, quiz/mastery check, flashcards,
-// today chat) runs as a *task* that is decoupled from the
-// HTTP request that started it: the SSE response is merely a subscription to
-// the task's event stream. Closing the tab, navigating away, or reloading the
-// page detaches the subscriber but the generation keeps running; reattaching
-// (GET /api/tasks/:id/stream, or re-POSTing a deduped endpoint) replays the
-// accumulated output and then continues live. Cancellation is always explicit
-// (POST /api/tasks/:id/cancel or the task dock's ✕) — never a side effect of a
-// dropped connection.
+// Every long-running AI generation runs as a task decoupled from the HTTP request
+// that started it: the SSE response only subscribes to the task's event stream.
+// Closing the tab detaches the subscriber, not the generation; reattaching (GET
+// /api/tasks/:id/stream, or re-POSTing a deduped endpoint) replays the accumulated
+// output, then continues live. Cancellation is always explicit (POST
+// /api/tasks/:id/cancel), never a side effect of a dropped connection.
 //
-// Queueing: tasks run FIFO, at most `concurrencyLimit()` at once — a function
-// injected by server/app.js via setConcurrencyProvider, defaulting to one because a
-// local model server realistically serves one generation at a time
-// (llama-swap/Ollama would serialize or thrash anyway). Queued tasks report
-// their position so the UI
-// can show "(2) name (queued)". Project creation is registered as an
-// *external* task (registerExternal): it manages its own pipeline and runs
-// outside the queue, but still shows up in the list with progress + cancel.
+// Tasks run FIFO, at most `concurrencyLimit()` at once (default one, injected by
+// server/app.js via setConcurrencyProvider). Queued tasks report their position.
+// Project creation is an external task (registerExternal): it runs outside the queue
+// but is listed with progress and cancel.
 //
-// The queue itself is in memory, and nothing resumes after a restart. What a
-// restart must not do is make work a person was waiting on vanish without a
-// word: each task a person started is also kept on disk while it runs (a store
-// injected by server/app.js, server/taskStore.js), and one the last process
-// was running or holding in the queue is listed again at start as stopped,
-// with a keyed sentence, until it is dismissed (setTaskStore below).
+// The queue is in memory and nothing resumes after a restart. Tasks a person started
+// are also kept on disk (store injected by server/app.js, server/taskStore.js); ones
+// the last process left running or queued are listed at start as stopped until
+// dismissed (setTaskStore).
 
 import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
@@ -32,38 +23,26 @@ import { k, keyOf, keyed, redactPaths } from './clientError.js';
 import { REJECTIONS } from './failureFacts.js';
 
 /**
- * How many tasks may run at once, asked on every pump.
- *
- * ONE was right for the local case this queue was written for — llama-swap and
- * Ollama serve a single slot, and a second request only queues behind the
- * first inside the server — and wrong for a hosted API, where a chat reply and
- * the drawing it asked for can run side by side and instead the drawing sat at
- * "queued (#2) — starts when the current AI task finishes". The limit is
- * injected rather than read here because this module is deliberately
- * dependency-free (see describeFailure); server/app.js supplies a function that
- * reads the live provider settings, so a switch from local to hosted takes
- * effect on the next task without a restart.
+ * How many tasks may run at once, asked on every pump. Injected because this
+ * module is dependency-free (see describeFailure): server/app.js supplies a
+ * function reading the live provider settings, so a provider switch takes effect
+ * on the next task without a restart.
  */
 let concurrencyLimit = () => 1;
 
 function setConcurrencyProvider(fn) {
-    // Throw rather than ignore: silently keeping the default of one turns a
-    // typo at the wiring site into a hosted provider that still runs its tasks
-    // one at a time, which looks like slowness, not like a bug.
+    // Throw rather than ignore: a silent default of one turns a wiring typo
+    // into a hosted provider that runs tasks one at a time, which looks like
+    // slowness.
     if (typeof fn !== 'function') throw new TypeError('setConcurrencyProvider expects a function');
     concurrencyLimit = fn;
     pump();
 }
 
 /**
- * Somewhere to send "this task finished / failed / was cancelled" (or came back
- * unusable) without this module
- * learning what a log is.
- *
- * Same shape as the concurrency provider above and for the same reason: tasks.js
- * is deliberately dependency-free (see describeFailure), so server/app.js injects the
- * sink. Absent, nothing is recorded and nothing breaks — which is also what
- * happens in the tools that import this module without a database.
+ * Sink for a task finishing, failing, being cancelled or coming back unusable,
+ * injected by server/app.js because this module is dependency-free (see
+ * describeFailure). Absent, nothing is recorded.
  */
 let taskObserver = null;
 
@@ -72,10 +51,9 @@ function setTaskObserver(fn) {
 }
 
 /**
- * What each task's run is wrapped in, injected the same way: server/app.js
- * gives every task its own record of which model answered it (ai.js
- * `withAnswerScope`), so a row a task writes names the model that wrote it
- * even when a job fell back. Absent, a run is just called.
+ * What each task's run is wrapped in, injected by server/app.js: it gives every
+ * task its own record of which model answered it (ai.js `withAnswerScope`).
+ * Absent, a run is just called.
  */
 let runScope = (fn) => fn();
 
@@ -84,10 +62,9 @@ function setRunScope(fn) {
 }
 
 /**
- * Where the tasks a person started are kept while they run, injected like the
- * two above (server/taskStore.js); absent, nothing is kept, as in the tools
- * that use this module without a library. A store that throws costs the task
- * its record on disk, never the task.
+ * Where tasks a person started are kept while they run, injected
+ * (server/taskStore.js); absent, nothing is kept. A store that throws costs the
+ * task its disk record, never the task.
  */
 let taskStore = null;
 /**
@@ -110,9 +87,8 @@ function keeping(task, fn) {
 }
 
 /**
- * Only work a person started is kept: the app's own jobs (feed preparation,
- * indexing, region naming) start again by themselves, and a list of them
- * stopped would be noise about nothing anyone asked for.
+ * Only work a person started is kept: the app's own jobs start again by
+ * themselves, and a list of them stopped would be noise.
  */
 const worthKeeping = (task) => !!task.origin && task.origin.surface !== 'app' && !HOUSEKEEPING_KINDS.has(task.kind);
 
@@ -120,11 +96,9 @@ const worthKeeping = (task) => !!task.origin && task.origin.surface !== 'app' &&
 const INTERRUPTED_LINE = k('The app stopped before this finished.');
 
 /**
- * Plug in the store, and list the tasks the last process was running or
- * holding when it ended (taskStore.interrupted) as stopped records: status
- * `error`, `interrupted` on the record, no timer that clears them. Their own
- * screens try them again (Continue creating on a course, the assistant panel's
- * Try again); a dismiss forgets one here and on disk.
+ * Plug in the store and list the tasks the last process left running or queued
+ * (taskStore.interrupted) as stopped records: status `error`, `interrupted` on
+ * the failure, no clearing timer. A dismiss forgets one here and on disk.
  */
 function setTaskStore(store) {
     taskStore = store && typeof store === 'object' ? store : null;
@@ -196,29 +170,17 @@ function observe(task, phase, extra = {}) {
 }
 
 /**
- * WHERE a task came from — the surface a person was on when it started, or, for
- * work the app starts by itself, WHICH of its own jobs started it.
+ * WHERE a task came from: the surface a person was on, or for work the app starts itself, which of
+ * its own jobs. Recorded at creation, because guessing from kind and ids fails (a widget built for
+ * an assistant answer carries neither).
  *
- * Guessing the place from the task's kind and ids fails for a widget built for
- * an assistant answer, which carries neither: its record would say "The app
- * started this one by itself, so there is no screen it came from" about a build
- * the learner watched begin under their own question. The place is known at the
- * moment the task is created — by the request, or by the job — so it is
- * recorded then instead of reconstructed afterwards.
+ * METADATA ONLY: a closed vocabulary and integer ids; the client resolves ids to titles. A value
+ * the client sent cannot smuggle text in: anything outside the vocabulary is dropped.
  *
- * METADATA ONLY, like the activity log: a closed vocabulary and integer ids.
- * The client resolves an id to a title when it draws the sentence, so no title,
- * prompt or answer ever rides on the record — which also means a value the
- * CLIENT sent (visual builds pass their block's surface) cannot smuggle text
- * into it: anything outside the vocabulary is dropped rather than kept.
- *
- *   surface  where a person was: the assistant drawer, the feed, a topic's own page (its Overview, Material, quiz or cards),
- *            a project's dashboard, the projects page, Settings — or
- *            `app` for a job nobody pressed a button for.
- *   detail   which part of that surface (the Overview vs the Material of one
- *            topic; which Settings section).
- *   job      for `app`: which of the app's own jobs (feed preparation, document
- *            and topic indexing, region naming, …).
+ *   surface where a person was (assistant drawer, feed, a topic's page, a project's dashboard, the
+ *   projects page, Settings), or `app` for a job nobody pressed a button for.
+ *   detail   which part of that surface.
+ *   job      for `app`: which of the app's own jobs.
  */
 const ORIGIN_SURFACES = new Set([
     'assistant', 'feed', 'topic', 'project', 'projects', 'settings', 'atlas', 'app',
@@ -277,10 +239,8 @@ function currentLimit() {
 // Finished tasks linger so the dock can show "done"/"failed" before the entry
 // disappears; the client can also dismiss them immediately.
 const FINISHED_TTL_MS = 3 * 60 * 1000;
-// Background housekeeping (document indexing) is low-signal — a bulk vault
-// upload registers one task per file, so a 3-minute linger piles dozens of
-// "done" chips into the dock. These clear fast so the dock shows ~one advancing
-// "Indexing" chip instead of a wall of finished ones.
+// Background housekeeping (document indexing) registers one task per file; a
+// short linger keeps the dock from piling up "done" chips.
 const HOUSEKEEPING_TTL_MS = 5 * 1000;
 const HOUSEKEEPING_KINDS = new Set(['embed', 'recover']);
 // Caps on the replay accumulators — a runaway generation must not eat the heap.
@@ -297,24 +257,10 @@ function isActive(task) {
     return task.status === 'queued' || task.status === 'running';
 }
 
-// `queuePos` is a 1-based position looked up from a precomputed map (avoids an
-// O(queue) indexOf per task — which made listTasks O(N·Q) on every snapshot).
 /**
- * Everything known about why a task failed, in one record.
- *
- * A failure carries which model, which endpoint, how far it got and whether it
- * is worth retrying: a bare "something went wrong" is unhelpful for the learner
- * and useless for a bug report from someone else's machine, which is the case
- * that matters once this ships.
- *
- * Two layers, deliberately: `message` is the sentence a person reads, and the
- * rest is the technical record they can copy into an issue. `tasks.js` knows
- * the task; the THROWER knows the endpoint, so anything `tagAIError` attached
- * in ai.js is copied across here rather than re-derived (this module has no
- * dependencies beyond crypto and is worth keeping that way).
- *
- * Everything is bounded. A failure record is held in memory for the dock's
- * lifetime and an unbounded model response or stack would pin megabytes.
+ * Caps on a failure record, which is held in memory for the dock's lifetime: an
+ * unbounded response or stack would pin megabytes. describeFailure copies what
+ * `tagAIError` (ai.js) attached rather than re-deriving it.
  */
 const CAP = { message: 500, stack: 4000, body: 2000, causes: 5 };
 
@@ -357,32 +303,25 @@ function describeFailure(err, task) {
     }
     const started = task.startedAt ? Date.parse(task.startedAt) : null;
     return {
-        // --- the sentence a person reads, and the key it was filled from: the
-        // record is shown long after, in whatever language the screen is in.
-        // A sentence cut to the cap is no longer the key filled in, so it
-        // keeps no key (and its values, which may be what made it long).
-        // A final refusal's message is its filled key: paths out, as in
-        // finalSentence, since its params may name the library's folder.
+        // The sentence a person reads and its key (the record is shown later,
+        // in any language). A sentence cut to the cap keeps no key. A final
+        // refusal's message has paths removed, as in finalSentence.
         message: (e.final === true ? redactPaths(String(e.message || 'Generation failed')) : String(e.message || 'Generation failed')).slice(0, CAP.message),
         ...(String(e.message || '').length <= CAP.message ? keyOf(e) : {}),
         name: e.name || 'Error',
         at: new Date().toISOString(),
 
-        // --- what the task was doing
         kind: task.kind,
         label: task.label,
         labelKey: task.labelKey ?? null,
         labelParams: task.labelParams ?? null,
         projectId: task.projectId,
         nodeId: task.nodeId,
-        // Where it was started from — a bug report that says "a widget failed"
-        // is half as useful as one that says it failed under an assistant
-        // answer. Ids and a closed vocabulary only (see normalizeOrigin).
+        // Where it was started from. Ids and a closed vocabulary only (see
+        // normalizeOrigin).
         origin: task.origin ?? null,
         phase: task.progress.phase,
         lastMessage: task.progress.message,
-        // How far it got before it died — the difference between "the model
-        // never answered" and "it answered for 40 seconds and then broke".
         produced: {
             thinkingChars: task.progress.thinking,
             contentChars: task.progress.content,
@@ -392,45 +331,39 @@ function describeFailure(err, task) {
         startedAt: task.startedAt,
         elapsedMs: started ? Date.now() - started : null,
 
-        // --- where it was sent (from tagAIError; absent for a non-AI failure)
         provider: e.provider ?? null,
         model: e.model ?? null,
         endpoint: e.endpoint ?? null,
         httpStatus: e.httpStatus ?? null,
         code: e.code ?? null,
-        // How many times the request was actually sent. A 429 that survived
-        // three attempts with backoff is a quota that is genuinely spent; the
-        // same status on one attempt would mean the retry never ran, which is a
-        // different bug entirely.
+        // How many times the request was sent: a 429 after several attempts is a
+        // spent quota; on one attempt the retry never ran.
         attempts: e.attempts ?? null,
-        // The model was stopped for going round in circles in its reasoning
-        // (streamResponse in ai.js) — a cause the record can name outright.
+        // The model was stopped for looping in its reasoning (streamResponse in
+        // ai.js).
         looped: e.looped === true ? true : null,
-        // The stream went quiet for the app's idle limit and was ended
-        // (STREAM_IDLE in ai.js): a cause with its own advice, and the limit
-        // that was waited out.
+        // The stream went quiet for the idle limit and was ended (STREAM_IDLE
+        // in ai.js); `idleMs` is the limit waited out.
         stalled: e.stalled === true ? true : null,
         idleMs: e.stalled === true && Number.isFinite(e.idleMs) ? e.idleMs : null,
         // The app stopped (closed, restarted, updated) while the task ran
         // (interruptedRecord below).
         interrupted: e.interrupted === true ? true : null,
         // The app turned the model's answer down (failureFacts.js REJECTIONS):
-        // a word from a fixed list, so the activity log can say which.
+        // a word from a fixed list.
         rejection: REJECTIONS.has(e.rejection) ? e.rejection : null,
-        // The endpoint answered, and the answer was empty (emptyReplyError in
-        // ai.js). What it spent getting there is the whole diagnosis, so the
-        // two numbers travel with the flag.
+        // The endpoint answered with an empty reply (emptyReplyError in ai.js);
+        // the two numbers show what it spent.
         emptyReply: e.emptyReply === true ? true : null,
         reasoningTokens: e.reasoningTokens ?? null,
         finishReason: e.finishReason || null,
         // What the failed call's topic context held (ai.js `withManifest`):
         // piece names and sizes and whether each was cut, never its text.
         context: manifestOf(e.contextManifest),
-        // A refusal that says it is final (aiJobs.js fallsOver) carries its
-        // own sentence, keyed, for the page to show as the cause.
+        // A refusal that says it is final (aiJobs.js fallsOver) carries its own
+        // keyed sentence.
         ...finalSentence(e),
 
-        // --- the raw evidence
         responseBody: e.responseBody ? String(e.responseBody).slice(0, CAP.body) : null,
         rawResponse: e.rawResponse ? String(e.rawResponse).slice(0, CAP.body) : null,
         causes,
@@ -481,7 +414,6 @@ function summarize(task, queuePos = null) {
         queuePosition: task.status === 'queued' ? queuePos : null,
         error: task.status === 'error' ? (task.errorMessage || 'Failed') : null,
         ...(task.status === 'error' ? lineKey(task) : { errorKey: null, errorParams: null }),
-        // The full record behind that one line — see describeFailure.
         failure: task.failure ?? null,
         origin: task.origin ?? null,
         meta: task.publicMeta,
@@ -494,8 +426,6 @@ function summarize(task, queuePos = null) {
 }
 
 function listTasks() {
-    // One pass over `queue` to map id -> 1-based position, shared by every
-    // queued task's summary.
     const queuePos = new Map();
     for (let i = 0; i < queue.length; i++) queuePos.set(queue[i], i + 1);
     return [...tasksById.values()]
@@ -504,15 +434,11 @@ function listTasks() {
 }
 
 /**
- * Is the learner waiting on the model right now?
+ * Is the learner waiting on the model? Background producers (feed generator,
+ * bulk generation) must get out of the way when a person waits; `ownKinds` are
+ * the kinds that count as themselves.
  *
- * The one contended resource in this app is the single model server, and every
- * background producer (the feed generator, bulk study-material generation) has
- * the same duty: get out of the way when a person is waiting. They differ only
- * in which kinds are "themselves", so that is the parameter.
- *
- * Never throws — a producer must not die because the task list hiccuped; the
- * worst outcome of a false `false` is one queued reply arriving late.
+ * Never throws: a false `false` costs at most one queued reply arriving late.
  */
 function interactiveActive(ownKinds = []) {
     const own = new Set(ownKinds);
@@ -542,20 +468,17 @@ function onListChange(fn) {
     return () => listListeners.delete(fn);
 }
 
-// Fold a stream event into the task's replay accumulators + progress counters.
-// The event vocabulary is the one the SSE endpoints already speak
-// ({chunk, thinking, thinkingChunk, progress, phase, message, percent, …}),
-// so subscribers get byte-compatible frames whether live or replayed.
+// Fold a stream event into the task's replay accumulators and progress
+// counters. The vocabulary is the SSE endpoints', so frames are identical live
+// or replayed.
 function absorb(task, evt) {
     if (typeof evt.thinking === 'number') task.progress.thinking = evt.thinking;
     if (typeof evt.progress === 'number') task.progress.content = evt.progress;
     if (typeof evt.percent === 'number') task.progress.percent = Math.max(0, Math.min(100, evt.percent));
-    // How long the JOB says it has left, where the job is the only thing
-    // that can know: bulk generation times its own calls on this machine's
-    // own model. Everything else leaves it null and the dock derives an
-    // estimate from percent and elapsed, which is the best that can be done
-    // from outside. A number is milliseconds; an explicit null withdraws a
-    // previous estimate rather than freezing it at the last one sent.
+    // The job's own time-left estimate, for jobs that can know (bulk generation
+    // times its own calls). Others leave it null and the dock derives one from
+    // percent and elapsed. Milliseconds; an explicit null withdraws an earlier
+    // estimate.
     if (typeof evt.etaMs === 'number') task.progress.etaMs = Math.max(0, Math.round(evt.etaMs));
     else if (evt.etaMs === null) task.progress.etaMs = null;
     if (typeof evt.phase === 'string') task.progress.phase = evt.phase;
@@ -567,10 +490,9 @@ function absorb(task, evt) {
     if (typeof evt.thinkingChunk === 'string' && evt.thinkingChunk) {
         if (task.thinkingText.length < THINKING_CAP) task.thinkingText += evt.thinkingChunk;
     }
-    // A chat turn's lookups arrive as the WHOLE list each time, so the latest
-    // frame is the state. Kept for the replay: a second device attaching after
-    // the searches ran saw the reasoning and the answer, and no sign the web
-    // had been searched until the turn settled and history was re-read.
+    // A chat turn's lookups arrive as the whole list each time, so the latest
+    // frame is the state. Kept for replay, so a device attaching later sees the
+    // searches.
     if (Array.isArray(evt.actions)) task.actions = evt.actions;
 }
 
@@ -602,8 +524,7 @@ function settle(task, status, terminalEvent) {
         error: status === 'error' ? (terminalEvent?.error || null) : null,
     });
     if (status === 'done') task.progress.percent = 100;
-    // A settled task has no time left, and an estimate left lying on the
-    // record would be read as one.
+    // A settled task has no time left.
     task.progress.etaMs = null;
     task.terminalEvent = terminalEvent;
     // Settled in this process: nothing for the next start to report.
@@ -656,11 +577,9 @@ function pump() {
                 pump();
             });
     }
-    // The limit is read only when something here changes, and a switch of
-    // provider in Settings is nothing here: with a task waiting behind a full
-    // slot count, a person who moves from a local model to a hosted API would
-    // see it stay "queued" until the running one ends. A short timer, only
-    // while something waits, reads the limit again.
+    // The limit is read only when something here changes, and a provider switch
+    // in Settings is not such a change. A short timer, only while a task waits,
+    // rereads it so queued work starts once the limit rises.
     if (queue.length > 0 && !limitTimer) {
         limitTimer = setTimeout(() => { limitTimer = null; pump(); }, LIMIT_RECHECK_MS);
         limitTimer.unref?.();
@@ -669,20 +588,17 @@ function pump() {
 
 /**
  * Enqueue a background AI task.
- * `run({emit, signal})` must resolve with the result payload for the terminal
- * `done` frame, resolve with `{cancelled:true, ...}` after observing an abort,
- * or reject (err.rawResponse rides along on the error frame).
- * `dedupeKey`: if an active task carries the same key, that task is returned
- * with `existing: true` instead of enqueueing a duplicate.
- * `origin`: where it was started from (see normalizeOrigin). A deduped request
- * joins the running task and does NOT rewrite its origin — the task came from
- * wherever the first request came from.
- * `labelKey` + `labelParams`: when the label is the APP's sentence rather than
- * the learner's own words (a topic or document title), the i18next key the
- * dock renders it through. `label` stays English for logs and failure reports.
- * `onQueuedCancel`: called when the task is cancelled before `run` started, so
- * an owner that keeps state for the run sees a cancel either way (a running
- * task sees it through `signal`).
+ * `run({emit, signal})` resolves with the payload for the terminal `done`
+ * frame, resolves with `{cancelled:true, ...}` after observing an abort, or
+ * rejects (err.rawResponse rides on the error frame).
+ * `dedupeKey`: an active task with the same key is returned with `existing:
+ * true` instead of a duplicate.
+ * `origin`: see normalizeOrigin. A deduped request does not rewrite the running
+ * task's origin.
+ * `labelKey` + `labelParams`: the i18next key the dock renders the label
+ * through, when the label is the app's sentence; `label` stays English for
+ * logs.
+ * `onQueuedCancel`: called when cancelled before `run` started.
  */
 function createTask({ kind, label, labelKey = null, labelParams = null, projectId = null, nodeId = null, projectName = null, projectColor = null, meta = null, dedupeKey = null, origin = null, run, onQueuedCancel = null }) {
     if (dedupeKey) {
@@ -710,12 +626,10 @@ function createTask({ kind, label, labelKey = null, labelParams = null, projectI
         failure: null,
         subscribers: new Set(),
         abort: new AbortController(),
-        // Run in the context it was queued from, not in that of the task whose
-        // end starts it: a task one request asked for reads that request's day
-        // (server/studyDay.js), even when it waited behind one from another device.
-        // The task's own answer record opens INSIDE that context: bound outside
-        // it, the restored context would hand the run the queuing request's
-        // record, or none at all for a task nobody's request queued.
+        // Run in the context it was queued from, not that of the task whose end
+        // starts it (a task reads its request's day, server/studyDay.js). The answer
+        // record opens inside that context: bound outside, the run would get the
+        // queuing request's record, or none.
         run: AsyncResource.bind((ctx) => runScope(() => run(ctx))),
         external: false,
         cancelHook: null,
@@ -779,10 +693,9 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             if (isActive(task)) keeping(task, s => s.project(task.id, projectId, projectName, projectColor));
             scheduleNotify();
         },
-        // A job that walks many things (the feed generator over the focus
-        // window) says which one it is on NOW, so the record can take the
-        // reader to it. Same vocabulary, same normalisation as at creation;
-        // a malformed value leaves the previous origin standing.
+        // Says which item a multi-item job (the feed generator) is on now. Same
+        // normalisation as at creation; a malformed value leaves the previous
+        // origin.
         setOrigin(origin) {
             const next = normalizeOrigin(origin);
             if (!next) return;
@@ -790,27 +703,21 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             if (isActive(task)) keeping(task, s => s.origin(task.id, next));
             scheduleNotify();
         },
-        // A job that draws a visual inside its own run (the feed drawing a
-        // lesson's animation ahead, server/drawAhead.js) names that build while
-        // it draws, so a block on screen for it sees it start and looks again.
-        // Never a dedupe key: a lookup joins the drawing itself, not this
-        // task's stream, which is about every step the job takes.
+        // Names the visual build this job is drawing (server/drawAhead.js), so a
+        // block on screen sees it start. Never a dedupe key: a lookup joins the
+        // drawing, not this task's stream.
         building(key) {
             task.buildKey = key || null;
             scheduleNotify();
         },
         finish() { settle(task, 'done', { done: true }); },
-        // `detail` lets an external task (embeddings, feedGen, pdf recovery)
-        // hand over the same shape an exception would have produced: pass the
-        // error itself, and a key it was thrown with is kept for the screen.
-        // `message` is the line, or a keyed body (`keyed(…)`) for a line the
-        // caller writes itself.
-        // Returns the record that stands, so a caller with a screen of its own
-        // (a course creation) can show the same diagnosis the dock does.
+        // `detail` lets an external task hand over what an exception would have
+        // produced: pass the error itself and a key it was thrown with is kept.
+        // `message` is the line, or a keyed body (`keyed(…)`). Returns the
+        // record that stands.
         fail(message, detail = null) {
-            // Settled already: the first record stands. A creation fails with
-            // its real error and then again, generically, on its way out; the
-            // second must not overwrite the first.
+            // Settled already: the first record stands (a creation fails with
+            // its real error, then generically on its way out).
             if (!isActive(task)) return task.failure ?? null;
             const line = message && typeof message === 'object' ? message : { error: message };
             // A final refusal's line loses its paths, as on the queued path.
@@ -862,7 +769,6 @@ function subscribe(id, fn) {
     const task = tasksById.get(id);
     if (!task) return null;
 
-    // --- Replay ---
     try {
         fn({
             taskId: task.id,
@@ -922,12 +828,9 @@ function cancelTask(id) {
 }
 
 /**
- * A visual repair the model FINISHED, whose answer the client then could not
- * draw. Only the client can tell: every renderer runs in the browser. Without
- * this the task stayed "done" — the dock said "Repairing a visual · done"
- * beside a graph still showing its error — because "the model answered" was
- * the only thing the server knew. Visual repairs only, finished ones only, and
- * once; the message is ours, never the client's text.
+ * A visual repair the model finished but the client could not draw; only the
+ * client can tell, since every renderer runs in the browser. Visual repairs
+ * only, finished ones only, once; the message is ours, never the client's.
  */
 function resultUnusable(id) {
     const task = tasksById.get(id);

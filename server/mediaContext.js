@@ -1,21 +1,17 @@
 // server/mediaContext.js — a card's pictures and audio, as words for a prompt.
 //
-// Split out of `mediaDescribe.js` on purpose: `ai.js` needs this, and
-// `mediaDescribe.js` needs `ai.js` to call the vision model. Reading the
-// database is the half with no dependencies, so it is the half that moves.
+// Kept apart from `mediaDescribe.js`, which needs `ai.js`, so that `ai.js` can
+// import this database-only half without a cycle.
 
 import db from './database.js';
 
 /**
- * The pictures and clips on this topic's cards, as a block of prose for
+ * The pictures and clips on this topic's cards, as prose for
  * `buildNodeContext`.
  *
- * Undescribed images are LISTED, not hidden. "the card shows a picture (not
- * described)" is a true statement the model can work with — it can say it does
- * not know what the picture shows — where silence makes the card look like a
- * card with nothing on it, and the model confidently answers about the text
- * alone. Audio is named for the same reason: a listening card is not a card
- * with a blank question.
+ * Undescribed images are listed, not hidden: silence makes a card look empty
+ * and the model answers about the text alone, while "not described" lets it say
+ * it does not know. Audio is named for the same reason.
  */
 export function mediaContextForNode(nodeId, { max = 25 } = {}) {
     let rows;

@@ -1,49 +1,23 @@
-// server/nodeEmbeddings.js — semantic identity for TOPICS.
+// server/nodeEmbeddings.js — semantic identity for TOPICS: one vector per topic node,
+// so the engine can ask which other topics, in any project, mean roughly the same
+// thing (mastery transfer, the atlas, semantic topic search). server/embeddings.js
+// embeds document chunks; this embeds the curriculum.
 //
-// server/embeddings.js embeds document chunks so the tutor can retrieve
-// *material* by meaning. This module embeds the curriculum itself: one vector
-// per topic node, so the engine can ask a question it has never been able to
-// ask before — "which other topics, in any project, mean roughly the same
-// thing as this one?"
-//
-// That single question is what the next two layers are built on: mastery
-// transfer (proving a topic should inform its twin in another project, instead
-// of the learner re-proving the same thing under a different curriculum's
-// name) and the atlas view (the whole library drawn as one space rather than N
-// unrelated trees). Both are consumers; this module only supplies neighbours
-// and stays useful on its own via semantic topic search.
-//
-// Three decisions worth knowing before changing anything here:
-//
-//  1. **What gets embedded is title + immediate parent + Overview, with the
-//     curriculum numbering stripped off, and deliberately NOT the project
-//     name.** A bare "Introduction" or "Part 2" carries no meaning, so the
-//     parent title is prepended to disambiguate it; "Module 9.5:" carries
-//     course-specific meaning, which is worse than none, so it comes off.
-//     The project name is left out on purpose: it is the one string guaranteed
-//     to differ between two curricula that teach the same thing, and including
-//     it would push exactly the pairs this exists to find apart. Notes are
-//     excluded — they are material attached to a topic, not topics (see the
+//  1. The embedded text is title + immediate parent + Overview, curriculum numbering
+//     stripped, and NOT the project name: the name differs between curricula teaching
+//     the same thing and would push such pairs apart. Notes are excluded (see the
 //     leaf/notes convention in docs/ARCHITECTURE.md).
+//  2. Vectors are unit-normalised on write and on query. vec0 defaults to L2, which
+//     for unit vectors converts exactly to cosine (cos = 1 - d²/2). This is
+//     independent of the sqlite-vec build and gives a bounded 0..1 score.
+//  3. Freshness is reconciled, not hooked: nodes are written from many places.
+//     `node_embeddings` stores a hash of the embedded text and the model, and
+//     `syncNodeEmbeddings` re-embeds only the drift. With no change it is one cheap
+//     query.
 //
-//  2. **Vectors are unit-normalised on write and on query.** vec0's default
-//     metric is L2, and for unit vectors L2 distance converts to cosine
-//     similarity exactly (cos = 1 - d²/2). Normalising rather than declaring
-//     `distance_metric=cosine` keeps this independent of the sqlite-vec build,
-//     and gives callers a bounded 0..1 number they can threshold instead of a
-//     raw distance whose scale depends on the embedding model.
-//
-//  3. **Freshness is reconciled, not hooked.** Nodes are written from a dozen
-//     places (AI creation, import, short courses, manual edit, bundle import), and a
-//     per-call-site hook would be wrong within a week. Instead `node_embeddings`
-//     stores a hash of the exact text that was embedded and the model that
-//     embedded it, and `syncNodeEmbeddings` re-embeds only the drift. It costs
-//     one cheap query when nothing changed, so callers can fire it liberally.
-//
-// Like every vector feature in this app it degrades to nothing rather than
-// failing: no sqlite-vec, no embedding model, or the feature switched off, and
-// `similarNodes` returns [] — consumers must treat neighbours as an
-// enhancement, never a dependency.
+// Like every vector feature it degrades to nothing: with no sqlite-vec, no model, or
+// the feature off, `similarNodes` returns [] and consumers must treat neighbours as
+// an enhancement.
 
 import { createHash } from 'node:crypto';
 import db, { vecAvailable } from './database.js';
@@ -70,18 +44,11 @@ const DEFAULT_TOPK = 8;
 // reading — consumers may raise the bar, none should lower it.
 export const MIN_SIMILARITY = 0.5;
 
-// ---- the anisotropy baseline -----------------------------------------------
-//
-// Every pair of topic vectors sits near the same floor (cross-project and
-// within-project mean cosines differ by little), because the embedding model
-// puts all its outputs in one narrow cone. Subtracting the library's MEAN
-// vector before comparing removes the shared direction and widens the
-// separation, and at an equal number of candidate pairs the pairs it drops are
-// coarse section titles ("Mathematics Fundamentals" ~ "Logic, Proofs, …")
-// while the pairs it adds are the specific twins transfer exists for
-// ("u-Substitution" ~ "Substitution Method (u-Substitution)"). Only applied
-// once the library holds enough topics for a mean to BE a baseline; below
-// that a "mean" of a handful of vectors is just those vectors.
+// Every pair of topic vectors sits near the same floor, because the model puts
+// its outputs in one narrow cone. Subtracting the library's MEAN vector before
+// comparing removes the shared direction: it drops coarse section-title pairs
+// and adds the specific twins transfer exists for. Only applied once the
+// library holds enough topics for a mean to be a baseline.
 export const MIN_CENTRE_TOPICS = 200;
 // Raw-cosine floor for the candidate fetch when re-scoring centred: wide
 // enough that a twin the raw score ranks at 0.7 is still in the pool.
@@ -130,30 +97,19 @@ export function centredCosine(a, b, mean) {
     return denom > 0 ? Math.max(-1, Math.min(1, dot / denom)) : 0;
 }
 
-// ---- the embedded text ------------------------------------------------------
-
 /**
- * The text that BECOMES a topic's position in the space: everything the atlas
- * draws and every twin mastery transfer finds is downstream of this string.
+ * The text that BECOMES a topic's position in the space; the atlas and every
+ * transfer twin are downstream of it.
  *
- * Title + immediate parent + Overview, with the curriculum numbering stripped
- * off both titles, and still no project name.
+ * Title + immediate parent + Overview, numbering stripped from both titles, no
+ * project name. Numbering ("Module 9.5:", "3.3.3:") is shared by every topic of
+ * one course and nothing outside it, so it pulls same-course topics together and
+ * pushes apart the cross-course twins.
  *
- * The numbering is stripped because "Module 9.5:", "3.3.3:", "7.2 —" are
- * boilerplate shared by every topic in one course and by nothing outside it, so
- * they are not neutral filler in a vector — they are a signal pointing the
- * wrong way, pulling same-course topics together and pushing apart the
- * cross-course twins this layer exists to find.
- *
- * Two things deliberately left out:
- *
- *  • **A deeper ancestor chain** (grandparent › parent › title) is worse: it
- *    adds one more layer of the course's own scaffolding, which is the thing
- *    this text is trying not to encode. One level is the useful depth.
- *  • **Falling back to a topic's Material or its children's titles** when the
- *    Overview is missing. A topic with no Overview usually has neither Material
- *    nor children, so the fallback has nothing to read, and it would cost a
- *    whole-library re-embed and two correlated subqueries on every node write.
+ * Left out on purpose: a deeper ancestor chain (more course scaffolding), and a
+ * fallback to Material or children's titles when the Overview is missing (such a
+ * topic usually has neither, and it would cost a whole-library re-embed on every
+ * node write).
  */
 export function nodeEmbedText({ title, description, parent_title }) {
     const clean = (t) => cleanRegionLabel(String(t || '').trim());
@@ -164,14 +120,11 @@ export function nodeEmbedText({ title, description, parent_title }) {
 ${overview}` : head;
 }
 
-// The model is part of the identity of a vector: two models can share a
-// dimension (so the vec table survives the swap) while their spaces have
-// nothing to do with each other.
+// The model is part of a vector's identity: two models can share a dimension
+// while their spaces are unrelated.
 function hashOf(text, model) {
     return createHash('sha256').update(`${model}\0${text}`).digest('hex');
 }
-
-// ---- vector maths -----------------------------------------------------------
 
 function normalize(vec) {
     let sum = 0;
@@ -181,21 +134,16 @@ function normalize(vec) {
     return vec.map(v => v / norm);
 }
 
-// vec0 stores L2; both sides are unit vectors, so this is exact, not an
-// approximation. Clamped because float32 round-tripping can put an identical
-// pair a hair outside [0, 1].
+// Exact for unit vectors (vec0 stores L2). Clamped: float32 round-tripping can
+// push an identical pair outside [0, 1].
 function distanceToSimilarity(distance) {
     const sim = 1 - (distance * distance) / 2;
     return Math.max(0, Math.min(1, sim));
 }
 
-// ---- reconcile --------------------------------------------------------------
-
-// Notes are content, not topics — and neither is a slice the Anki importer cut
-// out of a deck's card order. "Stage 7" embeds to a vector that means nothing
-// and sits next to "Stage 8"; the atlas draws no note, so each one is a model
-// call paid for a vector thrown away at paint time. The WHERE clause below
-// keeps them out.
+// Notes are content, not topics, and neither is a slice the Anki importer cut
+// out of a deck's card order ("Stage 7" embeds to a meaningless vector). The
+// WHERE clause keeps them out.
 const CANDIDATES_SQL = `
     SELECT n.id, n.title, n.description, n.project_id,
            p.title AS parent_title,
@@ -209,8 +157,7 @@ const CANDIDATES_SQL = `
 /** The rows a vector may belong to, as a subquery for the stale sweep. */
 const EMBEDDABLE_IDS = `SELECT n.id FROM live_nodes n WHERE n.is_note = 0 AND ${TOPIC_NODE}`;
 
-// Topics whose stored vector is missing or stale. No model calls — this is the
-// query that makes "sync often" cheap.
+// Topics whose stored vector is missing or stale. Makes no model calls.
 export function pendingNodes({ force = false } = {}) {
     const model = getEmbeddingConfig().model;
     return db.prepare(CANDIDATES_SQL).all()
@@ -218,17 +165,11 @@ export function pendingNodes({ force = false } = {}) {
         .filter(row => force || row.stored_hash !== row.hash);
 }
 
-// Vectors for things that are no longer topics: a deleted node, or a topic
-// *converted into a note*.
+// Vectors for things that are no longer topics: a deleted node, or a topic converted into
+// a note.
 //
-// The two have to be swept independently, and that is the whole subtlety here.
-// `node_embeddings` has a real FK, so removing a node for good takes its bookkeeping row
-// with it — which means a sweep driven by the sidecar is structurally blind to
-// exactly the case it most needs to catch: the row that would have told us to
-// drop the vector is the row the cascade just deleted. So `vec_nodes` (no FK,
-// nothing cascades to it) is swept against `nodes` directly. A deleted node is
-// not embeddable either, so its vector and row go at once and a restore embeds
-// it again.
+// Swept separately. `node_embeddings` has a FK that cascades on delete, so a sweep driven
+// by it cannot see a deleted node; `vec_nodes` (no FK) is swept against `nodes` directly.
 function dropStaleRows() {
     let removed = 0;
     if (vecTableExists('vec_nodes')) {
@@ -256,9 +197,8 @@ const upsertRow = () => db.prepare(`
         updated_at = CURRENT_TIMESTAMP
 `);
 
-// A failed batch still records a row so the Settings panel can report the
-// state — but with an EMPTY hash, which no real text can produce, so the topic
-// is picked up again by the next reconcile rather than being treated as done.
+// A failed batch still records a row so Settings can report it, with an EMPTY
+// hash no real text produces, so the next reconcile picks the topic up again.
 function markFailed(nodes, status, model) {
     const stmt = upsertRow();
     db.transaction(() => { for (const n of nodes) stmt.run(n.id, '', model, status); })();
@@ -323,14 +263,11 @@ async function runSync({ force = false } = {}) {
     }
 }
 
-// ---- scheduling -------------------------------------------------------------
-
-// Debounced so a burst of writes — AI creation inserting a whole curriculum,
-// an import, a drag-reorder — collapses into one sweep once the burst settles.
+// Debounced so a burst of writes (AI creation, import, drag-reorder) collapses
+// into one sweep.
 const SYNC_DEBOUNCE_MS = 5000;
-// A pure debounce starves under a steady write stream — an editing session that
-// saves every few seconds would push the sweep back forever and the map would
-// never catch up. Once something has been waiting this long, it goes.
+// A pure debounce starves under steady writes, so a sweep waiting this long runs
+// anyway.
 const SYNC_MAX_WAIT_MS = 60_000;
 let syncTimer = null;
 let syncRequestedAt = 0;
@@ -364,18 +301,14 @@ export function syncNodeEmbeddings(opts = {}) {
     return enqueueVectorJob(() => runSync(opts));
 }
 
-// ---- neighbours -------------------------------------------------------------
-
 /** Is the topic space usable at all right now? */
 export function topicSpaceReady() {
     return embeddingReady() && vecTableExists('vec_nodes');
 }
 
 /**
- * Is this specific topic mapped? The distinction matters to any caller that
- * would otherwise read an empty neighbour list as "nothing similar exists"
- * when it actually means "I cannot see". A node WITH a vector gives a local,
- * reliable KNN — an empty result there is a real answer.
+ * Is this specific topic mapped? An empty neighbour list means "nothing
+ * similar" only for a node WITH a vector; otherwise it means "cannot see".
  */
 export function hasNodeVector(nodeId) {
     if (!vecTableExists('vec_nodes')) return false;
@@ -400,9 +333,8 @@ function readVector(nodeId) {
 // Shared tail of both lookups: KNN, then hydrate with everything a consumer
 // (transfer, atlas, the assistant) needs to decide what to do about a hit.
 function knn(queryBlob, { limit, minSimilarity, excludeNodeId, projectId, excludeProjectId, masteredOnly, threshold }) {
-    // vec0 has no metadata filtering here (kept portable, same as vec_chunks),
-    // so over-fetch and filter in SQL. Curricula are thousands of rows, not
-    // millions — this is cheap.
+    // vec0 has no metadata filtering here (kept portable, as vec_chunks), so
+    // over-fetch and filter in SQL.
     const overfetch = Math.min(Math.max(limit * 8, 40), 400);
     let hits;
     try {
@@ -443,9 +375,9 @@ function knn(queryBlob, { limit, minSimilarity, excludeNodeId, projectId, exclud
     return rows
         .map(r => ({ ...r, similarity: distanceToSimilarity(distById.get(r.id) ?? Infinity) }))
         .filter(r => r.similarity >= minSimilarity)
-        // Proven by answers, not held over the line by card reviews or drills
-        // (the gate's own estimate, server/mastery.js). Before the slice, so
-        // card-held near-duplicates cannot crowd a proven twin out of `limit`.
+        // Proven by answers, not card reviews or drills (server/mastery.js
+        // estimate). Before the slice, so card-held near-duplicates cannot
+        // crowd out a proven twin.
         .filter(r => !masteredOnly || estimateProven(r.id, threshold))
         .sort((a, b) => b.similarity - a.similarity)
         .slice(0, limit);
@@ -481,9 +413,8 @@ export async function similarNodes(nodeId, {
     if (!embeddingReady() || !vecTableExists('vec_nodes')) return [];
 
     let queryBlob = readVector(nodeId);
-    // A bulk caller (the transfer sweep) walks thousands of nodes and must never
-    // turn a missing vector into a model call per node — it asks for what is
-    // already mapped and lets the background sweep catch up.
+    // A bulk caller (the transfer sweep) must never turn a missing vector into a
+    // model call per node; it uses only what is mapped.
     if (!queryBlob && !allowEmbed) return [];
     if (!queryBlob) {
         // Never indexed (or unreadable) — embed it live rather than returning
@@ -532,8 +463,8 @@ export async function similarNodes(nodeId, {
 }
 
 /**
- * Free-text → topics. The counterpart of `semanticSearch` for the curriculum
- * rather than the vault ("where have I studied convolution?").
+ * Free-text → topics: `semanticSearch` for the curriculum rather than the
+ * vault.
  */
 export async function searchNodesSemantic(query, {
     limit = DEFAULT_TOPK,
@@ -561,8 +492,6 @@ export async function searchNodesSemantic(query, {
     });
 }
 
-// ---- status -----------------------------------------------------------------
-
 export function nodeEmbeddingStats() {
     const topics = db.prepare(`SELECT COUNT(*) AS c FROM (${EMBEDDABLE_IDS})`).get()?.c || 0;
     const byStatus = db.prepare(
@@ -571,9 +500,8 @@ export function nodeEmbeddingStats() {
     const counts = Object.fromEntries(byStatus.map(r => [r.s, r.c]));
     let vectors = 0;
     try { vectors = db.prepare('SELECT COUNT(*) AS c FROM vec_nodes').get()?.c || 0; } catch (_) { }
-    // `pending` is derived, not stored — and derived the same way the sweep
-    // itself decides, so the panel can't report "all indexed" while a batch of
-    // edited Overviews is still stale.
+    // `pending` is derived the same way the sweep decides, so the panel cannot
+    // say "all indexed" while edits are stale.
     return {
         topics,
         indexed: counts.indexed || 0,

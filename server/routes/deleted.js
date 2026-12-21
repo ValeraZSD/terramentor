@@ -1,10 +1,5 @@
-// /api/deleted: Recently deleted. What the learner deleted stays in the library
-// until they remove it for good here (server/softDelete.js).
-//
-//   GET    /api/deleted                      the list, newest first
-//   POST   /api/deleted/:table/:id/restore   bring a row back with what went with it
-//   DELETE /api/deleted/:table/:id           remove one deleted row for good
-//   DELETE /api/deleted[?upTo=<iso>]         remove every listed row for good
+// /api/deleted: Recently deleted. Deleted rows stay in the library until removed for
+// good here (server/softDelete.js).
 import { CONTENT_TABLES, emptyDeleted, listDeleted, purge, restore } from '../softDelete.js';
 import { logActivity } from '../activityLog.js';
 import { apiError, keyed } from '../clientError.js';

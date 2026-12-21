@@ -16,12 +16,9 @@ const app = routeTable('system');
 // then a switch to Stable: not ready). appUpdate.js asks the setting itself.
 setChannelReader(currentChannel);
 
-// VERSION AND UPDATES
-//
-// See server/version.js for why the check is shaped the way it is. The short
-// version: identity is free and always on, the network call is a button by
-// default, and the automatic check is opt-in so SECURITY.md's "start it, sit idle,
-// capture nothing" procedure stays literally true on a default install.
+// Identity is free and always on; the network call is a button; the automatic check
+// is opt-in, so SECURITY.md's "start it, sit idle, capture nothing" procedure stays
+// true (server/version.js).
 
 /** Who am I. No network, no database — safe to call from anywhere, including
  *  the "report a problem" builder, which needs it before anything else works. */
@@ -112,11 +109,10 @@ app.put('/api/updates/channel', wrap(async (req, res) => {
 }));
 
 /**
- * Download the newest version, in the background. The version comes from the
- * update check, never from this request: all a caller can ask for is "the
- * update you found". The press asks GitHub again first (freshUpdateState),
- * because the stored answer can be a day old and the newest release is the
- * one to fetch. Progress is read from GET.
+ * Download the newest version in the background. The version comes from the
+ * update check, never the request. The press asks GitHub again first
+ * (freshUpdateState), since the stored answer can be a day old. Progress is
+ * read from GET.
  */
 app.post('/api/updates/download', wrap(async (req, res) => {
     if (!installState().supported) return res.status(409).json(keyed('This copy of Terramentor cannot download updates itself.'));
@@ -160,7 +156,9 @@ app.post('/api/updates/restart', wrap(async (req, res) => {
         return res.status(409).json({ ...keyed('A newer version, {{version}}, came out after this one was downloaded. It is downloading now.', { version: latest.version }), overtaken: true, version: latest.version });
     }
     if (!out.ok) return res.status(out.status).json(errorFields(out));
-    res.status(202).json({ restarting: true, version: out.version });
+    // `before`: the time on the last attempt's result, so the page waiting for
+    // the restart tells this attempt's result from an older one.
+    res.status(202).json({ restarting: true, version: out.version, before: out.before ?? null });
 }));
 
 /** The note about the last update (installed, or put back) has been read. */
@@ -169,7 +167,7 @@ app.post('/api/updates/result/dismiss', wrap(async (req, res) => {
     res.json(withInstall(req, readUpdateState()));
 }));
 
-// Health check: always answers, and says "degraded" when the database does not
+// Always answers; "degraded" when the database does not.
 app.get('/api/health', (req, res) => {
     let dbOk = false;
     try {

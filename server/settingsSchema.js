@@ -1,35 +1,26 @@
-// Every row of the `settings` table, named once: who may write it, what a value
-// must look like, and what it touches.
+// Every row of the `settings` table, named once: who may write it, what a value must
+// look like, and what it touches.
 //
-// `PUT /api/settings/:key` (server/routes/settings.js) used to write any key a
-// short list did not refuse, so every NEW row was client-writable by default:
-// the update check's answer, the fitted scheduler parameters, the desktop
-// switches that have their own guarded routes, the addresses the app sends the
-// learner's prompts and documents to. The writer now reads this table instead
-// and takes only what it lists as `client`, stored in the shape `validate`
-// returns; anything it does not list is refused. tools/settings-registry-gates.mjs
-// fails when the server names a row that is not here, and when the client
-// writes one that is not `client`, so a new row has to be decided on.
+// `PUT /api/settings/:key` (server/routes/settings.js) takes only keys listed here as
+// `client`, stores the value `validate` returns, and refuses the rest.
+// tools/settings-registry-gates.mjs fails when the server names a row that is not
+// here, or when the client writes one that is not `client`.
 //
 // Each entry:
-//   writable     'client' — the generic writer takes it;
-//                'server' — the app writes it itself, or a dedicated route does
-//                           (with its own checks), and the generic writer refuses it.
-//   sensitivity  'ui'       how the app looks; nothing measured or sent changes;
-//                'learning' what is scheduled, served or measured;
-//                'ai'       which model answers, and how;
-//                'network'  where the app sends requests — only from this
-//                           computer or with the password (`ownerPresent`), as
-//                           the desktop's own controls are;
-//                'desktop'  the computer's own behaviour (routes under /api/desktop);
-//                'internal' bookkeeping no person sets.
-//   validate     value → the string to store; throws a SettingValueError for a
-//                value the reader would not understand. Only on `client` rows.
-//   apiOnly      a `client` row no screen writes (an operator's knob, set through
-//                the API); the gate does not expect to find it in src/.
+//   writable 'client' the generic writer takes it; 'server' the app or a dedicated
+//   route writes it and the generic writer refuses it.
+//   sensitivity 'ui' how the app looks; 'learning' what is scheduled, served or
+//   measured; 'ai' which model answers;
+//                'network' where requests go (only from this computer or with the
+//                password, `ownerPresent`);
+//                'desktop' the computer's own behaviour (/api/desktop); 'internal'
+//                bookkeeping no person sets.
+//   validate value to the string to store; throws a SettingValueError. Only on
+//   `client` rows.
+//   apiOnly a `client` row no screen writes; the gate does not look for it in src/.
 //
-// Credentials are not here: `isSecretSettingKey` (server/auth.js) owns those
-// names, and the writer refuses them before it looks at this table.
+// Credentials are not here: `isSecretSettingKey` (server/auth.js) owns those names,
+// and the writer refuses them first.
 
 import { KeyedError, k } from './clientError.js';
 
@@ -136,6 +127,10 @@ const isPatternColour = (v) => {
         && isHex6(o.solid) && Array.isArray(o.corners) && o.corners.length === 4 && o.corners.every(isHex6);
 };
 
+/** server/pagePhotoLooks.js PHOTO_LOOKS, written out here (gated equal in
+ *  tools/page-photo-gates.mjs). */
+const PHOTO_LOOK_IDS = ['original', 'soft', 'tinted', 'lines', 'waves', 'dots'];
+
 /** Your photo (src/utils/pagePattern.ts PagePhoto): { id, look }, the id the
  *  upload returned (server/pagePhoto.js, or '' for none) and how it is drawn.
  *  @param {unknown} v */
@@ -144,7 +139,7 @@ const isPagePhoto = (v) => {
     const o = /** @type {Record<string, unknown>} */ (v);
     return Object.keys(o).every((key) => key === 'id' || key === 'look')
         && typeof o.id === 'string' && (o.id === '' || /^[a-f0-9]{64}$/.test(o.id))
-        && (o.look === 'original' || o.look === 'soft' || o.look === 'tinted' || o.look === 'lines');
+        && PHOTO_LOOK_IDS.includes(/** @type {string} */ (o.look));
 };
 
 /** What may follow a design mark's five: nothing, its hex colour, its flips
@@ -223,7 +218,6 @@ const MODEL_ID = text(256);
 
 /** @type {Record<string, SettingSpecEntry>} */
 export const SETTINGS = {
-    // ---- How the app looks ------------------------------------------------------
     // 'system' follows the device's light or dark mode (src/store.ts resolveTheme).
     theme: client('ui', oneOf('light', 'dark', 'system')),
     theme_tint: client('ui', hex),
@@ -235,13 +229,10 @@ export const SETTINGS = {
     app_icon_radius: client('ui', int(0, 50)),
     // The drawing behind a screen's content (src/utils/pagePattern.ts PAGE_PATTERN_IDS).
     page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots', 'custom', 'photo')),
-    // Ten times the strength level, 10 to 100 (storedPatternStrength there;
-    // older libraries hold steps of 5 in the same range).
+    // Ten times the strength level, 10 to 100 (storedPatternStrength there).
     page_pattern_strength: client('ui', int(10, 100)),
-    // Its size and how close its shapes sit, as the percent of the default a
-    // slider level draws (PATTERN_SIZE_PERCENT_RANGE and _SPACING_ there; older
-    // libraries hold 75 to 140 and 90 to 125, or the step names
-    // small/medium/large and close/normal/wide, which the client reads).
+    // Its size and spacing, as the percent of the default a slider level draws
+    // (PATTERN_SIZE_PERCENT_RANGE and _SPACING there).
     page_pattern_size: client('ui', int(64, 477)),
     page_pattern_spacing: client('ui', int(90, 375)),
     // Its colour: { mode: page|solid|gradient, solid: hex, corners: [4 hex] } (clampPatternColour).
@@ -289,7 +280,6 @@ export const SETTINGS = {
     app_placement_notice_dismissed: client('ui', oneOf('', 'translocated')),
     activity_log_enabled: client('ui', bool),
 
-    // ---- What is taught, scheduled and measured -----------------------------------
     user_profile: client('learning', text(20000, { lines: true })),
     mastery_gate_mode: client('learning', oneOf('off', 'advisory', 'enforced')),
     mastery_threshold: client('learning', fraction),
@@ -327,7 +317,6 @@ export const SETTINGS = {
     // The library-wide default; a project's own number has its own route.
     deck_new_per_day: client('learning', int(0, 9999), { apiOnly: true }),
 
-    // ---- Which model answers ------------------------------------------------------
     ai_enabled: client('ai', bool),
     ai_model: client('ai', MODEL_ID),
     ai_openai_model: client('ai', MODEL_ID),
@@ -339,11 +328,14 @@ export const SETTINGS = {
     atlas_naming_model: client('ai', MODEL_ID),
     ai_web_search: client('ai', oneOf('on', 'off')),
 
-    // ---- Where requests go ----------------------------------------------------------
     ai_provider: client('network', oneOf('ollama', 'openai')),
     ai_openai_base_url: client('network', address()),
     ai_ollama_url: client('network', address()),
     searxng_url: client('network', address({ allowEmpty: true })),
+    // Labs: the teacher that sees one shared window and hears the microphone,
+    // sent live to the engine whose key is saved (server/live/). Off until the
+    // learner turns it on, from this computer or with the password.
+    labs_screen_teacher: client('network', oneOf('off', 'on')),
     // Embeddings are set through /api/embeddings/*, which re-indexes on a change.
     embedding_provider: server('network'),
     embedding_model: server('ai'),
@@ -365,7 +357,6 @@ export const SETTINGS = {
     update_check: server('desktop'),
     update_check_asked: server('desktop'),
 
-    // ---- Written by the app itself --------------------------------------------------
     bkt_params: server('learning'),
     bkt_params_meta: server('learning'),
     fsrs_params: server('learning'),
@@ -451,7 +442,7 @@ export const SETTING_SCOPES = Object.freeze({
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',
-        'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url',
+        'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher',
         'embedding_provider', 'embedding_model', 'embedding_enabled', 'embedding_dim', 'embedding_space',
         'desktop_keep_running', 'desktop_window_mode', 'desktop_autostart_window',
         'update_latest', 'update_last_check', 'update_last_error', 'update_answer_channel', 'update_channel',

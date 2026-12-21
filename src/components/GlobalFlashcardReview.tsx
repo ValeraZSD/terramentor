@@ -352,7 +352,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const plateTap = useTapGuard(useCallback(() => setFlipped(f => !f), [setFlipped]), false, true);
     const readAloud = useStore(s => s.a11y.readAloud);
     // The chip row leaves the corner group its room. The group's width moves
-    // with the language ("Written by AI" is half again as long in Dutch) and
+    // with the language (a reported item's "Reported" and Undo) and
     // with read aloud, so the room is measured: a fixed padding let a Dutch
     // difficulty chip run under the read-aloud button at 360px. A callback
     // ref, because the card mounts after the loading screen.
@@ -883,8 +883,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 content scrolled under them, and they were
                                 costing 48px of top padding to clear. */}
                             {/* Both chips sit at the start: the corner group over the
-                                end grows by the "Written by AI" mark, which
-                                would cover a chip there. The end padding is the
+                                end grows by read aloud and a report's Undo,
+                                which would cover a chip there. The end padding is the
                                 group's measured width plus air, and the chips
                                 wrap when even that leaves them too little. */}
                             <div

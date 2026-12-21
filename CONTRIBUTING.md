@@ -51,6 +51,11 @@ There are three forms, and the second is the one most worth knowing about:
 Questions ("is it meant to do this?") belong in Discussions rather than the tracker, and a
 security problem goes to the private email address in `SECURITY.md`, never the tracker.
 
+Once an issue is answered or the change it asked for has shipped, it gets the `waiting-for-reply`
+label while we wait to hear how it works for you. Any comment or other change to the issue takes
+the label off. Seven days after the label went on with no activity, the issue closes as done;
+comment on it at any time, closed or not, and we reopen it.
+
 ## Before you build something
 
 **Open an issue first for anything non-trivial.** This project has strong opinions that are not
@@ -208,8 +213,40 @@ still passes locally, showing `skip` instead of a count on the `tools/axe-gates.
 has an allowlist that may only go down. What NVDA itself says is recorded by the **Screen
 reader** workflow on a Windows runner ([docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)).
 
-The `tools/*-gates.mjs` scripts are the safety net; if you add a subtle invariant, add a check
-to one of them. A new `*-gates.mjs` file is picked up by `npm test` automatically.
+The `tools/*-gates.mjs` scripts are the safety net. A new `*-gates.mjs` file is picked up by
+`npm test` automatically, so what goes into one is a choice, below.
+
+### Which tests stay
+
+A fix starts with a check that fails on the code before it. That check is the fix's proof:
+the command and what it printed go in the pull request. Whether it also stays in `npm test` is
+a second question, and it stays only when both hold:
+
+1. It catches a realistic regression that the types, `node --check` and the existing suites miss.
+2. It guards an area where a bug costs the learner: their library (data loss, backups, imports,
+   migrations), their grades (what proves a topic, how an answer is recorded and graded), their
+   schedule (FSRS, the review queue, the learner's day), their safety (for example origin and
+   outbound checks, sign-in, secrets, file paths, the settings writer, CSP, the code runner, a
+   model call left running on their AI key), their access (for example a keyboard or
+   screen-reader user can no longer do a task, text loses its contrast, motion ignores the
+   reduced-motion setting) or their updates. Or the bug would break a screen most learners use
+   every day, or change what a push to this repository publishes.
+
+A rule checked across every file (no server file reads a response without a size limit, every
+dialog keeps its buttons outside the scroll) still has to clear both, and counts as one check:
+one assertion per rule that names the files breaking it. A rule of taste belongs in the
+advisory linters (`tools/style-lint.mjs`), not in `npm test`.
+
+Leave out the wording, class names and layout of one component pinned as source text, what a
+type already guarantees, a check that something removed stays removed (a retired screen, file
+or setting), a second check of what a suite already covers, and a browser for logic that needs
+none (test the module itself). Add to an existing suite before starting a file.
+
+"Tests kept: none" is a normal answer. A fix in one of the areas above keeps its check, in an
+existing suite where one fits, unless the types or a suite that stays already catch its bug. A
+pull request that removes a check names the suite that still fails when that bug comes back, or
+says the check is dropped for good. The **Test growth** job in CI says when a pull request grows
+the gate suites by more than 150 net lines (added minus removed) or adds a gate file.
 
 ### Type-checked server modules
 
@@ -247,10 +284,11 @@ line falls, but a near miss can still show; the Windows run is the one that coun
 
 ## House style
 
-- **Match the surrounding code.** Comment density here is higher than most projects because the
-  comments record *why*: the constraint a shape satisfies, the alternative that was considered
-  and what ruled it out. A comment explaining what a line does is noise; a comment explaining
-  why it must be that way is the point.
+- **Match the surrounding code.**
+- **A comment says why, in a line or two.** Write down the constraint a shape satisfies, the trap
+  a simpler version falls into, or the reason a value is what it is, in the present tense. A
+  comment that explains what a line does is noise. History belongs in the commit message, not
+  the code: what an earlier version did, dates, PR numbers, and numbers measured once that drift.
 - **Colour comes from the theme.** Use the `accent` Tailwind colour; it is driven by a CSS
   variable and is per-project, where a fixed palette colour would ignore the learner's choice.
 - **Input capability is not a width breakpoint.** Use the `can-hover:` / `touch:` variants and
@@ -300,7 +338,8 @@ Three channels, and no infrastructure beyond what GitHub gives you:
   it checks two things: `main` has commits the last nightly lacks, and that nightly is at least
   six hours old. When both hold, it publishes.
   X.Y.Z is the next minor after the newest stable tag, or `package.json`'s version when that is
-  further ahead. The image is tagged `nightly`, never `latest`, and only installs set to the
+  further ahead, or the minor after `package.json`'s once that release has its own
+  `release/X.Y` branch and no tag yet (step 4). The image is tagged `nightly`, never `latest`, and only installs set to the
   Nightly update channel are offered it. A commit whose nightly failed is not retried every
   hour; the next commit is. Run the workflow by hand with **nightly** to skip the six-hour wait
   or to retry a failed commit; `node tools/release.mjs plan` prints what the next scheduled run
@@ -331,14 +370,30 @@ To cut a stable release:
    `tools/windows-sandbox-check.ps1 -Tag <the nightly's tag>` tries its zip the way someone
    who has never run Terramentor would ([docs/DESKTOP.md](docs/DESKTOP.md#how-it-is-built)).
    Write down the tag of the nightly you tried: that build, and nothing merged after it, is
-   the release. `main` keeps merging from here on; nothing waits for the cut.
-5. If trying it finds a bug **this release brought in** (something the last stable did not
-   have), fix it on `main` first, in an ordinary pull request. Then give the release its own
-   branch, once, at the commit of the nightly you tried, and bring the fix there in a pull
-   request against that branch:
+   the release. Give it its own branch at once, at that nightly's commit:
 
    ```sh
-   git push origin <the nightly's commit>:refs/heads/release/X.Y   # once per release
+   git push origin <the nightly's commit>:refs/heads/release/X.Y
+   ```
+
+   From the next nightly on, `main`'s nightlies are numbered for the release after this one,
+   so an install on Nightly is never offered this older build as an update. `main` keeps
+   merging from here on; nothing waits for the cut. The stable release goes out **at least
+   three days after this nightly was published**: the people on Nightly meet the build first,
+   and what they report is fixed before stable installs get it. A fix lands on `main` first
+   (step 5), so the people on Nightly run it too before the stable release ships it, and the
+   build the stable run makes is tried before its Approve (step 7). Steps 5 and 6 happen
+   inside those days, so the wait costs nothing when the release needs its review anyway, and
+   a nightly that is already three days old when you name it does not wait at all. A patch
+   release built from `release/X.Y` after X.Y.0 (X.Y.1 and on) does not wait: that branch
+   holds the tried build and cherry-picked fixes only, and a security fix reaches stable
+   installs at once. A "patch" built from `main` waits like any other release, since it would
+   carry everything `main` gained since.
+5. If trying it, or anyone on Nightly, finds a bug **this release brought in** (something the
+   last stable did not have), fix it on `main` first, in an ordinary pull request. Then bring
+   the fix to the release's branch in a pull request against it:
+
+   ```sh
    git switch -c release-X.Y-fix origin/release/X.Y
    git cherry-pick -x <the fix's commit on main>
    ```
@@ -348,24 +403,48 @@ To cut a stable release:
    refuses a branch that holds `main`'s own commits after the nightly, since they were never
    tried. **Gates** runs on every push to `release/X.Y` as it does on `main`. A
    `CHANGELOG.md` change goes to `main` and is cherry-picked the same way.
-6. Run **Nightly** by hand with **stable**, and the tag from step 4 in **nightly**. It
+6. Review the release as a whole. Every pull request was reviewed on its own; this step reads
+   everything the release adds since the last stable release together, because two changes
+   that are each safe can open a door together, and a change merged just before the cut has
+   spent no time in a nightly. `node tools/release-review.mjs pack --to <the commit to
+   release>` lays it out: the commits, every changed file under the area it is read in (who
+   may call what and what may leave the machine, the updater and install, the library, the
+   release pipeline, dependencies, the rest), the added lines to read first (a process
+   started, HTML put into the page, a new route, an outbound call, SQL built from a template,
+   a secret read) and the dependency changes. Give each area its own reviewer, people or
+   models, check every finding against the code, and fix what is real on `main` first, then
+   bring each fix to `release/X.Y` in its own pull request, as in step 5. Read the fixes too, then
+   `node tools/release-review.mjs record --version X.Y.Z --to <the branch's head>` starts
+   `.github/release-reviews/X.Y.Z.md`: say what was read, how, and what was fixed, and set
+   `open: none`. The review starts at the stable release just below this one by version, even
+   when that release was cut on its own branch. The record is **the release's last pull
+   request**, squash-merged against `release/X.Y`, and it changes the record alone. A problem
+   left unfixed goes to a private security advisory, never into the record, which is public.
+   The stable run refuses a release with no record, a record that starts anywhere but the last
+   stable release, one with a finding still open, and any commit after the reviewed one that
+   changes anything but the record, a merge included; it names each such commit and its
+   files. `node tools/release-review.mjs check --version X.Y.Z --at <commit>` gives the same
+   answer before you start it.
+7. Run **Nightly** by hand with **stable**, and the tag from step 4 in **nightly**. It
    releases that nightly's commit, or the head of `release/X.Y` when that branch exists (the
    branch has to contain the nightly), never `main`'s head and never whichever nightly is
    newest. It rebuilds that commit, because the version is part of the build, and the run's
    summary lists every commit the branch adds after the nightly. When `package.json` there is
-   not newer than the latest stable tag, or `CHANGELOG.md` there has no section for it, it
-   refuses and names the step that is missing. It also refuses when the release pipeline
-   itself (`.github/workflows/release.yml`, `tools/release.mjs`,
-   `tools/lib/releaseChannel.mjs`) changed on `main` after the commit it would build, because
+   not newer than the latest stable tag, or `CHANGELOG.md` there has no section for it, or the
+   release review of step 6 does not cover it, or the nightly is not yet three days old (for a
+   minor or major release), it refuses and names the step that is missing, or the time it can go.
+   It also refuses when the release pipeline itself (`.github/workflows/release.yml`,
+   `tools/release.mjs`, `tools/lib/releaseChannel.mjs`, `tools/lib/releaseReview.mjs`)
+   changed on `main` after the commit it would build, because
    the workflow from `main` would run the older script: cherry-pick that change onto
-   `release/X.Y` (start the branch at the nightly if there is none), then run it again. The
+   `release/X.Y`, then run it again. The
    other scripts the workflow runs (the smoke tests, the desktop build) come from the commit
    being built; the summary names any that differ from `main`'s, so a step that fails on how
    it calls one points at the change to cherry-pick. When
    the branch carries fixes, the build waiting for your Approve has not been tried yet: take
    the Windows zip from that run's artifacts and try it with
    `tools/windows-sandbox-check.ps1 -Zip <the zip>` before you press Approve.
-7. The docs follow the tag; they do not hold the cut. Once the release is out, re-shoot the
+8. The docs follow the tag; they do not hold the cut. Once the release is out, re-shoot the
    stills from current `main` (`node tools/docs-shots.mjs --library <dir>`, about two minutes)
    and the README clip, and read `README.md` and `docs/` against the app this release ships.
    The checks have kept the labels and the pictured screens honest on every pull request; the
@@ -408,7 +487,9 @@ later release. An install that never took a release listing the new key cannot t
 by it with one click.
 
 Pushing a tag by hand (`git tag v1.2.0 && git push origin v1.2.0`) still releases exactly that
-commit, for the day the commit to ship is not a nightly's. Every release path refuses a commit
+commit, for the day the commit to ship is not a nightly's. It names no nightly, so it skips the
+three-day wait of step 4 (the release review of step 6 still applies): keep it for the day the
+Nightly workflow itself cannot run. Every release path refuses a commit
 that is not on `main` or, for a stable release, on that version's own `release/X.Y`; a nightly
 comes from `main` only. A hotfix tagged on an older line (1.2.1 after 1.3.0, on `release/1.2`)
 is published but does not become Latest or move the `latest` image. A pull request that changes the release

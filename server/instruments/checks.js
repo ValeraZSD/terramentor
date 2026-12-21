@@ -1,25 +1,10 @@
-// server/instruments/checks.js — the four checks that cost nothing, judged in
-// the server from the facts the instrument child gathered (facts.js).
-//
-//   1. Contract: the manifest, the exports, every call inside its limits, the
-//      item or brief in shape, the picture inside the allowlist, claims stated.
-//   2. Behaviour over many seeds across the knob corners: the same item for the
-//      same seed and knobs; the key graded right by the app's own grader;
-//      exactly one right option; items that vary; nothing thrown; every claim
-//      holding on its picture; no answer leaking into the prompt, the alt or
-//      the picture's text; measures that grow worse with distance.
-//   3. Proof bounds: blind guessers scored on a pool of items cannot pass the
-//      proposed proof rule, a learner right half the time rarely does, and one
-//      right nine times in ten usually does. The best guesser's rate is the
-//      instrument's guess value. Sessions skip it (their rubric is calibrated
-//      with a grader model).
-//   4. Pictures as a learner sees them, in both reference themes: not blank,
-//      not clipped, marks and text with enough contrast, text large enough on
-//      the narrowest card, not overlapping, every character in the font.
-//
+// The four free checks, judged in the server from facts the instrument child
+// gathered (facts.js): 1 contract, 2 behaviour over many seeds and knob corners,
+// 3 proof bounds against blind guessers (skipped for sessions), 4 pictures in
+// both reference themes.
 // The verdict on an answer is always the app's own grader (answerFormats.js)
-// with the tolerance the manifest declares; an instrument never grades. A
-// check that fails stops the run: the later ones are reported as not run.
+// with the manifest's tolerance; an instrument never grades. A failed check
+// stops the run; later ones report as not run.
 
 import { randomBytes } from 'node:crypto';
 import { gradeLocally, normalizeTyped, numericWindow } from '../answerFormats.js';
@@ -29,16 +14,14 @@ import { CHECK, CONTRACT, LIMITS, finding, validateManifest, validateCode, instr
 
 const NAMES = { 1: 'Contract', 2: 'Behaviour', 3: 'Proof rule', 4: 'Pictures' };
 
-// In this process, for the checks' own tests; the server gathers in a child
-// (runner.js). Loaded on first use, so the server never loads the engine.
+// For tests; the server gathers in a child (runner.js). Imported lazily so the
+// server never loads the engine.
 const gatherHere = async (input) => (await import('./facts.js')).gatherFacts(input);
 
 /** One item, made in this process (tests and tools). */
 export async function instrumentItem(instrument, { seed, knobs }) {
     return (await import('./facts.js')).makeItem(instrument, { seed, knobs });
 }
-
-// ---- findings ----------------------------------------------------------------------------
 
 // The same finding on many seeds is one finding, with how many seeds and the
 // first seed it was seen on.
@@ -54,9 +37,7 @@ function collect(list, total = null) {
         count > 1 || total ? { ...f, message: `${f.message}${total ? ` (on ${count} of ${total} seeds)` : ` (on ${count} seeds)`}` } : f));
 }
 
-const round = (n, places = 4) => (Number.isFinite(n) ? Math.round(n * 10 ** places) / 10 ** places : n);
-
-// ---- grading with the app's own graders -----------------------------------------------------
+export const round = (n, places = 4) => (Number.isFinite(n) ? Math.round(n * 10 ** places) / 10 ** places : n);
 
 function questionFor(manifest, item) {
     const kind = manifest.input.kind;
@@ -67,8 +48,6 @@ function questionFor(manifest, item) {
 }
 
 const graded = (manifest, item, response) => gradeLocally(questionFor(manifest, item), String(response)) === true;
-
-// ---- check 2: leaks ---------------------------------------------------------------------------
 
 const tokens = (s) => String(s).normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
@@ -176,13 +155,82 @@ function leakTest(entries, manifest, field) {
     return { a, b, p, leak: p < CHECK.leakP && a >= Math.max(CHECK.leakMin, CHECK.leakShare * entries.length) };
 }
 
+const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The numbers a text prints as written, each once (no ratios: a hint is a
+// number a learner could copy). With a unit, only numbers written with it:
+// "45%" reads as an answer, "3 o'clock" in an alt does not.
+// A unit that ends in a letter ends a word: "m" is not the start of "minutes".
+const unitEnd = (unit) => (/\p{L}$/u.test(unit) ? '(?!\\p{L})' : '');
+const printed = (text, unit) => {
+    const plain = String(text ?? '').replace(MINUS, '-');
+    if (unit) {
+        const withUnit = new RegExp(`(${NUMBER.source})\\s*${escaped(unit)}${unitEnd(unit)}`, 'giu');
+        return [...new Set([...plain.matchAll(withUnit)].flatMap((m) => readings(m[1])))];
+    }
+    const powers = [...plain.matchAll(POWER_OF_TEN)].flatMap((m) => readings(`${m[1]}e${m[2]}`));
+    return [...new Set([...(plain.match(NUMBER) || []).flatMap(readings), ...powers])];
+};
+
 /**
- * The first answer whose measure is better than the worst one strictly
- * nearer the key, as `{ distance, than }`, or null (exported for the gate).
- * Distances that differ only by rounding are one distance, and answers at
- * one distance are not ordered. The rounding grows with the answers
- * themselves: `scale` is the largest magnitude on the range (2^20 + 0.001
- * and 2^20 - 0.001 are 0.001 from 2^20 give or take 1e-10).
+ * Hints on numeric items (exported for the gate): a printed number the grader
+ * would accept as the answer, that varies from item to item. A number printed
+ * on CHECK.hintLabelShare of seeds or more is a layout label and may sit near
+ * the key; a distractor must not. Unlike the leak test, this flags any
+ * occurrence, not only above chance. Returns the seeds with a hint and the
+ * first.
+ */
+export function hintsIn(entries, manifest, field) {
+    const near = numericWindow(manifest.input.tolerance);
+    const unit = String(manifest.input.unit ?? '').trim();
+    const numbers = entries.map((e) => printed(field(e.item) ?? '', unit));
+    const seen = new Map();
+    for (const list of numbers) for (const n of list) seen.set(n, (seen.get(n) ?? 0) + 1);
+    const label = (n) => seen.get(n) >= CHECK.hintLabelShare * entries.length;
+    let seeds = 0;
+    let first = null;
+    entries.forEach((e, i) => {
+        const key = Number(e.item.key);
+        const hint = numbers[i].find((n) => !label(n) && Math.abs(n - key) <= near + Math.abs(key) * 1e-12);
+        if (hint === undefined) return;
+        seeds++;
+        first ??= { entry: e, number: hint };
+    });
+    return { seeds, first };
+}
+
+// "within 5 points", "± 5", "plus or minus 5", "5 points either way": what a
+// prompt tells the learner counts as right. Read only in a sentence that
+// speaks of the answer being counted: "a team within 2 points of the leader"
+// and "12.5 ± 0.5 cm" are data, not an allowance.
+const STATED = (unit) => {
+    const u = unit ? `|${escaped(unit)}${unitEnd(unit)}` : '';
+    const n = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:[.,]\\d+)?)(?!\\d)';
+    const units = `(?:percentage\\s+points?|points?|percent|%${u})`;
+    return [
+        new RegExp(`\\bwithin\\s+(?:about\\s+|±\\s*)?${n}\\s*${units}`, 'giu'),
+        new RegExp(`(?:±|\\+\\s*/\\s*-|\\bplus\\s+or\\s+minus)\\s*${n}`, 'giu'),
+        new RegExp(`${n}\\s*${units}?\\s+either\\s+way`, 'giu'),
+    ];
+};
+const ALLOWANCE = /\b(?:counts?|counted|accept(?:s|ed)?|correct|right|marked|graded|allowed|fine)\b/iu;
+const valueOf = (s) => Number(/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.'));
+
+/** The tolerances a prompt states, as numbers (exported for the gate). */
+export function statedTolerances(prompt, unit = '') {
+    const out = [];
+    for (const sentence of String(prompt ?? '').split(/(?<=[.?!])\s+/u)) {
+        if (!ALLOWANCE.test(sentence)) continue;
+        for (const re of STATED(unit)) for (const m of sentence.matchAll(re)) out.push(valueOf(m[1]));
+    }
+    return [...new Set(out.filter(Number.isFinite))];
+}
+
+/**
+ * The first answer whose measure beats the worst one strictly nearer the key,
+ * as `{ distance, than }`, or null (exported for the gate). Distances equal up
+ * to rounding are one distance; answers at one distance are not ordered.
+ * `scale` is the largest magnitude on the range, which sets the rounding.
  */
 export function firstBetterFurther(rows, name, lower, scale = 0) {
     const byDistance = rows.filter((m) => m.distance !== null && m.result && typeof m.result === 'object').sort((x, y) => x.distance - y.distance);
@@ -235,8 +283,6 @@ export function claimMisses(off, allowed) {
     return off > allowed * (1 + 1e-9);
 }
 
-// ---- check 3: blind guessers --------------------------------------------------------------------
-
 /** The blind guessers' hits on a pool of items (exported for the gate). */
 export function guessersFor(manifest, items) {
     const kind = manifest.input.kind;
@@ -280,10 +326,9 @@ export function guessersFor(manifest, items) {
         add('repeat the last answer', keys.slice(1).filter((k, i) => within(keys[i], k)).length, n - 1);
         return out;
     }
-    // Keys the grader reads as one answer are one key: a typed answer loses
-    // its punctuation and case, a chosen one is compared as written.
-    // The guesser answers with a key as written: a normalised form is not
-    // always an answer the grader accepts.
+    // Keys the grader reads as one are one key (typed: punctuation and case
+    // dropped; chosen: as written). The guesser answers with a key as written:
+    // a normalised form may not be accepted.
     const keyText = kind === 'fill_in' ? (k) => normalizeTyped(k) : (k) => String(k).trim().toLowerCase();
     const counts = new Map();
     for (const it of items) {
@@ -314,8 +359,6 @@ export function guessersFor(manifest, items) {
     return out;
 }
 
-// ---- the checks ------------------------------------------------------------------------------------
-
 function checkContract(manifestFindings, facts) {
     const list = [...manifestFindings];
     if (facts?.failed) list.push(finding('limit', `The instrument's run was stopped: ${facts.failed} A call that outlasts its own deadline (a loop of slow built-in calls, say) stops the whole run.`));
@@ -344,7 +387,6 @@ function checkBehaviour(manifest, kind, facts) {
     }
     if (kind === 'session') return { findings: collect(list), stats };
 
-    // The key graded right, and exactly one right option.
     const gradeList = [];
     for (const e of ok) {
         if (!graded(manifest, e.item, e.item.key)) {
@@ -357,7 +399,6 @@ function checkBehaviour(manifest, kind, facts) {
     }
     list.push(...collect(gradeList, ok.length));
 
-    // Claims: measured on the picture, held to the key (or to their stated value).
     const numeric = manifest.input.kind === 'numeric';
     // One finding per claim, however many seeds it failed on: the first seed's
     // numbers and the count.
@@ -394,7 +435,20 @@ function checkBehaviour(manifest, kind, facts) {
     stats.worstClaimError = round(worst, 3);
     for (const { count, ...f } of perClaim.values()) list.push({ ...f, message: `${f.message} Seen on ${count} of ${ok.length} seeds.` });
 
-    // Leaks: the answer readable from the prompt, the alt or the picture's text.
+    // Marks on a scale (ticks, gridlines) that no claim names: nothing holds
+    // them to the scale, so each must be named and claimed with its value.
+    const unclaimed = new Map();
+    for (const e of ok) {
+        for (const s of e.scaleMarks || []) {
+            if (!s.count) continue;
+            const seen = unclaimed.get(s.scale);
+            if (seen) { seen.seeds++; seen.most = Math.max(seen.most, s.count); } else unclaimed.set(s.scale, { seeds: 1, most: s.count, first: e });
+        }
+    }
+    for (const [scale, u] of unclaimed) {
+        list.push(finding('scale-marks', `Up to ${u.most} shape${u.most > 1 ? 's' : ''} drawn on the scale "${scale}" carry no claim (on ${u.seeds} of ${ok.length} seeds). A learner reads the answer against ticks and marks, and nothing measures one no claim names: give each its own data-name and a position claim with the value it marks, { "type": "position", "mark": "tick-25", "scale": "${scale}", "value": 25 }.`, u.first));
+    }
+
     const keyed = ok.filter((e) => e.item.key !== undefined);
     stats.leaks = {};
     if (keyed.length >= 2) {
@@ -407,7 +461,30 @@ function checkBehaviour(manifest, kind, facts) {
         }
     }
 
-    // Measures: finite, declared, and never better further from the key.
+    // Hints and the promised tolerance: numeric items only. Hints are read in
+    // the picture's text and alt, never the prompt: its numbers are often
+    // givens that may sit near the answer.
+    if (numeric && keyed.length >= 2) {
+        stats.hints = {};
+        for (const [name, field] of [['alt', (it) => it.alt], ['picture text', (it) => it.texts.join(' ')]]) {
+            const r = hintsIn(keyed, manifest, field);
+            stats.hints[name] = r.seeds;
+            if (r.seeds >= CHECK.hintMin) {
+                list.push(finding('hint', `The ${name} prints a number the grader accepts as the answer on ${r.seeds} of ${keyed.length} seeds (${r.first.number} where the key is ${r.first.entry.item.key}). A number that changes from item to item, such as a distractor or an earlier reading, must stay further from the key than the tolerance (${manifest.input.tolerance}), or a learner who copies it is marked right.`, r.first.entry));
+            }
+        }
+        const tol = Number(manifest.input.tolerance);
+        const promised = new Map();
+        for (const e of keyed) {
+            for (const n of statedTolerances(e.item.prompt, manifest.input.unit)) {
+                if (Math.abs(n - tol) > 1e-9 * Math.max(1, tol) && !promised.has(n)) promised.set(n, e);
+            }
+        }
+        for (const [n, e] of promised) {
+            list.push(finding('tolerance', `The prompt tells the learner that an answer within ${n} counts, but the grader accepts answers up to ${tol} from the key (the manifest's tolerance). Say the tolerance the grader uses, or leave it out.`, e));
+        }
+    }
+
     const declared = manifest.measures || [];
     if (facts.measureError) list.push(facts.measureError);
     if (declared.length && !facts.hasMeasure) list.push(finding('measure', 'The manifest declares measures but the module exports no measure(response, key, facets).'));

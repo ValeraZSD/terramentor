@@ -1,35 +1,28 @@
 /**
  * The document a learner's code runs behind (src/runner/).
  *
- * Code answers are run in the learner's browser, never here. The page loads
- * this shell in an iframe sandboxed to `allow-scripts` alone, so the shell's
- * origin is opaque: it shares no cookie, storage or address with the app, and
- * the app's API refuses its requests (originGuard turns away origin `null`).
- * The shell runs nothing it is sent. It starts ONE worker from the source the
- * page hands it, passes the runtime files (Pyodide, QuickJS) and then the job
- * across, and relays the worker's answer back over a MessagePort; the code
- * itself only ever runs inside that worker.
+ * Code answers run in the learner's browser, never here. The page loads this
+ * shell in an iframe sandboxed to `allow-scripts` alone: its origin is opaque,
+ * so it shares no cookie, storage or address with the app, and the API refuses
+ * its requests (originGuard turns away origin `null`). The shell runs nothing
+ * it is sent. It starts ONE worker from the source the page hands it, passes
+ * the runtime files (Pyodide, QuickJS) and the job across, and relays the
+ * answer over a MessagePort.
  *
- * The walls are the browser's own, and all of them are in the policy below,
- * which a blob worker inherits from the document that made it:
- *   - no address of any kind: `default-src 'none'` and `connect-src 'none'`
- *     refuse fetch, XHR, WebSocket, EventSource and every subresource, so the
- *     code can reach neither the internet, the home network nor this app;
- *   - script only from the one inline bootstrap below (by its hash) and from
- *     `blob:`, which is how the worker and the runtimes' own modules arrive;
- *     `'unsafe-eval'` because Pyodide evaluates its own glue as it starts, and
- *     `'wasm-unsafe-eval'` to compile the two runtimes. Neither reaches the
- *     page: a frame's policy governs the frame alone, and the page keeps its
- *     `script-src 'self'`;
- *   - framed only by this app, and a sandbox of its own, so the shell opened
- *     in a tab is as cut off as it is in the frame.
+ * The walls are the policy below, which a blob worker inherits:
+ * - `default-src 'none'` and `connect-src 'none'` refuse every address: no
+ *   internet, home network or this app;
+ * - script only from the inline bootstrap (by hash) and `blob:`;
+ *   `'unsafe-eval'` because Pyodide evaluates its own glue,
+ *   `'wasm-unsafe-eval'` to compile the runtimes. Neither reaches the page,
+ *   whose policy stays `script-src 'self'`;
+ * - framed only by this app, with a sandbox of its own.
  *
- * Time is the shell's job: the worker is terminated when the runtime has not
- * started within `loadMs`, or when a phase (the reference solution, then the
- * learner's code) runs past `runMs`. Terminating a worker stops a busy loop,
- * wasm included, which the interpreters' own interrupt hooks do not
- * reliably do. The page holds a second timer a little longer than each of
- * these and removes the whole frame if the shell itself stops answering.
+ * Time is the shell's job: the worker is terminated if the runtime has not
+ * started within `loadMs`, or a phase (reference solution, then learner's code)
+ * runs past `runMs`. Terminating stops a busy loop, wasm included, which the
+ * interpreters' interrupt hooks do not reliably do. The page holds a second,
+ * longer timer and removes the frame if the shell stops answering.
  *
  * No imports: the client reads the path and limits from this file too.
  */

@@ -1352,7 +1352,7 @@ const helpedHere = [
         /const left = \(i: number\) => out\.has\(i\) \|\| unmarked\.has\(i\) \|\| helpedOut\.has\(i\);/],
     // Kept by placement, not in the window: closed and opened again, it resumes at that question.
     ['placement sends `helped` with the answer, every question pressed on kept by placement across the window closing, never a press while one is checked', 'src/components/PlacementModal.tsx',
-        /const helpedPlacement = new Map<number, Set<number>>\(\);[\s\S]*if \(!probe \|\| !question \|\| verdict \|\| busy\) return;[\s\S]*helpedPlacement\.set\(probe\.id, marked\.add\(question\.index\)\)[\s\S]*api\.answerPlacement\(probe\.id, question\.index, answer, !!helpedPlacement\.get\(probe\.id\)\?\.has\(question\.index\)\)/],
+        /const helpedPlacement = new Map<number, Set<number>>\(\);[\s\S]*if \(!probe \|\| !question \|\| verdict \|\| busy\) return;[\s\S]*helpedPlacement\.set\(probe\.id, marked\.add\(question\.index\)\)[\s\S]*api\.answerPlacement\(probe\.id, question\.index, answer, !!helpedPlacement\.get\(probe\.id\)\?\.has\(question\.index\)[,)]/],
     ['a drill with Explain used is not scored', 'src/components/drills/DrillPlayer.tsx', /Explain was used \(not scored\)/],
 ];
 for (const [what, file, re] of helpedHere) ok(what, re.test(read(file)), file);

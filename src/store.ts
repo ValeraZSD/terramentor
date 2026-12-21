@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -9,12 +9,13 @@ import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
 import { createdToast } from './utils/outlineWords';
+import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
-import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, unseenAfterMerge } from './utils/feedPlacement';
+import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, streamWait, unseenAfterMerge } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
@@ -41,6 +42,7 @@ import { taskPlace, placeRoute } from './utils/taskPlace';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
 import { loadedRunner } from './runner/load';
+import type { AnswerTiming } from './utils/answerClock';
 import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
@@ -83,7 +85,7 @@ function feedAnswerSaved(key: string, nodeId?: number) {
     }
 }
 
-type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas';
+type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas' | 'teacher';
 /**
  * TWO QUESTIONS, NOT FOUR ANSWERS.
  *
@@ -744,7 +746,7 @@ function mergeFeedPage(
         // closed, AI off): the topics that waited under it go ahead too.
         const unhidden = stream ? unseenAfterMerge([], state.feedCards, state.feedCards, state.feedLessonWrites, writes) : new Set<string>();
         return {
-            feedCards: unhidden.size ? deliverAhead(state.feedCards, unhidden, readFeedFront()) : state.feedCards,
+            feedCards: unhidden.size ? deliverAhead(state.feedCards, unhidden, readFeedFront(), streamWait(state.feedCards, state.feedLessonWrites).hidden) : state.feedCards,
             feedReplacedKeys: state.feedReplacedKeys,
         };
     }
@@ -754,7 +756,8 @@ function mergeFeedPage(
     const { slots, replace } = pullSlots(saved.cards, state.feedLessonWrite, state.feedLessonWrites, state.feedReplacedKeys);
     const placed = placeCheckpoints(saved.cards, saved.rest, slots, replace);
     const cards = !stream ? placed
-        : deliverAhead(placed, unseenAfterMerge(fresh, saved.cards, placed, state.feedLessonWrites, writes), frontIn(saved.cards, placed, readFeedFront()));
+        : deliverAhead(placed, unseenAfterMerge(fresh, saved.cards, placed, state.feedLessonWrites, writes), frontIn(saved.cards, placed, readFeedFront()),
+            streamWait(saved.cards, state.feedLessonWrites).hidden);
     return { feedCards: cards, feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(saved.cards, placed)] };
 }
 /**
@@ -1171,9 +1174,10 @@ interface AppState {
         kind: 'lesson' | 'question' | 'recall';
         feedItemId?: number | null;
         nodeId?: number;
-        result?: { correct?: boolean; answer?: string; gradedBy?: 'local' | 'ai' | 'fallback' | 'run'; read?: boolean };
+        result?: FeedConsumeResult;
         attemptId?: string;
         uuid?: string;
+        timing?: AnswerTiming;
     }, shown?: unknown) => Promise<boolean>;
     /** Send the answers kept on this device while the computer was gone, oldest first. */
     sendKeptAnswers: () => Promise<void>;
@@ -1391,7 +1395,7 @@ interface AppState {
     /** Put the wrap dialog's topic in a new phase or section named `title`; false when it failed (a toast says so). */
     wrapTopic: (title: string) => Promise<boolean>;
     closeWrapAsk: () => void;
-    updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => Promise<boolean>;
+    updateNode: (id: number, updates: NodeUpdate) => Promise<boolean>;
     skipNode: (id: number) => Promise<boolean>;
     deleteNode: (id: number) => Promise<void>;
     moveNode: (id: number, parentId: number | null, position: number) => Promise<void>;
@@ -1789,6 +1793,7 @@ export const useStore = create<AppState>((set, get) => ({
         else if (view === 'today') nav('/');
         else if (view === 'projects') nav('/projects');
         else if (view === 'atlas') nav('/atlas');
+        else if (view === 'teacher') nav('/teacher');
         else { const pid = get().currentProjectId; nav(pid ? `/project/${pid}` : '/'); }
     },
 
@@ -2848,7 +2853,7 @@ export const useStore = create<AppState>((set, get) => ({
                 let res: Awaited<ReturnType<typeof api.consumeFeedCard>> | undefined;
                 try {
                     if (kept.kind === 'feed') res = await api.consumeFeedCard(kept.payload);
-                    else await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id);
+                    else await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id, { responses: kept.responses, timings: kept.timings });
                 } catch (e: unknown) {
                     // Gone again, or no reply: kept, and this pass stops; the
                     // next one starts when the computer answers.
@@ -3075,8 +3080,8 @@ export const useStore = create<AppState>((set, get) => ({
             if (get().view !== 'settings') set({ view: 'settings' });
             return;
         }
-        // GLOBAL VIEWS (Today hub, projects grid, atlas): clear any open project.
-        if (view === 'today' || view === 'projects' || view === 'atlas') {
+        // GLOBAL VIEWS (Today hub, projects grid, atlas, screen teacher): clear any open project.
+        if (view === 'today' || view === 'projects' || view === 'atlas' || view === 'teacher') {
             const s = get();
             if (s.view !== view || s.currentProjectId !== null) {
                 set({
@@ -3271,6 +3276,7 @@ export const useStore = create<AppState>((set, get) => ({
     updateNode: async (id, updates) => {
         try {
             await api.updateNode(id, updates);
+            rememberNodeText(id, updates);
             await get().refreshNodes();
             const projectId = get().currentProjectId;
             if (projectId) {
@@ -3416,6 +3422,9 @@ export const useStore = create<AppState>((set, get) => ({
         const now = new Set(nodes.map(n => n.id));
         const gone = (id: number | null) => id != null && before.has(id) && !now.has(id);
         if (gone(get().selectedNodeId) || gone(get().studyNodeId)) void get().selectNode(null);
+        // What made this refresh (an assistant edit, an import) may have
+        // rewritten the open topic's text, which the outline does not carry.
+        outlineReread();
     },
 
     loadResources: async (nodeId) => {

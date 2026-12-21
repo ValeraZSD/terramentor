@@ -116,6 +116,8 @@ const enPlurals: Record<string, string> = {
     "{{count}} months_other": "{{count}} months",
     "{{count}} more change on GitHub_one": "{{count}} more change on GitHub",
     "{{count}} more change on GitHub_other": "{{count}} more changes on GitHub",
+    "{{count}} more photos_one": "{{count}} more photo",
+    "{{count}} more photos_other": "{{count}} more photos",
     "{{count}} more words get a meaning written by AI, checked, then added._one": "{{count}} more word gets a meaning written by AI, checked, then added.",
     "{{count}} more words get a meaning written by AI, checked, then added._other": "{{count}} more words get a meaning written by AI, checked, then added.",
     "{{count}} needs your choice_one": "{{count}} needs your choice",

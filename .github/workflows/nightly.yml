@@ -9,7 +9,8 @@
 # same check. When both hold it publishes main as a GitHub
 # prerelease `X.Y.Z-nightly.YYYYMMDD.N`, where X.Y.Z is the next minor after the
 # newest stable tag (or package.json's version when a release pull request has
-# put it further ahead) and N counts that day's nightlies. Its image is tagged
+# put it further ahead, or the minor after that once its release/X.Y branch is
+# cut) and N counts that day's nightlies. Its image is tagged
 # `nightly` and its exact version, never `latest`. A commit whose nightly
 # failed is not retried every hour; the next commit is. Running this workflow
 # by hand with "nightly" skips the six-hour wait and retries a failed commit,
@@ -19,20 +20,24 @@
 # "nightly" input (its tag: the build that was tried), not main's head and not
 # whichever nightly is newest, so what reaches everyone is the code nightly
 # users already ran (rebuilt, since the version is part of the build), and main
-# can keep merging while it is checked. When a fix for that release was needed,
-# it went onto `release/X.Y`, a branch started at the named nightly's commit,
-# and the stable is built from that branch's head instead. Its version is the
-# one package.json carries at the commit built, so the order is:
+# can keep merging while it is checked. The release gets its own branch,
+# `release/X.Y`, at the named nightly's commit as soon as it is named; its
+# cherry-picked fixes and its release review land there, and the stable is built from
+# that branch's head. Its version is the one package.json carries at the
+# commit built, so the order is:
 #   1. merge a release pull request (package.json version + its CHANGELOG.md line);
-#   2. let a nightly build it (or run this with "nightly"), and try that build;
-#   3. run this with "stable" and that nightly's tag.
+#   2. let a nightly build it (or run this with "nightly"), try that build, and
+#      start release/X.Y at its commit;
+#   3. at least three days after that nightly came out, run this with "stable"
+#      and that nightly's tag.
 # It refuses, saying which step is missing, when package.json there is not
-# newer than the latest stable tag or CHANGELOG.md has no section for it.
-# CONTRIBUTING.md (Releasing) has the whole cut, release branch included.
+# newer than the latest stable tag, CHANGELOG.md has no section for it, the
+# release review does not cover it, or (for X.Y.0) the nightly is under three
+# days old. CONTRIBUTING.md (Releasing) has the whole cut.
 #
 # Pushing a `vX.Y.Z` tag by hand still releases exactly that commit, through
 # release.yml directly, for the day the commit to ship is not a nightly's; it
-# has to be on main or on release/X.Y.
+# has to be on main or on release/X.Y, and it skips the three-day wait.
 #
 # The decisions are tools/release.mjs (plan, promote), unit-tested in
 # tools/release-gates.mjs. `node tools/release.mjs plan` on any clone prints

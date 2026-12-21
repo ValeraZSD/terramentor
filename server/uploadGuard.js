@@ -2,16 +2,11 @@ import { apiError, keyed } from './clientError.js';
 /**
  * The aggregate cap on a multipart upload, checked before multer reads a byte.
  *
- * multer's caps are PER FILE: `files: 100` × a 25 MB file cap is 2.5 GB of
- * memory if they all land at once (the routes that buffer in memory), or of
- * the learner's disk (the course and library uploads, which write there).
- * `Content-Length` is what bounds the whole body, so a request is judged
- * on it: over the cap is refused with 413, and a body that carries no usable
- * length at all (a chunked upload) is refused with 411 rather than let through
- * on the per-file caps alone, because that is the one shape the aggregate
- * check cannot see. Browsers always send `Content-Length` on a file upload, so
- * no supported client meets the 411; a scripted client that streams gets told
- * what to send.
+ * multer's caps are per file, so many large files add up in memory or on the
+ * learner's disk. `Content-Length` bounds the whole body: over the cap is
+ * refused with 413, and no usable length (a chunked upload) with 411, the one
+ * shape the aggregate check cannot see. Browsers always send it on a file
+ * upload.
  */
 export function rejectOversizedBody(capBytes) {
     const capMb = Math.round(capBytes / (1024 * 1024));

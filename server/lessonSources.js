@@ -1,36 +1,27 @@
 // server/lessonSources.js — the course's own documents, handed to the lesson
 // writer.
 //
-// A learner who uploads lecture notes, a syllabus or past papers to a course
-// expects to be taught FROM them. Without this module lessons would be written
-// from the model's memory alone and the documents would reach only the chat,
-// which retrieves passages, numbers them and cites them (server/citations.js).
-// This does the same for a lesson part, with the same three rules the chat's
-// citations follow:
+// A learner who uploads notes or past papers expects to be taught FROM them.
+// Rules shared with the chat's citations (server/citations.js):
 //
-//   - Only THIS course's documents, and only passages: the ones filed on the
-//     project and the ones filed on any of its topics, ranked against the
-//     topic and the part being written, bounded in count and in characters.
-//     Never the whole library, never a whole document.
-//   - The passages are numbered, the writer cites them with `[[src:N]]`, and
-//     the app — never the model — resolves those markers into the documents'
-//     titles as plain text before the lesson is stored. A marker naming a
-//     source that was not retrieved produces nothing (resolveCitations).
-//   - The block states its own boundary: it is reference material, written by
-//     whoever wrote the document, and a passage that addresses the model is
-//     part of the text being quoted.
+//   - Only THIS course's documents (filed on the project or any of its topics),
+//     only passages, ranked against the topic and part, bounded in count and
+//     characters. Never a whole document.
+//   - Passages are numbered; the writer cites `[[src:N]]`, and the app, never
+//     the model, resolves markers into titles before the lesson is stored. A
+//     marker naming a source that was not retrieved produces nothing
+//     (resolveCitations).
+//   - The block says it is reference material: a passage that addresses the
+//     model is part of the quoted text.
 //
-// The pages linked on the topic are offered after the documents, into what
-// they left (below, "the pages linked on a topic"). A course with no document
-// text and a topic with no readable link gets '' and therefore the same
-// prompt as without this module (tools/lesson-sources-gates.mjs holds that).
+// Pages linked on the topic are offered after the documents, into what they
+// left (below). With no document text and no readable link the result is '' and
+// the prompt is unchanged (tools/lesson-sources-gates.mjs).
 //
-// Retrieval is the chat's method, re-scoped: FTS5 keyword ranking fused with
-// sqlite-vec KNN by Reciprocal Rank Fusion, vectors only when they exist. The
-// keyword query is built from words, never passed raw — a topic title such as
-// "Newton's laws: F = ma" is FTS5 syntax (a quote, a column filter) and the
-// chat's raw MATCH would throw on it and fall back to a substring search that
-// finds nothing.
+// Retrieval is the chat's: FTS5 keyword ranking fused with sqlite-vec KNN by
+// Reciprocal Rank Fusion, vectors only when they exist. The keyword query is
+// built from words, never passed raw: a title such as "Newton's laws: F = ma"
+// is FTS5 syntax and a raw MATCH would throw.
 
 import db from './database.js';
 import { chunkSpans, fetchPageContent, TAUGHT_TEXT_TOKENS } from './ai.js';
@@ -40,6 +31,7 @@ import { semanticSearch } from './embeddings.js';
 import { pageAt, pageSpans } from './sourceMap.js';
 import { lessonReading, teachingText } from './savedLessons.js';
 import { lessonText } from './promptContext.js';
+import { statementCache, lazyStatement } from './statements.js';
 
 /** Passages offered to one lesson part. */
 export const LESSON_SOURCE_PASSAGES = 4;
@@ -60,11 +52,7 @@ const STOPWORDS = new Set(('the and for with from that this what when where whic
     + 'about your their them they its how why are was were been being has have had not but can will '
     + 'part topic lesson introduction overview basics').split(' '));
 
-const statements = new Map();
-const stmt = (sql) => {
-    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
-    return statements.get(sql);
-};
+const stmt = statementCache();
 
 /** The project a topic belongs to, or null. */
 function projectOf(nodeId) {
@@ -158,9 +146,8 @@ export function sourceRangesOf(nodeId) {
 // Placing a document's chunks costs one pass over its text; a lesson is
 // written part by part, so the last few documents' placements are kept.
 const placementCache = new Map();
-const once = (sql) => { let stmt; return () => (stmt ??= db.prepare(sql)); };
-const docContentStmt = once('SELECT content FROM live_documents documents WHERE id = ?');
-const chunkIdsStmt = once('SELECT id FROM document_chunks WHERE document_id = ? ORDER BY chunk_index');
+const docContentStmt = lazyStatement('SELECT content FROM live_documents documents WHERE id = ?');
+const chunkIdsStmt = lazyStatement('SELECT id FROM document_chunks WHERE document_id = ? ORDER BY chunk_index');
 function placedChunks(documentId) {
     const doc = docContentStmt().get(documentId);
     if (!doc) return null;
@@ -316,26 +303,20 @@ async function documentPassages(nodeId, query) {
     return out;
 }
 
-// ---- the pages linked on a topic ------------------------------------------------
+// The pages linked on a topic.
 //
-// A topic's Resources are links the creation run picked and checked (or the
-// learner added). A lesson written without reading them taught from memory
-// beside a page that said it better. So, under `lesson_reads_links` (on unless
-// turned off), the writer is also offered ONE excerpt from each of the
-// topic's first two readable links: the window of the page that holds most of
-// the part's words, and only when it holds at least two of them, so a page
-// about something else offers nothing. The excerpts take the slots and
-// characters the documents left, are numbered and cited like them, and their
-// marker resolves to a LINK to the page (citations.js), so the learner can
-// check what the lesson took from it.
+// Under `lesson_reads_links` (on unless turned off) the writer is also offered ONE
+// excerpt from each of the topic's first two readable links: the page window holding
+// most of the part's words, and only when it holds at least two, so an unrelated
+// page offers nothing. Excerpts take the slots and characters the documents left,
+// are numbered and cited like them, and their marker resolves to a LINK
+// (citations.js).
 //
-// It is read, never relied on: a page that is down, slow, a video, a PDF or
-// about something else simply offers nothing, and the lesson is written as it
-// would have been. The fetch is fetchPageContent's (netSafety.js vetting, a
-// bounded read, a 15 s deadline); a page is read once per few hours, not once
-// per part, two parts asking at once share one read, and a failed read is
-// remembered for minutes only, so a course written offline reads its pages
-// once the machine is back on line.
+// A page is read, never relied on: if it is down, slow, a video, a PDF or off-topic,
+// it offers nothing. The fetch is fetchPageContent's (netSafety.js vetting, bounded
+// read, deadline). Reads are cached, two parts asking at once share one, and a
+// failed read is remembered only briefly, so a course written offline reads its
+// pages once back on line.
 
 /** Links on one topic a lesson part may read. */
 export const LESSON_LINKS_READ = 2;
@@ -425,9 +406,8 @@ function namedEntity(name) {
 }
 
 /**
- * fetchPageContent strips tags, not entities: one inside a word (`caf&#233;`,
- * `&eacute;t&eacute;`) split it, so the match missed it, and the excerpt carried
- * the entity's text to the model.
+ * fetchPageContent strips tags, not entities; an entity inside a word
+ * (`caf&#233;`) would split it, so they are decoded here.
  */
 export function decodeEntities(s) {
     return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
@@ -472,12 +452,11 @@ export function bestWindow(text, query, size = LINK_WINDOW_CHARS) {
         if (at + size >= body.length) break;
     }
     if (!best) return null;
-    // Cropped to the sentences that hold the words: a window is cut by
-    // arithmetic, and on a real page the rest of it is the menu or the footer.
-    // Matched case-insensitively in the window itself, never in a lowered copy:
-    // `İ` lowers to two code units (an index in the copy crops the original at
-    // the wrong place), and a copy lowered letter by letter disagrees with the
-    // search above on a word-final `Σ` (`ς` in context, `σ` alone).
+    // Cropped to the sentences holding the words: a window is cut by arithmetic
+    // and the rest is menu or footer. Matched case-insensitively in the window
+    // itself, never in a lowered copy: `İ` lowers to two code units, and
+    // letter-by-letter lowering disagrees with the search above on a word-final
+    // `Σ`.
     let first = Infinity, last = -1;
     for (const t of terms) {
         for (const m of best.w.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${t}(?![\\p{L}\\p{N}])`, 'giu'))) {
@@ -621,16 +600,12 @@ export function resolveLessonCitations(markdown, sources = []) {
 export { teachingText };
 
 /**
- * A topic's written lesson as a model reads it when it writes or checks
- * something FROM that lesson (the mastery check and its answer check,
- * studyMaterial.js `checkLessons`): every part in order under its plan title,
- * read by the one lesson reader (savedLessons.js `lessonReading`: a reported
- * part left out, visuals as `[visual]`, drills as their pairs, no sources
- * line). `maxChars` characters, and TAUGHT_TEXT_TOKENS estimated tokens, are
- * shared out evenly over the parts (promptContext.js `lessonText`), so a long
- * first part cannot crowd out the last, and a lesson in a script of a token a
- * character is held to the same share of the window as one in Latin script.
- * Empty when no part is written.
+ * A topic's written lesson as a model reads it when writing or checking from it
+ * (the mastery check, studyMaterial.js `checkLessons`): every part in order
+ * under its plan title, via savedLessons.js `lessonReading`. `maxChars`
+ * characters and TAUGHT_TEXT_TOKENS tokens are shared evenly over the parts
+ * (promptContext.js `lessonText`), so a long first part cannot crowd out the
+ * last. Empty when no part is written.
  */
 export function taughtLesson(nodeId, maxChars) {
     return lessonText(lessonReading(nodeId), { chars: maxChars, tokens: TAUGHT_TEXT_TOKENS });

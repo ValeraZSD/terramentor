@@ -22,32 +22,21 @@ import { apiError, errorBody, errorFields, keyed, publicBody } from '../clientEr
 
 const app = routeTable('visuals');
 
-// Repair a broken visual spec (render-validate-repair loop). The frontend calls
-// this when a ```mermaid / ```vega-lite / ```plot / ```smiles / ```math block
-// fails to render, passing the raw spec and the renderer's parse error.
-//
-// A BACKGROUND TASK, like the author endpoint further down, and not a bare SSE
-// response that aborts the model call the moment the socket closes: the OS
-// drops the socket when a phone's app goes to the background, so a rebuild
-// tied to the socket dies whenever the learner switches apps and they come
-// back to the same broken drawing. The rebuild runs to the end whatever
-// the socket does, is cancelled only through the dock (or the block's Cancel,
-// which cancels the task by id), and a client that re-POSTs the identical
-// request — which is what the returning phone does — joins the running task
-// through `dedupeKey` and has its progress replayed.
+// Repair a broken visual spec (render-validate-repair loop): the client sends
+// the raw spec and the renderer's parse error.
+// Runs as a background task, not tied to the socket: a phone dropping the socket
+// must not abort the rebuild. Cancel only through the dock or the task id. A
+// client re-POSTing the identical request joins the running task through
+// `dedupeKey` and has its progress replayed.
 async function runVisualRepair({ kindText, code, error, feedback, brief, feedbackId, themeText, lang, emit, signal }) {
     const revising = typeof feedback === 'string' && feedback.trim().length > 0;
     try {
         let full = '';
-        // The client draws ONE bar over what can be two model calls, so every
-        // frame names its phase, its running length, its reasoning length and
-        // the length this phase is expected to reach. A bare running length
-        // scaled against the BRIEF would pin the bar at the 99% clamp for the
-        // whole of the drawing call — the slow one — and report nothing while a
-        // reasoning model is thinking. A phase's estimate is a yardstick, never a promise: the client's
-        // ramp handles an answer that runs past it (repairProgress.ts).
-        // `progress` rides along so the task's replay accumulator (tasks.js
-        // keeps `progress`, not `chars`) has a running length for the dock.
+        // One bar covers up to two model calls, so every frame names its phase, running length,
+        // reasoning length and expected length (`est`). A length scaled against the brief alone
+        // would pin the bar at its clamp during the slow drawing call. `est` is a yardstick; the
+        // client ramp handles overruns (repairProgress.ts).
+        // `progress` is what the task's replay accumulator keeps for the dock.
         const firstPhase = revising && brief && VISUAL_BRIEF_KINDS.has(kindText) ? 'brief' : 'spec';
         const firstEst = Math.max(1, code.trim().length);
         let firstThinking = 0;
@@ -63,19 +52,15 @@ async function runVisualRepair({ kindText, code, error, feedback, brief, feedbac
         const revised = stripCodeFence(full);
         const briefChanged = revised.trim() !== code.trim();
 
-        // A BRIEF-backed visual: the words were revised above, but the reader
-        // was looking at a DRAWING, and their note has to reach it: drawing from
-        // the new words alone, with no previous drawing, could not fix a brief
-        // that already said what they asked for. So the
-        // drawing is revised HERE, from the reader's own words plus the cached
-        // previous drawing, and cached under the revised brief's hash so the
-        // client's cache-first resolve finds it without a second model call.
+        // A brief-backed visual: the reader's note must reach the DRAWING, so it
+        // is revised here from their words plus the cached previous drawing. It
+        // is cached under the revised brief's hash so the client's cache-first
+        // resolve finds it.
         let drawing = null;
         if (revising && brief && VISUAL_BRIEF_KINDS.has(kindText)) {
             const nextBrief = briefChanged ? revised : code;
             const previous = getCachedVisual(visualBriefHash(kindText, code.trim()))?.spec || '';
-            // The drawing this one replaces is a real yardstick for its length;
-            // with no cached previous, a middling animation's worth of markup.
+            // Yardstick: the previous drawing's length, else a middling default.
             const drawEst = Math.max(500, previous.trim().length || 4500);
             let drawChars = 0, drawThinking = 0;
             const emitDraw = () => emit({ phase: 'draw', chars: drawChars, progress: drawChars, thinking: drawThinking, est: drawEst });
@@ -96,8 +81,7 @@ async function runVisualRepair({ kindText, code, error, feedback, brief, feedbac
             drawing = { spec: result.spec, changed: result.spec.trim() !== previous.trim() };
         }
 
-        // Close the loop on the learner's report: the record is only a bug
-        // report once it carries what the model did about it (visualFeedback.js).
+        // Record what the model did about the report (visualFeedback.js).
         if (revising && feedbackId) {
             recordVisualOutcome(String(feedbackId), {
                 revisedSpec: revised,
@@ -117,12 +101,10 @@ async function runVisualRepair({ kindText, code, error, feedback, brief, feedbac
 }
 
 app.post('/api/ai/repair-visual', (req, res) => {
-    // Two jobs, one endpoint, because the client shows one progress bar for
-    // both: `error` is a renderer exception (the spec is broken), `feedback` is
-    // a PERSON saying the drawing is wrong (the spec renders fine). They take
-    // different prompts — see reviseVisualPrompt in ai.js — and telling a model
-    // that a working spec "failed with error: the axes do not move" sends it
-    // looking for a syntax fault that is not there.
+    // Two jobs, one endpoint (one progress bar): `error` is a renderer
+    // exception, `feedback` is a person saying the drawing is wrong. They need
+    // different prompts (reviseVisualPrompt in ai.js): telling a model a working
+    // spec failed sends it hunting a syntax fault.
     const { kind, code, error, feedback, brief, feedbackId, theme } = req.body || {};
     if (!kind || !code) return res.status(400).json(apiError('Missing required fields: kind, code'));
     const kindText = String(kind);
@@ -131,11 +113,9 @@ app.post('/api/ai/repair-visual', (req, res) => {
     const feedbackText = typeof feedback === 'string' ? feedback : '';
     const revising = feedbackText.trim().length > 0;
     const themeText = typeof theme === 'string' ? theme : '';
-    // The same spec with the same complaint is the same rebuild: a second
-    // request joins the first rather than starting a second model call. The
-    // theme is part of it because "make it white" is a different instruction
-    // on a dark page (readerColourNote), and the course's language because the
-    // prompt names it (`lang`).
+    // The same spec with the same complaint is one rebuild: a second request
+    // joins the first. Theme and the course's language are in the key because
+    // both change the prompt.
     const repairFrom = visualTaskOrigin(req);
     const lang = repairFrom.fields.nodeId ? getNodeLanguage(repairFrom.fields.nodeId) : null;
     const dedupeKey = 'visual-repair:' + createHash('sha1')
@@ -166,9 +146,8 @@ app.post('/api/ai/repair-visual/:id/unusable', (req, res) => {
     res.json({ success: true });
 });
 
-// A title and caption for a visual leaving the app as an image or GIF. The
-// picture goes without the lesson around it, so the export can carry one line
-// of context; the learner edits the words before saving, this only drafts them.
+// Drafts a title and caption for a visual leaving the app as an image or GIF.
+// The learner edits the words before saving.
 app.post('/api/ai/visual/caption', async (req, res) => {
     const { kind, spec, context, nodeId } = req.body || {};
     if (typeof kind !== 'string' || !kind.trim()) return res.status(400).json(apiError('kind required'));
@@ -184,14 +163,9 @@ app.post('/api/ai/visual/caption', async (req, res) => {
     }
 });
 
-// VISUAL FEEDBACK — what a person said was wrong with a drawing.
-//
-// A visual that renders and is WRONG throws nothing: the repair loop cannot see
-// it, the coherence gate cannot see it, and the only detector is a learner who
-// knows what they were meant to be looking at. These endpoints are that
-// detector's memory. Nothing is sent anywhere — the app appends to a local file
-// and hands it back when asked, so a learner who wants to open an issue has the
-// spec, their own words and the model's answer already in one place.
+// Visual feedback: what a person said was wrong with a drawing. A drawing that
+// renders but is wrong throws nothing, so only a learner can detect it. Nothing
+// is sent anywhere: reports append to a local file the learner can export.
 
 app.post('/api/visual-feedback', (req, res) => {
     const { kind, language, spec, feedback, surface, nodeId, messageId, theme } = req.body || {};
@@ -201,18 +175,16 @@ app.post('/api/visual-feedback', (req, res) => {
     if (typeof spec !== 'string' || !spec.trim()) {
         return res.status(400).json(apiError('spec (non-empty string) required'));
     }
-    // The model that drew it is part of the report: a lesson authored by a 4B
-    // and one authored by a 30B are not the same artifact (the provenance rule).
-    // The drawing is older than this request, so the best name is the first
-    // choice of the job that draws there: the chat's, or the course's.
+    // The model that drew it is part of the report. The drawing predates this
+    // request, so the best name is the first choice of the job that draws there
+    // (chat or course).
     const ai = firstChoice(messageId ? 'conversation' : 'courses');
     const id = recordVisualFeedback({
         kind, language, spec, feedback, surface, nodeId, messageId, theme,
         provider: ai?.provider, model: ai?.model, appVersion: appVersion()?.version,
     });
-    // No id means no line was written (the log is full, or the volume refused
-    // it). Handing back an id anyway would tell the learner their report was kept
-    // and tie a later outcome to a record that does not exist.
+    // No id means no line was written. Returning an id anyway would tell the
+    // learner the report was kept and tie a later outcome to a missing record.
     if (!id) return res.status(507).json(keyed('The report log is full or cannot be written, so this report was not saved.'));
     res.json({ id });
 });
@@ -221,9 +193,9 @@ app.get('/api/visual-feedback', (req, res) => {
     res.json(visualFeedbackSummary());
 });
 
-// The whole file, as a download. `.jsonl` and not `.json` on purpose: it is one
-// record per line so it can be appended to safely and read with grep, and a
-// half-written last line never invalidates the rest.
+// The whole file, as a download. `.jsonl` on purpose: one record per line
+// appends safely, greps, and a half-written last line never invalidates the
+// rest.
 app.get('/api/visual-feedback/export', (req, res) => {
     const body = readVisualFeedback();
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -236,40 +208,26 @@ app.delete('/api/visual-feedback', (req, res) => {
     res.json({ success: ok, path: visualFeedbackPath() });
 });
 
-// INTERACTIVE WIDGETS (```widget spec → compiled sandbox HTML)
-//
-// The tutor's reply carries only a small functional spec; compiling it into a
-// runnable widget is a separate, queued LLM pass (the "construction crew" of
-// the two-pass split — see widgetCompilePrompt in ai.js). Running it through
-// tasks.js means a compile requested mid-reply starts only AFTER the chat
-// generation that emitted the spec finishes — on a single-threaded local model
-// the reply always streams to completion first, then queued widgets build one
-// by one. Verified builds are cached in widget_builds by spec hash, so
-// reopening an old chat renders instantly with zero LLM calls.
-//
-// The compile itself lives in server/widgets.js because feedGen shares it: the
-// feed PRE-builds a lesson's widget in the background, so by the time the card
-// is served the cache is already warm and this endpoint answers from it.
+// Interactive widgets (```widget spec → compiled sandbox HTML). The reply
+// carries a small spec; compiling is a separate queued LLM pass
+// (widgetCompilePrompt in ai.js), so it starts only after the chat generation
+// that emitted the spec finishes. Verified builds are cached in widget_builds
+// by spec hash.
+// The compile lives in server/widgets.js because feedGen shares it to pre-build
+// a lesson's widget.
 
 /**
- * The cache-first front of both build endpoints (widget compile, visual
- * author), which differ only in what they build. Answers the request itself and
- * returns true when no NEW task should be started:
- *   - a cached build answers at once, off the queue and out of the dock;
- *   - a build already RUNNING is joined — for a `cacheOnly` lookup too, so a
- *     re-opened message or a second device shows the build in progress rather
- *     than "not built yet" beside a build the server is halfway through;
- *   - `cacheOnly` otherwise answers a miss (with the last recorded failure, so
- *     the offer can say what happened last time);
- *   - `auto` (a build nobody pressed for — a finished answer's widget) is
- *     declined when the kind is switched off, the model gate does not offer it,
- *     or this model already failed this build (visualBuilds.js). That includes
- *     an unasked HEAL of a broken cached build (`auto` with `error`), which is
- *     otherwise the one path that could rebuild on every render. One that
- *     passes still takes a slot of its MESSAGE's small allowance, and of the
- *     hour's (`claimUnaskedBuild`); past them it is declined as `cap` or
- *     `cap-hour`. An unasked heal joins a build already running first.
- * An explicit rebuild (`force`) or a fix pass nobody-else started goes to the queue.
+ * The cache-first front of both build endpoints (widget compile, visual author).
+ * Answers the request itself and returns true when no NEW task should be started:
+ * - a cached build answers at once, off the queue and out of the dock;
+ * - a running build is joined, for a `cacheOnly` lookup too;
+ * - `cacheOnly` otherwise answers a miss, with the last recorded failure;
+ * - `auto` (a build nobody pressed for) is declined when the kind is off, the model
+ *   gate does not offer it, or this model already failed this build
+ *   (visualBuilds.js). That includes an unasked heal of a broken cached build. One
+ *   that passes takes a slot of its message's and the hour's allowance
+ *   (`claimUnaskedBuild`), else it is declined as `cap` or `cap-hour`.
+ * An explicit rebuild (`force`) or a fix pass goes to the queue.
  */
 function declineUnasked(req, res, kind, hash) {
     let verdict = autoBuildVerdict({ kind, hash });
@@ -285,14 +243,12 @@ function declineUnasked(req, res, kind, hash) {
 }
 
 /**
- * Stream a drawing ahead to a lookup that found it running: that it runs, how
- * far it has got, then the drawing, or a miss (naming the failure when one was
- * recorded, as a lookup after it would). The drawing itself never stops for a
- * reader that leaves.
- *
- * `startBuild` (a press only): the feed's drawing was cancelled (its run was
- * stopped), which is no answer to a reader who asked for the picture, so the
- * press gets the build it asked for, on this same stream.
+ * Stream a drawing ahead to a lookup that found it running: that it runs, its
+ * progress, then the drawing or a miss (naming a recorded failure). The drawing
+ * never stops for a reader that leaves.
+ * `startBuild` (a press only): the feed's drawing was cancelled, which is no
+ * answer to a reader who asked, so the press gets its build on this same
+ * stream.
  */
 function joinDrawingAhead(req, res, hash, entry, { lookup, startBuild = null }) {
     const { write, end, stopKeepAlive } = startSseResponse(req, res);
@@ -312,11 +268,9 @@ function joinDrawingAhead(req, res, hash, entry, { lookup, startBuild = null }) 
             return end();
         }
         if (out.spec) write({ done: true, spec: out.spec, briefHash: hash });
-        // A lookup that finds nothing is a miss, naming the failure on record
-        // exactly as a lookup after the drawing would; a press (or an unasked
-        // build) that joined it reads a miss as an empty drawing, so it is told
-        // the drawing stopped, in words fit to show (clientError.js: a model
-        // endpoint's refusal without its address or reply, no path).
+        // A lookup that finds nothing is a miss naming the recorded failure. A
+        // press or unasked build reads a miss as an empty drawing, so it is told
+        // the drawing stopped, in words fit to show (clientError.js).
         else if (lookup) {
             const failed = out.recorded ? buildFailure(hash) : null;
             write({ miss: true, ...(failed ? { lastError: failed.reason || '' } : {}) });
@@ -325,10 +279,9 @@ function joinDrawingAhead(req, res, hash, entry, { lookup, startBuild = null }) 
         else write(publicBody(out.error ?? new Error('The drawing failed.')));
         end();
     }).catch((err) => {
-        // The drawing's own bookkeeping threw (its failure record, its retry
-        // test), or starting the press's build did: the reader still gets an
-        // ending, never a stream left open. The error is logged with a
-        // reference; a lookup reads it as a miss, a press as that reference.
+        // The drawing's bookkeeping or the press's build start threw: the
+        // reader still gets an ending. The error is logged with a reference; a
+        // lookup reads it as a miss, a press as that reference.
         const body = errorBody(err);
         stop();
         if (closed) return;
@@ -339,9 +292,8 @@ function joinDrawingAhead(req, res, hash, entry, { lookup, startBuild = null }) 
 
 function answerBuildRequest(req, res, { kind, hash, dedupeKey, cached, cachedFrame, startBuild = null }) {
     const { error, force, cacheOnly, auto } = req.body || {};
-    // Which build this answer is about, whatever comes next: the block that
-    // asked watches the task list for this key, so a build started, finished
-    // or failed on another device reaches it too.
+    // The block that asked watches the task list for this key, so a build
+    // changed on another device reaches it too.
     res.setHeader('X-Build-Key', dedupeKey);
     if (force) return false;
     if (error && !auto) return false;
@@ -356,10 +308,8 @@ function answerBuildRequest(req, res, { kind, hash, dedupeKey, cached, cachedFra
         attachTaskStream(req, res, running.id);
         return true;
     }
-    // A lesson's brief the feed is drawing ahead right now (server/drawAhead.js):
-    // the lookup joins that drawing, so the card shows it coming and gets it,
-    // and a press never pays for the same picture twice: one that comes
-    // between its own lookup and the feed starting the drawing joins it too.
+    // A lesson's brief the feed is drawing ahead (server/drawAhead.js): the lookup
+    // joins it, and a press never pays for the same picture twice.
     const ahead = !error ? drawingAhead(hash) : null;
     if (ahead) {
         const pressed = !cacheOnly && !auto;
@@ -405,8 +355,7 @@ app.post('/api/ai/widget/compile', (req, res) => {
         cachedFrame: cached ? { html: cached.html, specHash } : null,
     })) return;
 
-    // dedupeKey folds concurrent requests for the same spec (a re-mounted chat
-    // while a build is in flight) into one task; the SSE below replays it.
+    // dedupeKey folds concurrent requests for the same spec into one task.
     const widgetFrom = visualTaskOrigin(req);
     const { task } = tasks.createTask({
         kind: 'widget',
@@ -443,11 +392,9 @@ app.post('/api/ai/visual/build-failed', (req, res) => {
     res.json({ recorded: recordBuildFailure({ hash, kind: kindText, error: new Error(message), fromRenderer: true }) });
 });
 
-// The specialist authoring pass for the two hard visual kinds (```animation
-// and ```p5). Same shape as the widget compiler above and for the same reason
-// — see server/visualAuthor.js — so it shares the queue, the cache-first
-// answer and the dedupe: a brief the conversational model wrote is compiled by
-// a second call carrying the full rendering rules for that one kind.
+// The specialist authoring pass for the hard visual kinds (```animation and
+// ```p5). Same shape as the widget compiler (see server/visualAuthor.js): it
+// shares the queue, the cache-first answer and the dedupe.
 app.post('/api/ai/visual/author', (req, res) => {
     const { kind, brief, error, previousSpec } = req.body || {};
     const kindText = typeof kind === 'string' ? kind.trim() : '';

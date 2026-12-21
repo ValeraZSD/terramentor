@@ -1,20 +1,16 @@
 import db from './database.js';
-import { isPagination } from './nodeRole.js';
+import { isPagination, TEACH_PREFIX } from './nodeRole.js';
 import { projectProgress, projectCountsInCards } from './progress.js';
 import { headStartsForProject, scheduleShare } from './headStart.js';
 import { learnerTimeZone, localDate, studyToday } from './studyDay.js';
 import { topicDatesOf } from './topicDates.js';
 import { k, keyed } from './clientError.js';
 
-// Constants
-
 const DEPTH_DISCOUNT_FACTOR = 0.85;
 // Floor on a leaf's scheduling weight, so a very deep topic still claims a
 // share of the calendar. There is no hours-per-day input: the unit is a study
 // day, and this weight is the same whatever a learner's daily hours.
 const MIN_LEAF_WEIGHT = 0.25;
-
-// Date Utilities
 
 /**
  * Parse a date string (YYYY-MM-DD) into a Date at midnight UTC.
@@ -25,9 +21,6 @@ function parseDate(dateStr) {
     return new Date(Date.UTC(y, m - 1, d));
 }
 
-/**
- * Format a Date to YYYY-MM-DD.
- */
 function formatDate(date) {
     const y = date.getUTCFullYear();
     const m = String(date.getUTCMonth() + 1).padStart(2, '0');
@@ -35,9 +28,6 @@ function formatDate(date) {
     return `${y}-${m}-${d}`;
 }
 
-/**
- * Add days to a date string.
- */
 function addDays(dateStr, days) {
     const d = parseDate(dateStr);
     d.setUTCDate(d.getUTCDate() + days);
@@ -53,9 +43,6 @@ function getISODay(dateStr) {
     return jsDay === 0 ? 7 : jsDay;
 }
 
-/**
- * Calculate the number of days between two date strings.
- */
 export function daysBetween(startDate, endDate) {
     const s = parseDate(startDate);
     const e = parseDate(endDate);
@@ -64,9 +51,9 @@ export function daysBetween(startDate, endDate) {
 
 /**
  * Calendar days from today to `dateStr`: 0 means the date IS today, negative
- * means it has passed. THE one definition of "days left" in this app — the feed
- * header, the checkpoint card and the assistant's snapshot all read from here,
- * so a deadline can never be 3 days away on one screen and 4 on another.
+ * means it has passed. THE one definition of "days left": the feed header,
+ * checkpoint card and assistant's snapshot all read it, so screens never
+ * disagree.
  */
 export function daysUntil(dateStr, today = studyToday()) {
     if (!dateStr) return null;
@@ -79,18 +66,11 @@ export const DEFAULT_STUDY_DAYS = [1, 2, 3, 4, 5];
 
 /**
  * `projects.study_days` as an array of ISO weekdays, whatever is in the column.
- *
- * ONE reader, because two of them had already drifted: `today.js` wrapped the
- * parse in a try/catch and checked the result was a non-empty array, and this
- * module called `JSON.parse` bare and then read `.length` off it. The column is
- * free TEXT that `PUT /api/projects/:id` writes verbatim when the client sends a
- * string, so "it is always valid JSON" is not something either of them gets to
- * assume — and the bare one is the only reader that cannot survive being wrong,
- * which meant a single bad value made recalibrating that project throw for ever.
+ * The column is free TEXT that `PUT /api/projects/:id` writes verbatim, so it may
+ * not be valid JSON.
  *
  * Anything unreadable, empty, or not a list of weekdays falls back to the
- * default rather than failing: the study week is a preference, and refusing to
- * schedule is a worse answer than scheduling Monday to Friday.
+ * default: refusing to schedule is worse than scheduling Monday to Friday.
  */
 export function readStudyDays(raw) {
     let parsed;
@@ -101,10 +81,9 @@ export function readStudyDays(raw) {
 }
 
 /**
- * The longest window a schedule may span: twenty years. Every date list in
- * this module is built a day at a time, and the dates arrive from a request —
- * a deadline in the year 99999 was 36 million iterations, about 37 s with the
- * whole server blocked (better-sqlite3 and this loop share the one thread).
+ * The longest window a schedule may span: twenty years. Date lists here are
+ * built a day at a time from request dates, and better-sqlite3 shares the one
+ * thread, so an absurd deadline would block the whole server.
  */
 export const MAX_SCHEDULE_DAYS = 366 * 20;
 
@@ -151,9 +130,8 @@ export function lockedDeadlineError(projectId, deadline, lock) {
 }
 
 /**
- * How many study days fall between two dates, inclusive — counted by whole
- * weeks, so it costs the same for a week as for a century (the home page asks
- * this for every project with a deadline, on every load).
+ * How many study days fall between two dates, inclusive, counted by whole weeks
+ * so a century costs the same as a week.
  */
 export function countStudyDays(startDate, endDate, studyDays) {
     if (!isScheduleDate(startDate) || !isScheduleDate(endDate) || startDate > endDate) return 0;
@@ -170,11 +148,9 @@ export function countStudyDays(startDate, endDate, studyDays) {
 }
 
 /**
- * How much of a window's study time has passed by the END of `todayStr`, 0–1:
- * study days from the start through today over study days in the whole window.
- * The plan of a project measured in cards is exactly this line (see
- * `calculatePace`), because its queue meets cards a day at a time. A window
- * with no study day in it at all falls back to calendar time.
+ * How much of a window's study time has passed by the END of `todayStr`, 0–1. A
+ * cards-measured project's plan is exactly this line (see `calculatePace`). A
+ * window with no study day falls back to calendar time.
  */
 export function studyDayShare(startDate, endDate, todayStr, studyDays) {
     if (todayStr < startDate) return 0;
@@ -223,14 +199,9 @@ function today() {
     return studyToday();
 }
 
-// Tree Utilities
-
-/**
- * Get all actionable (non-note) nodes for a project as a flat list.
- */
 function getProjectNodes(projectId) {
     return db.prepare(`
-        SELECT id, parent_id, title, description, status, position, is_note, role,
+        SELECT id, parent_id, title, status, position, is_note, role,
                estimated_weight, scheduled_start, scheduled_end, completed_at, updated_at
         FROM live_nodes nodes
         WHERE project_id = ?
@@ -238,9 +209,6 @@ function getProjectNodes(projectId) {
     `).all(projectId);
 }
 
-/**
- * Build a map from node id to its children (ordered by position).
- */
 function buildChildrenMap(nodes) {
     const map = new Map();
     nodes.forEach(n => {
@@ -249,23 +217,16 @@ function buildChildrenMap(nodes) {
             map.get(n.parent_id).push(n);
         }
     });
-    // Sort each child list by position
     for (const [_, children] of map) {
         children.sort((a, b) => a.position - b.position);
     }
     return map;
 }
 
-/**
- * Get root nodes (parent_id = null).
- */
 function getRootNodes(nodes) {
     return nodes.filter(n => n.parent_id === null).sort((a, b) => a.position - b.position);
 }
 
-/**
- * Calculate depth of a node given a parent_id → node map.
- */
 function getNodeDepth(nodeId, nodeMap) {
     let depth = 0;
     let current = nodeMap.get(nodeId);
@@ -277,10 +238,6 @@ function getNodeDepth(nodeId, nodeMap) {
     return depth;
 }
 
-/**
- * Extract leaf nodes in sequential left-to-right order.
- * A leaf is a non-note node with no children.
- */
 function getLeafNodesSequential(projectId) {
     const nodes = getProjectNodes(projectId);
     const nodeMap = new Map();
@@ -289,12 +246,9 @@ function getLeafNodesSequential(projectId) {
     const childrenMap = buildChildrenMap(nodes);
     const leaves = [];
 
-    // Leaf = non-note node with no *non-note* children. Notes are attached
-    // material, never structure — a topic whose only children are notes is
-    // still a leaf. This must match LEAF_NODE (server/today.js) and isLeafNode
-    // (src/utils/tree.ts); counting note children as structural here silently
-    // dropped such topics from pace/allocation and desynced the schedule
-    // progress % from the project card's leaf count.
+    // Notes are attached material, never structure: a topic whose only children
+    // are notes is still a leaf. Must match LEAF_NODE (server/today.js) and
+    // isLeafNode (src/utils/tree.ts).
     const structuralChildren = (id) => (childrenMap.get(id) || []).filter(c => !c.is_note);
 
     // …and a leaf only gets a date if it is WORK. A stage the importer cut out
@@ -315,12 +269,10 @@ function getLeafNodesSequential(projectId) {
         }
     };
 
-    // Start from virtual root (null parent)
     const roots = getRootNodes(nodes);
     for (const root of roots) {
         if (root.is_note) continue;
         if (structuralChildren(root.id).length === 0) {
-            // Root itself is a leaf
             if (isWork(root)) leaves.push(root);
         } else {
             traverse(root.id);
@@ -330,10 +282,6 @@ function getLeafNodesSequential(projectId) {
     return { leaves, nodeMap };
 }
 
-/**
- * Find the root-level ancestor (Category/Phase) for a given node.
- * Walks up the parent_id chain until it finds a node with parent_id === null.
- */
 function findRootAncestor(nodeId, nodeMap) {
     let current = nodeMap.get(nodeId);
     if (!current) return null;
@@ -350,7 +298,7 @@ function findRootAncestor(nodeId, nodeMap) {
  * Returns an array of { root, leaves } objects in root position order.
  */
 function groupLeavesByPhase(leaves, nodeMap) {
-    const phaseMap = new Map(); // rootId → { root, leaves[] }
+    const phaseMap = new Map();
 
     for (const leaf of leaves) {
         const root = findRootAncestor(leaf.id, nodeMap);
@@ -363,7 +311,6 @@ function groupLeavesByPhase(leaves, nodeMap) {
         phaseMap.get(rootId).leaves.push(leaf);
     }
 
-    // Return phases in root position order
     return Array.from(phaseMap.values()).sort((a, b) => a.root.position - b.root.position);
 }
 
@@ -388,16 +335,14 @@ function computeLeafWeight(leaf, nodeMap, headStarts = null) {
 }
 
 /**
- * Core phase-aware allocator shared by initial scheduling and recalibration.
- * Groups leaves (each carrying `effectiveWeight`) by root phase, lays phases out
- * sequentially across the given study dates, and distributes each phase's dates
- * proportionally by weight. Falls back to a flat proportional spread when there
- * are more phases than days. Returns leaf assignments only (parents derived later).
+ * Core phase-aware allocator shared by initial scheduling and recalibration. Groups
+ * leaves (each with `effectiveWeight`) by root phase, lays phases out sequentially
+ * across the study dates, and spreads each phase's dates by weight. Falls back to a
+ * flat proportional spread when there are more phases than days. Returns leaf
+ * assignments only (parents derived later).
  *
- * The unit is a STUDY DAY, not hours: an hours/day input cancels itself out of
- * its own arithmetic — capacity is `days * hoursPerDay` and the cursor is
- * divided by `hoursPerDay` again to get back to a day index, so the setting
- * never reaches a date. Days are what the allocator actually distributes.
+ * The unit is a STUDY DAY, not hours: an hours/day input would cancel out of the
+ * arithmetic and never reach a date.
  */
 function allocatePhaseAware(leavesWithWeight, nodeMap, validDates) {
     const phases = groupLeavesByPhase(leavesWithWeight, nodeMap);
@@ -425,13 +370,10 @@ function allocatePhaseAware(leavesWithWeight, nodeMap, validDates) {
     };
 
     if (canFitSequentially) {
-        // Partition validDates into contiguous, non-overlapping runs, one per phase,
-        // via cumulative-weight boundaries. Cumulative rounding (rather than rounding
-        // each phase's day count independently) guarantees the boundaries are
-        // monotonic and land exactly on [0, validDates.length] — so no phase can ever
-        // be pushed past the end and collapse to an empty date range (which skewed
-        // weights on a tight schedule would otherwise cause: a small trailing phase
-        // could round down to 0 remaining days while still being forced to "claim" 1).
+        // Partition validDates into contiguous runs, one per phase, by
+        // cumulative-weight boundaries. Cumulative rounding keeps the boundaries
+        // monotonic and ending exactly at validDates.length, so no phase collapses to
+        // an empty range on a tight schedule.
         const dayCount = validDates.length;
         const boundaries = [0];
         let cumulativeWeight = 0;
@@ -523,14 +465,9 @@ function deriveParentDates(projectId, assignments, { preserveClosed = false } = 
     }
 }
 
-// Algorithm A: Phase-Aware Depth-Discounted Proportional Allocation
-
 /**
- * Main scheduling algorithm — Phase-Aware version.
- * 
- * Groups leaf nodes by their root-level ancestor (Phase/Category),
- * allocates date ranges sequentially per phase, then distributes
- * tasks within each phase proportionally by weight.
+ * Main scheduling algorithm, phase-aware: groups leaves by root phase,
+ * allocates dates per phase, then distributes within each phase by weight.
  *
  * @param {number} projectId
  * @param {string} startDate  - YYYY-MM-DD
@@ -558,10 +495,8 @@ export function allocateSchedule(projectId, startDate, deadline, studyDays) {
         return { success: false, ...keyed('No valid study days between start date and deadline.') };
     }
 
-    // Step 1: Weight every leaf (user override or depth-discounted default,
-    // lightened by a head start), then run the SAME shared phase-aware
-    // allocator recalibration uses — previously this function carried its own
-    // inline copy of that logic.
+    // Weight every leaf (override or depth-discounted default, lightened by a
+    // head start), then run the shared phase-aware allocator.
     const headStarts = headStartsForProject(projectId);
     const leavesWithWeight = leaves.map(leaf => ({
         ...leaf,
@@ -571,10 +506,8 @@ export function allocateSchedule(projectId, startDate, deadline, studyDays) {
     const { assignments, warnings, totalWeight, phaseCount } =
         allocatePhaseAware(leavesWithWeight, nodeMap, validDates);
 
-    // Step 2: Derive parent/ancestor date ranges from the leaf assignments.
     deriveParentDates(projectId, assignments);
 
-    // Step 3: Detect additional warnings
     const topicsPerDay = leaves.length / validDates.length;
     if (topicsPerDay > 3) {
         const suggestedDeadline = addDays(startDate, Math.ceil(leaves.length / 1.5) * (7 / studyDays.length));
@@ -587,7 +520,6 @@ export function allocateSchedule(projectId, startDate, deadline, studyDays) {
         warnings.push(`Schedule is phase-aware: ${phaseCount} sequential phases allocated.`);
     }
 
-    // Step 4: Build baseline snapshot
     const baselineSnapshot = {
         generated_at: new Date().toISOString(),
         config: { start_date: startDate, deadline, study_days: studyDays },
@@ -641,15 +573,13 @@ function cardTotals(projectId) {
  * The schedule of a project measured in CARDS (`countsInCards`): a window and
  * nothing else.
  *
- * Its sections are never dated. A deck's queue meets cards front to back, a day's
- * allowance at a time, so the plan is a straight line from the start to the
- * deadline — and a date stored on a stage would only make the feed's urgency call
- * thirty containers overdue by next week (the reason decks get a standing slot
- * rather than a schedule). Where a section falls on that line can be worked out
- * from the cards themselves (`cardPlan`); no screen shows it at present.
+ * Its sections are never dated. The queue meets cards front to back, a day's
+ * allowance at a time, so the plan is a straight line, and a date on a stage would
+ * make the feed call containers overdue. A section's place on the line can be
+ * worked out from the cards (`cardPlan`).
  *
  * Returns the same shape as `allocateSchedule` with no assignments, so
- * `persistSchedule` clears any date a node still carries and writes the window.
+ * `persistSchedule` clears any date a node carries and writes the window.
  */
 function allocateCardWindow(projectId, startDate, deadline, studyDays) {
     const windowError = scheduleWindowError(startDate, deadline);
@@ -681,11 +611,9 @@ function allocateCardWindow(projectId, startDate, deadline, studyDays) {
 /**
  * Persist a schedule: the window, the study week and the baseline snapshot.
  *
- * Topic dates are not written. A course with a window has its topic dates
- * derived whenever something reads them (`layTopicDates`, server/topicDates.js),
- * so a date stored on a topic would only go stale the first week the learner
- * did not keep to it. `assignments` is kept in the signature for callers that
- * still compute a layout to report on it.
+ * Topic dates are not written: a course with a window has them derived on read
+ * (`layTopicDates`, server/topicDates.js), so a stored date would go stale.
+ * `assignments` stays in the signature for callers that still compute a layout.
  */
 export function persistSchedule(projectId, assignments, baselineSnapshot, config) {
     const { startDate, deadline, studyDays } = config;
@@ -700,12 +628,11 @@ export function persistSchedule(projectId, assignments, baselineSnapshot, config
 
 let clearOpenDatesStmt = null;
 /**
- * Clear the dates an older build stored on a project's OPEN topics. While a
- * window stands nothing reads them (`plan_nodes`); once it is removed they
- * would come back as stale plan dates and read as overdue. Closed topics keep
- * theirs: one with no completion time is placed on it (`layTopicDates`), and a
- * closed topic is never overdue. Called whenever the window is saved or
- * changed. Not a topic date written: the plan is still derived on read.
+ * Clear stored dates on a project's OPEN topics. While a window stands nothing
+ * reads them (`plan_nodes`); once it is removed they would return as stale plan
+ * dates and read as overdue. Closed topics keep theirs (`layTopicDates` places
+ * one with no completion time on it). Called whenever the window is saved or
+ * changed.
  */
 export function clearStoredOpenDates(projectId) {
     clearOpenDatesStmt ??= db.prepare(`
@@ -717,27 +644,24 @@ export function clearStoredOpenDates(projectId) {
 }
 
 /**
- * The topic dates of a course with a window, worked out from the record, the
- * window and the study week, never read from a stored date.
+ * The topic dates of a course with a window, derived from the record, the
+ * window and the study week, never from a stored date.
  *
- * - A closed topic sits on the day it was completed, in the learner's zone.
- *   One with no completion time (a skipped topic, an imported completed row)
- *   keeps the end date its row carries, else the day its row last changed, so
- *   it never loses its dates or drops out of its parent's span.
- * - Open topics are laid by the same phase-aware engine from today (or from
- *   the window's start, if that is later) to the deadline. A missed week
- *   therefore makes nothing overdue: the open work moves up and the pace
- *   verdict (server/paceModel.js) says whether it still fits.
- * - Topics completed today are laid first with the open ones, so finishing
- *   today's share does not pull tomorrow's into today.
+ * - A closed topic sits on the day it was completed, in the learner's zone. One
+ *   with no completion time (skipped, imported) keeps its row's end date, else
+ *   the day its row last changed.
+ * - Open topics are laid by the phase-aware engine from today (or the window's
+ *   start, if later) to the deadline. A missed week makes nothing overdue: open
+ *   work moves up and the pace verdict (server/paceModel.js) says whether it
+ *   still fits.
+ * - Topics completed today are laid with the open ones, so finishing today's
+ *   share does not pull tomorrow's into today.
  * - After the deadline, or with no study day left, open topics are undated.
  * - Parents span their dated children.
  *
- * Null when the project has no valid window: nothing is derived and its rows
- * keep their own dates. Empty for a course measured in cards (its sections are
- * placed by `cardPlan`). `headStarts: false` lays it as if nothing were known
- * yet, `'transfer'` without placement seeds (placement asks whether a head
- * start moved anything). Reads only.
+ * Null when the project has no valid window. Empty for a course measured in
+ * cards (`cardPlan` places its sections). `headStarts: false` lays it as if
+ * nothing were known, `'transfer'` without placement seeds. Reads only.
  *
  * @returns {null | Map<number, { start: string, end: string }>}
  */
@@ -745,8 +669,7 @@ export function layTopicDates(projectId, todayStr = today(), timeZone = learnerT
     const project = db.prepare('SELECT start_date, deadline, study_days FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project?.start_date || !project?.deadline) return null;
     if (scheduleWindowError(project.start_date, project.deadline)) return null;
-    // A course in cards has a plan but no topic dates: `cardPlan` places its
-    // sections, and a date a row still carries from an old plan is not shown.
+    // A course in cards has no topic dates: `cardPlan` places its sections.
     if (projectCountsInCards(projectId)) return new Map();
 
     const { leaves, nodeMap } = getLeafNodesSequential(projectId);
@@ -800,11 +723,8 @@ export function layTopicDates(projectId, todayStr = today(), timeZone = learnerT
     return out;
 }
 
-// Algorithm B: Recalibration Engine
-
 /**
- * Recalibrate the schedule for incomplete nodes only.
- * Pushes remaining work forward from today to the deadline.
+ * Recalibrate open topics only, from today to the deadline.
  *
  * @param {number} projectId
  * @returns {{ success, assignments, warnings?, stats, unchanged? }}
@@ -820,8 +740,8 @@ export function recalibrateSchedule(projectId) {
     if (!project || !project.deadline || !project.start_date) {
         return { success: false, ...keyed('No schedule exists for this project. Create one first.') };
     }
-    // Its plan is the window, and there are no topic dates to move — the clock
-    // cannot be spread again, only the window changed.
+    // Its plan is the window: there are no topic dates to move, only the window
+    // to change.
     if (projectCountsInCards(projectId)) {
         return { success: false, ...keyed('This project is measured in cards and has no topics to reschedule. Change its dates instead.') };
     }
@@ -829,10 +749,9 @@ export function recalibrateSchedule(projectId) {
 }
 
 function layOpenFromToday(projectId, deadline, studyDays) {
-    const startDate = today(); // Start from today
+    const startDate = today();
 
     if (startDate > deadline) {
-        // Deadline has passed — suggest new deadline
         const { leaves } = getLeafNodesSequential(projectId);
         const incompleteLeaves = leaves.filter(l => l.status !== 'completed' && l.status !== 'skipped');
         const neededDays = Math.ceil(incompleteLeaves.length / 1.5) * (7 / studyDays.length);
@@ -844,7 +763,6 @@ function layOpenFromToday(projectId, deadline, studyDays) {
         };
     }
 
-    // Get only open (not completed and not skipped) leaf nodes
     const { leaves, nodeMap } = getLeafNodesSequential(projectId);
     const incompleteLeaves = leaves.filter(l => l.status !== 'completed' && l.status !== 'skipped');
 
@@ -863,9 +781,8 @@ function layOpenFromToday(projectId, deadline, studyDays) {
         return { success: false, ...keyed('No valid study days remaining between today and deadline.') };
     }
 
-    // Calculate weights for open leaves only, then run the SAME phase-aware
-    // allocator used for initial scheduling so recalibration preserves phase
-    // ordering instead of flattening every remaining topic into one stream.
+    // Weight open leaves only, then run the same phase-aware allocator, so
+    // recalibration keeps phase ordering.
     const headStarts = headStartsForProject(projectId);
     const leavesWithWeight = incompleteLeaves.map(leaf => ({
         ...leaf,
@@ -876,7 +793,6 @@ function layOpenFromToday(projectId, deadline, studyDays) {
         leavesWithWeight, nodeMap, validDates
     );
 
-    // Derive parent dates, preserving the historical bars of already-closed leaves.
     deriveParentDates(projectId, assignments, { preserveClosed: true });
 
     const topicsPerDay = incompleteLeaves.length / validDates.length;
@@ -896,19 +812,67 @@ function layOpenFromToday(projectId, deadline, studyDays) {
     return { success: true, assignments, warnings, stats };
 }
 
-// Pace Calculation
+const paceMemo = new Map();
+let paceComputed = 0;
+let paceInputsVersion = 0;
+
+// Every table `workOutPace` reads, through the topic dates, progress and the
+// course's shape: a write to any row moves the version. The settings it reads
+// are each course's "teaches" switch. TEMP triggers: this connection only.
+// Made at load, as topicDates.js does: made by a first call inside a
+// transaction, a rollback would take them away.
+db.function('pace_inputs_changed', { deterministic: false }, () => {
+    paceInputsVersion += 1;
+    return null;
+});
+{
+    const tables = ['projects', 'nodes', 'flashcards', 'quizzes', 'node_mastery'];
+    const teach = (row) => `${row}.key LIKE '${TEACH_PREFIX}%'`;
+    db.exec([
+        ...tables.flatMap(t => ['INSERT', 'UPDATE', 'DELETE'].map(op =>
+            `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_${t}_${op.toLowerCase()} AFTER ${op} ON ${t}
+             BEGIN SELECT pace_inputs_changed(); END;`)),
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_insert AFTER INSERT ON settings WHEN ${teach('NEW')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_update AFTER UPDATE ON settings WHEN ${teach('NEW')} OR ${teach('OLD')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+        `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_settings_delete AFTER DELETE ON settings WHEN ${teach('OLD')}
+         BEGIN SELECT pace_inputs_changed(); END;`,
+    ].join('\n'));
+}
 
 /**
- * Calculate the pace / drift of a project.
- * Compares elapsed time vs completed work.
+ * Pace / drift of a project: expected vs actual progress.
  *
- * `today`/`timeZone` default to the learner's; a caller reading the plan for
- * another day passes it, so the shared layout (`plan_nodes`) stays on that day.
+ * `today`/`timeZone` default to the learner's; a caller reading the plan for another day passes it,
+ * so the shared layout (`plan_nodes`) stays on that day.
+ *
+ * It is worked out once per course, day and zone, and kept until a write
+ * touches what it reads: one feed asked twice for the same course, and every
+ * screen asked again on its next request with nothing changed.
  *
  * @param {number} projectId
  * @returns {{ hasSchedule, onTrack, expectedProgress, actualProgress, daysBehind, studyDaysBehind, paceStatus, message }}
  */
 export function calculatePace(projectId, { today: todayStr = today(), timeZone = learnerTimeZone() } = {}) {
+    // `data_version` moves when another connection to the library commits.
+    const key = `${todayStr}|${timeZone}|${paceInputsVersion}|${db.pragma('data_version', { simple: true })}`;
+    const kept = paceMemo.get(Number(projectId));
+    if (kept?.key === key) return { ...kept.pace };
+    const pace = workOutPace(projectId, todayStr, timeZone);
+    paceComputed += 1;
+    // A pace read inside a transaction may see writes it then rolls back,
+    // and the rollback moves no version back.
+    if (!db.inTransaction) paceMemo.set(Number(projectId), { key, pace });
+    return { ...pace };
+}
+
+/** How many times pace has been worked out rather than reused, for the gates. */
+export function paceComputations() {
+    return paceComputed;
+}
+
+function workOutPace(projectId, todayStr, timeZone) {
     const project = db.prepare(`
         SELECT start_date, deadline, study_days, baseline_schedule
         FROM live_projects projects WHERE id = ?
@@ -931,9 +895,8 @@ export function calculatePace(projectId, { today: todayStr = today(), timeZone =
     // The dates the plan gives each topic today (derived, never stored).
     const planned = topicDatesOf(projectId, { today: todayStr, timeZone });
     // Measured in cards (the Projects grid's rule): the plan is a line through the
-    // window's study days, so a deck with no topics at all — slices of card
-    // order — still has a pace. Falling into `no_tasks` here would draw a window
-    // over an empty bar and say "Not started" beside cards already met.
+    // window's study days, so a deck with no topics still has a pace. `no_tasks`
+    // would draw a window over an empty bar beside cards already met.
     const cardsBasis = projectCountsInCards(projectId);
 
     if (leaves.length === 0 && !cardsBasis) {
@@ -957,34 +920,22 @@ export function calculatePace(projectId, { today: todayStr = today(), timeZone =
 
     let elapsedFraction;
     if (elapsedSpan <= 0) {
-        elapsedFraction = 0; // Haven't started yet
+        elapsedFraction = 0;
     } else if (elapsedSpan >= totalSpan) {
-        elapsedFraction = 1; // Past deadline
+        elapsedFraction = 1;
     } else {
         elapsedFraction = elapsedSpan / totalSpan;
     }
 
-    // Actual + schedule-aware expected progress, both as a fraction of leaf
-    // TOPICS (not effort-weight). This deliberately matches the project card
-    // and the study dashboard so the app never shows two disagreeing
-    // "progress" numbers for the same project — the earlier weighted actual
-    // drifted ~1pt from the card's count and read as a bug. The depth-discount
-    // weighting still governs date allocation (allocatePhaseAware); it just no
-    // longer leaks into the reported percentage.
-    //   actual   = `projectProgress` (server/progress.js): a closed topic is 1,
-    //              an open one with cards is the share of them met, and the
-    //              topics are weighted equally. A deck-shaped project can
-    //              therefore be behind schedule without a single tick, which is
-    //              the only honest reading of one.
-    //   expected = leaves the plan says should be done BEFORE today
-    //              (scheduled_end < today): behind means something is overdue,
-    //              the feed's own word for it. Counting today's topics too
-    //              called every new plan "behind, recalibrate" on the day it
-    //              was made, before there had been a chance to study. Still the honest "where the plan
-    //              puts you" — front-loaded phases and study-day gaps included —
-    //              rather than a naive linear sweep of calendar time. We fall
-    //              back to the linear elapsed fraction only when no leaf has a
-    //              scheduled_end (e.g. a schedule was set but never allocated).
+    // Actual and expected progress are fractions of leaf TOPICS, not effort weight, so the app
+    // never shows two progress numbers for one project (the project card and study dashboard count
+    // topics). Depth-discount weighting only governs date allocation.
+    //   actual = `projectProgress` (server/progress.js): a closed topic is 1, an open one with
+    //   cards is the share met, topics weighted equally.
+    //   expected = leaves the plan puts BEFORE today (end < today): behind means something is
+    //   overdue, the feed's own word. Counting today's topics would call a new plan behind on the
+    //   day it was made. It follows the plan (front-loaded phases, study-day gaps), falling back to
+    //   the linear elapsed fraction only when no leaf has a scheduled end.
     let totalLeaves = 0;
     let completedLeaves = 0;
     let scheduledExpectedLeaves = 0;
@@ -995,9 +946,8 @@ export function calculatePace(projectId, { today: todayStr = today(), timeZone =
         if (leaf.status === 'completed' || leaf.status === 'skipped') {
             completedLeaves += 1;
         }
-        // (`completedLeaves` stays a COUNT — it is reported as one. The
-        // percentage below comes from server/progress.js, which also gives a
-        // topic held in cards the credit its cards have earned.)
+        // `completedLeaves` is reported as a count; the percentage comes from
+        // server/progress.js.
         const end = planned.get(leaf.id)?.end;
         if (end) {
             anyScheduled = true;
@@ -1005,15 +955,12 @@ export function calculatePace(projectId, { today: todayStr = today(), timeZone =
         }
     }
 
-    //   …unless the project is measured in CARDS. Then `actual` is cards met
-    //   (the same `projectProgress`), and `expected` is the same kind of number:
-    //   the share of the window's study days gone by today, since the queue meets
-    //   cards a day at a time and nothing in such a project carries a date of its
-    //   own (`allocateCardWindow`). A course is untouched by this branch — its
-    //   expected position is still counted in topics, as it always was.
+    // ...unless the project is measured in CARDS: `actual` is cards met
+    // (`projectProgress`) and `expected` is the share of the window's study days
+    // gone by today, since the queue meets cards a day at a time and nothing
+    // carries a date (`allocateCardWindow`).
     const expectedProgress = cardsBasis
-        // Through YESTERDAY, the same "before today" as the topics above: a new
-        // deck window was "critical, 1 day behind" on the day it was made.
+        // Through YESTERDAY, the same "before today" as the topics above.
         ? Math.round(studyDayShare(startDate, deadline, addDays(todayStr, -1), readStudyDays(project.study_days)) * 100)
         : anyScheduled
             ? (totalLeaves > 0 ? Math.round((scheduledExpectedLeaves / totalLeaves) * 100) : 0)
@@ -1021,17 +968,13 @@ export function calculatePace(projectId, { today: todayStr = today(), timeZone =
     const actualProgress = Math.round(projectProgress(projectId).fraction * 100);
     const drift = expectedProgress - actualProgress;
 
-    // Convert drift to "days behind": CALENDAR days of the window, which is
-    // what every screen's "N days behind schedule" says. The same drift in the
-    // window's STUDY days is what compares with "N study days left".
+    // Days behind are CALENDAR days of the window, which is what every screen
+    // says. The same drift in STUDY days compares with "N study days left".
     const daysBehind = totalSpan > 0 ? Math.round((drift / 100) * totalSpan) : 0;
     const studyDaysBehind = Math.max(0, Math.round((drift / 100) * countStudyDays(startDate, deadline, readStudyDays(project.study_days))));
 
-    // Status thresholds are capped in absolute days, not just percentage: a 5%
-    // drift on a 365-day plan is ~18 real days, which reads as "behind" no
-    // matter how small the percentage is — so long projects use the tighter
-    // of the two. Short projects are unaffected (the day cap only binds once
-    // totalSpan is large enough that day-cap% < the flat 5%/15%).
+    // Thresholds are also capped in absolute days: a small percentage on a long
+    // plan is many real days, so long projects use the tighter of the two.
     const ON_TRACK_DAY_CAP = 7;
     const FALLING_BEHIND_DAY_CAP = 21;
     const onTrackThreshold = totalSpan > 0 ? Math.min(5, (ON_TRACK_DAY_CAP / totalSpan) * 100) : 5;
@@ -1103,16 +1046,13 @@ export function getScheduleSummary(projectId) {
 }
 
 /**
- * Take a project's schedule away, all of it: the window, every date the engine
- * wrote on its nodes (topics AND the sections derived above them), and the
- * baseline recalibration measures drift against. A window removed while a topic
- * kept its dates would leave half a schedule behind, and keep the feed calling
- * those topics overdue.
+ * Take a project's schedule away: the window, every date the engine wrote on its
+ * nodes (topics and the sections above them), and the baseline drift is measured
+ * against. A half-removed schedule would keep the feed calling topics overdue.
  *
- * The study WEEK stays. It is the learner's answer to "which days do I study",
- * not part of the plan, and keeping it is what makes setting the same two dates
- * again reproduce the same plan (the engine is deterministic given the tree, the
- * window and the week). Progress, mastery and cards are not touched.
+ * The study WEEK stays: it is the learner's answer, not part of the plan, and
+ * keeping it makes the same two dates reproduce the same plan. Progress, mastery
+ * and cards are not touched.
  *
  * @returns {{ nodesCleared: number }}
  */
@@ -1135,17 +1075,14 @@ export function removeSchedule(projectId) {
 }
 
 /**
- * Where each SECTION of a project measured in cards falls on its plan, worked
- * out from the cards, since nothing in such a project carries a stored date
- * (`allocateCardWindow`). Nothing in the app calls it at present: the views
- * that drew section dates were removed. It stays as the one definition of a
- * section's place on the pace line, pinned by `scheduling-gates`.
+ * Where each SECTION of a project measured in cards falls on its plan, worked out
+ * from the cards (`allocateCardWindow`). Nothing calls it at present; it stays as
+ * the one definition of a section's place on the pace line, pinned by
+ * `scheduling-gates`.
  *
  * The plan is the pace line: cards met at an even rate over the window's study
- * days, front to back in deck order. A section holding cards k..k+c of N sits on
- * the study days where that stretch of the line falls, so the section that
- * contains today is the one the notch on the pace bar is inside. Consecutive
- * sections may share a day (a day's quota can finish one and start the next).
+ * days, front to back in deck order. A section holding cards k..k+c of N sits
+ * where that stretch of the line falls. Consecutive sections may share a day.
  *
  * @returns {null | Array<{ nodeId, start, end, cards, seen }>} null when the
  *   project has no window or is not measured in cards; sections in tree order.

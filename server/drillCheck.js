@@ -1,18 +1,15 @@
-// server/drillCheck.js — reading a ```drill fence on the server, and taking the
-// items a verifier disputed back out of it.
+// Reading a ```drill fence on the server, and taking the items a verifier
+// disputed back out of it.
 //
-// A drill (D-023) is an item bank the model writes inside a lesson: prompt →
-// answer pairs the native player turns into a timed game. The visual checker
-// covers plots, charts, animations and diagrams, but a drill is not a picture,
-// and its answer KEY is what the player grades the learner against: an
-// alphabet drill asking "the letter after P" with R as the key marks the right
-// answer wrong and teaches the mistake.
+// A drill is an item bank the model writes inside a lesson: prompt → answer
+// pairs the native player turns into a timed game. Its answer KEY is what the
+// learner is graded against, so a wrong key ("the letter after P" with R) marks
+// the right answer wrong.
 //
-// The parse mirrors `normaliseItems` in src/components/drills/parseDrill.ts —
-// the same field-name variants a small model reaches for — so the server
-// checks exactly the items the player will serve, in the same order. The
-// model call that judges them lives in feedQuality.js (`vetLessonDrills`);
-// this module stays pure so the gate can run it with no model and no database.
+// The parse mirrors `normaliseItems` in src/components/drills/parseDrill.ts, so
+// the server checks exactly the items the player will serve, in the same order.
+// The model call that judges them lives in feedQuality.js (`vetLessonDrills`);
+// this module stays pure.
 
 import JSON5 from 'json5';
 
@@ -94,14 +91,12 @@ const norm = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/\s+
  * Faults visible without a model. Returns the positions (into `items`) of the
  * items that must go, each with its reason.
  *
- *  - The same prompt twice with two different answers: whichever one the
- *    player asks, the other key marks a right answer wrong.
- *  - An answer that IS its prompt: the item asks for what it shows. A real
- *    drill ("the long pair of this word?") carried `maan → maan` beside
- *    `man → maan`, which marks the only sensible answer to it wrong.
- *  - An item listing its own answer among the distractors under another
- *    spelling is already filtered by the parser; a distractor that is ANOTHER
- *    item's answer to the SAME prompt is the first case again.
+ *  - The same prompt twice with two different answers: whichever one the player
+ *    asks, the other key marks a right answer wrong.
+ *  - An answer that IS its prompt: the item asks for what it shows.
+ *  - A distractor that is ANOTHER item's answer to the SAME prompt is the first
+ *    case again. (An item's own answer among its distractors is already
+ *    filtered by the parser.)
  */
 export function drillDefects(items) {
     const byPrompt = new Map();

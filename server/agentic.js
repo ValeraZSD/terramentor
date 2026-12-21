@@ -11,9 +11,7 @@ export function validateSchema(schema, value, path = '') {
         errors.push(`${path || 'root'}: value is required`);
         return { valid: false, errors, data: null };
     }
-    // Work on a local copy so truncation (slice) never mutates the caller's
-    // value. Previously `value = value.slice(...)` re-sliced the argument in
-    // place, corrupting the original object/array referenced by the caller.
+    // Work on a local copy so truncation never mutates the caller's value.
     let validated = value;
     switch (schema.type) {
         case 'array':
@@ -77,11 +75,10 @@ export function validateSchema(schema, value, path = '') {
     return { valid: errors.length === 0, errors, data: errors.length === 0 ? validated : null };
 }
 
-// Normalize an answer/option string for tolerant comparison: strip an enumerator
-// prefix ("A)", "b.", "3 -"), lowercase, collapse whitespace, drop trailing
-// punctuation. Local models rarely echo the option text back verbatim.
-// Shared by the quiz pipeline (finalizeQuiz in studyMaterial.js) and the feed question
-// normalizer (feed.js) so both grade answers identically.
+// Normalize an option string for tolerant comparison: strip an enumerator prefix ("A)",
+// "b."), lowercase, collapse whitespace, drop trailing punctuation. Local models rarely
+// echo option text verbatim. Shared by finalizeQuiz and feed.js so both grade
+// identically.
 export function normalizeChoice(s) {
     return String(s ?? '')
         .replace(/^\s*[([]?[a-dA-D0-9][)\].:\-]\s*/, '')
@@ -96,17 +93,13 @@ const MEDIA_HASH_RE = /^[a-f0-9]{64}$/;
 /**
  * Validate the pictures/clips attached to a question (`QuizQuestion.media`).
  *
- * Every normalizer that rebuilds a question key by key — `normalizeFeedQuestion`
- * here, and anything written later — must run this rather than spread the raw
- * object, because dropping the key silently turns a photo question into an
- * unanswerable one and NOTHING would report it. That is the same invisible
- * failure as a visual kind with no renderer.
+ * Every normalizer that rebuilds a question key by key must run this rather than
+ * spread the raw object: dropping the key silently turns a photo question
+ * unanswerable and nothing reports it.
  *
- * No model produces this field: it exists for material that arrives with real
- * files. So the bar is "did an importer write something sane", and the checks
- * are the content-address format the media endpoint enforces plus the two kinds
- * the card renderer knows. Returns undefined when there is nothing to attach,
- * so a text question's JSON stays exactly as it was.
+ * Checks: the content-address format the media endpoint enforces, and the two
+ * kinds the card renderer knows. Returns undefined when there is nothing to
+ * attach.
  */
 export function sanitizeQuestionMedia(raw) {
     if (!Array.isArray(raw)) return undefined;
@@ -122,19 +115,14 @@ export function sanitizeQuestionMedia(raw) {
     return clean.length ? clean : undefined;
 }
 
-// Sentence-openers that mean the model started deliberating in the finished
-// answer instead of before it: an explanation that argues itself into a corner
-// ("So actually options 1, 3 and 4 all contain only rational numbers! Let me
-// reconsider — …"). That is reasoning leakage, the same failure class as a
-// visual spec full of "okay, better:".
+// Sentence-openers that mean the model deliberates inside the finished answer
+// (reasoning leakage).
 const DELIBERATION_RE = /\b(let me (?:reconsider|rethink|think|recheck)|on second thought|wait[,—-]|hold on|hmm[,.]|scratch that|actually,? (?:both|all|options?|the)|i (?:made|got) (?:a|that) (?:mistake|wrong)|correction:)/i;
 
-// "the first option", "option B", "choice 3", "the second answer" — a positional
-// reference to an option. Meaningless to the learner because BOTH quiz paths
-// (finalizeQuiz, normalizeFeedQuestion) shuffle the options before display, so
-// by the time the explanation is read the position it names is a different
-// answer. Resolved against the option text instead — which is why this must run
-// BEFORE the shuffle, while the model's ordering still holds.
+// A positional reference to an option ("the first option", "option B").
+// Meaningless to the learner because both quiz paths shuffle options before
+// display, so it is resolved against the option text and must run BEFORE the
+// shuffle.
 const ORDINAL_WORDS = ['first', 'second', 'third', 'fourth', 'fifth'];
 const ORDINAL_REF_RE = new RegExp(
     String.raw`\b(?:the\s+)?(?:(${ORDINAL_WORDS.join('|')})\s+(?:option|answer|choice)` +
@@ -149,25 +137,20 @@ function quoteOption(opt) {
 }
 
 /**
- * Make one AI-written explanation safe to show the learner.
+ * Make one AI-written explanation safe to show the learner, by two mechanical
+ * repairs (no model round-trip):
+ *  1. Positional option references become the option's own words; MUST run
+ *     BEFORE options are shuffled.
+ *  2. Everything from the first deliberation marker on is cut; if nothing is
+ *     left, the explanation is dropped.
  *
- * Two mechanical repairs, preferred over a repair round-trip to the model:
- *  1. Positional option references are rewritten to the option's own words —
- *     MUST be called BEFORE the options are shuffled.
- *  2. Deliberation is cut: everything from the first "let me reconsider"-class
- *     marker to the end goes, since whatever follows is the model arguing with
- *     itself rather than teaching. If that leaves nothing, the explanation is
- *     dropped entirely (no explanation beats a confusing one).
- *
- * `options` is the model's ORIGINAL option order; omit it for true/false and
- * short-answer questions, where positional references have no referent.
+ * `options` is the model's ORIGINAL order; omit it for true/false and
+ * short-answer questions.
  */
 export function sanitizeExplanation(explanation, options) {
     let text = typeof explanation === 'string' ? explanation.trim() : '';
     if (!text) return '';
 
-    // Cut deliberation at the sentence that starts it. Split on sentence ends
-    // that aren't decimal points/abbreviations closely enough for prose.
     const sentences = text.split(/(?<=[.!?])\s+/);
     const firstBad = sentences.findIndex(s => DELIBERATION_RE.test(s));
     if (firstBad === 0) return '';
@@ -181,42 +164,30 @@ export function sanitizeExplanation(explanation, options) {
             else if (token) {
                 idx = /\d/.test(token) ? Number(token) - 1 : token.toLowerCase().charCodeAt(0) - 97;
             }
-            if (idx < 0 || idx >= options.length) return match; // unresolvable — leave it
+            if (idx < 0 || idx >= options.length) return match;
             return quoteOption(options[idx]);
         });
     }
     return text.trim();
 }
 
-// Quiz questions may carry LaTeX ($\frac{a}{b}$, $E = mc^2$). Local models
-// routinely emit those backslashes *unescaped*, which is invalid JSON — and,
-// worse, sequences like \frac / \times / \nabla collide with JSON's \f, \t, \n
-// escapes, so a naive JSON.parse silently mangles the equation instead of
-// failing. This walks the raw JSON and, inside string values, doubles any
-// backslash that isn't already a JSON escape we must preserve (\" \\ \/ \uXXXX),
-// so every LaTeX command survives as a literal backslash. A properly
-// double-escaped \\frac is left intact, so the pass is safe to always run.
+// Local models emit LaTeX backslashes unescaped, which is invalid JSON, and `\frac`, `\times`,
+// `\nabla` collide with JSON's `\f`, `\t`, `\n`, so a naive JSON.parse mangles the equation
+// silently. Inside string values this doubles every backslash that is not a JSON escape to keep
+// (`\"` `\\` `\/` `\uXXXX`). An already doubled `\\frac` is left intact, so it is safe to always
+// run.
 //
-// `mathSpans: true` (short prose that is told to write maths only as `$…$`)
-// keeps `\n` and `\r` OUTSIDE a `$…$` span as the line breaks they are, and
-// treats them inside one as TeX (`\nabla`, `\nless`, `\rho`). Decided BEFORE
-// the parse, where a correctly doubled `\\nmid` can still be told apart from a
-// line break. A `\$` and a `$` between backticks are not delimiters. A string
-// whose delimiters do not pair (a stray price) falls back to the closed list of
-// n/r commands, so a wrong pairing costs one formula, not every one after it.
-// Every other escape (`\t`, `\b`, `\f`) becomes literal text either way: in
-// prose `\theta`, `\beta` and `\frac` are far likelier than a tab.
-// Not for code-bearing text, where `$` is not maths (paper.js explains why).
+// `mathSpans: true` (short prose told to write maths only as `$…$`): `\n` and `\r` outside a `$…$`
+// span stay line breaks, inside one they are TeX (`\nabla`, `\rho`). Decided before the parse,
+// where a doubled `\\nmid` can still be told from a line break. `\$` and a `$` between backticks
+// are not delimiters. A string whose delimiters do not pair falls back to the closed list of n/r
+// commands. Other escapes (`\t`, `\b`, `\f`) become literal text: in prose `\theta` and `\beta` are
+// likelier than a tab. Not for code-bearing text, where `$` is not maths (paper.js).
 //
-// `lineBreaks: true` (a question a model wrote, which may hold code) decides
-// `\n` and `\r` by the closed list: a line break unless the letters after it
-// are a TeX command (`\neq`, `\nabla`, `\rho`). A command whose tail is also a
-// word or a variable that starts a line (`\ni` = "i = 0", `\ne`, `\nu`,
-// `\not`, `\nless`; `LINE_START_COMMANDS`) is TeX only inside a `$…$` span of
-// a string whose spans pair, and a line break outside one. A stem is told to
-// carry its picture as a fenced spec on lines of its own, and with every `\n`
-// made literal the fence arrives as one line of text
-// ("…approach?\n\nplot\n{"data":…}" printed in a mastery check). A doubled `\\n` stays the two characters it was written as.
+// `lineBreaks: true` (a model-written question, which may hold code): `\n` and `\r` are line breaks
+// unless the letters after them form a TeX command. Commands whose tail is also a word that can
+// start a line (`LINE_START_COMMANDS`) are TeX only inside a paired `$…$` span. Literal `\n` would
+// collapse a fenced picture spec onto one line. A doubled `\\n` stays two characters.
 export function escapeLatexBackslashes(jsonStr, { mathSpans = false, lineBreaks = false } = {}) {
     let out = '';
     let inString = false;
@@ -255,7 +226,7 @@ export function escapeLatexBackslashes(jsonStr, { mathSpans = false, lineBreaks 
                     : command && (inMath || !paired || !LINE_START_COMMANDS.has(word));
                 if (!tex) { out += c + next; i++; continue; }
             }
-            out += '\\\\'; // lone backslash (LaTeX command or \{ ) — escape it
+            out += '\\\\';
             continue;
         }
         out += c;
@@ -276,17 +247,15 @@ function mathDelimitersPair(s, from) {
     return count % 2 === 0;
 }
 
-// LaTeX commands beginning with n or r: the ONLY sequences where a backslash
-// followed by 'n' or 'r' is content rather than a mangled line break. A closed
-// list on purpose: missing a member costs one broken formula, a guess the other
-// way costs every line break in the text. Shared with paper.js.
+// The ONLY LaTeX commands starting with n or r treated as content, not a mangled
+// line break. Closed on purpose: a missing member costs one formula, a wrong
+// guess costs every line break. Shared with paper.js.
 export const LATEX_NR_COMMANDS = new Set([
     'nabla', 'ne', 'neq', 'ni', 'nleq', 'ngeq', 'not', 'notin', 'nu', 'nearrow',
     'nwarrow', 'nrightarrow', 'nleftarrow', 'nonumber', 'noindent', 'newline',
     'rho', 'right', 'rightarrow', 'rightleftharpoons', 'rangle', 'rfloor',
     'rceil', 'real', 'rm', 'ref', 'rbrace', 'rbrack', 'radians',
-    // Logic, sets and relations a maths stem writes (a question is the one
-    // place `lineBreaks` reads this list without a `$` pairing to fall back on).
+    // Logic, sets and relations a maths stem writes.
     'neg', 'nexists', 'nmid', 'nparallel', 'nsubseteq', 'nsupseteq', 'nsubset',
     'nless', 'ngtr', 'nsim', 'ncong', 'nvdash', 'nprec', 'nsucc',
     'nolimits', 'nRightarrow', 'nLeftarrow', 'nLeftrightarrow', 'nleftrightarrow',
@@ -297,10 +266,9 @@ export const LATEX_NR_COMMANDS = new Set([
     'rightleftarrows', 'rightarrowtail', 'rrbracket', 'rmoustache', 'relax',
 ]);
 
-// The commands above whose tail (the letters after the `n` of a line break)
-// is also a word, a variable or a keyword that can start a line: `\ni` is
-// "i = 0", `\ne` "e = 3", `\nu` "u = 2", `\neq` "eq(a, b)", `\nless` "less
-// than…". In `lineBreaks` mode these are TeX only inside a paired `$…$` span.
+// Commands above whose tail is also a word or variable that can start a line
+// (`\ni` is "i = 0"). In `lineBreaks` mode they are TeX only inside a paired
+// `$…$` span.
 const LINE_START_COMMANDS = new Set([
     'ni', 'ne', 'nu', 'neq', 'neg', 'not', 'notin', 'nless', 'nexists', 'nmid',
     'nsim', 'ngtr',
@@ -308,14 +276,10 @@ const LINE_START_COMMANDS = new Set([
 
 /**
  * Read a course-creation reply (phases, topics, leaves), keeping its TeX.
- *
- * A description holds inline `$…$` maths, and a model writing JSON usually
- * gives each TeX backslash once: `\frac` then parses as a form feed and
- * `\theta` as a tab, silently, while `\sin` is no JSON escape at all and fails
- * the whole phase. So the backslashes are made literal first, keeping the line
- * breaks between the formulas. Only the JSON part is read: a stray quote in
- * prose before it would turn every string inside out. A single-quoted reply
- * gets no TeX protection (only `"` opens a string here).
+ * Models give each TeX backslash once, so `\frac` parses as a form feed and
+ * `\sin` fails the phase; backslashes are made literal first. Only the JSON
+ * part is read: a stray quote in prose before it would invert every string. A
+ * single-quoted reply gets no TeX protection.
  */
 export function parseCreationJson(text) {
     const s = String(text ?? '');
@@ -324,14 +288,15 @@ export function parseCreationJson(text) {
     return parseJsonWithRepair(escapeLatexBackslashes(s.slice(start), { mathSpans: true }));
 }
 
+/** `parseObjectResponse(resp, { key })`, or null when it throws. */
+export function parseObjectOrNull(resp, key) {
+    try { return parseObjectResponse(resp, { key }); } catch { return null; }
+}
+
 /**
  * Extract the JSON object from model output, LaTeX-safely (`readReplyObject`
  * picks it out of any working before it). `key`, when given, is a field the
- * reply's object must have, so an echoed example of another shape is skipped.
- *
- * Lives here beside its two dependencies because feedGen.js and paper.js each
- * carried a byte-identical private copy, and a change to the escaping rules
- * would otherwise have to be made twice.
+ * object must have, so an echoed example of another shape is skipped.
  */
 export function parseObjectResponse(resp, { lineBreaks = false, key = null } = {}) {
     return readReplyObject(resp, (s) => escapeLatexBackslashes(s, { lineBreaks }),
@@ -347,32 +312,19 @@ export function parseQuestionReply(resp) {
     return parseObjectResponse(resp, { lineBreaks: true, key: 'question' });
 }
 
-// isValidResourceUrl is imported from ai.js (canonical implementation) rather
-// than redefined. This deduplicates two previously divergent copies so the
-// webSearch half and the curation half of the resource pipeline agree on URL
-// validity.
-
-// The same deduplication, one layer up: this list had drifted into three copies
-// (here, server/index.js, and the importer), disagreeing about `course_link` and
-// `link` — so a type the importer accepted was one the curator rewrote away.
-// curriculumSchema.js owns the list AND the normalizer now; re-exported here so
-// the existing importers of this module keep working.
+// curriculumSchema.js owns the resource-type list and its normalizer; re-exported
+// here.
 export { sanitizeResourceType };
 
-// Resource Discovery Pipeline
-//
-// A topic's links are chosen, never just found: search results are ranked and
-// thinned (one site does not fill the list, feeds and homework farms never
-// reach it), a model with the course in front of it picks the ones that teach
-// THIS topic, and its "none of these" is final — no links beats wrong links.
-// A search that finds nothing leaves the topic without links: the model is
-// never asked for addresses from memory.
+// Resource discovery: results are ranked and thinned, a model picks the ones
+// that teach THIS topic, and its "none of these" is final. A search that finds
+// nothing leaves the topic without links; the model is never asked for
+// addresses from memory.
 
 /**
- * Sites whose pages are not study resources: social feeds, Q&A and homework
- * farms, and document dumps behind a login. A LABEL matches the brand on any
- * country domain (pinterest.de, brainly.in); a DOMAIN matches itself and its
- * subdomains.
+ * Sites that are not study resources: feeds, homework farms, login-walled
+ * dumps. A LABEL matches a brand on any country domain; a DOMAIN matches itself
+ * and subdomains.
  */
 const LOW_VALUE_LABELS = ['pinterest', 'brainly'];
 const LOW_VALUE_DOMAINS = [
@@ -402,13 +354,9 @@ function pageKey(url) {
 }
 
 /**
- * The candidates a curator is shown, from one result list per query.
- *
- * Taken in turn from each list (round robin), so every query's best results come
- * first rather than all of the first query's before any of the second; the same
- * page twice, a URL that is not a page, and a low-value site are dropped; and no
- * site supplies more than `perHost`, so one prolific domain cannot be the whole
- * choice.
+ * The candidates a curator is shown, from one result list per query. Taken round
+ * robin so every query's best results come first; duplicate pages, non-page URLs
+ * and low-value sites are dropped; no site supplies more than `perHost`.
  */
 export function rankResourceCandidates(lists, { max = 10, perHost = 2 } = {}) {
     const queues = (lists || []).map(l => (Array.isArray(l) ? l.slice() : []));
@@ -451,16 +399,13 @@ function resourceArray(parsed) {
 }
 
 /**
- * What a topic keeps, given the candidates and what the curator said.
+ * What a topic keeps, given the candidates and the curator's answer.
  *
- *   curated: an array → the curator ANSWERED. Only links that were among the
- *            candidates survive (anything else it wrote is invented), matched
- *            as pages (a trailing slash or a tracking parameter does not make
- *            a link new), one per site. An EMPTY answer is kept empty: it read
- *            the candidates and found nothing that teaches this topic.
- *   curated: null, or picks of which none is a candidate → the curator gave
- *            no usable answer (an error, an unreadable reply, only invented
- *            addresses). The top candidates stand in, one per site, at most three.
+ *   curated array: the curator ANSWERED. Only links among the candidates survive
+ *   (others are invented), matched as pages, one per site. An EMPTY answer stays
+ *   empty.
+ *   curated null, or no pick is a candidate: no usable answer. The top candidates
+ *   stand in, one per site, at most three.
  */
 export function decideResources(candidates, curated) {
     if (Array.isArray(curated)) {
@@ -491,7 +436,6 @@ export function inventedPicks(candidates, curated) {
     }).length;
 }
 
-/** "in Russian (русский)" — or nothing when the course has no language set. */
 function readerLanguage(lang) {
     return lang ? `${lang.name} (${lang.endonym})` : null;
 }
@@ -503,11 +447,10 @@ function queryLanguageRule(lang) {
 }
 
 /**
- * Two search queries for every topic of one section, in ONE model call — the
- * section's topics are known together, and a call per topic was the single
- * largest cost of a creation run after the searches themselves. Returns one
- * array of queries per topic, in order, or null when the reply does not have
- * exactly that shape (each topic then plans its own queries).
+ * Two search queries for every topic of one section, in ONE model call (a call
+ * per topic was the largest cost). Returns one array of queries per topic in
+ * order, or null when the reply lacks that shape (each topic then plans its
+ * own).
  */
 export async function planSectionQueries(sectionTitle, topics, signal, lang = null, courseName = '') {
     if (!Array.isArray(topics) || topics.length === 0) return null;
@@ -541,8 +484,7 @@ export function parseSectionQueries(parsed, n) {
 }
 
 /**
- * Generate concise, keyword-based search queries for one topic.
- * Falls back to sensible defaults if the model fails.
+ * Falls back to default queries if the model fails.
  */
 async function generateSmartQueries(subElementTitle, elementTitle, signal, lang = null) {
     const fallbackQueries = [
@@ -571,15 +513,11 @@ Output ONLY a raw JSON array of strings. No markdown, no explanation. Example: [
 }
 
 /**
- * Find and choose the study links for one topic.
- *
- *   1. Queries: the section's plan when one was made (`queries`), else planned here.
- *   2. Search every provider for each query, in parallel.
- *   3. Rank and thin the results (`rankResourceCandidates`).
- *   4. A model with the course, the section, the topic and the learner's
- *      language in front of it picks up to four (`decideResources`).
- *   5. Nothing to pick from at all: no links. Never addresses from the model's
- *      memory, and no probe from this machine of an address nobody found.
+ * Find and choose the study links for one topic: the section's planned `queries`
+ * (else planned here), a parallel search of every provider, rank and thin
+ * (`rankResourceCandidates`), then a model picks up to four (`decideResources`). With
+ * nothing to pick from: no links, never addresses from the model's memory and no
+ * probe of an unfound address.
  */
 export async function searchAndCurateResources(
     projectName, projectSummary, categoryTitle, elementTitle,
@@ -592,16 +530,15 @@ export async function searchAndCurateResources(
     // studies, and this console ends up in a log file (logText.js).
     console.log(`[Resources] ${planned.length} queries for a topic of ${textTag(subElementTitle)}`);
 
-    // Twelve a query, ranked down to ten: `webSearch` cuts its merged list at
-    // the count, so at six the first provider filled it and the round robin,
-    // the site cap and the low-value filter had one site's results to work on.
+    // Twelve per query, ranked down to ten: `webSearch` cuts its merged list at
+    // the count, and a low count lets one provider fill it.
     const settled = await Promise.allSettled(planned.map(q => webSearch(q, 12)));
     const lists = settled.map(r => (r.status === 'fulfilled' && r.value.success ? r.value.results : []));
     const candidates = rankResourceCandidates(lists, { max: 10, perHost: 2 });
     console.log(`[Resources] ${candidates.length} candidates for ${textTag(subElementTitle)}`);
 
-    // Nothing found: no links. No model is asked for addresses from memory and
-    // no address is probed from this machine (outbound-hygiene-gates §7).
+    // Nothing found: no links; no model asked for addresses, no address probed
+    // (outbound-hygiene-gates §7).
     if (candidates.length === 0) return [];
 
     let curated = null;

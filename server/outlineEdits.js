@@ -1,27 +1,22 @@
 /**
  * A change to a course's OUTLINE that the assistant prepares and the learner
- * applies: new topics (and a section for them), topics moved or put in another
- * order, a topic's description, and topics dropped (src/utils/assistantWrites.ts
- * reads the ```outline block; AssistantProposals.tsx draws it).
+ * applies: new topics (and a section), moves, a topic's description, drops
+ * (src/utils/assistantWrites.ts reads the ```outline block;
+ * AssistantProposals.tsx draws it).
  *
- * The same door as every other prepared change (server/assistantEdits.js):
- * nothing here runs on the model's say-so, and every step is judged here by
- * rule against the course as it is NOW.
+ * Same door as other prepared changes (server/assistantEdits.js): every step is
+ * judged here by rule against the course as it is NOW.
  *
- *   - A preview is a PLAN: each step resolved against the tree, refused with a
- *     reason when no rule allows it, and named with what the topics it touches
- *     hold (progress, cards met, answers, notes, chats). Its `stamp` hashes the
- *     plan and the course's shape; Apply recomputes both and refuses (409, the
- *     new plan attached) when they differ, so a course that changed since the
- *     preview was drawn is never edited unseen.
- *   - Nothing a learner studied is deleted. Dropping a topic that holds
- *     anything of theirs becomes a Skip (`skipped`: closed, not proven), and a
- *     section that holds such a topic skips its open topics instead.
- *   - Ids are kept: a move changes a row's parent and place, never the row.
- *   - Apply writes one `assistant_edits` row (kind `outline`) holding the
- *     course's shape before and after, each step's old values, and the lesson
- *     items a changed description cleared, so Undo puts back exactly what was
- *     there, and keeps (and names) whatever the learner changed since.
+ *   - A preview is a PLAN; its `stamp` hashes the plan and the course's shape.
+ *     Apply recomputes both and refuses (409, new plan attached) when they
+ *     differ.
+ *   - Nothing a learner studied is deleted: dropping such a topic becomes a Skip,
+ *     and a section holding one skips its open topics.
+ *   - Ids are kept: a move changes parent and place, never the row.
+ *   - Apply writes one `assistant_edits` row (kind `outline`) holding the shape
+ *     before and after, each step's old values and the lesson items a description
+ *     change cleared, so Undo restores them and keeps (and names) what the
+ *     learner changed since.
  */
 import { createHash } from 'node:crypto';
 import db, { NOW_ISO } from './database.js';
@@ -35,6 +30,7 @@ import { logActivity } from './activityLog.js';
 import { k } from './clientError.js';
 import { EditError } from './assistantEdits.js';
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
+import { statementCache } from './statements.js';
 
 /** The most steps one block may hold, and new topics among them. */
 export const OUTLINE_MAX_STEPS = 16;
@@ -43,20 +39,13 @@ const OPS = new Set(['section', 'add', 'move', 'describe', 'remove', 'skip']);
 const CLOSED = new Set(['completed', 'skipped']);
 
 const nowIso = () => new Date().toISOString();
-const statements = new Map();
-const prep = (sql) => {
-    let s = statements.get(sql);
-    if (!s) { s = db.prepare(sql); statements.set(sql, s); }
-    return s;
-};
+const prep = statementCache();
 const columns = new Map();
 const hasColumn = (table, col) => {
     const key = `${table}.${col}`;
     if (!columns.has(key)) columns.set(key, !!prep(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col));
     return columns.get(key);
 };
-
-// ---- what a step names ------------------------------------------------------------
 
 // A number or a string of digits; `true` or `[1]` would read as 1.
 const asId = (v) => {
@@ -95,8 +84,6 @@ function cleanOps(raw) {
     if (!out.length) throw new EditError(400, k('Nothing to change.'));
     return out;
 }
-
-// ---- the course as it is ------------------------------------------------------------
 
 /** Every live node of the course, with what the plan needs to judge it. */
 function readCourse(projectId) {
@@ -140,8 +127,6 @@ function factsOf(node) {
         hasState: !!node.hasState,
     };
 }
-
-// ---- the plan ------------------------------------------------------------------------------
 
 /**
  * Judge every step against a working copy of the tree, in order. Returns the
@@ -351,11 +336,9 @@ function simulate(projectId, rawOps) {
         }
     }
     // Whether a re-described node is a section is read from the shape Apply
-    // writes: an empty new section refused above made its topic a topic again.
-    // A topic's unread lessons were written from the old scope and go; a
-    // section's stay.
-    // A section this block deletes still lists what it held (a delete detaches
-    // only the row named), and is still a section for its lessons.
+    // writes. A topic's unread lessons came from the old scope and go; a
+    // section's stay. A section this block deletes still lists what it held (a
+    // delete detaches only the row named).
     const sectionAtEnd = (id) => (nodes.get(id).removed ? kids(id).some(c => !nodes.get(c).is_note) : isSection(id));
     for (const s of steps) {
         if (!s.ok || s.op !== 'describe') continue;
@@ -379,8 +362,6 @@ export function planOutline(projectId, ops) {
     if (!id) throw new EditError(400, k('A change needs the id of what it changes.'));
     return simulate(id, ops).plan;
 }
-
-// ---- apply and undo ----------------------------------------------------------------------
 
 /** Every live node's place in the course: `id → [parent_id, position]`. */
 const shapeOf = (projectId) => Object.fromEntries(

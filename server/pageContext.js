@@ -1,11 +1,6 @@
 // Where the learner is standing, for the assistant: the screen, the course, and
-// when a topic is open, everything the old per-topic tutor knew about it.
-//
-// The assistant is the app's one chat, so a question about the topic on screen
-// gets the topic's whole context — the Overview, the learner's notes, the
-// subtopics, what they have finished, what comes next — from whichever screen
-// it is asked on, with no switch: the page decides. A cut of the Overview is
-// not enough to teach from.
+// when a topic is open, the topic's whole context (Overview, notes, subtopics,
+// progress, what comes next), from whichever screen the question is asked on.
 import db from './database.js';
 import { buildNodeContext } from './ai.js';
 import { LEAF_STATUS } from './today.js';
@@ -41,10 +36,8 @@ const PAGE_MISS_CHARS = 220;
 const PAGE_DESCRIPTION_CHARS = 1200;
 
 /**
- * The learner's own material under a topic: its `is_note` children, which is
- * where a curriculum's real depth lives (the feed teaches them as the lesson
- * body). Budgeted across however many there are, so one long reading can't eat
- * the whole allowance.
+ * The learner's own material under a topic: its `is_note` children. Budgeted
+ * across all of them so one long reading can't eat the allowance.
  */
 function topicMaterial(nodeId) {
     const notes = db.prepare(`
@@ -58,10 +51,9 @@ function topicMaterial(nodeId) {
 }
 
 /**
- * What the learner recently got WRONG on this topic — the single most useful
- * thing the assistant can know when asked "why don't I get this". Read from the
- * feed's own consumed questions (result = {correct, answer}), so it reflects
- * what actually happened, not what a model assumes happened.
+ * What the learner recently got WRONG on this topic, read from the feed's
+ * consumed questions (result = {correct, answer}), so it reflects what actually
+ * happened.
  */
 function recentMisses(nodeId) {
     let rows = [];
@@ -96,9 +88,8 @@ function recentMisses(nodeId) {
     return out.join('\n');
 }
 
-// A results screen lists a whole sitting (a mastery check asks up to 30), so
-// every item it shows is heard about: the one on screen in full, the others
-// shorter, all of them inside one budget.
+// Every item a results screen lists is described: the one on screen in full,
+// the others shorter, all inside one budget.
 const PAGE_ITEMS = 30;
 const PAGE_ITEM_CHARS = 900;
 const PAGE_ITEM_SHORT = 400;
@@ -111,12 +102,10 @@ const clip = (s, n) => {
 };
 
 /**
- * Is the item's key on the learner's screen? Once the screen has said right
- * or wrong, or shows the key itself (a card flipped, a drill item's feedback:
- * `keyShown`). An answer alone is not enough: a quiz or mastery check sends
- * the learner's DRAFT as `answer` and grades it only at the end. Until then
- * the assistant is not handed it, or "which one is right?" in a mastery check
- * would be answered.
+ * Is the item's key on the learner's screen? Only once the screen has said
+ * right or wrong, or shows the key itself (`keyShown`). An answer alone is not
+ * enough: a quiz or mastery check sends the learner's DRAFT as `answer` and
+ * grades it at the end.
  */
 const keyOnScreen = (shown) => !!shown && (typeof shown.correct === 'boolean' || shown.keyShown === true);
 
@@ -141,8 +130,7 @@ function unkeyedOrder(items, seed) {
  * One item as the server holds it, in a line the model can check a claim
  * against. The stem, the key and what the screen says of their answer are
  * always there; the options and the explanation take what room is left under
- * `max`. A results list makes every row short, and right or wrong is what the
- * learner asks about there.
+ * `max`.
  */
 function itemLine(target, shown, max = PAGE_ITEM_CHARS) {
     const v = target.item || {};
@@ -198,11 +186,10 @@ function itemLine(target, shown, max = PAGE_ITEM_CHARS) {
 }
 
 /**
- * The items on the learner's screen and the ones they answered earlier in this
- * sitting, newest first. The client names each by its ref and says what it
- * showed (their answer, right or wrong); the item's own text — stem, options,
- * key — is read here, so a claim that the key is wrong is checked against the
- * key the app really holds.
+ * The items on the learner's screen and ones answered earlier in this sitting,
+ * newest first. The client names each by ref and says what it showed; the
+ * item's own text and key are read here, so a claim is checked against the key
+ * the app holds.
  */
 function screenItems(raw) {
     if (!Array.isArray(raw)) return '';
@@ -273,15 +260,13 @@ function projectLook(projectId) {
 /**
  * Describe the screen the learner is on.
  *
- * Takes ids, returns prose — and every name in that prose is read out of the
- * database here. The client is trusted to say *where* it is, never *what* is
- * there, so no amount of client (or injected) text can put a fabricated topic
- * into the model's context as fact. `feedItemId` obeys the same rule: it names
- * a row, and the row's own text is what gets quoted.
+ * Takes ids, returns prose, and every name in it is read from the database
+ * here. The client says *where* it is, never *what* is there, so injected text
+ * cannot put a fabricated topic into context. `feedItemId` names a row, and the
+ * row's own text is quoted.
  *
- * Returns { text, projectId, nodeId } — the ids scope the vault search, so a
- * question asked inside a topic searches that topic's and its course's
- * documents first instead of everything.
+ * Returns { text, projectId, nodeId }; the ids scope the vault search to the
+ * topic's and its course's documents first.
  */
 export function buildPageContext(context) {
     const empty = { text: '', projectId: null, nodeId: null };
@@ -314,11 +299,9 @@ export function buildPageContext(context) {
             lines.push(`Open topic: "${node.title}" (projectId ${node.pid}, nodeId ${node.id}) in project "${node.pname}" — status ${node.status}.`);
             const look = projectLook(node.pid);
             if (look) lines.push(look);
-            // The whole of what the topic's teaching is written from: Overview,
-            // the learner's notes, subtopics, resources, what they have already
-            // finished in this course and what genuinely comes next, and the
-            // lesson written for it so far (held to a smaller share: the
-            // assistant can open the whole topic with `read_topic`).
+            // The whole of what the topic's teaching is written from; the
+            // written lesson gets a smaller share (`read_topic` opens the whole
+            // topic).
             const known = buildNodeContext(node.id, { completedTopics: true, curriculumPosition: true, profile: false, goal: false, lessons: { tokens: PAGE_LESSONS_TOKENS, before: lessonsBefore(feedItem) } }).trim();
             if (known) lines.push(`What the app holds on this topic:\n${known}`);
 

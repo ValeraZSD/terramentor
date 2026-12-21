@@ -262,3 +262,29 @@ jobs:
           bash tools/first-visit-smoke.sh http://127.0.0.1:3001 "docker logs smoke"
           docker rm -f smoke
 
+  # Report only: how much a pull request grows the gate suites
+  # (tools/test-growth.mjs). Past 150 net lines, or with a new gate file, it
+  # leaves a notice on the run and a note on its summary page that points at
+  # the keep bar in CONTRIBUTING.md ("Which tests stay"). It installs nothing,
+  # holds this file's read-only token and is no check a merge needs; when it
+  # cannot count, it warns and passes.
+  test-growth:
+    name: Test growth
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # The checkout is the pull request's merge commit; its first parent is
+      # the base it was merged onto, so the range holds this change alone.
+      - name: Gate lines this pull request adds
+        run: node tools/test-growth.mjs --base HEAD^1 --summary "$GITHUB_STEP_SUMMARY" || echo "::warning title=Test growth::the gate lines could not be counted"
+

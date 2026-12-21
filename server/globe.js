@@ -1,33 +1,13 @@
-// server/globe.js — the same library, laid out on a sphere instead of a sheet.
-//
-// The flat atlas keeps two principal directions out of several hundred and
-// throws the rest away, and it pays for that twice: once in what it cannot
-// show, and once at the EDGE. A sheet has corners, and whatever the layout
-// pushes into them reads as peripheral — not because the material is, but
-// because the shape of the paper says so. A sphere has no edge and no corner:
-// every region sits in the middle of its own view, and "what is next to this?"
-// has the same answer from every side.
-//
-// So this is not the flat map wrapped around a ball. The regions are projected
-// from the embedding space onto the sphere directly — three components rather
-// than two, then refined against the REAL distances between centroids the same
-// way `refineLayout` refines the plane — and the third component is a direction
-// the flat map genuinely does not have. What a reader gets for it is the one
-// thing the plane cannot offer: a region can have neighbours all the way round
-// it, so a subject that borders four others is drawn bordering four others
-// instead of being flattened into a line of three.
-//
-// Within a region nothing changes, and that is deliberate: a cap is locally
-// flat, the local projection is already two-dimensional (`layoutMembers`), and
-// the client places those same offsets on the cap's tangent plane. So the
-// arrangement inside a bubble is identical in both views — only the arrangement
-// BETWEEN bubbles gains a dimension — and the sphere costs three numbers per
-// region on the wire rather than three per topic.
-//
-// Deterministic end to end: PCA seeds it (with `powerIteration`'s fixed seed
-// vector), the neighbour lists are stably sorted, the step schedule is fixed.
-// The same library draws the same planet every visit, which is the difference
-// between a map and a picture.
+// server/globe.js — the library laid out on a sphere.
+// Regions are projected from the embedding space onto the sphere directly (three
+// components, refined against the REAL centroid distances as `refineLayout` does
+// on the plane), so a region can have neighbours all the way round it.
+// Within a region nothing changes: a cap is locally flat, so the layout is
+// `layoutMembers`' and the client places those offsets on the cap's tangent
+// plane. The wire carries three numbers per region.
+// Deterministic end to end: PCA with `powerIteration`'s fixed seed vector,
+// stably sorted neighbour lists, a fixed step schedule. The same library draws
+// the same planet every visit.
 
 import {
     deflate, powerIteration, nearestNeighbours,
@@ -36,19 +16,14 @@ import {
     LAYOUT_MAX_ITERATIONS as MAX_ITERATIONS,
 } from './vectors.js';
 
-// `INK_SHARE` (how much of the sphere the caps cover between them), the
-// neighbour count, the tether back to the projection and the iteration budget
-// are all in `vectors.js`, shared with the plane: the refinement is one method,
-// and a share of the whole sphere is a share of what the reader sees, since they
-// see half of it at a time.
+// `INK_SHARE`, the neighbour count, the tether and the iteration budget are
+// shared with the plane in `vectors.js`.
 /** A cap smaller than this is a dot; smaller still and it is nothing at all. */
 const MIN_CAP = 0.022;
 /**
- * …and the biggest a region may be, in radians. 0.42 is about 24°, so the
- * largest cap spans roughly two fifths of the visible disc — the same fraction
- * `MAX_RADIUS` gives the biggest bubble on the flat map. A dominant region
- * beyond this is capped rather than allowed to swallow the hemisphere; the
- * region list says how big it really is.
+ * …and the biggest a region may be, in radians (about 24°, roughly two fifths
+ * of the visible disc, like `MAX_RADIUS` on the flat map). A dominant region is
+ * capped; the region list says how big it really is.
  */
 const MAX_CAP = 0.42;
 
@@ -59,22 +34,13 @@ const breathe = () => new Promise((resolve) => setImmediate(resolve));
 /** Passes between breaths. Small enough to keep a block short, big enough that
  *  the awaits themselves are not the cost. */
 const YIELD_EVERY = 4;
-// How hard every region pushes on every FAR one, so the library uses the
-// whole planet rather than one side of it (see the repulsion in
-// `refineOnSphere`). Swept on a real 126-region library (2026-10-22): at 0
-// the biggest stretch of empty sea is 46° across in radius and 9% of the
-// sphere lies more than 20° from any land; at 2 it is 26° and 1%, and the
-// neighbourhood score does not fall (0.33 → 0.35 at k=4). From 0.5 to 6 the
-// score wanders 0.34–0.37 with no trend and the sea stops shrinking past 3,
-// so 2 sits in the flat middle. What it costs, on synthetic 768-dimension
-// libraries: the whole layout takes 384 ms at 120 regions and 460 ms at 240
-// (291 and 260 without it), its longest single block 55 and 130 ms (68 and
-// 116 without).
+// How hard every region pushes on every FAR one, so the library uses the whole
+// planet instead of one side (see the repulsion in `refineOnSphere`). 2 sits in
+// the flat middle of the range where the empty sea stops shrinking and the
+// neighbourhood score does not fall.
 const SPREAD = 2;
 
-// ---- three-vector helpers ---------------------------------------------------
-// Plain arrays rather than a class: these cross a JSON boundary, and every one
-// of them is three numbers.
+// Three-vector helpers: plain arrays, since they cross a JSON boundary.
 
 const norm3 = (v) => Math.hypot(v[0], v[1], v[2]);
 
@@ -121,12 +87,10 @@ export function farPush(p, q, n) {
 }
 
 /**
- * Walk `angle` radians from `p` along the great circle in the direction `t`.
+ * Walk `angle` radians from `p` along the great circle in direction `t`.
  *
- * The exponential map, exactly rather than as `p + t·angle` renormalised: a
- * separation pass moves points by up to a cap's width at a time, and at that
- * size the linear step lands measurably short — which is a relaxation that
- * never quite converges and cannot be told apart from one that has.
+ * The exact exponential map, not `p + t·angle` renormalised: at a cap's width
+ * the linear step lands short and the relaxation never quite converges.
  */
 function moveAlong(p, t, angle) {
     const c = Math.cos(angle), s = Math.sin(angle);
@@ -136,10 +100,8 @@ function moveAlong(p, t, angle) {
 /**
  * Points spread evenly over the sphere, in a fixed order.
  *
- * The fallback whenever there is nothing to project — one region, or centroids
- * with no variance between them — and the same claim the flat map's ring makes:
- * an even packing says nothing about what is near what, which is the correct
- * thing to say about a library that has no structure to show.
+ * The fallback when there is nothing to project (one region, or no variance
+ * between centroids): an even packing claims no structure.
  */
 export function fibonacciSphere(n) {
     const golden = Math.PI * (3 - Math.sqrt(5));
@@ -154,11 +116,9 @@ export function fibonacciSphere(n) {
 /**
  * How wide a region's cap is, in radians.
  *
- * Derived from AREA, not from width: a cap of angular radius ρ covers
- * 2π(1 − cos ρ) of the sphere, and a region's share of the inked area is its
- * share of the topics. So `1 − cos ρ = 2 · INK_SHARE · count / total`, which is
- * the sphere's version of the flat map's `radius ∝ √count` — in both cases what
- * tracks the topic count is the area, because area is what the eye compares.
+ * Derived from AREA: a cap of angular radius ρ covers 2π(1 − cos ρ) of the
+ * sphere, and a region's share of the inked area is its share of the topics. So
+ * `1 − cos ρ = 2 · INK_SHARE · count / total`.
  */
 export function capRadius(count, total) {
     const cos = 1 - 2 * INK_SHARE * (count / Math.max(1, total));
@@ -166,16 +126,11 @@ export function capRadius(count, total) {
 }
 
 /**
- * Project the region centroids onto the sphere: three principal components,
- * each scaled to its own span, then read as a direction.
+ * Project the region centroids onto the sphere: three principal components, each
+ * scaled to its own span, then read as a direction.
  *
- * Scaling the axes independently before normalising is the same decision the
- * flat map makes and matters more here. The third component is nearly always
- * the weakest, and an honest-looking uniform scale would leave every region
- * within a few degrees of one great circle — a planet with all of its land in a
- * belt, which is the sphere's version of the thin needle across an empty
- * circle. The atlas carries no axes and no units; what it claims is "near means
- * alike", and that claim is served by using the whole surface.
+ * The axes are scaled independently because the third component is nearly always
+ * weakest, and a uniform scale would leave every region near one great circle.
  */
 export function seedDirections(regions) {
     const n = regions.length;
@@ -205,16 +160,10 @@ export function seedDirections(regions) {
         return s;
     }));
 
-    // Each axis into [-1, 1] on its own, with its MEDIAN at 0 and each half
-    // stretched to its own end. Min-to-max alone put the middle of the RANGE
-    // at 0, and a principal component is rarely symmetric: one far-out course
-    // on one side and the rest of the library bunched on the other, so most
-    // regions read as the same direction and half the planet was sea. With
-    // the median at 0, half the regions lie on each side of every axis, the
-    // order along it is kept, and so are the gaps within each half. An axis
-    // with no spread contributes nothing rather than a division by zero — a
-    // library whose structure is genuinely two-dimensional then lands on a
-    // great circle, which is the truth about it.
+    // Each axis into [-1, 1] with its MEDIAN at 0 and each half stretched to
+    // its own end. Min-to-max alone puts the middle of the range at 0, and a
+    // skewed component then bunches most regions into one direction. An axis
+    // with no spread contributes nothing, rather than a division by zero.
     const scaled = raw.map(() => [0, 0, 0]);
     for (let a = 0; a < 3; a++) {
         const vals = raw.map(p => p[a] ?? 0);
@@ -228,36 +177,29 @@ export function seedDirections(regions) {
         }
     }
 
-    // A point that lands on the origin of the cube has no direction to read. It
-    // is rare and it is not an error, so it takes the even packing's answer for
-    // its index — deterministic, and as good a guess as exists.
+    // A point on the origin of the cube has no direction; it takes the even
+    // packing's point for its index, deterministically.
     const spare = fibonacciSphere(n);
     return scaled.map((p, i) => unit3(p) || spare[i]);
 }
 
 /**
- * Refine the projection so that regions which are ACTUALLY each other's nearest
+ * Refine the projection so regions that are ACTUALLY each other's nearest
  * neighbours end up next to each other on the globe.
  *
- * The forces are `refineLayout`'s, moved onto the surface: distance is the
- * great-circle angle, every force is a tangent vector at the point it acts on,
- * and the point is re-normalised after the step so it never leaves the sphere.
- * The reasoning carries over unchanged — only NEAR pairs are optimised, because
- * in a few hundred dimensions the far distances sit in a narrow band and
- * spending the budget on them draws a ring — and so does the tether: the
- * projection is bad at local neighbourhoods and good at the global frame, and
- * without the anchor the local forces pull the library into two dense clumps
- * with an empty ocean between them.
+ * `refineLayout`'s forces on the surface: distance is the great-circle angle,
+ * every force is a tangent vector, and the point is re-normalised after the
+ * step. Only NEAR pairs are optimised (far distances sit in a narrow band and
+ * draw a ring). The anchor tether keeps the projection's global frame; without
+ * it the local forces pull the library into two clumps.
  */
 async function refineOnSphere(seed, regions) {
     const n = seed.length;
     if (n < 4) return seed;
     const near = nearestNeighbours(regions, Math.min(NEIGHBOURS, n - 1));
     // What "next to" should measure, in radians: each region owns 4π/n of the
-    // sphere, so its own cap has `1 − cos ρ = 2/n` and neighbours sit about two
-    // of those apart. Derived from the count for the same reason the plane
-    // derives its spacing — a big library must not pack tighter than a small
-    // one.
+    // sphere, so neighbours sit about two cap radii apart. Derived from the
+    // count so a big library does not pack tighter.
     const spacing = Math.max(0.1, 2 * Math.acos(clamp(1 - 2 / n, -1, 1)));
     const pts = seed.map(p => [...p]);
     const iterations = clamp(Math.round(BUDGET / (n * n)), MIN_ITERATIONS, MAX_ITERATIONS);
@@ -285,12 +227,10 @@ async function refineOnSphere(seed, regions) {
             // The tether back to where the projection put this region.
             add(tangentToward(pts[i], seed[i]), angleBetween(pts[i], seed[i]) * ANCHOR);
 
-            // Repulsion: firm from whatever is too close, which is what keeps
-            // the arrangement from collapsing onto one pole — and a faint one
-            // from everything else, falling to nothing at the antipode, which
-            // is what keeps the whole library from settling on one side of the
-            // planet with an empty half behind it. It is divided by n so its
-            // total stays the same size whatever the library's size.
+            // Repulsion: firm from whatever is too close, so the arrangement
+            // cannot collapse onto a pole; faint from everything else, fading
+            // to nothing at the antipode, so the library does not settle on one
+            // side. Divided by n so its total is independent of library size.
             for (let j = 0; j < n; j++) {
                 if (i === j) continue;
                 const d = angleBetween(pts[i], pts[j]);
@@ -310,41 +250,21 @@ async function refineOnSphere(seed, regions) {
             ]);
             if (moved) pts[i] = moved;
         }
-        // Breathe. This loop is O(n² · iterations) and it runs in the process that
-        // serves every SSE stream, so it is broken up the way `atlas.js` breaks up
-        // its own passes. Measured on synthetic regions at 768 dimensions: the
-        // longest single block the whole layout holds went from 200 ms to 138 ms
-        // at 240 regions and from 188 ms to 92 ms at 120, for a few ms of total
-        // wall clock. What is left in one piece is the PCA seed
-        // (`powerIteration` over n × 768 rows, three axes) — shared with the flat
-        // map, which has always paid it, and the next thing to break up if it
-        // ever matters.
+        // Breathe: this loop is O(n² · iterations) and runs in the process that
+        // serves every SSE stream. The PCA seed (`powerIteration`) is shared with
+        // the flat map and stays in one piece.
         if (it % YIELD_EVERY === YIELD_EVERY - 1) await breathe();
     }
     return pts;
 }
 
-// ---- and then the caps must not lie on top of one another -------------------
+// ---- caps must not lie on top of one another ----
 //
-// The refinement above arranges CENTRES, and it arranges them by meaning: two
-// regions that are each other's nearest neighbours are pulled to `spacing`,
-// which is derived from how many regions there are and knows nothing about how
-// big either of them is. So the two largest regions in a library, which are
-// usually also similar ones, are pulled to the same distance apart as two tiny
-// ones and then drawn four times as wide — and what the reader gets is a
-// handful of overlapping discs with a hard rim through the middle of each,
-// which says "these are two objects, one in front of the other" about two
-// things that are neither.
-//
-// Without a seating pass, a large library has dozens of overlapping pairs, the
-// worst needing about twice the separation it had. The flat map answers this
-// with `relax` in `atlas.js` (pairwise, gentle, run after the layout rather
-// than inside it), and this is the same pass with
-// angles for distances — with one difference the sphere forces. A plane can
-// always make room: `fitToFrame` scales the whole arrangement afterwards, so
-// pushing things apart costs nothing. A sphere has a fixed area, so if the caps
-// genuinely do not fit, no amount of pushing will seat them, and the only
-// honest move left is to draw them all smaller.
+// The refinement arranges CENTRES by meaning at a `spacing` that knows nothing
+// of region size, so large similar regions end up overlapping. This is `relax`
+// from `atlas.js` with angles for distances, with one difference: a plane can
+// scale the arrangement afterwards, but a sphere has a fixed area. If the caps
+// do not fit, the only honest move is to draw them all smaller.
 
 /** A hair of clear sphere between two caps, so a rim reads as a rim. */
 const CAP_GAP = 1.02;
@@ -383,13 +303,9 @@ function worstOverlap(dirs, caps) {
 /**
  * Push overlapping caps apart along great circles.
  *
- * Deliberately gentle, like the plane's: a few dozen passes of pairwise
- * relaxation moving each of a colliding pair half the deficit, so it can only
- * nudge the arrangement the refinement produced — never rearrange it into a
- * different story about what is near what. `globe-gates.mjs` measures that
- * claim rather than trusting it: the neighbourhood score is taken after this
- * pass, so a separation that scrambled the layout would show up as the sphere
- * losing to the plane.
+ * Deliberately gentle: pairwise relaxation moving each of a colliding pair half
+ * the deficit, so it nudges the refinement's arrangement and never rearranges
+ * it. `globe-gates.mjs` takes the neighbourhood score after this pass.
  */
 async function separate(dirs, caps, passes) {
     const pts = dirs.map(p => [...p]);
@@ -408,9 +324,8 @@ async function separate(dirs, caps, passes) {
                     pts[j] = moveAlong(pts[j], toI, -push);
                 } else {
                     // Two centres in exactly the same place have no direction
-                    // between them to separate along. One is invented from
-                    // their indices — deterministically, exactly as the plane
-                    // does it, so the same library still draws the same planet.
+                    // between them; one is invented from their indices,
+                    // deterministically, as the plane does.
                     const t = spareTangent(pts[i], i * 2.399963 + j);
                     pts[i] = moveAlong(pts[i], t, push);
                     pts[j] = moveAlong(pts[j], t, -push);
@@ -428,15 +343,10 @@ async function separate(dirs, caps, passes) {
 /**
  * The same caps covering `s` times the area.
  *
- * Scaling the AREA rather than the angle, because area is what a cap means
- * here — `capRadius` sizes it from the region's share of the topics precisely
- * so the eye can compare two regions by how much sphere they cover. Scaling the
- * radius instead would quietly change every one of those comparisons.
- *
- * It also gives the guarantee the last resort needs: for any ρ in (0, π/2),
- * shrinking the area by `s` shrinks the radius by at most √s — so asking for
- * `1/worst²` brings every cap to at most `ρ/worst`, which is exactly enough to
- * seat a layout with `worst` overlap without moving anything again.
+ * Scales the AREA rather than the angle, because area is what a cap means
+ * (`capRadius`). For any ρ in (0, π/2), shrinking the area by `s` shrinks the
+ * radius by at most √s, so `1/worst²` brings every cap to at most `ρ/worst`:
+ * enough to seat a layout with `worst` overlap.
  */
 const scaleCaps = (caps, s) => caps.map(c => Math.acos(clamp(1 - s * (1 - Math.cos(c)), -1, 1)));
 
@@ -456,39 +366,29 @@ export async function globeLayout(regions) {
     let caps = regions.map(r => capRadius(r.members.length, total));
     if (n < 2) return { dirs: faceTheReader(dirs, caps), caps };
 
-    // Seat them, and if they will not seat, draw the whole library smaller and
-    // try again — a sphere has a fixed area, and a library whose caps ask for
-    // more of it than there is has no arrangement at all. Three rounds, because
-    // each one shrinks by exactly the amount that was missing, so a round that
-    // does not finish it is a layout the relaxation is still untangling rather
-    // than one that does not fit.
+    // Seat them; if they will not seat, draw the whole library smaller and try
+    // again. Three rounds, because each shrinks by exactly the missing amount,
+    // so a round that does not finish is still untangling.
     const passes = clamp(Math.round(BUDGET / (n * n)), MIN_ITERATIONS, MAX_ITERATIONS);
     for (let round = 0; round < 3; round++) {
         dirs = await separate(dirs, caps, passes);
         const worst = worstOverlap(dirs, caps);
         if (worst <= 1) return { dirs: faceTheReader(dirs, caps), caps };
         caps = scaleCaps(caps, 1 / (worst * worst));
-        // One round of seating is the longest piece of arithmetic on the request
-        // path here: measured at the region cap (240) the three of them together
-        // hold the loop for 205 ms, 128 ms at 120 regions. This process serves
-        // every SSE stream on the machine, and the loops around this one in
-        // `atlas.js` yield every eight regions for the same reason, so the rounds
-        // are separated by a turn of the loop rather than run back to back.
+        // One round of seating is the longest arithmetic on the request path, and
+        // this process serves every SSE stream, so the rounds are separated by a
+        // turn of the loop.
         await breathe();
     }
-    // A safety net, and it is expected to be one: each round shrinks by exactly
-    // the amount that was missing, so the third round's caps already seat. Kept
-    // because the invariant this file ships — no two caps overlap — should not
-    // depend on that argument being right, and the shrink is the one step that
-    // needs no cooperation from the arrangement. `globe-gates.mjs` drives the
-    // pathological cases (identical centroids) through it: caps that exist, and
-    // no overlap.
+    // A safety net, expected to be idle: the invariant that no two caps overlap
+    // should not depend on the shrink argument being right. `globe-gates.mjs`
+    // drives pathological cases (identical centroids) through it.
     const worst = worstOverlap(dirs, caps);
     if (Number.isFinite(worst) && worst > 1) caps = scaleCaps(caps, 1 / (worst * worst));
     return { dirs: faceTheReader(dirs, caps), caps };
 }
 
-/** Candidate poles tried by `seaAtThePoles`: about 4.5° apart. */
+/** Candidate poles tried by `faceTheReader`. */
 const POLE_CANDIDATES = 2000;
 
 /** The rotation taking unit `a` onto unit `t` (Rodrigues, about a × t). */
@@ -544,19 +444,13 @@ const POLE_MARGIN = 0.06;
  * Turn the whole planet, rigidly, so its poles fall on sea and its land faces
  * the opening view.
  *
- * Nothing in the layout says which way round the planet should be held — the
- * principal axes have no sign — so where the land ended up was luck. Two kinds
- * of luck were bad. An ocean could fill the first picture a learner sees. And
- * the flat map, which unrolls the planet with north at the top, squeezes the
- * land near either pole into a smear along the sheet's top and bottom edges.
- * So the pole goes where the land is thinnest (the least `poleLoad` of
- * `POLE_CANDIDATES` directions), and the planet is then spun about that pole
- * until the weight of its land faces the camera's opening yaw. How far up or
- * down to look is the client's (`landView` in homeView.ts): the flat
- * map opens level, the globe at the land's own latitude. A rotation
- * changes no distance, so every neighbourhood and cap is exactly what it was.
- * The weights are cap AREA, so it is the land a reader sees and not a crowd of
- * small regions.
+ * The layout fixes no orientation (the principal axes have no sign), and the
+ * flat map, which unrolls the planet north-up, smears land near a pole along
+ * the sheet's top and bottom edges. So the pole goes where the land is thinnest
+ * (least `poleLoad` over `POLE_CANDIDATES` directions), and the planet is spun
+ * about it until the weight of its land faces the camera's opening yaw. Pitch
+ * is the client's (`landView` in homeView.ts). A rotation changes no distance.
+ * The weights are cap AREA.
  */
 function faceTheReader(dirs, caps) {
     if (!dirs.length) return dirs;
@@ -583,13 +477,9 @@ function faceTheReader(dirs, caps) {
 
 /**
  * How well a spherical layout preserves neighbourhoods: the share of each
- * region's `k` true nearest neighbours that are also among its `k` nearest ON
- * THE GLOBE.
+ * region's `k` true nearest neighbours also among its `k` nearest ON THE GLOBE.
  *
- * The one number that says whether the picture is honest, and it is here rather
- * than in a test file because it is the measurement a tuning change has to be
- * re-run against — the constants above are tuned, not reasoned, exactly like
- * `LAYOUT_NEIGHBOURS` on the plane.
+ * Kept here because a tuning change has to be re-run against it.
  */
 export function neighbourhoodScore(dirs, regions, k = 5) {
     const n = regions.length;

@@ -38,7 +38,7 @@ The first start also adds a Start Menu shortcut.
   `%LOCALAPPDATA%\Programs\Terramentor`. It adds the app to the Start menu and
   to the list of installed apps in Windows Settings, where you uninstall it,
   and makes `.studyvault` course files open in the app by double-click.
-- The installed app still updates itself in one click, like the zip.
+- The installed app updates itself the same way as the zip ([Updating](#updating)).
 - Uninstalling removes the app, its Start menu entry and the file type. Your
   library (below) stays where it is, and so does a portable `data` folder.
 - An older installer run over a newer installed copy changes nothing: an older
@@ -139,8 +139,12 @@ The app updates itself, in two presses:
 
 1. When a check finds a newer version (Settings → Library & about → About → *Check now*,
    or *Check automatically*, which asks every four hours, and on waking when the last answer is over an hour old), a button appears at the top of the window: **Update to**
-   and the new version's number (**Update available** on the nightly channel). Resting the pointer on it shows what the new version changes;
-   on a phone, a tap opens a dialog with the same list. Press it and the new
+   and the new version's number (**Update available** on the nightly channel). Resting the pointer on it shows the first few changes in the new version;
+   on a phone, a tap opens a dialog with the notes. The dialog shows them in the interface
+   language (in English when a release is not fully translated), the big changes listed and the
+   small ones folded under one line, up to 40 changes a release with a link to the rest on
+   GitHub, and keeps the list while the update downloads and
+   once it is ready. Press it and the new
    version downloads in the background. The press first asks GitHub once more,
    so it is always the newest release that downloads. Only the files that
    changed are fetched, usually a few megabytes (the dialog names the most it
@@ -285,6 +289,23 @@ battery sleep anyway a few minutes after their usual sleep time; plugged in, the
 stay awake until the course is built. On Linux the app asks the desktop not to
 idle, and some desktops' own sleep timers do not ask before they suspend.
 
+### The screen teacher (Windows)
+
+The screen teacher (Settings → AI & Models → Labs) watches one program you pick
+from a list and marks that program's window itself, with a strip of controls
+beside it. Ctrl+Alt+Shift+P pauses it from any program when the strip names that
+key; when it does not, another program holds the key, and Pause on the strip does
+the same. The app asks Windows to leave its marks and the strip out of other
+screen recordings and screen shares, which Windows may refuse; the teacher's own
+pictures show the program alone either way. While a password field in that
+program has the focus, the teacher sees nothing of it and the strip says
+"Hidden while you type a password". That relies on the program telling Windows
+the field holds a password, so if the strip does not say it, pause before you
+type anything private. It needs Windows 10
+version 2004 or later; on an older Windows, and on macOS and Linux, it watches a
+window you share through the browser and marks a copy of it in the app. What it
+reads and sends: [SECURITY.md](../SECURITY.md), "The screen teacher".
+
 ### Something is wrong
 
 The log is `logs/app.log` in the data folder. On Windows, `Terramentor.cmd`
@@ -303,7 +324,9 @@ What is in the folder:
 runtime/node(.exe)   the Node binary the build ran on, copied; the only runtime
 dist/                the built app
 server/              the API, minus the database, vault and certificates
-desktop/             the launcher (launcher.js + lib.js)
+desktop/             the launcher (launcher.js + lib.js); on Windows also
+                     helper/, the screen teacher's helper, compiled from
+                     desktop/helper/LiveHelper.cs, with its source beside it
 node_modules/        the server's production dependencies only, from package-lock
 build.json           version, commit, build time; the app's identity
 Terramentor.exe      Windows: a windowless launcher with a tray icon, compiled

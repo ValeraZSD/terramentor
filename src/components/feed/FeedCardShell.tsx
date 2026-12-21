@@ -49,8 +49,14 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
         >
             <div className="p-4 sm:p-6">
                 {(projectName || nodeTitle || badge) && (
-                    <div className="flex items-start justify-between gap-3 mb-3">
-                        <div className="min-w-0">
+                    // The title keeps at least 12rem: a badge with a card's read
+                    // aloud, flag and chips can be most of a
+                    // phone's card, and beside it the title was cut to a word a
+                    // line. Too wide, the badge takes a row of its own; the rows
+                    // stack in reverse (cross-end is then the top) so it sits
+                    // over the title at the end, where the flag always is.
+                    <div className="flex flex-wrap-reverse items-end justify-between gap-x-3 gap-y-1 mb-3">
+                        <div className="min-w-0 flex-[1_1_12rem]">
                             {projectName && (
                                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
                                     {projectName}
@@ -75,10 +81,14 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
                                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
                             )}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                            {badge}
-                            {done && <CheckCircle2 className="w-5 h-5 text-emerald-500" aria-label={t("Done")} />}
-                        </div>
+                        {/* Left out when empty: its gap would still keep the
+                            title (and a flag floated in it) off the card's edge. */}
+                        {(badge || done) && (
+                            <div className="ms-auto flex items-center gap-2 shrink-0">
+                                {badge}
+                                {done && <CheckCircle2 className="w-5 h-5 text-emerald-500" aria-label={t("Done")} />}
+                            </div>
+                        )}
                     </div>
                 )}
                 {children}

@@ -63,7 +63,7 @@ const bundle = (await esbuild.build({
             window.__gate = { useStore, mount, act };`,
         resolveDir: root, loader: 'tsx',
     },
-    bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
+    bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic', loader: { '.css': 'empty' },
     define: { 'process.env.NODE_ENV': '"development"' },
     plugins: [headFiles],
 })).outputFiles[0].text;

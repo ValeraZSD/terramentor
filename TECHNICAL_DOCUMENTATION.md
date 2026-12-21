@@ -124,6 +124,204 @@ beside the position and the draw reads it, so a bank the answer check has
 rewritten keeps its memory. Import honours a file's question and card uuids; export
 writes them. Guard: `node tools/item-identity-gates.mjs`.
 
+**Change list (only while sync is on).** `server/syncChanges.js` records which
+rows of the travelling tables (`TRAVELLING_TABLES` in `server/syncTables.js`:
+content, history, study time and library settings; never model set-up) changed:
+one line per row and column group (`CHANGE_GROUPS`), with the master's number the
+row had when the edit began and the time of the latest edit. A new row is one
+`new` line, written when its uuid is set; a row removed for good, by a delete or a
+cascade, leaves a dated `gone` line. Plain-SQL triggers do the recording, so every
+write path and an older build that opens the library record too. With sync off
+there is no table and no trigger. Writes inside `quietly()` and the start-up
+migrations (the triggers are lifted for them) record nothing; a trigger found
+missing at a start is made again and its table marked for a compare. A column
+that holds another row's id with no foreign key behind it is declared in
+`LOOSE_POINTERS`, so a handed-over uuid reaches the rows that point at it; a
+REPLACE on a travelling table is refused by the guard, since its delete fires no
+trigger. `enableSync()` is the switch; no setting or screen calls it in this
+build. Guard: `node tools/sync-change-gates.mjs`.
+
+**Rows on the wire (protocol 1).** `server/syncWire.js` turns a row of a
+travelling table into `{ t, k, v }` and back: `t` the table, `k` its uuid (a
+setting's key), `v` every column `WIRE` declares. No row number travels. Pointers,
+in a column or inside JSON and text (a course's planned dates keyed by topic, a
+lesson part's sources, evidence metadata, attempt subjects, flag refs), become the
+uuid of the row they name, and back into this library's number on arrival; a
+place mark (`from`/`through`, `evidence_mark`) names the newest row at or before
+it. Pointers at the lesson stream's cache (`feed_items`) are left out and counted.
+Columns that are this computer's own state (declared `local`) stay home.
+Chats, assistant edits and item reports are not in protocol 1 (`LATER_TABLES`);
+a number naming one of them (a course's `made_from.attachment`) stays home too.
+A whole library goes parents first (`WIRE_TABLES` order, topics by depth; a
+course's JSON that names topics follows at the end for every course, empty or
+not, `LATE_COLUMNS`), read at most 2,000 rows or 16 MB at a time. On arrival
+`readRow` checks each row column by column and refuses it with `unknown_table`,
+`unknown_column`, `bad_value`, `parent_missing` or `too_far_ahead` and, mostly,
+the column; `applyRows` writes the rest inside `quietly()`, so a sync's writes
+leave no change-list line. A row that breaks a rule of the schema itself is
+`bad_value` with SQLite's code and no column; a write that fails for the
+library's own reasons (no room left) throws and rolls the batch back for the
+caller to send again. `update_needed` answers a sender's protocol
+(`checkProtocol`), never a row; `gone` and `over_plan` are kept in `REASONS` for
+the steps that give them (the master's numbering, the plan limit). The
+declaration's digest is recorded per protocol (`DECLARATION_DIGESTS`); a build
+serves its protocol and the one before (`checkProtocol`). A map keyed by rows
+goes in uuid order, so the same map reads the same from every copy.
+Guard: `node tools/sync-wire-gates.mjs` (`--library <file>` also runs a read-only
+copy of a real library through it inside a 256 MB heap).
+
+**The master and the round (protocol 1).** `server/syncMaster.js` makes a library
+the master (`enableMaster`): it numbers every change it accepts in `sync_log`
+(number, change uuid, row, group, device, edit time) and keeps each row's newest
+number in `sync_heads`. It answers three requests (`server/syncProtocol.js` has
+the limits): `masterHello` refuses a protocol or declaration it cannot serve
+(`update_needed`) and says whether the desktop's newest known pair (number and
+change uuid) is missing from its log, which means it came back from a backup;
+`masterPush` judges at most 500 lines in one transaction and answers each
+`accepted`, `merged` (with the row as it now stands, and whether the desktop's
+version gave way) or `refused` with a reason; `masterPull` serves the rows whose
+newest number is past the desktop's, at most 500 rows a page, the page cut where
+its rows' JSON text passes 2 MB, counted as `JSON.stringify` length
+(UTF-16 code units, not bytes; one larger row goes alone), a row removed for
+good as a gravestone. A push of several lines is held to the same 2 MB. A pushed row is written with the change triggers on and
+the lines it leaves (its groups, and a gravestone for every row a delete for good
+cascades to) become numbered changes in the pusher's name; a row equal to what
+the master holds leaves no line, so a push sent twice gets no second number. The
+site's own edits are numbered in the master's own name at the start of every
+request. The rules, per row and column group, against the newest change by
+another device since the line's base: the later edit wins by its time, a tie
+keeps the master's, and an edit dated past the master's clock counts as made now;
+the version that loses is kept in `sync_kept` on the side that gave it up (an
+edit time alone is not kept). A delete for good beats an edit; only a row put
+back under its uuid after it stands. A delete for good of a row the master never
+held (a master back from a backup) is recorded all the same, so an older copy of
+the row sent later stays out. A setting that stays on its computer is neither
+written nor removed by a line. A row arriving under a deleted topic or
+course is stored deleted with the mark that topic's Restore clears, a row deleted
+here takes its live children along, a restored one brings back what it took, and
+every row deleted along with a parent carries the mark of its nearest deleted
+parent (a row put in the bin on its own keeps its own deletion), so two deletes
+merged from two copies cannot leave a Restore that revives a card under a
+deleted topic. A move that puts a topic under itself is refused. Settings travel
+per key; study time per device. `updated_at` of courses and topics is its own
+group (`edited`), so a write that changes only it travels too; chats record theirs
+the same way for the protocol that will carry them. One case is left to the
+transport: a push whose answer was lost, sent again from a computer whose clock
+is ahead, is judged at the second arrival's time, so an edit another computer
+made between the two arrivals can give way to it.
+A card's schedule is judged by its rating instead: only the scheduler's own
+bounds are checked (never the card's history, which an honest copy that rated
+offline would fail); when two copies rated one card apart, the schedule with the
+later `last_reviewed` stands and both review rows stay; a change that is no
+rating (a reset, an edit of the schedule) stands by its time; an undo puts an
+older schedule back, so an undo arriving after another copy's rating removes its
+own review row and leaves that schedule alone. (One case is left: an undo that
+arrives late, against another copy's rating with an earlier `last_reviewed`,
+leaves the undone rating's schedule standing.) `review_count` and `lapses` add up:
+each copy remembers them as it last took the card from the master
+(`sync_counts`) and its schedule line says how far each moved since (`add`); the
+master remembers each copy's last schedule line per card, by the time the copy
+sent it (which a fast clock does not move) and how far it had moved
+(`sync_counted`), so a line sent twice counts once and a later line from the
+same take counts only what moved since the earlier one (a line whose answer was
+lost). A schedule that gave way to a rating is not kept in
+`sync_kept`: its rating is in the history. After a restored master the compare
+takes each card whole, so two ratings made apart just then count once. Card
+evidence names the reviews it covered by uuid (`cardEvidence.js`), and a claim
+marks the topic's newest evidence by its time (`claims.js`), since a row number
+says when a row reached this library, not when it was made; an answer taken out
+passes its claims' mark to the topic's answer before it by time (a trigger,
+`mastery_evidence_mark_ad`), so the mark names the same row on every copy.
+A topic's estimate (`node_mastery`, sync class `estimate`, named by its topic's
+uuid) is the master's: answers (`mastery_evidence`) and claims
+(`mastery_claims`) travel as rows, and the master folds each arriving one once,
+in arrival order, with the app's own arithmetic (`server/syncMastery.js` over
+`masteryFold.js`; no database import): a new answer is folded, a changed or
+removed one replays its topic from its seed by answer time, a claim takes the
+step `claims.js` takes from the estimate there and its row records that step
+(later claims and head starts read it; a line sent again keeps it). An answer
+counts whole questions, at most its total. Two copies apart can each flush card
+ratings both hold into an observation: the first to arrive counts them, a later
+one loses the reviews another observation of its topic names from its own
+numbers (right as their ratings there say; ratings the master never got take
+their share of what was right, rounded up; a card report lowers the numbers
+without touching the list) and goes when nothing is left, and its copy takes the
+master's row; every write of an observation is trimmed so, so a line sent again
+lands on the same row. A claim marked on an answer removed there is marked on
+its topic's newest answer at or before the claim. (Left open: reviews counted
+by an observation later taken out are not given back to one trimmed of them.)
+The estimate row follows
+its topic's uuid when the topic is renamed (a trigger per `sameAs` table,
+`<table>_uuid_au`). A copy sends only a head start, one line per kind
+(`transfer`, `placement`); per kind the later by its own time stands, a
+withdrawal against the edit's time, and none is written onto a topic measured
+elsewhere. Any other change of a copy's estimate goes up as an empty line that
+asks for the master's row; a score or counters sent are refused. A copy shows
+its own estimate while it holds answers or claims the master has not folded
+(the master's row waits in its inbox), then the master's.
+`server/syncDevice.js` runs one desktop round (`syncRound`): hello, then its
+lines in batches the master can write in order (tables parents first, topics by
+depth, gravestones last), then the answers (an accepted line is cleared, a lost
+or refused one is kept in `sync_kept` and the master's row taken; a line stays
+for the next round when it is held (`update_needed`, `over_plan`), when the row
+changed while the push waited, or when it is a new row's early part whose late
+part, the course JSON naming topics, has not been accepted yet), then pull
+pages into `sync_inbox`, then one quiet transaction applying them; a group with
+a line still waiting keeps this copy's columns until the master has judged it,
+and a gravestone for a row with such a line stays in the inbox until it has.
+A round cut short anywhere is safe to run again. After a restored master the
+desktop forgets its numbers and sends its whole library (`queueWholeLibrary`,
+also the first connection of a library only one computer holds). Statements are
+prepared once per connection (`cached`). Nothing in the app starts a round yet.
+Guards: `node tools/sync-master-gates.mjs` (the rules one by one, faults,
+hostile requests, and a short run of the simulator in `tools/lib/syncSim.mjs`:
+two to four copies edit apart, sync in random order with faults, clocks hours
+off and masters restored from backups, and must end identical, whole and with
+nothing lost unseen; `--library <file>` also sends a read-only copy of a real
+library through a master into an empty desktop and prints time and peak memory)
+and `node tools/sync-sim.mjs`, the long run, nightly on new seeds
+(`.github/workflows/sync-sim-nightly.yml`).
+
+**Files (protocol 1).** `server/syncFiles.js` moves the stored files the
+travelling rows name (`FILE_HOLDERS`: originals and a written answer's photo in
+the vault store, card media and topic photos in the media store; chat
+attachments wait with the chats) after the rows, by the SHA-256 of their bytes.
+A desktop asks "which of these do you lack?" (`masterFiles`, at most 500 a
+request), sends each lacking file in parts of at most 2 MB (`masterFilePut`)
+and fetches the files its rows name and it lacks (`masterFileGet`); one file per
+request. Parts collect in `parts/<hash>` beside the receiving store
+(`server/blobStore.js`), so a cut transfer resumes from the bytes already there;
+a part no transfer has added to for a week is dropped, on the master at each ask
+and on a desktop at each file round.
+A file is stored under its name only when its bytes hash to it, fit the store's
+cap (100 MB for an original, 40 MB for card media, the app's own limits) and
+are a kind that store holds, worked out from the bytes (`server/fileKinds.js`),
+never from the row. The master holds and serves only files its own rows name.
+A desktop keeps a mark per file (`sync_files`): `both`, so a settled library
+asks nothing; or `local` with a reason, "on this computer only": `damaged` (its
+bytes here do not hash to its name), `too_large`, `wrong_type`, or `over_plan`
+(the site's plan has no room: asked again every round); or `refused` with a
+reason, for bytes from the master this computer would not store. `local` and
+`refused` files are looked at again on a recheck (`fileRound(..., { recheck })`,
+which also asks the master again about every `both` file, in case its files
+went back to an older backup than its rows, and fetches a file lost from this
+disk). A restored master clears the
+`both` and `refused` marks. A part on the master already as long as its file
+(a rename that failed) is judged and stored at the next ask. A row whose file has not arrived is counted as waiting
+(`fileState`) and its route answers 404, which the card shows as its
+placeholder. The routes serve a stored file under the type its bytes show, not
+its row's: card media (`routes/media.js`) and a written answer's photo are
+sniffed, and an original is served as its row's kind only when the bytes agree,
+else as a download. A picture goes to the vision model (`mediaDescribe.js`)
+only when its bytes are one, whatever its row says. A master asked for a file over
+the cap answers `too_large` with its size and sends no bytes. Nothing in the app starts a file round yet;
+the driver that will runs a file round only after its row round, never beside it,
+so a master found restored clears its marks before any file is asked about. Guards:
+`node tools/sync-files-gates.mjs` (`--library <file> --vault <folder>` sends a
+real library's files, read in place, up to an empty master and prints time,
+requests and peak memory); the simulator adds pictures and originals and checks
+every named file is on every copy.
+
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
 Two mirrors must agree: `LEAF_NODE` / `OPEN_LEAF` in `server/today.js` and `isLeafNode` /
@@ -1074,11 +1272,11 @@ and a route an earlier one answers first.
 | Area | Routes |
 |---|---|
 | Projects | `/projects`, `/projects/:id`, `/projects/reorder`, `/projects/:id/pace`, `/projects/:projectId/study-dashboard`, `/projects/:projectId/daily-plan` (no screen or gate requests it since the Dashboard's daily list was removed; the gates call `generateDailyPlan` directly), `/projects/:projectId/completion` (+ `/seen`), `/projects/:projectId/teaching` |
-| Nodes | `/projects/:projectId/nodes`, `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/wrap`, `/nodes/:id/undo-move`, `/nodes/:id/delete-effect`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
+| Nodes | `/projects/:projectId/nodes` (the outline: no topic's Overview or notes, a `has_text` flag instead; `?shape=titles` for id, parent, title, kind and position only), `/nodes/:id/text` (one topic's Overview and notes, read when it opens), `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/wrap`, `/nodes/:id/undo-move`, `/nodes/:id/delete-effect`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
 | Scheduling | `/projects/:id/schedule` (POST/DELETE), `/projects/:id/recalibrate`, `/schedule/overview` |
 | Mock exams, look back | `/projects/:projectId/mock-exams` (+ `/draw`), `/projects/:projectId/exam`, `/mock-exams/papers/:paperId` (+ `/sittings`), `/mock-sittings/:id` (+ `/answers`, `/scores`, `/pause`, `/resume`, `/stop`, `/finish`, `/away`), `/projects/:projectId/look-back` (GET offer, POST start, + `/skip`) |
 | Feed | `/feed` (`?projectId=` / `?nodeId=` scopes), `/feed/consume`, `/feed/items/:id`, `/feed/nodes/:id/pre-questions`, `/feed/lessons/:id/explain`, `/projects/:projectId/ghost-questions` |
-| Mastery | `/nodes/:nodeId/mastery`, `/nodes/:nodeId/mastery/quiz`, `/nodes/:nodeId/mastery/drill`, `/nodes/:nodeId/drill-scores`, `/nodes/:nodeId/mastery-check/draw`, `/projects/:projectId/mastery`, `/projects/:projectId/mastery/mastery-check`, `/mastery/model`, `/mastery/optimize`, `/mastery/params` (a card's evidence has no route; it is written on the rating path, `server/cardEvidence.js`) |
+| Mastery | `/nodes/:nodeId/mastery`, `/nodes/:nodeId/mastery/drill`, `/nodes/:nodeId/drill-scores`, `/nodes/:nodeId/mastery-check/draw`, `/projects/:projectId/mastery`, `/projects/:projectId/mastery/mastery-check`, `/mastery/model`, `/mastery/optimize`, `/mastery/params` (a card's evidence has no route; it is written on the rating path, `server/cardEvidence.js`) |
 | Placement | `/placement/:projectId` (GET/DELETE), `/placement/:projectId/start`, `/placement/probe/:probeId/answer`, `/placement/probe/:probeId/finish` |
 | Cards and decks | `/projects/:projectId/flashcards` (+ `/due`), `/flashcards/due`, `/ai/flashcards*`, `/projects/:projectId/deck` (+ `/queue`, `/settings`), `/srs/status`, `/srs/optimize`, `/srs/params` |
 | Quizzes | `/ai/quiz*`, `/ai/quizzes/:nodeId`, `/ai/quizzes/:quizId` (DELETE), `/ai/quizzes/:quizId/attempt`, `/ai/quizzes/:quizId/draw`, `/projects/:projectId/quizzes` |

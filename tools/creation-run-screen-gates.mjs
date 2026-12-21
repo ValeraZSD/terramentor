@@ -55,7 +55,7 @@ const stubs = {
     api: 'export const api = {\n'
         + '  async *createProjectWithAI() { for (const f of globalThis.__frames) yield f; },\n'
         + '  async getCreationStatus() { return globalThis.__status(); },\n'
-        + '  async getNodes() { return globalThis.__nodes ? globalThis.__nodes() : []; },\n'
+        + '  async getNodeTitles() { return globalThis.__nodes ? globalThis.__nodes() : []; },\n'
         + '  async cancelProjectWithAI() {},\n'
         + '  async dismissTask() {},\n'
         + '};\n',

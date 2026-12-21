@@ -48,10 +48,10 @@ html.dark {
    reading column so text sits on a page that is almost plain: the column is
    `--lane` either side of the middle (each canvas sets its own), and the veil
    fades out over 8rem past it, leaving the margins the whole drawing.
-   LANE_VEIL in pagePattern.ts is the 0.95 and 0.8 here, and says why they
-   differ. A canvas with no room beside the column (a phone) gets one even,
-   lighter veil instead, so the drawing shows faintly behind the cards and
-   text (`narrowVeil` in pagePattern.ts picks how light). */
+   LANE_VEIL in pagePattern.ts is the 0.8 here, the same in both modes. A
+   canvas with no room beside the column (a phone) gets one even, lighter veil
+   instead, so the drawing shows faintly behind the cards and text
+   (`narrowVeil` in pagePattern.ts picks how light). */
 .page-canvas {
   background-color: rgb(var(--c-slate-100));
 }
@@ -61,8 +61,8 @@ html.dark {
 }
 
 html[data-page-pattern] .page-canvas {
-  --page-veil: rgb(var(--c-slate-100) / var(--page-veil-lane, 0.95));
-  --page-veil-all: rgb(var(--c-slate-100) / var(--page-veil-narrow, 0.95));
+  --page-veil: rgb(var(--c-slate-100) / var(--page-veil-lane, 0.8));
+  --page-veil-all: rgb(var(--c-slate-100) / var(--page-veil-narrow, 0.8));
   /* The two veils as layers, and their sizes (below), named once for this
      rule and the photo's. */
   --page-veil-layers:
@@ -118,11 +118,54 @@ html.dark[data-page-pattern="photo"] .page-canvas {
   --page-photo-veil: rgb(var(--c-slate-900) / var(--page-photo-hide, 0.7));
 }
 
-/* In light mode the canvas's muted text takes the next shade while a photo is
-   behind it (pagePattern.ts `PHOTO_MUTED`): the veils are worked out for that
-   shade, which has the room dark mode's muted text has. */
-html:not(.dark)[data-page-pattern="photo"] .page-canvas {
+/* In light mode the canvas's muted text takes the next shade while a pattern
+   or a photo is behind it (pagePattern.ts `CANVAS_MUTED`): the veils are
+   worked out for that shade, which has the room dark mode's muted text has. */
+html:not(.dark)[data-page-pattern] .page-canvas {
   --c-slate-500: var(--c-slate-600);
+}
+
+/* CARDS ON THE CANVAS ARE SOLID. A card that sits straight on the canvas (a
+   feed notice, the first-steps card) had a see-through tint, so a page
+   pattern or photo showed through it behind its text. Each fill below is the
+   tint laid over a solid coat of the canvas colour, so a page with no pattern
+   looks exactly as before and one with a pattern shows it only around and
+   between the cards. Two layers rather than `color-mix`: a browser without it
+   would drop the whole fill and show the pattern again. `page-pattern-gates`
+   keeps those cards on these, a light and a dark tint for each. */
+:root {
+  --canvas-rgb: var(--c-slate-100);
+}
+.dark {
+  --canvas-rgb: var(--c-slate-900);
+}
+.canvas-card-accent, .canvas-card-amber, .canvas-card-warn, .canvas-card-notice {
+  background-color: rgb(var(--canvas-rgb));
+  background-image: linear-gradient(var(--canvas-tint), var(--canvas-tint));
+}
+.canvas-card-accent {
+  --canvas-tint: rgb(var(--accent-rgb) / 0.05);
+}
+.dark .canvas-card-accent {
+  --canvas-tint: rgb(var(--accent-rgb) / 0.05);
+}
+.canvas-card-amber {
+  --canvas-tint: theme('colors.amber.50 / 60%');
+}
+.dark .canvas-card-amber {
+  --canvas-tint: theme('colors.amber.500 / 5%');
+}
+.canvas-card-warn {
+  --canvas-tint: theme('colors.amber.50');
+}
+.dark .canvas-card-warn {
+  --canvas-tint: theme('colors.amber.900 / 20%');
+}
+.canvas-card-notice {
+  --canvas-tint: rgb(var(--c-slate-50));
+}
+.dark .canvas-card-notice {
+  --canvas-tint: rgb(var(--c-slate-800) / 0.6);
 }
 
 /* More contrast, a forced palette and paper get the plain page. */
@@ -1369,6 +1412,19 @@ body.assistant-overlay-open {
   height: min(90dvh, 42rem, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2rem));
 }
 
+/*
+ * The drawing board (components/drawing/DrawingBoard.tsx): the whole screen on
+ * a phone, and from `sm` up a card as tall as the window allows, up to 56rem.
+ * A fixed height, never the content's: the content is a canvas, which has no
+ * height of its own.
+ */
+@media (min-width: 640px) {
+  .board-frame {
+    height: min(92vh, 56rem);
+    height: min(92dvh, 56rem, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2rem));
+  }
+}
+
 /* A collapsible step (src/utils/details.ts, rendered by Markdown.tsx).
  *
  * The body is a run of ordinary markdown blocks — the element has no inner
@@ -1397,6 +1453,16 @@ pre:has(> .visual-block) {
   padding: 0;
   white-space: normal;
   font-family: inherit;
+}
+
+/* A stage whose own scroll bar is drawn by the app (visuals/ScrollMeter, on a
+   phone or a Mac, where the browser's bar takes no room): the browser's overlay
+   bar would flash over it on every swipe. Only the bar goes; it still scrolls. */
+.visual-block-stage[data-meter] {
+  scrollbar-width: none;
+}
+.visual-block-stage[data-meter]::-webkit-scrollbar {
+  display: none;
 }
 
 .visual-block-stage svg {
@@ -1481,9 +1547,28 @@ pre:has(> .visual-block) {
    light paper, darker on dark. Opacity alone, no filter: a sketch's frame and
    an SVG's own backdrop are painted in the paper's colour (palette.ts), and a
    filter takes that backdrop along, a faint box on a tinted theme (the
-   settings sample's `.vk-sample.vk-muted > iframe` below). */
+   settings sample's `.vk-sample.vk-muted > iframe` below). On dark paper at
+   85%: a dark theme's lines start nearer the paper, and 70% took its teal
+   line to 2.25:1 (2.75:1 at 85%), too faint to read the drawing by. A
+   variable, so the higher-contrast and forced-colours rules below still
+   outrank it by selector in either theme. */
 .visual-block-stage.vb-held > * {
-  opacity: 0.7;
+  opacity: var(--vb-held-strength, 0.7);
+}
+.dark .visual-block-stage {
+  --vb-held-strength: 0.85;
+}
+/* Held, no part of the drawing takes a pointer (its Play mark takes none
+   either, ui/PlayOverlay): a tap reaches the stage, which plays it, and a
+   swipe or a wheel scrolls a drawing wider than the card on the stage's own
+   scroller, before Play. Every descendant and important, so a scene's own
+   hover and pointer cursor stay off; a part whose inline style takes the
+   pointer back still plays, the stage asks only how the press began. */
+.visual-block-stage.vb-held {
+  cursor: pointer;
+}
+.visual-block-stage.vb-held * {
+  pointer-events: none !important;
 }
 /* Paused by the reader (a click on the running drawing, or its own pause):
    the dim eases in and the mark fades in, as long as Play's fade out and
@@ -1697,6 +1782,118 @@ body > div[id^="dvisual-mermaid-"] {
 }
 .visual-block-stage .function-plot .origin {
   stroke: var(--vb-muted);
+}
+
+/* A graph's points of interest (plotKeyPointLayer.ts): hidden until the
+   learner reaches for the graph, then a dot on each, and the one reached for
+   named in a label beside it. The cursor's own readout steps aside while a
+   point is named, so there is one set of coordinates on screen. */
+.visual-block-stage .vb-keypoints {
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+  pointer-events: none;
+}
+.visual-block-stage .vb-keypoints.is-visible {
+  opacity: 1;
+}
+.visual-block-stage .vb-keypoint-dot {
+  stroke-width: 1.5px;
+}
+.visual-block-stage .vb-keypoint-halo {
+  opacity: 0.22;
+}
+/* A curve colour at a fifth of its strength all but vanishes on a dark page. */
+.dark .visual-block-stage .vb-keypoint-halo {
+  opacity: 0.38;
+}
+.visual-block-stage .vb-kp-snapped .function-plot g.tip {
+  visibility: hidden;
+}
+.visual-block-stage .vb-keypoint-guide {
+  stroke: var(--vb-muted);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+/* The cursor's own readout is a hollow ring, so it never passes for one of
+   the filled dots that mark a point worth reading: the cursor can stop
+   anywhere on a curve, the dots only where something happens. */
+.visual-block-stage .function-plot g.tip circle {
+  fill: none;
+  stroke: var(--vb-muted);
+  stroke-width: 1.5px;
+  r: 4px;
+}
+.vb-keypoint-label {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgb(var(--c-slate-200));
+  background: rgb(var(--c-white));
+  color: rgb(var(--c-slate-900));
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.12);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.dark .vb-keypoint-label {
+  border-color: rgb(var(--c-slate-600));
+  background: rgb(var(--c-slate-800));
+  color: rgb(var(--c-slate-100));
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+}
+.vb-keypoint-label[hidden] {
+  display: none;
+}
+.vb-keypoint-kind {
+  font-size: 0.75rem;
+  color: rgb(var(--c-slate-500));
+}
+.dark .vb-keypoint-kind {
+  color: rgb(var(--c-slate-400));
+}
+.vb-keypoint-xy {
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* A named point can be pressed to keep its name (plotKeyPointLayer.ts); the
+   pinned ones stay drawn at rest, outside the layer that fades. */
+.visual-block-stage .vb-kp-snapped .function-plot {
+  cursor: pointer;
+}
+.visual-block-stage .vb-keypoints-pinned,
+.visual-block-stage .vb-readouts {
+  pointer-events: none;
+}
+/* The readouts' marks (plotReadoutLayer.ts): the area between two x values,
+   hatched in its curve's colour down to the x axis and edged in it, and the
+   tangent at x, dashed so it is never read as one of the lesson's own curves. */
+.visual-block-stage .vb-readout-hatch {
+  stroke-width: 1.25px;
+  stroke-opacity: 0.6;
+}
+/* On a dark page a blue hatch at that strength all but disappears. */
+.dark .visual-block-stage .vb-readout-hatch {
+  stroke-opacity: 0.85;
+}
+.visual-block-stage .vb-readout-edge {
+  stroke-width: 1.25px;
+}
+/* The readouts' columns of numbers are interface, not course text: each cell
+   keeps the left-to-right direction it is given (PlotReadoutPanel.tsx) instead
+   of guessing one from its first letter as [data-own-direction] has course
+   text do, which aligned a column of numbers and its Arabic heading apart. */
+.vb-plot-key :is(td, thead th) {
+  unicode-bidi: isolate;
+}
+.visual-block-stage .vb-readout-tangent {
+  stroke-width: 1.5px;
+  stroke-dasharray: 6 4;
 }
 
 /* Furigana. `ruby-align: center` keeps a word whose reading is wider than it is

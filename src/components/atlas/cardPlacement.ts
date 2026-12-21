@@ -16,6 +16,8 @@
  * large `ui_scale`.
  */
 
+import { clamp } from '../../utils/clamp';
+
 /** The centre of the thing the card describes, and the radius it must clear. */
 export interface CardAnchor { x: number; y: number; r: number }
 export interface CardBox { w: number; h: number }
@@ -31,8 +33,6 @@ export interface CardPlacement {
      */
     unmeasured: boolean;
 }
-
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Breathing room between the card and the edge of the map. */
 export const CARD_EDGE = 6;

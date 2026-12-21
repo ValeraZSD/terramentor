@@ -21,6 +21,7 @@ import {
 import type { FallbackCause } from './jobModels';
 import { num } from '../../utils/numberFormat';
 import { uiLocale } from '../../utils/locale';
+import { hostOf } from '../../utils/url';
 
 /**
  * Settings → AI & Models → which model does each job (server/aiJobs.js).
@@ -42,8 +43,7 @@ const JOB_TEXT: Record<typeof JOB_IDS[number], { icon: LucideIcon; title: string
     small: { icon: Tag, title: k("Small tasks"), desc: k("Names for regions on the atlas, and other short jobs.") },
 };
 
-const hostOfUrl = (url: string) => { try { return new URL(url).host; } catch { return url; } };
-const connName = (c: SavedConnection) => (c.kind === 'custom' ? hostOfUrl(c.baseUrl) : providerOf(c.kind).name);
+const connName = (c: SavedConnection) => (c.kind === 'custom' ? hostOf(c.baseUrl) : providerOf(c.kind).name);
 const factsKey = (id: number, model: string, pictures: boolean) => `${id}\u0000${model}\u0000${pictures ? 1 : 0}`;
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -64,6 +64,8 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     const setSaved = (routes: Record<string, AIJobEntry[]>) => { savedRef.current = routes; setSavedState(routes); };
     const [drafts, setDrafts] = useState<Record<string, AIJobEntry[]>>({});
     const [loaded, setLoaded] = useState(false);
+    // The server sets the model itself: no per-job choice to offer.
+    const [fixed, setFixed] = useState(false);
     const [opened, setOpened] = useState(false);
     const [models, setModels] = useState<Record<number, { list: OllamaModel[]; loading: boolean }>>({});
     // Levels, price and picture reading per connection and model; absent: not known yet.
@@ -97,6 +99,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
             const [c, j] = await Promise.all([api.getConnections(), api.getAIJobs()]);
             if (seq !== loadSeq.current) return;
             setConns(c.connections);
+            setFixed(!!c.modelFixed);
             setActiveId(c.activeId);
             setBackupsName(j.backups);
             setMaxRoute(j.maxRoute);
@@ -172,7 +175,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     };
 
     const anyChosen = Object.values(saved).some(l => l.length > 0);
-    if (!active || !loaded || conns.length === 0) return null;
+    if (!active || !loaded || conns.length === 0 || fixed) return null;
 
     const problemText = (p: ReturnType<typeof listProblem>) => (p === 'removed'
         ? tr("A connection on this list was removed. Choose another or remove that place.")

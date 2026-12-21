@@ -11,10 +11,11 @@ import { AI_JOBS, BACKUPS, MAX_ROUTE, getJobRoutes, getFallbackNotes, setJobRout
 import { isLocalBrowser, startSignIn } from '../chatgptAuth.js';
 import { isLocalNetworkUrl } from '../netSafety.js';
 // A model connected or changed: courses still without search words are asked
-// now (debounced), not at the next start.
+// now (debounced).
 import { scheduleSearchWords } from '../searchWords.js';
 import { scheduleWordListResume } from '../wordListDeck.js';
-import { apiError, endpointBody, errorBody, keyed } from '../clientError.js';
+import { apiError, endpointBody, keyed, sendError } from '../clientError.js';
+import { modelFixed } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 
@@ -31,12 +32,6 @@ function wordListUses(id) {
     const names = (places) => places.some(p => p.connectionId === id);
     return WORD_LIST_JOBS.some(job => (routes[job]?.length ? names(routes[job]) : names(routes[BACKUPS])));
 }
-// A refusal this module wrote (an unknown kind, no such connection) is a 4xx
-// and keeps its words; anything else is clientError's fixed sentence.
-const fail = (res, err) => {
-    const status = Number(err?.status) || 500;
-    res.status(status).json(errorBody(err, status));
-};
 
 app.get('/api/ai/connections', (req, res) => {
     // What each kind fixes, so the client draws its forms from one table.
@@ -44,7 +39,9 @@ app.get('/api/ai/connections', (req, res) => {
         baseUrl: v.baseUrl, key: v.key, editable: !!v.editable, keyUrl: v.keyUrl || '', modelsUrl: v.modelsUrl || '', typedModel: !!v.typedModel,
         ...(v.regions ? { regions: Object.entries(v.regions).map(([id, r]) => ({ id, baseUrl: r.baseUrl, keyUrl: r.keyUrl, modelsUrl: r.modelsUrl || '' })) } : {}),
     }]));
-    res.json({ ...listConnections(), kinds });
+    // A deployment that sets the model itself: Settings says so instead of
+    // offering connections it would refuse.
+    res.json({ ...listConnections(), kinds, modelFixed: modelFixed() });
 });
 
 /* Add one. Nothing is saved unless its test passes — except a server on the
@@ -59,8 +56,7 @@ app.post('/api/ai/connections', wrap(async (req, res) => {
     }
     if (k.key === 'required' && !apiKey.trim()) return res.status(400).json(keyed('This connection needs an API key'));
     let base;
-    try { base = baseUrlOf(kind, { baseUrl, region }); } catch (err) { return fail(res, err); }
-    // Always tested: there is no way to save an untested connection.
+    try { base = baseUrlOf(kind, { baseUrl, region }); } catch (err) { return sendError(res, err); }
     let result = null;
     {
         const isOllama = kind === 'ollama';
@@ -87,7 +83,7 @@ app.post('/api/ai/connections', wrap(async (req, res) => {
         }
     }
     let id;
-    try { id = addConnection({ kind, baseUrl, region, apiKey, model }); } catch (err) { return fail(res, err); }
+    try { id = addConnection({ kind, baseUrl, region, apiKey, model }); } catch (err) { return sendError(res, err); }
     if (use || listConnections().activeId === null) useConnection(id);
     scheduleSearchWords();
     // Word-list work resumes only when the model it would use changed: a saved
@@ -97,11 +93,11 @@ app.post('/api/ai/connections', wrap(async (req, res) => {
 }));
 
 app.post('/api/ai/connections/:id/test', wrap(async (req, res) => {
-    try { res.json(await testConnection(idOf(req))); } catch (err) { fail(res, err); }
+    try { res.json(await testConnection(idOf(req))); } catch (err) { sendError(res, err); }
 }));
 
 app.post('/api/ai/connections/:id/use', (req, res) => {
-    try { useConnection(idOf(req)); scheduleSearchWords(); scheduleWordListResume(); res.json(listConnections()); } catch (err) { fail(res, err); }
+    try { useConnection(idOf(req)); scheduleSearchWords(); scheduleWordListResume(); res.json(listConnections()); } catch (err) { sendError(res, err); }
 });
 
 app.patch('/api/ai/connections/:id', (req, res) => {
@@ -115,14 +111,14 @@ app.patch('/api/ai/connections/:id', (req, res) => {
         const list = listConnections();
         if (list.activeId === idOf(req) || wordListUses(idOf(req))) scheduleWordListResume();
         res.json(list);
-    } catch (err) { fail(res, err); }
+    } catch (err) { sendError(res, err); }
 });
 
 app.delete('/api/ai/connections/:id', wrap(async (req, res) => {
     try {
         const { revoked } = await removeConnection(idOf(req));
         res.json({ revoked, ...listConnections() });
-    } catch (err) { fail(res, err); }
+    } catch (err) { sendError(res, err); }
 }));
 
 app.get('/api/ai/connections/:id/models', wrap(async (req, res) => {
@@ -161,7 +157,6 @@ app.get('/api/ai/jobs', (req, res) => {
     res.json({ jobs: AI_JOBS, backups: BACKUPS, maxRoute: MAX_ROUTE, routes: getJobRoutes(), fallbacks: getFallbackNotes() });
 });
 
-/* Every job back on the main model and no backups, in one write. */
 app.delete('/api/ai/jobs', (req, res) => {
     clearJobRoutes();
     // The word-list jobs are back on the main model: words that waited are asked for again.
@@ -175,7 +170,7 @@ app.put('/api/ai/jobs/:job', (req, res) => {
         // A word-list job got other models: words that waited are asked for again.
         if (WORD_LIST_JOBS.includes(req.params.job) || req.params.job === BACKUPS) scheduleWordListResume();
         res.json({ routes: getJobRoutes(), fallbacks: getFallbackNotes() });
-    } catch (err) { fail(res, err); }
+    } catch (err) { sendError(res, err); }
 });
 
 /* "Continue with ChatGPT". The callback is OpenAI's rule, not ours:
@@ -187,7 +182,7 @@ app.post('/api/ai/chatgpt/start', wrap(async (req, res) => {
     const { returnPath = '/settings#ai', connectionId = null } = req.body || {};
     if (typeof returnPath !== 'string' || returnPath.length > 200) return res.status(400).json(apiError('returnPath must be a short path'));
     try { res.json(await startSignIn({ appOrigin: origin, returnPath, connectionId: Number(connectionId) || null })); }
-    catch (err) { fail(res, err); }
+    catch (err) { sendError(res, err); }
 }));
 
 export const routes = app.takeRoutes();

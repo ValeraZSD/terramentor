@@ -1,24 +1,18 @@
 /**
  * Comparing a typed answer with a key without a model.
  *
- * Two verdicts are made from strings alone: the quick accept in ai.js
- * `checkAnswerWithAI` (a short answer that says the key is right before the
- * grader is asked) and feedQuality.js `sameAnswer` (the answer-key verifier's
- * agreement on a closed question). Both read an answer as a list of tokens:
- * words in any script (letters with their combining marks, so a vowel sign or
- * an Arabic vowel mark is part of the word), numbers with their sign and
- * decimals, and every other sign as a token of its own (`+`, `-`, `×`, `<`,
- * `≤`, brackets, a prime, `°`, `∪`, an arrow). Spacing and sentence
- * punctuation (commas, quotes, a full stop, a closing question mark) are not.
+ * Used by the quick accept in ai.js `checkAnswerWithAI` and by feedQuality.js
+ * `sameAnswer`. Both read an answer as a list of tokens: words in any script
+ * (letters with their combining marks), numbers with sign and decimals, and
+ * every other sign as a token of its own (`+`, `×`, `≤`, brackets, `°`, an
+ * arrow). Spacing and sentence punctuation are not tokens.
  *
  * Two answers agree when one is the other with FILLER added: the articles and
  * copulas that wrap a word without changing what it names ("the axon" and
- * "axon", "de hond" and "hond", "is oxygen" and "oxygen").
- * Nothing else is forgiven: a negator ("not", "no", "не", "geen"), a
- * quantifier ("only", "all") or any other word is a different answer, and the
- * caller hands it to the model or reads it as disagreement. The set needs no
- * course language, because it is small and its words read the same way in
- * every language that has them.
+ * "axon"). Nothing else is forgiven: a negator, a quantifier or any other word
+ * is a different answer, and the caller hands it to the model. The set needs no
+ * course language, because it is small and reads the same in every language
+ * that has it.
  */
 
 /**

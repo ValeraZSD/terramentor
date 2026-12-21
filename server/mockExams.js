@@ -27,9 +27,13 @@ import db from './database.js';
 import { KeyedError, k } from './clientError.js';
 import { ATTEMPT_ID_ERROR, readAttemptId, recordOnce, updateMasteryFromAttempt } from './mastery.js';
 import { WORK_LEAF } from './today.js';
-import { banksOfProject, logAsked, orderForAsking } from './questionLog.js';
+import { banksOfProject, logAsked, orderForAsking, shuffle } from './questionLog.js';
 import { isUnverified } from './questionTrust.js';
 import { ANSWER_FORMATS, gradeLocally } from './answerFormats.js';
+import { logAnswers, readTiming, verdictOf, questionRefOf } from './answerLog.js';
+import { measureAnswer } from './answerMeasures.js';
+import { statementCache } from './statements.js';
+import { parseJsonOrNull } from './jsonRepair.js';
 
 /** An error whose message is safe to show and whose status the route sends. */
 export class MockExamError extends KeyedError {
@@ -41,12 +45,7 @@ export class MockExamError extends KeyedError {
 }
 const bad = (key, params) => new MockExamError(400, key, params);
 
-const cache = new Map();
-const stmt = (sql) => {
-    let s = cache.get(sql);
-    if (!s) { s = db.prepare(sql); cache.set(sql, s); }
-    return s;
-};
+const stmt = statementCache();
 
 const MAX_PARTS = 200;
 const MAX_MINUTES = 24 * 60;
@@ -54,21 +53,16 @@ const MAX_POINTS = 1000;
 const iso = (ms) => new Date(ms).toISOString();
 
 /**
- * The clock a mock gets: its own time stretched by the learner's Time limits
- * setting (`drill_time_scale`: twice, three times, or 'off' for no clock; 0 is
- * no clock), the same setting every timed drill follows. Read when the mock
- * starts and kept in its time allowed, so a change mid-exam never moves a
- * running clock. A value this build does not know is the normal time
- * (src/components/drills/parseDrill.ts normalizeDrillTimeScale;
- * src/components/mockExam/mockClock.ts mockClockSeconds shows the same).
+ * The clock a mock gets: its time scaled by the Time limits setting
+ * (`drill_time_scale`: 2, 3, or 'off' for no clock). Read at start and kept in
+ * the time allowed, so a later change never moves a running clock. An unknown
+ * value is normal time (mirrored in src/components/mockExam/mockClock.ts).
  */
 function clockSeconds(seconds) {
     const scale = stmt("SELECT value FROM settings WHERE key = 'drill_time_scale'").get()?.value;
     if (scale === 'off') return 0;
     return scale === '2' || scale === '3' ? seconds * Number(scale) : seconds;
 }
-
-// ---- grading ---------------------------------------------------------------
 
 /** One decimal, as a grade is printed. */
 const oneDecimal = (x) => Math.round(x * 10 + 1e-9) / 10;
@@ -260,8 +254,6 @@ export function listForProject(projectId, { now = Date.now() } = {}) {
     return { papers, topics, documents, course: courseReadiness(projectId), courseSittings: courseSittingsOf(projectId, now) };
 }
 
-// ---- sittings and the clock --------------------------------------------------
-
 const sittingRow = (id) => stmt(`SELECT s.* FROM mock_sittings s JOIN exam_papers ep ON ep.id = s.paper_id
     JOIN live_projects pr ON pr.id = ep.project_id WHERE s.id = ?`).get(id);
 
@@ -384,8 +376,6 @@ export function discardSitting(id) {
     else stmt('DELETE FROM mock_sittings WHERE id = ?').run(id);
 }
 
-// ---- marking -----------------------------------------------------------------
-
 /** The parts a sitting covers: the whole paper, or one question's parts. */
 const scopeOf = (s, paper) => (s.question == null ? paper.parts : paper.parts.filter(p => p.question === s.question));
 
@@ -411,8 +401,6 @@ export function setPartScore(sittingId, partId, points) {
     }
     return sittingDetail(sittingId);
 }
-
-// ---- the result ----------------------------------------------------------------
 
 function resultOf(s, paper) {
     const scope = scopeOf(s, paper);
@@ -502,9 +490,20 @@ export function finishSitting(id, { now = Date.now(), attemptId = null, fillUnma
             if (p.earned * 2 >= p.points) t.right += 1;
             byTopic.set(p.nodeId, t);
         }
+        const evidence = new Map();
         for (const [nodeId, t] of byTopic) {
-            updateMasteryFromAttempt(nodeId, t.right, t.total, 'mock', { surface: 'mock', sitting: s.uuid, paper: paper.uuid });
+            evidence.set(nodeId, updateMasteryFromAttempt(nodeId, t.right, t.total, 'mock', { surface: 'mock', sitting: s.uuid, paper: paper.uuid }).evidence_id);
         }
+        // Each marked part on its own row (server/answerLog.js): the points the
+        // learner gave it, right by the evidence's own rule.
+        logAnswers('mock', `sitting:${s.uuid}`, parts.flatMap((p, i) => (p.earned == null ? [] : [{
+            index: i,
+            nodeId: p.nodeId ?? null,
+            format: 'points',
+            verdict: verdictOf({ correct: p.earned * 2 >= p.points }),
+            measures: { earned: p.earned, points: p.points },
+            evidenceId: p.nodeId == null ? null : evidence.get(p.nodeId) ?? null,
+        }])));
         stmt("UPDATE mock_sittings SET status = 'done', finished_at = ? WHERE id = ?").run(iso(now), id);
     })();
     return sittingDetail(id, { now });
@@ -546,22 +545,12 @@ const ANSWER_MAX = 20_000;
 const REVIEW_ORDER = ['wrong', 'wrong_later', 'none', 'right'];
 
 const isCourse = (s) => stmt('SELECT source FROM exam_papers WHERE id = ?').get(s.paper_id)?.source === 'course';
-const safeParse = (t) => { try { return JSON.parse(t); } catch { return null; } };
-const refOf = (q) => (q && typeof q.uuid === 'string' && q.uuid ? `q:${q.uuid}` : null);
 /** The app grades it by itself; a written answer goes to the AI and is not drawn. */
 const checksAlone = (q) => ANSWER_FORMATS[q?.type]?.grading === 'local';
 // A placement answer is given BEFORE a topic is studied, so it starts nothing.
 export const STUDIED = `(n.status IN ('in_progress', 'completed') OR EXISTS (SELECT 1 FROM mastery_evidence e WHERE e.node_id = n.id AND e.evidence_type <> 'placement'))`;
 // A report stands until undone, or until the learner's own edit (server/itemReports.js).
 const STANDING_REPORT = `undone_at IS NULL AND (rewrite IS NULL OR json_extract(rewrite, '$.state') IS NOT 'edited')`;
-
-function shuffle(list) {
-    for (let i = list.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [list[i], list[j]] = [list[j], list[i]];
-    }
-    return list;
-}
 
 /**
  * How far one draw can be off: the Wilson 95% interval for the learner's rate
@@ -579,8 +568,6 @@ export function spreadOf(right, n) {
     const half = Math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) * 1.96 / denom;
     return { low: Math.max(0, Math.round((centre - half) * n)) || 0, high: Math.min(n, Math.round((centre + half) * n)) };
 }
-
-// ---- the real exam ---------------------------------------------------------------
 
 /** The course's real exam as described, or null when it is not. Its date is the course's deadline. */
 export function getExam(projectId) {
@@ -604,8 +591,6 @@ export function setExam(projectId, input) {
     write.run(1, questions, minutes, passRight, projectId);
     return getExam(projectId);
 }
-
-// ---- the draw ----------------------------------------------------------------------
 
 /** The ready questions per studied topic, and what was left out and why. */
 function courseBanks(projectId) {
@@ -682,12 +667,9 @@ function askedKeys(entries) {
 /**
  * Start a mock of `size` questions from the course, with a clock of `minutes`
  * or none (null). Never-asked questions come before any asked one, even where
- * that leaves the spread uneven: among the never-asked, topics take turns, so
- * none takes more than one more than another while it still has never-asked
- * questions; the asked ones then fill what is left the same way. So with 10
- * never-asked in one topic and only asked ones in another, a draw of 10 is all
- * from the first. The order on screen is mixed. Fewer ready than asked: the
- * mock is what there is, and says so.
+ * that leaves the spread uneven; within each tier topics take turns, so none
+ * takes more than one more than another. The order on screen is mixed. Fewer
+ * ready than asked: the mock is what there is, and says so.
  */
 export function drawCourseMock(projectId, { size, minutes = null, now = Date.now(), lookBack = false } = {}) {
     if (!stmt('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
@@ -746,8 +728,6 @@ export function drawCourseMock(projectId, { size, minutes = null, now = Date.now
     return { sitting: getSitting(id, { now }), asked: size, drawn: picked.length, short: picked.length < size };
 }
 
-// ---- answering -----------------------------------------------------------------------
-
 /** A question as the open mock shows it: what an input needs, nothing of the key. */
 function publicQuestion(q) {
     const strings = (a) => (Array.isArray(a) ? a.filter(x => typeof x === 'string') : []);
@@ -767,12 +747,12 @@ function publicQuestion(q) {
 
 const courseRows = (s) => stmt(`
     SELECT p.id, p.position, n.id AS nodeId, p.item, p.quiz_id AS quizId, p.question_index AS questionIndex,
-           n.title AS topic, sc.answer, sc.points, sc.later, sc.in_time_answer AS inTimeAnswer, sc.in_time_points AS inTimePoints
+           n.title AS topic, sc.answer, sc.points, sc.later, sc.in_time_answer AS inTimeAnswer, sc.in_time_points AS inTimePoints, sc.timing
     FROM exam_paper_parts p
     LEFT JOIN live_nodes n ON n.id = p.node_id
     LEFT JOIN mock_part_scores sc ON sc.part_id = p.id AND sc.sitting_id = ?
     WHERE p.paper_id = ? ORDER BY p.position
-`).all(s.id, s.paper_id).map(r => ({ ...r, q: safeParse(r.item) || {}, later: !!r.later, right: r.answer != null && r.points === 1 }));
+`).all(s.id, s.paper_id).map(r => ({ ...r, q: parseJsonOrNull(r.item) || {}, later: !!r.later, right: r.answer != null && r.points === 1 }));
 
 function progressOf(rows) {
     const answered = rows.filter(r => r.answer != null).length;
@@ -786,7 +766,7 @@ function progressOf(rows) {
  * mock is open, paused or past its time, because a save that races the pause
  * on leaving must not be lost; past the time it counts as extra time.
  */
-export function saveAnswer(sittingId, { partId, answer, later, attemptId = null, now = Date.now() } = {}) {
+export function saveAnswer(sittingId, { partId, answer, later, attemptId = null, timing = null, now = Date.now() } = {}) {
     const s = requireSitting(sittingId);
     if (!isCourse(s)) throw bad('A past paper is marked part by part');
     if (s.status === 'done') throw new MockExamError(409, 'This mock is finished');
@@ -800,27 +780,29 @@ export function saveAnswer(sittingId, { partId, answer, later, attemptId = null,
         const row = stmt('SELECT * FROM mock_part_scores WHERE sitting_id = ? AND part_id = ?').get(sittingId, partId);
         const text = answer === undefined ? (row?.answer ?? null) : (answer && answer.trim() ? answer : null);
         const mark = later === undefined ? !!row?.later : later;
-        const points = text != null && gradeLocally(safeParse(part.item) || {}, text) === true ? 1 : 0;
+        const points = text != null && gradeLocally(parseJsonOrNull(part.item) || {}, text) === true ? 1 : 0;
         const inTime = !(s.time_allowed > 0 && elapsedOf(s, now) >= s.time_allowed);
+        // The answer clock of this save, kept until the finish writes the row.
+        const clock = readTiming(timing);
+        const timed = Object.keys(clock).length ? JSON.stringify(clock) : null;
         if (row) {
             stmt(`
                 UPDATE mock_part_scores SET answer = ?, points = ?, later = ?,
                     in_time_answer = CASE WHEN ? THEN ? ELSE in_time_answer END,
-                    in_time_points = CASE WHEN ? THEN ? ELSE in_time_points END
+                    in_time_points = CASE WHEN ? THEN ? ELSE in_time_points END,
+                    timing = COALESCE(?, timing)
                 WHERE id = ?
-            `).run(text, points, mark ? 1 : 0, inTime ? 1 : 0, text, inTime ? 1 : 0, points, row.id);
+            `).run(text, points, mark ? 1 : 0, inTime ? 1 : 0, text, inTime ? 1 : 0, points, timed, row.id);
         } else {
             stmt(`
-                INSERT INTO mock_part_scores (sitting_id, part_id, points, answer, later, in_time_answer, in_time_points)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            `).run(sittingId, partId, points, text, mark ? 1 : 0, inTime ? text : null, inTime ? points : null);
+                INSERT INTO mock_part_scores (sitting_id, part_id, points, answer, later, in_time_answer, in_time_points, timing)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(sittingId, partId, points, text, mark ? 1 : 0, inTime ? text : null, inTime ? points : null, timed);
         }
         return null;
     }, `part:${sittingId}:${partId}`);
     return { duplicate, ...progressOf(courseRows(requireSitting(sittingId))) };
 }
-
-// ---- the result --------------------------------------------------------------------
 
 function standingReports(refs) {
     if (!refs.length) return new Set();
@@ -836,8 +818,8 @@ function standingReports(refs) {
  * the score and the review. Topics and the review read the final answers.
  */
 function courseResult(s, rows, paper) {
-    const reported = standingReports(rows.map(r => refOf(r.q)).filter(Boolean));
-    const counted = rows.filter(r => !reported.has(refOf(r.q)));
+    const reported = standingReports(rows.map(r => questionRefOf(r.q)).filter(Boolean));
+    const counted = rows.filter(r => !reported.has(questionRefOf(r.q)));
     const right = counted.reduce((a, r) => a + (r.inTimeAnswer != null && r.inTimePoints === 1 ? 1 : 0), 0);
     const notAnswered = counted.filter(r => r.inTimeAnswer == null).length;
     const changedLate = counted.some(r => (r.answer ?? null) !== (r.inTimeAnswer ?? null));
@@ -860,15 +842,15 @@ function courseResult(s, rows, paper) {
 
     const groupOf = (r) => (r.answer == null ? 'none' : r.right ? 'right' : r.later ? 'wrong_later' : 'wrong');
     const review = counted.map(r => ({
-        partId: r.id, n: r.position + 1, ref: refOf(r.q), nodeId: r.nodeId, topic: r.topic,
+        partId: r.id, n: r.position + 1, ref: questionRefOf(r.q), nodeId: r.nodeId, topic: r.topic,
         question: r.q, answer: r.answer, correct: r.right, later: r.later, group: groupOf(r),
     })).sort((a, b) => REVIEW_ORDER.indexOf(a.group) - REVIEW_ORDER.indexOf(b.group) || a.n - b.n);
 
     return {
         right, total, notAnswered,
         late: changedLate ? { right: counted.filter(r => r.right).length, answered: counted.filter(r => r.answer != null).length } : null,
-        // Ten questions put the range about 30 points either side: on a look
-        // back it would read as a forecast, so it shows on a mock only.
+        // On ten questions the range is wide and would read as a forecast, so
+        // it shows on a mock only.
         spread: paper.look_back ? null : spreadOf(right, total),
         passRight,
         passed: passRight == null ? null : right >= passRight,
@@ -893,7 +875,7 @@ function courseDetail(s, now) {
         },
         exam,
         course: {
-            questions: rows.map((r, i) => ({ partId: r.id, nodeId: r.nodeId ?? null, n: i + 1, ref: refOf(r.q), question: publicQuestion(r.q), answer: r.answer, later: r.later })),
+            questions: rows.map((r, i) => ({ partId: r.id, nodeId: r.nodeId ?? null, n: i + 1, ref: questionRefOf(r.q), question: publicQuestion(r.q), answer: r.answer, later: r.later })),
             ...progressOf(rows),
         },
         result: s.status === 'done' ? courseResult(s, rows, paper) : null,
@@ -929,15 +911,17 @@ function finishCourse(id, { now, attemptId }) {
         const s = requireSitting(id);
         if (s.status === 'done') return null;
         const rows = courseRows(s);
-        const reported = standingReports(rows.map(r => refOf(r.q)).filter(Boolean));
+        const reported = standingReports(rows.map(r => questionRefOf(r.q)).filter(Boolean));
         const byTopic = new Map();
         const asked = [];
+        const answered = [];
         for (const r of rows) {
-            if (reported.has(refOf(r.q))) continue;
+            if (reported.has(questionRefOf(r.q))) continue;
             // A question left open may never have been reached: it stays
             // fresh for the next draw rather than counting as asked.
             if (r.answer == null) continue;
             asked.push({ quizId: r.quizId, index: r.questionIndex, uuid: r.q.uuid, stem: r.q.question, correct: r.right });
+            answered.push(r);
             if (r.nodeId == null) continue;
             const t = byTopic.get(r.nodeId) ?? { right: 0, total: 0, items: [] };
             t.total += 1;
@@ -945,9 +929,29 @@ function finishCourse(id, { now, attemptId }) {
             if (typeof r.q.uuid === 'string') t.items.push({ u: r.q.uuid, c: r.right ? 1 : 0 });
             byTopic.set(r.nodeId, t);
         }
+        const evidence = new Map();
         for (const [nodeId, t] of byTopic) {
-            updateMasteryFromAttempt(nodeId, t.right, t.total, 'mock', { surface: 'mock', sitting: s.uuid, items: t.items });
+            evidence.set(nodeId, updateMasteryFromAttempt(nodeId, t.right, t.total, 'mock', { surface: 'mock', sitting: s.uuid, items: t.items }).evidence_id);
         }
+        // Each answered question on its own row (server/answerLog.js): its final
+        // answer, as the evidence counts it, and the clock its last save sent.
+        // An answer changed after the time ran out says so.
+        logAnswers('mock', `sitting:${s.uuid}`, answered.map(r => {
+            let clock = null;
+            try { clock = JSON.parse(r.timing || 'null'); } catch { /* no clock kept */ }
+            return {
+                index: r.position,
+                nodeId: r.nodeId ?? null,
+                itemRef: questionRefOf(r.q),
+                format: typeof r.q.type === 'string' ? r.q.type : null,
+                response: r.answer,
+                verdict: verdictOf({ correct: r.right }),
+                measures: measureAnswer(r.q, r.answer),
+                ...readTiming(clock),
+                ...((r.answer ?? null) !== (r.inTimeAnswer ?? null) ? { facets: { late: true } } : {}),
+                evidenceId: r.nodeId == null ? null : evidence.get(r.nodeId) ?? null,
+            };
+        }));
         logAsked(asked, 'mock');
         stmt("UPDATE mock_sittings SET elapsed = ?, running_since = NULL, status = 'done', finished_at = ? WHERE id = ?")
             .run(elapsedOf(s, now), iso(now), id);

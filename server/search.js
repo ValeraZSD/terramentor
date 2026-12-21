@@ -1,34 +1,21 @@
-// server/search.js — Unified search engine with fuzzy matching
+// Unified search engine with fuzzy matching.
 //
-// Strategies (ordered by speed, applied progressively):
-//   1. Exact / case-insensitive match  (O(n) scan, instant)
-//   2. LIKE-wildcard substring         (O(n) scan, fast)
-//   3. Word-boundary prefix match       (O(n·w) where w = words)
-//   4. Trigram similarity ≥ 0.25       (O(n·t) where t = trigrams)
-//   5. Levenshtein distance ≤ 2         (O(n·m) per candidate)
+// Each token is tried against a field in order of speed: exact, substring,
+// word-start prefix, trigram similarity, Levenshtein distance (thresholds are
+// the constants below).
 //
-// Scoring:
-//   fieldWeight × matchTypeMultiplier × positionBonus
-//
-// Multi-token queries ("machine learning"):
-//   AND-semantics — every token must match at least one field.
-//   Score = weighted average of per-token scores with a proximity bonus
-//   when tokens match in the same field.
+// Multi-token queries ("machine learning"): every token must match within the
+// same field; an entity scores its best field (average token score × field
+// weight).
 
 import db from './database.js';
 import { LEAF_STATUS } from './today.js';
 
-// Every result row is decorated with its project's name and colour. Preparing
-// `SELECT name, color FROM projects ...` INSIDE the per-row loop would
-// re-compile the same statement once per result and re-query a table with a
-// handful of rows. `quickSuggest` runs on every keystroke, which is where that
-// actually costs something.
-//
-// The statement is prepared once at module load; the lookup is memoized in a Map
-// created fresh inside each search function, because many results share a
-// project. The cache is deliberately per-call and NOT module-level — a
-// module-level one would keep serving a renamed or recoloured project's old
-// name until the process restarts.
+// Every result row is decorated with its project's name and colour. The statement
+// is prepared once; the lookup is memoized in a Map created inside each search
+// function, because many results share a project. The cache is deliberately NOT
+// module-level: that would keep serving a renamed or recoloured project's old
+// name.
 const projectMetaStmt = db.prepare('SELECT name, color FROM live_projects projects WHERE id = ?');
 
 function projectMeta(cache, projectId) {
@@ -40,10 +27,6 @@ function projectMeta(cache, projectId) {
 // A topic result says the status every other surface says (`LEAF_STATUS`),
 // read for the few rows that survive ranking, not for every row scored.
 const leafStatusStmt = db.prepare(`SELECT ${LEAF_STATUS} AS status FROM live_nodes n WHERE n.id = ?`);
-
-//
-// Constants
-//
 
 const FIELD_WEIGHTS = {
     title: 3.0,
@@ -62,16 +45,11 @@ const MIN_TRIGRAM_SIMILARITY = 0.22;
 const MAX_LEVENSHTEIN_DISTANCE = 2;
 const MIN_QUERY_LENGTH = 2;
 
-//
-// Levenshtein Distance (two-row DP, O(min(m,n)) space)
-//
-
 export function levenshtein(a, b) {
     if (a === b) return 0;
     if (!a.length) return b.length;
     if (!b.length) return a.length;
 
-    // Ensure `a` is shorter for space optimisation
     if (a.length > b.length) [a, b] = [b, a];
 
     const aLen = a.length;
@@ -94,10 +72,6 @@ export function levenshtein(a, b) {
     return prev[aLen];
 }
 
-//
-// Trigram Similarity
-//
-
 function trigramSet(str) {
     const s = new Set();
     const padded = `  ${str} `;
@@ -114,25 +88,75 @@ function trigramSimilarity(a, b) {
     return hit / Math.max(sa.size, sb.size);
 }
 
-//
-// Word-boundary extraction
-//
+/**
+ * A field's text ready to rank, or null for an empty one (nothing matches
+ * it): lowered once, and how many distinct trigrams it holds, counted only as
+ * far as a search has needed (`whole` once the count reached the end).
+ */
+function searchField(text) {
+    if (text == null) return null;
+    const lower = String(text).toLowerCase();
+    return lower ? { lower, trigrams: 0, whole: false } : null;
+}
+
+/** The field's distinct trigram count if it is at most `most`, else -1. */
+function trigramCountUpTo(field, most) {
+    if (field.trigrams > most) return -1;
+    if (!field.whole) {
+        // The trigrams of `  ${lower} ` (trigramSet's padding), each as one
+        // number of its three UTF-16 units: no string per trigram.
+        const s = field.lower;
+        const seen = new Set();
+        let a = 32, b = 32, i = 0;
+        for (; i <= s.length && seen.size <= most; i++) {
+            const c = i < s.length ? s.charCodeAt(i) : 32;
+            seen.add((a * 65536 + b) * 65536 + c);
+            a = b; b = c;
+        }
+        field.trigrams = seen.size;
+        field.whole = i > s.length;
+        if (field.trigrams > most) return -1;
+    }
+    return field.trigrams;
+}
+
+/**
+ * `trigramSimilarity(word, field)` when it reaches MIN_TRIGRAM_SIMILARITY,
+ * else 0. The similarity divides the shared trigrams (at most the word's) by
+ * the larger set, so a field with more than the word's count / the minimum
+ * distinct trigrams cannot reach it: that is every topic's text, ruled out
+ * after a few dozen characters (and, once counted, at no cost) instead of
+ * being read whole for every word of every search, which was most of a
+ * search's time. The `+ 1` keeps the cut clear of rounding at the bound. A
+ * shared trigram is one the padded field contains.
+ */
+function trigramScore(trigrams, field) {
+    const size = trigramCountUpTo(field, trigrams.size / MIN_TRIGRAM_SIMILARITY + 1);
+    if (size < 0) return 0;
+    if (trigrams.size === 0 || size === 0) return 0;
+    const padded = `  ${field.lower} `;
+    const larger = Math.max(trigrams.size, size);
+    let hit = 0;
+    let left = trigrams.size;
+    for (const t of trigrams) {
+        left--;
+        if (padded.includes(t)) hit++;
+        // Even if every trigram left were shared, the field falls short.
+        else if ((hit + left) / larger < MIN_TRIGRAM_SIMILARITY) return 0;
+    }
+    const sim = hit / larger;
+    return sim >= MIN_TRIGRAM_SIMILARITY ? sim : 0;
+}
 
 /**
  * Split a query or a field into searchable words.
  *
- * Keeps every LETTER and DIGIT in any script, and treats everything else as a
- * separator. An allowlist \u2014 `a-z0-9`, Latin-1 Supplement
- * and Extended-A, CJK ideographs \u2014 silently deletes every other
- * alphabet before the length filter runs, so a query in one of them becomes zero
- * tokens and `searchAll` returns an empty result for every table. Cyrillic
- * (a Russian course), kana (hiragana and katakana are NOT inside
- * \u4e00-\u9fff, so a Japanese deck is findable by kanji but not by the
- * reading), Greek, Hebrew, Arabic, Hangul \u2014 all unsearchable, and indis-
- * tinguishable from "nothing matched".
+ * Keeps every LETTER and DIGIT in any script and treats everything else as a
+ * separator. An allowlist of ranges would silently drop whole alphabets
+ * (Cyrillic, Greek, Hebrew, Arabic, Hangul, and kana, which sits outside the CJK
+ * ideograph range), turning a query into zero tokens and an empty result.
  *
- * `\p{L}` and `\p{N}` need the `u` flag; they cover the accented Latin the
- * ranges above were there for, so nothing that worked before changes.
+ * `\p{L}` and `\p{N}` need the `u` flag.
  */
 export function extractWords(str) {
     return String(str ?? '').toLowerCase()
@@ -148,36 +172,33 @@ export function extractWords(str) {
 //
 
 function matchToken(token, text) {
+    return matchField(prepareToken(token), { lower: text.toLowerCase(), trigrams: 0, whole: false });
+}
+
+/** A query word lowered once, with its trigrams, for `matchField`. */
+function prepareToken(token) {
     const lt = token.toLowerCase();
-    const ltext = text.toLowerCase();
+    return { lt, trigrams: trigramSet(lt) };
+}
+
+// No word-start step after `contains`: a word of the text is a piece of the
+// lowered text, so a word that starts with the token holds it, and `contains`
+// has already answered.
+function matchField({ lt, trigrams }, field) {
+    const ltext = field.lower;
     if (lt.length < MIN_QUERY_LENGTH) return null;
 
-    // 1. Exact
     if (ltext === lt)
         return { score: 1.0, matchType: 'exact' };
 
-    // 2. Contains
     const idx = ltext.indexOf(lt);
     if (idx !== -1) {
         const posBonus = 1 - Math.min(idx / ltext.length, 0.4);
         return { score: 0.70 + posBonus * 0.10, matchType: 'contains' };
     }
 
-    // 3. Word-start prefix
-    const words = extractWords(text);
-    let bestWordScore = 0;
-    for (const w of words) {
-        if (w.startsWith(lt)) {
-            const score = 0.55 + (lt.length / w.length) * 0.10;
-            if (score > bestWordScore) bestWordScore = score;
-        }
-    }
-    if (bestWordScore > 0)
-        return { score: bestWordScore, matchType: 'wordStart' };
-
-    // 4. Trigram
-    const tri = trigramSimilarity(lt, ltext);
-    if (tri >= MIN_TRIGRAM_SIMILARITY)
+    const tri = trigramScore(trigrams, field);
+    if (tri)
         return { score: tri * 0.55, matchType: 'trigram' };
 
     // 5. Levenshtein — only for short candidates to limit cost
@@ -198,14 +219,18 @@ function matchToken(token, text) {
 // fails to match.
 //
 
-function matchTokensInField(tokens, text) {
-    if (!text) return null;
+const TYPE_RANK = { exact: 0, contains: 1, wordStart: 2, trigram: 3, levenshtein: 4 };
+
+// `tokens` here and below are prepared ones (`prepareToken`); `field` is a
+// `searchField`, null for a missing or empty one.
+function matchTokensInField(tokens, field) {
+    if (!field) return null;
     let total = 0;
     let bestType = 'exact';
-    const typeRank = { exact: 0, contains: 1, wordStart: 2, trigram: 3, levenshtein: 4 };
+    const typeRank = TYPE_RANK;
 
     for (const tok of tokens) {
-        const m = matchToken(tok, text);
+        const m = matchField(tok, field);
         if (!m) return null;
         total += m.score;
         if (typeRank[m.matchType] > (typeRank[bestType] ?? 99))
@@ -216,7 +241,8 @@ function matchTokensInField(tokens, text) {
 
 //
 // Score a single entity against a multi-token query
-// fields: { fieldName: fieldValue, ... }
+// fields: { fieldName: searchField(fieldValue), ... }, in the order a tie goes
+// to the first
 // Returns { score, bestField, matchType } or null
 //
 
@@ -224,11 +250,10 @@ function scoreEntity(tokens, fields) {
     let bestScore = 0;
     let bestField = null;
     let bestType = null;
-    const typeRank = { exact: 0, contains: 1, wordStart: 2, trigram: 3, levenshtein: 4 };
 
-    for (const [name, value] of Object.entries(fields)) {
-        if (value == null) continue;
-        const m = matchTokensInField(tokens, String(value));
+    for (const [name, field] of Object.entries(fields)) {
+        if (field == null) continue;
+        const m = matchTokensInField(tokens, field);
         if (!m) continue;
         const weight = FIELD_WEIGHTS[name] ?? 1.0;
         const scored = m.score * weight;
@@ -264,7 +289,6 @@ function findMatchRanges(query, text) {
         }
     }
 
-    // Merge overlapping ranges
     if (ranges.length === 0) return [];
     ranges.sort((a, b) => a.start - b.start);
     const merged = [ranges[0]];
@@ -278,10 +302,6 @@ function findMatchRanges(query, text) {
     }
     return merged;
 }
-
-//
-// Public search functions
-//
 
 /**
  * Search across all entities.
@@ -300,11 +320,12 @@ export function searchAll(query, opts = {}) {
     const { projectId = null, limit = 10, notes = true } = opts;
     const tokens = extractWords(query);
     if (tokens.length === 0) return emptyResult();
+    const words = tokens.map(prepareToken);
 
     return {
-        projects: searchProjects(tokens, limit),
-        nodes: searchNodes(tokens, projectId, limit, notes),
-        resources: searchResources(tokens, projectId, limit),
+        projects: searchProjects(words, limit),
+        nodes: searchNodes(tokens, words, projectId, limit, notes),
+        resources: searchResources(tokens, words, projectId, limit),
         documents: searchDocuments(tokens, projectId, limit),
     };
 }
@@ -313,16 +334,16 @@ function emptyResult() {
     return { projects: [], nodes: [], resources: [], documents: [] };
 }
 
-function searchProjects(tokens, limit) {
+function searchProjects(words, limit) {
     const rows = db.prepare(`
         SELECT id, name, description, summary, color, icon
         FROM live_projects projects
     `).all();
 
-    return rankAndSlice(rows, tokens, r => ({
-        name: r.name,
-        description: r.description,
-        summary: r.summary,
+    return rankAndSlice(rows, words, r => ({
+        name: searchField(r.name),
+        description: searchField(r.description),
+        summary: searchField(r.summary),
     }), r => ({
         type: 'project',
         projectId: r.id,
@@ -332,49 +353,105 @@ function searchProjects(tokens, limit) {
         matchField: null,
         snippet: '',
         matchRanges: [],
-    }), limit);
+    }), limit, r => r.name);
 }
 
-function searchNodes(tokens, projectId, limit, withNotes = true) {
-    const pCache = new Map();
-    let rows;
-    if (projectId) {
-        rows = db.prepare(`
-            SELECT n.id, n.project_id, n.parent_id, n.title, n.description, n.notes, n.status
-            FROM live_nodes n
-            WHERE n.project_id = ? AND n.is_note = 0
-        `).all(projectId);
-    } else {
-        rows = db.prepare(`
-            SELECT n.id, n.project_id, n.parent_id, n.title, n.description, n.notes, n.status
-            FROM live_nodes n
-            WHERE n.is_note = 0
-        `).all();
-    }
+// The text the library search ranks, read once and kept while the library
+// does not change.
+//
+// Ranking reads every topic's title, text and notes and every link's title
+// and address: about 2 MB on a library of 5,000 topics. Reading that out of
+// SQLite and lowering it took longer than the ranking, for every search, and
+// a learner typing sends a search per pause. Kept, a search after the first
+// only ranks.
+//
+// Kept only while it is the library's text: each search compares the
+// connection's write count (`total_changes()`, every row written through this
+// connection, triggers included) and `PRAGMA data_version` (a write committed
+// by any other connection or process) with the pair read when it was built,
+// and any write since builds it again. The pair is read BEFORE the rows, so a
+// write landing between the two is rebuilt for at the next search, never
+// missed. Dropped when no search has asked for it for CORPUS_IDLE_MS.
+//
+// Rows are in id order, the order the whole-library queries read them in
+// (a tie on score and title keeps it).
+const CORPUS_IDLE_MS = 2 * 60 * 1000;
+const dataVersionStmt = db.prepare('PRAGMA data_version').pluck();
+const totalChangesStmt = db.prepare('SELECT total_changes()').pluck();
+const corpusNodesStmt = db.prepare(`
+    SELECT n.id, n.project_id, n.title, n.description, n.notes, n.status
+    FROM live_nodes n
+    WHERE n.is_note = 0
+    ORDER BY n.id
+`);
+const corpusResourcesStmt = db.prepare(`
+    SELECT r.id, r.node_id, r.title, r.url, r.type,
+           n.project_id, n.title as node_title
+    FROM live_resources r
+    JOIN live_nodes n ON n.id = r.node_id
+    ORDER BY r.id
+`);
+// A topic's own text, for the snippet of one that made the cut.
+const nodeTextStmt = db.prepare('SELECT title, description, notes FROM live_nodes WHERE id = ?');
 
-    const searched = (r) => (withNotes
-        ? { title: r.title, description: r.description, notes: r.notes }
-        : { title: r.title, description: r.description });
-    const top = rankAndSlice(rows, tokens, searched, r => {
+let corpus = null;
+let corpusTimer = null;
+let corpusBuilds = 0;
+
+function libraryStamp() {
+    return `${dataVersionStmt.get()}:${totalChangesStmt.get()}`;
+}
+
+function readCorpus(stamp) {
+    corpusBuilds++;
+    return {
+        stamp,
+        nodes: corpusNodesStmt.all().map(r => ({
+            id: r.id, project_id: r.project_id, title: r.title, status: r.status,
+            fields: { title: searchField(r.title), description: searchField(r.description), notes: searchField(r.notes) },
+        })),
+        resources: corpusResourcesStmt.all().map(r => ({
+            ...r, fields: { title: searchField(r.title), url: searchField(r.url) },
+        })),
+    };
+}
+
+function searchCorpus() {
+    const stamp = libraryStamp();
+    if (corpus?.stamp !== stamp) {
+        // Inside an open transaction the rows read may be rolled back, and a
+        // rollback moves neither number of the stamp: read them for this
+        // search only, never kept.
+        if (db.inTransaction) return readCorpus(stamp);
+        corpus = readCorpus(stamp);
+    }
+    if (corpusTimer) corpusTimer.refresh();
+    else {
+        corpusTimer = setTimeout(() => { corpus = null; corpusTimer = null; }, CORPUS_IDLE_MS);
+        corpusTimer.unref?.();
+    }
+    return corpus;
+}
+
+/** How many times the kept text was read from the library (tools/search-tokenizer-gates.mjs). */
+export function searchCorpusBuilds() {
+    return corpusBuilds;
+}
+
+const inScope = (rows, projectId) => (projectId ? rows.filter(r => r.project_id === Number(projectId)) : rows);
+
+function searchNodes(tokens, words, projectId, limit, withNotes = true) {
+    const pCache = new Map();
+    const rows = inScope(searchCorpus().nodes, projectId);
+
+    const searched = withNotes
+        ? (r) => r.fields
+        : (r) => ({ title: r.fields.title, description: r.fields.description });
+    const top = rankAndSlice(rows, words, searched, (r, { bestField }) => {
         const project = projectMeta(pCache, r.project_id);
-        // Build snippet from best matching field
-        const fields = searched(r);
-        let bestField = 'title';
-        let bestVal = r.title || '';
-        let bestScore = 0;
-        for (const [k, v] of Object.entries(fields)) {
-            if (!v) continue;
-            const m = matchTokensInField(tokens, v);
-            const w = FIELD_WEIGHTS[k] ?? 1;
-            if (m && m.score * w > bestScore) {
-                bestScore = m.score * w;
-                bestField = k;
-                bestVal = v;
-            }
-        }
         const snippet = bestField === 'title'
             ? ''
-            : bestVal.slice(0, 120).replace(/\n/g, ' ');
+            : (nodeTextStmt.get(r.id)?.[bestField] ?? '').slice(0, 120).replace(/\n/g, ' ');
         const matchRanges = findMatchRanges(tokens.join(' '), snippet || r.title);
 
         return {
@@ -394,30 +471,11 @@ function searchNodes(tokens, projectId, limit, withNotes = true) {
     return top;
 }
 
-function searchResources(tokens, projectId, limit) {
+function searchResources(tokens, words, projectId, limit) {
     const pCache = new Map();
-    let rows;
-    if (projectId) {
-        rows = db.prepare(`
-            SELECT r.id, r.node_id, r.title, r.url, r.type,
-                   n.project_id, n.title as node_title
-            FROM live_resources r
-            JOIN live_nodes n ON n.id = r.node_id
-            WHERE n.project_id = ?
-        `).all(projectId);
-    } else {
-        rows = db.prepare(`
-            SELECT r.id, r.node_id, r.title, r.url, r.type,
-                   n.project_id, n.title as node_title
-            FROM live_resources r
-            JOIN live_nodes n ON n.id = r.node_id
-        `).all();
-    }
+    const rows = inScope(searchCorpus().resources, projectId);
 
-    return rankAndSlice(rows, tokens, r => ({
-        title: r.title,
-        url: r.url,
-    }), r => {
+    return rankAndSlice(rows, words, r => r.fields, r => {
         const project = projectMeta(pCache, r.project_id);
         return {
             type: 'resource',
@@ -438,7 +496,6 @@ function searchResources(tokens, projectId, limit) {
 
 function searchDocuments(tokens, projectId, limit) {
     const pCache = new Map();
-    // Use FTS5 if available, otherwise LIKE
     const queryStr = tokens.join(' ');
 
     let rows;
@@ -517,31 +574,36 @@ function searchDocuments(tokens, projectId, limit) {
     return results.slice(0, limit);
 }
 
-function rankAndSlice(rows, tokens, fieldsFn, mapFn, limit) {
+// `localeCompare` with no arguments, as one reusable collator: the same order, without building one per comparison.
+const byTitle = new Intl.Collator().compare;
+
+/**
+ * The `limit` best rows, each made into a result by `mapFn(row, score)`. Ties go by
+ * `titleOf` (the result's own title). Only the rows kept are mapped: a short
+ * query ("en") matches most of the library, and each result costs a snippet,
+ * highlight ranges and a project lookup.
+ */
+function rankAndSlice(rows, words, fieldsFn, mapFn, limit, titleOf = r => r.title) {
     const scored = [];
 
     for (const row of rows) {
-        const fields = fieldsFn(row);
-        const result = scoreEntity(tokens, fields);
+        const result = scoreEntity(words, fieldsFn(row));
         if (!result) continue;
-
-        const item = mapFn(row);
-        item.score = result.score;
-        item.matchField = item.matchField || result.bestField;
-        scored.push(item);
+        scored.push({ row, result, title: titleOf(row) || '' });
     }
 
-    // Sort by score descending, then alphabetically for ties
-    scored.sort((a, b) => b.score - a.score || (a.title || '').localeCompare(b.title || ''));
+    scored.sort((a, b) => b.result.score - a.result.score || byTitle(a.title, b.title));
 
-    return scored.slice(0, limit);
+    return scored.slice(0, limit).map(({ row, result }) => {
+        const item = mapFn(row, result);
+        item.score = result.score;
+        item.matchField = item.matchField || result.bestField;
+        return item;
+    });
 }
 
-// Quick suggestions (for autocomplete-style results)
-
 /**
- * Return top-N node titles matching a prefix.
- * Used for command-palette-style quick navigation.
+ * Top node titles matching a prefix.
  */
 export function quickSuggest(prefix, projectId, limit = 8) {
     const pCache = new Map();

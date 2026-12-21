@@ -1,0 +1,123 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { FlaskConical, ScreenShare } from 'lucide-react';
+import { api } from '../../api';
+import Modal from '../Modal';
+import Checkbox from '../Checkbox';
+import Switch from '../ui/Switch';
+import { Button } from '../ui/Button';
+import { SettingRow } from '../ui/SettingRow';
+import { SectionHeader } from './SettingsParts';
+import { switchSaver } from '../../utils/switchSaver';
+import { settingTargetId } from '../../utils/settingTarget';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { uiLocale } from '../../utils/locale';
+import type { SettingsSnapshot } from './settingsSnapshot';
+
+/**
+ * What an hour of live session costs on the learner's own Gemini key, in USD, and the day
+ * Google's price list was read (aistudio.google.com/docs/pricing, Gemini 4 Live, paid tier per
+ * 1M tokens: in 0.75 text, 3.00 audio, 1.00 image/video; out 4.50 text, 12.00 audio). Every
+ * turn bills the whole context, which the session compresses between 12k and 24k tokens: one
+ * measured 14-minute session projects to about 2.3 an hour once the context has grown, and about
+ * 3.05 with the context held at its 24k cap at the same pace of turns. Re-read the page and
+ * change all three together when Google changes its prices.
+ */
+const LIVE_HOUR_USD = { low: 2, high: 3, pricedAt: '2026-12-16' };
+
+/** "December 2026", in the interface language, from a `YYYY-MM-DD` day. */
+function monthOf(day: string): string {
+    const [y, m, d] = day.split('-').map(Number);
+    return new Intl.DateTimeFormat(uiLocale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+/**
+ * Labs: features that work and are still being shaped. One for now, the
+ * screen teacher (src/components/live/TeacherView.tsx). Turning it on first
+ * says, in plain words, what it sends and to whom and what an hour costs on
+ * the learner's key (LIVE_HOUR_USD, kept by hand), and asks the learner to
+ * confirm the Gemini key is on a paid plan: Google offers no way to check, and
+ * on the free tier what it sees may be used to improve Google's products.
+ */
+export default function LabsPanel({ active, snapshot }: { active: boolean; snapshot: SettingsSnapshot | null }) {
+    const { t } = useTranslation();
+    const navigate = useAppNavigate();
+    const fmt = useNumberFormat();
+    const [on, setOn] = useState(false);
+    const [asking, setAsking] = useState(false);
+    const [paid, setPaid] = useState(false);
+    const [failed, setFailed] = useState(false);
+    const save = useRef(switchSaver()).current;
+    /** Writes go one after another, so the last press is what the server keeps; a failed one does not block the next. */
+    const writes = useRef<Promise<unknown>>(Promise.resolve());
+    /** Counts the presses: only the newest write's answer says whether the panel shows "not saved". */
+    const pressed = useRef(0);
+    const hintId = useId();
+    const paidId = useId();
+
+    // The settings are read once when Settings opens, and the switch takes no press before that
+    // read succeeds: a late read cannot move it after a press, and after a failed read it is not
+    // offered as a confirmed off.
+    useEffect(() => {
+        if (snapshot?.ok) setOn(snapshot.values.labs_screen_teacher === 'on');
+    }, [snapshot]);
+
+    const write = async (next: boolean) => {
+        const mine = ++pressed.current;
+        setFailed(false);
+        const put = () => (writes.current = writes.current.catch(() => { }).then(() => api.setSetting('labs_screen_teacher', next ? 'on' : 'off')));
+        // An earlier press that fails after a later one was made does not report the later one as unsaved.
+        try { await save(next, setOn, put); }
+        catch { if (pressed.current === mine) setFailed(true); }
+    };
+
+    const confirm = async () => {
+        setAsking(false);
+        setPaid(false);
+        await write(true);
+    };
+
+    return (
+        <section className={active ? 'mb-8' : 'hidden'}>
+            <SectionHeader title={t("Labs")} icon={FlaskConical} />
+            <div className="rounded-xl bg-white shadow-sm dark:bg-slate-800">
+                <SettingRow
+                    id={settingTargetId('labs-screen-teacher')}
+                    label={t("Screen teacher")}
+                    hint={<span id={hintId}>{t("Share one window and a teacher on Gemini Live talks you through it, marking the copy of the window shown in Terramentor.")}</span>}
+                    control={<Switch checked={on} disabled={!snapshot?.ok} onChange={(next) => { if (next) setAsking(true); else void write(false); }} label={t("Screen teacher")} describedBy={hintId} />}
+                    more={on ? (
+                        <div className="flex justify-end">
+                            <Button size="sm" variant="neutral" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/teacher')}>{t("Open the screen teacher")}</Button>
+                        </div>
+                    ) : null}
+                />
+                {failed && <p role="alert" className="px-4 pb-3 text-sm text-red-700 dark:text-red-300">{t("That was not saved. Try again.")}</p>}
+            </div>
+
+            <Modal
+                isOpen={asking}
+                onClose={() => { setAsking(false); setPaid(false); }}
+                title={t("Turn on the screen teacher?")}
+                maxWidth="max-w-lg"
+                footer={(
+                    <>
+                        <Button variant="quiet" onClick={() => { setAsking(false); setPaid(false); }}>{t("Cancel")}</Button>
+                        <Button variant="primary" disabled={!paid} onClick={() => void confirm()}>{t("Turn on")}</Button>
+                    </>
+                )}
+            >
+                <div className="space-y-3 text-slate-700 dark:text-slate-300">
+                    <p>{t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
+                    <p>{t("It does not know which fields are private: keep passwords and private things out of that window while it watches. Pause, End or the browser's Stop sharing stops it at once.")}</p>
+                    <p>{t("Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).", { low: fmt(LIVE_HOUR_USD.low), high: fmt(LIVE_HOUR_USD.high), month: monthOf(LIVE_HOUR_USD.pricedAt) })}</p>
+                    <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/40">
+                        <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
+                        <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use what it sees and hears to improve its products.")}</span>
+                    </label>
+                </div>
+            </Modal>
+        </section>
+    );
+}

@@ -1,36 +1,28 @@
 /**
  * Which language a new course TEACHES, when the learner's own words say so.
  *
- * A course has one language its lessons are written in (`content_language`).
- * A course that teaches a language has a second one, the language being
- * learned, and it is never a field the learner fills: Dutch files
- * under a course explained in Russian mean Dutch learned by a Russian speaker,
- * and a goal like "I want to learn Dutch to be able to hold a conversation"
- * says it outright. This module is that second half: a fixed rule over the
- * name and the goal. The first half (files in another language, confirmed by
- * the identity call) is in projectIdentity.js and routes/createProject.js.
+ * A course's lessons are written in `content_language`; a course that teaches a
+ * language has a second one, never a field the learner fills. This module is
+ * the fixed rule over the course name and goal. The other half (files in
+ * another language, confirmed by the identity call) is in projectIdentity.js
+ * and routes/createProject.js.
  *
  * No database and no model, so the New course dialog imports it too and its
- * "Automatic" option says the same thing the server will do.
+ * "Automatic" option matches the server.
  *
- * PRECISION OVER RECALL. A language is NAMED as being learned only when the
- * words around it say so: a learning verb ("learn Dutch", "Deutsch lernen",
- * "выучить нидерландский"), a level or an exam ("Nederlands A2", "Japanese
- * N3", "ЕГЭ по английскому"), a word for the language or its parts ("Dutch
- * grammar", "английский язык"), "for beginners", or the name being the
- * language alone. Everything else that names a language ("Dutch history",
- * "Learn French cooking") is only MENTIONED, and a mention is a question for
- * the model, never an answer: a wrong "this teaches Dutch" would keep Dutch
- * words untranslated in a history course, so a miss is the cheaper error.
+ * PRECISION OVER RECALL. A language counts as learned only when the words
+ * around it say so: a learning verb, a level or exam, a word for the language
+ * or its parts, "for beginners", or the name alone. Anything else naming a
+ * language ("Dutch history", "Learn French cooking") is only MENTIONED, a
+ * question for the model. A wrong "this teaches Dutch" would keep Dutch
+ * untranslated in a history course, so a miss is cheaper.
  */
 import { LANGUAGES } from './languageCatalog.js';
 
 const CODES = LANGUAGES.map(l => l.code);
 
-// Names a language goes by, as [name, the language that name is written in].
-// `Intl.DisplayNames` gives every catalog language's name in every catalog
-// language ("нидерландский", "Niederländisch", "オランダ語"); these are the
-// other names people type.
+// Other names people type, as [name, the language that name is written in].
+// `Intl.DisplayNames` supplies the catalog names.
 const SYNONYMS = {
     nl: [['flemish', 'en'], ['vlaams', 'nl'], ['hollands', 'nl'], ['holländisch', 'de'], ['hollandais', 'fr'], ['holandés', 'es'],
         ['holenderski', 'pl'], ['голландский', 'ru'], ['голландська', 'uk']],
