@@ -125,15 +125,21 @@ const NOUN_STAYS_SINGULAR = new Set(['tr', 'fa', 'hi']);
 /** Bases whose singular and plural are genuinely the same words in that language.
  *  The list is per language, read against that language's own grammar, never global. */
 const SAME_BY_DESIGN = {
-    // German: "Zeichen" does not change in the plural.
-    de: ['{{count}} of them.', '{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
+    // German: "Zeichen" does not change in the plural, nor does a participle
+    // with no noun ("3 vom Server nicht angenommen").
+    de: ['{{count}} of them.', '{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway',
+        '{{count}} not taken by the server'],
     es: ['{{count}} of them.', '{{name}} —'],
-    fr: ['{{count}} of them.', '{{name}} —'],
+    // French: "cours" is the same word in the plural.
+    fr: ['{{count}} of them.', '{{name}} —', '{{count}} courses'],
     // Italian nouns ending in a consonant are invariable (le flashcard), so the
     // loanword reads the same after 1 and after 3 — that is the language, not a lapse.
     it: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', 'Attaching',
-        'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.'],
-    nl: ['{{count}} of them.', '{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
+        'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.',
+        '{{count}} files'],
+    // Dutch: a participle with no noun ("3 niet aangenomen door de server").
+    nl: ['{{count}} of them.', '{{name}} —', '{{count}} occurrences', 'Show them now anyway',
+        '{{count}} not taken by the server'],
     pl: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
     pt: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'Show them now anyway'],
     ru: ['{{count}} of them.', '{{name}} —', 'Show them now anyway', 'and keep their'],
@@ -153,8 +159,9 @@ const SAME_BY_DESIGN = {
         'Generate {{count}} questions'],
     // English: neither sentence ties a noun to the count — "1 of them" is as
     // right as "5 of them", and the other reads its numbers out of two
-    // placeholders that are formatted before they get here.
-    en: ['{{count}} of them.', '{{name}} —'],
+    // placeholders that are formatted before they get here. "Could not be read"
+    // and "not taken" carry no noun and no verb that agrees with the count.
+    en: ['{{count}} of them.', '{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server'],
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same

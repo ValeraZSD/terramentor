@@ -30,7 +30,7 @@
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:http';
+import { createServer, get as httpGet } from 'node:http';
 import Database from 'better-sqlite3';
 
 const B = new URL('../server/', import.meta.url).href;
@@ -60,7 +60,7 @@ const { isMaster, enableMaster } = await import(B + 'syncMaster.js');
 const { librarySummary } = await import(B + 'syncLibrary.js');
 const { addDevice, deviceForToken, listDevices, removeDevice } = await import(B + 'devices.js');
 const { setSecret, deleteSecrets } = await import(B + 'secrets.js');
-const { startSync } = await import(B + 'routes/sync.js');
+const { startSync, returnPage } = await import(B + 'routes/sync.js');
 const { NEWS_FILE_NAME } = await import(B + 'syncNews.js');
 
 let pass = 0, fail = 0;
@@ -95,7 +95,7 @@ function desktop(name) {
         const url = String(u);
         net.requests.push(`${o.method ?? 'GET'} ${new URL(url).pathname}`);
         if (new URL(url).searchParams.get('alone') === '1') net.alone++;
-        if (net.offline) throw new TypeError('fetch failed');
+        if (net.offline) throw net.offline === true ? new TypeError('fetch failed') : net.offline;
         if (net.hook) {
             const r = await net.hook(url, o);
             if (r) return r;
@@ -157,7 +157,20 @@ async function browserConnect(d, { address = MASTER, pressConnect = true } = {})
     return { begun, p, offer, finished };
 }
 
-async function req(method, path, { body, key, raw } = {}) {
+/** A GET with a browser's own headers: `fetch` replaces every sec-fetch-* header with its own. */
+function browserGet(path, headers) {
+    return new Promise((resolve, reject) => {
+        httpGet(MASTER + path, { headers }, (res) => {
+            let text = '';
+            res.setEncoding('utf8');
+            res.on('data', (c) => { text += c; });
+            res.on('end', () => resolve({ status: res.statusCode, body: text }));
+        }).on('error', reject);
+    });
+}
+
+async function req(method, path, { body, key, raw, browser } = {}) {
+    if (browser) return browserGet(path, browser);
     const headers = {};
     if (body !== undefined) headers['content-type'] = raw ? 'application/octet-stream' : 'application/json';
     if (key) headers.authorization = `Bearer ${key}`;
@@ -196,17 +209,34 @@ console.log('--- the hand-over ---');
 {
     const d = desktop('handover');
     d.net.offline = true;
-    check('offline at the click: said here, no browser opened', [await d.driver.beginConnect({ address: MASTER }), d.opened.length], [{ refused: 'offline' }, 0]);
+    check('offline at the click: said here, no browser opened', [await d.driver.beginConnect({}), d.opened.length], [{ refused: 'offline' }, 0]);
+    // A typed address that gets no answer may be a typo as much as no internet:
+    // the screen says both, never only "offline".
+    check('a typed address that gets no answer: check the address, or the connection', (await d.driver.beginConnect({ address: MASTER })).refused, 'no_answer');
+    d.net.offline = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    check('a server that refuses the connection: online, the server is not there', (await d.driver.beginConnect({ address: MASTER })).refused, 'unreachable');
     d.net.offline = false;
-    d.net.hook = (url) => (url.endsWith('/api/sync/news') ? new Response('', { status: 503 }) : null);
-    check('a server that answers "unavailable" at the click: said here', (await d.driver.beginConnect({ address: MASTER })).refused, 'unreachable');
+    const answering = (status, body = '', type = 'text/plain') => (url) => (url.endsWith('/api/sync/news') ? new Response(body, { status, headers: { 'content-type': type } }) : null);
+    d.net.hook = answering(503);
+    check('a server that answers "busy" at the click: said here', (await d.driver.beginConnect({ address: MASTER })).refused, 'busy');
+    d.net.hook = answering(429);
+    check('…and "too many requests" is busy too', (await d.driver.beginConnect({ address: MASTER })).refused, 'busy');
+    d.net.hook = answering(502);
+    check('a front that cannot reach the server behind it: unreachable', (await d.driver.beginConnect({ address: MASTER })).refused, 'unreachable');
+    d.net.hook = answering(404, '<!doctype html><title>Not found</title>', 'text/html');
+    check('an address where no Terramentor library answers: said here, no browser opened',
+        [(await d.driver.beginConnect({ address: MASTER })).refused, d.opened.length], ['not_a_master', 0]);
+    d.net.hook = answering(200, '<!doctype html><title>A shop</title>', 'text/html');
+    check('…nor a page that answers 200 with no sync in it', (await d.driver.beginConnect({ address: MASTER })).refused, 'not_a_master');
     d.net.hook = null;
     check('an address that is no server address is refused', await d.driver.beginConnect({ address: 'http://learn.example.org' }), { refused: 'bad_address' });
 
     const { begun, p } = await browserConnect(d, { pressConnect: false });
     check('the browser opens the master\'s connect page once', [d.opened.length, new URL(begun.url).origin + new URL(begun.url).pathname], [1, `${MASTER}/connect`]);
     check('…with this computer\'s return address, its name and the protocol version', [p.return, p.name, p.v], ['http://127.0.0.1:47001/api/sync-client/return', 'handover', '1']);
-    check('waiting for the browser, with when it runs out', [d.status().phase, d.status().handover.expiresAt - d.status().handover.startedAt], ['waiting', 600_000]);
+    // Thirty minutes: the site keeps the connect page's parameters that long, so
+    // a sign-up confirmed by a mailed link still comes back here.
+    check('waiting for the browser, with when it runs out', [d.status().phase, d.status().handover.expiresAt - d.status().handover.startedAt], ['waiting', 1_800_000]);
 
     // The offer: only a return address on this computer receives a code.
     const offer = (o) => post('/api/sync/connect/offer', { challenge: p.challenge, state: p.state, name: 'x', return: p.return, ...o });
@@ -217,6 +247,11 @@ console.log('--- the hand-over ---');
     check('a state that is no state gets no code', (await offer({ state: 'a b' })).status, 400);
     check('a challenge that is no challenge gets no code', (await offer({ challenge: 'short' })).status, 400);
 
+    // The page knows before the press whether this browser may give a computer
+    // the library: a Connect button that only fails when pressed was a trap.
+    const info = await req('GET', '/api/sync/connect/info');
+    check('the connect page is told this browser is the owner\'s', [info.body?.available, info.body?.owner], [true, true]);
+
     const good = await offer({});
     const back = new URL(good.body.redirect);
     check('Connect sends the browser back with a code and the same state', [back.origin + back.pathname, back.searchParams.get('state')], [p.return, p.state]);
@@ -226,14 +261,14 @@ console.log('--- the hand-over ---');
     const code2 = new URL((await post('/api/sync/connect/offer', { challenge: again.p.challenge, state: again.p.state, name: 'x', return: again.p.return })).body.redirect).searchParams.get('code');
     const claimWrong = await post('/api/sync/connect/claim', { code: code2, verifier: 'v'.repeat(43), device: '00000000-0000-4000-8000-000000000001', name: 'x' });
     check('a claim with the wrong verifier is refused', claimWrong.body, { refused: 'bad_code' });
-    check('…and spends the code', (await d.driver.finishConnect({ code: code2, state: again.p.state })).reason, 'refused');
+    check('…and spends the code: the page says the link ran out, start again', (await d.driver.finishConnect({ code: code2, state: again.p.state })).reason, 'expired');
     check('a refused claim leaves sync off and no key', [syncIsOn(d.db), d.secrets.has(CONNECTION_SECRET)], [false, false]);
     check('a claim for a device that is no uuid is refused', (await post('/api/sync/connect/claim', { code: 'x', verifier: 'y', device: 'NOT-A-UUID' })).status, 400);
 
     const late = await browserConnect(d, { pressConnect: false });
-    clock += 11 * 60_000;
-    check('a hand-over finished after ten minutes has expired', (await d.driver.finishConnect({ code: 'c', state: late.p.state })).reason, 'expired');
-    clock -= 11 * 60_000;
+    clock += 31 * 60_000;
+    check('a hand-over finished after thirty minutes has expired', (await d.driver.finishConnect({ code: 'c', state: late.p.state })).reason, 'expired');
+    clock -= 31 * 60_000;
     const cancelled = await browserConnect(d, { pressConnect: false });
     check('"Cancel" in the browser connects nothing', (await d.driver.finishConnect({ error: 'access_denied', state: cancelled.p.state })).reason, 'cancelled');
     await browserConnect(d, { pressConnect: false });
@@ -246,10 +281,12 @@ console.log('--- the hand-over ---');
 }
 
 // ============================================================================
-console.log('--- a new account: both sides empty ---');
+console.log('--- a new account: this computer\'s library goes up ---');
 const A = desktop('A');
 {
+    course(A.db, 'Biology', 3, 3);
     const r = await browserConnect(A);
+    await A.idle();
     check('connected', [r.finished.ok, A.status().phase], [true, 'idle']);
     check('the master is a master now, this computer a computer', [isMaster(masterDb), syncIsOn(A.db), isMaster(A.db)], [true, true, false]);
     const conn = JSON.parse(A.secrets.get(CONNECTION_SECRET));
@@ -257,23 +294,31 @@ const A = desktop('A');
     check('the master lists this computer as a sync connection, by its name', listDevices().filter(x => x.via === 'sync').map(x => x.name), ['A']);
     check('a computer\'s key is no device token', deviceForToken(conn.key), null);
     check('nothing was asked', A.status().choice, null);
+    // The screen promises a backup before the first sync: kept even when
+    // nothing here is replaced, since the first round rewrites rows it pulls.
+    const saved = readdirSync(A.dir).filter(f => f.startsWith('before-sync-'));
+    check('this computer\'s library is saved before the first sync, and the status names it', [saved.length, A.status().backup?.file === join(A.dir, saved[0] ?? '-')], [1, true]);
+    if (saved.length) {
+        const copy = new Database(join(A.dir, saved[0]), { readonly: true });
+        check('…whole: the saved copy holds Biology', copy.prepare("SELECT COUNT(*) FROM projects WHERE name = 'Biology'").pluck().get(), 1);
+        copy.close();
+    }
+    check('the first round put it up', [masterSummary().courses, masterSummary().cards, sameAsMaster(A)], [1, 9, []]);
     await new Promise(r => setTimeout(r, 700));
     const news = JSON.parse(readFileSync(join(scratch, 'master', NEWS_FILE_NAME), 'utf8'));
     check('the news file is written beside the library: the master, what waits, each computer', [news.v, news.master === masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get(), typeof news.pending, typeof news.devices], [1, true, 'number', 'object']);
 }
 
 // ============================================================================
-console.log('--- this computer\'s library goes up to an empty account ---');
+console.log('--- a change here goes up ---');
 {
-    // A second account on its own master is out of reach here: the same
-    // master, emptied, stands for an empty account.
-    course(A.db, 'Biology', 3, 3);
+    A.run("INSERT INTO flashcards (node_id, front, back, created_at) VALUES ((SELECT id FROM nodes WHERE title = 'Biology topic 1'), 'Biology front extra', 'back extra', ?)", new Date(clock).toISOString());
     clock += LOCAL_CHANGE_WAIT_MS + 1000;
     A.driver._tick(); // sees the change
     clock += LOCAL_CHANGE_WAIT_MS + 1000;
     A.driver._tick(); // 30 seconds later: a round
     await A.idle();
-    check('a change here goes up 30 seconds after the last edit', [masterSummary().courses, masterSummary().cards], [1, 9]);
+    check('a change here goes up 30 seconds after the last edit', [masterSummary().courses, masterSummary().cards], [1, 10]);
     check('equal', sameAsMaster(A), []);
 }
 
@@ -395,6 +440,7 @@ console.log('--- large lines, a full library, a plan with no room ---');
     const kept = A.driver.kept();
     check('a line the master refuses as too large is kept on this computer, by its reason', [A.status().phase, kept.some(k => k.reason === 'too_large')], ['idle', true]);
     check('the kept list names the row', kept.find(k => k.reason === 'too_large')?.title, 'Long reading');
+    check('…and shows what the person wrote in it, never its file type or status', kept.find(k => k.reason === 'too_large')?.fields.map(f => f.column), ['title', 'content']);
     const id = kept.find(k => k.reason === 'too_large').id;
     check('a kept version can be let go', [A.driver.forgetKept(id), A.driver.kept().some(k => k.id === id)], [true, false]);
 
@@ -538,6 +584,10 @@ const D = desktop('D');
     check('"Keep this computer\'s": the account\'s library is saved on the master first', saved.length, 1);
     check('…the master starts again under a new id', masterBefore !== masterAfter, true);
     check('…and holds this computer\'s library only', [sameAsMaster(D), masterSummary().courses], [[], 1]);
+    // The app's language is a setting of the library, so it goes with the
+    // library kept: D never chose one, so the master has none now either.
+    const languageOf = (db) => db.prepare("SELECT value FROM settings WHERE key = 'ui_language'").pluck().get() ?? null;
+    check('…its language setting came along with it', [languageOf(masterDb), languageOf(D.db)], [null, null]);
     A.driver.syncNow();
     await A.idle();
     check('every other computer is asked again before it sends anything', [A.status().phase, A.status().choice?.replaced, A.status().choice?.there.courses], ['choose', true, 1]);
@@ -587,6 +637,83 @@ console.log('--- who gets in ---');
     const M = desktop('M');
     enableMaster(M.db);
     check('a library that is a master does not connect to another', await M.driver.beginConnect({ address: MASTER }), { refused: 'is_master' });
+}
+
+// ============================================================================
+console.log('--- a sign-up that takes a while, a reloaded tab, a busy server ---');
+{
+    const L = desktop('L');
+    const slow = await browserConnect(L, { pressConnect: false });
+    // Twenty minutes making an account and opening the mailed link; the code
+    // itself is made at the press of Connect and lives ten minutes from there.
+    clock += 20 * 60_000;
+    const offer = await post('/api/sync/connect/offer', { challenge: slow.p.challenge, state: slow.p.state, name: slow.p.name, return: slow.p.return });
+    const back = new URL(offer.body.redirect);
+    const ask = { code: back.searchParams.get('code'), state: back.searchParams.get('state') };
+    const first = await L.driver.finishConnect(ask);
+    await L.idle();
+    check('a sign-up that took twenty minutes still connects', [first.ok, L.status().phase], [true, 'idle']);
+    check('the tab reloaded after it: the same answer, nothing claimed twice', await L.driver.finishConnect(ask), first);
+    check('…the master holds one key for it', listDevices().filter(x => x.via === 'sync' && x.name === 'L').length, 1);
+    await L.driver.disconnect();
+    clock -= 20 * 60_000;
+
+    const B2 = desktop('busy');
+    const h = await browserConnect(B2, { pressConnect: false });
+    B2.net.hook = (url) => (url.endsWith('/api/sync/connect/claim') ? new Response(JSON.stringify({ refused: 'wait' }), { status: 429, headers: { 'retry-after': '30', 'content-type': 'application/json' } }) : null);
+    check('a claim the server asks to wait with: busy, try again in a while', (await B2.driver.finishConnect({ code: 'c'.repeat(43), state: h.p.state })).reason, 'busy');
+    B2.net.hook = null;
+    check('…and nothing was turned on here', [syncIsOn(B2.db), B2.secrets.has(CONNECTION_SECRET), B2.status().phase], [false, false, 'off']);
+}
+
+// The browser's way back, with the headers a browser sends: the account's site
+// is another site (cross-site), a server of one's own on this machine another
+// port (same-site). The page must open; nothing else on /api opens that way.
+{
+    // English, set here: the library kept above took the master's language
+    // row with it, and "auto" reads this machine's locale.
+    masterDb.prepare("INSERT INTO settings (key, value) VALUES ('ui_language', 'en') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    const nav = (site) => ({ 'sec-fetch-site': site, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-user': '?1' });
+    const fromSite = await req('GET', '/api/sync-client/return?code=x&state=y', { browser: nav('cross-site') });
+    check('the browser comes back from the account\'s site: the page opens', [fromSite.status, typeof fromSite.body === 'string' && fromSite.body.includes('Nothing to finish')], [400, true]);
+    const fromOwn = await req('GET', '/api/sync-client/return?code=x&state=y', { browser: nav('same-site') });
+    check('…and from a server of one\'s own on another port', [fromOwn.status, typeof fromOwn.body === 'string' && fromOwn.body.includes('Nothing to finish')], [400, true]);
+    const fetched = await req('GET', '/api/sync-client/return?code=x&state=y', { browser: { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty', origin: 'https://elsewhere.example' } });
+    check('…but another site\'s script cannot call it', fetched.status, 403);
+    const other = await req('GET', '/api/sync-client/state', { browser: nav('cross-site') });
+    check('…nor open any other route of the app that way', other.status, 403);
+}
+
+// The browser's page in the person's own language (the app's language setting).
+{
+    const language = (v) => masterDb.prepare("INSERT INTO settings (key, value) VALUES ('ui_language', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(v);
+    language('nl');
+    const page = await req('GET', '/api/sync-client/return?code=x&state=y');
+    const nl = JSON.parse(readFileSync(new URL('../src/locales/nl.json', import.meta.url), 'utf8'));
+    const title = nl['Nothing to finish'];
+    check('the return page speaks the app\'s language', [typeof title === 'string' && title !== 'Nothing to finish', page.body.includes(title), /<html lang="nl"/.test(page.body)], [true, true, true]);
+    language('en');
+    // The page is written before the computer has looked at both libraries:
+    // two full ones bring a question in the app, not a sync.
+    const connected = returnPage({ ok: true }, 'en');
+    check('the connected page promises nothing the app may not do next, and sends them back to it',
+        [/syncing now/i.test(connected), /This computer is connected/.test(connected), /Go back to Terramentor/.test(connected)], [false, true, true]);
+    // A reader who does not know the word "tab" closed the whole window and
+    // hoped; one that ran out named a "link" the person never saw.
+    const reasons = ['expired', 'cancelled', 'offline', 'busy', 'refused', 'unknown'];
+    const pages = Object.fromEntries(reasons.map(r => [r, returnPage({ ok: false, reason: r }, 'en')]));
+    pages.ok = connected;
+    check('no return page says "tab"', Object.entries(pages).filter(([, p]) => /\btabs?\b/i.test(p)).map(([r]) => r), []);
+    check('…the connected and cancelled pages say this page can be closed', [/You can close this page\./.test(pages.ok), /You can close this page\./.test(pages.cancelled)], [true, true]);
+    check('a hand-over that ran out says it took too long, and names no link', [/Connecting took too long/.test(pages.expired), /\blink\b/i.test(pages.expired)], [true, false]);
+    check('a busy server reads as every other "cannot be reached"', /cannot be reached right now/.test(pages.busy), true);
+    // "Try again": with what? In the app the way is the switch.
+    check('nothing to finish: it says to turn sync on again in the app', /If you started one, go back to the app and turn sync on again\./.test(pages.unknown), true);
+    // The person pressed Cancel themselves: an amber "!" read as an error they made.
+    const mark = (p) => /<div class="mark"[^>]*>([^<]*)<\/div>/.exec(p)?.[1];
+    check('a cancelled page carries a neutral mark, no "!" and no warning colour',
+        [mark(pages.cancelled) === '!', /#f3e6d4|#8a5a16/.test(pages.cancelled), mark(pages.ok)], [false, false, '&#10003;']);
+    check('…while a page that went wrong keeps its "!"', [mark(pages.offline), mark(pages.busy)], ['!', '!']);
 }
 
 // ============================================================================

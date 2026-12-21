@@ -1,0 +1,763 @@
+// tools/sync-settings-gates.mjs — Settings → Account & sync, and a self-hosted
+// server's /connect page, as a person meets them.
+//
+// Run:  node tools/sync-settings-gates.mjs
+//
+// The REAL SyncSettings.tsx and SyncConnectPage.tsx are bundled into jsdom with
+// the real English texts (plural forms included); the server is a stub that
+// answers each route with the state a case sets, and records what was sent.
+// Each case is a fresh page, so the state hook's module-level copy starts empty.
+//
+// What must hold:
+//   - one switch turns sync on; it opens the browser (the computer's POST), and
+//     is greyed out where it cannot work (not on the computer, nothing to press);
+//   - every state says where it stands in a sentence, with the one press that
+//     helps there (Open the page while waiting, the switch itself cancels; two Keep buttons with
+//     distinct names, Try now offline, Check for updates when this app is older,
+//     Connect again when removed);
+//   - a refusal at the click and a hand-over that came back empty say why;
+//   - turning it off asks first, and only "Turn off" disconnects;
+//   - counts read as English, "1 course", "3 courses";
+//   - the kept list shows each item and Dismiss forgets it;
+//   - the section is listed only where it can be used or has something to show;
+//   - the server's own /connect page refuses an incomplete or non-local link,
+//     sends Connect to the offer and the browser on to the computer, and
+//     Cancel back to the computer with access_denied.
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { resolve, dirname } from 'node:path';
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const { JSDOM } = require('jsdom');
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const section = (s) => console.log(`\n${s}`);
+
+let bundle = null;
+try {
+    bundle = (await esbuild.build({
+        stdin: {
+            contents: `
+                import SyncSettings from './src/components/settings/SyncSettings';
+                import SyncConnectPage from './src/components/SyncConnectPage';
+                import { sectionShown } from './src/components/settings/sections';
+                import { go } from './src/utils/syncConnectPage';
+                import { MemoryRouter } from 'react-router-dom';
+                import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
+                go.to = (u) => { window.__went = u; };
+                go.reload = () => { window.__reloaded = (window.__reloaded ?? 0) + 1; };
+                const mount = (el, what) => {
+                    const r = createRoot(el);
+                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : h(SyncSettings, { active: true }))));
+                    return r;
+                };
+                window.__gate = { mount, act, sectionShown };`,
+            resolveDir: root, loader: 'tsx',
+        },
+        bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
+        define: { 'process.env.NODE_ENV': '"development"' },
+        loader: { '.css': 'empty', '.svg': 'dataurl', '.json': 'json' },
+    })).outputFiles[0].text;
+} catch (e) {
+    check('the Sync section and the connect page bundle', false, (e.errors || []).map(x => x.text).join('; ') || String(e.message || e));
+}
+
+const settle = async (w) => { for (let i = 0; i < 8; i++) await new Promise(r => w.setTimeout(r, 0)); };
+
+const MASTER = 'https://learn.terramentor.com';
+const HOST = 'learn.terramentor.com';
+const counts = (courses, topics, cards, files = 0) => ({ courses, topics, cards, reviews: 0, files });
+const base = { available: true, onComputer: true, mayPress: true, phase: 'off', defaultMaster: MASTER, isMaster: false,
+    connection: null, handover: null, connectError: null, choice: null, firstCopy: null, lastRound: null,
+    lastAttemptAt: null, retryAt: null, paused: null, offline: null, error: null, waiting: { lines: 0, inbox: 0 },
+    kept: 0, files: null, clockWarning: false, storage: null, notices: [], backup: null };
+const connection = { url: `${MASTER}/`, host: HOST, label: 'ana@example.org', name: 'Study PC', connectedAt: '2026-12-20T10:00:00Z' };
+const on = (more) => ({ ...base, phase: 'idle', connection, lastRound: { at: Date.now() - 120_000, sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, pulled: 0, applied: 0, waiting: 0, filesUp: 0, filesDown: 0 }, ...more });
+
+/**
+ * A fresh page. `what` is 'sync' (the Settings section) or 'connect' (the
+ * server's /connect page at `url`). `routes` maps "METHOD /path" to an answer
+ * `{ status, body }` or a body; a function gets the request and returns one.
+ */
+async function show(what, routes, url = 'http://localhost/settings#sync', layout = null) {
+    const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>',
+        { url, runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = dom.window;
+    if (layout) {
+        // jsdom lays nothing out: every setting row measures `layout.row` wide
+        // and every control `layout.control`, as SettingRow reads them.
+        const isRow = (el) => /\bjustify-between\b/.test(el.className) && /\bgap-4\b/.test(el.className);
+        const isControl = (el) => /\bshrink-0\b|\bw-max\b/.test(el.className) && !!el.parentElement
+            && (isRow(el.parentElement) || (!!el.previousElementSibling && isRow(el.previousElementSibling)));
+        Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return isRow(this) ? layout.row : 0; } });
+        Object.defineProperty(w.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return isControl(this) ? layout.control : 0; } });
+    }
+    w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+    w.IS_REACT_ACT_ENVIRONMENT = true;
+    w.MessageChannel = MessageChannel;
+    if (!w.Headers) w.Headers = Headers;
+    w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    const calls = [];
+    w.fetch = async (u, init = {}) => {
+        const path = new URL(String(u), 'http://localhost').pathname;
+        const method = String(init.method || 'GET').toUpperCase();
+        let body = null;
+        try { body = init.body ? JSON.parse(init.body) : null; } catch { body = init.body; }
+        calls.push({ method, path, body });
+        let a = routes[`${method} ${path}`];
+        if (typeof a === 'function') a = await a({ method, path, body });
+        if (a === undefined) return new Response(JSON.stringify({ error: 'no route' }), { status: 404, headers: { 'content-type': 'application/json' } });
+        const answer = a && typeof a === 'object' && 'status' in a && 'body' in a ? a : { status: 200, body: a };
+        return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json' } });
+    };
+    w.console.warn = () => { }; w.console.error = () => { };
+    w.eval(bundle);
+    const { mount, act } = w.__gate;
+    const r = mount(w.document.getElementById('root'), what);
+    await act(async () => { await settle(w); });
+    const q = (s) => [...w.document.querySelectorAll(s)];
+    const text = () => w.document.body.textContent.replace(/\s+/g, ' ');
+    const button = (name) => q('button, a').find(b => (b.getAttribute('aria-label') || b.textContent).trim() === name);
+    return {
+        w, calls, text, q, button,
+        sw: () => w.document.querySelector('[role="switch"]'),
+        dialog: () => w.document.querySelector('[role="dialog"]'),
+        press: async (el) => { await act(async () => { el.click(); await settle(w); }); },
+        type: async (el, value) => {
+            await act(async () => {
+                const set = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set;
+                set.call(el, value);
+                el.dispatchEvent(new w.Event('input', { bubbles: true }));
+                await settle(w);
+            });
+        },
+        answer: (key, a) => { routes[key] = a; },
+        flush: async () => { await act(async () => { await settle(w); }); },
+        sent: (method, path) => calls.filter(c => c.method === method && c.path === path),
+        close: () => { act(() => r.unmount()); w.close(); },
+    };
+}
+
+const STATE = 'GET /api/sync-client/state';
+
+if (bundle) {
+    // -----------------------------------------------------------------------
+    section('a copy that cannot connect shows nothing');
+    {
+        const s = await show('sync', { [STATE]: { available: false, onComputer: true, mayPress: true } });
+        check('no switch', s.sw() === null);
+        check('no text', s.text().trim() === '', s.text());
+        s.close();
+    }
+
+    section('off, on the computer: one switch, what it does, where to');
+    {
+        const routes = { [STATE]: { ...base } };
+        const s = await show('sync', routes);
+        const sw = s.sw();
+        check('one switch, off', !!sw && sw.getAttribute('aria-checked') === 'false', sw?.outerHTML.slice(0, 120));
+        check('…that can be pressed', !!sw && !sw.disabled);
+        check('it is named "Sync with my account"', /Sync with my account/.test(s.text()));
+        check('it is marked early access', /Early access/.test(s.text()));
+        check('it says where the library goes', s.text().includes(`Your library online at ${HOST}`), s.text());
+        check('it says a backup comes first', /a backup of this library is saved on this computer/.test(s.text()));
+        // A browser that opened by itself alarmed a reader who was not told it would.
+        check('it says turning it on opens the browser', /Turning it on opens your browser, to sign in or create an account\./.test(s.text()), s.text());
+        check('a server of one\'s own is offered, folded', /Use a server of your own/.test(s.text()));
+        check('nothing is said about the phone here', !/Turn sync on at the computer itself/.test(s.text()));
+
+        section('…turning it on asks the computer to open the browser');
+        // The computer's answer to "where is it now?" is held back a moment, as
+        // a slow read would be: meanwhile the screen stays on, never off again.
+        let release;
+        const held = new Promise(r => { release = r; });
+        routes['POST /api/sync-client/connect'] = () => {
+            routes[STATE] = async () => {
+                await held;
+                return { ...base, phase: 'waiting', handover: { page: `${MASTER}/connect?state=abc`, host: HOST, startedAt: Date.now(), expiresAt: Date.now() + 1_800_000 } };
+            };
+            return { url: `${MASTER}/connect?state=abc`, opened: true };
+        };
+        await s.press(sw);
+        for (let i = 0; i < 4 && !s.calls.some((c, n) => c.path === '/api/sync-client/state' && n > s.calls.findIndex(x => x.path === '/api/sync-client/connect')); i++) await s.flush();
+        await s.flush();
+        const sent = s.sent('POST', '/api/sync-client/connect');
+        check('one connect, to the default server', sent.length === 1 && sent[0].body?.address === null, JSON.stringify(sent));
+        check('…the connect answered, the next read is under way', s.calls.findIndex(x => x.path === '/api/sync-client/connect') < s.calls.map(c => c.path).lastIndexOf('/api/sync-client/state'));
+        const between = [s.sw()?.getAttribute('aria-checked'), /Opening your browser/.test(s.text()), s.text().includes(`Your library online at ${HOST}`)].join();
+        check('until the computer says where it is, the switch stays on and says what happens', between === 'true,true,false', `${between}: ${s.text()}`);
+        release();
+        await s.flush();
+        check('…then the screen moves on to the browser step', /Finish in your browser/.test(s.text()), s.text());
+        s.close();
+    }
+
+    section('a server of one\'s own: the typed address is sent and named');
+    {
+        const routes = { [STATE]: { ...base }, 'POST /api/sync-client/connect': { refused: 'not_a_master' } };
+        const s = await show('sync', routes);
+        const input = s.q('input[type="url"]')[0];
+        check('an address field is there', !!input);
+        if (input) await s.type(input, 'learn.example.org');
+        check('the line above names the typed server', s.text().includes('Your library online at learn.example.org'), s.text());
+        await s.press(s.sw());
+        const sent = s.sent('POST', '/api/sync-client/connect');
+        check('the typed address is sent', sent[0]?.body?.address === 'learn.example.org', JSON.stringify(sent));
+        check('a refusal says why, with that server\'s name', s.text().includes('No Terramentor server answers at learn.example.org. Check the address.'), s.text());
+        check('…and the switch stays off', s.sw()?.getAttribute('aria-checked') === 'false');
+        const fold = s.q('details').find(d => /Use a server of your own/.test(d.textContent));
+        const field = s.q('input[type="url"]')[0];
+        check('…with the address still open in front of them to correct',
+            fold?.open === true && field?.value === 'learn.example.org', `${fold?.open} ${field?.value}`);
+        s.close();
+    }
+
+    section('refusals at the click say what to do');
+    for (const [why, words] of [
+        ['offline', 'This computer is offline. Connect to the internet, then try again.'],
+        // Busy and down are one thing to the person: not theirs, try later.
+        // Each says nothing was changed: readers feared half a connection.
+        ['busy', `${HOST} cannot be reached right now, so nothing was changed. Try again in a few minutes.`],
+        ['unreachable', `${HOST} cannot be reached right now, so nothing was changed. Try again in a few minutes.`],
+        ['no_answer', `${HOST} cannot be reached, so nothing was changed. Check the address, and that this computer is online.`],
+    ]) {
+        const s = await show('sync', { [STATE]: { ...base }, 'POST /api/sync-client/connect': { refused: why } });
+        await s.press(s.sw());
+        check(`${why}: "${words}"`, s.text().includes(words), s.text());
+        s.close();
+    }
+
+    section('a hand-over that came back without a connection says why');
+    for (const [why, words] of [
+        // "The sign-in link ran out" named a link nobody saw, and readers blamed themselves.
+        ['expired', 'Connecting took too long, so it stopped. Nothing was changed. Turn sync on again to start over.'],
+        ['busy', `${HOST} cannot be reached right now, so nothing was changed. Try again in a few minutes.`],
+        ['cancelled', null],
+    ]) {
+        const s = await show('sync', { [STATE]: { ...base, connectError: why } });
+        if (words) {
+            check(`${why}: "${words}"`, s.text().includes(words), s.text());
+            // Under the pitch and the server fold it was missed: it comes first.
+            check(`${why}: said before anything else under the switch`, s.text().indexOf(words) < s.text().indexOf('Your library online at'), s.text());
+        } else check('cancelled in the browser: nothing to say', !/too long|cannot be reached|did not accept|lost its connection/.test(s.text()), s.text());
+        s.close();
+    }
+
+    section('not on the computer: the switch is the computer\'s');
+    {
+        const s = await show('sync', { [STATE]: { ...base, onComputer: false, mayPress: true } });
+        check('the switch is greyed out', s.sw()?.disabled === true);
+        check('it says where to turn it on', /Turn sync on at the computer itself/.test(s.text()), s.text());
+        check('no address field', s.q('input[type="url"]').length === 0);
+        s.close();
+    }
+
+    section('waiting for the browser');
+    {
+        const page = `${MASTER}/connect?state=abc`;
+        const routes = {
+            [STATE]: { ...base, phase: 'waiting', handover: { page, host: HOST, startedAt: Date.now(), expiresAt: Date.now() + 1_800_000 } },
+        };
+        routes['POST /api/sync-client/cancel'] = () => (routes[STATE] = { ...base });
+        const s = await show('sync', routes);
+        check('the switch shows on', s.sw()?.getAttribute('aria-checked') === 'true');
+        check('it says to finish in the browser', /Finish in your browser/.test(s.text()));
+        check('it names the button to press there', s.text().includes(`Sign in or create an account at ${HOST}, then press Connect this computer.`), s.text());
+        // "Open the page here" pointed at a word that is not a link.
+        check('a browser that did not open: it names the button beside it', s.text().includes('Your browser did not open? Press Open the page.'), s.text());
+        const open = s.button('Open the page');
+        check('"Open the page" opens the same page, in a new tab', open?.getAttribute('href') === page && open?.getAttribute('target') === '_blank', open?.outerHTML.slice(0, 160));
+        // A Cancel beside the switch was two ways to say one thing: the switch is the way back.
+        check('no Cancel button beside it', !s.button('Cancel'), s.q('button, a').map(b => b.textContent.trim()).join('|'));
+        check('…the switch can still be pressed', s.sw()?.disabled === false);
+        await s.press(s.sw());
+        check('turning the switch off stops the hand-over', s.sent('POST', '/api/sync-client/cancel').length === 1);
+        check('…without asking first', s.dialog() === null);
+        check('…and the switch is off again', s.sw()?.getAttribute('aria-checked') === 'false');
+        s.close();
+    }
+
+    section('both full: a choice, two buttons that say which');
+    {
+        const routes = {
+            [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(3, 12, 40, 2), replaced: false } },
+            'POST /api/sync-client/choose': { ok: true },
+        };
+        const s = await show('sync', routes);
+        check('it says both have a library', /This computer and your account both have a library/.test(s.text()));
+        // "So nothing is lost" beside "the other" being replaced read as a
+        // contradiction, and nobody was told the two are not combined.
+        check('it says they are not combined, and the other is saved first',
+            s.text().includes('They cannot be combined, so choose the one to keep. The other is replaced, and a backup of it is saved first.'), s.text());
+        // A reader who wanted to think it over feared the screen would choose for them.
+        check('…and that nothing changes until they choose', s.text().includes('Until you choose, nothing changes.'), s.text());
+        check('counts read as English (one)', s.text().includes('1 course · 4 topics · 1 card'), s.text());
+        check('counts read as English (many, files)', s.text().includes('3 courses · 12 topics · 40 cards · 2 files'), s.text());
+        // "180 / cards" broke a number from its noun at a phone's width.
+        check('…each count holds together on one line', ['40 cards', '2 files', '1 course'].every(c => s.q('span.whitespace-nowrap').some(e => e.textContent === c)),
+            s.q('span.whitespace-nowrap').map(e => e.textContent).join('|'));
+        // Two buttons both reading "Keep this one" were a coin flip to every reader.
+        const named = (name) => s.q('button').find(b => b.textContent.trim() === name);
+        const mine = named("Keep this computer's library"), theirs = named("Keep the account's library");
+        check('two Keep buttons that say on their face what they keep', !!mine && !!theirs, s.q('button').map(b => b.textContent.trim()).join('|'));
+        check('each says where the other\'s backup goes',
+            s.text().includes(`Keeping this one replaces the library in your account; a backup of that one is saved on ${HOST}.`)
+            && s.text().includes("Keeping this one replaces this computer's library; a backup of that one is saved on this computer."), s.text());
+        // Keeping this computer's replaces the account's: every other computer's
+        // next round is refused `master_changed` and asks again (syncDriver `survey`).
+        check('keeping this computer\'s says the other computers then ask too', s.text().includes('Other computers on your account then ask which one to keep.'), s.text());
+        check('no "Open" link while choosing', !s.button('Open'));
+        if (theirs) await s.press(theirs);
+        const sent = s.sent('POST', '/api/sync-client/choose');
+        check('the press sends that choice', sent.length === 1 && sent[0].body?.keep === 'account', JSON.stringify(sent));
+        s.close();
+    }
+
+    section('the first copy shows how far it is');
+    {
+        const s = await show('sync', { [STATE]: { ...base, phase: 'copying', connection, firstCopy: { way: 'up', up: { left: 60, total: 100 }, down: { done: 0, total: 0 } } } });
+        const bar = s.q('[role="progressbar"]')[0];
+        check('a progress bar at 40 of 100', bar?.getAttribute('aria-valuenow') === '40' && bar?.getAttribute('aria-valuemax') === '100', bar?.outerHTML.slice(0, 200));
+        // "40 of 100 items": nobody knew what an item was.
+        check('it says what is happening, as a share', /Putting your library online/.test(s.text()) && /40% done/.test(s.text()) && !/items/.test(s.text()), s.text());
+        check('it says the app can be used meanwhile', /You can keep using Terramentor meanwhile/.test(s.text()));
+        // An address to open before it is all there showed half a library.
+        check('no "Your library online" row while it copies', !s.text().includes('Your library online') && !s.button('Open'), s.text());
+        s.close();
+        const near = await show('sync', { [STATE]: { ...base, phase: 'copying', connection, firstCopy: { way: 'down', up: { left: 0, total: 0 }, down: { done: 999, total: 1000 } } } });
+        check('…999 of 1000 reads 99%, never 100% while it still copies', /99% done/.test(near.text()) && !/100%/.test(near.text()), near.text());
+        near.close();
+    }
+
+    section('syncing: blue, under way, not a warning');
+    {
+        const s = await show('sync', { [STATE]: on({ phase: 'syncing' }) });
+        // Amber while it syncs read as "something is wrong" beside the amber warnings.
+        check('"Syncing…" with a blue dot, no amber', /Syncing…/.test(s.text()) && s.q('.bg-sky-500').length === 1 && s.q('.bg-amber-500').length === 0, s.text());
+        s.close();
+    }
+
+    section('connected and up to date');
+    {
+        const routes = {
+            [STATE]: on(),
+            'POST /api/sync-client/now': { ok: true },
+        };
+        routes['POST /api/sync-client/disconnect'] = () => (routes[STATE] = { ...base });
+        const s = await show('sync', routes);
+        check('the switch shows on', s.sw()?.getAttribute('aria-checked') === 'true');
+        // The host stood three times on one card; the line that opens the library says it once.
+        check('it names the account', s.text().includes('Signed in as ana@example.org') && !s.text().includes(`Signed in as ana@example.org at ${HOST}`), s.text());
+        check('"Up to date", with when, in green', /Up to date/.test(s.text()) && /Last synced 2 minutes ago\./.test(s.text()) && s.q('.bg-emerald-500').length === 1, s.text());
+        const open = s.button('Open');
+        check('"Open" goes to the library online', open?.getAttribute('href') === `${MASTER}/`, open?.outerHTML.slice(0, 120));
+        // The reason a person came: the cards on the phone. Nothing said how.
+        check('it says the phone opens it too, with the same account',
+            s.text().includes(`Open it in any browser, on your phone or tablet too, at ${HOST}: sign in there with the same account.`), s.text());
+        // Typing an address on a phone was the step nobody wanted: a code to scan, folded.
+        const fold = s.q('details').find(d => /Open it on your phone/.test(d.querySelector('summary')?.textContent ?? ''));
+        check('on the computer, a fold "Open it on your phone", closed', !!fold && fold.open === false, s.q('summary').map(x => x.textContent).join('|'));
+        check('…holding a code to scan, named as the phone pairing names it', !!fold?.querySelector('svg[role="img"][aria-label="Code to scan with the phone"]'), fold?.innerHTML.slice(0, 200));
+        check('…and what to do with it, with the same account', fold?.textContent.includes("Point your phone's camera at this code, then sign in with the same account."), fold?.textContent);
+        const now = s.button('Sync now');
+        if (now) await s.press(now);
+        check('"Sync now" asks for a round', s.sent('POST', '/api/sync-client/now').length === 1);
+
+        section('…turning it off asks first');
+        await s.press(s.sw());
+        check('a dialog asks', /Turn off sync on this computer\?/.test(s.dialog()?.textContent ?? ''), s.dialog()?.textContent);
+        check('…and says both copies stay whole', /Your library stays whole on this computer and in your account/.test(s.dialog()?.textContent ?? ''));
+        check('nothing is disconnected yet', s.sent('POST', '/api/sync-client/disconnect').length === 0);
+        const keep = [...(s.dialog()?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Cancel');
+        if (keep) await s.press(keep);
+        check('Cancel leaves it on', s.dialog() === null && s.sent('POST', '/api/sync-client/disconnect').length === 0 && s.sw()?.getAttribute('aria-checked') === 'true');
+        await s.press(s.sw());
+        const off = [...(s.dialog()?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Turn off');
+        if (off) await s.press(off);
+        check('"Turn off" disconnects once', s.sent('POST', '/api/sync-client/disconnect').length === 1);
+        check('…and the switch is off', s.sw()?.getAttribute('aria-checked') === 'false');
+        s.close();
+    }
+
+    section('the code for the phone: only where a phone can use it');
+    {
+        const phoneFold = (s) => s.q('summary').some(x => /Open it on your phone/.test(x.textContent));
+        const bare = await show('sync', { [STATE]: on({ connection: { ...connection, label: null } }) });
+        const fold = bare.q('details').find(d => /Open it on your phone/.test(d.textContent));
+        check('no account name: the code, without "sign in"', !!fold && fold.textContent.includes("Point your phone's camera at this code.") && !fold.textContent.includes('sign in'), fold?.textContent);
+        bare.close();
+        // Read on the phone itself, the code is the screen it is on.
+        const phone = await show('sync', { [STATE]: on({ onComputer: false }) });
+        check('on another device: no code', !phoneFold(phone), phone.text());
+        phone.close();
+        // A server on this machine: a phone that scans 127.0.0.1 opens itself.
+        const local = await show('sync', { [STATE]: on({ connection: { ...connection, url: 'http://127.0.0.1:47110/', host: '127.0.0.1:47110' } }) });
+        check('a server at 127.0.0.1: no code', !phoneFold(local), local.text());
+        local.close();
+        const named = await show('sync', { [STATE]: on({ connection: { ...connection, url: 'http://localhost:3000/', host: 'localhost:3000' } }) });
+        check('a server at localhost: no code', !phoneFold(named), named.text());
+        named.close();
+    }
+
+    section('offline: no address to open');
+    {
+        // "Open" beside "Offline" was a press that could only fail.
+        const s = await show('sync', { [STATE]: on({ phase: 'offline', offline: 'offline' }) });
+        check('no "Your library online" row while offline', !s.text().includes('Your library online') && !s.button('Open'), s.text());
+        s.close();
+    }
+
+    section('each trouble says what happens to the changes, with the one press that helps');
+    {
+        const cases = [
+            ['offline', on({ phase: 'offline', offline: 'offline' }), ['Offline', 'Your changes are kept on this computer and go up when the connection is back.'], 'Try now'],
+            ['the server asked to wait', on({ phase: 'offline', offline: 'later' }), [`${HOST} is busy`, 'go up when it answers again'], 'Try now'],
+            ['this app is older', on({ phase: 'paused', paused: { refused: 'update_needed', side: 'receiver' } }), ['Paused until Terramentor is updated', 'Update this app'], 'Check for updates'],
+            // Rounds go on being tried; Try now is for right after the server was updated.
+            ['the server is older', on({ phase: 'paused', paused: { refused: 'update_needed', side: 'sender' } }), ['Paused until Terramentor is updated', 'runs an older version'], 'Try now'],
+            // Readers feared a stranger had the account: it says where it is done.
+            ['removed from the account', on({ phase: 'removed' }),
+                ['This computer was removed from your account', 'It was removed in your account, on the website or on another of your devices.',
+                    'Nothing here was deleted, and changes made here since are kept. Connect again and they go up.'], 'Connect again'],
+            // "Sync stopped" beside "Next try at": rounds go on being tried, so it never said stopped.
+            ['the server answered with an error', on({ phase: 'error', error: { kind: 'failed', status: 500 }, retryAt: Date.now() + 60_000 }),
+                ['Sync did not finish', `${HOST} answered with an error. Your changes are kept on this computer.`, 'Next try at'], 'Try now'],
+            ['something failed on the way', on({ phase: 'error', error: { kind: 'failed', status: null } }),
+                ['Sync did not finish', `Something went wrong on the way to ${HOST}. Your changes are kept on this computer.`], 'Try now'],
+            // A refusal is not tried again on a clock: no time is promised.
+            ['the server turned the changes away', on({ phase: 'paused', paused: { refused: 'bad_value', side: null }, retryAt: Date.now() + 60_000 }),
+                ['Paused', `${HOST} did not accept this computer's changes. They wait here, and nothing is lost. If this keeps happening, update Terramentor.`], 'Try now'],
+        ];
+        for (const [name, state, words, press] of cases) {
+            const s = await show('sync', { [STATE]: state });
+            const t = s.text();
+            check(`${name}: says ${words.map(x => `"${x}"`).join(' and ')}`, words.every(x => t.includes(x)), t);
+            check(`${name}: offers "${press}"`, !!s.button(press));
+            check(`${name}: never "Sync stopped"`, !t.includes('Sync stopped'), t);
+            if (state.phase === 'paused') check(`${name}: no time for a next try`, !/Next try at/.test(t), t);
+            s.close();
+        }
+    }
+
+    section('changes waiting: what is said about them follows where sync stands');
+    {
+        // "They go up with the next sync" under "removed" was false: nothing
+        // syncs until it is connected again, and the row above says so.
+        for (const [phase, more] of [['offline', { offline: 'offline' }], ['error', { error: { kind: 'failed', status: 500 } }]]) {
+            const s = await show('sync', { [STATE]: on({ phase, ...more, waiting: { lines: 6, inbox: 0 } }) });
+            const t = s.text();
+            check(`${phase}: the count is there`, t.includes('6 changes waiting to go up'), t);
+            check(`${phase}: no promise of the next sync`, !/go up with the next sync/.test(t), t);
+            s.close();
+        }
+        // Removed, the row above already says the changes are kept and go up on
+        // connecting again: a count under it was a second, colder way to say so.
+        const gone = await show('sync', { [STATE]: on({ phase: 'removed', waiting: { lines: 6, inbox: 0 } }) });
+        check('removed: no count row under it', !gone.text().includes('changes waiting to go up') && !/go up with the next sync/.test(gone.text()), gone.text());
+        gone.close();
+        // A change made a moment ago is said once, on the state's own line:
+        // a second row for it read as a second problem.
+        const s = await show('sync', { [STATE]: on({ waiting: { lines: 2, inbox: 0 } }) });
+        check('idle: the state says they go up with the next sync', s.text().includes('Last synced 2 minutes ago. 2 changes go up with the next sync.'), s.text());
+        check('…and no row of its own for them', !s.text().includes('changes waiting to go up'), s.text());
+        // An edit a moment ago is not a problem: grey, not green, not amber.
+        check('…and the state is not "Up to date" but "not synced yet", in grey',
+            s.text().includes('Some changes are not synced yet') && !s.text().includes('Up to date') && s.q('.bg-slate-400').length === 1, s.text());
+        s.close();
+        const one = await show('sync', { [STATE]: on({ waiting: { lines: 1, inbox: 0 } }) });
+        check('…one change, in the singular', one.text().includes('1 change goes up with the next sync.'), one.text());
+        one.close();
+        const full = await show('sync', { [STATE]: on({ waiting: { lines: 4, inbox: 0 }, notices: ['library_full'] }) });
+        check('the library online full: the row stays, and says they wait for room',
+            full.text().includes('4 changes waiting to go up') && full.text().includes('The library online is full. They go up when there is room.') && !/go up with the next sync/.test(full.text()), full.text());
+        full.close();
+    }
+
+    section('"Up to date" only when nothing stayed behind');
+    {
+        // Green "Up to date" over files that stay here, a wrong clock or a
+        // kept version was the one complaint every reader made.
+        const kept = [{ id: 3, table: 'flashcards', group: null, reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00Z', title: 'ATP', fields: [] }];
+        for (const [name, more] of [
+            ['files only here', { files: { named: 5, here: 5, waiting: 0, local: 3, localReasons: { too_large: 3 } } }],
+            ['the clock ahead', { clockWarning: true, waiting: { lines: 1, inbox: 0 } }],
+            ['a kept version', { kept: 1 }],
+            ['the library online full', { waiting: { lines: 4, inbox: 0 }, notices: ['library_full'] }],
+        ]) {
+            const s = await show('sync', { [STATE]: on(more), 'GET /api/sync-client/kept': { kept } });
+            const t = s.text();
+            check(`${name}: "Not everything could sync", never "Up to date"`, t.includes('Not everything could sync') && !t.includes('Up to date'), t);
+            check(`${name}: an amber dot, not a green one`, s.q('.bg-amber-500').length >= 1 && s.q('.bg-emerald-500').length === 0);
+            // "Listed below" over no list sent every reader looking for one:
+            // only the kept list is a list; the other rows say it themselves.
+            if (name === 'a kept version') check(`${name}: it points at the list`, t.includes('Last synced 2 minutes ago. What stayed on this computer is listed below.'), t);
+            else check(`${name}: no pointer to a list that is not there`, t.includes('Last synced 2 minutes ago.') && !t.includes('listed below'), t);
+            s.close();
+        }
+        // The clock is the cause of what waits: it comes first.
+        const s = await show('sync', { [STATE]: on({ clockWarning: true, waiting: { lines: 3, inbox: 0 }, files: { named: 2, here: 2, waiting: 0, local: 2, localReasons: { too_large: 2 } } }) });
+        const t = s.text();
+        const at = ['This computer\'s clock is ahead', '2 files only on this computer', '3 changes waiting to go up'].map(x => t.indexOf(x));
+        check('the clock row above the files and the changes', at.every(i => i >= 0) && at[0] < at[1] && at[1] < at[2], `${at.join(',')} ${t}`);
+        s.close();
+    }
+
+    section('storage, files kept here, changes waiting');
+    {
+        const s = await show('sync', { [STATE]: on({ storage: { used: 85e6, limit: 100e6 } }) });
+        check('85 of 100 MB: nearly full, and what then', /85 MB of 100 MB/.test(s.text()) && /Your account is nearly full/.test(s.text()), s.text());
+        // "Storage" beside this computer's own disk read as the disk.
+        check('it is named "Online storage"', s.text().includes('Online storage'), s.text());
+        s.close();
+        const f = await show('sync', { [STATE]: on({ storage: { used: 100e6, limit: 100e6 } }) });
+        check('100 of 100 MB: full, and courses still sync', /Your account is full\. New files stay on this computer; your courses and study progress keep syncing\./.test(f.text()), f.text());
+        f.close();
+        const r = await show('sync', { [STATE]: on({ files: { named: 5, here: 5, waiting: 0, local: 3, localReasons: { too_large: 1, over_plan: 2 } }, waiting: { lines: 1, inbox: 0 } }) });
+        const t = r.text();
+        check('"3 files only on this computer"', t.includes('3 files only on this computer'), t);
+        check('one reason in the singular', t.includes('1 is too large to sync'), t);
+        check('one reason in the plural', t.includes('2 wait for room in your account'), t);
+        check('one change waiting, in the singular', t.includes('1 change goes up with the next sync.'), t);
+        r.close();
+    }
+
+    section('the backup before the first sync');
+    {
+        const file = 'before-sync-2026-12-21T08-58-12-417Z.db';
+        const s = await show('sync', { [STATE]: on({ backup: { file: `C:\\data\\${file}`, at: Date.now() - 600_000 } }) });
+        check('it says when and where', s.text().includes("Saved 10 minutes ago in this library's folder."), s.text());
+        // Every reader called the name noise, and at a phone's width it took
+        // four lines on every screen; the folder holds one before-sync file.
+        check('the file\'s name is not shown', !s.text().includes('before-sync-'), s.text());
+        check('…and an Open folder button beside it', !!s.button('Open folder'));
+        s.close();
+    }
+
+    section('the kept list');
+    {
+        const kept = [
+            { id: 7, table: 'flashcards', group: null, reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00Z', title: 'Photosynthesis', fields: [{ column: 'front', text: 'What makes ATP?' }] },
+            { id: 8, table: 'nodes', group: null, reason: 'gone', detail: null, keptAt: '2026-12-20T09:05:00Z', title: null, fields: [] },
+        ];
+        const routes = {
+            [STATE]: on({ kept: 2 }),
+            'GET /api/sync-client/kept': { kept },
+            'DELETE /api/sync-client/kept/7': { ok: true },
+        };
+        const s = await show('sync', routes);
+        check('a list headed "Kept on this computer"', /Kept on this computer/.test(s.text()));
+        // "Versions your account did not take" lost every reader, and none knew where to copy to.
+        check('it says what the list holds and what Dismiss does',
+            s.text().includes('Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.'), s.text());
+        check('each item says what it is and why', /Photosynthesis/.test(s.text()) && /Changed on another device at the same time/.test(s.text())
+            && /Its course or topic was deleted on another device/.test(s.text()), s.text());
+        check('the kept text can be read', /What makes ATP\?/.test(s.text()));
+        check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Front', s.q('dt').map(d => d.textContent).join('|'));
+        const dismiss = s.q('button').filter(b => b.textContent.trim() === 'Dismiss');
+        check('a Dismiss per item', dismiss.length === 2, String(dismiss.length));
+        routes[STATE] = on({ kept: 1 });
+        if (dismiss[0]) await s.press(dismiss[0]);
+        check('Dismiss forgets that item on the computer', s.sent('DELETE', '/api/sync-client/kept/7').length === 1);
+        check('…and it leaves the list', !/Photosynthesis/.test(s.text()), s.text());
+        s.close();
+        const e = await show('sync', { [STATE]: on({ kept: 0 }), 'GET /api/sync-client/kept': { kept: [] } });
+        check('nothing kept: no list', !/Kept on this computer/.test(e.text()));
+        e.close();
+    }
+
+    section('a phone reading without the password: the state, no presses');
+    {
+        const s = await show('sync', { [STATE]: on({ onComputer: false, mayPress: false }) });
+        check('the state is shown', /Up to date/.test(s.text()));
+        check('the switch is greyed out', s.sw()?.disabled === true);
+        check('no Sync now', !s.button('Sync now'));
+        // Dimmed with no reason read as broken.
+        check('one line says why', s.text().includes("View only: changing sync needs this library's password, or the computer itself."), s.text());
+        s.close();
+        const c = await show('sync', { [STATE]: on() });
+        check('…a line the computer itself never shows', !c.text().includes('View only'), c.text());
+        c.close();
+    }
+
+    section('checking, after the browser came back');
+    {
+        // "Looking at both libraries…" was the first a reader heard of two.
+        const s = await show('sync', { [STATE]: { ...base, phase: 'checking', connection } });
+        check('"Checking your account…"', s.text().includes('Checking your account…') && !/both libraries/.test(s.text()), s.text());
+        s.close();
+    }
+
+    section('at a phone\'s width, a row with a paragraph puts a wide button under it');
+    {
+        // "Paused until / Terramentor is / updated" and six lines of text in a
+        // column beside "Check for updates". A row with a paragraph keeps its
+        // name column at 12rem or puts the control under the whole text; a
+        // name with one hint line keeps the old floor.
+        const paused = on({ phase: 'paused', paused: { refused: 'update_needed', side: 'receiver' } });
+        const rowOf = (s, words) => s.q('div.justify-between').find(r => r.textContent.includes(words));
+        const narrow = await show('sync', { [STATE]: paused }, undefined, { row: 326, control: 150 });
+        check('326px row, a 150px button beside a paragraph: under it', rowOf(narrow, 'Paused until Terramentor is updated')?.classList.contains('mb-3') === true,
+            rowOf(narrow, 'Paused until Terramentor is updated')?.className);
+        narrow.close();
+        const idle = await show('sync', { [STATE]: on() }, undefined, { row: 326, control: 150 });
+        check('…a name with one hint line beside the same button: beside it', rowOf(idle, 'Up to date')?.classList.contains('mb-3') === false,
+            rowOf(idle, 'Up to date')?.className);
+        idle.close();
+        const wide = await show('sync', { [STATE]: paused }, undefined, { row: 700, control: 150 });
+        check('…a 700px row: beside it', rowOf(wide, 'Paused until Terramentor is updated')?.classList.contains('mb-3') === false);
+        wide.close();
+    }
+
+    section('this library is the server others sync with');
+    {
+        const s = await show('sync', { [STATE]: { ...base, isMaster: true } });
+        check('it says so, and where the computers are', /Other computers sync with this library/.test(s.text()) && /Devices & security/.test(s.text()), s.text());
+        check('no switch to connect it elsewhere', s.sw() === null);
+        s.close();
+    }
+
+    section('the section is listed where it can be used or has something to show');
+    {
+        const s = await show('sync', { [STATE]: { ...base } });
+        const shown = s.w.__gate.sectionShown;
+        check('not before the first read', shown('sync', null) === false);
+        check('not on a copy that cannot connect', shown('sync', { available: false, onComputer: true, mayPress: true }) === false);
+        check('on the computer', shown('sync', { ...base }) === true);
+        check('not on a phone while off', shown('sync', { ...base, onComputer: false }) === false);
+        check('on a phone once connected', shown('sync', { ...base, onComputer: false, connection }) === true);
+        check('other sections are not touched', shown('general', null) === true && shown('library', null) === true);
+        s.close();
+    }
+
+    // -----------------------------------------------------------------------
+    const RETURN = 'http://127.0.0.1:47811/api/sync-client/return';
+    const STATE_ID = 'Zt3xQm8yPq2wR4sV6uK9aB';
+    const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+    const link = (params) => `http://localhost/connect?${new URLSearchParams(params)}`;
+    const good = { return: RETURN, state: STATE_ID, challenge: CHALLENGE, name: 'Study PC', v: '1' };
+    const INFO = 'GET /api/sync/connect/info';
+    const OFFER = 'POST /api/sync/connect/offer';
+
+    section('the server\'s /connect page: a whole link from a computer on this machine');
+    {
+        const redirect = `${RETURN}?code=one-time&state=${STATE_ID}`;
+        const routes = { [INFO]: { available: true, owner: true, name: 'home-server' }, [OFFER]: { redirect } };
+        const s = await show('connect', routes, link(good));
+        check('it names the computer', s.text().includes('Study PC'), s.text());
+        // "…and this library will stay the same": which library? And it
+        // promised a sync where two full libraries bring a choice.
+        check('it says what connecting does, naming the library by its address',
+            s.text().includes('Study PC will sync with the library at localhost: a change made on one shows on the other.'), s.text());
+        check('…and that two full libraries bring a choice', s.text().includes('If both already hold courses, Study PC asks which one to keep.'), s.text());
+        check('"Devices & security" never breaks across lines', s.q('span.whitespace-nowrap').some(e => e.textContent === 'Devices & security'), s.text());
+        const go = s.button('Connect this computer');
+        check('one primary "Connect this computer"', !!go);
+        check('…that can be pressed', go?.disabled === false);
+        check('and a Cancel', !!s.button('Cancel'));
+        check('nothing is offered before the press', s.sent('POST', '/api/sync/connect/offer').length === 0);
+        if (go) await s.press(go);
+        const sent = s.sent('POST', '/api/sync/connect/offer');
+        check('the press asks for a code for that computer', sent.length === 1 && sent[0].body?.return === RETURN && sent[0].body?.state === STATE_ID
+            && sent[0].body?.challenge === CHALLENGE && sent[0].body?.name === 'Study PC', JSON.stringify(sent));
+        check('the browser goes back to the computer with it', s.w.__went === redirect, String(s.w.__went));
+        s.close();
+    }
+
+    section('…Cancel goes back to the computer, which stops waiting');
+    {
+        const s = await show('connect', { [INFO]: { available: true, name: 'home-server' } }, link(good));
+        const cancel = s.button('Cancel');
+        if (cancel) await s.press(cancel);
+        const went = s.w.__went ? new URL(s.w.__went) : null;
+        check('to the return address, with access_denied and the state', !!went && `${went.origin}${went.pathname}` === RETURN
+            && went.searchParams.get('error') === 'access_denied' && went.searchParams.get('state') === STATE_ID, String(s.w.__went));
+        check('no code was asked for', s.sent('POST', '/api/sync/connect/offer').length === 0);
+        s.close();
+    }
+
+    section('…an incomplete or foreign link is not followed');
+    for (const [name, params] of [
+        ['no parameters', {}],
+        ['no challenge', { ...good, challenge: '' }],
+        ['a return address on another machine', { ...good, return: 'https://attacker.example/api/sync-client/return' }],
+        ['a return address with its own query', { ...good, return: `${RETURN}?x=1` }],
+    ]) {
+        const s = await show('connect', { [INFO]: { available: true, name: 'home-server' }, [OFFER]: { redirect: RETURN } }, link(params));
+        check(`${name}: "This link is not complete"`, /This link is not complete/.test(s.text()), s.text());
+        check(`${name}: no Connect button`, !s.button('Connect this computer'));
+        const cancel = s.button('Cancel');
+        if (cancel) await s.press(cancel);
+        check(`${name}: the browser is never sent to it`, s.w.__went === undefined || !String(s.w.__went).includes('attacker'), String(s.w.__went));
+        s.close();
+    }
+
+    section('…a library that syncs with another server takes no computers');
+    {
+        const s = await show('connect', { [INFO]: { available: false, owner: true, name: 'home-server' } }, link(good));
+        // "…so it cannot take computers of its own" was jargon with no way on.
+        check('it says so, and what to do instead',
+            s.text().includes('This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.'), s.text());
+        check('no Connect button', !s.button('Connect this computer'));
+        const cancel = s.button('Cancel');
+        if (cancel) await s.press(cancel);
+        check('Cancel still lets the computer stop waiting', String(s.w.__went ?? '').startsWith(RETURN), String(s.w.__went));
+        s.close();
+    }
+
+    section('…a page that could not ask its library says what Cancel does');
+    {
+        const s = await show('connect', { [INFO]: { status: 500, body: { error: 'down' } } }, link(good));
+        // "This library did not answer … cancel to go back": Cancel ends the connecting.
+        check('it says the page could not load, and what Cancel does',
+            s.text().includes('Could not load this page') && s.text().includes('Reload it to try again. Cancel stops connecting, and Terramentor on your computer stays as it was.'), s.text());
+        // "Reload it" with no button to do it: a reader on a phone-sized
+        // window could not find the browser's own.
+        const reload = s.button('Reload');
+        check('a Reload button beside Cancel', !!reload && !!s.button('Cancel'), s.q('button').map(b => b.textContent.trim()).join('|'));
+        if (reload) await s.press(reload);
+        check('…that reloads the page', s.w.__reloaded === 1, String(s.w.__reloaded));
+        check('…and goes nowhere else', s.w.__went === undefined, String(s.w.__went));
+        s.close();
+    }
+
+    section('…an incomplete link sends them back to the button that opens it whole');
+    {
+        const s = await show('connect', {}, link({}));
+        // "Turn sync on again": in the app the switch is still on, waiting.
+        // "Open the page from there": from where? The section is named.
+        check('"open this page again from Settings, under Account & sync"',
+            s.text().includes('Go back to Terramentor on your computer and open this page again from Settings, under Account & sync.'), s.text());
+        check('"Account & sync" never breaks across lines', s.q('span.whitespace-nowrap').some(e => e.textContent === 'Account & sync'), s.text());
+        s.close();
+    }
+
+    section('…only the owner gives a computer the library');
+    {
+        // Known before the press: a red line over a button that still looked usable was a trap.
+        const s = await show('connect', { [INFO]: { available: true, owner: false, name: 'home-server' } }, link(good));
+        const NOTE = "Connecting a computer needs this library's password, and this browser is not signed in with it.";
+        check('it says so before any press', s.text().includes(NOTE), s.text());
+        check('…and Connect is greyed out', s.button('Connect this computer')?.disabled === true);
+        check('…Cancel still works', s.button('Cancel')?.disabled === false);
+        s.close();
+        // The server says so at the press too (a session that ended meanwhile).
+        const late = await show('connect', { [INFO]: { available: true, owner: true, name: 'home-server' }, [OFFER]: { status: 403, body: { refused: 'owner_only' } } }, link(good));
+        const go = late.button('Connect this computer');
+        if (go) await late.press(go);
+        check('refused at the press: the same sentence', late.text().includes(NOTE), late.text());
+        check('…the browser stays here', late.w.__went === undefined, String(late.w.__went));
+        check('…and Connect is greyed out', late.button('Connect this computer')?.disabled === true);
+        late.close();
+    }
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
