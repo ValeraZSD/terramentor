@@ -1590,43 +1590,35 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // the coast. Up close a country covers the screen and a clip
                 // that size is costly, so a country whose cities all wear its
                 // own colour (one course, nothing started) takes none, and the
-                // rest take one fill per colour rather than one per city.
+                // rest share one clip. Each city is filled on its own: two
+                // neighbours' simplified shared edges can overlap by a hair,
+                // and one even-odd path of both would leave that hair unfilled.
                 const ground = landPaint(p.region);
-                const byFill = new Map<string, { fill: string; alpha: number; cities: City[] }>();
+                let clipped: boolean | null = null;
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
                     if (!topic) continue;
                     const { fill } = dotPaint(topic);
                     if (fill === ground || !c.loops.some(facesUs)) continue;
-                    const off = !!traceAt && !traceAt.has(c.id);
-                    const key = off ? `~${fill}` : fill;
-                    let group = byFill.get(key);
-                    if (!group) byFill.set(key, group = { fill, alpha: off ? TRACE_TOPIC_DIM : 1, cities: [] });
-                    group.cities.push(c);
-                }
-                if (byFill.size) {
-                    ctx.save();
-                    ctx.beginPath();
-                    let front = false;
-                    for (const loop of land.loops) if (facesUs(loop)) front = traceLoop(loop) || front;
-                    if (front) {
-                        ctx.clip('evenodd');
-                        for (const { fill, alpha, cities } of byFill.values()) {
-                            // Cities of one country never overlap, so one
-                            // even-odd path of them all fills what one each did.
-                            ctx.beginPath();
-                            let any = false;
-                            for (const c of cities) {
-                                for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
-                            }
-                            if (!any) continue;
-                            ctx.globalAlpha = cityA * here * alpha;
-                            ctx.fillStyle = fill;
-                            ctx.fill('evenodd');
-                        }
+                    if (clipped === null) {
+                        ctx.save();
+                        ctx.beginPath();
+                        let front = false;
+                        for (const loop of land.loops) if (facesUs(loop)) front = traceLoop(loop) || front;
+                        if (front) ctx.clip('evenodd');
+                        clipped = front;
                     }
-                    ctx.restore();
+                    if (!clipped) break;
+                    ctx.beginPath();
+                    let any = false;
+                    for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
+                    if (!any) continue;
+                    const off = !!traceAt && !traceAt.has(c.id);
+                    ctx.globalAlpha = cityA * here * (off ? TRACE_TOPIC_DIM : 1);
+                    ctx.fillStyle = fill;
+                    ctx.fill('evenodd');
                 }
+                if (clipped !== null) ctx.restore();
                 // The borders were cut at the coast when the cities were built
                 // (`globeCities.ts`), so they need no clip of their own.
                 ctx.strokeStyle = palette.surface;

@@ -777,7 +777,9 @@ if (LB) {
     const regionAt = (cy) => {
         const c = stub();
         let box = null;
-        c.fillText = function (t, x, y) { this.drawn.push(t); box = box ?? { y }; };
+        // The LAST line's baseline: a two-line name whose first line fits
+        // and whose second runs off the bottom is still cut.
+        c.fillText = function (t, x, y) { this.drawn.push(t); box = { y: Math.max(box?.y ?? -Infinity, y) }; };
         const lab = LB.createLabeller(c, { width: 400, height: 300, ink: '#000', halo: '#fff' });
         const ok = lab.placeRegion('Mechanics and Thermodynamics', 200, cy, 30, { size: 14, weight: 700, alpha: 1 });
         return { ok, y: box?.y };
