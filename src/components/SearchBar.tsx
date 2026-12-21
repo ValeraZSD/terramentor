@@ -260,6 +260,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
     const performSearch = useStore(s => s.performSearch);
     const setSearchOpen = useStore(s => s.setSearchOpen);
     const openAssistant = useStore(s => s.openAssistant);
+    const examFocus = useStore(s => s.examFocus);
 
     const debouncedQuery = useDebounce(query, 300);
     // The library's answer is shown only for the query it answers: while a
@@ -447,8 +448,11 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
     };
 
     // The library has answered this very query, and with nothing: only then is
-    // "No results" true, and only then is the assistant offered.
+    // "No results" true.
     const foundNothing = trimmedQuery.length >= 2 && !searchFailed && searchResults !== null && allResults.length === 0;
+    // A mock exam puts the assistant away until it ends (Layout), and Ctrl+K
+    // still opens the search there.
+    const offersAssistant = foundNothing && !examFocus;
 
     // Opens the assistant with the typed words in its box, never sent: the
     // learner reads them there and decides. The search is closed first, on its
@@ -473,7 +477,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
         } else if (e.key === 'Enter' && displayResults[selectedIndex]) {
             e.preventDefault();
             handleResultClick(displayResults[selectedIndex]);
-        } else if (e.key === 'Enter' && foundNothing) {
+        } else if (e.key === 'Enter' && offersAssistant) {
             e.preventDefault();
             askAssistant();
         }
@@ -631,8 +635,9 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
                                         </p>
                                         {/* With no AI connected the assistant opens on its own
                                             "connect a model" notice, as from the top bar. */}
-                                        <Button
+                                        {offersAssistant && <Button
                                             onClick={askAssistant}
+                                            aria-keyshortcuts={hasKeyboard ? 'Enter' : undefined}
                                             icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
                                             trailing={hasKeyboard
                                                 ? <kbd aria-hidden="true" className="px-1 py-1 bg-slate-100 dark:bg-slate-700 rounded"><CornerDownLeft className="w-3.5 h-3.5" /></kbd>
@@ -640,7 +645,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
                                             className="mt-4"
                                         >
                                             {tr("Ask the assistant")}
-                                        </Button>
+                                        </Button>}
                                     </div>
                                 ) : (
                                     <div className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">

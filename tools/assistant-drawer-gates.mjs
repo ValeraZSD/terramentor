@@ -634,9 +634,17 @@ section('a question handed to a panel that is already open waits in its box, uns
     });
     await hand('where is the text size?');
     check('what the learner was writing stays, above the question', box().value === 'my half-written message\n\nwhere is the text size?', JSON.stringify(box().value));
+    await hand('how do I export?');
+    check('…and a second question takes the place of the first under it', box().value === 'my half-written message\n\nhow do I export?', JSON.stringify(box().value));
     check('nothing was sent', sends() === 0);
     await key({});
     check('a pressed Enter sends it', sends() === 1);
+    // It comes back to the box when the computer cannot be reached. Sent once, it is the learner's.
+    await p.refuse(/\/ai\/assistant\/stream$/);
+    for (let i = 0; i < 3 && await p.refuse(/\/api\/build/); i++) { /* every probe gets no answer */ }
+    const back = box().value;
+    await hand('where is the text size?');
+    check('a question that was sent and came back is kept', back.endsWith('how do I export?') && box().value === `${back}\n\nwhere is the text size?`, JSON.stringify([back, box().value]));
     p.close();
 }
 

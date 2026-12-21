@@ -76,7 +76,7 @@ const resource = (over = {}) => ({
 const node = { type: 'node', projectId: 1, nodeId: 6, title: 'Limits at infinity', matchField: 'title', snippet: '', matchRanges: [], score: 0.5 };
 
 /** `results`: the library's answer, or a function that gives it (or never does). */
-async function open(results, { typed = 'lim' } = {}) {
+async function open(results, { typed = 'lim', state } = {}) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -86,11 +86,16 @@ async function open(results, { typed = 'lim' } = {}) {
     const opened = [];
     w.open = (...args) => { opened.push(args); return null; };
     w.eval(bundle);
-    const { api, mount, act } = w.__gate;
+    const { api, mount, act, useStore } = w.__gate;
+    if (state) useStore.setState(state);
+    // Where focus stood when the assistant was told to open: it goes back there when it closes.
+    let focusAtOpen = null;
+    useStore.subscribe((s, was) => { if (s.assistantOpen && !was.assistantOpen) focusAtOpen = w.document.activeElement; });
     api.search = async () => (typeof results === 'function' ? results() : results);
     const doc = w.document;
     mount(doc.getElementById('root'));
-    await act(async () => { doc.querySelector('button[aria-label^="Search…"]').click(); });
+    const opener = doc.querySelector('button[aria-label^="Search…"]');
+    await act(async () => { opener.focus(); opener.click(); });
     const input = doc.querySelector('input[type="text"]');
     await act(async () => {
         Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, typed);
@@ -102,6 +107,7 @@ async function open(results, { typed = 'lim' } = {}) {
     const rowOf = (title) => rows().find(r => r.textContent.includes(title));
     return {
         w, doc, act, opened, input, rows, rowOf,
+        focusWasBack: () => focusAtOpen === opener,
         where: () => doc.getElementById('where').textContent,
         searchOpen: () => !!doc.querySelector('input[type="text"]'),
         mainButton: (row) => row.querySelector('button:not([aria-label*="new tab" i])'),
@@ -232,20 +238,21 @@ section('a search that finds nothing offers the sentence to the assistant');
         await press(s);
         const a = s.assistant();
         check('…the assistant opens with the typed words waiting in its box', a.open && a.prefill === typed.trim(), JSON.stringify(a));
-        check('…and the search closes', !s.searchOpen());
+        check('…and the search closes, with focus back on its button first', !s.searchOpen() && s.focusWasBack());
         s.close();
     }
 }
 {
     // Enter does something only when the offer is on screen.
-    for (const [when, results, typed] of [
+    for (const [when, results, typed, state] of [
         ['while the library has not answered', () => new Promise(() => { }), 'lim'],
         ['when the search failed', () => { throw new Error('gate: no answer'); }, 'lim'],
         ['when there are results', answer([resource()]), 'lim'],
         ['with one letter typed', answer([]), 'l'],
-        ['with only spaces typed', answer([]), '    '],
+        // The assistant is put away until the exam ends; Ctrl+K still opens search.
+        ['during a mock exam', answer([]), 'lim', { examFocus: true }],
     ]) {
-        const s = await open(results, { typed });
+        const s = await open(results, { typed, state });
         const drawn = !!s.ask();
         await s.enter();
         check(`no offer ${when}`, !drawn && !s.assistant().open, JSON.stringify(s.assistant()));

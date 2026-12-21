@@ -1105,19 +1105,24 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     //
     // It can arrive while the panel is already open (search, over a docked
     // panel), and over a message half written: that message stays, with the
-    // question under it. Only a question filled in before and never touched
-    // is replaced.
-    const prefilledRef = useRef<string | null>(null);
+    // question under it. Only a question filled in before, and neither
+    // touched nor sent since, is replaced.
+    // `text` is the box as the last fill left it, `under` what was there
+    // before it and `untyped` that part's untyped spans.
+    const prefilledRef = useRef<{ text: string; under: string; untyped: string[] } | null>(null);
     useEffect(() => {
         if (!open || assistantPrefill === null) return;
         const pending = consumeAssistantPrefill();
         if (!pending) return;
-        const draft = inputNow.current;
-        const keepDraft = !!draft.trim() && draft !== prefilledRef.current;
-        setInput(keepDraft ? `${draft}\n\n${pending}` : pending);
-        prefilledRef.current = keepDraft ? null : pending;
+        const last = prefilledRef.current;
+        const { under, untyped } = last && last.text === inputNow.current
+            ? last
+            : { under: inputNow.current, untyped: untypedRef.current };
+        const text = under.trim() ? `${under}\n\n${pending}` : pending;
+        setInput(text);
+        prefilledRef.current = { text, under, untyped };
         // The screen wrote it, not the learner: never offered back as theirs.
-        untypedRef.current = keepDraft ? [...untypedRef.current, pending] : [pending];
+        untypedRef.current = [...untyped, pending];
         if (typingIsCheap()) requestAnimationFrame(() => inputRef.current?.focus());
     }, [open, assistantPrefill, consumeAssistantPrefill, inputRef]);
 
@@ -1711,7 +1716,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const sentUntyped = untypedOfSend({
             message, picked: keepComposer, given: retryUntyped, retry: !fromComposer, composer: fromComposer ? untypedRef.current : [],
         });
-        if (fromComposer) untypedRef.current = [];
+        if (fromComposer) { untypedRef.current = []; prefilledRef.current = null; }
         // The same words, with no new files, under a STORED question that has
         // no answer (a turn the app stopped under): the server answers that
         // row rather than writing another (runChatTurn), so the screen shows
