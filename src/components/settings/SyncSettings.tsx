@@ -234,7 +234,18 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                 )}
             >
                 <div className="space-y-3 text-slate-700 dark:text-slate-300">
-                    <p>{t("Your library stays whole on this computer and in your account at {{host}}. Changes stop going between them.", { host })}</p>
+                    {/* A first copy cut short leaves part of the library on the side it was going
+                        to: the account was replaced, or this computer emptied, before it began. */}
+                    {state.firstCopy?.way === 'up' ? (
+                        <p>{t("Putting your library online is not finished: your account at {{host}} holds only part of it. This computer keeps the whole library.", { host })}</p>
+                    ) : state.firstCopy?.way === 'down' ? (
+                        <p>{t("Copying your library to this computer is not finished: this computer holds only part of it. The whole library stays in your account at {{host}}.", { host })}
+                            {state.backup && <>{' '}{t("The backup saved before the first sync is in this library's folder.")}</>}</p>
+                    ) : (
+                        <p>{t("Your library stays whole on this computer and in your account at {{host}}. Changes stop going between them.", { host })}</p>
+                    )}
+                    {/* Turning off drops the kept list with every sync table (server/syncChanges.js disableSync). */}
+                    {(state.kept ?? 0) > 0 && <p>{t("What is listed under Kept on this computer is deleted too. Copy what you need into your course first.")}</p>}
                     <p>{t("If you turn sync on again later, you choose which of the two libraries to keep.")}</p>
                 </div>
             </Modal>
@@ -456,6 +467,9 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
     }
     if (phase === 'paused') {
         const update = state.paused?.refused === 'update_needed';
+        // `side` is the site's word for who must update (server/syncWire.js
+        // checkProtocol): 'receiver' is the site; anything else, this app.
+        const siteOlder = state.paused?.side === 'receiver';
         return (
             <SettingRow
                 label={<Status tone="busy">{update ? t("Paused until Terramentor is updated") : t("Paused")}</Status>}
@@ -463,12 +477,12 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
                 // without one): the next change, focus or Try now asks again,
                 // so no time is promised for a try that would fail the same way.
                 detail={<p>{update
-                    ? (state.paused?.side === 'sender'
+                    ? (siteOlder
                         ? t("{{host}} runs an older version. Your changes wait on this computer until it is updated.", { host })
                         : t("{{host}} runs a newer version. Update this app; your changes wait on this computer meanwhile.", { host }))
                     : t("{{host}} did not accept this computer's changes. They wait here, and nothing is lost. If this keeps happening, update Terramentor.", { host })}</p>}
                 alignTop
-                control={update && state.paused?.side !== 'sender' ? <Button onClick={onUpdates}>{t("Check for updates")}</Button> : tryNow}
+                control={update && !siteOlder ? <Button onClick={onUpdates}>{t("Check for updates")}</Button> : tryNow}
             />
         );
     }

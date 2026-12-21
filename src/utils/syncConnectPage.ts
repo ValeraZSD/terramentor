@@ -8,7 +8,10 @@
 export const SYNC_CONNECT_PATH = '/connect';
 /** The computer's own return address (server/syncConnect.js `RETURN_PATH`). */
 const RETURN_PATH = '/api/sync-client/return';
-const TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
+// As the server takes them: a state of 16 to 128 characters (server/routes/sync.js),
+// a challenge of 32 to 128 (server/syncConnect.js).
+const STATE = /^[A-Za-z0-9_-]{16,128}$/;
+const CHALLENGE = /^[A-Za-z0-9_-]{32,128}$/;
 
 export interface ConnectAsk {
     return: string;
@@ -35,7 +38,7 @@ export function readConnectAsk(search: string): ConnectAsk | null {
     const back = q.get('return') ?? '';
     const state = q.get('state') ?? '';
     const challenge = q.get('challenge') ?? '';
-    if (!returnAddressOk(back) || !TOKEN.test(state) || !TOKEN.test(challenge)) return null;
+    if (!returnAddressOk(back) || !STATE.test(state) || !CHALLENGE.test(challenge)) return null;
     // A name only the page shows; the server cleans it again before keeping it.
     const name = (q.get('name') ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
     return { return: back, state, challenge, name };

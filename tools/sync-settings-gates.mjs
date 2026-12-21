@@ -375,6 +375,7 @@ if (bundle) {
         await s.press(s.sw());
         check('a dialog asks', /Turn off sync on this computer\?/.test(s.dialog()?.textContent ?? ''), s.dialog()?.textContent);
         check('…and says both copies stay whole', /Your library stays whole on this computer and in your account/.test(s.dialog()?.textContent ?? ''));
+        check('nothing kept: the dialog does not mention the list', !!s.dialog() && !/Kept on this computer/.test(s.dialog()?.textContent ?? ''));
         check('nothing is disconnected yet', s.sent('POST', '/api/sync-client/disconnect').length === 0);
         const keep = [...(s.dialog()?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Cancel');
         if (keep) await s.press(keep);
@@ -385,6 +386,51 @@ if (bundle) {
         check('"Turn off" disconnects once', s.sent('POST', '/api/sync-client/disconnect').length === 1);
         check('…and the switch is off', s.sw()?.getAttribute('aria-checked') === 'false');
         s.close();
+    }
+
+    section('…turning it off with versions kept here says they go too');
+    {
+        // Turning sync off drops every sync table, the kept list with them
+        // (server/syncChanges.js disableSync), and that list says "kept here
+        // so nothing is lost": the dialog says it before the press.
+        const kept = [{ id: 3, table: 'flashcards', group: null, reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00Z', title: 'ATP', fields: [] }];
+        const s = await show('sync', { [STATE]: on({ kept: 1 }), 'GET /api/sync-client/kept': { kept } });
+        await s.press(s.sw());
+        check('the dialog says the kept list is deleted, and what to do first',
+            (s.dialog()?.textContent ?? '').includes('What is listed under Kept on this computer is deleted too. Copy what you need into your course first.'), s.dialog()?.textContent);
+        s.close();
+    }
+
+    section('…turning it off before the first copy is done says which side holds only part');
+    {
+        // A first copy cut short leaves part of the library on the side it was
+        // going to (the account was replaced, or this computer emptied, first):
+        // "stays whole on both" would be false. The copy is unfinished as long
+        // as firstCopy is set, in a round or after one that failed.
+        const copying = (way, more = {}) => ({ ...base, phase: 'copying', connection, firstCopy: { way, up: { left: 60, total: 100 }, down: { done: 10, total: 100 } }, ...more });
+        for (const [name, state, says, never] of [
+            ['going up', copying('up'),
+                ['Putting your library online is not finished: your account at learn.terramentor.com holds only part of it. This computer keeps the whole library.'],
+                ['stays whole on this computer and in your account', 'The backup saved before the first sync']],
+            ['coming down, a backup saved', copying('down', { backup: { file: 'Terramentor-before-sync.db', at: Date.now() } }),
+                ['Copying your library to this computer is not finished: this computer holds only part of it. The whole library stays in your account at learn.terramentor.com.',
+                    "The backup saved before the first sync is in this library's folder."],
+                ['stays whole on this computer and in your account']],
+            ['coming down, nothing to back up', copying('down'),
+                ['Copying your library to this computer is not finished'],
+                ['The backup saved before the first sync']],
+            ['after a round that failed half way', copying('up', { phase: 'error' }),
+                ['Putting your library online is not finished'],
+                ['stays whole on this computer and in your account']],
+        ]) {
+            const s = await show('sync', { [STATE]: state });
+            await s.press(s.sw());
+            const text = s.dialog()?.textContent ?? '';
+            check(`${name}: the dialog asks`, /Turn off sync on this computer\?/.test(text), text);
+            for (const line of says) check(`${name}: says "${line.slice(0, 48)}…"`, text.includes(line), text);
+            for (const line of never) check(`${name}: never "${line.slice(0, 40)}…"`, !text.includes(line), text);
+            s.close();
+        }
     }
 
     section('the code for the phone: only where a phone can use it');
@@ -420,9 +466,12 @@ if (bundle) {
         const cases = [
             ['offline', on({ phase: 'offline', offline: 'offline' }), ['Offline', 'Your changes are kept on this computer and go up when the connection is back.'], 'Try now'],
             ['the server asked to wait', on({ phase: 'offline', offline: 'later' }), [`${HOST} is busy`, 'go up when it answers again'], 'Try now'],
-            ['this app is older', on({ phase: 'paused', paused: { refused: 'update_needed', side: 'receiver' } }), ['Paused until Terramentor is updated', 'Update this app'], 'Check for updates'],
+            // `side` is the site's word for who must update (server/syncWire.js
+            // checkProtocol): 'sender' is this computer, 'receiver' the site.
+            ['this app is older', on({ phase: 'paused', paused: { refused: 'update_needed', side: 'sender' } }), ['Paused until Terramentor is updated', 'Update this app'], 'Check for updates'],
+            ['no side named: this app is the one it can update', on({ phase: 'paused', paused: { refused: 'update_needed', side: null } }), ['Paused until Terramentor is updated', 'Update this app'], 'Check for updates'],
             // Rounds go on being tried; Try now is for right after the server was updated.
-            ['the server is older', on({ phase: 'paused', paused: { refused: 'update_needed', side: 'sender' } }), ['Paused until Terramentor is updated', 'runs an older version'], 'Try now'],
+            ['the server is older', on({ phase: 'paused', paused: { refused: 'update_needed', side: 'receiver' } }), ['Paused until Terramentor is updated', 'runs an older version'], 'Try now'],
             // Readers feared a stranger had the account: it says where it is done.
             ['removed from the account', on({ phase: 'removed' }),
                 ['This computer was removed from your account', 'It was removed in your account, on the website or on another of your devices.',
@@ -693,6 +742,8 @@ if (bundle) {
     for (const [name, params] of [
         ['no parameters', {}],
         ['no challenge', { ...good, challenge: '' }],
+        // The server takes a challenge of 32 to 128 characters (server/routes/sync.js).
+        ['a challenge shorter than the server takes', { ...good, challenge: 'c'.repeat(20) }],
         ['a return address on another machine', { ...good, return: 'https://attacker.example/api/sync-client/return' }],
         ['a return address with its own query', { ...good, return: `${RETURN}?x=1` }],
     ]) {
