@@ -660,6 +660,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // The speaker button draws only when the browser can speak too, and the
     // Copy button's edge follows whether it did.
     const readAloudOn = useStore(s => s.a11y.readAloud) && speechAvailable();
+    const assistantPrefill = useStore(s => s.assistantPrefill);
     const consumeAssistantPrefill = useStore(s => s.consumeAssistantPrefill);
     // The live background-task list (the TaskDock's own feed).
     const aiTasks = useStore(s => s.aiTasks);
@@ -1101,15 +1102,24 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // The learner reads it, edits it, decides. An auto-sent question would spend
     // their model on something they didn't ask for, and the reply would be
     // sitting there before they'd read the prompt.
+    //
+    // It can arrive while the panel is already open (search, over a docked
+    // panel), and over a message half written: that message stays, with the
+    // question under it. Only a question filled in before and never touched
+    // is replaced.
+    const prefilledRef = useRef<string | null>(null);
     useEffect(() => {
-        if (!open) return;
+        if (!open || assistantPrefill === null) return;
         const pending = consumeAssistantPrefill();
-        if (pending) {
-            setInput(pending);
-            // The screen wrote it, not the learner: never offered back as theirs.
-            untypedRef.current = [pending];
-        }
-    }, [open, consumeAssistantPrefill]);
+        if (!pending) return;
+        const draft = inputNow.current;
+        const keepDraft = !!draft.trim() && draft !== prefilledRef.current;
+        setInput(keepDraft ? `${draft}\n\n${pending}` : pending);
+        prefilledRef.current = keepDraft ? null : pending;
+        // The screen wrote it, not the learner: never offered back as theirs.
+        untypedRef.current = keepDraft ? [...untypedRef.current, pending] : [pending];
+        if (typingIsCheap()) requestAnimationFrame(() => inputRef.current?.focus());
+    }, [open, assistantPrefill, consumeAssistantPrefill, inputRef]);
 
     // About you reaches the assistant whenever it has anything in it; the line
     // under the composer says so, and Edit opens it.
@@ -2866,7 +2876,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         }}
                         onKeyDown={e => {
                             // An IME's Enter confirms a conversion; it is not a send.
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!cannotAnswer) send(input); }
+                            // Nor is a key still held down: the Enter that opened this panel from search
+                            // would send the question it only filled in.
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (e.repeat) return; if (!cannotAnswer) send(input); }
                         }}
                         // A picture or file on the clipboard (a screenshot, a
                         // file copied in Explorer) is an attachment, not text:

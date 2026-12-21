@@ -13,6 +13,8 @@
 //   2. a conversation that fails to open does not stay the one a send goes to;
 //   3. a resize drag ends on pointercancel as well as pointerup;
 //   4. a file dropped during a turn is attached, as the "+" menu and a paste attach it.
+//   5. a question handed to a panel already open waits in the box, unsent, under what the
+//      learner was writing.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -603,6 +605,38 @@ section('a message sent while the computer cannot be reached goes back to the bo
         p.w.document.querySelector('[data-turn-error]')?.textContent);
     const send = p.button(/^Send$/);
     check('…Send is greyed while the computer is away', !!send && send.disabled, send ? 'enabled' : 'no Send button');
+    p.close();
+}
+
+section('a question handed to a panel that is already open waits in its box, unsent');
+{
+    // Search opens over a docked panel, so the panel's own opening is not the
+    // only moment a question can arrive.
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/status/, json({ provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: true, chatReady: true, model: 'm', enabled: true, available: true }));
+    await p.answer(/\/ai\/conversations$/, json([]));
+    const box = () => p.w.document.querySelector('textarea');
+    const hand = (text) => p.act(async () => { p.useStore.getState().openAssistant(text); await settle(); });
+    const sends = () => p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).length;
+    const key = (props) => p.act(async () => { box().dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...props })); await settle(); });
+    await hand('where is the text size?');
+    check('the question is in the box', box().value === 'where is the text size?', box().value);
+    await hand('how do I export?');
+    check('a second one takes the place of the first, which the learner never touched', box().value === 'how do I export?', box().value);
+    // The Enter that chose the offer, still held down when the box takes focus.
+    await key({ repeat: true });
+    check('a held Enter sends nothing', sends() === 0);
+    await p.act(async () => {
+        Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(box(), 'my half-written message');
+        box().dispatchEvent(new p.w.Event('input', { bubbles: true }));
+        await settle();
+    });
+    await hand('where is the text size?');
+    check('what the learner was writing stays, above the question', box().value === 'my half-written message\n\nwhere is the text size?', JSON.stringify(box().value));
+    check('nothing was sent', sends() === 0);
+    await key({});
+    check('a pressed Enter sends it', sends() === 1);
     p.close();
 }
 
