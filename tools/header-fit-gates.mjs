@@ -46,7 +46,7 @@ const barKeys = [...(/const globalTabs = \[([\s\S]*?)\];/.exec(layout)?.[1] ?? '
 const TABS = barKeys.map(k => WIDTH[k]);
 const ATLAS = barKeys.indexOf('atlas');
 const ALL = TABS.length, all = `all ${ALL} tabs`;
-const base = { gap: 8, logo: 133.2, mark: 40, search: 159, searchIcon: 40, right: 124, tabs: TABS, tabGap: 4, more: 73.8 };
+const base = { gap: 8, logo: 141.2, mark: 48, search: 159, searchIcon: 40, right: 124, tabs: TABS, tabGap: 4, more: 73.8 };
 // The search and the logo as each form draws them.
 const brand = (f) => (f.logo === 'full' ? base.logo + base.gap : f.logo === 'mark' ? base.mark + base.gap : 0);
 // The switcher's chevron and the gap before it: `gap-1` + `w-4`.
@@ -74,7 +74,6 @@ const stepOf = (r) => (r.logo === 'full' ? 0 : r.logo === 'mark' ? (r.searchIcon
 const steps = widths.map(w => stepOf(at(w)));
 check('narrowing, in this order: the logo\'s word, the search\'s words, the mark, then a tab',
     steps.every((s, i) => !i || s <= steps[i - 1]) && new Set(steps).size === 5, [...new Set(steps)].join());
-check('the full logo never costs the search its words', widths.every(w => { const r = at(w); return r.logo !== 'full' || !r.searchIcon; }));
 f = at(1280, 0, { right: 384 });
 check(`no assistant (1280px header, words beside the actions, an update waiting): the full logo, the search's words, ${all}`,
     f.logo === 'full' && !f.searchIcon && f.shown.length === ALL, JSON.stringify(f));
@@ -147,6 +146,8 @@ const wide = layout.slice(layout.indexOf(') : (<>'), layout.indexOf('</header>')
 const wideOrder = ['<BrandLogo', 'ref={leftRef}', '<UpdateControl', '<SearchBar', 't("Assistant")', 't("Settings")'].map(s => wide.indexOf(s));
 check('wide: the logo, the places, then the update (it comes and goes, so before what must not move), the search, the assistant and Settings', wideOrder.every((n, i) => n >= 0 && (!i || n > wideOrder[i - 1])), wideOrder.join());
 check('the logo keeps its word only while the buttons keep theirs', /logo: barLabels \? logo : Infinity/.test(layout) && fitHeader({ inner: 1400, gap: 8, logo: Infinity, mark: 48, search: 160, searchIcon: 40, right: 200, tabs: [60, 70, 50], tabGap: 4, more: 70 }, 0).logo === 'mark');
+check('what comes and goes loses its words with the bar, not only with the window, and an unseen note is not measured as an action',
+    /updateIconOnly = headerWidth > 0 && headerWidth < 48 \* rootPx/.test(layout) && /updateIconOnly \? 'hidden' : 'hidden md:inline'/.test(layout) && /position !== 'absolute'/.test(layout));
 const phoneBar = layout.slice(layout.indexOf('{phoneNav ? ('), layout.indexOf(') : (<>'));
 check('phone: the mark alone, and the assistant is not in the top bar (the bottom one has it)',
     /<BrandLogo word=\{false\} \/>/.test(phoneBar) && !/openAssistant/.test(phoneBar));

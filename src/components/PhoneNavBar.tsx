@@ -17,15 +17,16 @@ const PACKED_CELL = 'flex-auto shrink-0 min-w-[44px] px-0.5';
  *  picker instead, and a read-only field nothing). */
 function takesTyping(el: Element | null): boolean {
     if (!(el instanceof HTMLElement)) return false;
-    // The assistant covers the bar, so typing in it takes no rows from
-    // anything; kept, the bar still holds the button that opened it, and the
-    // focus goes back there when it closes.
-    if (el.closest('[data-assistant-overlay]')) return false;
     if (el.isContentEditable) return true;
     if (el instanceof HTMLTextAreaElement) return !el.readOnly;
     if (!(el instanceof HTMLInputElement) || el.readOnly) return false;
     return !['button', 'checkbox', 'color', 'date', 'datetime-local', 'file', 'hidden', 'image', 'month', 'radio', 'range', 'reset', 'submit', 'time', 'week'].includes(el.type);
 }
+
+/** The assistant covers the bar, so typing in it takes no rows from anything;
+ *  kept, the bar still holds the button that opened it, and the focus goes
+ *  back there when it closes. */
+const inAssistant = (el: Element | null) => !!el?.closest('[data-assistant-overlay]');
 
 /** The window's height with no keyboard, per width (a turn of the phone is a
  *  new width), so a browser that shrinks the window for the keyboard is read
@@ -57,13 +58,13 @@ function keyboardUp(): boolean {
  *  places must come back then. */
 function useTyping(): boolean {
     const touch = !useCanHover();
-    const [typing, setTyping] = useState(() => touch && takesTyping(document.activeElement) && keyboardUp());
+    const [typing, setTyping] = useState(() => touch && takesTyping(document.activeElement) && !inAssistant(document.activeElement) && keyboardUp());
     useEffect(() => {
         if (!touch) { setTyping(false); return; }
         const update = () => {
             const field = takesTyping(document.activeElement);
             if (!field) noteRestHeight();
-            setTyping(field && keyboardUp());
+            setTyping(field && !inAssistant(document.activeElement) && keyboardUp());
         };
         update();
         let timer = 0;

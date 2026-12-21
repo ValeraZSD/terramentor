@@ -220,7 +220,7 @@ section('The assistant');
     overlay.innerHTML = '<textarea id="composer"></textarea>';
     p.w.document.body.append(overlay);
     await p.act(async () => { p.w.document.getElementById('composer').focus(); await settle(); });
-    check('typing in it keeps the button that opened it, for the focus to come back to', opener.isConnected && a() === opener);
+    check('typing in it keeps the button that opened it mounted', opener.isConnected && a() === opener);
     check('AssistantDrawer.tsx marks its overlay for that', /ref=\{overlayRef\} data-assistant-overlay=""/.test(read('src/components/AssistantDrawer.tsx')));
 }
 
@@ -289,6 +289,26 @@ section('Out of the way of typing');
     });
     await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
     check('a window made shorter (split screen) is not read as a keyboard: a field in focus keeps the bar', p.nav() !== null);
+}
+{
+    // A browser that shrinks the window itself for the keyboard: typing in the
+    // assistant first must not make that height the one "with no keyboard".
+    const p = page({ keyboard: false });
+    const full = p.w.innerHeight;
+    const overlay = p.w.document.createElement('div');
+    overlay.setAttribute('data-assistant-overlay', '');
+    overlay.innerHTML = '<textarea id="composer"></textarea>';
+    p.w.document.body.append(overlay);
+    await p.act(async () => {
+        p.w.document.getElementById('composer').focus();
+        Object.defineProperty(p.w, 'innerHeight', { configurable: true, value: full - 300 });
+        p.setKeyboard(false);
+        p.w.dispatchEvent(new p.w.Event('resize'));
+        await settle();
+    });
+    check('the keyboard up for the assistant leaves the bar under it', p.nav() !== null);
+    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
+    check('...and going straight on to a field of the page hides it, the window still short', p.nav() === null);
 }
 {
     const p = page({ keyboard: true });

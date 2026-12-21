@@ -268,9 +268,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     const { isProjectGenerating, openGenerationModal } = useAICreationContext();
     const isGenerating = currentProjectId ? isProjectGenerating(currentProjectId) : false;
     const barLabels = headerWidth >= 56 * rootPx && !(view === 'workspace' && isGenerating);
-    // The update button's words go by the window's width; a bar this narrow in
-    // a wide window (the assistant dragged wide) takes them away as well.
-    const updateIconOnly = headerWidth > 0 && headerWidth < 30 * rootPx;
+    // The words of what comes and goes (the update, a running generation) go by
+    // the window's width, Tailwind's `md`. A bar narrower than that in a wide
+    // window (the assistant docked beside it) takes them away as well, before a
+    // tab has to move into More.
+    const updateIconOnly = headerWidth > 0 && headerWidth < 48 * rootPx;
 
     const handleBack = () => {
         // In a workspace, "back" is a deterministic hierarchical step *up*, not
@@ -377,7 +379,8 @@ export default function Layout({ children }: { children: ReactNode }) {
             const gapOf = (el: Element) => parseFloat(getComputedStyle(el).columnGap) || 0;
             const widthOf = (el: Element) => el.getBoundingClientRect().width;
             const hs = getComputedStyle(header);
-            const actions = [...right.children].filter(el => el !== searchEl).map(widthOf).filter(w => w > 0);
+            // A note only a screen reader gets is out of the row (`sr-only`).
+            const actions = [...right.children].filter(el => el !== searchEl && getComputedStyle(el).position !== 'absolute').map(widthOf).filter(w => w > 0);
             const [logo, mark, ...cells] = [...row.children].map(widthOf);
             const more = cells.pop() ?? 0;
             const room = {
@@ -572,7 +575,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                             aria-label={t("AI generation in progress")}
                             icon={<Loader2 className="w-3.5 h-3.5 shrink-0 motion-on:animate-spin" aria-hidden="true" />}
                         >
-                            <span className="hidden md:inline">{t("AI generation in progress")}</span>
+                            <span className={updateIconOnly ? 'hidden' : 'hidden md:inline'}>{t("AI generation in progress")}</span>
                         </Chip>
                     )}
                     {/* What comes and goes stands before the search, so the

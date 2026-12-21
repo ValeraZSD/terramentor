@@ -33,7 +33,7 @@ export interface BarRoom {
     /** The search button with its words and shortcut, and as its icon alone. */
     search: number;
     searchIcon: number;
-    /** The actions after the search, at their natural width. */
+    /** What stands around the search (the update, the assistant, Settings), at its natural width. */
     right: number;
 }
 
