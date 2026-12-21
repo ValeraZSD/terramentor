@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { isAppleOS, modShortcut, usePhysicalKeyboard } from '../utils/platform';
+import { usePhoneNav } from '../hooks/usePhoneNav';
 import { shortcutLetter } from '../utils/escapeKey';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -249,6 +250,7 @@ export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare
     // Keyboard hints are shown by *capability*, not screen width — a phone in
     // landscape clears `sm:` but still has no keys to press.
     const hasKeyboard = usePhysicalKeyboard();
+    const phoneNav = usePhoneNav();
 
     const navigate = useAppNavigate();
     const projects = useStore(s => s.projects);
@@ -334,8 +336,12 @@ export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare
             ...searchResults.nodes,
             ...searchResults.resources,
             ...searchResults.documents,
-            // A row drawn only where there are keys is not offered without them.
-            ...(searchResults.settings ?? []).filter(s => hasKeyboard || settingEntry(s.id)?.needs !== 'keyboard'),
+            // A row drawn only where there are keys, or only beside the
+            // phone's bottom bar, is not offered where it is not drawn.
+            ...(searchResults.settings ?? []).filter(s => {
+                const needs = settingEntry(s.id)?.needs;
+                return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : true;
+            }),
         ]) {
             const itemId = item.type === 'node'
                 ? (item as SearchNodeResult).nodeId
@@ -369,7 +375,7 @@ export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare
         return combined
             .sort((a, b) => (b.score || 0) - (a.score || 0))
             .slice(0, 30);
-    }, [searchResults, instantResults, hasKeyboard]);
+    }, [searchResults, instantResults, hasKeyboard, phoneNav]);
 
     // Trigger backend search on debounced query
     useEffect(() => {

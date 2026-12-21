@@ -74,10 +74,17 @@ console.log('\n1. the table');
     check('every entry names a known page', badPage.length === 0, badPage.map(e => e.id).join(', '));
     const badWithin = SETTINGS_INDEX.filter(e => e.within && (settingEntry(e.within)?.page !== e.page || e.within === e.id));
     check('`within` names another entry on the same page', badWithin.length === 0, badWithin.map(e => e.id).join(', '));
-    const badNeeds = SETTINGS_INDEX.filter(e => e.needs && (e.needs !== 'keyboard' || !e.within));
-    check('`needs` is keyboard and has a `within` row', badNeeds.length === 0, badNeeds.map(e => e.id).join(', '));
+    const badNeeds = SETTINGS_INDEX.filter(e => e.needs && !(e.needs === 'keyboard' ? e.within : e.needs === 'bottom-bar'));
+    check('`needs` is keyboard with a `within` row, or bottom-bar', badNeeds.length === 0, badNeeds.map(e => e.id).join(', '));
+    const searchBarSrc = read('src/components/SearchBar.tsx');
     check('the search box leaves keyboard-only rows out without keys',
-        /settingEntry\(s\.id\)\?\.needs !== 'keyboard'/.test(read('src/components/SearchBar.tsx')));
+        /needs === 'keyboard' \? hasKeyboard/.test(searchBarSrc));
+    check('the search box leaves bottom-bar rows out where the bar is not',
+        /needs === 'bottom-bar' \? phoneNav/.test(searchBarSrc) && /const phoneNav = usePhoneNav\(\)/.test(searchBarSrc));
+    // The row's own condition and the search box's must be the same hook.
+    check('the bottom-bar row is drawn under the same hook the search box reads',
+        /phoneNav && \(\s*<SettingRow\s+id=\{settingTargetId\('bottom-bar-names'\)\}/.test(read('src/components/settings/GeneralSettings.tsx'))
+        && /const phoneNav = usePhoneNav\(\)/.test(read('src/components/settings/GeneralSettings.tsx')));
     const texts = SETTINGS_INDEX.flatMap(e => [e.label, e.group, e.help, e.words].filter(Boolean)).concat(Object.values(SETTINGS_PAGES));
     const missing = [...new Set(texts.filter(t => !(t in en)))];
     check('every name and word list is a key in en.json', missing.length === 0, missing.slice(0, 5).join(' | '));

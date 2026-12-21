@@ -32,7 +32,9 @@
 //   only    'desktop': on the desktop app's pages only; elsewhere it is not offered.
 //           It is about the build, not about whether the row is drawn: see `within`
 //   needs   'keyboard': drawn only where there are keys to press; the search box
-//           leaves it out elsewhere instead of landing on its `within` row
+//           leaves it out elsewhere instead of landing on its `within` row.
+//           'bottom-bar': drawn only where the phone's bottom bar is; left out
+//           elsewhere, with no `within` row to fall back to
 //
 // `k()` marks a translation key for the extraction tools (tools/lib/i18nKeys.mjs);
 // it is the identity at run time. This file imports nothing, so the page bundles it.
@@ -44,7 +46,7 @@ const k = (key) => key;
  * @typedef {{
  *   id: string, page: SettingsPage, group: string, label: string, help?: string,
  *   words?: string, terms?: string[], keys?: string[], reader?: 'connections',
- *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard',
+ *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard' | 'bottom-bar',
  * }} SettingsIndexEntry
  */
 
@@ -72,6 +74,8 @@ export const SETTINGS_INDEX = [
         words: k("icon, logo, home screen icon, taskbar icon"), keys: ['app_icon_style', 'app_icon_bg', 'app_icon_radius'] },
     { id: 'background', page: 'general', group: k("Appearance"), label: k("Background"),
         words: k("pattern, wallpaper, backdrop, photo behind the page"), keys: ['page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing'] },
+    { id: 'bottom-bar-names', page: 'general', group: k("Appearance"), label: k("Names in the bottom bar"), needs: 'bottom-bar',
+        words: k("bottom bar, navigation bar, tab bar, icons only, labels, phone menu"), keys: ['phone_nav_icons_only'] },
     { id: 'language', page: 'general', group: k("Language & region"), label: k("Interface language"),
         help: k("Lessons and questions follow each project's own language."),
         words: k("language, translation, locale, English"), keys: ['ui_language'] },
