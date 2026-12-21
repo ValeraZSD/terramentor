@@ -43,6 +43,7 @@ export default function ScheduleModal() {
     const setOpen = useStore(s => s.setShowScheduleModal);
     const projects = useStore(s => s.projects);
     const scheduleProject = useStore(s => s.scheduleProject);
+    const updateProject = useStore(s => s.updateProject);
     const removeSchedule = useStore(s => s.removeSchedule);
     const showConfirm = useStore(s => s.showConfirm);
     const openPlacement = useStore(s => s.openPlacement);
@@ -161,6 +162,12 @@ export default function ScheduleModal() {
         setFixedDraft(on === savedFixed && (!on || deadline === saved) ? null : on);
     };
     const reversed = !!start && !!end && start > end;
+    // The sentence waits for a whole year: a year typed digit by digit passes
+    // through 0002, 0020 and 0202, each "before the start", and an alert shown
+    // per keystroke flickered and was announced on every digit. Not "on blur":
+    // a phone's date picker hands the value back without leaving the field.
+    // The red edge and the greyed Save still follow every keystroke.
+    const sayReversed = reversed && start.slice(0, 4) >= '1000' && end.slice(0, 4) >= '1000';
     // Seven cells share a phone row: a language whose short day names run
     // past four letters (Polish "niedz") takes the smaller size, all seven at once.
     const dayNames = [1, 2, 3, 4, 5, 6, 7].map(isoDayShort);
@@ -171,10 +178,19 @@ export default function ScheduleModal() {
         if (!projectId || !canSave) return;
         const s = session.current;
         setBusy('save');
-        const ok = await scheduleProject(projectId, {
-            startDate: start, deadline: end, studyDays: days,
-            ...(fixedDraft !== null ? { deadlineFixed: fixedDraft } : {}),
-        });
+        // A course with nothing to lay out yet (no topics, no cards) still
+        // takes its dates, as a plain write: the scheduler refuses an empty
+        // course. Only a count known to be zero: an unknown one lays out.
+        const empty = project?.topic_count === 0 && !project.card_count;
+        const ok = empty
+            ? await updateProject(projectId, {
+                start_date: start, deadline: end, study_days: JSON.stringify(days),
+                ...(fixedDraft !== null ? { deadline_fixed: fixedDraft } : {}),
+            })
+            : await scheduleProject(projectId, {
+                startDate: start, deadline: end, studyDays: days,
+                ...(fixedDraft !== null ? { deadlineFixed: fixedDraft } : {}),
+            });
         setBusy(null);
         if (ok && session.current === s) { setFixedDraft(null); loadPace(); }
     }
@@ -409,7 +425,7 @@ export default function ScheduleModal() {
                                 )}
                             </span>
                         </label>
-                        {reversed && (
+                        {sayReversed && (
                             <p role="alert" className="text-sm text-red-700 dark:text-red-400">{t("The deadline is before the start.")}</p>
                         )}
                     </section>
