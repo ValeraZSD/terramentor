@@ -333,7 +333,7 @@ export function ProjectStudyTimeSection({ projectId, reloadKey }: { projectId: n
                     <p className="mt-4 mb-1.5 text-xs font-medium text-muted">{t("Last 14 days")}</p>
                     <DayBars days={data.recent} />
                 </>
-            ) : (
+            ) : data.recent.every(d => d.ms === 0) && (
                 <p data-no-recent="" className="mt-4 text-help text-secondary">{t("Nothing in the last 14 days. Each day you study shows here as a bar.")}</p>
             )}
 

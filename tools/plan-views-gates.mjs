@@ -174,6 +174,13 @@ const states = {
         const wideDots = await page.evaluate(SHOWN_DOTS);
         check('...with no dot beside it', wideDots === 0, `${wideDots} dot(s)`);
 
+        console.log('\nits other views say it in the header:');
+        await page.go(`${course}/tree`, null);
+        await page.waitFor(`${SHOWN_WORDS}.length > 0`, 'the verdict on the Outline');
+        const onOutline = await page.evaluate(SHOWN_WORDS);
+        check('the Outline carries the verdict once, in the course header',
+            onOutline.length === 1 && onOutline[0].startsWith('header: '), JSON.stringify(onOutline));
+
         console.log('\nold addresses:');
         const OLD = [
             ['/schedule', '/projects'],

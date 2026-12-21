@@ -30,7 +30,7 @@ import ContinueCreationCard from './creation/ContinueCreationOffer';
 import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
- * A course's page: the one thing to do next, how it is going beside it, then
+ * A course's page: the one thing to do next, how it is going under it, then
  * the cards, the phases, the time studied and the tools. The course's NAME is
  * not here: the header above carries it once, on every tab.
  */
@@ -137,8 +137,7 @@ export default function StudyDashboard() {
     const heroHeadStart = heroTask?.headStart && !heroTask.headStart.spent ? heroTask.headStart : null;
     const offerCheck = heroReady || !!heroHeadStart;
     // A topic finished or a question set made: the course is being studied, and
-    // "N quick questions … before any of it is taught" is no longer the page's
-    // first question. The offer moves to Tools (`PlacementTool`).
+    // finding where to start is no longer the page's question. The offer moves to Tools (`PlacementTool`).
     const underWay = stats.completedNodes > 0 || quizSummary.totalQuizzes > 0;
 
     // Hero task — the most urgent learning item, and the page's ONE primary.
@@ -327,8 +326,8 @@ export default function StudyDashboard() {
                     renders nothing for a course with nothing missing. */}
                 {currentProjectId && <ContinueCreationCard projectId={currentProjectId} />}
 
-                {/* Four bands: the one thing to do, beside how it is going; the cards; the phases, full
-                    width so every bar is one long row; and the time studied
+                {/* Bands: the one thing to do; how it is going; the cards; the
+                    phases, full width so every bar is one long row; and the time studied
                     beside the tools (the quizzes are a row of the tools), two
                     across from 40rem.
                     No list of the other topics due today: Start Studying
@@ -336,8 +335,10 @@ export default function StudyDashboard() {
                     on days a course needed two or more topics changed the
                     page's shape from one day to the next. */}
                 <DashboardBands bands={[
-                    { key: 'next', minRem: 40, slots: [
+                    { key: 'next', minRem: 0, slots: [
                         { key: 'next', node: nextUp },
+                    ] },
+                    { key: 'standing', minRem: 0, slots: [
                         {
                             key: 'standing', node: currentProjectId != null && stats.totalNodes > 0 && (
                                 <CourseStanding

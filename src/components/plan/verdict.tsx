@@ -75,15 +75,11 @@ export function dotOf(v: PaceVerdict | null | undefined): PaceVerdict | null {
 }
 
 /** The band as a dot's fill, for the corner of the plan button. */
-const DOT: Record<VerdictBand, string> = {
-    on_pace: 'bg-emerald-500',
+const DOT: Partial<Record<VerdictBand, string>> = {
     under_pace: 'bg-amber-500',
     tight: 'bg-amber-500',
     out_of_reach: 'bg-red-500',
     passed: 'bg-red-500',
-    learning: 'bg-mark',
-    done: 'bg-emerald-500',
-    no_date: 'bg-mark',
 };
 
 /**
@@ -98,7 +94,7 @@ export function VerdictDot({ verdict }: { verdict: PaceVerdict }) {
         <span
             data-verdict={verdict.band}
             aria-hidden="true"
-            className={`absolute -top-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface ${DOT[verdict.band]}`}
+            className={`absolute -top-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-0 ring-transparent ring-offset-2 ring-offset-surface ${DOT[verdict.band]}`}
         />
     );
 }

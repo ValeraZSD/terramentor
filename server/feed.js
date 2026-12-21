@@ -885,7 +885,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         const ready = readyStmt.all(f.nodeId);
 
         // The client already holds this topic's checkpoint: its chapter is closed,
-        // and a later top-up would put 'Check yourself' under 'End of chapter'.
+        // and a later top-up would put 'Check yourself' under 'End of topic'.
         // Exception on the topic's own page: the closed chapter held only the
         // Overview stand-in (`read-N`), so a lesson or question written since is
         // served, only while something unheld exists. The client places these

@@ -7,6 +7,7 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { todayStr } from '../utils/tree';
 import { isoDayShort } from '../utils/locale';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { CONTROL_BASE, CONTROL_VARIANT } from './ui/vocabulary';
 import type { PaceData, PaceOffer, PaceVerdict } from '../types';
 import { Button, IconButton } from './ui/Button';
@@ -67,7 +68,7 @@ export default function ScheduleModal() {
     const deadlineRef = useRef<HTMLInputElement>(null);
     const titleId = useId();
     const toDeadline = () => {
-        deadlineRef.current?.scrollIntoView({ block: 'center' });
+        scrollIntoViewWithin(deadlineRef.current, { boundary: dialogRef.current, block: 'center' });
         deadlineRef.current?.focus({ preventScroll: true });
     };
     // The panel is read first and edited second: opening on the start-date
@@ -283,8 +284,7 @@ export default function ScheduleModal() {
                         : best
                             ? t("At your best pace everything is done between {{from}} and {{to}}.", span(best))
                             : t("Pick a date your pace can reach."),
-                    action: t("Change date"),
-                    run: toDeadline,
+                    // Advice only: "Change date" stands beside the verdict.
                 };
             }
             // Pausing the other courses needs one plan across the library,
@@ -341,8 +341,9 @@ export default function ScheduleModal() {
                                 {verdictSentences(verdict, t, num, today).join(' ')}
                             </p>
                             {/* The date row and the chip on Today open this panel,
-                                and the date fields sit under the graphs. */}
-                            <Button size="sm" onClick={toDeadline}>{t("Change date")}</Button>
+                                and the date fields sit under the graphs. An
+                                exam date held in place has nothing to change. */}
+                            {!fixed && <Button size="sm" onClick={toDeadline}>{t("Change date")}</Button>}
                         </section>
                     )}
                     {!hasDate && (
@@ -367,9 +368,11 @@ export default function ScheduleModal() {
                                             <p className="text-sm font-medium text-strong">{o.title}</p>
                                             <p className="text-sm text-muted">{oneStop(o.body)}</p>
                                         </div>
-                                        <Button onClick={o.run} disabled={o.disabled || busy !== null} busy={o.busy} className="shrink-0 min-w-[9rem]">
-                                            {o.action}
-                                        </Button>
+                                        {o.run && (
+                                            <Button onClick={o.run} disabled={o.disabled || busy !== null} busy={o.busy} className="shrink-0 min-w-[9rem]">
+                                                {o.action}
+                                            </Button>
+                                        )}
                                     </li>
                                 ))}
                             </ul>

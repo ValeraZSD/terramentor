@@ -4,14 +4,14 @@ import { useStore } from '../../store';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import type { PaceVerdict } from '../../types';
 import { todayStr } from '../../utils/tree';
-import { VerdictPill, finishBy, verdictLine } from '../plan/verdict';
+import { VerdictPill, finishBy, shortDay, verdictLine } from '../plan/verdict';
 import { IconButton } from '../ui/Button';
 import { ListRow } from '../ui/List';
 import ProgressBar from '../ui/ProgressBar';
 import { DashboardSection } from './DashboardSection';
 
 /**
- * "How am I doing?", in words, beside the one next step: how much of the
+ * "How am I doing?", in words, under the one next step: how much of the
  * course is finished, and whether its date can be met. The date is a row that
  * opens the plan, because that is where a reader who wants another date goes.
  *
@@ -38,36 +38,47 @@ export function CourseStanding({ projectId, done, percent, verdict, deadline, on
         ? t("After two weeks of study the app compares this date with your own pace.")
         : verdictLine(judged, t, num));
 
+    const today = todayStr();
+    // "Finish by" a day already gone is no plan: the date is said as passed, once.
+    const passed = !!deadline && deadline < today && percent < 100;
+    // A finished course has no date left to pick.
+    const showDate = !!deadline || percent < 100;
+
     return (
         <DashboardSection
             icon={TrendingUp}
             title={t("How you're doing")}
             action={<IconButton size="sm" onClick={onRefresh} label={t("Refresh")} icon={<RefreshCw className="w-4 h-4" />} />}
         >
+            {/* Two halves side by side where each has its 18rem, else one above the other. */}
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-center gap-x-section gap-y-stack">
             {percent > 0 || done > 0 ? (
-                <>
+                <div>
                     <p className="mb-stack text-body font-medium text-strong">{t("{{progressPercent}}% complete", { progressPercent: percent })}</p>
                     <ProgressBar value={percent} tone={percent === 100 ? 'success' : 'accent'} size="lg" decorative />
-                </>
+                </div>
             ) : (
                 <p className="text-body text-secondary">{t("Nothing finished yet. Your progress shows here after your first finished topic.")}</p>
             )}
             {/* The row's own padding stands on the card's, so its words start where the bar does. */}
-            <div data-pace-here="" className="-mx-gutter mt-stack">
+            {showDate && <div data-pace-here="" className="-mx-gutter">
                 <ListRow
                     data-row="finish-date"
                     icon={deadline ? <CalendarDays aria-hidden="true" /> : <CalendarPlus aria-hidden="true" />}
-                    label={deadline ? finishBy(deadline, t, todayStr()) : t("Set a finish date")}
+                    label={!deadline ? t("Set a finish date")
+                        : passed ? t("{{date}} has passed", { date: shortDay(deadline, today) })
+                            : finishBy(deadline, t, today)}
                     hint={!deadline
                         ? t("The app then tells you whether you are on track.")
                         : judged && (
                             <span className="mt-1 flex flex-col items-start gap-1">
-                                <VerdictPill verdict={judged} t={t} />
+                                {!passed && <VerdictPill verdict={judged} t={t} />}
                                 {line && <span>{line}</span>}
                             </span>
                         )}
                     onOpen={() => openPlan(true, projectId)}
                 />
+            </div>}
             </div>
         </DashboardSection>
     );

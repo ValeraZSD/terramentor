@@ -711,8 +711,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             ref={scrollerRef}
             className="h-full overflow-y-auto page-canvas"
             // On Today a course header is pinned at the top: a control that
-            // takes focus scrolls into view below it, not under it.
-            style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : '5.5rem' } as CSSProperties}
+            // takes focus scrolls into view below it, not under it: room for
+            // a long name on four lines.
+            style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : '8rem' } as CSSProperties}
         >
             <div ref={headerWrapRef}>
                 {/* The scoped header REPLACES the activity strip. Keeping the

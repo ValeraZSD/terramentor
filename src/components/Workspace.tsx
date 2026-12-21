@@ -356,7 +356,7 @@ export default function Workspace() {
                             );
                         })}
                     </nav>
-                    <span aria-hidden="true" className="w-px my-2 bg-fill-page" />
+                    <span aria-hidden="true" className="my-2 border-s border-line" />
                     <button
                         type="button"
                         data-tab=""
