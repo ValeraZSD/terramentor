@@ -27,7 +27,7 @@ app.get('/api/projects/:projectId/deck', (req, res) => {
         const data = buildDeckData(projectId, {
             forecastDays: Math.min(60, Math.max(7, Number.parseInt(req.query.days, 10) || 14)),
         });
-        if (!data) return res.status(404).json(keyed('Project not found'));
+        if (!data) return res.status(404).json(keyed('Course not found'));
         // Word-list decks: what still waits for a model or the learner.
         const wordList = wordListStatus(Number(projectId));
         res.json(wordList ? { ...data, wordList: { ...wordList, modelReady: aiConfigured() } } : data);

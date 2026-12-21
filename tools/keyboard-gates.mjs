@@ -151,12 +151,15 @@ section('no row or card is a button with buttons inside it');
     // menu is read out as one button containing others (axe: nested-
     // interactive). The row stays a pointer target; its TITLE is the control.
     for (const [file, what] of [['src/components/Sidebar.tsx', 'sidebar row'], ['src/components/TreeItemRow.tsx', 'tree row'],
-        ['src/components/ProjectCard.tsx', 'project card'], ['src/components/CategoryCard.tsx', 'category card']]) {
+        ['src/components/projects/CompactCard.tsx', 'course card'], ['src/components/CategoryCard.tsx', 'category card']]) {
         const src = read(file);
         check(`the ${what} is not role="button"`, !/role="button"/.test(src));
         check(`…and its title is a real button that selects or opens it`,
             // `data-row="title"` is the widget marker control-gates reads.
-            /<button\s+data-row="title"\s+type="button"\s+onClick=\{\(e\) => \{ e\.stopPropagation\(\); (?:selectNode\(node\.id\)|if \(!isDragging\) (?:openProject\(project\.id\)|selectNode\(node\.id\))); \}\}/.test(src));
+            /<button\s+data-row="title"\s+type="button"\s+onClick=\{\(e\) => \{ e\.stopPropagation\(\); (?:selectNode\(node\.id\)|if \(!isDragging\) (?:openProject\(project\.id\)|selectNode\(node\.id\))); \}\}/.test(src)
+            // The course card (projects/CompactCard.tsx, every view's card)
+            // names what it opens by a prop: the caller passes openProject.
+            || /<button\s+type="button"\s+onClick=\{e => \{ e\.stopPropagation\(\); onOpen\(\); \}\}[\s\S]{0,200}data-row="title"/.test(src));
     }
     // The sidebar's own arrow-key handler takes Enter for its keyboard cursor;
     // a focused title button must keep its Enter, or Enter selects nothing.

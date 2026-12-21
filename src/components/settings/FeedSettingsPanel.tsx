@@ -188,9 +188,9 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
             <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/70">
                 <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("How much at once")}</p>
                 {numberRow('feed_focus_total', tr("Topics taught at once"), tr("The feed rotates through this many open topics before returning to the first."), settingTargetId('feed-topics'))}
-                {numberRow('feed_focus_per_project', tr("…of which from one project"), tr("Keeps one busy project from filling every slot."))}
+                {numberRow('feed_focus_per_project', tr("…of which from one course"), tr("Keeps one busy course from filling every slot."))}
                 {numberRow('feed_due_per_day', tr("Flashcard reviews per day"), tr("Due cards served in a day. The rest wait; a backlog is spread out."), settingTargetId('feed-reviews'))}
-                {numberRow('feed_new_per_project', tr("New flashcards per project per day"), tr("Cards you have never seen. A deck sets its own number on its screen."), settingTargetId('feed-new-cards'))}
+                {numberRow('feed_new_per_project', tr("New flashcards per course per day"), tr("Cards you have never seen. A deck sets its own number on its screen."), settingTargetId('feed-new-cards'))}
                 {numberRow('feed_recall_per_batch', tr("Recall questions per batch"), tr("Quick questions from topics you mastered a while ago. 0 turns them off."), settingTargetId('feed-recall'))}
                 <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("What is generated for a topic")}</p>
                 {numberRow('feed_max_parts', tr("Lesson parts per topic, at most"), tr("Each part has its own question. A small topic gets fewer."), settingTargetId('feed-parts'))}

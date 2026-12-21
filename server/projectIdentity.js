@@ -33,7 +33,7 @@ export const DESCRIPTION_MIN_CHARS = 15;
 export const DESCRIPTION_MAX_CHARS = 600;
 const ATTEMPTS = 3;
 // A healthy model answers in seconds. The cap is for a cold local model or a
-// dead endpoint, so the learner is not left on 'Analyzing project scope'.
+// dead endpoint, so the learner is not left on 'Analyzing course scope'.
 const ATTEMPT_TIMEOUT_MS = 20_000;
 const TOTAL_BUDGET_MS = 45_000;
 

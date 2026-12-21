@@ -79,11 +79,11 @@ export default function LibrarySettings({ active }: { active: boolean }) {
             const notes = (result.warnings ?? []).join('\n');
             if (result.library) {
                 const count = result.imported?.length ?? 1;
-                addToast(result.failed?.length ? 'info' : 'success', tr("{{count}} projects imported", { count }), notes || undefined);
+                addToast(result.failed?.length ? 'info' : 'success', tr("{{count}} courses imported", { count }), notes || undefined);
             } else if (notes) {
                 addToast('info', tr("Imported \"{{name}}\" with {{count}} notes", { name: result.name, count: result.warnings!.length }), notes);
             } else {
-                addToast('success', tr("Project \"{{name}}\" imported successfully", { name: result.name }));
+                addToast('success', tr("Course \"{{name}}\" imported successfully", { name: result.name }));
             }
         } catch (e: any) {
             addToast('error', tr("Import failed"), e.message);
@@ -120,7 +120,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             <ArrowDownUp className="w-5 h-5 text-white" aria-hidden="true" />
                         </div>
                         <div className="min-w-0">
-                            <p className="font-semibold text-slate-900 dark:text-white">{tr("Project files")}</p>
+                            <p className="font-semibold text-slate-900 dark:text-white">{tr("Course files")}</p>
                             <p className="text-sm text-slate-500 dark:text-slate-400">{tr(".studyvault or .json")}</p>
                         </div>
                     </div>
@@ -134,7 +134,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                         </Button>
                         <Button
                             disabled={projects.length === 0}
-                            title={projects.length === 0 ? tr("No projects to export") : undefined}
+                            title={projects.length === 0 ? tr("No courses to export") : undefined}
                             onClick={() => setShowExport(true)}
                             icon={<Upload className="w-4 h-4" aria-hidden="true" />}
                         >

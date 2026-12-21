@@ -433,7 +433,7 @@ const JUMPS = {
         reach: go((ids) => `/project/${ids.project}/dashboard`, 'Dashboard'),
         jump: async (page) => {
             for (const tab of ['tree', 'vault', 'dashboard']) {
-                await pressInPlace(page, `document.querySelector('nav[aria-label="Project views"] [data-tab="${tab}"]')`, `the ${tab} tab`);
+                await pressInPlace(page, `document.querySelector('nav[aria-label="Course views"] [data-tab="${tab}"]')`, `the ${tab} tab`);
                 await sleep(500);
             }
         },

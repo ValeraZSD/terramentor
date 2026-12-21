@@ -112,13 +112,13 @@ function documentOwnerError(projectId, nodeId) {
     const notAnId = (v) => !!v && !((typeof v === 'number' || typeof v === 'string') && Number.isSafeInteger(Number(v)) && Number(v) > 0);
     if (notAnId(projectId) || notAnId(nodeId)) return { status: 400, ...apiError('projectId and nodeId must be whole numbers') };
     if (projectId && !db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) {
-        return { status: 404, ...keyed('Project not found') };
+        return { status: 404, ...keyed('Course not found') };
     }
     if (nodeId) {
         const node = db.prepare('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
         if (!node) return { status: 404, ...keyed('Topic not found') };
         if (projectId && node.project_id !== Number(projectId)) {
-            return { status: 400, ...keyed('The topic belongs to another project') };
+            return { status: 400, ...keyed('The topic belongs to another course') };
         }
     }
     return null;
@@ -244,7 +244,7 @@ app.post('/api/documents/staged/claim', (req, res) => {
     const projectId = Number(req.body?.projectId);
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 100) : [];
     if (!projectId || !db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) {
-        return res.status(404).json(keyed('Project not found'));
+        return res.status(404).json(keyed('Course not found'));
     }
     const claimed = claimStaged(ids, projectId);
     res.json({ documents: [...claimed].map(([stagedId, id]) => ({ stagedId, id })) });

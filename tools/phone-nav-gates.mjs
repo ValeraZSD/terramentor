@@ -4,12 +4,12 @@
 // Run:  node tools/phone-nav-gates.mjs                  (the working tree)
 //       node tools/phone-nav-gates.mjs --base origin/main (that ref: no bar, the cases fail)
 //
-// WHY. A phone narrower than 640px kept the places (Today, Projects, Atlas,
+// WHY. A phone narrower than 640px kept the places (Today, Courses, Atlas,
 // Settings) in a scrolling strip in the top bar, a reach away from the thumb and
 // partly off screen. Phone apps put them in one bar at the bottom (Material's
 // navigation bar for compact windows, iOS's tab bar), each with its word. What can
 // go wrong with such a bar, and what this suite holds:
-//   - the wrong place lit, or none (a course is under Projects);
+//   - the wrong place lit, or none (a course is under Courses);
 //   - an icon with no name (a screen reader hears "button");
 //   - the bar left standing over the on-screen keyboard while a field is typed in;
 //   - the bar laid over the page (`fixed`), hiding the page's last row;
@@ -173,7 +173,10 @@ section('The places');
 {
     const p = page({ view: 'workspace' });
     const lit = p.places().filter(b => b.hasAttribute('aria-current'));
-    check('inside a course, Projects is lit, as the place it belongs to (aria-current "true", not "page")',
+    check('the courses place says Courses, the word the page and its top-bar tab use',
+        (p.places().find(b => b.dataset.place === 'projects')?.textContent ?? '').trim() === 'Courses',
+        p.places().map(b => b.textContent).join('|'));
+    check('inside a course, Courses is lit, as the place it belongs to (aria-current "true", not "page")',
         lit.length === 1 && lit[0].dataset.place === 'projects' && lit[0].getAttribute('aria-current') === 'true',
         lit.map(b => `${b.dataset.place}=${b.getAttribute('aria-current')}`).join());
 }

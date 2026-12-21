@@ -287,7 +287,7 @@ console.log('\n--- a node and its parent ---');
     r = await api('/api/nodes', json('POST', { project_id: projB, title: 'B root' }));
     check('a root node (no parent) is still created', r.status === 200 && r.body?.parent_id == null);
     r = await api('/api/nodes', json('POST', { project_id: projB, parent_id: parentA, title: 'B under A' }));
-    check('a parent from another project is refused with a 400', r.status === 400 && /project/i.test(r.body?.error || ''), `${r.status} ${JSON.stringify(r.body)}`);
+    check('a parent from another project is refused with a 400', r.status === 400 && /course/i.test(r.body?.error || ''), `${r.status} ${JSON.stringify(r.body)}`);
     // Counted AFTER the attempt: whatever it left in B is what the delete of
     // A's node must not reach.
     const bBefore = countIn(projB);

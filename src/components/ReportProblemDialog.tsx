@@ -279,7 +279,7 @@ function ReportDialogBody({ onClose, prefill, draftKey = 'settings', onOpened }:
                                         {t("These details go with it")}
                                     </h3>
                                     <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-                                        {t("Facts about the software and this machine. No project names, topics, notes or anything you have studied.")}
+                                        {t("Facts about the software and this machine. No course names, topics, notes or anything you have studied.")}
                                     </p>
                                     {/* WRAPS, rather than scrolling sideways. The browser
                                         user-agent string is one long line and `overflow-auto`

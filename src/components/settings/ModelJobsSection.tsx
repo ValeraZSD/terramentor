@@ -152,8 +152,8 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         try {
             await findResourcesSaver(enabled, setFindResources, () => api.setSetting('creation_find_resources', enabled ? 'true' : 'false'));
             addToast('success', tr("Saved"), enabled
-                ? tr("New projects will collect links for every topic.")
-                : tr("New projects will skip link collection — fetch links per topic instead."));
+                ? tr("New courses will collect links for every topic.")
+                : tr("New courses will skip link collection — fetch links per topic instead."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
@@ -255,7 +255,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                         id={settingTargetId('resource-hunting')}
                         icon={Search}
                         title={tr("Resource hunting")}
-                        desc={tr("Searches the web for links for every topic while a project is created.")}
+                        desc={tr("Searches the web for links for every topic while a course is created.")}
                         aside={findResources && readLinks ? tr("On") : !findResources && !readLinks ? tr("Off") : tr("Partly on")}
                     >
                         {/* The same shape as "Enable semantic search" further
@@ -267,7 +267,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     {tr("Find resources for every topic during creation")}
                                 </label>
                                 <p className="text-sm text-slate-500 dark:text-slate-400">
-                                    {tr("Turn this off for large projects. Existing projects are unaffected, and you can always use “Find resources” on a topic to fetch links on demand.")}
+                                    {tr("Turn this off for large courses. Existing courses are unaffected, and you can always use “Find resources” on a topic to fetch links on demand.")}
                                 </p>
                             </div>
                             <Switch

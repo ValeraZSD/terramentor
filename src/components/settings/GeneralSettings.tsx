@@ -144,7 +144,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                     <SettingRow
                         id={settingTargetId('language')}
                         label={tr("Interface language")}
-                        hint={tr("Lessons and questions follow each project's own language.")}
+                        hint={tr("Lessons and questions follow each course's own language.")}
                         htmlFor="ui-language"
                         control={<LanguageRow id="ui-language" />}
                         more={
