@@ -59,13 +59,6 @@ const ALLOWED = [];
 
 /** Class constants on a native control that are deliberate, with the reason. */
 const ALLOWED_CONSTANTS = [
-    // A Projects card's date editor: two NATIVE date fields that must fit
-    // the narrowest card the grid makes. A native date field clips its own year
-    // below ~106px and `scrollWidth` never says so; the field's 8px padding
-    // (`TextInput` has 12) is part of the width measured by photographing it
-    // in that card. Its invalid state is a border on its own surface, not
-    // FIELD_BASE's, which `dark:border-slate-600` beats.
-    { file: 'src/components/schedule/ProjectDates.tsx', name: 'field', why: 'a native date field sized by measurement to the narrowest project card' },
     // The assemble input's two shapes, each written once and shared: a gap is
     // also drawn in the key under a wrong answer, a piece also in the drag
     // overlay. Both are `data-assemble` widgets, argued in control-gates'
