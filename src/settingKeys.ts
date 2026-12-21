@@ -15,7 +15,7 @@ export const CLIENT_SETTING_KEYS = [
     'motion', 'contrast', 'letter_spacing', 'word_spacing', 'line_spacing', 'reading_line',
     'read_aloud', 'speech_rate', 'card_audio_autoplay', 'confirm_answers', 'larger_ui',
     'sidebarWidth', 'detailPanelWidth',
-    'atlas_color_mode', 'atlas_surface', 'atlas_viewer',
+    'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'phone_nav_icons_only',
     'welcome_done', 'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
     // What is taught, scheduled and measured
     'user_profile', 'mastery_gate_mode', 'mastery_threshold', 'mastery_check_pass', 'mastery_check_size', 'decay_days',
