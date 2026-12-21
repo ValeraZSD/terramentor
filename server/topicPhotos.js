@@ -474,12 +474,12 @@ const failuresOf = (r) => { const f = markFailures.get(r.id); return f?.hash ===
  *  catalogue entry alone ('listed') never sends this many photos to a billed
  *  model. The marks pass after the search takes 'listed' as well, on at most
  *  MAX_MARKED photos (server/photoMarks.js). A model that only might see would
- *  also invent what it was shown. */
-async function visionReady() {
+ *  also invent what it was shown. `signal`: the run asking. */
+async function visionReady({ signal = null } = {}) {
     try {
         const head = firstChoice('vision');
         if (!head?.enabled || !head.model) return false;
-        const cap = await visionAvailability(head.model, head);
+        const cap = await visionAvailability(head.model, head, { signal });
         return cap === 'yes';
     } catch { return false; }
 }
@@ -678,8 +678,12 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
         // its course went to Recently deleted meanwhile.
         if (run.signal.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
         if (!project) return { outcome, reason, topics, ...run.stats };
-        run.vision = await visionReady();
-        marking = await markVisionReady();
+        // A run stopped while it asks whether its model sees ends then, not
+        // after the probe's timeout: the runs queued behind it wait on it.
+        run.vision = await visionReady({ signal: run.signal });
+        if (run.signal.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
+        marking = await markVisionReady({ signal: run.signal });
+        if (run.signal.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
         // Until the marks pass is over, a topic page showing photos with no
         // marks yet checks back: a topic searched early is found well before
         // the pass starts, once every topic is searched. The run said it might

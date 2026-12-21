@@ -81,12 +81,13 @@ async function shownCopy(buf, mime, img) {
     return { buf: canvas.toBuffer('image/jpeg', 88), mime: 'image/jpeg' };
 }
 
-/** True when the vision job's first model is one its server says sees images. */
-export async function markVisionReady() {
+/** True when the vision job's first model is one its server says sees images.
+ *  `signal`: the run asking; stopping it ends the probe at once. */
+export async function markVisionReady({ signal = null } = {}) {
     try {
         const head = firstChoice('vision');
         if (!head?.enabled || !head.model) return false;
-        const cap = await visionAvailability(head.model, head);
+        const cap = await visionAvailability(head.model, head, { signal });
         return cap === 'yes' || cap === 'listed';
     } catch { return false; }
 }

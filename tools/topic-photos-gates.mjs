@@ -137,6 +137,8 @@ Look at the two eaves stacked one above the other and the gentle upward sweep at
 
 Compare that with a temple hall, whose roof is lower and plainer and which sits on a far smaller platform than the palace hall does.`;
 let calls = [];
+/** Section 27: how often "stub-slowcat"'s catalogue entry was asked for. */
+let slowProbes = 0;
 /** Section 26: the lesson writer's answer as a function of its system prompt,
  *  and the answer to "which part shows each photo" (null: by what each shows;
  *  a function of the user prompt may return null too, or `FAIL_CALL`: the
@@ -175,6 +177,12 @@ const stub = createServer((req, res) => {
         if (/\/models\/stub-nocat\/endpoints$/.test(req.url)) {
             res.writeHead(404, { 'content-type': 'application/json' });
             return res.end('{"error":"no such model"}');
+        }
+        // "stub-slowcat": a catalogue that answers only after the probe gave up.
+        if (/\/models\/stub-slowcat\/endpoints$/.test(req.url)) {
+            slowProbes += 1;
+            setTimeout(() => { if (!res.destroyed) res.writeHead(404).end(); }, 20_000).unref();
+            return;
         }
         if (/\/models\/.+\/endpoints$/.test(req.url)) {
             res.writeHead(200, { 'content-type': 'application/json' });
@@ -1933,6 +1941,25 @@ for (const [model, what] of [['stub-blind', 'a model whose catalogue says it rea
     ok(`${what} is never asked to mark a photo, and the photo stays unmarked`, rows.length === 1 && rows[0].status === 'found'
         && rows[0].marks == null && !calls.some(c => c.kind === 'photo_marks' || c.kind === 'photo_mark_check'),
     JSON.stringify({ rows: rows.map(r => [r.status, r.marks]), kinds: calls.map(c => c.kind) }));
+}
+// A run stopped while it asks whether its model sees: both probes end with
+// the run, so the runs queued behind it are not held for the probe's timeout.
+{
+    process.env.AI_MODEL = 'stub-slowcat';
+    const course = await create('Garden birds, a slow catalogue');
+    planReply = birdPlan(['Great tit']);
+    choiceReply = pickFirst(1);
+    const probesBefore = slowProbes;
+    const started = course.id ? await findCourse(course.id) : null;
+    await until(() => slowProbes > probesBefore, 5_000);
+    const task = photoTask();
+    const stopped = task?.status === 'running' ? tasks.cancelTask(task.id) : null;
+    const stoppedAt = Date.now();
+    const ended = await settle(25_000);
+    const took = Date.now() - stoppedAt;
+    ok('a run stopped while it asks whether its model sees ends at once, cancelled', started?.status === 200
+        && slowProbes > probesBefore && stopped?.ok === true && ended?.status === 'cancelled' && took < 3_000,
+    JSON.stringify({ started: started?.status, probes: slowProbes - probesBefore, stopped, status: ended?.status, took }));
 }
 process.env.AI_MODEL = 'stub-model';
 planReply = null;
