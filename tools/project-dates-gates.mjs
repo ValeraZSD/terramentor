@@ -230,13 +230,13 @@ section('a screen reader hears the dates and the pace, not only a verb');
         : n.nodeType === 1 && !hiddenFromAt(n) ? contentName(n) : '').join('');
     const name = b.getAttribute('aria-label') ?? (b.hasAttribute('aria-labelledby') ? '' : contentName(b));
     check('the strip\'s accessible name carries the action, the range and the verdict',
-        /Change the dates for/.test(name) && name.includes(year) && /Under pace/.test(name), name);
+        /Change the dates for/.test(name) && name.includes(year) && /Behind schedule/.test(name), name);
     // The reason was once only a tooltip; it is now a line of visible text.
     const reason = s.w.document.querySelector('[data-verdict-line]');
     const shown = (el) => { for (let e = el; e; e = e.parentElement) { if (e.hidden || s.w.getComputedStyle(e).display === 'none' || e.classList.contains('sr-only')) return false; } return true; };
     check('…and the verdict\'s reason is visible text on the card, not a tooltip',
-        !!reason && shown(reason) && /Needs .+ a week/.test(reason.textContent) && /Nothing closed for 3 weeks/.test(reason.textContent)
-            && ![...s.w.document.querySelectorAll('[title]')].some(e => /Needs/.test(e.getAttribute('title'))),
+        !!reason && shown(reason) && /Topics needed a week: ./.test(reason.textContent) && /Nothing closed for 3 weeks/.test(reason.textContent)
+            && ![...s.w.document.querySelectorAll('[title]')].some(e => /needed a week/.test(e.getAttribute('title'))),
         reason?.textContent ?? 'no [data-verdict-line]');
     s.close();
 }

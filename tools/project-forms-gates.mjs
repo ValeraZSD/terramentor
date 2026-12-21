@@ -330,7 +330,7 @@ section('the course header names the verdict, never the plan\'s day count');
     });
     g.mount(host, g.h(g.PaceIndicator, { full: true }));
     const text = host.textContent;
-    check('the header shows the verdict and its reason', /Under pace/.test(text) && /Needs 3 a week/.test(text), text);
+    check('the header shows the verdict and its reason', /Behind schedule/.test(text) && /Topics needed a week: 3\./.test(text), text);
     check('...and no day count or "On plan"', !/On plan|days? (behind|ahead)|\d+d (behind|ahead)/.test(text), text);
     // Still "has a schedule" and the old fields: only the verdict says no date.
     await g.act(async () => { g.useStore.setState({ paceData: { ...g.useStore.getState().paceData, verdict: { ...verdict, band: 'no_date' } } }); await settle(); });

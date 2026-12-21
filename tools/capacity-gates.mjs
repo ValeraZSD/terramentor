@@ -173,9 +173,9 @@ try {
     check('…and the chip prints the verdict\'s word, never "days behind"',
         /t\(LABEL\[deadline\.band\]\)/.test(chipSrc) && !/daysBehind|on track/.test(chipSrc));
     // Colour and word read the same field: any colour but on-track prints the
-    // verdict's word, so an amber chip never says "17d left".
+    // verdict's word, beside the days left, so an amber chip never says only "17 days left".
     check('…the chip\'s word follows its colour (paceStatus), not a list of bands',
-        /const metric = deadline\.paceStatus !== 'on_track' \? t\(LABEL\[deadline\.band\]\) : daysLeft/.test(chipSrc));
+        /const verdict = deadline\.paceStatus !== 'on_track' \? t\(LABEL\[deadline\.band\]\) : null/.test(chipSrc));
     const { paceStatusOf } = await import('../server/capacity.js');
     check('…and an early learner\'s verdict is amber, so it prints its word',
         paceStatusOf({ band: 'learning', early: true }) === 'falling_behind' && paceStatusOf({ band: 'learning' }) === 'on_track');

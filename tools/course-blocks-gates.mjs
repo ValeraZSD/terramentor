@@ -422,14 +422,18 @@ await block('5. on screen: the header, the name once, the headings', async () =>
     // A card on its own, as FeedView draws a single group (StandaloneHeading).
     const Alone = streamCourse.StandaloneHeading ?? (({ children }) => children);
     const card = h(Alone, null, h(FeedCardShell, { projectName: 'Physics', projectColor: '#2563eb', nodeTitle: 'A due card' }, h('p', null, 'Front')));
-    const host = await mount(h(CourseBlock, { name: 'Physics', color: '#2563eb', icon: 'atom', continued: false }, chapter, card));
+    let opened = 0;
+    const host = await mount(h(CourseBlock, { name: 'Physics', color: '#2563eb', icon: 'atom', continued: false, onOpen: () => { opened++; } }, chapter, card));
+    const into = host.querySelector('[role="group"] > h2 > button');
+    await React.act(async () => { into?.click(); });
+    check('the course\'s name is the way into the course', into?.textContent.includes('Physics') && opened === 1, `${opened} open(s)`);
     const said = (host.textContent.match(/Physics/g) ?? []).length;
     check('the course is named once in its block: in the header, by no card under it', said === 1, `${said} times`);
     const header = host.querySelector('[role="group"] > h2');
     check('the header is the block’s heading and stays pinned', header?.textContent.includes('Physics') && /\bsticky\b/.test(header.className)
         && host.querySelector('[role="group"]')?.getAttribute('aria-labelledby') === header.id);
     check('a block is a named group, not a landmark per course', !host.querySelector('section, [role="region"]'));
-    check('the header is opaque: nothing scrolls through it', /\bbg-slate-100\b/.test(header?.className ?? '') && !/\/\d+\b/.test((header?.className ?? '').match(/bg-slate-\S+/g)?.join(' ') ?? ''));
+    check('the header is opaque: nothing scrolls through it', /(?:^|\s)bg-canvas(?:\s|$)/.test(header?.className ?? ''));
     const tagOf = (text) => [...host.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(e => e.textContent.includes(text))?.tagName;
     check('a topic in a block is one heading level below the course', tagOf('Lenses') === 'H3', host.innerHTML.slice(0, 200));
     check('...a card in the topic one below that', tagOf('A question in the topic') === 'H4', String(tagOf('A question in the topic')));

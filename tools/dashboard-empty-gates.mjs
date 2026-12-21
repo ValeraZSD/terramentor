@@ -7,12 +7,12 @@
 // WHY. A course with NO topics opened its dashboard on a green tick and "All caught
 // up! Nothing is scheduled or overdue right now." — the wording of a finished course on the page of one that has not
 // begun, with no way on. And a course with topics and NO schedule showed its first
-// unfinished topic under "Scheduled for today.", which nothing had scheduled. The
+// unfinished topic under "planned for today.", which nothing had scheduled. The
 // dashboard already holds the facts (`stats.totalNodes`, `heroTask`, `todaySchedule`),
 // so each state is told apart from those and gets one useful action:
 //   no topics            -> say so, and the button goes to the Outline, where categories are added
 //   topics, no schedule  -> say nothing is scheduled; Start Studying (the course's own stream)
-//   scheduled today      -> "Scheduled for today."   (unchanged)
+//   scheduled today      -> "planned for today."   (unchanged)
 //   overdue              -> "Overdue — it was due …" (unchanged)
 //   everything closed    -> "All caught up!"         (unchanged)
 // A project measured in cards renders DeckDashboard, never this component
@@ -134,7 +134,7 @@ section('topics but nothing scheduled: say so, and Start Studying works');
     const hero = { id: 3, title: 'Limits', status: 'not_started', scheduled_start: null, scheduled_end: null, parent_id: 2 };
     const s = await show({ heroTask: hero, stats: { ...base.stats, totalNodes: 4 } }, { topic_count: 4 });
     check('the topic is named', s.text().includes('Limits'));
-    check('it does not claim the topic is scheduled for today', !s.text().includes('Scheduled for today.'), s.text().slice(0, 300));
+    check('it does not claim the topic is scheduled for today', !s.text().includes('planned for today.'), s.text().slice(0, 300));
     check('it says nothing is scheduled yet', s.text().includes('Nothing is scheduled yet.'));
     const go = s.button('Start Studying');
     check('Start Studying is the action', !!go);
@@ -146,7 +146,7 @@ section('topics but nothing scheduled: say so, and Start Studying works');
     const hero = { id: 3, title: 'Limits', status: 'not_started', scheduled_start: day(5), scheduled_end: day(7), parent_id: 2 };
     const s = await show({ heroTask: hero, stats: { ...base.stats, totalNodes: 4 } }, { topic_count: 4 });
     check('scheduled for LATER: not "for today", and it says nothing is due today',
-        !s.text().includes('Scheduled for today.') && s.text().includes('Nothing is due today.'), s.text().slice(0, 300));
+        !s.text().includes('planned for today.') && s.text().includes('Nothing is due today.'), s.text().slice(0, 300));
     s.close();
 }
 
@@ -154,7 +154,7 @@ section('the states that were already right stay as they were');
 {
     const hero = { id: 3, title: 'Limits', status: 'not_started', scheduled_start: today, scheduled_end: today, parent_id: 2 };
     const s = await show({ heroTask: hero, todaySchedule: [hero], stats: { ...base.stats, totalNodes: 4 } }, { topic_count: 4 });
-    check('scheduled for today still says so', s.text().includes('Scheduled for today.'));
+    check('scheduled for today still says so', s.text().includes('planned for today.'));
     s.close();
 }
 {
