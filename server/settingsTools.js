@@ -16,6 +16,8 @@
 import db from './database.js';
 import { isSecretSettingKey } from './auth.js';
 import { readSettable } from './assistantSettings.js';
+import { getAISettings } from './ai.js';
+import { isTrayHosted, loginItemState } from './desktop.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
@@ -83,6 +85,9 @@ export function modelName(raw) {
  */
 function valueOf(key, now) {
     if (!READABLE_KEYS.includes(key) || isSecretSettingKey(key)) return null;
+    // A tray icon keeps the app running whatever the switch holds, and the
+    // page hides the switch then (desktop.js `keepRunning`).
+    if (key === 'desktop_keep_running' && isTrayHosted()) return 'on: the tray icon keeps it running (no switch is shown)';
     if (Object.hasOwn(now.settable, key)) return show(now.settable[key]);
     if (Object.hasOwn(FEED_NAME, key)) return show(now.feed[FEED_NAME[key]]);
     if (Object.hasOwn(GATE_NAME, key)) return show(now.gate[GATE_NAME[key]]);
@@ -98,7 +103,9 @@ function valueOf(key, now) {
 function connectionsText() {
     let rows = [];
     try { rows = db.prepare('SELECT kind, model FROM ai_connections ORDER BY id').all(); } catch { rows = []; }
-    const model = modelName(getSetting('ai_provider', '') === 'openai' ? getSetting('ai_openai_model', '') : getSetting('ai_model', ''));
+    // The model the app calls: its own reader, so an `AI_MODEL` set for the
+    // server wins here as it does there. Only the name is taken from it.
+    const model = modelName(getAISettings().model ?? '');
     const saved = rows.map(r => `${Object.hasOwn(KIND_NAMES, r.kind) ? KIND_NAMES[r.kind] : 'a connection'}${modelName(r.model) ? ` (model ${modelName(r.model)})` : ''}`);
     return [
         saved.length ? `saved connections: ${saved.join('; ')}` : 'no connection saved',
@@ -110,6 +117,11 @@ function connectionsText() {
 function entryValue(entry, now) {
     if (entry.secret) return 'private: never read out (a password, key or pairing code); say where it is and let them open it';
     if (entry.reader === 'connections') return connectionsText();
+    if (entry.reader === 'autostart') {
+        const login = loginItemState();
+        const starts = !login.supported ? 'not possible here' : login.on ? 'on' : 'off';
+        return `starts at sign-in: ${starts} · how it opens then: desktop_autostart_window = ${valueOf('desktop_autostart_window', now)}`;
+    }
     const keys = entry.keys ?? [];
     if (!keys.length) return 'nothing to read: it is an action or a list on the page';
     return keys.map(key => `${key} = ${valueOf(key, now) ?? '(not readable)'}`).join(' · ');

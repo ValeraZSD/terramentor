@@ -43,6 +43,10 @@ const scratch = mkdtempSync(join(tmpdir(), 'settings-search-gates-'));
 process.env.DATA_DIR = scratch;
 process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
+// The gate writes fake credentials: never into a credentials file the caller
+// named (the runner passes SECRETS_PATH through).
+process.env.SECRETS_PATH = join(scratch, 'secrets.json');
+delete process.env.AI_MODEL; delete process.env.AI_PROVIDER; delete process.env.TERRAMENTOR_TRAY;
 delete process.env.AI_API_KEY; delete process.env.OPENAI_API_KEY; delete process.env.AI_BASE_URL;
 delete process.env.TERRAMENTOR_DESKTOP;
 
@@ -74,8 +78,10 @@ console.log('\n1. the table');
     check('every entry names a known page', badPage.length === 0, badPage.map(e => e.id).join(', '));
     const badWithin = SETTINGS_INDEX.filter(e => e.within && (settingEntry(e.within)?.page !== e.page || e.within === e.id));
     check('`within` names another entry on the same page', badWithin.length === 0, badWithin.map(e => e.id).join(', '));
-    const badNeeds = SETTINGS_INDEX.filter(e => e.needs && !(e.needs === 'keyboard' ? e.within : e.needs === 'bottom-bar'));
-    check('`needs` is keyboard with a `within` row, or bottom-bar', badNeeds.length === 0, badNeeds.map(e => e.id).join(', '));
+    // The assistant's link does not know the screen it is read on, so a row
+    // drawn only sometimes always has a row to land on.
+    const badNeeds = SETTINGS_INDEX.filter(e => e.needs && (!['keyboard', 'bottom-bar'].includes(e.needs) || !e.within));
+    check('`needs` is keyboard or bottom-bar, with a `within` row', badNeeds.length === 0, badNeeds.map(e => e.id).join(', '));
     const searchBarSrc = read('src/components/SearchBar.tsx');
     check('the search box leaves keyboard-only rows out without keys',
         /needs === 'keyboard' \? hasKeyboard/.test(searchBarSrc));
@@ -215,6 +221,9 @@ console.log('\n4. search');
         ['pasword', 'password'], ['thme', 'theme'], ['shortcts', 'shortcuts'],
         ['тёмный экран', 'theme', 'ru'], ['темный экран', 'theme', 'ru'], ['время на ответ', 'time-limits', 'ru'],
         ['тема', 'theme', 'ru'], ['язык', 'language', 'ru'], ['пароль', 'password', 'ru'],
+        // A near miss in English ("motyw" ~ Motion) gives way to the word as
+        // typed in another language (Polish "Motyw" is Theme).
+        ['motyw', 'theme'],
     ]) {
         const got = top(q, lang ?? 'en', 2);
         check(`"${q}" (${lang ?? 'en'}) finds ${id}`, got.includes(id), got.join(', ') || 'nothing');
@@ -310,7 +319,11 @@ console.log('\n5. the assistant\'s readers');
     for (const page of Object.keys(SETTINGS_PAGES)) run(readSettings, page);
     for (const arg of ['all', '', 'password', 'api key', 'token', 'secret', 'key', 'auth_password_hash', 'ai_openai_api_key', 'devices, password, api-key, tailscale, connect-phone'])
         { run(findSetting, arg); run(readSettings, arg); }
-    for (const tool of settingsTools()) for (const arg of ['all', 'password', 'ai', 'devices', 'theme']) outputs.push(JSON.stringify(tool.run(arg)));
+    // The handlers are async: their answers, not the promises.
+    const handlerOut = [];
+    for (const tool of settingsTools()) for (const arg of ['all', 'password', 'ai', 'devices', 'theme']) handlerOut.push(JSON.stringify(await tool.run(arg)));
+    check('the registered handlers answer with text', handlerOut.every(o => o.length > 40 && o !== '{}'), handlerOut.find(o => o.length <= 40));
+    outputs.push(...handlerOut);
     const leaked = outputs.filter(o => o.includes(SEED) || /example\.com/.test(o) || o.includes('user:'));
     check('no seeded credential, account or address password comes out', leaked.length === 0, leaked[0]?.slice(0, 300));
     check(`the readers ran on every entry and page (${outputs.length} answers)`, outputs.length > SETTINGS_INDEX.length * 3);
@@ -323,6 +336,27 @@ console.log('\n5. the assistant\'s readers');
     check('a private setting is found and said to be private, never read', /private/i.test(pw) && !pw.includes(SEED), pw);
     const searx = say(readSettings, 'advanced-search');
     check('a search address is read as set, never written out', /address is set/.test(searx) && !/searx\.example\.org/.test(searx), searx);
+
+    // The state the app acts on, where it is not the stored row alone.
+    process.env.AI_MODEL = 'llama3.1:8b';
+    const envModel = say(readSettings, 'ai-connections');
+    delete process.env.AI_MODEL;
+    check('the model in use is the one the server calls (AI_MODEL wins over the row)',
+        /model in use: llama3\.1:8b/.test(envModel) && !/model in use: gpt-test-model/.test(envModel), envModel);
+    // These rows are the desktop app's own; offered only under it.
+    process.env.TERRAMENTOR_DESKTOP = '1';
+    put.run('desktop_keep_running', 'false');
+    const stops = say(readSettings, 'keep-running');
+    process.env.TERRAMENTOR_TRAY = '1';
+    const tray = say(readSettings, 'keep-running');
+    delete process.env.TERRAMENTOR_TRAY;
+    check('keep running reads the switch, and on while a tray icon holds the app',
+        /desktop_keep_running = false/.test(stops) && /desktop_keep_running = on: the tray icon/.test(tray), `${stops} | ${tray}`);
+    put.run('desktop_autostart_window', 'show');
+    const login = say(readSettings, 'autostart');
+    delete process.env.TERRAMENTOR_DESKTOP;
+    check('start at sign-in reads the login item, then how it opens', /starts at sign-in: not possible here/.test(login)
+        && /desktop_autostart_window = show/.test(login), login);
 
     // A key pasted into a model field, and free text that tries to end a line or
     // write a marker: the first is withheld, the second comes out as one line.

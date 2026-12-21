@@ -24,7 +24,8 @@
 //   terms   optional: names that are the same in every language (OpenRouter, Anki)
 //   keys    the `settings` rows its value is read from. Never a credential: the gate
 //           refuses any key `isSecretSettingKey` (server/auth.js) knows
-//   reader  instead of rows, a fixed reader in server/settingsTools.js ('connections')
+//   reader  a fixed reader in server/settingsTools.js, for a state no row holds alone:
+//           'connections' (instead of rows), 'autostart' (the login item, then its row)
 //   secret  found, never read: a password, a key, a pairing code
 //   within  the entry whose row holds this one while it is not drawn (the model
 //           picker waits for a connection); a jump falls back to it. A row a page
@@ -33,8 +34,9 @@
 //           It is about the build, not about whether the row is drawn: see `within`
 //   needs   'keyboard': drawn only where there are keys to press; the search box
 //           leaves it out elsewhere instead of landing on its `within` row.
-//           'bottom-bar': drawn only where the phone's bottom bar is; left out
-//           elsewhere, with no `within` row to fall back to
+//           'bottom-bar': drawn only where the phone's bottom bar is, likewise.
+//           The `within` row is still where the assistant's link lands, as
+//           the assistant does not know the screen it is read on
 //
 // `k()` marks a translation key for the extraction tools (tools/lib/i18nKeys.mjs);
 // it is the identity at run time. This file imports nothing, so the page bundles it.
@@ -45,7 +47,7 @@ const k = (key) => key;
 /**
  * @typedef {{
  *   id: string, page: SettingsPage, group: string, label: string, help?: string,
- *   words?: string, terms?: string[], keys?: string[], reader?: 'connections',
+ *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'autostart',
  *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard' | 'bottom-bar',
  * }} SettingsIndexEntry
  */
@@ -74,7 +76,7 @@ export const SETTINGS_INDEX = [
         words: k("icon, logo, home screen icon, taskbar icon"), keys: ['app_icon_style', 'app_icon_bg', 'app_icon_radius'] },
     { id: 'background', page: 'general', group: k("Appearance"), label: k("Background"),
         words: k("pattern, wallpaper, backdrop, photo behind the page"), keys: ['page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing'] },
-    { id: 'bottom-bar-names', page: 'general', group: k("Appearance"), label: k("Names in the bottom bar"), needs: 'bottom-bar',
+    { id: 'bottom-bar-names', page: 'general', group: k("Appearance"), label: k("Names in the bottom bar"), needs: 'bottom-bar', within: 'background',
         words: k("bottom bar, navigation bar, tab bar, icons only, labels, phone menu"), keys: ['phone_nav_icons_only'] },
     { id: 'language', page: 'general', group: k("Language & region"), label: k("Interface language"),
         help: k("Lessons and questions follow each project's own language."),
@@ -211,7 +213,7 @@ export const SETTINGS_INDEX = [
     { id: 'keep-running', page: 'library', group: k("This computer"), label: k("Keep running in the background"), only: 'desktop', within: 'your-data',
         words: k("tray, close to tray, background"), keys: ['desktop_keep_running'] },
     { id: 'autostart', page: 'library', group: k("This computer"), label: k("Start when I sign in"), only: 'desktop', within: 'your-data',
-        words: k("start with the computer, autostart, launch at login"), keys: ['desktop_autostart_window'] },
+        words: k("start with the computer, autostart, launch at login"), keys: ['desktop_autostart_window'], reader: 'autostart' },
     { id: 'window-mode', page: 'library', group: k("This computer"), label: k("How the window opens"), only: 'desktop',
         words: k("full screen, maximised window"), keys: ['desktop_window_mode'] },
     { id: 'activity-log', page: 'library', group: k("Records & diagnostics"), label: k("Keep a local log"),

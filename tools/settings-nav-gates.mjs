@@ -257,6 +257,50 @@ if (bundle) {
         s.close();
     }
     {
+        // A row inside a closed Collapse is laid out but `inert`: the jump
+        // lands on the row holding it (Connections waits behind the AI switch).
+        const s = await show(PC, '/settings#ai');
+        const doc = s.w.document;
+        const page = doc.querySelector('[data-stub="AISettings"]');
+        const holder = doc.createElement('div'); holder.id = 'setting-ai-enabled';
+        const shut = doc.createElement('div'); shut.setAttribute('inert', '');
+        const inner = doc.createElement('div'); inner.id = 'setting-ai-connections';
+        shut.appendChild(inner); page?.append(holder, shut);
+        await s.type('#ai/ai-connections');
+        await s.act(async () => { await new Promise(r => s.w.setTimeout(r, 1300)); });
+        check('a row inside an inert Collapse is passed over for the row holding it',
+            holder.classList.contains('setting-flash') && !inner.classList.contains('setting-flash'),
+            `holder=${holder.classList.contains('setting-flash')} inner=${inner.classList.contains('setting-flash')}`);
+        s.close();
+    }
+    {
+        // Focus goes to a control that is drawn: a hidden file input ahead of
+        // the buttons is skipped, and a row of links is a row of controls.
+        const s = await show(PC, '/settings#library');
+        const doc = s.w.document;
+        const page = doc.querySelector('[data-stub="LibrarySettings"]');
+        const row = doc.createElement('div'); row.id = 'setting-import-export';
+        const file = doc.createElement('input'); file.type = 'file';
+        file.checkVisibility = () => false;
+        const exportBtn = doc.createElement('button'); exportBtn.textContent = 'Export';
+        const importBtn = doc.createElement('button'); importBtn.textContent = 'Import';
+        let firstFocused = null;
+        for (const el of [file, exportBtn, importBtn]) el.addEventListener('focus', () => { firstFocused ??= el; });
+        row.append(file, exportBtn, importBtn);
+        const links = doc.createElement('div'); links.id = 'setting-source-code';
+        const link = doc.createElement('a'); link.href = 'https://example.invalid/'; link.textContent = 'Source';
+        links.append(link);
+        page?.append(row, links);
+        await s.type('#library/import-export');
+        await s.frame();
+        check('a jump skips a hidden control and focuses the first one drawn', firstFocused === exportBtn,
+            firstFocused ? `${firstFocused.tagName} ${firstFocused.type ?? ''}` : 'nothing focused');
+        await s.type('#library/source-code');
+        await s.frame();
+        check('a row holding only a link focuses that link', s.focused() === link, s.focused()?.tagName);
+        s.close();
+    }
+    {
         const s = await show(PC, '/settings#ai');
         await s.type('#search');
         check('on a PC too: #search typed in is rewritten to #web', s.hash() === '#web'

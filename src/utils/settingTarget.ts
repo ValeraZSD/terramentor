@@ -37,7 +37,9 @@ const POLL_MS = 100;
  */
 function drawnRow(target: string, open = false): HTMLElement | null {
     const el = document.getElementById(settingTargetId(target));
-    if (!el || el.closest('[hidden]')) return null;
+    // A closed Collapse keeps its rows laid out but `inert`: the row is
+    // neither seen nor reachable, so the row holding it is the answer.
+    if (!el || el.closest('[hidden], [inert]')) return null;
     if (open) openAround(el, null);
     return typeof el.checkVisibility !== 'function' || el.checkVisibility() ? el : null;
 }
@@ -129,7 +131,10 @@ function show(el: HTMLElement, scroller: HTMLElement, holder: HTMLElement | null
     // newest deleted topic, under Recently deleted), a summary, whose square
     // ring outlived the flash, and a text field, which would raise a phone's
     // keyboard.
-    const controls = el.querySelectorAll<HTMLElement>(FOCUSABLE);
+    // Only controls that are drawn: a hidden file input ahead of the buttons
+    // (Import & Export) takes no focus, and the jump would leave it where it was.
+    const controls = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)]
+        .filter(c => typeof c.checkVisibility !== 'function' || c.checkVisibility());
     const focusable = controls[0];
     focusable?.focus({ preventScroll: true });
     if (focusable && (controls.length > 1 || focusable.tagName === 'SUMMARY' || isTextField(focusable))) focusable.blur();
@@ -140,7 +145,7 @@ function show(el: HTMLElement, scroller: HTMLElement, holder: HTMLElement | null
 
 /** How far below its group's top a row may start and still count as the first. */
 const CAPTION_ROOM = 64;
-const FOCUSABLE ='summary, button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'summary, a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 const NOT_TEXT = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file']);
 
 function isTextField(el: HTMLElement): boolean {
