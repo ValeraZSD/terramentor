@@ -236,8 +236,9 @@ function ResultItem({
 }
 
 /** `iconOnly` is the top bar's call, made on its own width (`fitHeader`);
- *  left out, the words show from `sm` up. */
-export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
+ *  left out, the words show from `sm` up. `bare` is the phone's top bar, where
+ *  the magnifier is one icon among icons and rests unfilled like them. */
+export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare?: boolean } = {}) {
     const { t: tr } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [query, setQuery] = useState('');
@@ -515,7 +516,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
         <>
             {/* The top bar's size (md), like every control in it. */}
             <Button
-                variant="subtle"
+                variant={bare ? 'quiet' : 'subtle'}
                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); setIsOpen(true); }}
                 // The name is the visible words ("Search…" and, where it is
                 // drawn, the keycap), so a voice user can say what they see;
