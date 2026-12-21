@@ -13,7 +13,7 @@ function requireProject(req, res) {
     const id = req.params.projectId ?? req.params.id;
     const project = projectByIdStmt.get(id);
     if (!project) {
-        res.status(404).json(keyed('Project not found'));
+        res.status(404).json(keyed('Course not found'));
         return null;
     }
     return project;
@@ -27,7 +27,7 @@ function requireProject(req, res) {
 // the rest only a program sends, so they stay English (apiError).
 const PROJECT_TOKEN_MAX = 64;
 function projectFieldError({ name, description, color, icon, position }) {
-    if (name !== undefined && (typeof name !== 'string' || !name.trim())) return keyed('A project needs a name');
+    if (name !== undefined && (typeof name !== 'string' || !name.trim())) return keyed('A course needs a name');
     if (description !== undefined && description !== null && typeof description !== 'string') return apiError('description must be text');
     // Not null or blank: every reader of a project expects a colour and an
     // icon.

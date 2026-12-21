@@ -85,7 +85,7 @@ function AppearancePreview({ name, color, icon, placeholder }: {
                 <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                     {name.trim() || placeholder}
                 </p>
-                <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{t("How this project will look")}</p>
+                <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{t("How this course will look")}</p>
             </div>
             {/* Not a control: it is the primary button this project will draw,
                 shown at the size it is drawn, and wearing the word the project

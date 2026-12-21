@@ -21,7 +21,7 @@ const app = routeTable('importExport');
 app.get('/api/export/:projectId', (req, res) => {
     const { includeNotes, includeResources, includeProgress } = req.query;
     const project = db.prepare('SELECT * FROM live_projects projects WHERE id = ?').get(req.params.projectId);
-    if (!project) return res.status(404).json(keyed('Project not found'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
     const allNodes = db.prepare('SELECT * FROM live_nodes nodes WHERE project_id = ? ORDER BY position').all(req.params.projectId);
     const childrenOf = childrenLookup(allNodes);
     const buildExportTree = (parentId) => {

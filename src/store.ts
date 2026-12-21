@@ -2504,7 +2504,7 @@ export const useStore = create<AppState>((set, get) => ({
             // Before any list has come, the Projects page says it in its body
             // (`LoadFailed`), so a toast there would say it twice.
             if (!get().projectsLoaded && get().view === 'projects') return;
-            get().addToast('error', i18n.t('Failed to load projects'), e.message);
+            get().addToast('error', i18n.t('Failed to load courses'), e.message);
         } finally {
             if (projectsRequest === request) projectsRequest = null;
         }
@@ -3063,7 +3063,7 @@ export const useStore = create<AppState>((set, get) => ({
             set({ loading: false });
             // The line under the header already says the computer is gone.
             if (await lostWithServer(e) || superseded()) return;
-            get().addToast('error', i18n.t('Failed to open project'), e.message);
+            get().addToast('error', i18n.t('Failed to open course'), e.message);
         }
     },
 
@@ -3202,10 +3202,10 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const project = await api.createProject(projectData);
             await get().loadProjects();
-            get().addToast('success', i18n.t('Project "{{name}}" created', { name: project.name }));
+            get().addToast('success', i18n.t('Course "{{name}}" created', { name: project.name }));
             return project;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to create project'), e.message);
+            get().addToast('error', i18n.t('Failed to create course'), e.message);
             throw e;
         }
     },
@@ -3214,10 +3214,10 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.updateProject(id, updates);
             await get().loadProjects();
-            get().addToast('success', i18n.t('Project updated'));
+            get().addToast('success', i18n.t('Course updated'));
             return true;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to update project'), e.message);
+            get().addToast('error', i18n.t('Failed to update course'), e.message);
             return false;
         }
     },
@@ -3226,9 +3226,9 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.deleteProject(id);
             await get().loadProjects();
-            get().addToast('success', i18n.t('Project deleted'));
+            get().addToast('success', i18n.t('Course deleted'));
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to delete project'), e.message);
+            get().addToast('error', i18n.t('Failed to delete course'), e.message);
             // A 404 means it was already gone: read the list again so its card
             // goes too. Quietly: the toast above already says it failed.
             await get().loadProjects({ silent: true });
@@ -3241,7 +3241,7 @@ export const useStore = create<AppState>((set, get) => ({
             set({ projects });
         } catch (e: any) {
             await get().loadProjects();
-            get().addToast('error', i18n.t('Failed to reorder projects'), e.message);
+            get().addToast('error', i18n.t('Failed to reorder courses'), e.message);
         }
     },
 
@@ -3912,7 +3912,7 @@ if (typeof window !== 'undefined' && keptAnswers().length) setTimeout(() => void
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from
-// the failed load (the app's first load, often) read "No projects yet" on the
+// the failed load (the app's first load, often) read "No courses yet" on the
 // Projects page until a reload.
 let reachLost = false;
 onServerReachChange(() => {

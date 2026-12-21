@@ -295,11 +295,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     const location = useLocation();
     const settingsSection = view === 'settings' && sectionOf(parseSettingsHash(location.hash).tab) != null;
     const tabRail = isGlobalView && !phoneNav;
-    // No Schedule or Calendar tab: a project's dates are set and read on its
-    // Projects card, and its plan is the verdict in the course's own header.
+    // No Schedule or Calendar tab: a course's dates are set in its plan panel
+    // (its card's menu), and its plan is the verdict in the course's own header.
     const globalTabs = [
         { key: 'today' as const, label: t("Today") },
-        { key: 'projects' as const, label: t("Projects") },
+        { key: 'projects' as const, label: t("Courses") },
         { key: 'atlas' as const, label: t("Atlas") },
     ];
 
