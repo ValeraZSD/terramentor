@@ -94,6 +94,13 @@ export interface SphereLine {
     centre: Vec3;
     /** …and the angle from it to the furthest point. */
     reach: number;
+    /** Kept here by the renderer, because a lookup elsewhere cost a frame
+     *  more than the answer: the points' ranking (`lineDetail.ts`)… */
+    imp?: Float32Array;
+    /** …and which frame last asked whether the line is in view, and what it
+     *  was told. Thousands of lines are asked several times a frame. */
+    facedAt?: object;
+    faced?: boolean;
 }
 
 export interface Territory {
