@@ -435,8 +435,11 @@ console.log('--- "anything new?" ---');
     const before = A.net.requests.length;
     const changesBefore = A.status().changes;
     clock += NEWS_EVERY_MS + 1000;
+    // A slow answer: idle() waits for the question too, not only for a round.
+    A.net.hook = async (url) => { if (url.includes('/api/sync/news')) await new Promise(r => setTimeout(r, 100)); return null; };
     A.driver._tick();
     await A.idle();
+    A.net.hook = null;
     const asked = A.net.requests.slice(before);
     check('a minute on, the computer asks the mark, sees it moved, and runs a round', [asked[0], asked.includes('POST /api/sync/pull')], ['GET /api/sync/news', true]);
     check('the change arrived', A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, 'changed on B');

@@ -96,6 +96,7 @@ export function createSyncDriver(deps) {
         firstCopy: null,
         firstTotal: 0,
         running: null,
+        asking: null,
         again: false,
         stopping: false,
         abort: null,
@@ -538,7 +539,8 @@ export function createSyncDriver(deps) {
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
-            checkNews();
+            const asking = checkNews().finally(() => { if (s.asking === asking) s.asking = null; });
+            s.asking = asking;
         }
     }
 
@@ -652,14 +654,15 @@ export function createSyncDriver(deps) {
 
     return {
         start, stop, status, beginConnect, cancelConnect, finishConnect, choose, syncNow, focus, disconnect, kept, forgetKept,
-        /** For the gates: run the clock once, and wait for the running round. */
+        /** For the gates: run the clock once, and wait for the running round or the "anything new?" question. */
         _tick: tick,
         _idle: async () => {
             // A round asked for during another starts on the next turn of the loop.
             for (let quiet = 0; quiet < 2;) {
-                if (s.running) { quiet = 0; try { await s.running; } catch { /* reported in status */ } continue; }
+                const busy = s.running ?? s.asking;
+                if (busy) { quiet = 0; try { await busy; } catch { /* reported in status */ } continue; }
                 await new Promise(r => timers.setTimeout(r, 5));
-                if (!s.running) quiet++;
+                if (!s.running && !s.asking) quiet++;
             }
         },
     };
