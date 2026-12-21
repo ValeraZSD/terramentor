@@ -147,6 +147,16 @@ export function flatXY(lon: number, lat: number): [number, number] {
 }
 
 /**
+ * `flatXY`'s y for a latitude given by its sine and cosine, which is what a
+ * rotated point already holds: tan(lat/2) = sin/(1 + cos), so the outline
+ * loops that project tens of thousands of points a frame need no inverse trig
+ * and no array per point. The cosine is never negative on the sheet.
+ */
+export function flatRow(sin: number, cos: number): number {
+    return (UP * sin) / (1 + cos);
+}
+
+/**
  * The inverse: which longitude and latitude a point on the sheet shows, or
  * null when it is off the sheet.
  */
@@ -168,7 +178,9 @@ export function flatScale(c: number): [number, number] {
     return [ACROSS / cc, UP / (1 + cc)];
 }
 export function flatScaleMax(c: number): number {
-    const [k, h] = flatScale(c);
+    // `flatScale`'s two numbers without its array: this runs per point.
+    const cc = Math.max(1e-6, Math.min(1, c));
+    const k = ACROSS / cc, h = UP / (1 + cc);
     return k > h ? k : h;
 }
 /**
